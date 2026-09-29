@@ -44,6 +44,7 @@ extern int snprintf(char *str, size_t maxsize, const char *format, ...);
 #include "romdata.h"
 #include "pcmodels.h"
 #include "pccg.h"
+#include "rommod.h"
 #include "romconvert.h"
 
 /* D50: struct font/fontchar layouts for the font-segment re-layout. Order
@@ -241,6 +242,11 @@ static int romdataFinishCartMap(const char *tok, u8 *img,
     pcmodelsLoadSidecars(CART_BASE, romSize);
     pccgLoadSidecars(CART_BASE + romSize + pcmodelsTotalSize());
 
+    /* Mod-loader M1: the mod ROM + its sidecar image extend the cart region
+     * after the vanilla sidecars (no-op when no --mod is active). */
+    rommodLoadExtension(CART_BASE + romSize + pcmodelsTotalSize() +
+                        pccgTotalSize());
+
     /* D55: the RLE folder-menu background at `unknown2` has a big-endian w/h
      * header that rle_expand_8bit() reads little-endian; match the N64 .data
      * copy by swapping it in place (no-op if it already reads as LE). */
@@ -357,13 +363,16 @@ int romdataInit(void)
         /* D69: the bg/stan sidecar image is appended right after the model
          * sidecar extension. */
         u32 cgTotal = pccgReserveSize(img);
+        /* Mod-loader M1: the mod ROM (+ its sidecar image) is appended after
+         * the vanilla sidecars; 0 when no --mod was requested. */
+        u32 modTotal = rommodReserveSize();
 
         /* Map at the cart address so absolute asset symbols are live. On
          * failure both paths fall through to the heap copy below (degraded:
          * anything that dereferences a cart address directly, rather than via
          * romdataGetRom()/the PI shims, will read wrong memory). */
         {
-            u32 maplen = romSize + sideTotal + cgTotal;
+            u32 maplen = romSize + sideTotal + cgTotal + modTotal;
 #if defined(PLATFORM_WINDOWS)
             void *at = VirtualAlloc((LPVOID)CART_BASE, maplen,
                                     MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
@@ -441,9 +450,11 @@ int romdataCartAddrValid(u32 addr, u32 size)
     if (addr < CART_BASE)
         return 0;
     u32 off = addr - CART_BASE;
-    /* D50/D69: the model + bg/stan sidecar images extend the valid cart
-     * region (concatenated: ROM, then pcmodels, then pccg). */
-    return off + size <= romSize + pcmodelsTotalSize() + pccgTotalSize();
+    /* D50/D69/mod-loader: the model + bg/stan sidecar images (and, with a
+     * mod active, the mod ROM + its sidecar image) extend the valid cart
+     * region (concatenated: ROM, pcmodels, pccg, mod). */
+    return off + size <= romSize + pcmodelsTotalSize() + pccgTotalSize() +
+                           rommodTotalSize();
 }
 
 const void *romdataMapVa(u32 va)

@@ -81,6 +81,14 @@ Needs CMake + SDL2 + zlib + OpenGL, and must run from the MSYS2 MINGW64 shell
    `awk "/<<'PS1'\$/{f=1;next} /^PS1\$/{f=0} f" build-pc.sh > /tmp/ps1`
    — mind the leading whitespace, and `export PATH` to include mingw/bin
    first, failure mode 3).
+   **Stale-binary tell (2026-09-28):** when the re-exec guard fails, `build-pc.sh`
+   can still print `==> Building` / `[1/1] Linking` / `==> Done.` while the exe is
+   NOT rebuilt (cmake never ran). Never trust that output. After any build,
+   check the exe mtime (`ls -la build-pc/ge007*.exe`) and, for a new env probe,
+   `grep -c <GE_PROBE_NAME> build-pc/ge007*.exe` must be >= 1. The output name
+   is `ge007..exe` or `ge007.x86_64.exe` depending on the build path; a stale
+   sibling of the other name can sit beside the fresh one, so run the newest.
+   If stale, use the working workaround above (extract the `.ps1`, run it).
 2. **`cannot open output file ge007.x86_64.exe: Permission denied`.** A
    **running** `ge007.x86_64.exe` locks the output file (Windows rule; you
    can't relink over a live PE). Check with `Get-Process | Where-Object {

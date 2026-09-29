@@ -56,8 +56,14 @@ extern f32 stanSavedColl_someMin;
 extern PropRecord *stanSavedColl_posData;
 extern struct StandTile *standTileStart;
 extern s32 stanlinelog_flag;
-extern StandTile *firststaninroom[139];
-extern StanRoomBounds g_StanRoomBounds[139];
+#if defined(PORT)
+/* Mod-loader capacity: GF64 Facility has 148 rooms (> vanilla 139). Capacity only. */
+#define STAN_MAX_ROOMS 512
+#else
+#define STAN_MAX_ROOMS 139
+#endif
+extern StandTile *firststaninroom[STAN_MAX_ROOMS];
+extern StanRoomBounds g_StanRoomBounds[STAN_MAX_ROOMS];
 extern s32 dword_CODE_bss_8007B9DC;
 
 /////////////////

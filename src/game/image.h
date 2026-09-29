@@ -101,7 +101,14 @@ extern struct texpool ptr_texture_alloc_start;
 #else
 extern struct texpool *ptr_texture_alloc_start;
 #endif
+#ifdef PORT
+/* Mod-loader M1: a pointer to the ROM table (g_Textures_rom, unchanged); a
+ * drop-in mod with a larger texture table repoints it (port/src/rommod.c).
+ * All uses index it or cast it to u8*, so reads are identical. */
+extern struct image_entry *g_Textures;
+#else
 extern struct image_entry g_Textures[];
+#endif
 extern s32 g_TexCacheCount;
 extern u32 bytes;
 

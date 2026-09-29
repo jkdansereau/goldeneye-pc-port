@@ -1,4 +1,10 @@
+#ifdef PORT
+/* Mod-loader M1: the ROM table under its own name; read through the
+ * c_item_entries pointer (src/game/cobjdata.c). Contents unchanged. */
+struct ChrModelFileRecord c_item_entries_rom[] = {
+#else
 struct ChrModelFileRecord c_item_entries[] = {
+#endif
     #include <assets/obseg/chr/camguard/chrModelFileRecord.inc.c>
     #include <assets/obseg/chr/greyguard/chrModelFileRecord.inc.c>
     #include <assets/obseg/chr/oliveguard/chrModelFileRecord.inc.c>

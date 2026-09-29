@@ -2,6 +2,9 @@
 #include <deb.h>
 #include "memp.h"
 #include "game/language.h"
+#ifdef PORT
+#include "rommod.h"   /* D409: mod-active PERMANENT bank growth */
+#endif
 
 /**
  * EU .data, offset from start of data_seg : 0x3640
@@ -75,7 +78,8 @@ void mempCheckMemflagTokens(s32 poolAreaStart, s32 poolAreaSize)
          * measures 0x33530). Pre-music PERMANENT usage is ~0x1BCA0, so the
          * bank must be at least 0x1BCA0 + 0x38000 plus post-music headroom;
          * 352/368 KiB leaves ~17-19 KiB. STAGE absorbs the difference. */
-        poolSizes.me = ((j_text_trigger ? 368 : 352) * 1024);
+        poolSizes.me = ((j_text_trigger ? 368 : 352) * 1024)
+                      + rommodPermanentExtra(); /* D409: mod text banks */
 #else
         poolSizes.me = ((j_text_trigger ? 308 : 296) * 1024);
 #endif

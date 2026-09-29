@@ -693,6 +693,12 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D406 | **front-end PC Options screen: long sections (INPUT, 17 visible rows) run off the bottom of the 440x330 paper, and rows past the silent 14-row page cap (Crouch mode, Reset to defaults, Bindings…) are unreachable from the front screen** (user report 2026-09-28, v0.4.0 pre-push review) — full `## D406` entry at file tail | RESOLVED (2026-09-28, port-layer only, Steam Deck-validated): in-section pagination in `frontoptions.c` (11 rows/page; the vertical stepper crosses page boundaries both ways; dim 'Page p/N' marker + bottom hint on every page; slider bars start past long labels; F10 overlay untouched). D406b/c/d same-cycle refinements (label/track overlap, hint visibility/wording, hint position). |
 | D407 | **Tanks cannot be boarded/exited on PC — the v0.4.0 use/reload split (D378/D393) removed the B-button tap the engine's tank handlers in `bondview2.c` consume (user report 2026-09-28, Runway/Streets)** — full `## D407` entry at file tail | PARTIAL (fix landed in v0.4.0, port-only): present `GE_CONT_B` on the use (E / pad A) rising edge only while `g_PlayerIsInTank == 1` or `g_BondCanEnterTank != 0`; E keeps its D378 no-reload-fallback semantics elsewhere, N64 layout unaffected. D407(b) same cycle: front PC Options page-edge highlight clamp + mouse-wheel / W-S paging (wheel queue consumed on the menu, D223); its wheel mapping shipped inverted and was fixed to match W/S (wheel up = step up). D407(c): board-animation lockout, menu-accept B gate in tank states, in-tank aim routed through the legacy velocity stick + `Input.TankAimScale` knob. RESOLVED 2026-09-28: all port-only (src/game zero-diff), 10 TANKDBG probes stripped, release binary verified clean, user live tank drive signed off (board + exit OK, aim feel good). |
 | D408 | **`Game.SkipIntro` skips the post-mission failure dossier: with it on, entering a level then aborting (watch Z+A) or dying (KIA) returns straight to the menus — no REPORT / "Mission status: KILLED IN ACTION / ABORTED" screen** (user report 2026-09-28; save/AllUnlocked ruled out) — full `## D408` entry at file tail | OPEN (cosmetic, not root-caused past the handoff site). v0.4.0 decision: SkipIntro stays EXPERIMENTAL / not recommended for regular users — F10 row relabelled "Skip intro (EXPERIMENTAL)". |
+| D409 | **Mod-loader M1: PERMANENT memory bank must grow for a drop-in mod's language/text banks** (`rommodPermanentExtra`, fixed 64 KiB; measured GF64 delta for the seven startup language files) — full `## D409` entry at file tail | RESOLVED (M1, port-only) |
+| D410 | **Mod-loader M1: ROM file-table identity is by NAME, not position** — GF64 reorders/repacks `file_resource_table` (0 offset inversions, but positional counter identity is broken); mapping goes through the ROM name pool; `table_index` is the array index, `counter` the C1 row — full `## D410` entry | RESOLVED (M1, port-only) |
+| D411 | **Mod-loader M1: out-of-range texture numbers in a mod's display lists → zero-filled placeholder instead of FATAL** (`piServiceDma` guard, mod-active only; superseded in scope by the real texture-table import) — full `## D411` entry | RESOLVED (M1 limitation documented) |
+| D412 | **Mod-loader M1: mod MODELFILEHEADER counts (NS/NT) applied to converted sidecars; bad-texnum / implausible-bitstream DMA backstop (D412b)** — full `## D412` entry | RESOLVED (M1, port-only) |
+| D413 | **Mod-loader M1 capacity-class edits in `src/game` (vanilla-identical): `PitemZ_entries`/`c_item_entries`/`g_Textures` as pointers to the unchanged ROM arrays, `g_MaxProps`/`PORT_PROPS_CEIL`, on-screen prop list, `STAN_MAX_ROOMS` (512 under PORT), texture caps via `rommodTextureCap()`** — full `## D413` entry | RESOLVED (M1; Rule-2 capacity class — sign-off owed) |
+| D414 | **fast3d blended combiner alpha on render modes without FORCE_BL: GF64 room walls/ceiling (RM `c8102078`, cycle-2 alpha = 0) drew fully transparent (black)** — GL blend now gated on `FORCE_BL | CVG_X_ALPHA`; full `## D414` entry | FIXED (M1, port-layer only; vanilla golden gate 3/3) |
 
 
 Phase 2 replaced the Phase-1 demo loop with the real `mainproc()` on real OS
@@ -5900,7 +5906,7 @@ probe scripts left.
 prints `ALL CHECKS PASSED`, and `-level_09` / `-level_20` then segfault before
 frame 1 (`EXCEPTION: 0xc0000005`, faulting return address is an ASCII
 model-name string). The pre-migration working sidecar
-(`C:/Users/james/Source/Repos/007/data/pccg-ntsc-final/pccg.bin`, 3604378 B,
+(`<home>/Source/Repos/007/data/pccg-ntsc-final/pccg.bin`, 3604378 B,
 2421-B manifest) drops into this tree and `-level_09` runs crash-free.
 
 **Isolation done (M-38).**
@@ -12406,7 +12412,7 @@ Adversarial pre-ship review of the whole v0.3.0 window (147 commits since v0.2.2
 
 **User report (2026-09-18):** crash on Cavern, early in the level, on the local v0.3.0 pre-release build this session deployed to the Deck (`~/Downloads/goldeneye-pc-port-0.3.0-deck-playtest/`). User's own hypothesis: likely related to `Game.AllUnlocked` (the F10 "unlock everything" toggle, D257), which had been previously enabled on that session/save.
 
-**Fetched `ge007.crash.log` via SSH from the Deck (192.168.69.18) and symbolized it against the exact deployed binary** (confirmed identical build via matching ELF BuildID `d6ec0681d2e82a656c7a099f66264d6bfa4480b7` between the Deck's copy and this session's local `build-linux/ge007.x86_64` — the SHA256 differs only because `bundle`-style `patchelf --set-rpath` modifies the file after linking, not because the code differs):
+**Fetched `ge007.crash.log` via SSH from the Deck (<deck>) and symbolized it against the exact deployed binary** (confirmed identical build via matching ELF BuildID `d6ec0681d2e82a656c7a099f66264d6bfa4480b7` between the Deck's copy and this session's local `build-linux/ge007.x86_64` — the SHA256 differs only because `bundle`-style `patchelf --set-rpath` modifies the file after linking, not because the code differs):
 
 ```
 SIGNAL: 11  FAULT ADDR: 0x62
@@ -15524,3 +15530,29 @@ included; D281 keeps the shipped mitigation + disclosure, zero-saves root cause 
 **v0.4.0 decision (user, 09-28):** `Game.SkipIntro` stays **EXPERIMENTAL — not recommended for regular users yet**, alongside its older unrooted audio-break report (D216 status note). The F10 row is relabelled "Skip intro (EXPERIMENTAL)" (`port/src/optionsoverlay.c`, mirroring the D387 AllUnlocked labelling precedent); the config var, default (off), and `lv.c` hook are unchanged.
 
 **Status:** OPEN — cosmetic (no crash, no data loss; the mission still records as failed/aborted and the menus are fully functional). Root-causing needs a side-by-side of front-end state (`current_menu`, `g_CurrentStageToLoad`, `mission_failed_or_aborted`, `g_isBondKIA`) on the fail return with SkipIntro off vs on — candidate for v0.5.0 alongside the D216 audio half.
+
+## D409 — Mod-loader M1: PERMANENT bank grows for a drop-in mod's text banks
+
+**Symptom:** with a mod active the seven startup language files exceed the vanilla PERMANENT pool. **Fix (port-only):** `rommodPermanentExtra()` adds a fixed 64 KiB (measured GF64 delta) to the bank size in `src/memp.c`; zero without a mod. **Status:** RESOLVED (M1).
+
+## D410 — Mod-loader M1: file-table identity is by NAME
+
+GF64 reorders/repacks the compiled `file_resource_table` by name while keeping offsets non-decreasing, so positional counter identity is wrong. `tools_pc/modtable.py`/`modprepare.py` map through the ROM name pool (`inflated_offset = nameptr + base`); `table_index` is the authoritative array index, `counter` the C1 row. **Status:** RESOLVED (M1).
+
+## D411 — Mod-loader M1: bad texture numbers → placeholder, not FATAL
+
+A mod display list can reference a texnum beyond the compiled table; `piServiceDma` (mod-active only) zero-fills a placeholder instead of aborting. Largely superseded by the real g_Textures import (`rommodPatchTextures`, `tools_pc/modtextures.py`: 4-byte entries, size bits 0-22, band copied first in the extension); the guard remains as a backstop. **Status:** RESOLVED; M1 limitation documented.
+
+## D412 — Mod-loader M1: mod model header counts + bitstream backstop
+
+Converted sidecars take NS/NT from the mod's MODELFILEHEADER block (`port/src/modheaders_gen.c`, `tools_pc/gen_modheaders.py`); D412b rejects implausible texture bitstreams (compmethod 10-15 would spin `texInflateNonZlib`). **Status:** RESOLVED (M1).
+
+## D413 — Mod-loader M1: capacity-class `src/game` edits (vanilla-identical)
+
+GF64 exceeds several compiled capacities (416 props vs 341, 3915 textures vs 3001, 148 rooms vs 139, more live props than 600). Under `PORT` only: the three tables are pointers to the unchanged ROM arrays that `rommod.c` repoints to exactly-sized heap tables; `g_MaxProps` (600 vanilla, mod `limits.props`, ceiling `PORT_PROPS_CEIL`); on-screen list sized to the ceiling; `STAN_MAX_ROOMS` 512; texture-count compares (`texSelect`, `texLoadFromModelFileHeader`, MP char-select photos) go through `rommodTextureCap()`, which returns the vanilla constant without a live mod table. Vanilla behaviour is unchanged (golden gate 3/3). Tagged Rule-2-adjacent: capacity only, no control-flow change — **user sign-off owed** to formalise as an AGENTS.md Rule-2 clause. **Status:** RESOLVED (M1), sign-off owed.
+
+## D414 — fast3d: combiner alpha blended on render modes without FORCE_BL (GF64 walls black)
+
+**Symptom:** `--mod goldfinger64 -level_34`: walls and ceiling rasterized with correct depth but black; floor/props fine. **Ruled out first:** far plane/clipping, depth, alpha-discard, vertex shade, texture data/palette (raw `texVal0/1` output showed correct white brick + wood), texture caps.
+**Root cause:** wall RM `other_mode_l = c8102078` has the XLU-style blender inputs (CLR_MEM, 1MA) but **no FORCE_BL**; the mod's cycle-2 alpha combiner is `(0,0,0,0)` (vanilla's is `SHADE` alpha). On the RDP the blender only touches non-edge pixels when FORCE_BL is set, so combiner alpha never reaches the framebuffer here; fast3d's `use_alpha` heuristic alpha-blended anyway, so alpha 0 → fully transparent over the black clear.
+**Fix (port-layer):** `gfx_pc.cpp` — GL blending only when `use_alpha && (other_mode_l & (FORCE_BL | CVG_X_ALPHA))`; alpha stays in the shader for compare/discard. Vanilla golden gate 3/3; mod mini-sweep (levels 33/34/09/20, 900 frames) clean. **Status:** FIXED (M1). Tell for the porting notes: raw-texel debug output (bypass the combiner) separates "texture wrong" from "combiner/blend wrong" in one run.

@@ -16,6 +16,7 @@
 #include <stdlib.h>
 #include "pcmodels.h" /* D50: PC-layout model sidecars (Plan B, D48/D49) */
 #include "pccg.h"     /* D69: PC-layout bg/stan sidecars */
+#include "rommod.h"   /* mod-loader M1: drop-in mod table patch (after both) */
 extern resource_lookup_data_entry resource_lookup_data_array[]; /* ob.c */
 #endif
 
@@ -108,6 +109,9 @@ void load_object_fill_header(struct ModelFileHeader *objheader, u8 *name, u8* ds
      * this call site purely for a "definitely after obInit()" hook; it has
      * nothing to do with model loading. */
     pccgPatchTable();
+    /* Mod-loader M1: same one-shot pattern; must run after the vanilla
+     * sidecar patches so modded counters point at the mod, not the base. */
+    rommodPatchTable();
     if (dst == 0) {
         /* D48.3: a stale poolRemaining from an earlier load of this file
          * would under-allocate the fresh bank chunk (P_old < round8(C_pc)+8)

@@ -4383,11 +4383,10 @@ s32 sub_GAME_7F0B7F84(s32 value, s32 roomnum, s32 portalnum /*canonically p*/, s
     sub_GAME_7F0B96CC(portalnum, &metric);
     playermetric = ((metric.normal.z * playerpos->z) + ((metric.normal.x * playerpos->x) + (metric.normal.y * playerpos->y))) * room_data_float1;
     portalmetric = sub_GAME_7F0B9990(portalnum);
- 
     if (roomnum == g_BgPortals[portalnum].connectedRoom1)
     {
         otherroom = g_BgPortals[portalnum].connectedRoom2;
- 
+
         if (metric.max <= (playermetric - portalmetric))
         {
             return value;

@@ -1,0 +1,1263 @@
+/*
+ * Drop-in mod support — runtime layer (mod-loader M1, C3' design).
+ * See port/include/rommod.h for the layout contract and the
+ * vanilla-untouched gate. The manifest (mod.json) is emitted by
+ * tools_pc/modprepare.py; every per-mod artifact is data.
+ */
+
+#include <stdlib.h>
+#include <string.h>
+
+/* D38: <stdlib.h>/<string.h> resolve to the decomp's N64 stubs via the
+ * include path; declare the host functions this file uses. */
+extern void *malloc(unsigned long long size);
+extern void  free(void *ptr);
+extern void *calloc(unsigned long long n, unsigned long long size);
+extern int   snprintf(char *str, size_t maxsize, const char *format, ...);
+
+#include "platform.h"
+#include "system.h"
+#include "fs.h"
+#include "rommod.h"
+
+/* Order matters: <ultra64.h> must finish first — its PR/ucode.h anchor pulls
+ * in pc_protos.h, which itself includes game/ob.h (see pcmodels.c). */
+#include <ultra64.h>
+#include "game/ob.h"
+#include "bondtypes.h"   /* ModelFileHeader (D412 header-count patch) */
+#include "game/image.h"  /* g_Textures (pointer under PORT) */
+#include "game/chrobjdata.h" /* PitemZ_entries / c_item_entries pointers */
+#include "game/chrai.h"      /* g_MaxProps, PORT_PROPS_CEIL */
+
+/* Upper bounds for a mod's tables. Sanity limits on manifest input only —
+ * each table is allocated at its exact size. */
+#define ROMMOD_MAX_MODEL_ROWS 4096
+#define ROMMOD_MAX_TEXTURES   8192
+/* texLoadFromGdl masks texnums to 12 bits: any texnum < 4096 can be looked
+ * up, so a mod texture table is never shorter than this (+1 end entry). */
+#define ROMMOD_TEXNUM_REACH   4096
+#include "game/bg.h"         /* struct levelentry */
+#include "game/bgfog.h"      /* EnvironmentRecord (fog_tables) */
+#include "game/chr.h"        /* list_of_bodies / random_*_heads pointers */
+#include "boss.h"            /* struct memallocstring */
+
+extern struct memallocstring memallocstringtable[];
+
+extern struct levelentry levelinfotable[];
+extern EnvironmentRecord fog_tables[];
+
+/* Defined in src/game/ob.c (the table is included there from
+ * assets/obseg/file_resource_table.inc.c); rom_size array alongside. Same
+ * extern-declaration pattern as pcmodels.c / pccg.c. */
+extern struct fileentry file_resource_table[];
+extern resource_lookup_data_entry resource_lookup_data_array[];
+extern s32 file_entry_max;
+
+/* D412: compiled-table slot -> MODELFILEHEADER (port/src/modheaders_gen.c,
+ * generated per region). NULL for non-model slots. */
+extern struct ModelFileHeader *const rommod_header_slot[];
+extern const int rommod_header_slot_count;
+
+#define ROMMOD_CART_BASE      0x10000000u
+#define ROMMOD_MAX_FILES      1024  /* C1 tables run to 730 rows (GE+) */
+#define ROMMOD_MAX_SIDECARS   1024  /* GF64: 591 changed sidecar-class files */
+#define ROMMOD_MAX_REDIRECTS  64
+
+/* D410: `counter` is the C1 table row (identity index in the ROM's
+ * fileoff table); `table_index` is the slot in the compiled per-region
+ * file_resource_table[] / resource_lookup_data_array[] — the two differ
+ * because the compiled table skips NULLFILE and region-excluded rows.
+ * modprepare.py emits both; only table_index may be used for indexing. */
+/* rename: non-NULL when the mod's file has a name the compiled table lacks
+ * and modprepare reused the slot of a vanilla name the mod dropped; the
+ * slot's filename is rewritten so fileGetIndex() finds it by name. */
+struct rommodFileRow { int counter, table_index; unsigned int off, size;
+                       char *rename; };
+/* ns/nt: the (numSwitches, numtextures) the sidecar image was laid out with
+ * (0/0 = absent, pccg-class rows). Applied to the compiled MODELFILEHEADER
+ * at patch time — a mod that remodeled a file also patched those header
+ * counts in its own ROM; without them objecthandler_2.c mis-locates the
+ * root node (RootNode = filedata + 8*NS + 12*NT). */
+struct rommodSideRow { int counter, table_index; unsigned int offset, size;
+                       int ns, nt; char *rename; };
+struct rommodRedirect { unsigned int vanOff, modOff, size; };
+
+static int   s_active = 0;
+static char  s_name[64] = "";
+static u32   s_baseRomSize = 0;
+static char  s_romPath[1024] = "";   /* resolved mod ROM path */
+static u8   *s_romImg = NULL;        /* heap copy until the cart map is live */
+static u32   s_romSize = 0;
+
+static struct rommodFileRow    s_files[ROMMOD_MAX_FILES];
+static int                     s_fileCount = 0;
+static struct rommodSideRow    s_sidecars[ROMMOD_MAX_SIDECARS];
+static int                     s_sidecarCount = 0;
+static u32                     s_sideTotal = 0;
+static char                    s_sidePath[1024] = "";
+static struct rommodRedirect   s_redirects[ROMMOD_MAX_REDIRECTS];
+static int                     s_redirectCount = 0;
+
+/* Texture table (mod.json "textures"; absent = vanilla table/band). */
+static u32  *s_texWords = NULL;      /* (hit byte << 24) | size, per texnum */
+static int   s_texCount = 0;
+static int   s_texTableLive = 0;   /* g_Textures actually repointed */
+static u32   s_texBandOff = 0;       /* mod ROM offset of its images band */
+static u32   s_texBandSize = 0;
+static u32   s_texReserve = 0;       /* band copy bytes at extension start */
+static uintptr_t s_texBase = 0;      /* cart address of the band copy */
+
+/* Model tables (mod.json "props" -> PitemZ_entries, "chrs" ->
+ * c_item_entries; absent = vanilla). pov/male/head are chrs-only. */
+struct rommodModelRow { char *name; float scale, radius, pov; u32 sk;
+                        int ns, nm, nr, nt, male, head; };
+struct rommodModelTable {
+    struct rommodModelRow *rows;
+    int count;
+    u32 *vanSkel;                    /* N64 skeleton addr per vanilla row */
+    int vanSkelCount;
+};
+static struct rommodModelTable s_propTbl, s_chrTbl;
+
+/* mod.json "limits": {"props": N} — prop pool size for this mod (0 = the
+ * default below). */
+#define ROMMOD_DEFAULT_PROPS 2048
+static int s_propLimit = 0;
+
+/* levelinfotable overrides (mod.json "levels"; absent = vanilla). */
+struct rommodLevelRow { int level; char *bg, *stan; float scale, vis, unk; };
+static struct rommodLevelRow *s_levels = NULL;
+static int s_levelCount = 0;
+
+/* fog_tables overrides (mod.json "fog"; absent = vanilla). Each row is the
+ * 26 pointer-free fields of an EnvironmentRecord, in struct order. */
+#define ROMMOD_FOG_FIELDS 26
+static double (*s_fog)[ROMMOD_FOG_FIELDS] = NULL;
+static int s_fogCount = 0;
+static int s_fogVanillaRows = 0;
+
+/* Body / head selection lists (mod.json "headlists"; absent = vanilla):
+ * -1-terminated c_item_entries indices, allocated at the mod's length. */
+static s32 *s_bodies = NULL, *s_maleHeads = NULL, *s_femaleHeads = NULL;
+
+/* Per-level memory tokens (mod.json "memstrings"; absent = vanilla). */
+struct rommodMemRow { int id; char *tokens; };
+static struct rommodMemRow *s_mem = NULL;
+static int s_memCount = 0;
+
+
+static uintptr_t s_romBase = 0;      /* cart address of the mod ROM copy */
+static uintptr_t s_sideBase = 0;     /* cart address of the mod sidecar img */
+static int       s_patched = 0;
+
+/* ------------------------------------------------------------------------ */
+/* Minimal JSON parser — just enough for the flat mod.json schema (objects,  */
+/* arrays, strings, numbers). The file is our own emission, a few KB.        */
+/* ------------------------------------------------------------------------ */
+
+enum { JV_NUM, JV_STR, JV_OBJ, JV_ARR };
+
+struct jval {
+    int type;
+    double num;
+    char *str;                       /* JV_STR only (malloc'd) */
+    struct jval **child;             /* JV_OBJ/JV_ARR: pairs/elements */
+    int nchild;
+};
+
+static const char *jpPos;            /* parse cursor */
+static int jpErr = 0;
+
+static void jpSkipWs(void)
+{
+    while (*jpPos == ' ' || *jpPos == '\t' || *jpPos == '\n' ||
+           *jpPos == '\r')
+        jpPos++;
+}
+
+static char *jpDupStr(const char *s, const char *e)
+{
+    char *out = (char *)malloc((unsigned long long)(e - s + 1));
+    if (out) {
+        memcpy(out, s, (size_t)(e - s));
+        out[e - s] = 0;
+    }
+    return out;
+}
+
+static struct jval *jpNew(int type)
+{
+    struct jval *v = (struct jval *)malloc(sizeof(*v));
+    if (v) {
+        v->type = type;
+        v->num = 0;
+        v->str = NULL;
+        v->child = NULL;
+        v->nchild = 0;
+    }
+    return v;
+}
+
+static void jpFree(struct jval *v)
+{
+    if (!v)
+        return;
+    for (int i = 0; i < v->nchild; i++) {
+        if (v->type == JV_OBJ) { /* pairs: [key, value] flattened */
+            free(v->child[2 * i]->str);
+            jpFree(v->child[2 * i + 1]);
+        } else {
+            jpFree(v->child[i]);
+        }
+    }
+    free(v->child);
+    free(v->str);
+    free(v);
+}
+
+static int jpGrow(struct jval *v, int need)
+{
+    struct jval **nv = (struct jval **)realloc(
+        v->child, sizeof(*nv) * (size_t)(need + 1));
+    if (!nv)
+        return 0;
+    v->child = nv;
+    return 1;
+}
+
+static struct jval *jpValue(void);
+
+static int jpString(char **out)
+{
+    const char *s;
+    if (*jpPos != '"')
+        return 0;
+    s = ++jpPos;
+    while (*jpPos && *jpPos != '"') {
+        if (*jpPos == '\\' && !jpPos[1])
+            return 0;
+        jpPos++;
+    }
+    if (*jpPos != '"')
+        return 0;
+    /* mod.json never contains escapes (our emission); keep it simple. */
+    *out = jpDupStr(s, jpPos);
+    jpPos++;
+    return *out != NULL;
+}
+
+static struct jval *jpObject(void)
+{
+    struct jval *v = jpNew(JV_OBJ);
+    if (!v) { jpErr = 1; return NULL; }
+    jpPos++; /* { */
+    jpSkipWs();
+    if (*jpPos == '}') { jpPos++; return v; }
+    for (;;) {
+        char *key;
+        struct jval *val;
+        if (!jpString(&key)) { jpErr = 1; jpFree(v); return NULL; }
+        jpSkipWs();
+        if (*jpPos != ':') { jpErr = 1; free(key); jpFree(v); return NULL; }
+        jpPos++;
+        jpSkipWs();
+        val = jpValue();
+        if (!val) { free(key); jpErr = 1; jpFree(v); return NULL; }
+        if (!jpGrow(v, v->nchild * 2 + 2)) { free(key); jpErr = 1; jpFree(val); jpFree(v); return NULL; }
+        struct jval *kv = jpNew(JV_STR);
+        if (!kv) { free(key); jpErr = 1; jpFree(val); jpFree(v); return NULL; }
+        kv->str = key;
+        v->child[v->nchild * 2] = kv;
+        v->child[v->nchild * 2 + 1] = val;
+        v->nchild++;
+        jpSkipWs();
+        if (*jpPos == ',') { jpPos++; jpSkipWs(); continue; }
+        if (*jpPos == '}') { jpPos++; return v; }
+        jpErr = 1; jpFree(v); return NULL;
+    }
+}
+
+static struct jval *jpArray(void)
+{
+    struct jval *v = jpNew(JV_ARR);
+    if (!v) { jpErr = 1; return NULL; }
+    jpPos++; /* [ */
+    jpSkipWs();
+    if (*jpPos == ']') { jpPos++; return v; }
+    for (;;) {
+        struct jval *val = jpValue();
+        if (!val) { jpErr = 1; jpFree(v); return NULL; }
+        if (!jpGrow(v, v->nchild + 1)) { jpErr = 1; jpFree(val); jpFree(v); return NULL; }
+        v->child[v->nchild++] = val;
+        jpSkipWs();
+        if (*jpPos == ',') { jpPos++; jpSkipWs(); continue; }
+        if (*jpPos == ']') { jpPos++; return v; }
+        jpErr = 1; jpFree(v); return NULL;
+    }
+}
+
+static struct jval *jpValue(void)
+{
+    jpSkipWs();
+    switch (*jpPos) {
+    case '{': return jpObject();
+    case '[': return jpArray();
+    case '"': {
+        char *s;
+        if (!jpString(&s)) { jpErr = 1; return NULL; }
+        struct jval *v = jpNew(JV_STR);
+        if (!v) { free(s); jpErr = 1; return NULL; }
+        v->str = s;
+        return v;
+    }
+    default: {
+        char *end = NULL;
+        double d = strtod(jpPos, &end);
+        if (end == jpPos) { jpErr = 1; return NULL; }
+        jpPos = end;
+        struct jval *v = jpNew(JV_NUM);
+        if (!v) { jpErr = 1; return NULL; }
+        v->num = d;
+        return v;
+    }
+    }
+}
+
+/* Object field lookup: returns the value for `key`, or NULL. */
+static const struct jval *jpGet(const struct jval *obj, const char *key)
+{
+    if (!obj || obj->type != JV_OBJ)
+        return NULL;
+    for (int i = 0; i < obj->nchild; i++) {
+        if (strcmp(obj->child[2 * i]->str, key) == 0)
+            return obj->child[2 * i + 1];
+    }
+    return NULL;
+}
+
+/* ------------------------------------------------------------------------ */
+/* Manifest loading                                                          */
+/* ------------------------------------------------------------------------ */
+
+/* Optional string field -> malloc'd copy (NULL when absent). */
+static char *jpDupField(const struct jval *obj, const char *key)
+{
+    const struct jval *v = jpGet(obj, key);
+    if (!v || v->type != JV_STR || !v->str)
+        return NULL;
+    return jpDupStr(v->str, v->str + strlen(v->str));
+}
+
+/* JSON int array -> malloc'd -1-terminated s32 list (NULL on error). */
+static s32 *rommodIntList(const struct jval *a)
+{
+    s32 *out;
+    if (!a || a->type != JV_ARR)
+        return NULL;
+    out = (s32 *)malloc(sizeof(s32) * (size_t)(a->nchild + 1));
+    if (!out)
+        return NULL;
+    for (int i = 0; i < a->nchild; i++)
+        out[i] = (s32)a->child[i]->num;
+    out[a->nchild] = -1;
+    return out;
+}
+
+/* "props"/"chrs" manifest section -> table. An absent section is fine
+ * (vanilla table stays); a malformed or over-capacity one fails the load. */
+static int rommodParseModelTable(const struct jval *v, const char *key,
+                                 int cap, struct rommodModelTable *t)
+{
+    const struct jval *vs, *rs;
+
+    if (!v)
+        return 1;
+    vs = jpGet(v, "vanilla_skeletons");
+    rs = jpGet(v, "rows");
+    if (v->type != JV_OBJ || !vs || vs->type != JV_ARR || !rs ||
+            rs->type != JV_ARR || rs->nchild + 1 > cap) {
+        sysLogPrintf(LOG_ERROR, "rommod: bad \"%s\" section (%d rows, "
+                     "capacity %d)", key, rs ? rs->nchild : -1, cap - 1);
+        return 0;
+    }
+    t->vanSkel = (u32 *)malloc(sizeof(u32) * (size_t)(vs->nchild + 1));
+    t->rows = (struct rommodModelRow *)calloc(
+        (unsigned long long)(rs->nchild + 1), sizeof(*t->rows));
+    if (!t->vanSkel || !t->rows)
+        return 0;
+    for (int i = 0; i < vs->nchild; i++)
+        t->vanSkel[i] = (u32)vs->child[i]->num;
+    t->vanSkelCount = vs->nchild;
+    for (int i = 0; i < rs->nchild; i++) {
+        const struct jval *e = rs->child[i];
+        const struct jval *f[7] = {
+            jpGet(e, "scale"), jpGet(e, "radius"), jpGet(e, "sk"),
+            jpGet(e, "ns"), jpGet(e, "nm"), jpGet(e, "nr"), jpGet(e, "nt") };
+        const struct jval *pov = jpGet(e, "pov");
+        const struct jval *male = jpGet(e, "male");
+        const struct jval *head = jpGet(e, "head");
+        struct rommodModelRow *r = &t->rows[i];
+        r->name = jpDupField(e, "name");
+        for (int k = 0; k < 7; k++)
+            if (!f[k])
+                return 0;
+        if (!r->name)
+            return 0;
+        r->scale = (float)f[0]->num;
+        r->radius = (float)f[1]->num;
+        r->sk = (u32)f[2]->num;
+        r->ns = (int)f[3]->num;
+        r->nm = (int)f[4]->num;
+        r->nr = (int)f[5]->num;
+        r->nt = (int)f[6]->num;
+        r->pov = pov ? (float)pov->num : 0.0f;
+        r->male = male ? (int)male->num : 0;
+        r->head = head ? (int)head->num : 0;
+        t->count++;
+    }
+    return 1;
+}
+
+static int rommodFindDataFile(const char *rel, char *out, size_t outsz)
+{
+    static const char *locs[3] = { "$S/", "$E/", "./" };
+    for (int i = 0; i < 3; i++) {
+        char pathbuf[1024];
+        snprintf(pathbuf, sizeof(pathbuf), "%s%s", locs[i], rel);
+        if (fsExists(sysResolvePath(pathbuf))) {
+            snprintf(out, outsz, "%s", sysResolvePath(pathbuf));
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int rommodReadFile(const char *path, u8 **out, u32 *outSize)
+{
+    FSFile *f = fsOpen(path, "rb");
+    if (!f)
+        return 0;
+    u32 size = (u32)fsSize(f);
+    /* +1 for the NUL: rommodParseManifest stops on *jpPos == 0, so an
+     * unterminated buffer makes a clean EOF read one byte past the end. */
+    u8 *buf = (u8 *)malloc((size_t)size + 1);
+    int ok = buf && fsRead(f, buf, size) == (int32_t)size;
+    fsClose(f);
+    if (!ok) {
+        free(buf);
+        return 0;
+    }
+    buf[size] = 0;
+    *out = buf;
+    *outSize = size;
+    return 1;
+}
+
+static int rommodParseManifest(const char *jsonPath, const u8 *js, u32 jsSize)
+{
+    (void)jsSize;
+    jpPos = (const char *)js;
+    jpErr = 0;
+    struct jval *root = jpValue();
+    /* Tolerate trailing whitespace (e.g. a final newline): the EOF check
+     * below is *jpPos == 0, and manifests are conventionally \n-terminated. */
+    if (root && !jpErr)
+        jpSkipWs();
+    if (!root || jpErr || *jpPos != 0) {
+        if (root)
+            jpFree(root);
+        sysLogPrintf(LOG_ERROR, "rommod: %s: JSON parse error at offset %ld",
+                     jsonPath, (long)(jpPos - (const char *)js));
+        return 0;
+    }
+
+    const struct jval *v;
+    int ok = 1;
+
+    if ((v = jpGet(root, "base_rom_size")))
+        s_baseRomSize = (u32)v->num;
+    else
+        ok = 0;
+
+    if ((v = jpGet(root, "rom_file")) && v->type == JV_STR) {
+        /* rom_file is relative to the manifest's directory. */
+        char dir[1024];
+        snprintf(dir, sizeof(dir), "%s", jsonPath);
+        char *slash = 0;
+        for (const char *p = dir; *p; p++)
+            if (*p == '/' || *p == '\\')
+                slash = p;
+        if (slash) {
+            size_t dlen = (size_t)(slash - dir);
+            snprintf(s_romPath, sizeof(s_romPath), "%.*s/%s",
+                     (int)dlen, dir, v->str);
+        } else {
+            snprintf(s_romPath, sizeof(s_romPath), "%s", v->str);
+        }
+    } else {
+        ok = 0;
+    }
+
+    if ((v = jpGet(root, "rom_size")))
+        s_romSize = (u32)v->num;
+    else
+        ok = 0;
+
+    if ((v = jpGet(root, "files")) && v->type == JV_ARR) {
+        for (int i = 0; i < v->nchild && s_fileCount < ROMMOD_MAX_FILES; i++) {
+            /* cap check below: a silently-truncated manifest is worse than a loud one */
+            const struct jval *e = v->child[i];
+            const struct jval *c = jpGet(e, "counter");
+            const struct jval *o = jpGet(e, "off");
+            const struct jval *z = jpGet(e, "size");
+            const struct jval *ti = jpGet(e, "table_index");
+            if (!c || !o || !z || !ti) { ok = 0; break; }
+            s_files[s_fileCount].counter = (int)c->num;
+            s_files[s_fileCount].table_index = (int)ti->num;
+            s_files[s_fileCount].off = (u32)o->num;
+            s_files[s_fileCount].size = (u32)z->num;
+            s_files[s_fileCount].rename = jpDupField(e, "rename");
+            s_fileCount++;
+        }
+        if (v->nchild > s_fileCount) {
+            sysLogPrintf(LOG_ERROR, "rommod: %d file row(s) exceed ROMMOD_MAX_FILES and were dropped",
+                         v->nchild - s_fileCount);
+            ok = 0;
+        }
+    }
+
+    if ((v = jpGet(root, "sidecars")) && v->type == JV_ARR) {
+        for (int i = 0; i < v->nchild && s_sidecarCount < ROMMOD_MAX_SIDECARS; i++) {
+            const struct jval *e = v->child[i];
+            const struct jval *c = jpGet(e, "counter");
+            const struct jval *o = jpGet(e, "offset");
+            const struct jval *z = jpGet(e, "size");
+            const struct jval *ti = jpGet(e, "table_index");
+            if (!c || !o || !z || !ti) { ok = 0; break; }
+            s_sidecars[s_sidecarCount].counter = (int)c->num;
+            s_sidecars[s_sidecarCount].table_index = (int)ti->num;
+            s_sidecars[s_sidecarCount].offset = (u32)o->num;
+            s_sidecars[s_sidecarCount].size = (u32)z->num;
+            {
+                const struct jval *ns = jpGet(e, "ns");
+                const struct jval *nt = jpGet(e, "nt");
+                /* missing != NS=0: a no-switch file legitimately has ns=0 */
+                s_sidecars[s_sidecarCount].ns = ns ? (int)ns->num : -1;
+                s_sidecars[s_sidecarCount].nt = nt ? (int)nt->num : -1;
+            }
+            s_sidecars[s_sidecarCount].rename = jpDupField(e, "rename");
+            if (s_sidecars[s_sidecarCount].offset +
+                    s_sidecars[s_sidecarCount].size > s_sideTotal)
+                s_sideTotal = s_sidecars[s_sidecarCount].offset +
+                              s_sidecars[s_sidecarCount].size;
+            s_sidecarCount++;
+        }
+        if (v->nchild > s_sidecarCount) {
+            sysLogPrintf(LOG_ERROR, "rommod: %d sidecar row(s) exceed ROMMOD_MAX_SIDECARS and were dropped",
+                         v->nchild - s_sidecarCount);
+            ok = 0;
+        }
+    }
+
+    if ((v = jpGet(root, "audio")) && v->type == JV_OBJ) {
+        const struct jval *rs = jpGet(v, "redirects");
+        if (rs && rs->type == JV_ARR) {
+            for (int i = 0; i < rs->nchild &&
+                     s_redirectCount < ROMMOD_MAX_REDIRECTS; i++) {
+                const struct jval *e = rs->child[i];
+                const struct jval *a = jpGet(e, "van_off");
+                const struct jval *b = jpGet(e, "mod_off");
+                const struct jval *z = jpGet(e, "size");
+                if (!a || !b || !z) { ok = 0; break; }
+                s_redirects[s_redirectCount].vanOff = (u32)a->num;
+                s_redirects[s_redirectCount].modOff = (u32)b->num;
+                s_redirects[s_redirectCount].size = (u32)z->num;
+                s_redirectCount++;
+            }
+        }
+    }
+
+    if ((v = jpGet(root, "textures")) && v->type == JV_OBJ) {
+        const struct jval *bo = jpGet(v, "band_off");
+        const struct jval *bs = jpGet(v, "band_size");
+        const struct jval *ws = jpGet(v, "words");
+        if (!bo || !bs || !ws || ws->type != JV_ARR ||
+                ws->nchild > ROMMOD_MAX_TEXTURES) {
+            sysLogPrintf(LOG_ERROR, "rommod: bad \"textures\" section "
+                         "(%d entries, capacity %d)",
+                         ws ? ws->nchild : -1, ROMMOD_MAX_TEXTURES);
+            ok = 0;
+        } else {
+            s_texWords = (u32 *)malloc(sizeof(u32) * (size_t)ws->nchild);
+            if (!s_texWords) {
+                ok = 0;
+            } else {
+                for (int i = 0; i < ws->nchild; i++)
+                    s_texWords[i] = (u32)ws->child[i]->num;
+                s_texCount = ws->nchild;
+                s_texBandOff = (u32)bo->num;
+                s_texBandSize = (u32)bs->num;
+                /* +0x20 slack: texLoad rounds each DMA up to 16 bytes past
+                 * an 8-aligned start, so the last texture reads a little
+                 * beyond the band end. Keep the mod ROM 16-aligned after. */
+                s_texReserve = (s_texBandSize + 0x20 + 15) & ~15u;
+            }
+        }
+    }
+
+    if ((v = jpGet(root, "levels")) && v->type == JV_OBJ) {
+        const struct jval *rs = jpGet(v, "rows");
+        if (!rs || rs->type != JV_ARR) {
+            ok = 0;
+        } else {
+            s_levels = (struct rommodLevelRow *)calloc(
+                (unsigned long long)(rs->nchild + 1), sizeof(*s_levels));
+            for (int i = 0; s_levels && i < rs->nchild; i++) {
+                const struct jval *e = rs->child[i];
+                const struct jval *lv = jpGet(e, "level");
+                const struct jval *sc = jpGet(e, "scale");
+                const struct jval *vi = jpGet(e, "vis");
+                const struct jval *un = jpGet(e, "unk");
+                struct rommodLevelRow *r = &s_levels[s_levelCount];
+                r->bg = jpDupField(e, "bg");
+                r->stan = jpDupField(e, "stan");
+                if (!lv || !sc || !vi || !un || !r->bg || !r->stan) {
+                    ok = 0;
+                    break;
+                }
+                r->level = (int)lv->num;
+                r->scale = (float)sc->num;
+                r->vis = (float)vi->num;
+                r->unk = (float)un->num;
+                s_levelCount++;
+            }
+            if (!s_levels)
+                ok = 0;
+        }
+    }
+
+    if ((v = jpGet(root, "limits")) && v->type == JV_OBJ) {
+        const struct jval *pl = jpGet(v, "props");
+        if (pl)
+            s_propLimit = (int)pl->num;
+    }
+
+    if ((v = jpGet(root, "memstrings")) && v->type == JV_OBJ) {
+        const struct jval *rs = jpGet(v, "rows");
+        if (!rs || rs->type != JV_ARR) {
+            ok = 0;
+        } else {
+            s_mem = (struct rommodMemRow *)calloc(
+                (unsigned long long)(rs->nchild + 1), sizeof(*s_mem));
+            for (int i = 0; s_mem && i < rs->nchild; i++) {
+                const struct jval *id = jpGet(rs->child[i], "id");
+                char *tok = jpDupField(rs->child[i], "tokens");
+                if (!id || !tok) {
+                    ok = 0;
+                    break;
+                }
+                s_mem[s_memCount].id = (int)id->num;
+                s_mem[s_memCount].tokens = tok;
+                s_memCount++;
+            }
+            if (!s_mem)
+                ok = 0;
+        }
+    }
+
+    if ((v = jpGet(root, "headlists")) && v->type == JV_OBJ) {
+        s_bodies = rommodIntList(jpGet(v, "bodies"));
+        s_maleHeads = rommodIntList(jpGet(v, "male_heads"));
+        s_femaleHeads = rommodIntList(jpGet(v, "female_heads"));
+        if (!s_bodies || !s_maleHeads || !s_femaleHeads)
+            ok = 0;
+    }
+
+    if ((v = jpGet(root, "fog")) && v->type == JV_OBJ) {
+        const struct jval *rs = jpGet(v, "rows");
+        const struct jval *vr = jpGet(v, "vanilla_rows");
+        if (!rs || rs->type != JV_ARR || !vr) {
+            ok = 0;
+        } else {
+            s_fogVanillaRows = (int)vr->num;
+            s_fog = (double (*)[ROMMOD_FOG_FIELDS])calloc(
+                (unsigned long long)(rs->nchild + 1), sizeof(*s_fog));
+            for (int i = 0; s_fog && i < rs->nchild; i++) {
+                const struct jval *e = rs->child[i];
+                if (e->type != JV_ARR || e->nchild != ROMMOD_FOG_FIELDS) {
+                    ok = 0;
+                    break;
+                }
+                for (int k = 0; k < ROMMOD_FOG_FIELDS; k++)
+                    s_fog[i][k] = e->child[k]->num;
+                s_fogCount++;
+            }
+            if (!s_fog)
+                ok = 0;
+        }
+    }
+
+    if (!rommodParseModelTable(jpGet(root, "props"), "props",
+                               ROMMOD_MAX_MODEL_ROWS, &s_propTbl) ||
+        !rommodParseModelTable(jpGet(root, "chrs"), "chrs",
+                               ROMMOD_MAX_MODEL_ROWS, &s_chrTbl))
+        ok = 0;
+
+    /* Optional mod sidecar image: rom_file-relative "modside.bin" next to
+     * the manifest, present iff the prepare step emitted one. */
+    if (s_sideTotal) {
+        char dir[1024];
+        snprintf(dir, sizeof(dir), "%s", jsonPath);
+        char *slash = 0;
+        for (const char *p = dir; *p; p++)
+            if (*p == '/' || *p == '\\')
+                slash = p;
+        size_t dlen = slash ? (size_t)(slash - dir) : 0;
+        snprintf(s_sidePath, sizeof(s_sidePath), "%.*s/modside.bin",
+                 (int)dlen, dir);
+        if (!fsExists(s_sidePath)) {
+            sysLogPrintf(LOG_ERROR,
+                         "rommod: manifest references sidecars but %s is missing",
+                         s_sidePath);
+            ok = 0;
+        }
+    }
+
+    jpFree(root);
+    return ok;
+}
+
+int rommodRequest(const char *name)
+{
+    char jsonPath[1024];
+    u8 *js, *rom;
+    u32 jsSize, romSize;
+
+    if (!name || !*name)
+        return 0; /* no mod: everything stays a no-op */
+
+    snprintf(jsonPath, sizeof(jsonPath), "mods/%s/mod.json", name);
+    if (!rommodFindDataFile(jsonPath, jsonPath, sizeof(jsonPath))) {
+        sysLogPrintf(LOG_ERROR,
+                     "rommod: mods/%s/mod.json not found (run tools_pc/"
+                     "modprepare.py first; searched $S/, $E/, ./)", name);
+        return -1;
+    }
+
+    if (!rommodReadFile(jsonPath, &js, &jsSize)) {
+        sysLogPrintf(LOG_ERROR, "rommod: cannot read %s", jsonPath);
+        return -1;
+    }
+    if (!rommodParseManifest(jsonPath, js, jsSize)) {
+        free(js);
+        return -1;
+    }
+    free(js);
+
+    if (!s_romSize || !s_baseRomSize) {
+        sysLogPrintf(LOG_ERROR, "rommod: manifest missing rom_size/base_rom_size");
+        return -1;
+    }
+    if (!rommodReadFile(s_romPath, &rom, &romSize)) {
+        sysLogPrintf(LOG_ERROR, "rommod: cannot read mod ROM %s", s_romPath);
+        return -1;
+    }
+    if (romSize != s_romSize) {
+        sysLogPrintf(LOG_ERROR, "rommod: %s is %u bytes, manifest says %u",
+                     s_romPath, romSize, s_romSize);
+        free(rom);
+        return -1;
+    }
+    static const u8 magic[4] = { 0x80, 0x37, 0x12, 0x40 };
+    if (memcmp(rom, magic, 4) != 0) {
+        sysLogPrintf(LOG_ERROR, "rommod: %s: bad N64 magic", s_romPath);
+        free(rom);
+        return -1;
+    }
+
+    snprintf(s_name, sizeof(s_name), "%s", name);
+    s_romImg = rom;
+    s_active = 1;
+
+    /* Prop pool (g_Props): Setup Editor mods built for the 8 MB Expansion
+     * Pak place more props than vanilla's 600 (GF64 Dam exhausts it; the
+     * mod's own code raises the pool). Link more slots only for a mod. */
+    g_MaxProps = s_propLimit ? s_propLimit : ROMMOD_DEFAULT_PROPS;
+    if (g_MaxProps > PORT_PROPS_CEIL)
+        g_MaxProps = PORT_PROPS_CEIL;
+    if (g_MaxProps < MAX_PROPS)
+        g_MaxProps = MAX_PROPS;
+    sysLogPrintf(LOG_INFO,
+                 "rommod: mod '%s' requested (ROM %u bytes, base %u; %d raw "
+                 "file rows, %d sidecar rows, %d audio redirects)",
+                 s_name, s_romSize, s_baseRomSize, s_fileCount,
+                 s_sidecarCount, s_redirectCount);
+    return 0;
+}
+
+unsigned int rommodReserveSize(void)
+{
+    return s_active ? s_texReserve + s_romSize + s_sideTotal : 0;
+}
+
+int rommodLoadExtension(unsigned int base)
+{
+    if (!s_active)
+        return 0;
+
+    /* Texture band copy FIRST: g_Textures offsets are 24-bit and relative
+     * to the vanilla _imagesSegmentRomStart, so the band must sit within
+     * 16 MiB of it (the mod ROM copy itself is too far away). */
+    if (s_texReserve) {
+        u32 n = s_texBandSize + 0x20;
+        if (s_texBandOff + n > s_romSize)
+            n = s_romSize - s_texBandOff;
+        memset((void *)(uintptr_t)base, 0, s_texReserve);
+        memcpy((void *)(uintptr_t)base, s_romImg + s_texBandOff, n);
+        s_texBase = base;
+        base += s_texReserve;
+    }
+
+    memcpy((void *)(uintptr_t)(base), s_romImg, s_romSize);
+    free(s_romImg);
+    s_romImg = NULL;
+    s_romBase = base;
+
+    if (s_sideTotal) {
+        FSFile *f = fsOpen(s_sidePath, "rb");
+        if (!f) {
+            sysLogPrintf(LOG_ERROR, "rommod: cannot open %s", s_sidePath);
+            return 0;
+        }
+        int ok = fsRead(f, (void *)(uintptr_t)(base + s_romSize),
+                        (int32_t)s_sideTotal) == (int32_t)s_sideTotal;
+        fsClose(f);
+        if (!ok) {
+            sysLogPrintf(LOG_ERROR, "rommod: short read of %s", s_sidePath);
+            return 0;
+        }
+        s_sideBase = base + s_romSize;
+    }
+
+    sysLogPrintf(LOG_INFO, "rommod: mod ROM at 0x%llX (+ sidecars 0x%X)",
+                 (unsigned long long)s_romBase, s_sideTotal);
+    return 1;
+}
+
+unsigned int rommodTotalSize(void)
+{
+    return s_active ? s_texReserve + s_romSize + s_sideTotal : 0;
+}
+
+unsigned int rommodRomBase(void)
+{
+    return s_active ? (unsigned int)s_romBase : 0;
+}
+
+/* D409: fixed 64 KiB. Measured GF64 delta for the seven startup language
+ * banks is +0x8070 over vanilla (0xB470 vs 0x3400 inflated); the vanilla
+ * bank leaves only ~7-19 KiB headroom before the 0x38000 music heap, so any
+ * full-content mod overflows it. 64 KiB covers GF64 with margin; a mod that
+ * still overflows spins in mempAllocBytesInBank (loud heartbeat dump). */
+#define ROMMOD_PERMANENT_EXTRA_BYTES  0x10000
+
+unsigned int rommodPermanentExtra(void)
+{
+    return s_active ? ROMMOD_PERMANENT_EXTRA_BYTES : 0;
+}
+
+unsigned int rommodTextureCount(void)
+{
+    return (unsigned int)s_texCount;
+}
+
+unsigned int rommodTextureCap(unsigned int vanillaCap)
+{
+    if (!s_texTableLive)
+        return vanillaCap;
+    return ((unsigned int)s_texCount > vanillaCap) ? (unsigned int)s_texCount
+                                                   : vanillaCap;
+}
+
+/* Rewrite g_Textures from the mod's table. Runs from rommodPatchTable()
+ * (obInit), i.e. after image_entries_load() has already turned vanilla sizes
+ * into offsets, so this writes final offsets directly:
+ *   entry[i].dataoffset = (band copy - _imagesSegmentRomStart) + cumsum
+ * texLoad() then computes _imagesSegmentRomStart + offset exactly as on
+ * N64 — including the 8-byte-aligned DMA + (offset & 7) decode start, which
+ * lands on the true byte for any band alignment (GF64's is 4 mod 8).
+ * PC word layout (image.h): dataoffset bits 0-23, hitTexture 24-27,
+ * hitSound 28-31 — numerically the same as the N64 word, so the mod's hit
+ * byte is kept as-is. Detail-flag words are zeroed (GF64's 4-byte table has
+ * none). */
+_Static_assert(sizeof(struct image_entry) == 8,
+               "rommodPatchTextures writes g_Textures as u32 pairs");
+
+static void rommodPatchTextures(void)
+{
+    extern u8 _imagesSegmentRomStart;
+    int n = (s_texCount > ROMMOD_TEXNUM_REACH ? s_texCount
+                                              : ROMMOD_TEXNUM_REACH) + 1;
+    u32 *t;
+    u32 delta, off;
+    int i;
+
+    if (!s_texCount || !s_texBase)
+        return;
+    delta = (u32)(s_texBase - (uintptr_t)&_imagesSegmentRomStart);
+    if ((uintptr_t)&_imagesSegmentRomStart > s_texBase ||
+            delta + s_texBandSize > 0xFFFFFFu) {
+        sysLogPrintf(LOG_ERROR,
+                     "rommod: texture band copy out of 24-bit reach "
+                     "(delta 0x%X + 0x%X); keeping vanilla textures",
+                     delta, s_texBandSize);
+        return;
+    }
+    t = (u32 *)calloc((unsigned long long)n, sizeof(struct image_entry));
+    if (!t) {
+        sysLogPrintf(LOG_ERROR, "rommod: out of memory for the texture "
+                     "table; keeping vanilla textures");
+        return;
+    }
+    off = delta;
+    for (i = 0; i < s_texCount; i++) {
+        t[2 * i]     = (s_texWords[i] & 0xFF000000u) | off;
+        t[2 * i + 1] = 0;
+        off += s_texWords[i] & 0x7FFFFFu;
+    }
+    /* End entry (texLoad reads [n+1] for the last size) + a zero-size tail
+     * up to the texnum reach, so a texnum past the mod's table decodes as an
+     * empty texture instead of reading past the allocation. */
+    for (; i < n; i++) {
+        t[2 * i]     = off;
+        t[2 * i + 1] = 0;
+    }
+    g_Textures = (struct image_entry *)t;
+    s_texTableLive = 1;
+    sysLogPrintf(LOG_INFO,
+                 "rommod: texture table patched (%d textures, band copy at "
+                 "0x%llX, delta 0x%X)", s_texCount,
+                 (unsigned long long)s_texBase, delta);
+}
+
+/* Skeleton map for one model table: N64 skeleton address -> our compiled
+ * ModelSkeleton, learned from vanilla's own rows (vanilla row j uses N64
+ * skeleton vanSkel[j] == its compiled header's Skeleton). Must run BEFORE
+ * the table is overwritten. `hdrAt(j)` returns vanilla row j's compiled
+ * header (NULL at the terminator). */
+enum { ROMMOD_MAXSK = 64 };
+struct rommodSkelMap { u32 n64[ROMMOD_MAXSK]; ModelSkeleton *pc[ROMMOD_MAXSK];
+                       int n; };
+
+static void rommodSkelLearn(struct rommodSkelMap *m,
+                            const struct rommodModelTable *t,
+                            ModelFileHeader *(*hdrAt)(int), int cap)
+{
+    int i, k;
+    m->n = 0;
+    for (i = 0; i < t->vanSkelCount && i < cap; i++) {
+        ModelFileHeader *h = hdrAt(i);
+        if (!h)
+            break;
+        for (k = 0; k < m->n && m->n64[k] != t->vanSkel[i]; k++)
+            ;
+        if (k == m->n && m->n < ROMMOD_MAXSK) {
+            m->n64[m->n] = t->vanSkel[i];
+            m->pc[m->n++] = h->Skeleton;
+        }
+    }
+}
+
+/* Fresh PC ModelFileHeader from a mod row: counts + radius from the mod's
+ * N64 header; RootNode/Switches/Textures stay NULL — load_object_fill_header
+ * derives them at load time exactly as for a compiled header. A skeleton no
+ * vanilla row uses has no PC equivalent: fall back to the first mapped one
+ * and count it. */
+static ModelFileHeader *rommodMakeHeader(const struct rommodModelRow *r,
+                                         const struct rommodSkelMap *m,
+                                         int *unmapped)
+{
+    ModelFileHeader *h = (ModelFileHeader *)calloc(1, sizeof(*h));
+    int k;
+    if (!h)
+        return NULL;
+    for (k = 0; k < m->n && m->n64[k] != r->sk; k++)
+        ;
+    if (k == m->n) {
+        k = 0;
+        (*unmapped)++;
+    }
+    h->Skeleton = m->pc[k];
+    h->numSwitches = (s16)r->ns;
+    h->numMatrices = (s16)r->nm;
+    h->BoundingVolumeRadius = r->radius;
+    h->numRecords = (s16)r->nr;
+    h->numtextures = (s16)r->nt;
+    return h;
+}
+
+static ModelFileHeader *rommodPropHdr(int i) { return PitemZ_entries[i].header; }
+static ModelFileHeader *rommodChrHdr(int i)  { return c_item_entries[i].header; }
+
+/* Rebuild PitemZ_entries from the mod's item table (props). */
+static void rommodPatchProps(void)
+{
+    struct rommodSkelMap m;
+    ItemModelFileRecord *tbl;
+    int unmapped = 0, i;
+
+    if (!s_propTbl.count)
+        return;
+    rommodSkelLearn(&m, &s_propTbl, rommodPropHdr, g_PitemZCount);
+    if (!m.n) {
+        sysLogPrintf(LOG_ERROR, "rommod: no prop skeletons mapped; keeping "
+                     "vanilla props");
+        return;
+    }
+    tbl = (ItemModelFileRecord *)calloc(
+        (unsigned long long)(s_propTbl.count + 1), sizeof(*tbl));
+    if (!tbl)
+        return;
+    for (i = 0; i < s_propTbl.count; i++) {
+        const struct rommodModelRow *r = &s_propTbl.rows[i];
+        ModelFileHeader *h = rommodMakeHeader(r, &m, &unmapped);
+        if (!h)
+            return;
+        tbl[i].header = h;
+        tbl[i].filename = r->name;
+        tbl[i].scale = r->scale;
+    }
+    /* Terminator: NULL header, like vanilla's last row. */
+    tbl[i].header = NULL;
+    tbl[i].filename = "";
+    tbl[i].scale = 1.0f;
+    PitemZ_entries = tbl;
+    g_PitemZCount = s_propTbl.count + 1;
+    sysLogPrintf(LOG_INFO, "rommod: item table rebuilt (%d props, %d "
+                 "skeletons mapped, %d unmapped)", s_propTbl.count, m.n,
+                 unmapped);
+}
+
+/* Rebuild c_item_entries from the mod's Guard List (bodies + heads). */
+static void rommodPatchChrs(void)
+{
+    struct rommodSkelMap m;
+    struct ChrModelFileRecord *tbl;
+    int unmapped = 0, i;
+
+    if (!s_chrTbl.count)
+        return;
+    rommodSkelLearn(&m, &s_chrTbl, rommodChrHdr, ROMMOD_MAX_MODEL_ROWS);
+    if (!m.n) {
+        sysLogPrintf(LOG_ERROR, "rommod: no chr skeletons mapped; keeping "
+                     "vanilla bodies");
+        return;
+    }
+    /* +1: a zeroed {0, 0, 1.0, 0.0, ...} end row, like vanilla's. */
+    tbl = (struct ChrModelFileRecord *)calloc(
+        (unsigned long long)(s_chrTbl.count + 1), sizeof(*tbl));
+    if (!tbl)
+        return;
+    for (i = 0; i < s_chrTbl.count; i++) {
+        const struct rommodModelRow *r = &s_chrTbl.rows[i];
+        ModelFileHeader *h = rommodMakeHeader(r, &m, &unmapped);
+        if (!h)
+            return;
+        tbl[i].header = h;
+        tbl[i].filename = r->name;
+        tbl[i].scale = r->scale;
+        tbl[i].pov = r->pov;
+        tbl[i].isMale = (u8)r->male;
+        tbl[i].hasHead = (u8)r->head;
+    }
+    tbl[i].scale = 1.0f;
+    c_item_entries = tbl;
+    sysLogPrintf(LOG_INFO, "rommod: guard list rebuilt (%d bodies/heads, %d "
+                 "skeletons mapped, %d unmapped)", s_chrTbl.count, m.n,
+                 unmapped);
+}
+
+/* Apply the mod's levelinfotable rows (bg/stan file names, world scale,
+ * visibility), matched by level ID. The table has the same row count in
+ * every GE ROM; rows are updated in place, never added. */
+static void rommodPatchLevels(void)
+{
+    int n = 0;
+    for (int i = 0; i < s_levelCount; i++) {
+        const struct rommodLevelRow *r = &s_levels[i];
+        /* No terminator row: the table ends with the LEVELID_MAX entry. */
+        for (int j = 0; ; j++) {
+            if (levelinfotable[j].levelID != r->level) {
+                if (levelinfotable[j].levelID == LEVELID_MAX)
+                    break;
+                continue;
+            }
+            levelinfotable[j].bg_seg_filename = r->bg;
+            levelinfotable[j].bg_stan_filename = r->stan;
+            levelinfotable[j].levelscale = r->scale;
+            levelinfotable[j].visibility = r->vis;
+            levelinfotable[j].unknownfloat = r->unk;
+            n++;
+            break;
+        }
+    }
+    if (s_levelCount)
+        sysLogPrintf(LOG_INFO, "rommod: level table patched (%d/%d rows)",
+                     n, s_levelCount);
+}
+
+/* Apply the mod's fog_tables (per-level fog distances, visibility, sky and
+ * water). Pointer-free rows, overwritten in place: the mod's row count
+ * (incl. the Id-0 end row) must fit vanilla's, else the table is left alone
+ * and the mismatch reported (a larger table would need the pointer
+ * treatment the model tables get). */
+static void rommodPatchFog(void)
+{
+    if (!s_fogCount)
+        return;
+    if (s_fogCount > s_fogVanillaRows) {
+        sysLogPrintf(LOG_ERROR, "rommod: mod fog table has %d rows, vanilla "
+                     "%d; keeping vanilla fog", s_fogCount, s_fogVanillaRows);
+        return;
+    }
+    for (int i = 0; i < s_fogCount; i++) {
+        const double *f = s_fog[i];
+        EnvironmentRecord *e = &fog_tables[i];
+        e->Id = (u32)f[0];
+        e->Visibility.BlendMultiplier = (f32)f[1];
+        e->Visibility.FarFog = (f32)f[2];
+        e->Visibility.Nfd.NearFog = (f32)f[3];
+        e->Visibility.Nfd.MaxVisRange = (f32)f[4];
+        e->Visibility.Nfd.MaxObfuscationRange = (f32)f[5];
+        e->Visibility.MinVisrange = (f32)f[6];
+        e->Visibility.Intensity = (u32)f[7];
+        e->Fog.DifferenceFromFarIntensity = (s32)f[8];
+        e->Fog.FarIntensity = (s32)f[9];
+        e->Sky.Red = (u8)f[10];
+        e->Sky.Green = (u8)f[11];
+        e->Sky.Blue = (u8)f[12];
+        e->Sky.Clouds = (u8)f[13];
+        e->Sky.CloudRepeat = (f32)f[14];
+        e->Sky.SkyImageId = (s16)f[15];
+        e->Sky.CloudRed = (f32)f[16];
+        e->Sky.CloudGreen = (f32)f[17];
+        e->Sky.CloudBlue = (f32)f[18];
+        e->Sky.IsWater = (u8)f[19];
+        e->Sky.WaterRepeat = (f32)f[20];
+        e->Sky.WaterImageId = (s16)f[21];
+        e->Sky.WaterRed = (f32)f[22];
+        e->Sky.WaterGreen = (f32)f[23];
+        e->Sky.WaterBlue = (f32)f[24];
+        e->Sky.WaterConcavity = (f32)f[25];
+    }
+    sysLogPrintf(LOG_INFO, "rommod: fog table patched (%d rows)",
+                 s_fogCount);
+}
+
+void rommodPatchTable(void)
+{
+    int hit = 0, bad = 0;
+
+    if (s_patched || !s_active)
+        return;
+    s_patched = 1;
+
+    /* Raw-class rows: serve from the mod ROM copy at its own offsets. */
+    for (int i = 0; i < s_fileCount; i++) {
+        const struct rommodFileRow *r = &s_files[i];
+        if (r->table_index <= 0 || r->table_index >= file_entry_max) {
+            bad++;
+            continue;
+        }
+        file_resource_table[r->table_index].hw_address =
+            (u8 *)(s_romBase + r->off);
+        resource_lookup_data_array[r->table_index].rom_size = r->size;
+        if (r->rename)
+            file_resource_table[r->table_index].filename = r->rename;
+        hit++;
+    }
+
+    /* Sidecar-class rows: PC-converted image, same pattern as pcmodels. */
+    int hdrPatched = 0;
+    for (int i = 0; i < s_sidecarCount; i++) {
+        const struct rommodSideRow *r = &s_sidecars[i];
+        if (r->table_index <= 0 || r->table_index >= file_entry_max) {
+            bad++;
+            continue;
+        }
+        file_resource_table[r->table_index].hw_address =
+            (u8 *)(s_sideBase + r->offset);
+        resource_lookup_data_array[r->table_index].rom_size = r->size;
+        if (r->rename)
+            file_resource_table[r->table_index].filename = r->rename;
+        hit++;
+
+        /* D412: apply the mod's MODELFILEHEADER counts. The sidecar image
+         * was laid out with R0 = 8*NS + 12*NT; objecthandler_2.c derives
+         * Switches/Textures/RootNode from the header, so a remodeled file
+         * (mod-patched NS/NT) needs them applied here or the root node is
+         * mis-located. Vanilla-count rows are no-op writes. */
+        if (r->ns >= 0 && r->nt >= 0 &&
+                r->table_index < rommod_header_slot_count) {
+            struct ModelFileHeader *h = rommod_header_slot[r->table_index];
+            if (h) {
+                h->numSwitches = (s16)r->ns;
+                h->numtextures = (s16)r->nt;
+                hdrPatched++;
+            }
+        }
+    }
+
+    rommodPatchTextures();
+    rommodPatchProps();
+    rommodPatchChrs();
+    rommodPatchLevels();
+    rommodPatchFog();
+    /* Per-level memory tokens (-ma room heap, -mgfx/-mvtx/-mt buffers):
+     * Expansion-Pak mods raise them for heavier levels. Matched by row id;
+     * read by boss.c at every stage load (and the PC -level_XX injection),
+     * all after obInit(). */
+    if (s_memCount) {
+        int n = 0;
+        for (int i = 0; i < s_memCount; i++) {
+            for (int k = 0; memallocstringtable[k].id != 0; k++) {
+                if (memallocstringtable[k].id == s_mem[i].id) {
+                    memallocstringtable[k].string = s_mem[i].tokens;
+                    n++;
+                    break;
+                }
+            }
+        }
+        sysLogPrintf(LOG_INFO, "rommod: memory tokens patched (%d/%d rows)",
+                     n, s_memCount);
+    }
+    /* Body/head lists index the (rebuilt) Guard List; the game counts them
+     * in reset_counter_rand_body_head() (boss.c), after obInit(). */
+    if (s_bodies) {
+        list_of_bodies = s_bodies;
+        random_male_heads = s_maleHeads;
+        random_female_heads = s_femaleHeads;
+        sysLogPrintf(LOG_INFO, "rommod: body/head lists replaced");
+    }
+
+    if (bad)
+        sysLogPrintf(LOG_WARNING,
+                     "rommod: %d row(s) outside the file table ignored", bad);
+    sysLogPrintf(LOG_INFO,
+                 "rommod: table patched (%d entries, %d model headers, "
+                 "for '%s')", hit, hdrPatched, s_name);
+}
+
+unsigned int rommodRedirectCartAddr(unsigned int srcPA, unsigned int size)
+{
+    if (!s_active || !s_redirectCount)
+        return 0;
+    for (int i = 0; i < s_redirectCount; i++) {
+        const struct rommodRedirect *r = &s_redirects[i];
+        unsigned int vanStart = ROMMOD_CART_BASE + r->vanOff;
+        if (srcPA >= vanStart && srcPA + size <= vanStart + r->size)
+            return (unsigned int)s_romBase + r->modOff +
+                   (srcPA - vanStart);
+    }
+    return 0;
+}
