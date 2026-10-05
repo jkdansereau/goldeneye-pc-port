@@ -56,6 +56,12 @@ struct TextureCacheValue {
     uint32_t texture_id;
     uint8_t cms, cmt;
     bool linear_filter;
+    // D535: texture-pack replacement uploads always generate a mip chain,
+    // and the sampler must use it (minified 4x+ pack content aliases badly
+    // with base-level-only GL_LINEAR -- the "line artifact" banding).
+    // Vanilla nodes keep the tex_lod value; the vertex pass compares this
+    // so a pack/vanilla bind swap re-sets the min filter.
+    bool sampler_mips = false;
 
     std::list<struct TextureCacheMapIter>::iterator lru_location;
 };

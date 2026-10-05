@@ -786,6 +786,7 @@ static bool gfx_texture_cache_lookup(int i, const TextureCacheKey& key) {
     it = gfx_texture_cache.map.insert(std::make_pair(key, TextureCacheValue())).first;
     TextureCacheNode* node = &*it;
     node->second.texture_id = texture_id;
+    node->second.sampler_mips = rdp.tex_lod;   /* D535: pack branch may override to true */
     node->second.lru_location = gfx_texture_cache.lru.insert(gfx_texture_cache.lru.end(), { it });
 
     gfx_rapi->select_texture(i, texture_id, false);
@@ -1273,6 +1274,7 @@ static void import_texture(int i, int tile, bool importReplacement) {
     const RawTexMetadata* metadata = &loaded_texture.raw_tex_metadata;
     const uint8_t* orig_addr = loaded_texture.addr;
     SUPPORT_CHECK(orig_addr);
+    texpackBeginImport(orig_addr);   /* D535: GE_TEXDUMP texnum naming (gfx_opengl.cpp) */
 
     TextureCacheKey key;
     if (fmt == G_IM_FMT_CI) {
@@ -1341,7 +1343,7 @@ static void import_texture(int i, int tile, bool importReplacement) {
     const uint8_t* texpack_px = nullptr;
     int texpack_w = 0, texpack_h = 0;
     {
-        const int tn = texpackTexNumFor(orig_addr);
+        const int tn = texpackCurrentTexNum();   /* set by texpackBeginImport above */
         if (tn >= 0) {
             const uint8_t* px = texpackReplacement(tn, &texpack_w, &texpack_h);
             if (px) {
@@ -1367,8 +1369,21 @@ static void import_texture(int i, int tile, bool importReplacement) {
         const size_t need = (size_t)texpack_w * (size_t)texpack_h * 4;
         if (need <= tex_upload_buffer_size &&
             texpack_w <= max_tex_size_cached && texpack_h <= max_tex_size_cached) {
+            /* D535: a pack replacement is uploaded with a generated mip
+             * chain unconditionally -- pack content is Nx larger than the
+             * N64 original and minified Nx harder on screen, so
+             * base-level-only GL_LINEAR (the in-level tex_lod=0 default)
+             * aliases into regular banding ("line artifacts"). Mips are
+             * a port-layer/sampler decision only: vanilla nodes and the
+             * vanilla upload path are untouched. */
             memcpy(tex_upload_buffer, texpack_px, need);
-            gfx_rapi->upload_texture(tex_upload_buffer, texpack_w, texpack_h, rdp.tex_lod);
+            gfx_rapi->upload_texture(tex_upload_buffer, texpack_w, texpack_h, true);
+            if (rendering_state.textures[i]) {
+                rendering_state.textures[i]->second.sampler_mips = true;
+                /* the cache-miss path above bound the sampler with the
+                 * tex_lod (false) value; re-set it for the mip chain */
+                gfx_rapi->set_sampler_parameters(i, false, 0, 0, true);
+            }
             return;
         }
         static int texpack_toobig = 0;
@@ -3601,13 +3616,20 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
 
             if (rendering_state.textures[i]) {
                 bool linear_filter = (rdp.other_mode_h & (3U << G_MDSFT_TEXTFILT)) != G_TF_POINT;
+                /* D535: pack replacement textures sample through their
+                 * generated mip chain (sampler_mips), even in-level where
+                 * tex_lod is 0; the mip state is compared so a bind swap
+                 * between pack and vanilla nodes re-sets the min filter. */
+                bool sampler_mips = rdp.tex_lod || rendering_state.textures[i]->second.sampler_mips;
                 if (linear_filter != rendering_state.textures[i]->second.linear_filter ||
-                    cms != rendering_state.textures[i]->second.cms || cmt != rendering_state.textures[i]->second.cmt) {
+                    cms != rendering_state.textures[i]->second.cms || cmt != rendering_state.textures[i]->second.cmt ||
+                    sampler_mips != rendering_state.textures[i]->second.sampler_mips) {
                     gfx_flush();
-                    gfx_rapi->set_sampler_parameters(i, linear_filter, cms, cmt, rdp.tex_lod);
+                    gfx_rapi->set_sampler_parameters(i, linear_filter, cms, cmt, sampler_mips);
                     rendering_state.textures[i]->second.linear_filter = linear_filter;
                     rendering_state.textures[i]->second.cms = cms;
                     rendering_state.textures[i]->second.cmt = cmt;
+                    rendering_state.textures[i]->second.sampler_mips = sampler_mips;
                 }
             }
 

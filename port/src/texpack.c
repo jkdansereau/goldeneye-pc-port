@@ -14,6 +14,7 @@
  * cache FIFO simple. */
 
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <pthread.h>
@@ -65,9 +66,12 @@ void texpackRegister(const void *data, int texnum)
     size_t i;
     uintptr_t a;
 
-    if (!g_enabled || data == NULL)
+    if (data == NULL)
         return;
 
+    /* The registry is always on (a hash probe + one mutex, called from
+     * texLoad) so the GE_TEXDUMP texnum naming and the GE_TEXNUMDUMP
+     * authoring workflow work even when no pack is selected. */
     a = regNormalise(data);
     i = regHash(a) & TEXPACK_SLOTMASK;
     pthread_mutex_lock(&g_lock);
@@ -76,6 +80,20 @@ void texpackRegister(const void *data, int texnum)
     g_reg[i].key = data;
     g_reg[i].texnum = texnum;
     pthread_mutex_unlock(&g_lock);
+
+    /* GE_TEXNUMDUMP: pack-authoring log -- every (address, texnum) pair as
+     * it is registered, so a GE_TEXDUMP run can be mapped back to texture
+     * numbers offline (the dumper half of ROADMAP #100). */
+    {
+        static int ge_tndump = -1;
+        if (ge_tndump < 0) ge_tndump = getenv("GE_TEXNUMDUMP") != NULL;
+        if (ge_tndump) {
+            static FILE* f = NULL;
+            if (!f && (f = fopen("texdump/texnumd.log", "a")) != NULL) {}
+            if (f)
+                fprintf(f, "%08lx  tn=%d\n", (unsigned long)regNormalise(data), texnum);
+        }
+    }
 }
 
 int texpackTexNumFor(const void *addr)
@@ -84,7 +102,7 @@ int texpackTexNumFor(const void *addr)
     uintptr_t raw, a;
     int tn = -1;
 
-    if (!g_enabled || addr == NULL)
+    if (addr == NULL)
         return -1;
 
     raw = (uintptr_t)addr;
@@ -107,6 +125,24 @@ int texpackTexNumFor(const void *addr)
 int texpackEnabled(void)
 {
     return g_enabled;
+}
+
+/* --- import context (texnum naming of GE_TEXDUMP PPMs) ------------------
+ * import_texture (gfx_pc.cpp) calls texpackBeginImport() with the address
+ * it is about to import; the GL upload layer (gfx_opengl.cpp) reads it back
+ * to name its PPM dumps <texnum>.ppm instead of sequence numbers. Same
+ * render thread, strictly synchronous -- no locking. */
+
+static int s_import_tn = -1;
+
+void texpackBeginImport(const void *addr)
+{
+    s_import_tn = texpackTexNumFor(addr);
+}
+
+int texpackCurrentTexNum(void)
+{
+    return s_import_tn;
 }
 
 /* --- pack directory + decode cache --------------------------------------- */

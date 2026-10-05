@@ -49,6 +49,15 @@ const uint8_t *texpackReplacement(int texnum, int *outWidth, int *outHeight);
 /* "1" while a pack is selected, "0" otherwise (log/diagnostic helper). */
 int texpackEnabled(void);
 
+/* Import context for the GE_TEXDUMP PPM naming (gfx_opengl.cpp): called by
+ * import_texture with the address it is about to import, read back at the
+ * GL upload to name the dump <texnum>.ppm. Same render thread, synchronous.
+ * GE_TEXNUMDUMP=1 additionally appends every registered (address, texnum)
+ * pair to texdump/texnumd.log -- the pack-authoring dumper half of
+ * ROADMAP #100 (map a GE_TEXDUMP run back to texture numbers offline). */
+void texpackBeginImport(const void *addr);
+int  texpackCurrentTexNum(void);
+
 #ifdef __cplusplus
 }
 #endif
