@@ -847,7 +847,7 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D533 | **The probe-doc drift that would have failed CI, plus three tracked-file accuracy/hygiene fixes (release-sweep spot-check)** — release gate (P12 U2/U6/U7 spot-checks); full `## D533` entry at file tail | FIXED 2026-10-05 (`GE-ENV-PROBES.md` missing the `GE_D526` family → `gen_env_probes.py --check` rc 1 = a CI-failing step; `build-pc.sh` local MSYS2 root in two messages; `docs/fidelity.md` og line; release-notes gate paragraph quoted a pre-D531 spread) |
 | D534 | **Pre-release review of the 2026-10-05 local batch — Ctrl-C in the golden gate could leave the user's save replaced, plus doc accuracy fixes** — release gate; full `## D534` entry at file tail | FIXED 2026-10-05 (`verify.sh`/`capture_p7.sh` INT/TERM trap; release-notes linux-gate wording; dead `security-and-fidelity-status.md` links; future-dated `2026-10-07` labels normalised; D526 probe dangling-else; verify.sh usage range) |
 | D540 | **Fog rework (Deck playtest): ground fog chunked (D503 snap) and cycled light/dark at Bond's feet (behind-camera vertex fog), sky horizon fade squeezed (perspective shade), fog tied to Draw distance** — full `## D540` entry at file tail | FIXED 2026-10-05 (port: exact per-pixel fog, snap off, noperspective shade, new `Video.FogDistance` default 1.0x = N64 (far clip = min(Fog, Draw) x authored), Draw/Fog distance live; maintainer A/B vs 1964 OK; goldens re-based win/linux/deck); Deck re-check owed |
-| D535 | **HD texture packs (first stage) — `Video.TexturePack` selects a `<texnum>.png` directory; the renderer substitutes pack images at texture import, keyed on the texture number the game knows** — ROADMAP #100 first stage (feature/texpack worktree); 1-line `#ifdef PORT` texLoad hook (rule 2, sign-off requested) + port-only registry/PNG-decoder/import substitution | IMPLEMENTED 2026-10-06 (`port/src/texpack.c`, `port/src/pngread.c`, `gfx_pc.cpp` import, `Video.TexturePack` option; A/B-verified on -level_09; default inert; stage limitations listed in the entry) |
+| D535 | **HD texture packs (first stage) — `Video.TexturePack` selects a `<texnum>.png` directory; the renderer substitutes pack images at texture import, keyed on the texture number the game knows** — ROADMAP #100 first stage (feature/texpack worktree); 1-line `#ifdef PORT` texLoad hook (rule 2, sign-off requested) + port-only registry/PNG-decoder/import substitution | IMPLEMENTED 2026-10-06 (`port/src/texpack.c`, `port/src/pngread.c`, `gfx_pc.cpp` import, `Video.TexturePack` option; A/B-verified on -level_09; default inert; stage limitations listed in the entry). Session 2 (2026-10-06): texnum dumper (GE_TEXNUMDUMP + texnum-named PPM/RGBA dumps), always-on registry, pack mipmaps ("line artifact" fix), Lanczos authoring tools |
 | D407 | **Tanks cannot be boarded/exited on PC — the v0.4.0 use/reload split (D378/D393) removed the B-button tap the engine's tank handlers in `bondview2.c` consume (user report 2026-09-28, Runway/Streets)** — full `## D407` entry at file tail | PARTIAL (fix landed in v0.4.0, port-only): present `GE_CONT_B` on the use (E / pad A) rising edge only while `g_PlayerIsInTank == 1` or `g_BondCanEnterTank != 0`; E keeps its D378 no-reload-fallback semantics elsewhere, N64 layout unaffected. D407(b) same cycle: front PC Options page-edge highlight clamp + mouse-wheel / W-S paging (wheel queue consumed on the menu, D223); its wheel mapping shipped inverted and was fixed to match W/S (wheel up = step up). D407(c): board-animation lockout, menu-accept B gate in tank states, in-tank aim routed through the legacy velocity stick + `Input.TankAimScale` knob. RESOLVED 2026-09-28: all port-only (src/game zero-diff), 10 TANKDBG probes stripped, release binary verified clean, user live tank drive signed off (board + exit OK, aim feel good). |
 | D408 | **`Game.SkipIntro` skips the post-mission failure dossier: with it on, entering a level then aborting (watch Z+A) or dying (KIA) returns straight to the menus — no REPORT / "Mission status: KILLED IN ACTION / ABORTED" screen** (user report 2026-09-28; save/AllUnlocked ruled out) — full `## D408` entry at file tail | OPEN (cosmetic, not root-caused past the handoff site). v0.4.0 decision: SkipIntro stays EXPERIMENTAL / not recommended for regular users — F10 row relabelled "Skip intro (EXPERIMENTAL)". |
 | D409 | **Mod-loader M1: PERMANENT memory bank must grow for a drop-in mod's language/text banks** (`rommodPermanentExtra`, fixed 64 KiB; measured GF64 delta for the seven startup language files) — full `## D409` entry at file tail | RESOLVED (M1, port-only) |
@@ -21010,3 +21010,78 @@ art is out of scope this stage; decode is synchronous on the render
 thread (first-use stall per file, ~1–3 ms); no F10 options row yet
 (string options have no options-overlay row — follow-up); rice-pack
 (rice→texnum) support is the next stage, per the dabs reference.
+
+---
+
+### Session 2 (2026-10-06): pack-authoring dumper, alpha-true dumps, and the "line artifact" fix
+
+**Texnum dumper (ROADMAP #100's dumper half).** The registry is now
+always-on (`texpackRegister`/`texpackTexNumFor` no longer gated on a
+selected pack — one hash probe + mutex per texLoad; only the pixel
+swap in `texpackReplacement` stays gated), and two things were added:
+
+- `GE_TEXNUMDUMP=1` appends every `(address, texnum)` pair to
+  `texdump/texnumd.log` at registration — the offline map that turns a
+  `GE_TEXDUMP` run into a pack-authoring job list.
+- `texpackBeginImport(addr)` / `texpackCurrentTexNum()` (import context
+  on the render thread, strictly synchronous, zero locking): 
+  `import_texture` records the address it is about to import, and the
+  GL upload layer (`gfx_opengl.cpp`) names its `GE_TEXDUMP` PPMs
+  `texdump/NNNN.ppm` (texnum) for registered pool textures instead of
+  the `tNNN_WxH_mipN` sequence name; unregistered/C-array textures and
+  the fire-shape branch keep the old names.
+
+**Alpha-true dump sidecar.** The PPM writer has no alpha channel, and
+the pack-authoring tool initially flattened every pixel to A=255 —
+which silently destroyed vanilla 32-bit cutout alpha (arrow HUD quads,
+cactus leaves). The texnum-named dump now also writes a raw RGBA32
+sidecar `texdump/NNNN.rgba` (`GE1\nW H\n` + w*h*4 bytes); the
+authoring tool prefers it and falls back to the PPM (A=255
+interleaved) only when the sidecar is absent.
+
+**The "line artifacts" (4x pack looked wrong) — root cause + fix.**
+Three separate bugs, in order of discovery:
+
+1. *UV scale bug (introduced, then reverted):* a per-tile float UV
+   multiplier (`tpack_su/sv = pack_dim / orig_dim`, applied to the
+   vertex-pass UVs) assumed the GL image size had to be folded into
+   the UV range. It did not — the vertex pass normalises by the N64
+   texel count (`tex_width` from the tile line-size), and a wrapping
+   tile's GL repeat period grows with the uploaded image size,
+   cancelling the texel growth exactly. The multiplier therefore
+   made every replaced surface Nx denser (the "line artifacts" of
+   the first 4x test). Reverted at all four sites; the pack branch
+   comment records why. (The 1x A/B: with UV scaling off and an
+   alpha-true pack, 0 texnums differ at the dump level and the
+   frame diff drops to a sub-2-level cactus-region remnant.)
+2. *Nearest-neighbour upscale grid:* N64 textures are 16–64 px and
+   most surfaces are **magnified** on screen. GL_LINEAR interpolates
+   the small originals smoothly; a 4x NN pack turns each texel into a
+   hard 4-px block, so the wall (a 32x32 original) showed a ~9-px
+   square grid at mid-range. Fix: the authoring tool's default
+   upscale is now **Lanczos-3** (separable 2x steps, pure stdlib;
+   `--nn` keeps the blocky look).
+3. *Minification aliasing:* in-level `tex_lod` is 0, so the vanilla
+   sampler is base-level-only GL_LINEAR; a 4x pack image minifies
+   4x harder and aliases into regular banding even with smooth
+   content. Fix (port-only, pack-only): pack replacements always
+   upload with a generated mip chain (`upload_texture(..., true)`) and
+   the cache node's new `sampler_mips` flag forces the MIPMAP min
+   filter (compared in the vertex pass so a pack/vanilla bind swap
+   re-sets it). Vanilla nodes and the vanilla upload path are
+   untouched (vanilla `sampler_mips` = `rdp.tex_lod` as before).
+
+**Result:** 4x Lanczos pack on `-level_09` frame 100 vs vanilla:
+mean abs diff 1.31/channel (the banded 4x NN build was ~11); no
+visible artifacts at the cactus/wall/panel regions. A
+procedurally-authored 1024x1024 demo pack (`testhd`, walls 0295/0259
+with seams/rivets/grain/scratches) shows the authored-detail
+"HD pack" look in-engine — the port needed nothing further for it.
+
+**Pack-authoring tools (`tools_pc/`, stdlib-only):**
+`texpack_from_dumps.py` (texdump dir -> pack dir; `.rgba` sidecars
+preferred, PPM fallback; Lanczos-3 default, `--nn` option; scale must
+be a power of two) and `texpack_demo_hd.py` (same pipeline, but the
+listed texnums get a procedurally *authored* 1024x1024 texture —
+seams/rivets/grain/AO/scratches composited over the smooth upscale —
+as a stand-in for hand-drawn HD art).
