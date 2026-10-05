@@ -848,6 +848,7 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D534 | **Pre-release review of the 2026-10-05 local batch — Ctrl-C in the golden gate could leave the user's save replaced, plus doc accuracy fixes** — release gate; full `## D534` entry at file tail | FIXED 2026-10-05 (`verify.sh`/`capture_p7.sh` INT/TERM trap; release-notes linux-gate wording; dead `security-and-fidelity-status.md` links; future-dated `2026-10-07` labels normalised; D526 probe dangling-else; verify.sh usage range) |
 | D540 | **Fog rework (Deck playtest): ground fog chunked (D503 snap) and cycled light/dark at Bond's feet (behind-camera vertex fog), sky horizon fade squeezed (perspective shade), fog tied to Draw distance** — full `## D540` entry at file tail | FIXED 2026-10-05 (port: exact per-pixel fog, snap off, noperspective shade, new `Video.FogDistance` default 1.0x = N64 (far clip = min(Fog, Draw) x authored), Draw/Fog distance live; maintainer A/B vs 1964 OK; goldens re-based win/linux/deck); Deck re-check owed |
 | D535 | **HD texture packs (first stage) — `Video.TexturePack` selects a `<texnum>.png` directory; the renderer substitutes pack images at texture import, keyed on the texture number the game knows** — ROADMAP #100 first stage (feature/texpack worktree); 1-line `#ifdef PORT` texLoad hook (rule 2, sign-off requested) + port-only registry/PNG-decoder/import substitution | IMPLEMENTED 2026-10-06 (`port/src/texpack.c`, `port/src/pngread.c`, `gfx_pc.cpp` import, `Video.TexturePack` option; A/B-verified on -level_09; default inert; stage limitations listed in the entry). Session 2 (2026-10-06): texnum dumper (GE_TEXNUMDUMP + texnum-named PPM/RGBA dumps), always-on registry, pack mipmaps ("line artifact" fix), Lanczos authoring tools |
+| D536 | **Rice texture packs (GLideN64/RT64 "rice"-CRC-named PNGs) map onto the port's `NNNN.png` texpack format via a ROM-side dumper + pack importer** — ROADMAP #100 rice-pack stage (feature/texpack worktree); tooling only, no port C changes; full `## D536` entry at file tail | TOOLING LANDED 2026-10-06 (`tools_pc/texpack/rice_dumper.py` + `rice_pack_import.py`; the pack CRC is the GlideHQ/PD **big-endian-word** RiceCRC32 — the GLideN64/RT64 LE variant is a 0-hit trap — over 8-aligned, N64-swapped (lod>0) pool bytes; 3-field key `crc#2#siz` is an unambiguous join; GoldenEye-007-HD: 251/555 CI textures joined; 304 recompile-side + non-CI stages owed) |
 | D407 | **Tanks cannot be boarded/exited on PC — the v0.4.0 use/reload split (D378/D393) removed the B-button tap the engine's tank handlers in `bondview2.c` consume (user report 2026-09-28, Runway/Streets)** — full `## D407` entry at file tail | PARTIAL (fix landed in v0.4.0, port-only): present `GE_CONT_B` on the use (E / pad A) rising edge only while `g_PlayerIsInTank == 1` or `g_BondCanEnterTank != 0`; E keeps its D378 no-reload-fallback semantics elsewhere, N64 layout unaffected. D407(b) same cycle: front PC Options page-edge highlight clamp + mouse-wheel / W-S paging (wheel queue consumed on the menu, D223); its wheel mapping shipped inverted and was fixed to match W/S (wheel up = step up). D407(c): board-animation lockout, menu-accept B gate in tank states, in-tank aim routed through the legacy velocity stick + `Input.TankAimScale` knob. RESOLVED 2026-09-28: all port-only (src/game zero-diff), 10 TANKDBG probes stripped, release binary verified clean, user live tank drive signed off (board + exit OK, aim feel good). |
 | D408 | **`Game.SkipIntro` skips the post-mission failure dossier: with it on, entering a level then aborting (watch Z+A) or dying (KIA) returns straight to the menus — no REPORT / "Mission status: KILLED IN ACTION / ABORTED" screen** (user report 2026-09-28; save/AllUnlocked ruled out) — full `## D408` entry at file tail | OPEN (cosmetic, not root-caused past the handoff site). v0.4.0 decision: SkipIntro stays EXPERIMENTAL / not recommended for regular users — F10 row relabelled "Skip intro (EXPERIMENTAL)". |
 | D409 | **Mod-loader M1: PERMANENT memory bank must grow for a drop-in mod's language/text banks** (`rommodPermanentExtra`, fixed 64 KiB; measured GF64 delta for the seven startup language files) — full `## D409` entry at file tail | RESOLVED (M1, port-only) |
@@ -21085,3 +21086,76 @@ be a power of two) and `texpack_demo_hd.py` (same pipeline, but the
 listed texnums get a procedurally *authored* 1024x1024 texture —
 seams/rivets/grain/AO/scratches composited over the smooth upscale —
 as a stand-in for hand-drawn HD art).
+
+## D536: Rice texture packs (GLideN64/RT64 "rice"-CRC-named PNGs) map onto the port's `NNNN.png` texpack format via a ROM-side dumper + pack importer — ROADMAP #100, rice-pack stage
+
+**Status:** TOOLING LANDED 2026-10-06 (`tools_pc/texpack/rice_dumper.py` + `tools_pc/texpack/rice_pack_import.py`; feature/texpack worktree). No port C changes. Validated against the `GoldenEye-007-HD` pack (RT64/`ge007.tdb` ecosystem, `rt64.json` + 2046 `GOLDENEYE#…#…png`).
+
+**The problem.** Rice packs ship one PNG per N64 texture named
+`GOLDENEYE#<crc>#<fmt>#<siz>[#<palcrc>]{_ciByRGBA,_all}.png` where `<crc>`
+is a "RiceCRC32" of the texture's base image **as it sits in RDRAM**. The
+pack targets the 1964tech recompile, so its tdb/offset identifiers are
+recompile-side and not portable to the vanilla texnums. The only portable
+join key is the rice CRC itself — so the port side must be able to *produce*
+the same identifiers from the vanilla ROM.
+
+**Domain solved (after a long 0-hit phase — the LE variant is the trap):**
+
+- The pack's CRCs are **NOT** the `RiceCRC32` you get by porting
+  GLideN64's `TxUtil.cpp` or RT64's `texture_hasher.cpp` as-is: those
+  read `*(uint32*)(src+x)` (little-endian on x86), and that variant
+  produces **0 hits** against the pack on every byte-domain combination
+  (swapped/raw × LE/BE × stride/bpl, 1744 zlib-CI textures).
+- The matching variant is the **GlideHQ / PD-dabs-mod convention**
+  (see `ge-port-reference/perfect-dark-dabs-mod/port/src/texpack.c`):
+  4-bit rotate-carry CRC, **big-endian** 32-bit reads, and a per-row
+  `wordHash` that carries into the row-end XOR
+  (`wordHash = pos ^ BE32(row+pos); crc = wordHash + rol4(crc); …
+  crc += wordHash ^ counter`).
+- Hashed bytes = the base image exactly as RDRAM holds it:
+  1. zlib-CI decode (`texInflateZlib`): ctrl/format/nc-1/nc×2-byte
+     big-endian palette, then `w`,`h`, then rarezip (`11 72` header +
+     **raw** deflate, `wbits=-15`).
+  2. `texAlignIndices` layout: rows of `ceil(nper)` bytes padded to an
+     **8-byte-aligned stride** (nper = w for 8-bit idx, `(w+1)/2` for
+     4-bit).
+  3. `texSwapAltRowBytes` **iff `ctrl & 0x3F` (lod) > 0** (odd rows,
+     32-bit word pairs; row advance `alignedwidth*4` bytes = the pool
+     stride). The recompile's copy has **no `#ifdef PORT` guard** — it
+     swaps on PC too — and the pack was dumped from the recompile, so
+     the swapped domain is the right one for lod>0 textures.
+- The hash's `rowStride` = the **pool stride (8-aligned)**, not the
+  RDP-tile `bpl` formula.
+- ID fields: `fmt` = 2 for all colour-index textures; `siz` = 1 for
+  8-bit indices (RGBA16_CI8/IA16_CI8, image formats 9/11), 0 for 4-bit
+  (10/12). The 4th field (`palcrc`) is the same hash over the first
+  `cimax+1` big-endian 16-bit palette entries — but it is **not needed
+  for the join**: no two pack textures share an image CRC (verified
+  against all 532 CI entries), so the 3-field key `crc#2#siz` is
+  unambiguous.
+- Odd-width CI4 (8 of 1744): `texAlignIndices` writes `ceil(w/ipb)`
+  bytes per row (the C loop `for(x=0;x<width;x+=ipb)`), i.e. a
+  partial last byte, not `w//2`.
+
+**Result on `GoldenEye-007-HD`:** dumper emits 1744 vanilla zlib-CI
+identifiers; importer joins 555 CI pack PNGs → **251 unique keys / 256
+files** written (fan-out to identical-content texnums, e.g. 299/300).
+The 304 unmatched pack CI textures have no vanilla-ROM texnum
+(recompile-side additions); the extension path is joining the pack's
+`ge007.tdb` offsets to the recompile's `imagelist.u.csv`
+(`GoldenEye-007-Plus/imagelist.u.csv`) — out of stage-1 scope.
+Spot checks: tex 4's image CRC **and** palcrc (`5f045394`) both equal
+the pack's own PNG name; written files are valid PNGs (e.g. 0004.png
+320×320).
+
+**Non-CI pack textures** (fmt 0/3/4: IA/RGBA/VP, 4597 entries) are not
+covered: their rice IDs come from a different byte domain (RDP-tile
+bpl, paletteless formats) and from recompile assets — stage 2, with the
+tdb/imagelist join. Model packs: separate stage (ROADMAP #100).
+
+**Tools** (stdlib-only, no machine paths):
+- `tools_pc/texpack/rice_dumper.py <rom> <imagelist.u.csv> <out.csv>` —
+  per-texnum `texnum,crc,fmt,siz,palcrc,w,h`.
+- `tools_pc/texpack/rice_pack_import.py <rice_index.csv> <packdir>
+  <outdir> [packname]` — lays out `<outdir>/<texnum:04d>.png` for
+  `port/src/texpack.c` (D535) to consume.
