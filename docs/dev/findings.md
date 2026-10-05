@@ -847,6 +847,7 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D533 | **The probe-doc drift that would have failed CI, plus three tracked-file accuracy/hygiene fixes (release-sweep spot-check)** — release gate (P12 U2/U6/U7 spot-checks); full `## D533` entry at file tail | FIXED 2026-10-05 (`GE-ENV-PROBES.md` missing the `GE_D526` family → `gen_env_probes.py --check` rc 1 = a CI-failing step; `build-pc.sh` local MSYS2 root in two messages; `docs/fidelity.md` og line; release-notes gate paragraph quoted a pre-D531 spread) |
 | D534 | **Pre-release review of the 2026-10-05 local batch — Ctrl-C in the golden gate could leave the user's save replaced, plus doc accuracy fixes** — release gate; full `## D534` entry at file tail | FIXED 2026-10-05 (`verify.sh`/`capture_p7.sh` INT/TERM trap; release-notes linux-gate wording; dead `security-and-fidelity-status.md` links; future-dated `2026-10-07` labels normalised; D526 probe dangling-else; verify.sh usage range) |
 | D540 | **Fog rework (Deck playtest): ground fog chunked (D503 snap) and cycled light/dark at Bond's feet (behind-camera vertex fog), sky horizon fade squeezed (perspective shade), fog tied to Draw distance** — full `## D540` entry at file tail | FIXED 2026-10-05 (port: exact per-pixel fog, snap off, noperspective shade, new `Video.FogDistance` default 1.0x = N64 (far clip = min(Fog, Draw) x authored), Draw/Fog distance live; maintainer A/B vs 1964 OK; goldens re-based win/linux/deck); Deck re-check owed |
+| D535 | **HD texture packs (first stage) — `Video.TexturePack` selects a `<texnum>.png` directory; the renderer substitutes pack images at texture import, keyed on the texture number the game knows** — ROADMAP #100 first stage (feature/texpack worktree); 1-line `#ifdef PORT` texLoad hook (rule 2, sign-off requested) + port-only registry/PNG-decoder/import substitution | IMPLEMENTED 2026-10-06 (`port/src/texpack.c`, `port/src/pngread.c`, `gfx_pc.cpp` import, `Video.TexturePack` option; A/B-verified on -level_09; default inert; stage limitations listed in the entry) |
 | D407 | **Tanks cannot be boarded/exited on PC — the v0.4.0 use/reload split (D378/D393) removed the B-button tap the engine's tank handlers in `bondview2.c` consume (user report 2026-09-28, Runway/Streets)** — full `## D407` entry at file tail | PARTIAL (fix landed in v0.4.0, port-only): present `GE_CONT_B` on the use (E / pad A) rising edge only while `g_PlayerIsInTank == 1` or `g_BondCanEnterTank != 0`; E keeps its D378 no-reload-fallback semantics elsewhere, N64 layout unaffected. D407(b) same cycle: front PC Options page-edge highlight clamp + mouse-wheel / W-S paging (wheel queue consumed on the menu, D223); its wheel mapping shipped inverted and was fixed to match W/S (wheel up = step up). D407(c): board-animation lockout, menu-accept B gate in tank states, in-tank aim routed through the legacy velocity stick + `Input.TankAimScale` knob. RESOLVED 2026-09-28: all port-only (src/game zero-diff), 10 TANKDBG probes stripped, release binary verified clean, user live tank drive signed off (board + exit OK, aim feel good). |
 | D408 | **`Game.SkipIntro` skips the post-mission failure dossier: with it on, entering a level then aborting (watch Z+A) or dying (KIA) returns straight to the menus — no REPORT / "Mission status: KILLED IN ACTION / ABORTED" screen** (user report 2026-09-28; save/AllUnlocked ruled out) — full `## D408` entry at file tail | OPEN (cosmetic, not root-caused past the handoff site). v0.4.0 decision: SkipIntro stays EXPERIMENTAL / not recommended for regular users — F10 row relabelled "Skip intro (EXPERIMENTAL)". |
 | D409 | **Mod-loader M1: PERMANENT memory bank must grow for a drop-in mod's language/text banks** (`rommodPermanentExtra`, fixed 64 KiB; measured GF64 delta for the seven startup language files) — full `## D409` entry at file tail | RESOLVED (M1, port-only) |
@@ -20944,3 +20945,68 @@ not wall time); the crop confirms placement and the green readout
 style. Build green. **Owed:** a live multi-minute level pass (the H:MM:SS
 format at 60+ minutes, and any overlap with other top-right content on
 a small window) -- cheap for the maintainer to eyeball.
+
+## D535: HD texture packs (first stage) — `Video.TexturePack` selects a `<texnum>.png` directory; the renderer substitutes pack images at texture import, keyed on the texture number the game knows (ROADMAP #100)
+
+**Scope:** the first stage of ROADMAP #100 (HD texture packs, post-1.0
+batch; this landed early in the `feature/texpack` worktree off
+`release/v0.4.1`). A texture pack is a sub-directory of `data/texpacks/`
+holding PNGs named `<texture-number>.png` (the 12-bit `texturenum` the
+game assigns each texture, zero-padded decimal). The new ini option
+`Video.TexturePack` (sub-directory name; empty = off) selects one; the
+port substitutes the pack's image for the ROM's decompressed texture
+wherever that number is imported.
+
+**Why the hook is in `texLoad` (the only game-code touch):** the N64
+pipeline never makes the texture number visible to the RSP — GBI carries
+pool addresses only. The game side knows the number (`tex->texturenum`,
+written at `src/game/image.c` texLoad) and the renderer sees the address
+(`import_texture`'s `orig_addr`), so one line bridges the two:
+`#ifdef PORT texpackRegister(tex->data, (s32)tex->texturenum)` after the
+pool allocation. **AGENTS rule 2:** this is a behavioral addition
+(opt-in visual replacement, not an ABI/layout edit), so it was
+implemented under the requested sign-off, behind `#ifdef PORT`, with the
+default (empty option) fully inert — the un-patched build path is
+untouched and byte-identical.
+
+**Mechanism (all in `port/`):**
+- `port/src/texpack.c` — address→texnum registry (open-addressing,
+  insert/update only: the texture pool is a ring, so recycled addresses
+  get re-registered; the D75 content hash still protects the GL cache
+  independently). K0/V1 normalised direction-independently
+  (`GE_HIGHARENA_BASE` inverts the numeric order). One mutex: the game
+  thread registers, the render thread resolves; PNG decodes under the
+  lock (each file decodes once; FIFO cache, 128 entries / 512 MB cap).
+- `port/src/pngread.c` — self-contained PNG→RGBA32 decoder (zlib, which
+  is already linked; no new dependency), adapted from the Perfect Dark
+  PC port's (MIT; NOTICE). Handles the pack-relevant subset: 8/16-bit
+  RGB(A)/palette/gray, plain + Adam7.
+- `port/fast3d/gfx_pc.cpp` `import_texture` — when the pack has a file
+  for the resolved texnum, the decoded RGBA32 takes over the upload
+  (shared `tex_upload_buffer` → `upload_texture`, mip generation per
+  `rdp.tex_lod`), bypassing the N64 pixel-format dispatch; the cache key
+  is tagged `0x5EA7xxxx | texnum` so a pack upload never aliases a
+  vanilla key. Images larger than the upload buffer / GL max fall back
+  to the vanilla import (logged once).
+- `port/src/video.c` — `Video.TexturePack` string option +
+  `videoTexPackInit()` called from `main.c` right after `configLoad()`
+  (same ordering as the Steam Deck preset).
+
+**Verification:** `-level_09` A/B with a 512-file test pack
+(`tools_pc/texpack_make_test_pack.py`, solid-colour PNGs covering
+texnums 0–511): baseline vs packed frames — the level's 10 active
+texnums (7, 257, 259, 295, 296, 315, 468, …) visibly substitute
+(walls/floor/ceiling turn solid red), every un-replaced element
+(doors, arrows, lights, the CCTV window) renders unchanged; decode log
+clean, no errors, 32-frame runs stable. Default (empty option) run:
+`texpack: no pack selected`, frame-identical scene.
+
+**Known limitations (documented for the stage):** pack files replace
+the *base image* — the N64 wrap period (the RC3/D167 mask period) is
+unchanged, so a pack image larger than the tile's authored period will
+repeat at the authored period; in-exe-image (C-array) assets are not
+registered (only the ROM-serialised `texLoad` path), so title/HUD 2D
+art is out of scope this stage; decode is synchronous on the render
+thread (first-use stall per file, ~1–3 ms); no F10 options row yet
+(string options have no options-overlay row — follow-up); rice-pack
+(rice→texnum) support is the next stage, per the dabs reference.
