@@ -30,6 +30,7 @@
 
 #include "platform.h"
 #include "portaddr.h"   /* Stage B: arena windows + #95 address model */
+#include "texpack.h"    /* D535: HD texture packs */
 #include "envflag.h"
 #include "interpportal.h"   /* D578: portal-scissor replay */
 
@@ -117,6 +118,8 @@ static std::map<ColorCombinerKey, struct ColorCombiner> color_combiner_pool;
 static std::map<ColorCombinerKey, struct ColorCombiner>::iterator prev_combiner = color_combiner_pool.end();
 
 static uint8_t* tex_upload_buffer = nullptr;
+static size_t tex_upload_buffer_size = 0;   /* D535: texpack size guard */
+static int max_tex_size_cached = 0;         /* D535: GL max texture size (capped) */
 
 static struct RSP {
     float modelview_matrix_stack[11][4][4];
@@ -1330,10 +1333,49 @@ static void import_texture(int i, int tile, bool importReplacement) {
         }
     }
 
+    /* D535 (texture packs, port/src/texpack.c): resolve the texture number
+     * the game registered for this pool allocation (texpackRegister in
+     * src/game/image.c texLoad; inert unless a pack is selected) and fetch
+     * the pack's image if the pack ships one. The cache key is tagged with
+     * the number so a pack upload never collides with a vanilla key. */
+    const uint8_t* texpack_px = nullptr;
+    int texpack_w = 0, texpack_h = 0;
+    {
+        const int tn = texpackTexNumFor(orig_addr);
+        if (tn >= 0) {
+            const uint8_t* px = texpackReplacement(tn, &texpack_w, &texpack_h);
+            if (px) {
+                texpack_px = px;
+                key.palette_hash = 0x5EA70000u | (uint32_t)tn;
+            }
+        }
+    }
+
     if (gfx_texture_cache_lookup(i, key)) {
         return;
     }
     s_tick_texmiss++;
+
+    /* D535 (texture packs, port/src/texpack.c): a pack image, if one exists
+     * for this texture number, takes over the upload -- host-order RGBA32
+     * straight into the shared buffer, bypassing the N64 pixel-format
+     * dispatch below. The key carries the texture number (0x5EA7xxxx tag,
+     * disjoint from the D75/Intro-blood content hashes), so a pack upload
+     * never aliases a vanilla key. Too-large or GL-max-exceeding files
+     * fall back to the vanilla import (logged once each). */
+    if (texpack_px) {
+        const size_t need = (size_t)texpack_w * (size_t)texpack_h * 4;
+        if (need <= tex_upload_buffer_size &&
+            texpack_w <= max_tex_size_cached && texpack_h <= max_tex_size_cached) {
+            memcpy(tex_upload_buffer, texpack_px, need);
+            gfx_rapi->upload_texture(tex_upload_buffer, texpack_w, texpack_h, rdp.tex_lod);
+            return;
+        }
+        static int texpack_toobig = 0;
+        if (texpack_toobig++ < 8)
+            sysLogPrintf(LOG_WARNING, "D535: texpack image %dx%d exceeds the upload buffer (GL max %d); vanilla texture kept",
+                         texpack_w, texpack_h, max_tex_size_cached);
+    }
 
     // D71: importers read raw N64 byte streams; normalize C-array sources.
     const uint8_t* saved_addr = loaded_texture.addr;
@@ -5547,6 +5589,8 @@ extern "C" void gfx_init(const GfxInitSettings *settings) {
         // We cap texture max to 8k, because why would you need more?
         int max_tex_size = std::min(8192, gfx_rapi->get_max_texture_size());
         tex_upload_buffer = (uint8_t*)malloc(max_tex_size * max_tex_size * 4);
+        tex_upload_buffer_size = (size_t)max_tex_size * (size_t)max_tex_size * 4;   /* D535 */
+        max_tex_size_cached = max_tex_size;                                          /* D535 */
     }
 
     /* D72: N64 boots with RSP memory zeroed — no lookat until gSPLookAt. */

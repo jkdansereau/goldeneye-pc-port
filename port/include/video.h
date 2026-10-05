@@ -23,6 +23,9 @@ extern "C" {
 /* D283 Steam Deck preset (hardware-detected; GE_FAKE_DECK overrides); runs
  * right after configLoad(), at most once per ini (see video.c). */
 void videoApplySteamDeckPreset(void);
+/* D535: apply the Video.TexturePack selection (data/texpacks/<name>/);
+ * runs right after configLoad(), like the Steam Deck preset above. */
+void videoTexPackInit(void);
 /* D440: "Original N64" / "Port defaults" settings presets. An
  * action, not a mode: writes the existing config keys (see the table in
  * video.c), queues the live-apply for Video.* keys, and returns how many
