@@ -87,13 +87,26 @@ Ceiling on this pack: ~1200 of 2046, and only if the external-signal
    differ. Packs are implicitly region-specific and undocumented as such.
 9. User-facing "make a pack" walkthrough (`docs/`).
 
+## Plan (D541)
+
+The live plan is `docs/dev/TEXPACK-PLAN.md`: **Phase A** makes the
+texnum path correct and shippable (padded-row contract, alpha repair
+for I8 intensity textures, F10 row + pack keys, size/stall, manifest,
+branch merge); **Phase B** measures the external-signal join in five
+scripted steps with an ambiguity gate (B0 sprite-bank
+`GE_TEXNUMDUMP` confirmation, B1 folder→level, B2 per-level GDL census,
+B3 candidates-per-PNG report, B4 content scorer, B5 review viewer);
+**Phase C** lands the join as native `NNNN.png` + per-level A/B. It
+folds in the PD dabs-mod format-layer fixes (D541: `gfx_pad_replacement`
+/ row-order markers / `gfx_replacement_alpha` / F8–F10 keys / worker
+decode) — the PD *key* layer transfers nothing, its keys hash ROM bytes
+the port holds, this pack's keys hash 1964tech's re-encoded build (D540).
+
 ## Decision
 
 HD / custom texture support ships on the texnum path (items 1–9 above).
 Community HTS packs: CI half imports (251); non-CI half stops at B1–B3
 and, per D540, its keys are unrecoverable from any held byte domain —
-reaching the remaining ~1200 requires the external-signal join (pack
-level folders + per-level GDL texnum census + tile-geometry scoring), a
-measured-ambiguity gate before any content-match machinery.
-`docs/dev/TEXPACK-RICE-DRAW-PLAN.md` is the record of the abandoned route,
-not open work.
+reaching the remaining ~1200 goes through Phase B's measured gate, not
+through any key machinery. `docs/dev/TEXPACK-RICE-DRAW-PLAN.md` is the
+record of the abandoned route, not open work.
