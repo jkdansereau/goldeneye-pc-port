@@ -72,6 +72,18 @@ Every step is a script in `scratch/`/`tools_pc/texpack/` writing CSVs.
    are global (shared pool), so a level's set is a view on a global
    numbering — the join is on **texnum identity**; the level only scopes
    the candidate set and breaks ties.
+   **DONE 2026-10-07 (D543):** `tools_pc/texpack/level_census.py` →
+   1442 rows / 930 unique texnums over 17 bg segments. Extension:
+   **model segs carry the same G_NOOP texnum convention** (G_NOOP w1 low
+   12 = LOD texnum, high 12 = DETAIL texnum, `tex.c:919`; e.g.
+   `GproximitymineZ` 944/945, `PlandmineZ` 2469/2470 — 944/945 are
+   inside the pack's `Objects/Weapons/Mines` joined range) →
+   `tools_pc/texpack/model_census.py` → `scratch/model_texnum_census.csv`
+   (510 models, 3389 rows / 1462 texnums, global scope). B1
+   folder→level table (kSoloLevels + bg.c levelinfotable; constant +2
+   mission offset from Statue; Bunker→09+27, Surface→36+43) verified:
+   241/244 Areas joined-texnums contained in their mapped level's bg
+   set + the model pool (the 3 misses are shared-pool/cutscene CI art).
 4. **B3 — ambiguity report.** For each pack PNG: candidates =
    (level set ∪ sprite-bank) − CI-joined texnums, scored by
    (a) dims ratio within the observed 4×–128× scale envelope,
@@ -81,6 +93,20 @@ Every step is a script in `scratch/`/`tools_pc/texpack/` writing CSVs.
    candidates-per-PNG distribution + a straggler list.
    **Gate:** median ≤ ~3 and <10 % stragglers → B4. Median ≤ ~10 →
    B4 required. Else → B5 only (human-in-loop), coverage target resets.
+   **MEASURED 2026-10-07 (D543) — gate fails, B5 for the geometric
+   tier.** `tools_pc/texpack/ambiguity_report.py` (candidate pool per
+   PNG: level bg set + sprite bank for Areas; sprite bank + model pool
+   for global folders; class match `ciByRGBA`↔rice-CI; the D540
+   4×–128× envelope learned from the 251 joined pairs as the exact
+   pow2 set {4,8,16,32,64,128}×, 32×/64× dominating; joined = 256
+   texnums with a pack PNG, derived from pack keys ∩ rice census CRCs).
+   Result, ex-Hacks 1781 in-scope PNGs: **median 104 candidates/PNG**,
+   tiers: 515 zero-cand (29 %) / 44 in 1–3 / 60 in 4–20 / 1162 >20
+   (65 %). Zero tier ≈ the D542 in-exe prediction (`UI` 454/558 =
+   Letters+Ammo fonts, `Effects` 40, `Areas` 21, `Objects` 9). Per the
+   gate: B4 (content scorer) for the >20 tier, B5 (human) for 0/low;
+   or reset the ceiling to the 104 auto/scorer-friendly PNGs.
+   Evidence: `scratch/join_ambiguity.csv`.
 5. **B4 — content scorer (only if B3 demands).** Downscale the vanilla
    decoded texture (CI: `rice_dumper`; non-CI: `rice_nonci`) to the
    pack's dims (same scale as the sibling CI pair in that level),

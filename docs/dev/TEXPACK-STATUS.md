@@ -1,11 +1,40 @@
 # TEXPACK-STATUS — ROADMAP #100 (HD / custom texture packs): what landed, what is blocked, why
 
-Status snapshot 2026-10-07 (`feature/texpack` worktree, post-B0). Findings:
+Status snapshot 2026-10-07 (`feature/texpack` worktree, post-B3). Findings:
 D535 (mechanism), D536 (rice join, CI half), D537 (tdb diagnosis), D538
 (rice route stops), D539 (the blocker sweep — this doc's detail), D540
-(key domain dead), D542 (B0 sprite-bank confirmation PASS). This doc is
-the current-status read; the findings are the evidence. Not a backlog
-file, and not a site page.
+(key domain dead), D542 (B0 sprite-bank confirmation PASS), D543
+(B1–B3 measured — B3 gate fails). This doc is the current-status
+read; the findings are the evidence. Not a backlog file, and not a
+site page.
+
+## Phase B1–B3 result (D543, 2026-10-07) — the join is verifiable but not geometric-only
+
+- **B1 folder→level holds.** The 15 pack `Areas/Mission NN` folders map
+  via `kSoloLevels`/`bg.c` (Dam 33 … Frigate 26, then a constant +2
+  mission offset: Statue 22 … Aztec 28; Bunker→09+27, Surface→36+43).
+  Containment of the 257 known joined texnums: 173/257 in the bg-only
+  census, **241/244 (98.8 %) once the model pool is added** — the misses
+  are model/prop/weapon textures, and model display lists were found to
+  carry the same G_NOOP texnum convention (`GproximitymineZ` 944/945
+  sits inside the pack's `Mines` joined range).
+- **B2 censuses landed:** `tools_pc/texpack/level_census.py` →
+  `scratch/level_texnum_census.csv` (1442 rows / 930 unique texnums,
+  17 bg segments) and `model_census.py` →
+  `scratch/model_texnum_census.csv` (510 models / 1462 texnums,
+  global).
+- **B3 gate fails.** `tools_pc/texpack/ambiguity_report.py` (pools:
+  level bg + sprite bank for Areas; sprite bank + model pool for
+  global folders; class match; exact pow2 scale set {4,8,16,32,64,128}
+  learned from the 251 joined pairs — 32×/64× dominate): ex-Hacks
+  1781 in-scope PNGs → **median 104 candidates/PNG**; tiers 515
+  zero-cand (29 %) / 44 in 1–3 / 60 in 4–20 / 1162 >20 (65 %). The
+  zero tier is exactly the D542 in-exe prediction (`UI` 454/558 =
+  Letters+Ammo fonts). Per the plan's gate: **B4 (content scorer) for
+  the >20 tier, B5 (human review) for 0/low** — or the ceiling resets
+  to the 104 auto/scorer-friendly PNGs. Decision owed: scorer budget
+  (1162 × ~100 candidates) vs human tail vs both. Evidence:
+  `scratch/join_ambiguity.csv`.
 
 ## Landed and verified (the texnum path)
 
