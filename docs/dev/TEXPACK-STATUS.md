@@ -36,6 +36,21 @@ site page.
   (1162 × ~100 candidates) vs human tail vs both. Evidence:
   `scratch/join_ambiguity.csv`.
 
+- **B4 gate met, scorer built + tuned (D544, 2026-10-07).**
+  `tools_pc/texpack/content_scorer.py` (rank/tune/verdicts/apply):
+  the 5-stage pipeline per the 2026-10-07 decision, with the stage-2
+  scorer **swapped on measured evidence** — the structural RGB-NCC
+  (downscale-to-vanilla-dims + 1/2× LANCZOS dither-blur, palette-
+  invariant) beat CLIP ViT-B/32 on the 255 in-scope GT pairs
+  (rank-1 56 % vs 33 %); CLIP kept as `--scorer clip` A/B. Auto-accept
+  margin tuned on the same pairs: 100 % GT precise down to t≈0.05;
+  **t = 0.10 adopted**. Verdicts @ 0.10 over 2045 PNGs: **189 auto /
+  1341 vision-pending / 515 out-of-scope**; the 1341 contact sheets
+  (`scratch/join_review/` + `answers.csv` template) are the produced
+  human-queue input — judging them (agent or maintainer, batchable) and
+  `apply`-ing the picks is the next task, then B5/Phase C. Evidence:
+  `scratch/join_ranked.csv`, `scratch/join_verdicts.csv`.
+
 ## Landed and verified (the texnum path)
 
 | Piece | Where | Note |
@@ -145,5 +160,14 @@ measured and FAILED for the geometric tier (median 104 candidates/PNG),
 so the maintainer decided B4 = an AI-scorer pipeline — CLIP embedding
 rank → auto-accept on a ground-truth-tuned margin → agent-vision judge
 → human queue only for disagreements (est. < 1 h maintainer time) — with
-the Phase A size-ceiling fix in parallel.** `docs/dev/TEXPACK-RICE-DRAW-PLAN.md` is the
+the Phase A size-ceiling fix in parallel.**
+**2026-10-07 (D544): B4 built + tuned, stop point reached** —
+`tools_pc/texpack/content_scorer.py` (5-stage pipeline; the structural
+RGB-NCC scorer beat CLIP on this pack, 56 % vs 33 % rank-1 on the 255
+in-scope GT pairs, and is the default — CLIP kept as A/B); auto-accept
+at margin ≥ 0.10 (100 % GT precise) → **189 auto / 1341
+vision-pending / 515 out-of-scope**; the 1341 contact sheets +
+`answers.csv` template under `scratch/join_review/` are the produced
+human-queue input (`apply` merges picks → `queue.csv`). Judging the
+sheets + B5/Phase C are the next tasks. `docs/dev/TEXPACK-RICE-DRAW-PLAN.md` is the
 record of the abandoned route, not open work.

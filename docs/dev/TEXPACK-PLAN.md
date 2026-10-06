@@ -126,6 +126,25 @@ Every step is a script in `scratch/`/`tools_pc/texpack/` writing CSVs.
    fonts, D542/D543). Output `scratch/join_verdicts.csv` is the Phase-C
    join input. The Phase A size-ceiling fix runs as a parallel task.
    Full task brief: `scratch/B4-PROMPT.md` (gitignored).
+   **BUILT + TUNED 2026-10-07 (D544) — scorer swapped on measured
+   evidence, everything else per spec.** `tools_pc/texpack/content_scorer.py`
+   (`rank`/`tune`/`verdicts`/`apply`): stage 2's CLIP rank was
+   **measured and kept as A/B only** — on this pack's 255 in-scope GT
+   pairs the plain structural beat it (rank-1 33 % vs 56 %; rank-≤5 60
+   % vs 67 %): the HD-redrawn-vs-N64-dithered domain gap hurts a
+   learned embedding, while a downscale-to-vanilla-dims, dither-blurred,
+   per-channel NCC is invariant to the regenerated palettes (the D540
+   hue problem). Stage 3: auto-accept margin tuned on the same GT pairs
+   — 100 % precise down to t≈0.05; **t = 0.10 adopted** (97/255
+   coverage, 100 % precise). Stage 4/5: `verdicts --vision` emits one
+   contact sheet per vision-pending PNG + `answers.csv`;
+   `apply <answers.csv>` merges picks (on-top-5 = vision verdict;
+   "none"/off-list → human queue `scratch/join_review/queue.csv` +
+   `queue/` sheets). Result @ t=0.10, 2045 PNGs: **189 auto /
+   1341 vision-pending / 515 out-of-scope**; the 1341 sheets are the
+   produced human-queue input (the session's stop point — judging them
+   and the B5/Phase-C pass are the next tasks). Caches:
+   `scratch/{clip_tex,clip_pack}_cache.npz`, `scratch/ncc_van_cache.pkl`.
 6. **B5 — review viewer.** Side-by-side PPM/HTML of (vanilla texture,
    level screenshot crop, pack PNG) per straggler with a verdict CSV.
    Humans close the tail. The verdict table *is* the join output.
