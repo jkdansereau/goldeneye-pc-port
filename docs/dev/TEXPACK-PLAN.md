@@ -114,6 +114,18 @@ Every step is a script in `scratch/`/`tools_pc/texpack/` writing CSVs.
    SSIM / phash) — **not** colour-exact: 1964tech regenerated palettes
    (3/541 palcrc matches, D540), so hue differs by design. Argmax with
    a margin threshold; sub-threshold → B5.
+   **DECIDED 2026-10-07 (maintainer): the scorer is an AI pipeline,
+   not plain SSIM.** Stages: (1) geometric prefilter = the B3 candidate
+   lists (`scratch/join_ambiguity.csv`); (2) **CLIP embedding rank** of
+   the pack PNG against its candidates (top ~5) — local torch/CLIP,
+   agent-vision fallback; (3) **auto-accept** on a margin threshold
+   tuned on the 257 ground-truth pairs (measured precision reported);
+   (4) **agent-vision judge** (contact sheets, top-5 + pack PNG) for the
+   rest; (5) **human queue only for disagreements** (est. well under the
+   plain-scorer's 200–400; the zero-cand 515 stay out of scope — in-exe
+   fonts, D542/D543). Output `scratch/join_verdicts.csv` is the Phase-C
+   join input. The Phase A size-ceiling fix runs as a parallel task.
+   Full task brief: `scratch/B4-PROMPT.md` (gitignored).
 6. **B5 — review viewer.** Side-by-side PPM/HTML of (vanilla texture,
    level screenshot crop, pack PNG) per straggler with a verdict CSV.
    Humans close the tail. The verdict table *is* the join output.

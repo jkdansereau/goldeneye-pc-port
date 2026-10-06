@@ -140,5 +140,10 @@ HD / custom texture support ships on the texnum path (items 1–9 above).
 Community HTS packs: CI half imports (251); non-CI half stops at B1–B3
 and, per D540, its keys are unrecoverable from any held byte domain —
 reaching the remaining ~1200 goes through Phase B's measured gate, not
-through any key machinery. `docs/dev/TEXPACK-RICE-DRAW-PLAN.md` is the
+through any key machinery. **2026-10-07 (post-B3, D543): the gate was
+measured and FAILED for the geometric tier (median 104 candidates/PNG),
+so the maintainer decided B4 = an AI-scorer pipeline — CLIP embedding
+rank → auto-accept on a ground-truth-tuned margin → agent-vision judge
+→ human queue only for disagreements (est. < 1 h maintainer time) — with
+the Phase A size-ceiling fix in parallel.** `docs/dev/TEXPACK-RICE-DRAW-PLAN.md` is the
 record of the abandoned route, not open work.
