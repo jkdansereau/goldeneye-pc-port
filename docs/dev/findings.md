@@ -848,7 +848,7 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D534 | **Pre-release review of the 2026-10-05 local batch — Ctrl-C in the golden gate could leave the user's save replaced, plus doc accuracy fixes** — release gate; full `## D534` entry at file tail | FIXED 2026-10-05 (`verify.sh`/`capture_p7.sh` INT/TERM trap; release-notes linux-gate wording; dead `security-and-fidelity-status.md` links; future-dated `2026-10-07` labels normalised; D526 probe dangling-else; verify.sh usage range) |
 | D540 | **Fog rework (Deck playtest): ground fog chunked (D503 snap) and cycled light/dark at Bond's feet (behind-camera vertex fog), sky horizon fade squeezed (perspective shade), fog tied to Draw distance** — full `## D540` entry at file tail | FIXED 2026-10-05 (port: exact per-pixel fog, snap off, noperspective shade, new `Video.FogDistance` default 1.0x = N64 (far clip = min(Fog, Draw) x authored), Draw/Fog distance live; maintainer A/B vs 1964 OK; goldens re-based win/linux/deck); Deck re-check owed |
 | D535 | **HD texture packs (first stage) — `Video.TexturePack` selects a `<texnum>.png` directory; the renderer substitutes pack images at texture import, keyed on the texture number the game knows** — ROADMAP #100 first stage (feature/texpack worktree); 1-line `#ifdef PORT` texLoad hook (rule 2, sign-off requested) + port-only registry/PNG-decoder/import substitution | IMPLEMENTED 2026-10-06 (`port/src/texpack.c`, `port/src/pngread.c`, `gfx_pc.cpp` import, `Video.TexturePack` option; A/B-verified on -level_09; default inert; stage limitations listed in the entry). Session 2 (2026-10-06): texnum dumper (GE_TEXNUMDUMP + texnum-named PPM/RGBA dumps), always-on registry, pack mipmaps ("line artifact" fix), Lanczos authoring tools |
-| D536 | **Rice texture packs (GLideN64/RT64 "rice"-CRC-named PNGs) map onto the port's `NNNN.png` texpack format via a ROM-side dumper + pack importer** — ROADMAP #100 rice-pack stage (feature/texpack worktree); tooling only, no port C changes; full `## D536` entry at file tail | TOOLING LANDED 2026-10-06 (`tools_pc/texpack/rice_dumper.py` + `rice_pack_import.py`; the pack CRC is the GlideHQ/PD **big-endian-word** RiceCRC32 — the GLideN64/RT64 LE variant is a 0-hit trap — over 8-aligned, N64-swapped (lod>0) pool bytes; 3-field key `crc#2#siz` is an unambiguous join; GoldenEye-007-HD: 251/555 CI textures joined; 304 recompile-side + non-CI stages owed) |
+| D536 | **Rice texture packs (GLideN64/RT64 "rice"-CRC-named PNGs) map onto the port's `NNNN.png` texpack format via a ROM-side dumper + pack importer** — ROADMAP #100 rice-pack stage (feature/texpack worktree); tooling only, no port C changes; full `## D536` entry at file tail | TOOLING LANDED 2026-10-06 (`tools_pc/texpack/rice_dumper.py` + `rice_pack_import.py`; the pack CRC is the GlideHQ/PD **big-endian-word** RiceCRC32 — the GLideN64/RT64 LE variant is a 0-hit trap — over 8-aligned, N64-swapped (lod>0) pool bytes; 3-field key `crc#2#siz` is an unambiguous join; GoldenEye-007-HD: 251/555 CI textures joined; in-engine A/B verified on -level_09 (pack decodes fire, HD detail in framebuffer vs flat vanilla); 304 recompile-side + non-CI stages owed) |
 | D407 | **Tanks cannot be boarded/exited on PC — the v0.4.0 use/reload split (D378/D393) removed the B-button tap the engine's tank handlers in `bondview2.c` consume (user report 2026-09-28, Runway/Streets)** — full `## D407` entry at file tail | PARTIAL (fix landed in v0.4.0, port-only): present `GE_CONT_B` on the use (E / pad A) rising edge only while `g_PlayerIsInTank == 1` or `g_BondCanEnterTank != 0`; E keeps its D378 no-reload-fallback semantics elsewhere, N64 layout unaffected. D407(b) same cycle: front PC Options page-edge highlight clamp + mouse-wheel / W-S paging (wheel queue consumed on the menu, D223); its wheel mapping shipped inverted and was fixed to match W/S (wheel up = step up). D407(c): board-animation lockout, menu-accept B gate in tank states, in-tank aim routed through the legacy velocity stick + `Input.TankAimScale` knob. RESOLVED 2026-09-28: all port-only (src/game zero-diff), 10 TANKDBG probes stripped, release binary verified clean, user live tank drive signed off (board + exit OK, aim feel good). |
 | D408 | **`Game.SkipIntro` skips the post-mission failure dossier: with it on, entering a level then aborting (watch Z+A) or dying (KIA) returns straight to the menus — no REPORT / "Mission status: KILLED IN ACTION / ABORTED" screen** (user report 2026-09-28; save/AllUnlocked ruled out) — full `## D408` entry at file tail | OPEN (cosmetic, not root-caused past the handoff site). v0.4.0 decision: SkipIntro stays EXPERIMENTAL / not recommended for regular users — F10 row relabelled "Skip intro (EXPERIMENTAL)". |
 | D409 | **Mod-loader M1: PERMANENT memory bank must grow for a drop-in mod's language/text banks** (`rommodPermanentExtra`, fixed 64 KiB; measured GF64 delta for the seven startup language files) — full `## D409` entry at file tail | RESOLVED (M1, port-only) |
@@ -859,6 +859,8 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D414 | **fast3d blended combiner alpha on render modes without FORCE_BL: GF64 room walls/ceiling (RM `c8102078`, cycle-2 alpha = 0) drew fully transparent (black)** — GL blend now gated on `FORCE_BL | CVG_X_ALPHA`; full `## D414` entry | FIXED (M1, port-layer only; vanilla golden gate 3/3) |
 | D450 | **Unplugging and replugging a controller was not picked up (user, GameSir-G7 Pro; 2026-09-29).** — full `## D450` entry at file tail | FIXED — port-only: the render thread's `gfx_sdl_handle_events` drains the same SDL queue as video.c's host pump but had no case for `SDL_CONTROLLERDEVICEADDED/REMOVED`, so it usually swallowed them and `inputRescanPads` never ran. Both pumps now post a request; the rescan runs at the top of `inputUpdate`, on the thread that reads the pads. |
 | D436 | **Persistent (hipfire) crosshair, opt-in: `Video.CrosshairPersistent` / F10 > Gameplay > HUD > "Crosshair when not aiming" draws the native sight at `crosshair_angle` outside aim mode (2026-09-29).** — full `## D436` entry at file tail | FIXED (shipped 2026-09-29; rule-2 sign-off: user direction; presentation-only masked condition in `gunDrawSight` + `port/src/video.c`). Default off byte-identical; aim mode unchanged; netplay SH identical mixed off/on. |
+| D537 | **The HD pack's `ge007.tdb` is the emulator's full per-draw key list, not the pack's PNG list — non-CI rice keys are per draw tile, so the join needs display-list tile parameters** — ROADMAP #100 rice-pack stage (tooling); full `## D537` entry at file tail | OPEN — plan written (`docs/dev/TEXPACK-RICE-DRAW-PLAN.md`); whole-texture recipe confirmed correct by 9 tdb hits with exact `;WxH` agreement; PNG-filename and brute-force param searches are dead ends |
+| D538 | **The community HD pack's non-CI keys are per-draw rects partly unreachable from N64 tile state (`440x1` strips), and a rect key cannot land in the whole-texture pack format — the rice-pack route stops here** — ROADMAP #100 rice-pack stage; full `## D538` entry at file tail | STOPPED 2026-10-06 — tdb `;WxH` are per-draw rects (440x1 ×301 over tmem's 128-byte pitch = recompile-side); ~100 byte-domain variants score 0 hits; content-join does not discriminate; rect-keyed replacement would be a format extension. HD/custom texture support ships on the texnum path |
 
 
 Phase 2 replaced the Phase-1 demo loop with the real `mainproc()` on real OS
@@ -21173,3 +21175,112 @@ corridor's wall and floor surfaces, the vanilla run flat. (Launch
 gotchas on a fresh worktree: `data/` needs the `pcmodels-`/`pccg-`
 asset sidecars and `C:\msys64\mingw64\bin` on PATH for SDL2.dll —
 known launch requirements, not pack issues.)
+
+## D537: The HD pack's `ge007.tdb` is the emulator's full per-draw key list — non-CI rice keys are per draw tile, so the join needs display-list tile parameters (ROADMAP #100, rice-pack stage)
+
+**Status:** OPEN 2026-10-06 — investigation landed, plan written
+(`docs/dev/TEXPACK-RICE-DRAW-PLAN.md`); no code change yet. Tooling-only,
+`feature/texpack` worktree.
+
+**What this corrects in D536.** D536 assumed the pack targets a recompile
+whose texnums are unreachable, and treated the pack's PNG filenames as the
+join target. The pack page says otherwise: it is a **GLideN64 HTS pack for
+emulators** (Project64 + mupen64plus; "HTS file goes to:
+Project64/Plugin/GFX/cache"), and `ge007.tdb` is the **emulator-side
+registry of every texture key**, 35517 lines, of which the 2046 pack PNGs
+are a small subset.
+
+**Findings.**
+
+1. **Join against the tdb, not the PNGs.** Parsing the tdb's 2567
+   non-CI keys (`GOLDENEYE#<crc>#<fmt>#<siz>_all;WxH`, hex upper-case,
+   `_all` suffix must be stripped before splitting on `#`) and hashing the
+   whole stored texture with the D536 recipe (`rice_hq` BE variant over
+   pool bytes at decode dims and pool stride) yields **9 hits** where the
+   PNG-filename join yielded **0**. The 1491 non-CI PNGs are mostly added
+   HD content (Effects/Explosion ×325, Smoke ×312, Gunbarrel ×299, UI
+   letters, character hacks) — they are not vanilla replacements, which is
+   why the PNG join is empty.
+2. **The recipe is confirmed correct**, not merely close: for the 9 hits
+   the tdb's `;WxH` equals the decode dims exactly, and the fmt/siz map
+   (`TEX_GBI_FMT`/`TEX_GBI_SIZ`) and the pool-stride formula agree with
+   `texGetLineSizeInBytes(tex,0)*8` in `src/game/tex.c` (the emulator's
+   `line<<3`).
+3. **Why 9/953 and not ~953**: the tdb carries ~2.7 keys per vanilla
+   texture. GLideN64 hashes **per draw tile** —
+   `src = RDRAM + tileAddr + ul_t*bpl + ((ul_s<<siz)+1)>>1`,
+   `RiceCRC32(src, tile.width, tile.height, fmt<<8|siz, bpl)`,
+   `bpl = tile.width<<siz>>1`, `rowStride = tile.line<<3` — and most GE
+   draws set a display-list `G_SETTILE` whose width/height/`ul_s`/`ul_t`
+   differ from the stored texture (sub-rectangles, tiled draws, repeats).
+   `bpl` (the inner word-walk extent) and `rowStride` (the row advance)
+   are different values for those draws.
+4. **Brute force is not the answer.** Exhaustive `(w,h,stride,offset)` and
+   BE/LE/swizzle/nibble-swap/decoded-pixel sweeps over the strongest
+   content pairing (texnum 2214, I4 128×48, key `1478129A`) score 0 — the
+   tile parameters must be read from the display lists, not searched for.
+   The C oracle for the ROM-side decode is also not the unblocking step:
+   the pool bytes are already content-verified against the pack PNG.
+
+**Next step** is the display-list walk in the plan doc (reuse
+`tools_pc/d43_gdldump.py` / `tools_pc/bg_gdl_census.py` framing); the tdb is
+the oracle for validating the resulting key set before touching the pack.
+
+## D538: The community HD pack's non-CI keys are per-draw rects that are partly unreachable from N64 tile state (440x1 strips), and a rect key cannot land in the texnum-keyed pack format — the rice-pack route stops here (ROADMAP #100, rice-pack stage)
+
+**Status: STOPPED (design decision, 2026-10-06) — the display-list walk in
+`docs/dev/TEXPACK-RICE-DRAW-PLAN.md` is not worth running.** Measured, not
+assumed; all numbers below are from `scratch/rice_domain_probe*.py`,
+`scratch/content_join_probe.py`, `scratch/ci_faithfulness_probe.py` (local
+analysis, not committed).
+
+**Setup.** Re-tested D537's diagnosis on the GoldenEye-007-HD pack
+(`ge007.tdb`, 35517 lines) before spending the plan's work.
+
+**Findings.**
+
+1. **The tdb's `;WxH` field is a per-draw rect, and some rects cannot be
+   N64 tile state at all.** Non-CI key dims: `64x64` ×623, `16x16` ×429,
+   `440x1` ×301, `64x32` ×187, `95x32` ×148, `65x65` ×84, `54x54` ×81,
+   `32x32` ×79, `128x47` ×56, `8x8` ×49, `32x64` ×48, `96x80` ×40. None of
+   440/95/128x47/96x80 exist in `imagelist.u.csv`. A `440x1` I8 rect is
+   440 bytes/row, over tmem's 128-byte pitch — so those 301 keys are
+   **recompile-side (RT64) textures, not loadable tile state**; no display-
+   list walk over the vanilla ROM can produce them. ~1/8 of the non-CI key
+   set is unreachable by construction, and the rest is per-draw tiling.
+2. **The byte domain is not recoverable by search.** ~100 domain variants
+   (pool / pool+N64 alt-row swap / decoded RGBA32 / decoded RGBA16, BE and
+   LE word reads, aligned / packed / `w*4` strides, RGBA/ABGR/ARGB/BGRA
+   orders, alpha = source/opaque/zero) over the 604 dim-matching candidates:
+   **0 hits**. The 9 whole-texture hits from D537 are coincidences (texnums
+   2085–2100, 2 distinct CRCs).
+3. **Content-join is not a workaround.** Downsampling pack PNGs to vanilla
+   dims and scoring mean-abs-diff over RGBA gives best scores 8–20 with
+   margins <3 against 200+ same-(fmt,siz) candidates — the pack's HD art is
+   a rework, not a faithful upscale, so it does not discriminate. (The
+   near-zero diffs seen earlier were a channel-count artifact of a raw-
+   length probe, not a match.)
+4. **The 256 entries we do emit are semantically sound.** `rt64.json`:
+   `defaultOperation: "stream"`, `operationFilters: []`, two `shiftFilters`
+   (`UI\Checkmark\*`, `UI\Crosshair\*` → `half`) — entries are straight
+   replacements, not masks. Of the 256 emitted: 199 color+opaque, 35
+   color+alpha, 22 grayscale (legitimate I/IA sources). Pack PNG dims are
+   exact integer multiples of the tdb rect (64x/32x/16x/8x).
+
+**The architectural blocker (why the walk would not finish the feature).**
+Even with correct per-draw keys, a rect key names a **sub-rectangle of a
+texture, drawn tiled per draw**. Our pack format (`data/texpacks/<name>/<texnum>.png`,
+D535) replaces a **whole texture**. Dropping a `95x32` tile's HD art at the
+parent texnum changes every draw that uses that texture, not just the one
+tile. Consuming this pack needs a format extension (rect-keyed entries:
+texnum + `ul_s,ul_t,w,h`, per-draw selection) — a second feature, not a
+missing step.
+
+**Decision / what ships instead.** HD + custom texture support is the
+verified texnum path: dumper → authoring (upscale or user art) →
+`data/texpacks/<name>/NNNN.png` → D535 A/B. Community HTS packs stay
+unsupported for non-CI content; the CI half (251) already imports. Optional
+later nicety, not content: the PD dabs-mod runtime rice index
+(`texpackBuildRiceIndex`/`texpackRiceLookup`) so whole-texture rice packs
+load with no offline step — it scores the same 251+9 on this pack, so it is
+architecture, not coverage.
