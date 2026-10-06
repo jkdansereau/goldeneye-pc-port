@@ -21159,3 +21159,17 @@ tdb/imagelist join. Model packs: separate stage (ROADMAP #100).
 - `tools_pc/texpack/rice_pack_import.py <rice_index.csv> <packdir>
   <outdir> [packname]` — lays out `<outdir>/<texnum:04d>.png` for
   `port/src/texpack.c` (D535) to consume.
+
+**In-engine A/B (2026-10-06, feature worktree):** the `GoldenEye-007-HD`
+pack was imported through the D536 pipeline (256 files under
+`data/texpacks/GoldenEye-007-HD/`; `data/` gitignored — pack PNGs are
+game content and stay out of the tree), `Video.TexturePack` set in
+`ge007.ini`, `-level_09` runs with `GE_QUITFRAME`: the log shows the
+substitution firing for real (13 decodes: 0315/1024 at 2048×2048,
+0893/0901/0915 at 1024², …) with a clean exit. `GE_PCDUMP` A/B
+captures at the same frame stem (vanilla vs packed): identical
+camera/HUD; the packed run shows the HD grain/detail on the
+corridor's wall and floor surfaces, the vanilla run flat. (Launch
+gotchas on a fresh worktree: `data/` needs the `pcmodels-`/`pccg-`
+asset sidecars and `C:\msys64\mingw64\bin` on PATH for SDL2.dll —
+known launch requirements, not pack issues.)
