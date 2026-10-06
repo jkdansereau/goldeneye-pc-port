@@ -50,6 +50,16 @@ Every step is a script in `scratch/`/`tools_pc/texpack/` writing CSVs.
    (explosion/smoke/death) and `UI/` (gunbarrel etc.) texnums are
    registered. If not: those PNGs move to the out-of-plan list and the
    ceiling drops; stop and re-plan.
+
+   **DONE 2026-10-07 — PASS (D542).** Human-driven runs (front end +
+   `-level_09` combat; evidence `scratch/b0/`, contact sheets there):
+   Effects explosion/smoke banks 2081–2196 and the crosshair 2236
+   register and draw; front-end art 2194–2628 registered; the
+   unregistered residue is exactly the in-exe font + fire-particle
+   art. `UI/Gunbarrel` PNGs are gun *model* textures (level-scoped
+   join scope, not a sprite bank); `UI/Letters` (208) + `UI/Ammo`
+   (19) are in-exe font art → out of plan. `Effects/Death` (40)
+   unverified subclass, same mechanism. Next task: B1.
 2. **B1 — folder → level table.** The 257 CI-joined pairs (21 folders)
    pin folder→level. Extend to all 481 `Areas` folders by name (mission
    NN ↔ level N) and to `Objects/Weapons`. `Effects`/`UI` → B0's

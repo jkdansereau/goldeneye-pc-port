@@ -1,10 +1,11 @@
 # TEXPACK-STATUS — ROADMAP #100 (HD / custom texture packs): what landed, what is blocked, why
 
-Status snapshot 2026-10-06 (`feature/texpack` worktree). Findings: D535
-(mechanism), D536 (rice join, CI half), D537 (tdb diagnosis), D538 (rice
-route stops), D539 (the blocker sweep — this doc's detail). This doc is the
-current-status read; the findings are the evidence. Not a backlog file, and
-not a site page.
+Status snapshot 2026-10-07 (`feature/texpack` worktree, post-B0). Findings:
+D535 (mechanism), D536 (rice join, CI half), D537 (tdb diagnosis), D538
+(rice route stops), D539 (the blocker sweep — this doc's detail), D540
+(key domain dead), D542 (B0 sprite-bank confirmation PASS). This doc is
+the current-status read; the findings are the evidence. Not a backlog
+file, and not a site page.
 
 ## Landed and verified (the texnum path)
 
@@ -62,13 +63,15 @@ By the pack's own folder taxonomy:
 |---|---|---|
 | `Areas/<Mission NN - Name>` | 481 | level-scoped content join is the only remaining route (unmeasured) |
 | `Effects/` (Explosion 339, Smoke 326, Death 40, …) | 734 | same route; sprite/effect texnums |
-| `UI/` (Gunbarrel 299, Letters 208, Crosshair 27, Ammo 19) | 558 | **partially in scope (D540)** — sprite-bank art loads via `texLoad`/`texLoadFromTextureNum` (`front.c:4964`, `image_bank.c:327`) → already registered; only the in-exe C-array art (rareware logo, font echardata) is unregistered. Owed: one `GE_TEXNUMDUMP` pass over title/menu + effects-heavy level to confirm |
+| `UI/` (Gunbarrel 299, Letters 208, Crosshair 27, Ammo 19) | 558 | **measured in scope (D542)** — sprite-bank art loads via `texLoad`/`texLoadFromTextureNum` (`front.c:4964`, `image_bank.c:327`): B0 confirmation (2026-10-07) saw the crosshair (2236) and front-end art registered + drawn; `Gunbarrel` PNGs are gun *model* textures (GE's 1P weapons are 3D models) → level-scoped join route. `Letters` + `Ammo` (227) = in-exe C-array font/glyph art (never registered) → out of plan |
 | `Hacks/<Mario Characters v3.17>` | 264 | **blocked now** — character-model swaps = model packs, the other half of #100 |
 | `Objects/Weapons` | 9 | level-scoped route |
 
 Ceiling on this pack: ~1200 of 2046, and only if the external-signal
 (folder→level + tile geometry + elimination) join proves discriminative
-(D540).
+(D540). Refined by D542 (B0 PASS): the in-exe residue is the font/glyph
+art (`UI/Letters` 208, `UI/Ammo` 19) + fire particles + logo; `UI/Gunbarrel`
+(299) and `Effects/` (734) are in the join scope.
 
 ## Owed on the texnum path (what "shippable" needs)
 

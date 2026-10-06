@@ -90,8 +90,12 @@ void texpackRegister(const void *data, int texnum)
         if (ge_tndump) {
             static FILE* f = NULL;
             if (!f && (f = fopen("texdump/texnumd.log", "a")) != NULL) {}
-            if (f)
+            if (f) {
                 fprintf(f, "%08lx  tn=%d\n", (unsigned long)regNormalise(data), texnum);
+                /* Flush per line: dump runs are force-killed (no clean
+                 * exit), so unflushed stdio would be lost with it. */
+                fflush(f);
+            }
         }
     }
 }
