@@ -33,16 +33,20 @@ over tmem's 128-byte pitch — those keys cannot be N64 tile state at all.
 ~1/8 of the non-CI key set has no vanilla-ROM counterpart **by
 construction**, so no display-list walk and no search can recover it.
 
-**B2 — the hash domain is the recompile's bytes, not the ROM's.** CI keys
-hash the pool bytes (that is why 251 joined). Non-CI keys do not: the
-recompile converts those textures (RGBA, its own tiling/palette handling)
-before RT64 hashes them. Measured negatives: ~100 whole-texture domain
-variants (pool / alt-row swap / decoded RGBA32 / RGBA16 × BE/LE word reads
-× aligned/packed/`w*4` strides × RGBA/ABGR/ARGB/BGRA orders × alpha
-source/opaque/zero) = 0 hits; brute-force sub-rectangles over all 879
-vanilla non-CI textures at the tdb's exact rect dims = **14.6M positions,
-0 hits** across three row-stride/offset models (`scratch/rect_join_probe.py`,
-`scratch/rect_join_variants.py`).
+**B2 — the pack's non-CI keys hash *pack* content, not any byte domain we
+hold** (rewritten by D540, measured 2026-10-07). The pack's 1491 `_all` +
+541 palcrc'd `ciByRGBA` keys are GlideHQ/RiceCRC32 hashes of 1964tech's
+*re-encoding of regenerated HD art + palettes*: vanilla's 953 non-CI keys
+(verified dumper, n64-swapped pool bytes) hit 0 of the tdb's 2567, the
+pack's 1491 keys hit 0 of vanilla's 953, and the pack's 541 palcrcs match
+a vanilla palCrc in only 3 cases (the HD palettes were regenerated). The
+"recompile-side bytes" guess is dead: the xdelta "plus" ROMs are unusable
+32 MB artifacts (98 % diff, unparseable at imagelist offsets — D540 voids
+the earlier 2283-undecodable probe), and the real recompile build's image
+region is byte-perfect against vanilla (its own `IMAGE_BUILD_SYSTEM.md`),
+a domain D539 already measured (0 hits). **No hash-domain fix will work;
+the join must use external signals** — pack level folders ↔ the level
+that draws a texnum, tile geometry, elimination (D540).
 
 **B3 — a rect key cannot be applied by a whole-texture format.** A rect key
 means "this sub-rectangle, tiled, on this draw". `NNNN.png` means "replace
@@ -58,12 +62,13 @@ By the pack's own folder taxonomy:
 |---|---|---|
 | `Areas/<Mission NN - Name>` | 481 | level-scoped content join is the only remaining route (unmeasured) |
 | `Effects/` (Explosion 339, Smoke 326, Death 40, …) | 734 | same route; sprite/effect texnums |
-| `UI/` (Gunbarrel 299, Letters 208, Crosshair 27, Ammo 19) | 558 | **blocked now** — HUD/title 2D art is in-exe C-array, never registered (D535 limitation) |
+| `UI/` (Gunbarrel 299, Letters 208, Crosshair 27, Ammo 19) | 558 | **partially in scope (D540)** — sprite-bank art loads via `texLoad`/`texLoadFromTextureNum` (`front.c:4964`, `image_bank.c:327`) → already registered; only the in-exe C-array art (rareware logo, font echardata) is unregistered. Owed: one `GE_TEXNUMDUMP` pass over title/menu + effects-heavy level to confirm |
 | `Hacks/<Mario Characters v3.17>` | 264 | **blocked now** — character-model swaps = model packs, the other half of #100 |
 | `Objects/Weapons` | 9 | level-scoped route |
 
-Ceiling on this pack: ~1200 of 2046, and only if the level-scoped join
-proves discriminative.
+Ceiling on this pack: ~1200 of 2046, and only if the external-signal
+(folder→level + tile geometry + elimination) join proves discriminative
+(D540).
 
 ## Owed on the texnum path (what "shippable" needs)
 
@@ -85,6 +90,10 @@ proves discriminative.
 ## Decision
 
 HD / custom texture support ships on the texnum path (items 1–9 above).
-Community HTS packs: CI half imports (251); non-CI half stops at B1–B3.
+Community HTS packs: CI half imports (251); non-CI half stops at B1–B3
+and, per D540, its keys are unrecoverable from any held byte domain —
+reaching the remaining ~1200 requires the external-signal join (pack
+level folders + per-level GDL texnum census + tile-geometry scoring), a
+measured-ambiguity gate before any content-match machinery.
 `docs/dev/TEXPACK-RICE-DRAW-PLAN.md` is the record of the abandoned route,
 not open work.
