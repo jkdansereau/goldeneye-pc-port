@@ -1678,7 +1678,54 @@ static bool gfx_interp_plausible(const float a[4][4], const float b[4][4], bool 
     return dt <= lim * lim;
 }
 
-static void gfx_interp_matrix(float matrix[4][4], bool proj) {
+/* Camera correction measured on the last matched modelview LOAD of this pass:
+ * corr = inverse(current) * blended. For any static object M = W * V, so this
+ * is V_cur^-1 * V_blend whatever W is: the same for every static object.
+ * Applied to a modelview with no previous match (a room that just came into
+ * view), so it moves with its neighbours instead of sitting at the exact
+ * camera while they are blended. */
+static float s_interp_corr[4][4];
+static bool s_interp_have_corr = false;
+
+/* Inverse of an affine row-vector matrix (last column 0,0,0,1). */
+static bool gfx_interp_affine_inverse(const float m[4][4], float out[4][4]) {
+    if (fabsf(m[0][3]) > 1e-4f || fabsf(m[1][3]) > 1e-4f || fabsf(m[2][3]) > 1e-4f || fabsf(m[3][3] - 1.0f) > 1e-4f) {
+        return false;
+    }
+    const float a = m[0][0], b = m[0][1], c = m[0][2];
+    const float d = m[1][0], e = m[1][1], f = m[1][2];
+    const float g = m[2][0], h = m[2][1], k = m[2][2];
+    const float det = a * (e * k - f * h) - b * (d * k - f * g) + c * (d * h - e * g);
+    if (fabsf(det) < 1e-12f) {
+        return false;
+    }
+    const float id = 1.0f / det;
+    float r[3][3] = {
+        { (e * k - f * h) * id, (c * h - b * k) * id, (b * f - c * e) * id },
+        { (f * g - d * k) * id, (a * k - c * g) * id, (c * d - a * f) * id },
+        { (d * h - e * g) * id, (b * g - a * h) * id, (a * e - b * d) * id },
+    };
+    for (int i = 0; i < 3; i++) {
+        for (int j = 0; j < 3; j++) {
+            out[i][j] = r[i][j];
+        }
+        out[i][3] = 0.0f;
+    }
+    for (int j = 0; j < 3; j++) {
+        out[3][j] = -(m[3][0] * r[0][j] + m[3][1] * r[1][j] + m[3][2] * r[2][j]);
+    }
+    out[3][3] = 1.0f;
+    return true;
+}
+
+static void gfx_interp_apply_corr(float matrix[4][4], bool proj, bool load) {
+    float inv[4][4];
+    if (!proj && load && s_interp_have_corr && gfx_interp_affine_inverse(matrix, inv)) {
+        gfx_matrix_mul(matrix, matrix, s_interp_corr);
+    }
+}
+
+static void gfx_interp_matrix(float matrix[4][4], bool proj, bool load) {
     const uint64_t key = gfx_interp_key(proj ? 0 : s_interp_next_geo, proj);
     if (s_interp_record) {
         InterpMtx rec;
@@ -1690,6 +1737,7 @@ static void gfx_interp_matrix(float matrix[4][4], bool proj) {
     }
     auto it = s_interp_prev.find(key);
     if (it == s_interp_prev.end()) {
+        gfx_interp_apply_corr(matrix, proj, load);
         return;
     }
     const std::vector<InterpMtx>& cand = it->second;
@@ -1708,6 +1756,7 @@ static void gfx_interp_matrix(float matrix[4][4], bool proj) {
         }
     }
     if (best < 0) {
+        gfx_interp_apply_corr(matrix, proj, load);
         return;
     }
     taken[best] = 1;
@@ -1716,6 +1765,8 @@ static void gfx_interp_matrix(float matrix[4][4], bool proj) {
     }
     const float t = s_interp_alpha;
     const float (*a)[4] = cand[best].m;
+    float raw[4][4];
+    memcpy(raw, matrix, sizeof(raw));
     for (int i = 0; i < 4; i++) {
         float la = 0, lb = 0, lr = 0;
         for (int j = 0; j < 4; j++) {
@@ -1734,6 +1785,13 @@ static void gfx_interp_matrix(float matrix[4][4], bool proj) {
             for (int j = 0; j < 3; j++) {
                 matrix[i][j] *= k;
             }
+        }
+    }
+    if (!proj && load) {
+        float inv[4][4];
+        if (gfx_interp_affine_inverse(raw, inv)) {
+            gfx_matrix_mul(s_interp_corr, inv, matrix);
+            s_interp_have_corr = true;
         }
     }
 }
@@ -1772,7 +1830,7 @@ static void gfx_sp_matrix(uint8_t parameters, const int32_t* addr) {
 #endif
 
     if (s_interp_mode != INTERP_OFF && !addr_bad) {   /* D578 */
-        gfx_interp_matrix(matrix, (parameters & G_MTX_PROJECTION) != 0);
+        gfx_interp_matrix(matrix, (parameters & G_MTX_PROJECTION) != 0, (parameters & G_MTX_LOAD) != 0);
     }
 
     if (parameters & G_MTX_PROJECTION) {
@@ -3539,6 +3597,24 @@ static void gfx_dp_set_scissor(uint32_t mode, uint32_t ulx, uint32_t uly, uint32
     float width = (lrx - ulx) / 4.0f;
     float height = (lry - uly) / 4.0f;
 
+    /* D578: GE clips each room drawn through a portal to that portal's
+     * screen rectangle (bg.c bgScissorCurrentPlayerView), computed for this
+     * frame's camera. An in-between pass draws the room at the blended
+     * camera, so the stale rectangle cut it and the fog colour showed
+     * through in rectangles while turning (maintainer playtest, Dam tunnel).
+     * In those passes, while a perspective projection is loaded (the 3D
+     * scene, not the HUD), a scissor inside the 3D viewport is widened to the
+     * viewport: the room set is still the game's, depth still occludes. */
+    if (s_interp_mode == INTERP_BLEND && s_interp_alpha < 1.0f && !g_overlay_window_space &&
+        rsp.P_matrix[2][3] != 0.0f && rdp.viewport.width > 0.0f && rdp.viewport.height > 0.0f &&
+        x >= rdp.viewport.x && x + width <= rdp.viewport.x + rdp.viewport.width &&
+        y <= rdp.viewport.y && y - height >= rdp.viewport.y - rdp.viewport.height) {
+        x = rdp.viewport.x;
+        y = rdp.viewport.y;
+        width = rdp.viewport.width;
+        height = rdp.viewport.height;
+    }
+
     // D493b: with the overscan crop off (the Original N64 preset turns it
     // off) D246's 1-unit trim is off too, and its gap at the left/right
     // edges showed live scene/background pixels. Keep the geometry unscaled
@@ -4997,6 +5073,7 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n) {
         s_interp_alpha = alphas[i];
         s_interp_record = (i == 0);
         s_interp_taken.clear();
+        s_interp_have_corr = false;
         gfx_frame_body(commands, i == 0, &overlay, 0, &unused0, &unused1);
         gfx_opengl_interp_store(i, gfx_current_window_dimensions.width, gfx_current_window_dimensions.height);
     }

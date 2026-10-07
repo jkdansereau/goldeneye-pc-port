@@ -18646,6 +18646,19 @@ VSync off were needed to run it).**
   8.334 ms avg, sd 0.23 ms, no gap > 1.5x; cost ~0.5 ms per present. The
   FPS counter now shows presents (it counted overlay emits, so read 60).
   Regression set unchanged (F10 0 px, 2P <= 4 px on 2 frames, goldens PASS).
+- Third maintainer pass (120 Hz, Dam tunnel, F12 shots): rectangular holes
+  showing the blue fog colour in walls/side openings while turning. GE clips
+  each room seen through a portal to the portal's screen rectangle
+  (`bg.c bgScissorCurrentPlayerView`), computed for the current camera; the
+  in-between pass draws the room at the blended camera and the stale
+  rectangle cut it. In passes with alpha < 1, while a perspective projection
+  is loaded, a scissor inside the 3D viewport is widened to the viewport
+  (the room set stays the game's; depth still occludes). Also: a modelview
+  LOAD with no previous match (a room just come into view) now gets the
+  camera correction measured on the last matched LOAD of the pass
+  (inverse(cur) * blended, the same for every static object), so it moves
+  with its neighbours. Regression set green (2P residue 6 frames <= 12 px
+  that run; alpha-1 runs cannot reach either change).
 - Dumps: every game frame is captured once (fixed two ways in which a slow
   present could skip a frame entirely). Clean `GE_QUITFRAME` exits.
 
