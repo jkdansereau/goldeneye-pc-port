@@ -39,6 +39,9 @@ void videoDestroy(void);
 void videoStartFrame(void);
 void videoSubmitCommands(Gfx *cmds);   /* runs the software RSP on the list */
 void videoEndFrame(void);
+/* D578: frame interpolation present rate (0 = off) and the worker-side present. */
+int videoInterpHz(void);
+void videoInterpPresent(int slot);
 
 /* Host-thread SDL event pump: keeps the window responsive (Windows only
  * dispatches messages to the creating thread) and handles quit. Called in a

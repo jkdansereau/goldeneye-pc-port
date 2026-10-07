@@ -1592,6 +1592,110 @@ static void gfx_matrix_mul(float res[4][4], const float a[4][4], const float b[4
     memcpy(res, tmp, sizeof(tmp));
 }
 
+/* D578: frame interpolation (opt-in, Video.FpsCap above the VI rate; design
+ * from PR #137 by f1zz1ec0ke, reworked onto the D481 render worker).
+ *
+ * The sim only produces 60 (PAL 50) frames a second. Above that, the render
+ * worker draws each game display list several times, once per display
+ * refresh that falls before the next game frame, with every G_MTX blended
+ * between the previous frame's matrix and this one's by that refresh's
+ * position in the tick (alpha; 1 = the frame exactly as the game built it).
+ * All passes are drawn when the DL arrives, before SP/DP done is posted, so
+ * no game memory is read after the game may reuse it; each finished pass is
+ * copied to a present slot (gfx_opengl_interp_store) and the worker swaps the
+ * slots on its present clock (port/src/libultra.c). No game state is touched.
+ *
+ * Matrices are matched frame-to-frame by the geometry they are first used
+ * for (the next G_VTX / G_DL / G_FLOATVTX_EXT target; model and room geometry
+ * live at stable addresses) plus an occurrence count for repeated instances.
+ * No match, or prev/cur too far apart to be one object one tick apart (a
+ * camera cut, two instances swapping draw order), draws the current value.
+ * GE keeps the camera in the modelview matrices (the projection is a pure
+ * perspective), so a linear blend of a rotating modelview would shrink it by
+ * cos(theta/2): each basis row is blended, then rescaled to the blended
+ * length. CPU-transformed screen-space geometry does not move between ticks. */
+enum { INTERP_OFF = 0, INTERP_RECORD, INTERP_BLEND };
+struct InterpMtx { float m[4][4]; };
+static int s_interp_mode = INTERP_OFF;     /* per pass */
+static float s_interp_alpha = 1.0f;        /* blend factor of the current pass */
+static bool s_interp_record = false;       /* record this pass's raw matrices */
+static bool s_interp_have_prev = false;
+static uintptr_t s_interp_next_geo = 0;
+static std::unordered_map<uint64_t, InterpMtx> s_interp_prev, s_interp_cur;
+static std::unordered_map<uint64_t, uint32_t> s_interp_occ;
+
+static uint64_t gfx_interp_key(uintptr_t geo, bool proj) {
+    const uint64_t base = ((uint64_t)geo & 0x0000ffffffffffffULL) | (proj ? 0x8000000000000000ULL : 0);
+    const uint32_t occ = s_interp_occ[base]++;
+    return base ^ ((uint64_t)(occ & 0x7fff) << 48);
+}
+
+/* Could prev and cur be the same transform one sim tick apart? */
+static bool gfx_interp_plausible(const float a[4][4], const float b[4][4], bool proj) {
+    float d = 0, n = 0;
+    if (proj) {
+        for (int i = 0; i < 4; i++) {
+            for (int j = 0; j < 4; j++) {
+                d += (a[i][j] - b[i][j]) * (a[i][j] - b[i][j]);
+                n += b[i][j] * b[i][j];
+            }
+        }
+        return d <= 0.04f * n;
+    }
+    for (int i = 0; i < 3; i++) {
+        for (int j = 0; j < 4; j++) {
+            d += (a[i][j] - b[i][j]) * (a[i][j] - b[i][j]);
+            n += b[i][j] * b[i][j];
+        }
+    }
+    if (d > 0.25f * n) { /* > ~35 deg of rotation, or a big scale change */
+        return false;
+    }
+    float dt = 0, nt = 0;
+    for (int j = 0; j < 3; j++) {
+        dt += (a[3][j] - b[3][j]) * (a[3][j] - b[3][j]);
+        nt += b[3][j] * b[3][j];
+    }
+    const float lim = 0.35f * sqrtf(nt) + 16.0f;
+    return dt <= lim * lim;
+}
+
+static void gfx_interp_matrix(float matrix[4][4], bool proj) {
+    const uint64_t key = gfx_interp_key(proj ? 0 : s_interp_next_geo, proj);
+    if (s_interp_record) {
+        memcpy(s_interp_cur[key].m, matrix, sizeof(InterpMtx));
+    }
+    if (s_interp_mode != INTERP_BLEND || s_interp_alpha >= 1.0f) {
+        return;
+    }
+    auto it = s_interp_prev.find(key);
+    if (it == s_interp_prev.end() || !gfx_interp_plausible(it->second.m, matrix, proj)) {
+        return;
+    }
+    const float t = s_interp_alpha;
+    const float (*a)[4] = it->second.m;
+    for (int i = 0; i < 4; i++) {
+        float la = 0, lb = 0, lr = 0;
+        for (int j = 0; j < 4; j++) {
+            const float v = a[i][j] + (matrix[i][j] - a[i][j]) * t;
+            if (j < 3) {
+                la += a[i][j] * a[i][j];
+                lb += matrix[i][j] * matrix[i][j];
+                lr += v * v;
+            }
+            matrix[i][j] = v;
+        }
+        /* Basis rows of a modelview: keep the blended length (no shrink). */
+        if (!proj && i < 3 && lr > 1e-12f) {
+            const float want = sqrtf(la) + (sqrtf(lb) - sqrtf(la)) * t;
+            const float k = want / sqrtf(lr);
+            for (int j = 0; j < 3; j++) {
+                matrix[i][j] *= k;
+            }
+        }
+    }
+}
+
 static void gfx_sp_matrix(uint8_t parameters, const int32_t* addr) {
     float matrix[4][4];
 
@@ -1624,6 +1728,10 @@ static void gfx_sp_matrix(uint8_t parameters, const int32_t* addr) {
     // For a modified GBI where fixed point values are replaced with floats
     memcpy(matrix, addr, sizeof(matrix));
 #endif
+
+    if (s_interp_mode != INTERP_OFF && !addr_bad) {   /* D578 */
+        gfx_interp_matrix(matrix, (parameters & G_MTX_PROJECTION) != 0);
+    }
 
     if (parameters & G_MTX_PROJECTION) {
         if (parameters & G_MTX_LOAD) {
@@ -4132,6 +4240,20 @@ static void gfx_run_dl(Gfx* cmd) {
                              (finding B1), so treating it as a no-op is safe. */
                 break;
             case G_MTX: {
+                if (s_interp_mode != INTERP_OFF) {
+                    /* D578: key the matrix by the geometry it transforms. */
+                    s_interp_next_geo = 0;
+                    for (int i = 1; i <= 24; i++) {
+                        const uint32_t op = cmd[i].words.w0 >> 24;
+                        if (op == G_VTX || op == G_DL || op == G_FLOATVTX_EXT) {
+                            s_interp_next_geo = (uintptr_t)seg_addr(cmd[i].words.w1);
+                            break;
+                        }
+                        if (op == (uint8_t)G_ENDDL || op == G_MTX) {
+                            break;
+                        }
+                    }
+                }
                 gfx_sp_matrix(C0(16, 8), (const int32_t*)seg_addr(cmd->words.w1));
                 break;
             }
@@ -4607,6 +4729,62 @@ static uint64_t s_perf_frames = 0, s_perf_last_start = 0;
 static double s_perf_maxiv = 0, s_perf_maxiv_dl = 0, s_perf_maxiv_run = 0;
 static uint64_t s_perf_maxiv_frame = 0, s_perf_over20 = 0, s_perf_over33 = 0;
 
+/* One pass of a frame: draw the game DL (and the port overlay DL) and
+ * composite to the window back buffer. Shared by gfx_run and the D578
+ * interpolation passes. With emit_overlay the port overlay DL is emitted at
+ * its usual point (after the game DL) and returned through overlay_io; later
+ * passes of the same game frame replay it. Perf timestamps: 0 = off. */
+static void gfx_frame_body(Gfx* commands, bool emit_overlay, Gfx** overlay_io, uint64_t perf_t0, uint64_t* perf_tpre, uint64_t* perf_t1) {
+    gfx_rapi->update_framebuffer_parameters(0, gfx_current_window_dimensions.width,
+                                            gfx_current_window_dimensions.height, 1, false, true, true,
+                                            !game_renders_to_framebuffer);
+    gfx_rapi->start_frame();
+    gfx_rapi->start_draw_to_framebuffer(game_renders_to_framebuffer ? game_framebuffer : 0,
+                                        (float)gfx_current_dimensions.height / SCREEN_HEIGHT);
+    gfx_rapi->clear_framebuffer(true, false);
+    rdp.viewport_or_scissor_changed = true;
+    rendering_state.viewport = {};
+    rendering_state.scissor = {};
+    *perf_tpre = perf_t0 ? gfx_perf_now_ns() : 0;
+    gfx_run_dl(commands);
+    {
+        if (emit_overlay) {
+            *overlay_io = optionsOverlayEmit();
+        }
+        Gfx* overlay = *overlay_io;
+        if (overlay != nullptr) {
+            g_overlay_window_space = true;   /* D510 */
+            gfx_run_dl(overlay);
+            g_overlay_window_space = false;
+            s_overlay_scale = 1.0f;
+        }
+    }
+    gfx_flush();
+    *perf_t1 = perf_t0 ? gfx_perf_now_ns() : 0;
+    gfxFramebuffer = 0;
+
+    if (game_renders_to_framebuffer) {
+        gfx_rapi->start_draw_to_framebuffer(0, 1);
+        gfx_rapi->clear_framebuffer(true, true);
+
+        if (gfx_msaa_level > 1) {
+            bool different_size = gfx_current_dimensions.width != gfx_current_game_window_viewport.width ||
+                                  gfx_current_dimensions.height != gfx_current_game_window_viewport.height;
+
+            if (different_size) {
+                gfx_rapi->resolve_msaa_color_buffer(game_framebuffer_msaa_resolved, game_framebuffer);
+                gfxFramebuffer = (uintptr_t)gfx_rapi->get_framebuffer_texture_id(game_framebuffer_msaa_resolved);
+            } else {
+                gfx_rapi->resolve_msaa_color_buffer(0, game_framebuffer);
+            }
+        } else {
+            gfxFramebuffer = (uintptr_t)gfx_rapi->get_framebuffer_texture_id(game_framebuffer);
+        }
+    }
+
+    gfx_rapi->end_frame();
+}
+
 extern "C" void gfx_run(Gfx* commands) {
     s_hud_scale = 1.0f;   /* D226: never carry a HUD scale across frames */
     const uint64_t perf_t0 = gfx_perfstat_on() ? gfx_perf_now_ns() : 0;
@@ -4630,51 +4808,9 @@ extern "C" void gfx_run(Gfx* commands) {
         gfx_shader_prewarm();   /* D480 */
     }
 
-    gfx_rapi->update_framebuffer_parameters(0, gfx_current_window_dimensions.width,
-                                            gfx_current_window_dimensions.height, 1, false, true, true,
-                                            !game_renders_to_framebuffer);
-    gfx_rapi->start_frame();
-    gfx_rapi->start_draw_to_framebuffer(game_renders_to_framebuffer ? game_framebuffer : 0,
-                                        (float)gfx_current_dimensions.height / SCREEN_HEIGHT);
-    gfx_rapi->clear_framebuffer(true, false);
-    rdp.viewport_or_scissor_changed = true;
-    rendering_state.viewport = {};
-    rendering_state.scissor = {};
-    const uint64_t perf_tpre = perf_t0 ? gfx_perf_now_ns() : 0;
-    gfx_run_dl(commands);
-    {
-        Gfx* overlay = optionsOverlayEmit();
-        if (overlay != nullptr) {
-            g_overlay_window_space = true;   /* D510 */
-            gfx_run_dl(overlay);
-            g_overlay_window_space = false;
-            s_overlay_scale = 1.0f;
-        }
-    }
-    gfx_flush();
-    const uint64_t perf_t1 = perf_t0 ? gfx_perf_now_ns() : 0;
-    gfxFramebuffer = 0;
-
-    if (game_renders_to_framebuffer) {
-        gfx_rapi->start_draw_to_framebuffer(0, 1);
-        gfx_rapi->clear_framebuffer(true, true);
-
-        if (gfx_msaa_level > 1) {
-            bool different_size = gfx_current_dimensions.width != gfx_current_game_window_viewport.width ||
-                                  gfx_current_dimensions.height != gfx_current_game_window_viewport.height;
-
-            if (different_size) {
-                gfx_rapi->resolve_msaa_color_buffer(game_framebuffer_msaa_resolved, game_framebuffer);
-                gfxFramebuffer = (uintptr_t)gfx_rapi->get_framebuffer_texture_id(game_framebuffer_msaa_resolved);
-            } else {
-                gfx_rapi->resolve_msaa_color_buffer(0, game_framebuffer);
-            }
-        } else {
-            gfxFramebuffer = (uintptr_t)gfx_rapi->get_framebuffer_texture_id(game_framebuffer);
-        }
-    }
-
-    gfx_rapi->end_frame();
+    uint64_t perf_tpre = 0, perf_t1 = 0;
+    Gfx* overlay = nullptr;
+    gfx_frame_body(commands, true, &overlay, perf_t0, &perf_tpre, &perf_t1);
     const uint64_t perf_tpost = perf_t0 ? gfx_perf_now_ns() : 0;
     gfx_wapi->swap_buffers_begin();
     if (perf_t0) {
@@ -4729,6 +4865,114 @@ extern "C" void gfx_end_frame(void) {
             s_perf_tris = s_perf_batches = 0;
         }
     }
+}
+
+/* ---- D578: frame interpolation entry points (render worker only) ---- */
+
+extern "C" void gfx_opengl_interp_store(int slot, uint32_t width, uint32_t height);
+extern "C" void gfx_opengl_interp_show(int slot);
+extern "C" long gfx_opengl_interp_diff(int a, int b);
+extern "C" void gfx_opengl_frame_count_rewind(void);
+
+/* The emulated RSP/RDP state at the start of a game frame, restored before
+ * every further pass so each pass starts exactly where a single render of
+ * this frame would have. rendering_state is NOT restored: it mirrors the
+ * live GL bindings, which the passes really changed. */
+static struct RSP s_interp_rsp_snap;
+static struct RDP s_interp_rdp_snap;
+static uintptr_t s_interp_seg_snap[16];
+static float s_interp_safe_snap[2];
+
+/* Forget the previous frame's matrices (interpolation off, or a stall: the
+ * next frame is drawn as built, then blending resumes). */
+extern "C" void gfx_interp_reset(void) {
+    s_interp_have_prev = false;
+    s_interp_prev.clear();
+    s_interp_cur.clear();
+    s_interp_mode = INTERP_OFF;
+}
+
+/* Draw one game frame `n` times; pass i blends its matrices at alphas[i]
+ * (>= 1: exactly as built) and is stored in present slot i. Returns the
+ * number of slots filled, 0 when the frame was dropped (minimised window,
+ * D509 aspect settle). Replaces gfx_run for this frame; no swap happens
+ * here (gfx_interp_present does it). */
+extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n) {
+    if (n < 1) {
+        n = 1;
+    }
+    if (n > GFX_INTERP_SLOTS) {
+        n = GFX_INTERP_SLOTS;
+    }
+    s_hud_scale = 1.0f;   /* D226 */
+    ++num_dls;
+    gfx_sp_reset();
+    if (!gfx_wapi->start_frame()) {
+        dropped_frame = true;
+        return 0;
+    }
+    if (g_aspect_settle > 0) {   /* D509: once per game frame, as in gfx_run */
+        --g_aspect_settle;
+        dropped_frame = true;
+        return 0;
+    }
+    dropped_frame = false;
+    if (s_shader_warm_pending) {
+        gfx_shader_prewarm();   /* D480 */
+    }
+
+    /* Known residue: a DL's first draws can rely on the GL texture bound at the
+     * end of the previous frame (pass 0 gets exactly that, as at 60 fps); a
+     * later pass inherits pass 0's last binding instead. Forcing a re-bind is
+     * worse (measured): a few pixels on rare frames, in-between passes only. */
+    memcpy(&s_interp_rsp_snap, &rsp, sizeof(rsp));
+    memcpy(&s_interp_rdp_snap, &rdp, sizeof(rdp));
+    memcpy(s_interp_seg_snap, segmentPointers, sizeof(segmentPointers));
+    s_interp_safe_snap[0] = g_gpSafeTop;
+    s_interp_safe_snap[1] = g_gpSafeHeight;
+    s_interp_cur.clear();
+
+    Gfx* overlay = nullptr;
+    uint64_t unused0, unused1;
+    for (int i = 0; i < n; i++) {
+        if (i > 0) {
+            memcpy(&rsp, &s_interp_rsp_snap, sizeof(rsp));
+            memcpy(&rdp, &s_interp_rdp_snap, sizeof(rdp));
+            memcpy(segmentPointers, s_interp_seg_snap, sizeof(segmentPointers));
+            g_gpSafeTop = s_interp_safe_snap[0];
+            g_gpSafeHeight = s_interp_safe_snap[1];
+            s_hud_scale = 1.0f;
+            gfx_opengl_frame_count_rewind();   /* start_frame below advances it again */
+        }
+        s_interp_mode = s_interp_have_prev ? INTERP_BLEND : INTERP_RECORD;
+        s_interp_alpha = alphas[i];
+        s_interp_record = (i == 0);
+        s_interp_occ.clear();
+        gfx_frame_body(commands, i == 0, &overlay, 0, &unused0, &unused1);
+        gfx_opengl_interp_store(i, gfx_current_window_dimensions.width, gfx_current_window_dimensions.height);
+    }
+    if (n >= 2 && GE_ENVFLAG("GE_INTERP_SELFCHECK")) {   /* D578 debug */
+        static int s_logged = 0;
+        const long d = gfx_opengl_interp_diff(0, n - 1);
+        if (d != 0 && s_logged < 40) {
+            s_logged++;
+            fprintf(stderr, "D578 SELFCHECK frame %u: pass 0 vs %d differ in %ld px (alpha %.3f / %.3f)\n",
+                    (unsigned)num_dls, n - 1, d, alphas[0], alphas[n - 1]);
+        }
+    }
+    s_interp_mode = INTERP_OFF;
+    s_interp_record = false;
+    s_interp_prev.swap(s_interp_cur);
+    s_interp_have_prev = true;
+    return n;
+}
+
+/* Show present slot `slot` and swap (with the usual pre-swap capture hook). */
+extern "C" void gfx_interp_present(int slot) {
+    gfx_opengl_interp_show(slot);
+    gfx_wapi->swap_buffers_begin();
+    gfx_rapi->finish_render();
+    gfx_wapi->swap_buffers_end();
 }
 
 extern "C" void gfx_set_target_fps(int fps) {

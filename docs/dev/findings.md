@@ -728,6 +728,7 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D575 | **Update check (D551) gave no result on Linux/macOS when `/releases/latest` exceeded 64 KB (curl SIGPIPE); parse helpers moved to a header with an offline test** — full `## D575` entry at file tail | FIXED 2026-10-07 (harness 19/19; live Linux/Deck matrix owed) |
 | D576 | **`ge007.log` written next to the ini (previous run kept as `ge007.prev.log`, 8 MiB cap)** — full `## D576` entry at file tail | FIXED 2026-10-07 (Windows runtime check) |
 | D577 | **F10 slider labels ended in ".." at HUD 150: the slider bar and value column now shrink when the page's widest slider label does not fit** — full `## D577` entry at file tail | FIXED 2026-10-07 (captures HUD 100 unchanged / HUD 150 whole) |
+| D578 | **Frame interpolation above 60 fps (`Video.FpsCap` 90/120/144): extra matrix-blended frames between game frames, paced by the D481 render worker (rework of PR #137 by f1zz1ec0ke)** — full `## D578` entry at file tail | BUILT 2026-10-07 (Windows: identity gates + pacing trace; live high-refresh / Deck 90 Hz check owed) |
 | D407 | **Tanks cannot be boarded/exited on PC — the v0.4.0 use/reload split (D378/D393) removed the B-button tap the engine's tank handlers in `bondview2.c` consume (user report 2026-09-28, Runway/Streets)** — full `## D407` entry at file tail | **CLOSED (2026-09-28 bookkeeping: tank board/exit accepted by the user; shipped in v0.4.0).** Earlier: PARTIAL (fix landed in v0.4.0, port-only): present `GE_CONT_B` on the use (E / pad A) rising edge only while `g_PlayerIsInTank == 1` or `g_BondCanEnterTank != 0`; E keeps its D378 no-reload-fallback semantics elsewhere, N64 layout unaffected. D407(b) same cycle: front PC Options page-edge highlight clamp + mouse-wheel / W-S paging (wheel queue consumed on the menu, D223); its wheel mapping shipped inverted and was fixed to match W/S (wheel up = step up). D407(c): board-animation lockout, menu-accept B gate in tank states, in-tank aim routed through the legacy velocity stick + `Input.TankAimScale` knob. RESOLVED 2026-09-28: all port-only (src/game zero-diff), 10 TANKDBG probes stripped, release binary verified clean, user live tank drive signed off (board + exit OK, aim feel good). |
 | D408 | **`Game.SkipIntro` skips the post-mission failure dossier: with it on, entering a level then aborting (watch Z+A) or dying (KIA) returns straight to the menus — no REPORT / "Mission status: KILLED IN ACTION / ABORTED" screen** (user report 2026-09-28; save/AllUnlocked ruled out) — full `## D408` entry at file tail | FIXED 2026-09-30 (SkipIntro hook gated to first boot; live dossier check owed). |
 | D415 | **Shooting a light fixture does not "kill" its flickering light (Bunker, Caverns): the fixture takes the hit but the flicker keeps going (community report, issue #87 comment by the reporter, 2026-09-28, 00 Agent playthrough of v0.4.0).** — full `## D415` entry at file tail | FIXED (2026-09-29 bookkeeping: root-caused and fixed as D430 + D431, user-verified vs GEPD/1964 on Caverns 2026-09-29; #119). Earlier: ROOT-CAUSED as D430 (see there); fix in tree, live check owed. |
@@ -18534,3 +18535,90 @@ exactly as before. Drag hit-testing and the label limits read the same layout.
 `GE_OPTIONSOVERLAY_SECTION=__HdrVideo`: HUD 150 labels whole (before/after
 pair); HUD 100 bar, value and label positions match the unfixed build.
 **Owed (maintainer):** by-eye pass of the other slider pages at HUD 150.
+
+## D578: frame interpolation above 60 fps (rework of PR #137) — BUILT 2026-10-07
+
+**Credit.** Design and first implementation by f1zz1ec0ke (#137, their D409):
+blend every `G_MTX` between the previous and current game frame, match
+matrices across frames by the geometry they transform plus an occurrence
+count, reject implausible pairs, port-only, inert at 60. Reworked here onto
+v0.5.0's D481 render worker and generalised from a fixed 2x to any present
+rate, so the Steam Deck OLED's 90 Hz works.
+
+**Why a rework.** #137 rendered a 50/50 pass plus the real pass on the
+scheduler thread and deferred the real swap into `osRecvMesg`. On v0.5.0 the
+GL context belongs to the render worker (D481), so that swap would come from
+the wrong thread, unlocked against `gfx_run`. A fixed 50/50 split also cannot
+do 90 Hz (1.5 presents per game frame).
+
+**Design (port-only, no game state touched).**
+- *When:* `Video.FpsCap` above the VI rate (menu 90/120/144) and a display
+  faster than the VI rate. The present rate is `min(cap, display refresh)`.
+  Presents cannot outrun the display: VSync, or the compositor, holds the swap
+  (measured ~8 ms per swap on a 60 Hz Windows panel with VSync off). So on a
+  60 Hz display interpolation stays off and the log says so. Refresh is polled
+  on the host thread (`gfx_sdl_poll_refresh_rate`). Off under GE_DETERM and
+  GE_RENDERINLINE (no worker).
+- *Timeline:* every game frame is stamped with the scheduled time S of the
+  retrace it was submitted after (`g_lastViUs`, a regular grid). A present at
+  wall time t shows sim time t - L, with L = one tick + the smoothed submit
+  delay: alpha = (t - L - S_prev) / (S - S_prev). Any present rate lands each
+  refresh at its true place between two game frames. A 2-tick game frame is
+  handled, and a stall (> 4 ticks) resets. The cost is one tick of extra
+  latency.
+- *Rendering:* all passes for a game frame are drawn when its DL arrives,
+  BEFORE SP/DP done is posted. The game double-buffers its DL/vtx pools
+  (`dyn.c`), but textures and CPU-written data may change once it moves on.
+  Each pass is copied to one of 4 present slots (`gfx_opengl_interp_store`,
+  window-size RGBA8 FBOs, nearest blit). The worker then swaps the slots on
+  its present clock, sleeping on the mailbox condition so a new frame always
+  wins. A new frame drops unshown slots of the previous one, except that a
+  frame never shown at all gets its first slot first. The first slot of a
+  frame is never scheduled later than half a tick. If presents block, the
+  clock re-locks just before the next refresh.
+- *Pass identity:* the RSP/RDP emulation state, segment table and safe-area
+  viewport cache are snapshotted at the start of a game frame and restored
+  before each further pass. The GL backend's noise seed (`frame_count`)
+  advances once per game frame. The port overlay is emitted once and
+  replayed. D509 aspect settle and shader prewarm happen once per frame.
+  `rendering_state` is not restored, because it mirrors the live GL bindings.
+- *Blend:* plain lerp for projections. For modelviews (GE keeps the camera
+  there), each basis row is blended and then rescaled to the blended length,
+  which fixes #137's cos(theta/2) shrink on fast turns. alpha = 1 leaves the
+  matrix untouched.
+- *Cost guard:* the passes per frame are limited so they take at most 60% of
+  a tick (EMA of the per-pass CPU cost). On a slow box this falls back to one
+  pass.
+- Original N64 preset: drops an interpolated cap back to 60 (not a bundle key,
+  so picking 120 does not flip Display mode). F10 tip added.
+- Dev switches: `GE_INTERP_ALPHA1` (every pass exact), `GE_INTERP_SELFCHECK`
+  (pass 0 vs last pass pixel diff), `GE_INTERPLOG` (pacing trace),
+  `GE_INTERP_FORCE` (ignore the refresh guard), `GE_PCDUMP_PRESENTS` (one
+  capture per present). `verify.sh` gains `VERIFY_INI_EXTRA`.
+
+**Verified (Windows, RTX-class GPU, 60 Hz panel, so `GE_INTERP_FORCE` and
+VSync off were needed to run it).**
+- Default 60: `verify.sh` facility/egypt PASS (one earlier egypt frame-900
+  flake, then PASS x2).
+- Identity: with every pass exact at 120, Facility 900/1200/1500 differ from
+  the golden by the same gun-model region and amount as a 60 fps capture of
+  the same build (3-5k px each, both). SELFCHECK: pass 0 vs pass 1 are
+  identical except on ~1% of frames, by 1-4 px (known residue: a DL's first
+  draws can use the GL texture bound at the end of the previous frame, and a
+  later pass inherits pass 0's last binding; forcing a re-bind measured
+  worse). The noise-seed fix took the early-level frames from thousands of
+  differing px to 0.
+- Pacing trace at 120: two slots per game frame, alpha exactly 0.5 apart,
+  2-tick game frames handled. On the 60 Hz panel the second present rarely
+  fits (the swap blocks ~8 ms), which is why the refresh guard exists.
+- Dumps: every game frame is captured once (fixed two ways in which a slow
+  present could skip a frame entirely). Clean `GE_QUITFRAME` exits.
+
+**Owed (maintainer).**
+- A 120/144 Hz display: fast mouse flicks at high sensitivity, camera cuts
+  (Dam bungee, intros), 2P split-screen, Facility explosions.
+- The Steam Deck OLED at 90 Hz (Linux build).
+- The X220: the cost guard should keep it at one pass.
+
+**Not verified.** PAL (50 Hz sim). Split-screen matching across viewports
+(the plausibility check should catch mismatches).

@@ -445,6 +445,21 @@ extern "C" void gfx_sdl_release_context(void) {
 /* The host thread owns SDL event pumping (see videoPumpEvents); when it sees
  * a window resize it calls this to refresh the cached drawable size that
  * fast3d uses for scaling. */
+/* D578: refresh rate of the window's display, polled on the host thread
+ * (SDL video calls belong there) and read by the render thread. 0 = unknown. */
+static SDL_atomic_t s_refresh_hz;
+
+extern "C" void gfx_sdl_poll_refresh_rate(void) {
+    SDL_DisplayMode mode;
+    const int idx = wnd ? SDL_GetWindowDisplayIndex(wnd) : -1;
+    const int hz = (idx >= 0 && SDL_GetCurrentDisplayMode(idx, &mode) == 0) ? mode.refresh_rate : 0;
+    SDL_AtomicSet(&s_refresh_hz, hz);
+}
+
+extern "C" int gfx_sdl_get_refresh_rate(void) {
+    return SDL_AtomicGet(&s_refresh_hz);
+}
+
 extern "C" void gfx_sdl_update_cached_size(void) {
     if (wnd) {
         SDL_GL_GetDrawableSize(wnd, &window_width, &window_height);

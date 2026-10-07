@@ -1182,6 +1182,12 @@ static int s_gpuq_idx = 0, s_gpuq_valid[2] = { 0, 0 };
 static double s_gpuq_ms = 0.0;
 static int s_gpuq_n = 0, s_gpuq_frames = 0;
 
+/* D578: an extra interpolation pass of the same game frame must reuse its
+ * noise seed (frame_count advances once per game frame, as at 60 fps). */
+extern "C" void gfx_opengl_frame_count_rewind(void) {
+    frame_count--;
+}
+
 static void gfx_opengl_start_frame(void) {
     frame_count++;
     if (s_gpuq_on < 0) {
@@ -1262,6 +1268,88 @@ extern "C" bool gfx_opengl_dump_bound_fbo(uint32_t width, uint32_t height, const
 }
 
 static void gfx_opengl_finish_render(void) {
+}
+
+/* D578: present queue for frame interpolation (gfx_pc.cpp). Each slot is a
+ * plain RGBA8 colour FBO at window size; the default framebuffer is single-
+ * sampled (MSAA lives in the game framebuffer), so a nearest blit each way is
+ * an exact copy. Bindings are put back the way copy_framebuffer leaves them. */
+static GLuint s_islot_fbo[GFX_INTERP_SLOTS], s_islot_tex[GFX_INTERP_SLOTS];
+static uint32_t s_islot_w, s_islot_h;
+
+static void gfx_opengl_interp_restore_binding(void) {
+    glBindFramebuffer(GL_FRAMEBUFFER, current_framebuffer == 0 ? 0 : framebuffers[current_framebuffer].fbo);
+    glReadBuffer(GL_BACK);
+    glEnable(GL_SCISSOR_TEST);
+}
+
+extern "C" void gfx_opengl_interp_store(int slot, uint32_t width, uint32_t height) {
+    if (slot < 0 || slot >= GFX_INTERP_SLOTS || width == 0 || height == 0) {
+        return;
+    }
+    if (s_islot_fbo[0] == 0) {
+        glGenFramebuffers(GFX_INTERP_SLOTS, s_islot_fbo);
+        glGenTextures(GFX_INTERP_SLOTS, s_islot_tex);
+    }
+    if (width != s_islot_w || height != s_islot_h) {
+        GLint prevTex = 0;
+        glGetIntegerv(GL_TEXTURE_BINDING_2D, &prevTex);   /* fast3d caches its bindings */
+        for (int i = 0; i < GFX_INTERP_SLOTS; i++) {
+            glBindTexture(GL_TEXTURE_2D, s_islot_tex[i]);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, (GLsizei)width, (GLsizei)height, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+            glBindFramebuffer(GL_FRAMEBUFFER, s_islot_fbo[i]);
+            glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, s_islot_tex[i], 0);
+        }
+        glBindTexture(GL_TEXTURE_2D, (GLuint)prevTex);
+        s_islot_w = width;
+        s_islot_h = height;
+    }
+    glDisable(GL_SCISSOR_TEST);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+    glReadBuffer(GL_BACK);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, s_islot_fbo[slot]);
+    glBlitFramebuffer(0, 0, (GLint)width, (GLint)height, 0, 0, (GLint)width, (GLint)height,
+                      GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    gfx_opengl_interp_restore_binding();
+}
+
+/* D578 debug (GE_INTERP_SELFCHECK): number of pixels that differ between two
+ * stored slots. With every pass forced exact they must be identical. */
+extern "C" long gfx_opengl_interp_diff(int a, int b) {
+    if (a < 0 || b < 0 || a >= GFX_INTERP_SLOTS || b >= GFX_INTERP_SLOTS || s_islot_fbo[a] == 0) {
+        return -1;
+    }
+    const size_t n = (size_t)s_islot_w * s_islot_h * 4;
+    std::vector<uint8_t> pa(n), pb(n);
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, s_islot_fbo[a]);
+    glReadBuffer(GL_COLOR_ATTACHMENT0);
+    glReadPixels(0, 0, (GLsizei)s_islot_w, (GLsizei)s_islot_h, GL_RGBA, GL_UNSIGNED_BYTE, pa.data());
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, s_islot_fbo[b]);
+    glReadPixels(0, 0, (GLsizei)s_islot_w, (GLsizei)s_islot_h, GL_RGBA, GL_UNSIGNED_BYTE, pb.data());
+    gfx_opengl_interp_restore_binding();
+    long diff = 0;
+    for (size_t i = 0; i < n; i += 4) {
+        if (pa[i] != pb[i] || pa[i + 1] != pb[i + 1] || pa[i + 2] != pb[i + 2]) {
+            diff++;
+        }
+    }
+    return diff;
+}
+
+extern "C" void gfx_opengl_interp_show(int slot) {
+    if (slot < 0 || slot >= GFX_INTERP_SLOTS || s_islot_fbo[slot] == 0) {
+        return;
+    }
+    glDisable(GL_SCISSOR_TEST);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, s_islot_fbo[slot]);
+    glReadBuffer(GL_COLOR_ATTACHMENT0);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+    glBlitFramebuffer(0, 0, (GLint)s_islot_w, (GLint)s_islot_h, 0, 0, (GLint)s_islot_w, (GLint)s_islot_h,
+                      GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    gfx_opengl_interp_restore_binding();
 }
 
 static int gfx_opengl_create_framebuffer() {

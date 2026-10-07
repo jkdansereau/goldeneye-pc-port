@@ -16,6 +16,9 @@ struct GfxClipParameters {
 enum FilteringMode { FILTER_NONE, FILTER_LINEAR, FILTER_THREE_POINT, FILTER_TRILINEAR };
 enum MipmapFilteringMode { MIPMAP_DISABLED, MIPMAP_NEAREST, MIPMAP_LINEAR };
 
+/* D578: frame-interpolation present slots (gfx_opengl.cpp / gfx_pc.cpp). */
+#define GFX_INTERP_SLOTS 4
+
 struct GfxRenderingAPI {
     const char* (*get_name)(void);
     int (*get_max_texture_size)(void);
