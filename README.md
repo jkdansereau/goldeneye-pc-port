@@ -607,9 +607,9 @@ This port is a thin layer on a large amount of other people's work.
 
 **Contributors**
 
-- **dolent** (#120, #121, #122, #123), **italoarruda** (#107, #109),
-  **JosephAHK** (#133), and **MST246** (the #125 investigation), plus
-  everyone who filed issues.
+- **dolent** (#120, #121, #122, #123), **italoarruda** (#106, #107, #109),
+  **danturn** (#96), **JosephAHK** (#133), and **MST246** (the #125
+  investigation), plus everyone who filed issues.
 
 **Consultation**
 
