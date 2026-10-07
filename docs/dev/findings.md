@@ -728,7 +728,7 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D575 | **Update check (D551) gave no result on Linux/macOS when `/releases/latest` exceeded 64 KB (curl SIGPIPE); parse helpers moved to a header with an offline test** — full `## D575` entry at file tail | FIXED 2026-10-07 (harness 19/19; live Linux/Deck matrix owed) |
 | D576 | **`ge007.log` written next to the ini (previous run kept as `ge007.prev.log`, 8 MiB cap)** — full `## D576` entry at file tail | FIXED 2026-10-07 (Windows runtime check) |
 | D577 | **F10 slider labels ended in ".." at HUD 150: the slider bar and value column now shrink when the page's widest slider label does not fit** — full `## D577` entry at file tail | FIXED 2026-10-07 (captures HUD 100 unchanged / HUD 150 whole) |
-| D578 | **Frame interpolation above 60 fps (`Video.FpsCap` 90/120/144): extra matrix-blended frames between game frames, paced by the D481 render worker (rework of PR #137 by f1zz1ec0ke)** — full `## D578` entry at file tail | BUILT 2026-10-07 (Windows: identity gates + pacing trace; live high-refresh / Deck 90 Hz check owed) |
+| D578 | **Frame interpolation above 60 fps (`Video.FpsCap` 90/120/144): extra matrix-blended frames between game frames, paced by the D481 render worker (rework of PR #137 by f1zz1ec0ke)** — full `## D578` entry at file tail | BUILT 2026-10-07 (Windows: identity gates; live 120 Hz pacing exact at 90/120; by-eye high-refresh + Deck 90 Hz check owed) |
 | D407 | **Tanks cannot be boarded/exited on PC — the v0.4.0 use/reload split (D378/D393) removed the B-button tap the engine's tank handlers in `bondview2.c` consume (user report 2026-09-28, Runway/Streets)** — full `## D407` entry at file tail | **CLOSED (2026-09-28 bookkeeping: tank board/exit accepted by the user; shipped in v0.4.0).** Earlier: PARTIAL (fix landed in v0.4.0, port-only): present `GE_CONT_B` on the use (E / pad A) rising edge only while `g_PlayerIsInTank == 1` or `g_BondCanEnterTank != 0`; E keeps its D378 no-reload-fallback semantics elsewhere, N64 layout unaffected. D407(b) same cycle: front PC Options page-edge highlight clamp + mouse-wheel / W-S paging (wheel queue consumed on the menu, D223); its wheel mapping shipped inverted and was fixed to match W/S (wheel up = step up). D407(c): board-animation lockout, menu-accept B gate in tank states, in-tank aim routed through the legacy velocity stick + `Input.TankAimScale` knob. RESOLVED 2026-09-28: all port-only (src/game zero-diff), 10 TANKDBG probes stripped, release binary verified clean, user live tank drive signed off (board + exit OK, aim feel good). |
 | D408 | **`Game.SkipIntro` skips the post-mission failure dossier: with it on, entering a level then aborting (watch Z+A) or dying (KIA) returns straight to the menus — no REPORT / "Mission status: KILLED IN ACTION / ABORTED" screen** (user report 2026-09-28; save/AllUnlocked ruled out) — full `## D408` entry at file tail | FIXED 2026-09-30 (SkipIntro hook gated to first boot; live dossier check owed). |
 | D415 | **Shooting a light fixture does not "kill" its flickering light (Bunker, Caverns): the fixture takes the hit but the flicker keeps going (community report, issue #87 comment by the reporter, 2026-09-28, 00 Agent playthrough of v0.4.0).** — full `## D415` entry at file tail | FIXED (2026-09-29 bookkeeping: root-caused and fixed as D430 + D431, user-verified vs GEPD/1964 on Caverns 2026-09-29; #119). Earlier: ROOT-CAUSED as D430 (see there); fix in tree, live check owed. |
@@ -18611,6 +18611,14 @@ VSync off were needed to run it).**
 - Pacing trace at 120: two slots per game frame, alpha exactly 0.5 apart,
   2-tick game frames handled. On the 60 Hz panel the second present rarely
   fits (the swap blocks ~8 ms), which is why the refresh guard exists.
+- Live pacing on a 120 Hz Windows display (VSync on, `GE_INTERPLOG`, 500
+  presents): 120 cap -> interval 8.333 ms avg (max 8.44), 90 cap -> 11.110 ms
+  (max 11.64), no present > 2 ms late, sim 300/300 ticks at full rate. Two
+  fixes got there: the first slot is scheduled no earlier than arrival + the
+  expected draw time, and waits no longer use an absolute CLOCK_REALTIME
+  `pthread_cond_timedwait` (MinGW: coarse, overshot 5-10 ms and dropped half
+  the second presents); while a present is pending the worker sleeps 1 ms
+  at a time, then spins the last 2 ms, polling the mailbox.
 - Dumps: every game frame is captured once (fixed two ways in which a slow
   present could skip a frame entirely). Clean `GE_QUITFRAME` exits.
 

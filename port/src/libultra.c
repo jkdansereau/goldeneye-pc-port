@@ -1345,7 +1345,12 @@ static void portRenderGfxTaskInterp(Gfx *dl, uint64_t viUs, int hz)
      * first slot is never later than half a tick: a slow present (a capture,
      * a driver stall) must not push it past the next frame, which would drop
      * this frame from the screen altogether. */
-    if (s_ipNext < A) s_ipNext = A;
+    /* Nothing can be shown before this frame's passes are drawn: schedule
+     * the first slot no earlier than the expected draw time (2 passes). */
+    {
+        const int64_t ready = A + (int64_t)(2.0 * s_ipPassEma) + 500;
+        if (s_ipNext < ready) s_ipNext = ready;
+    }
     if (s_ipNext > A + tick / 2) s_ipNext = A + tick / 2;
     int maxN = IP_SLOTS;
     if (s_ipPassEma > 0 && s_ipPassEma * maxN > 0.6 * (double)tick) {
@@ -1427,6 +1432,22 @@ static void *portRenderWorker(void *arg)
                     presentDue = 1;
                     break;
                 }
+            }
+            /* An absolute CLOCK_REALTIME deadline is too coarse for this
+             * (MinGW: off by several ms either way, measured). While a present
+             * is pending, sleep 1 ms at a time to 2 ms before it, then spin,
+             * watching for a new frame throughout. */
+            if (s_ipShown < s_ipSlots) {
+                const int64_t due = s_ipTimes[s_ipShown];
+                pthread_mutex_unlock(&s_rwLock);
+                for (;;) {
+                    const int64_t left = due - (int64_t)sysGetMicroseconds();
+                    if (left <= 0 || __atomic_load_n(&s_rwTask, __ATOMIC_ACQUIRE) != NULL) break;
+                    if (left > 2000) sysSleep(1000);
+                    else sysCpuRelax();
+                }
+                pthread_mutex_lock(&s_rwLock);
+                continue;
             }
             struct timespec ts;
             clock_gettime(CLOCK_REALTIME, &ts);
