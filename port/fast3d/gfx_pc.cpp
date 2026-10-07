@@ -1686,6 +1686,94 @@ static bool gfx_interp_plausible(const float a[4][4], const float b[4][4], bool 
  * camera while they are blended. */
 static float s_interp_corr[4][4];
 static bool s_interp_have_corr = false;
+static uintptr_t s_interp_corr_key = 0;   /* geo key the corr was measured on (0 = none) */
+/* D578 (tunnel vanish): the game's live near/far clip distances (src/fr.c
+ * viGetZRange; the runtime D540-scaled values guPerspectiveF is built from).
+ * f32 == float. */
+extern "C" void viGetZRange(float* zrange);
+
+/* Cached float env-var, one-shot per call site (same pattern as GE_ENVFLAG in
+ * envflag.h, which only covers booleans). NULL/empty -> the default. */
+extern "C" u32 videoGetFrameCount(void);   /* port/src/video.c */
+#define GE_ENVF(name, def) __extension__({ \
+    static float _ge_envf_v = 0.0f; \
+    static int _ge_envf_init = 0; \
+    if (!_ge_envf_init) { \
+        const char* _ge_envf_s = getenv(name); \
+        _ge_envf_v = (_ge_envf_s && _ge_envf_s[0]) ? strtof(_ge_envf_s, NULL) : (def); \
+        _ge_envf_init = 1; \
+    } \
+    _ge_envf_v; })
+
+/* D578 (tunnel vanish): widen the in-between pass's depth-clip range. A lerp
+ * of the two frames' folded projections (guPerspective * lookat, the matrix
+ * GE loads for room geometry) cuts the corner between the two source
+ * far-clip planes -- each is an exact plane at distance `far` from its own
+ * camera, the lerped one sits closer to the camera than either -- and a
+ * half-frame of camera travel moves the fixed-distance plane against the
+ * scene. Geometry within `far` of BOTH exact cameras is therefore
+ * depth-clipped on the in-between pass only: Dam's ridgelines sit at the
+ * fog-clipped far distance (D540), so they vanish along the silhouette and
+ * the skybox shows through (playtest capture, frames ~1458-1493: sky where
+ * the exact pass has rock). Beyond that far distance everything is full fog
+ * (the far clip follows the fog end, D540), so the widened range draws only
+ * what is already fully fogged -- the cost is a <=~2% fog-ramp remap on the
+ * in-between pass (the RSP fog is depth-normalised, gSPFogPosition).
+ *
+ * This masks the corner-cut vanish on BLENDED passes (cap-fb3, 2026-10-07:
+ * removing it brought the ridgeline vanish back the moment the exact-frame
+ * fallback disengaged mid-turn). The fallback's hysteresis (below) keeps a
+ * turn in exact-presents for its whole duration, so the widened-vs-exact
+ * pop at an engage/disengage boundary (the "distant flicker" of cap-fb2)
+ * does not occur inside a turn. Knobs: GE_INTERPCLIP_OFF (plain lerp, A/B
+ * baseline), GE_INTERPCLIP_FAR (default 1.5), GE_INTERPCLIP_NEAR (default
+ * 1.0). Applied to in-between passes only (this call site), projection
+ * LOADs only; 60 fps and the exact 120 fps frames are untouched. */
+static void gfx_interp_conservative_clip(float matrix[4][4]) {
+    if (GE_ENVFLAG("GE_INTERPCLIP_OFF")) {
+        return;   /* plain-lerp clip (pre-fix baseline, A/B) */
+    }
+    const float kf = GE_ENVF("GE_INTERPCLIP_FAR", 1.5f);
+    const float kn = GE_ENVF("GE_INTERPCLIP_NEAR", 1.0f);
+    if (kf == 1.0f && kn == 1.0f) {
+        return;
+    }
+    float zr[2];
+    viGetZRange(zr);
+    const float n = zr[0], f = zr[1];
+    if (!(n > 1e-3f && f > n * 1.5f)) {
+        return;
+    }
+    const float n2 = n * kn, f2 = f * kf;
+    const float k = 2.0f * n * f / (n - f);   /* signed, <0; P[3][j] = k*L[2][j] */
+    const float l22 = matrix[3][2] / k;
+    /* Menu / watch projections are built from their OWN guPerspective
+     * (title f=10000, watch f=3000, options f=10000), not from the game's
+     * current znear/zfar (fr.c builds the main view from g_ViBackData->
+     * znear/zfar -- exactly viGetZRange). For a rigid lookat L, the third
+     * Pp row is P[3][0..2] = k*L[2][0..2] and L's 3rd row is a unit basis
+     * vector, so |P[3][0..2]| == |k|. A mismatch means this matrix was not
+     * built from the current znear/zfar -- re-deriving its clip row from
+     * (n,f) would be wrong, so leave it. */
+    const float knorm = sqrtf(matrix[3][0] * matrix[3][0] +
+                              matrix[3][1] * matrix[3][1] +
+                              matrix[3][2] * matrix[3][2]);
+    if (fabsf(knorm - (-k)) > 0.05f * (-k)) {
+        return;
+    }
+    matrix[2][2] += ((n2 + f2) / (n2 - f2) - (n + f) / (n - f)) * l22;
+    matrix[3][2] += (2.0f * n2 * f2 / (n2 - f2) - 2.0f * n * f / (n - f)) * l22;
+}
+
+/* Raw (unblended) projection of the most recent G_MTX_PROJECTION LOAD. GE folds
+ * the camera lookat into the projection it loads for room geometry (field_10E0
+ * = pure perspective * lookat; the room modelview is scale*translation only),
+ * so the in-between pass's camera rotation lives here, not in the modelviews.
+ * A scissor rectangle the game computed under this raw matrix must be
+ * un-projected with it before it is re-projected through the blended one.
+ * (D578, maintainer's 4th/5th playtest passes: straight-edged cuts.) */
+static float s_interp_proj_raw[4][4];
+static bool s_interp_have_proj_raw = false;
 /* Raw (N64-unit, pre window mapping) scissor and viewport: x, y = BOTTOM edge
  * (N64 y grows down), width, height. Used to move portal scissors with the
  * camera in in-between passes (gfx_interp_scissor). */
@@ -1697,10 +1785,111 @@ static struct XYWidthHeight s_interp_sc_raw, s_interp_vp_raw;
  * (fog colour shows through: maintainer playtest, Dam tunnel entrance). No
  * blend can draw what is not there, so a frame whose camera turns faster than
  * this per tick is shown exactly (its in-between presents repeat it). The turn
- * is measured on the first modelview LOADs of the pass (the rooms come first). */
-#define INTERP_FAST_TURN_DEG 6.0f
+ * is measured on the first modelview LOADs of the pass (the rooms come first).
+ * D578 (tunnel holes, step b/c): the culling strip appears on the *moderate*
+ * turns below the gate too, so the threshold is env-overridable
+ * (GE_INTERP_FAST_TURN; degrees/tick, default 6.0) and file-toggleable in
+ * one run (interp_fast_turn_deg / GE_INTERPGATE_ABFILE, defined above). */
 static int s_interp_loads_seen = 0;
 static bool s_interp_fast = false;
+
+/* D578 (tunnel holes, step c): the gate threshold is A/B-able in the SAME
+ * run as the camera replay, by the same file-toggle pattern (flag file in
+ * the working directory, re-stat throttled to one re-read per 60 in-between
+ * passes) as the fallback toggle below: file present -> 3 deg (the candidate
+ * lower gate), absent -> the GE_INTERP_FAST_TURN env value (default 6). Re-stat
+ * every 60 in-between passes (~0.5 s at 120 Hz), same throttle as the clip
+ * toggle. The file name is overridable via GE_INTERPGATE_ABFILE (default
+ * "d578_gate3"). Dev/test only. */
+static float interp_fast_turn_deg(void) {
+    static long tick = 0;
+    static int g3 = 0;
+    if ((++tick % 60) == 0) {
+        const char *nm = GE_ENVSTR("GE_INTERPGATE_ABFILE");
+        if (!nm || !nm[0]) {
+            nm = "d578_gate3";
+        }
+        FILE *fp = fopen(nm, "rb");
+        int now = (fp != NULL) ? 1 : 0;
+        if (fp) {
+            fclose(fp);
+        }
+        if (now != g3) {
+            fprintf(stderr, "D578 A/B: fast-turn gate %s at frame %u\n",
+                    now ? "3 deg" : "env/default", videoGetFrameCount());
+            g3 = now;
+        }
+    }
+    return g3 ? 3.0f : GE_ENVF("GE_INTERP_FAST_TURN", 6.0f);
+}
+
+/* D578 (tunnel holes, step d -- the fix): the in-between pass repeats the
+ * EXACT present (camera N, the list-owning camera) when the blended camera's
+ * TOTAL offset from camera N exceeds a small threshold, instead of the fast
+ * per-tick gate's extrapolated turn rate. The gate (above) measures the
+ * modelview correction and cannot see the room turns at all -- GE folds the
+ * camera lookat into the projection it loads (field_10E0 = perspective*lookat,
+ * the room modelviews are scale*translation only, so their correction is
+ * translation-only and tickDeg stays 0) -- which is why the cap-gate A/B run
+ * saw zero substitutions at either the 6 or 3 deg gate while the tunnel holes
+ * still showed (the missing-room-culling hypothesis: the list is built for
+ * tick N's camera; the blended camera, even a half-tick behind, can look past
+ * a culling boundary N's list culled). Reusing s_interp_fast below (the gate's
+ * own mechanism) makes every present of the frame exact; the in-between
+ * present shows N instead of the (possibly culling-mismatched) blend.
+ *
+ * The offset is the view-angle between the two folded projections' lookat
+ * rows. For P = perspective*lookat the lookat rows sit in P's rows 0, 1 and
+ * 3 (P[3][0..2] = (2nf/(n-f))*L[2], a common scale for any pair built from
+ * the same znear/zfar), so
+ *   cos(offset) = (d0 + d1 + d2 - 1) / 2   (d_i = dot of the normalised rows)
+ * (trace(Ra^T*Rr) - 1)/2 for orthonormal L rows). The 6 deg fast-turn gate is
+ * kept as the large-turn backstop; this supersedes it for moderate turns.
+ *
+ * Default ON; GE_INTERPFALLBACK_OFF=1 disables it (pre-fix behaviour, for A/B).
+ * Threshold GE_INTERPFALLBACK_DEG (default 1.5 deg PER TICK, alpha-normalised).
+ *
+ * Alpha-normalisation (cap-fb run 1): comparing the raw blended-vs-exact
+ * offset to a fixed threshold is pacing-sensitive -- the present lands at a
+ * jittering fraction of the tick (alpha 0.15-0.23 observed, not a steady
+ * 0.5), so the offset from camera N swings with the pacing and the 1.5 deg
+ * threshold fired only intermittently on a ~2.5 deg/tick turn (holes kept
+ * showing on the ON segment, frames 3519+). Dividing by (1-alpha) makes the
+ * threshold mean the per-tick view turn, pacing-independent. */
+static int interp_fallback_on(void) {
+    static int on = -1;
+    if (on < 0) {
+        on = GE_ENVF("GE_INTERPFALLBACK_OFF", 0.0f) > 0.0f ? 0 : 1;
+    }
+    return on;
+}
+
+/* View angle between the two folded projections' cameras, degrees. A/B are
+ * the raw (camera N) and blended matrices; a pair built from the same
+ * znear/zfar shares the row scales, so the normalised row dots are well
+ * defined. 0.0 when the rows carry no lookat (degenerate / not a product).
+ * Rows 0, 1: right and up; row 3: the view direction L[2] (common sign). */
+static float gfx_interp_cam_offset_deg(const float A[4][4], const float B[4][4]) {
+    static const int rows[3] = { 0, 1, 3 };
+    float dsum = 0.0f;
+    for (int r = 0; r < 3; r++) {
+        const int i = rows[r];
+        const float la2 = A[i][0] * A[i][0] + A[i][1] * A[i][1] + A[i][2] * A[i][2];
+        const float lb2 = B[i][0] * B[i][0] + B[i][1] * B[i][1] + B[i][2] * B[i][2];
+        if (la2 < 1e-12f || lb2 < 1e-12f) {
+            return 0.0f;
+        }
+        dsum += (A[i][0] * B[i][0] + A[i][1] * B[i][1] + A[i][2] * B[i][2]) /
+                sqrtf(la2 * lb2);
+    }
+    float c = (dsum - 1.0f) * 0.5f;
+    if (c > 1.0f) {
+        c = 1.0f;
+    } else if (c < -1.0f) {
+        c = -1.0f;
+    }
+    return acosf(c) * 57.29578f;
+}
 
 /* Inverse of an affine row-vector matrix (last column 0,0,0,1). */
 static bool gfx_interp_affine_inverse(const float m[4][4], float out[4][4]) {
@@ -1742,6 +1931,11 @@ static void gfx_interp_apply_corr(float matrix[4][4], bool proj, bool load) {
 
 static void gfx_interp_matrix(float matrix[4][4], bool proj, bool load) {
     const uint64_t key = gfx_interp_key(proj ? 0 : s_interp_next_geo, proj);
+    if (proj && load) {
+        /* Raw matrix as the game loaded it, before this pass blends it. */
+        memcpy(s_interp_proj_raw, matrix, sizeof(s_interp_proj_raw));
+        s_interp_have_proj_raw = true;
+    }
     if (s_interp_record) {
         InterpMtx rec;
         memcpy(rec.m, matrix, sizeof(InterpMtx));
@@ -1807,6 +2001,7 @@ static void gfx_interp_matrix(float matrix[4][4], bool proj, bool load) {
         if (gfx_interp_affine_inverse(raw, inv)) {
             gfx_matrix_mul(s_interp_corr, inv, matrix);
             s_interp_have_corr = true;
+            s_interp_corr_key = key;   /* which geometry's matrix the corr came from */
             rdp.viewport_or_scissor_changed = true;   /* portal scissor follows (gfx_interp_scissor) */
             if (s_interp_loads_seen < 8 && t < 1.0f) {
                 s_interp_loads_seen++;
@@ -1819,9 +2014,43 @@ static void gfx_interp_matrix(float matrix[4][4], bool proj, bool load) {
                     float cs = ((c[0][0] + c[1][1] + c[2][2]) / sc - 1.0f) * 0.5f;
                     cs = cs > 1.0f ? 1.0f : (cs < -1.0f ? -1.0f : cs);
                     const float tickDeg = acosf(cs) * 57.29578f / (1.0f - t);
-                    if (tickDeg > INTERP_FAST_TURN_DEG) {
+                    if (tickDeg > interp_fast_turn_deg()) {
                         s_interp_fast = true;
                     }
+                }
+            }
+        }
+    }
+    if (proj && load) {
+        gfx_interp_conservative_clip(matrix);
+        if (interp_fallback_on()) {
+            /* D578 (tunnel holes, step d): total blended-vs-exact offset on
+             * the projection (the camera turn the modelview gate cannot see).
+             * Normalised by (1-alpha) it is the per-tick view turn, pacing-
+             * independent. Hysteresis (cap-fb2 -> cap-fb3): the fallback
+             * engages at GE_INTERPFALLBACK_DEG (default 1.5 deg/tick) and
+             * releases only below 0.5, so a turn stays in exact presents for
+             * its whole duration -- the engage/disengage boundary cannot
+             * alternate widened-blended / exact frames mid-turn (the distant
+             * flicker of cap-fb2), and the far-clip corner-cut cannot show
+             * on the blended frames a turn's dips would otherwise produce
+             * (the vanish of cap-fb3). Above the threshold: exact frames
+             * for every present of this frame. */
+            const float off = gfx_interp_cam_offset_deg(raw, matrix);
+            const float perTick = off / fmaxf(1.0f - s_interp_alpha, 0.05f);
+            static bool s_fb_engaged = false;
+            if (perTick > GE_ENVF("GE_INTERPFALLBACK_DEG", 1.5f)) {
+                s_fb_engaged = true;
+            } else if (perTick < 0.5f) {
+                s_fb_engaged = false;
+            }
+            if (s_fb_engaged) {
+                s_interp_fast = true;
+                static int fblog = 0;
+                if (fblog++ < 8 || fblog % 120 == 0) {
+                    fprintf(stderr,
+                            "D578 FALLBACK frame %u alpha=%.2f cam offset %.2f (%.1f deg/tick) -> exact presents\n",
+                            (unsigned)videoGetFrameCount(), s_interp_alpha, off, perTick);
                 }
             }
         }
@@ -3527,11 +3756,30 @@ static void gfx_adjust_viewport_or_scissor(XYWidthHeight* area, bool preserve_as
  * turning, a few px off at the edges for walking). N64 units throughout,
  * then the usual window mapping. Full-view scissors (HUD, menus) are left. */
 static void gfx_interp_scissor(XYWidthHeight* sc) {
+    if (GE_ENVFLAG("GE_INTERPSCIS_OFF")) {
+        return;   /* D578 diagnostic: keep the game's rectangle on every pass (pre-D578 behaviour) */
+    }
     if (s_interp_mode != INTERP_BLEND || s_interp_alpha >= 1.0f || !s_interp_have_corr || g_overlay_window_space) {
         return;
     }
-    const float (*P)[4] = rsp.P_matrix;
+    const float (*P)[4] = rsp.P_matrix;   /* this pass's (blended) projection */
     if (P[2][3] == 0.0f || P[0][0] == 0.0f || P[1][1] == 0.0f) {
+        return;
+    }
+    /* The game computed the rectangle under the unblended camera (the raw
+     * projection it just loaded; for GE room passes that is the folded
+     * perspective*lookat, so it carries the camera rotation the modelviews
+     * do not). Un-project with that one, then project the moved direction
+     * through the blended P: unproject(P)->project(P) is the identity, so
+     * reusing P for both (the old code) cancelled the camera delta and left
+     * the rectangle where the game put it while the room geometry sat at the
+     * blended camera -- the straight-edged cuts. (GE_INTERPSCIS_RAW=1 keeps
+     * the old round-trip for comparison. */
+    const float (*Pcur)[4] = rsp.P_matrix;
+    if (!GE_ENVFLAG("GE_INTERPSCIS_RAW") && s_interp_have_proj_raw) {
+        Pcur = s_interp_proj_raw;
+    }
+    if (Pcur[2][3] == 0.0f || Pcur[0][0] == 0.0f || Pcur[1][1] == 0.0f) {
         return;
     }
     const XYWidthHeight r = s_interp_sc_raw, v = s_interp_vp_raw;
@@ -3555,14 +3803,14 @@ static void gfx_interp_scissor(XYWidthHeight* sc) {
         return;
     }
     float minx = 1e30f, maxx = -1e30f, miny = 1e30f, maxy = -1e30f;
-    const float w0 = -P[2][3] + P[3][3];   /* clip w of a point at view z = -1 */
+    const float w0 = -Pcur[2][3] + Pcur[3][3];   /* clip w of a point at view z = -1, under Pcur */
     for (int corner = 0; corner < 4; corner++) {
         const float px = (corner & 1) ? rr : rl;
         const float py = (corner & 2) ? rb : rt;
         const float nx = (px - vl) / v.width * 2.0f - 1.0f;
         const float ny = 1.0f - (py - vt) / v.height * 2.0f;
-        const float x = (nx * w0 + P[2][0] - P[3][0]) / P[0][0];
-        const float y = (ny * w0 + P[2][1] - P[3][1]) / P[1][1];
+        const float x = (nx * w0 + Pcur[2][0] - Pcur[3][0]) / Pcur[0][0];
+        const float y = (ny * w0 + Pcur[2][1] - Pcur[3][1]) / Pcur[1][1];
         const float z = -1.0f;
         const float x2 = (x * c[0][0] + y * c[1][0] + z * c[2][0]) / k;
         const float y2 = (x * c[0][1] + y * c[1][1] + z * c[2][1]) / k;
@@ -3588,8 +3836,49 @@ static void gfx_interp_scissor(XYWidthHeight* sc) {
     out.y = maxy;
     out.width = maxx - minx;
     out.height = maxy - miny;
+    if (!GE_ENVFLAG("GE_INTERPSCIS_UNION")) {
+        /* The moved rectangle covers the room geometry at the blended camera;
+         * union it with the game's rectangle (N64 units, same space as r) so
+         * geometry drawn under the current camera -- in particular the
+         * non-depth-tested modes that rely on the portal clip and draw order
+         * (G_RM_AA_OPA_SURF2/OPA_TERR2) -- is not exposed the way the wide
+         * scissor of 9a500ff2's predecessor did. A bounded sliver, not a
+         * whole-viewport box. */
+        const float ux = fminf(out.x, rl);
+        const float ub = fmaxf(out.y, rb);
+        const float ur = fmaxf(out.x + out.width, rr);
+        const float ut = fminf(out.y - out.height, rt);
+        out.x = ux;
+        out.y = ub;
+        out.width = ur - ux;
+        out.height = ub - ut;
+    }
+    if (GE_ENVFLAG("GE_INTERPSCISSOR")) {
+        static int s_sclog_n = 0;
+        if (s_sclog_n++ < 20000) {
+            const float cs = (c[0][0] * c[0][0] + c[1][0] * c[1][0] + c[2][0] * c[2][0] - 1.0f) *
+                             0.5f / fmaxf(k, 1e-6f);
+            fprintf(stderr,
+                    "D578 SCISOR frame %u a=%.3f corr_key=%lx corr_deg=%.2f corr_t=(%.1f,%.1f,%.1f) k=%.2f raw=(%.0f,%.0f,%.0f,%.0f) pre=(%.0f,%.0f,%.0f,%.0f) moved=(%.0f,%.0f,%.0f,%.0f)\n",
+                    (unsigned)videoGetFrameCount(), s_interp_alpha, (unsigned long)s_interp_corr_key,
+                    (cs > 1.0f ? 1.0f : cs < -1.0f ? -1.0f : cs) * 57.29578f,
+                    c[3][0], c[3][1], c[3][2], k,
+                    rl, rt, rr, rb,
+                    minx, miny, maxx, maxy, (float)out.x, (float)(out.y - out.height), (float)(out.x + out.width), (float)out.y);
+        }
+    }
     gfx_adjust_viewport_or_scissor(&out, rsp.aspect_mode != 0);
     *sc = out;
+    if (GE_ENVFLAG("GE_INTERPSCISSOR")) {
+        static int s_sclog_win_n = 0;
+        if (s_sclog_win_n++ < 20000) {
+            fprintf(stderr,
+                    "D578 SCISORWIN frame %u a=%.3f key=%lx win=(%d,%d,%u,%u) n64=(%d,%d,%u,%u)\n",
+                    (unsigned)videoGetFrameCount(), s_interp_alpha, (unsigned long)s_interp_corr_key,
+                    sc->x, sc->y - (int16_t)sc->height, sc->width, sc->height,
+                    out.x, out.y, out.width, out.height);
+        }
+    }
 }
 
 /* D316: the on-window pixel rect the full VI canvas (0,0)-(SCREEN_WIDTH,

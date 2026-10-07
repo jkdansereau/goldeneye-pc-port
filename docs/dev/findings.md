@@ -18681,3 +18681,30 @@ VSync off were needed to run it).**
 
 **Not verified.** PAL (50 Hz sim). Split-screen matching across viewports
 (the plausibility check should catch mismatches).
+
+### D578 addendum (2026-10-07): exact-frame fallback + far-clip widening
+
+**Tunnel/room holes on turns.** Cause: in-between passes blend the list the
+game culled for camera N with the camera at N+alpha, so rooms newly entering
+view during a turn are missing. GE folds the lookat into the *projection*
+(room modelviews are scale*translation only), so the committed 6 deg
+modelview gate could never see a turn.
+
+**Fix (port-only, `gfx_pc.cpp`).** `gfx_interp_cam_offset_deg()` measures the
+view angle between the raw and blended folded projections; divided by
+(1-alpha) it is a pacing-independent per-tick turn. Above 1.5 deg/tick the
+frame is presented exact (the gate's restart machinery); hysteresis releases
+only below 0.5 deg/tick so a turn stays exact end-to-end. Default ON;
+`GE_INTERPFALLBACK_OFF=1` disables, `GE_INTERPFALLBACK_DEG` tunes. The
+`GE_INTERPCLIP_*` far-clip widening is kept: removal (cap-fb3) brought back
+the far-clip corner-cut vanish of ridgelines on blended frames.
+
+**Evidence.** Detector: OFF segment worst 276 px, 17 confirmed-hole frames;
+ON segment (non-normalised, jittery alpha) worst 1777 px. Alpha-normalised
+build (cap-fb2): maintainer "mostly worked", holes gone. Slim far-clip +
+hysteresis (cap-fb4): "not all fixed yet", residual artifact not identified.
+
+**Known limitation.** An unidentified residual artifact remains in cap-fb4
+(candidates: distant flicker at the widened-band pop, post-turn settle, or
+holes on gentle turns below 1.5 deg/tick). Default-60 goldens unaffected
+(PASS). Owed: live 120 Hz Windows, Deck OLED 90 Hz, X220 checks.
