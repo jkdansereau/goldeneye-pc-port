@@ -147,6 +147,7 @@ static const char *const kGameplayView[] = { "Original", "Extended", NULL };   /
 /* D578: 90/120/144 draw interpolated frames between the 60 Hz game frames
  * (port/fast3d/gfx_pc.cpp); the sim rate is unchanged. */
 static const int         kFpsCapSeq[] = { 30, 60, 90, 120, 144 };
+#define FPSCAP_N ((int)(sizeof(kFpsCapSeq) / sizeof(kFpsCapSeq[0])))
 
 /* Windowed-mode resolution presets. Filtered at init to those that fit the
  * desktop; the Resolution row cycles the surviving list. */
@@ -1684,10 +1685,10 @@ static void rowAdjust(struct Row *r, int dir)
     }
     case ROW_FPSCAP: {
         int idx = 0;
-        for (int i = 0; i < 2; i++) {
+        for (int i = 0; i < FPSCAP_N; i++) {
             if (kFpsCapSeq[i] == (int)lround(v)) idx = i;
         }
-        idx = (idx + dir + 2) % 2;
+        idx = (idx + dir + FPSCAP_N) % FPSCAP_N;
         rowSetStepWatch(r, (double)kFpsCapSeq[idx]);
         break;
     }
@@ -1843,12 +1844,12 @@ static void ddBuild(const struct Row *r)
         }
         s_ddN = MSAA_N;
     } else if (r->kind == ROW_FPSCAP) {
-        for (int i = 0; i < 2; i++) {
+        for (int i = 0; i < FPSCAP_N; i++) {
             s_ddVals[i] = kFpsCapSeq[i];
             snprintf(s_ddLab[i], sizeof(s_ddLab[i]), "%d FPS", kFpsCapSeq[i]);
             if (kFpsCapSeq[i] == cur) s_ddCur = i;
         }
-        s_ddN = 2;
+        s_ddN = FPSCAP_N;
     } else if (r->kind == ROW_RES) {
         for (int k = 0; k < s_resFitN && k < DD_MAX; k++) {
             int i = s_resFit[k];
