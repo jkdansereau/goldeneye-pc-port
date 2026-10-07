@@ -1289,7 +1289,7 @@ void videoInterpPresent(int slot)
     }
     s_dumpBias = -1;
     s_dumpSlot = slot;
-    gfx_interp_present(slot);
+    gfx_interp_present(slot, cfgVSync);
     s_dumpSlot = -1;
     s_dumpBias = 0;
     SDL_AtomicSet(&s_inFrame, 0);

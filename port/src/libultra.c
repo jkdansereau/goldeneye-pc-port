@@ -1290,17 +1290,18 @@ static int s_rwMode = 0;       /* 0 = undecided, 1 = worker, -1 = inline */
 /* D578: frame interpolation pacing (worker thread only; fast3d does the
  * drawing, see gfx_pc.cpp). A game frame is stamped with the scheduled time
  * S of the retrace it was submitted after. A present at wall time t shows sim
- * time t - L, L = one tick + the smoothed submit delay, i.e. the blend
- * alpha = (t - L - S_prev) / (S - S_prev): every refresh between two game
- * frames lands at its true position on the sim timeline, whatever the
- * present rate (90 on a Deck OLED, 120, 144). The cost is one tick of extra
- * latency. All passes for a game frame are drawn when it arrives, before
+ * time t - L, i.e. the blend alpha = (t - L - S_prev) / (S - S_prev): every
+ * refresh between two game frames lands at its position on the sim timeline,
+ * whatever the present rate (90 on a Deck OLED, 120, 144). L follows the
+ * frame's last present, so that one shows the frame exactly (see below);
+ * about half a tick of extra latency at 120. All passes for a game frame are drawn when it arrives, before
  * SP/DP done (the game reuses its buffers after that); the worker then swaps
  * the stored slots on its present clock, waking early for a new frame. */
 #define IP_SLOTS 4   /* = GFX_INTERP_SLOTS (port/fast3d/gfx_opengl.h) */
 static int64_t s_ipNext;           /* next present slot (us) */
 static int64_t s_ipPrevS, s_ipCurS;
 static double s_ipDelayEma;        /* submit time - S, us */
+static double s_ipLag;             /* present time - sim time shown, us */
 static double s_ipPassEma;         /* CPU cost of one pass, us */
 static int64_t s_ipTimes[IP_SLOTS];
 static int s_ipSlots, s_ipShown;   /* stored / already shown */
@@ -1365,13 +1366,27 @@ static void portRenderGfxTaskInterp(Gfx *dl, uint64_t viUs, int hz)
         maxN = (int)(0.6 * (double)tick / s_ipPassEma);   /* slow GPU/CPU: fewer passes */
         if (maxN < 1) maxN = 1;
     }
-    const double L = (double)tick + s_ipDelayEma + 1000.0;
     for (int64_t t = s_ipNext; n < maxN && (n == 0 || t < A + tick); t += P) {
-        double a = ((double)t - L - (double)s_ipPrevS) / (double)(S - s_ipPrevS);
+        s_ipTimes[n++] = t;
+    }
+    /* The lag (present time minus the sim time it shows) is set so this
+     * frame's LAST present shows the frame exactly (alpha 1) and earlier ones
+     * fall between it and the previous frame. Only matrices are blended;
+     * the sky, effects and anything not matched are always this frame's, so
+     * ending each frame on alpha 1 keeps them in step (a fixed one-tick lag
+     * measured alpha ~0 / 0.5 and the world trailed the rest: ghosting in
+     * the maintainer's 120 Hz test). Rises at once, falls slowly, so a frame
+     * with one slot fewer (90 Hz) does not swing it back and forth. */
+    {
+        const double want = (double)(s_ipTimes[n - 1] - S);
+        if (stale || want > s_ipLag) s_ipLag = want;
+        else s_ipLag += 0.05 * (want - s_ipLag);
+    }
+    for (int i = 0; i < n; i++) {
+        double a = ((double)s_ipTimes[i] - s_ipLag - (double)s_ipPrevS) / (double)(S - s_ipPrevS);
         if (a < 0.0) a = 0.0;
         if (a > 1.0 || stale || portInterpAlpha1()) a = 1.0;
-        s_ipTimes[n] = t;
-        alphas[n++] = (float)a;
+        alphas[i] = (float)a;
     }
 
     if (portInterpLog()) {

@@ -810,6 +810,9 @@ static void fpsTick(void)
     uint64_t dtUs = nowUs - winStartUs;
     if (dtUs >= 500000) {
         int fps = (int)((double)frames * 1e6 / (double)dtUs + 0.5);
+        /* D578: with frame interpolation the screen gets more frames than the
+         * overlay is emitted (once per game frame): show what video.c counts. */
+        if (videoInterpHz() > 0) fps = (int)(videoGetFPS() + 0.5f);
         snprintf(s_fpsText, sizeof(s_fpsText), "%d FPS", fps);
         winStartUs = nowUs;
         frames = 0;

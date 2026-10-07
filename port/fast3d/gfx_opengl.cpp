@@ -1344,6 +1344,12 @@ extern "C" long gfx_opengl_interp_diff(int a, int b) {
     return diff;
 }
 
+/* D578: block until the GL queue (and so a VSync'd swap) completes, so the
+ * render worker's present clock learns the display's real refresh timing. */
+extern "C" void gfx_opengl_interp_sync(void) {
+    glFinish();
+}
+
 extern "C" void gfx_opengl_interp_show(int slot) {
     if (slot < 0 || slot >= GFX_INTERP_SLOTS || s_islot_fbo[slot] == 0) {
         return;

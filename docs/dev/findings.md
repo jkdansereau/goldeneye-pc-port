@@ -18630,6 +18630,22 @@ VSync off were needed to run it).**
   split-screen 2 frames x 1 px, pacing at 120 exact, default-60 goldens
   facility/bunker1 PASS. The F10 frame-cap dropdown also listed only
   30/60 (count hard-coded to 2); fixed.
+- Second maintainer pass (120 Hz): flicker on the Facility bathroom stall
+  doors, ghost pieces of sinks. Identical models share their geometry key
+  and the game reorders them between frames; matching by draw order paired
+  a door with its neighbour. Now each matrix takes the nearest unused
+  previous matrix of its group (position + rotation scaled by distance).
+  Also: the fixed one-tick lag gave alpha ~0 / 0.5, so blended matrices
+  trailed everything not blended (sky, effects) by 0.5-1 tick. The lag now
+  follows each frame's last present, which shows the frame exactly
+  (measured 0.500 / 1.000 at 120; 0.333 / 1.000, 0.683 at 90), with half
+  the latency. With VSync the worker now waits for the swap to complete
+  (glFinish): drivers queue VSync swaps and return at once, so the present
+  clock ran on its own 120.000 Hz timer against the real panel rate (a
+  dropped/repeated frame every few seconds). Swap-completion pacing at 120:
+  8.334 ms avg, sd 0.23 ms, no gap > 1.5x; cost ~0.5 ms per present. The
+  FPS counter now shows presents (it counted overlay emits, so read 60).
+  Regression set unchanged (F10 0 px, 2P <= 4 px on 2 frames, goldens PASS).
 - Dumps: every game frame is captured once (fixed two ways in which a slow
   present could skip a frame entirely). Clean `GE_QUITFRAME` exits.
 

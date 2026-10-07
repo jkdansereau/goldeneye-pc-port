@@ -1607,9 +1607,14 @@ static void gfx_matrix_mul(float res[4][4], const float a[4][4], const float b[4
  *
  * Matrices are matched frame-to-frame by the geometry they are first used
  * for (the next G_VTX / G_DL / G_FLOATVTX_EXT target; model and room geometry
- * live at stable addresses) plus an occurrence count for repeated instances.
- * No match, or prev/cur too far apart to be one object one tick apart (a
- * camera cut, two instances swapping draw order), draws the current value.
+ * live at stable addresses). Identical models share that geometry (a row of
+ * stall doors, sinks), and the game may draw them in another order next
+ * frame, so within a group each matrix takes the NEAREST unused previous one
+ * (position, plus rotation scaled by distance): matching by draw order
+ * blended one door with its neighbour and drew a ghost between them
+ * (maintainer playtest, Facility bathroom). No match, or prev/cur too far
+ * apart to be one object one tick apart (a camera cut), draws the current
+ * value.
  * GE keeps the camera in the modelview matrices (the projection is a pure
  * perspective), so a linear blend of a rotating modelview would shrink it by
  * cos(theta/2): each basis row is blended, then rescaled to the blended
@@ -1621,13 +1626,26 @@ static float s_interp_alpha = 1.0f;        /* blend factor of the current pass *
 static bool s_interp_record = false;       /* record this pass's raw matrices */
 static bool s_interp_have_prev = false;
 static uintptr_t s_interp_next_geo = 0;
-static std::unordered_map<uint64_t, InterpMtx> s_interp_prev, s_interp_cur;
-static std::unordered_map<uint64_t, uint32_t> s_interp_occ;
+static std::unordered_map<uint64_t, std::vector<InterpMtx>> s_interp_prev, s_interp_cur;
+static std::unordered_map<uint64_t, std::vector<uint8_t>> s_interp_taken;   /* per pass */
 
 static uint64_t gfx_interp_key(uintptr_t geo, bool proj) {
-    const uint64_t base = ((uint64_t)geo & 0x0000ffffffffffffULL) | (proj ? 0x8000000000000000ULL : 0);
-    const uint32_t occ = s_interp_occ[base]++;
-    return base ^ ((uint64_t)(occ & 0x7fff) << 48);
+    return ((uint64_t)geo & 0x0000ffffffffffffULL) | (proj ? 0x8000000000000000ULL : 0);
+}
+
+/* How far apart two transforms are, in screen-relevant terms: the position
+ * change plus the rotation change scaled by distance (a rotation of d at
+ * range r moves things by about r*d). */
+static float gfx_interp_dist(const float a[4][4], const float b[4][4]) {
+    float dt = 0, dr = 0, r2 = 1.0f;
+    for (int j = 0; j < 3; j++) {
+        dt += (a[3][j] - b[3][j]) * (a[3][j] - b[3][j]);
+        r2 += b[3][j] * b[3][j];
+        for (int i = 0; i < 3; i++) {
+            dr += (a[i][j] - b[i][j]) * (a[i][j] - b[i][j]);
+        }
+    }
+    return dt + dr * r2 / 3.0f;
 }
 
 /* Could prev and cur be the same transform one sim tick apart? */
@@ -1663,17 +1681,41 @@ static bool gfx_interp_plausible(const float a[4][4], const float b[4][4], bool 
 static void gfx_interp_matrix(float matrix[4][4], bool proj) {
     const uint64_t key = gfx_interp_key(proj ? 0 : s_interp_next_geo, proj);
     if (s_interp_record) {
-        memcpy(s_interp_cur[key].m, matrix, sizeof(InterpMtx));
+        InterpMtx rec;
+        memcpy(rec.m, matrix, sizeof(InterpMtx));
+        s_interp_cur[key].push_back(rec);
     }
     if (s_interp_mode != INTERP_BLEND || s_interp_alpha >= 1.0f) {
         return;
     }
     auto it = s_interp_prev.find(key);
-    if (it == s_interp_prev.end() || !gfx_interp_plausible(it->second.m, matrix, proj)) {
+    if (it == s_interp_prev.end()) {
+        return;
+    }
+    const std::vector<InterpMtx>& cand = it->second;
+    std::vector<uint8_t>& taken = s_interp_taken[key];
+    taken.resize(cand.size(), 0);
+    int best = -1;
+    float bestd = 0;
+    for (size_t j = 0; j < cand.size(); j++) {
+        if (taken[j]) {
+            continue;
+        }
+        const float d = gfx_interp_dist(cand[j].m, matrix);
+        if (best < 0 || d < bestd) {
+            best = (int)j;
+            bestd = d;
+        }
+    }
+    if (best < 0) {
+        return;
+    }
+    taken[best] = 1;
+    if (!gfx_interp_plausible(cand[best].m, matrix, proj)) {
         return;
     }
     const float t = s_interp_alpha;
-    const float (*a)[4] = it->second.m;
+    const float (*a)[4] = cand[best].m;
     for (int i = 0; i < 4; i++) {
         float la = 0, lb = 0, lr = 0;
         for (int j = 0; j < 4; j++) {
@@ -4879,6 +4921,7 @@ extern "C" void gfx_opengl_interp_store(int slot, uint32_t width, uint32_t heigh
 extern "C" void gfx_opengl_interp_show(int slot);
 extern "C" long gfx_opengl_interp_diff(int a, int b);
 extern "C" void gfx_opengl_frame_count_rewind(void);
+extern "C" void gfx_opengl_interp_sync(void);
 
 /* The emulated RSP/RDP state at the start of a game frame, restored before
  * every further pass so each pass starts exactly where a single render of
@@ -4953,7 +4996,7 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n) {
         s_interp_mode = s_interp_have_prev ? INTERP_BLEND : INTERP_RECORD;
         s_interp_alpha = alphas[i];
         s_interp_record = (i == 0);
-        s_interp_occ.clear();
+        s_interp_taken.clear();
         gfx_frame_body(commands, i == 0, &overlay, 0, &unused0, &unused1);
         gfx_opengl_interp_store(i, gfx_current_window_dimensions.width, gfx_current_window_dimensions.height);
     }
@@ -4973,12 +5016,19 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n) {
     return n;
 }
 
-/* Show present slot `slot` and swap (with the usual pre-swap capture hook). */
-extern "C" void gfx_interp_present(int slot) {
+/* Show present slot `slot` and swap (with the usual pre-swap capture hook).
+ * vsync: wait for the swap to complete. Drivers queue a VSync'd swap and
+ * return at once, which hid the display's real refresh from the present clock
+ * (a 120.000 Hz timer against a panel that is never exactly 120 Hz drops and
+ * repeats a frame every few seconds: a hitch). */
+extern "C" void gfx_interp_present(int slot, int vsync) {
     gfx_opengl_interp_show(slot);
     gfx_wapi->swap_buffers_begin();
     gfx_rapi->finish_render();
     gfx_wapi->swap_buffers_end();
+    if (vsync) {
+        gfx_opengl_interp_sync();
+    }
 }
 
 extern "C" void gfx_set_target_fps(int fps) {
