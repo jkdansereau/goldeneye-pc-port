@@ -429,7 +429,7 @@ u8 * langGet(s32 slotID)
      * slot that was never filled -> stale/garbage non-NULL value -> fault on
      * the table read below.  Reject anything that is not a plausible mapped
      * DRAM address. */
-    if ((uintptr_t)textbank_ptr < 0x10000 || (uintptr_t)textbank_ptr >= 0x400000000ULL) {
+    if (!portAddrIsMapped(textbank_ptr)) {  /* D573: arena views + cart */
         return NULL;
     }
 #endif

@@ -479,6 +479,22 @@ int romdataCartAddrValid(u32 addr, u32 size)
     return off + size <= romSize + pcmodelsTotalSize() + pccgTotalSize();
 }
 
+/* D573: see portaddr.h. DRAM views first (the common case), then the cart
+ * image; widened before the subtraction so a pointer above 4 GiB can never
+ * truncate into a window. */
+int portAddrIsMapped(const void *p)
+{
+    uintptr_t v = (uintptr_t)p;
+    if (v - (uintptr_t)PORT_DRAM_V1_BASE < (uintptr_t)PORT_DRAM_SIZE)
+        return 1;
+    if (v - (uintptr_t)PORT_DRAM_K0_BASE < (uintptr_t)PORT_DRAM_SIZE)
+        return 1;
+    if (mappedAtCartBase && v - (uintptr_t)CART_BASE <
+            (uintptr_t)romSize + pcmodelsTotalSize() + pccgTotalSize())
+        return 1;
+    return 0;
+}
+
 const void *romdataMapVa(u32 va)
 {
     /* N64 RDRAM VAs (0x80000000+/0xA0000000+) have no PC meaning; only cart

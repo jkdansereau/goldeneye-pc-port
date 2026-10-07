@@ -20,4 +20,21 @@
 #define PORT_DRAM_SIZE     0x00800000UL  /* 8 MB, like an 8-MB-RAM N64 */
 #endif
 
+/* D573 (#108, italoarruda): plausibility check for a host pointer read out of
+ * game data (sndPlaySfx's ALSound*, langGet's text bank). True only inside the
+ * DRAM arena views above or the mapped cart image (ROM + model/bg sidecars,
+ * port/src/romdata.c). Replaces the old absolute [64 KiB, 16 GiB) literal,
+ * which goes wrong as soon as the arena moves (macOS PORT_ADDR_BASE, the D441
+ * above-4-GiB tier) and which also accepted any unmapped address in between.
+ * The low 64 KiB (NULL-ish) is outside every window, so it is rejected. */
+#ifndef __ASSEMBLER__
+#ifdef __cplusplus
+extern "C" {
+#endif
+int portAddrIsMapped(const void *p);
+#ifdef __cplusplus
+}
+#endif
+#endif
+
 #endif /* PORT_PORTADDR_H */
