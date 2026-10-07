@@ -4748,8 +4748,14 @@ static void gfx_frame_body(Gfx* commands, bool emit_overlay, Gfx** overlay_io, u
     *perf_tpre = perf_t0 ? gfx_perf_now_ns() : 0;
     gfx_run_dl(commands);
     {
+        /* Emitting the overlay also sets its scale (D510, gfx_set_overlay_scale);
+         * a D578 replay must reuse that scale, not the 1.0 reset below. */
+        static float s_emitted_overlay_scale = 1.0f;
         if (emit_overlay) {
             *overlay_io = optionsOverlayEmit();
+            s_emitted_overlay_scale = s_overlay_scale;
+        } else {
+            s_overlay_scale = s_emitted_overlay_scale;
         }
         Gfx* overlay = *overlay_io;
         if (overlay != nullptr) {

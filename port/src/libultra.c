@@ -1353,6 +1353,14 @@ static void portRenderGfxTaskInterp(Gfx *dl, uint64_t viUs, int hz)
     }
     if (s_ipNext > A + tick / 2) s_ipNext = A + tick / 2;
     int maxN = IP_SLOTS;
+    /* With the F10 overlay open, one pass per game frame: it is a menu, and
+     * replaying its text in a second pass measured a few px of difference
+     * between passes in a level (shimmer). The timeline continues, so
+     * nothing jumps when it closes. */
+    {
+        extern int optionsOverlayIsOpen(void);
+        if (optionsOverlayIsOpen()) maxN = 1;
+    }
     if (s_ipPassEma > 0 && s_ipPassEma * maxN > 0.6 * (double)tick) {
         maxN = (int)(0.6 * (double)tick / s_ipPassEma);   /* slow GPU/CPU: fewer passes */
         if (maxN < 1) maxN = 1;

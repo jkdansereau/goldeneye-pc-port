@@ -18619,6 +18619,17 @@ VSync off were needed to run it).**
   `pthread_cond_timedwait` (MinGW: coarse, overshot 5-10 ms and dropped half
   the second presents); while a present is pending the worker sleeps 1 ms
   at a time, then spins the last 2 ms, polling the mailbox.
+- Maintainer live test (120 Hz display): smoother at 120, but the F10
+  overlay doubled/flickered above 60. Cause: emitting the overlay sets its
+  scale (D510 `gfx_set_overlay_scale`) as a side effect; the replay in pass
+  1 ran with the reset 1.0, so every other present showed a smaller panel.
+  Fixed (the emitted scale is reused). A few px of text still differed
+  between passes in a level, so while F10 is open the worker draws one
+  pass per game frame (it is a menu; the timeline continues). Regression
+  set after the fix: F10 front end + in level 0 px between passes, 2P
+  split-screen 2 frames x 1 px, pacing at 120 exact, default-60 goldens
+  facility/bunker1 PASS. The F10 frame-cap dropdown also listed only
+  30/60 (count hard-coded to 2); fixed.
 - Dumps: every game frame is captured once (fixed two ways in which a slow
   present could skip a frame entirely). Clean `GE_QUITFRAME` exits.
 

@@ -1331,11 +1331,16 @@ extern "C" long gfx_opengl_interp_diff(int a, int b) {
     glReadPixels(0, 0, (GLsizei)s_islot_w, (GLsizei)s_islot_h, GL_RGBA, GL_UNSIGNED_BYTE, pb.data());
     gfx_opengl_interp_restore_binding();
     long diff = 0;
+    uint32_t x0 = UINT32_MAX, y0 = UINT32_MAX, x1 = 0, y1 = 0;
     for (size_t i = 0; i < n; i += 4) {
         if (pa[i] != pb[i] || pa[i + 1] != pb[i + 1] || pa[i + 2] != pb[i + 2]) {
+            const uint32_t px = (uint32_t)(i / 4);
+            const uint32_t x = px % s_islot_w, y = s_islot_h - 1 - px / s_islot_w;
+            if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
             diff++;
         }
     }
+    if (diff) fprintf(stderr, "D578 SELFCHECK bbox x %u-%u y %u-%u of %ux%u\n", x0, x1, y0, y1, s_islot_w, s_islot_h);
     return diff;
 }
 
