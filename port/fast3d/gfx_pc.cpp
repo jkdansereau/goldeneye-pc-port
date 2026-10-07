@@ -1686,6 +1686,21 @@ static bool gfx_interp_plausible(const float a[4][4], const float b[4][4], bool 
  * camera while they are blended. */
 static float s_interp_corr[4][4];
 static bool s_interp_have_corr = false;
+/* Raw (N64-unit, pre window mapping) scissor and viewport: x, y = BOTTOM edge
+ * (N64 y grows down), width, height. Used to move portal scissors with the
+ * camera in in-between passes (gfx_interp_scissor). */
+static struct XYWidthHeight s_interp_sc_raw, s_interp_vp_raw;
+
+/* Fast camera turns. The game culls rooms and portals for the CURRENT camera
+ * only; on a fast flick an in-between pass looks back toward where the
+ * camera was and finds rooms that are simply not in this frame's display list
+ * (fog colour shows through: maintainer playtest, Dam tunnel entrance). No
+ * blend can draw what is not there, so a frame whose camera turns faster than
+ * this per tick is shown exactly (its in-between presents repeat it). The turn
+ * is measured on the first modelview LOADs of the pass (the rooms come first). */
+#define INTERP_FAST_TURN_DEG 6.0f
+static int s_interp_loads_seen = 0;
+static bool s_interp_fast = false;
 
 /* Inverse of an affine row-vector matrix (last column 0,0,0,1). */
 static bool gfx_interp_affine_inverse(const float m[4][4], float out[4][4]) {
@@ -1792,6 +1807,23 @@ static void gfx_interp_matrix(float matrix[4][4], bool proj, bool load) {
         if (gfx_interp_affine_inverse(raw, inv)) {
             gfx_matrix_mul(s_interp_corr, inv, matrix);
             s_interp_have_corr = true;
+            rdp.viewport_or_scissor_changed = true;   /* portal scissor follows (gfx_interp_scissor) */
+            if (s_interp_loads_seen < 8 && t < 1.0f) {
+                s_interp_loads_seen++;
+                const float (*c)[4] = s_interp_corr;
+                const float det = c[0][0] * (c[1][1] * c[2][2] - c[1][2] * c[2][1]) -
+                                  c[0][1] * (c[1][0] * c[2][2] - c[1][2] * c[2][0]) +
+                                  c[0][2] * (c[1][0] * c[2][1] - c[1][1] * c[2][0]);
+                const float sc = cbrtf(fabsf(det));
+                if (sc > 1e-6f) {
+                    float cs = ((c[0][0] + c[1][1] + c[2][2]) / sc - 1.0f) * 0.5f;
+                    cs = cs > 1.0f ? 1.0f : (cs < -1.0f ? -1.0f : cs);
+                    const float tickDeg = acosf(cs) * 57.29578f / (1.0f - t);
+                    if (tickDeg > INTERP_FAST_TURN_DEG) {
+                        s_interp_fast = true;
+                    }
+                }
+            }
         }
     }
 }
@@ -2625,6 +2657,8 @@ static inline int gfx_lod_tile_offset(const int i) {
     return i;
 }
 
+static void gfx_interp_scissor(XYWidthHeight* sc);   /* D578, defined after gfx_adjust_viewport_or_scissor */
+
 static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bool is_rect) {
     /* D75D: only real model triangles (all indices < MAX_VERTICES); the
      * fullscreen-quad helpers use indices MAX_VERTICES+0..3 and would skew maxtri. */
@@ -2723,10 +2757,12 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
             gfx_rapi->set_viewport(rdp.viewport.x, rdp.viewport.y, rdp.viewport.width, rdp.viewport.height);
             rendering_state.viewport = rdp.viewport;
         }
-        if (memcmp(&rdp.scissor, &rendering_state.scissor, sizeof(rdp.scissor)) != 0) {
+        XYWidthHeight sc = rdp.scissor;
+        gfx_interp_scissor(&sc);   /* D578: in-between passes move portal scissors */
+        if (memcmp(&sc, &rendering_state.scissor, sizeof(sc)) != 0) {
             gfx_flush();
-            gfx_rapi->set_scissor(rdp.scissor.x, rdp.scissor.y, rdp.scissor.width, rdp.scissor.height);
-            rendering_state.scissor = rdp.scissor;
+            gfx_rapi->set_scissor(sc.x, sc.y, sc.width, sc.height);
+            rendering_state.scissor = sc;
         }
         rdp.viewport_or_scissor_changed = false;
     }
@@ -3479,6 +3515,83 @@ static void gfx_adjust_viewport_or_scissor(XYWidthHeight* area, bool preserve_as
     }
 }
 
+/* D578: GE clips each room seen through a portal to that portal's screen
+ * rectangle (bg.c bgScissorCurrentPlayerView), computed for this frame's
+ * camera. An in-between pass draws at the blended camera, so the stale
+ * rectangle cut rooms (fog colour showed through, maintainer playtest, Dam
+ * tunnel). Widening it instead let rooms drawn WITHOUT depth testing
+ * (G_RM_AA_OPA_SURF2 / OPA_TERR2 rely on the portal clip and draw order)
+ * paint over nearer ones: everything flickered while walking. So the
+ * rectangle is MOVED: its corners, as view directions, are rotated by the
+ * camera correction of the room being drawn and re-projected (exact for
+ * turning, a few px off at the edges for walking). N64 units throughout,
+ * then the usual window mapping. Full-view scissors (HUD, menus) are left. */
+static void gfx_interp_scissor(XYWidthHeight* sc) {
+    if (s_interp_mode != INTERP_BLEND || s_interp_alpha >= 1.0f || !s_interp_have_corr || g_overlay_window_space) {
+        return;
+    }
+    const float (*P)[4] = rsp.P_matrix;
+    if (P[2][3] == 0.0f || P[0][0] == 0.0f || P[1][1] == 0.0f) {
+        return;
+    }
+    const XYWidthHeight r = s_interp_sc_raw, v = s_interp_vp_raw;
+    if (v.width <= 0.0f || v.height <= 0.0f) {
+        return;
+    }
+    const float vl = v.x, vr = v.x + v.width, vb = v.y, vt = v.y - v.height;
+    const float rl = r.x, rr = r.x + r.width, rb = r.y, rt = r.y - r.height;
+    if (rl < vl - 0.5f || rr > vr + 0.5f || rt < vt - 0.5f || rb > vb + 0.5f) {
+        return;   /* not a sub-rectangle of the 3D view */
+    }
+    if (rl <= vl + 0.5f && rr >= vr - 0.5f && rt <= vt + 0.5f && rb >= vb - 0.5f) {
+        return;   /* the whole view */
+    }
+    const float (*c)[4] = s_interp_corr;
+    const float det = c[0][0] * (c[1][1] * c[2][2] - c[1][2] * c[2][1]) -
+                      c[0][1] * (c[1][0] * c[2][2] - c[1][2] * c[2][0]) +
+                      c[0][2] * (c[1][0] * c[2][1] - c[1][1] * c[2][0]);
+    const float k = cbrtf(fabsf(det));
+    if (k < 1e-6f) {
+        return;
+    }
+    float minx = 1e30f, maxx = -1e30f, miny = 1e30f, maxy = -1e30f;
+    const float w0 = -P[2][3] + P[3][3];   /* clip w of a point at view z = -1 */
+    for (int corner = 0; corner < 4; corner++) {
+        const float px = (corner & 1) ? rr : rl;
+        const float py = (corner & 2) ? rb : rt;
+        const float nx = (px - vl) / v.width * 2.0f - 1.0f;
+        const float ny = 1.0f - (py - vt) / v.height * 2.0f;
+        const float x = (nx * w0 + P[2][0] - P[3][0]) / P[0][0];
+        const float y = (ny * w0 + P[2][1] - P[3][1]) / P[1][1];
+        const float z = -1.0f;
+        const float x2 = (x * c[0][0] + y * c[1][0] + z * c[2][0]) / k;
+        const float y2 = (x * c[0][1] + y * c[1][1] + z * c[2][1]) / k;
+        const float z2 = (x * c[0][2] + y * c[1][2] + z * c[2][2]) / k;
+        const float w2 = z2 * P[2][3] + P[3][3];
+        if (w2 <= 1e-4f) {
+            return;   /* swung behind the camera: keep the game's rectangle */
+        }
+        const float nx2 = (x2 * P[0][0] + y2 * P[1][0] + z2 * P[2][0] + P[3][0]) / w2;
+        const float ny2 = (x2 * P[0][1] + y2 * P[1][1] + z2 * P[2][1] + P[3][1]) / w2;
+        const float sx = vl + (nx2 + 1.0f) * 0.5f * v.width;
+        const float sy = vt + (1.0f - ny2) * 0.5f * v.height;
+        minx = fminf(minx, sx); maxx = fmaxf(maxx, sx);
+        miny = fminf(miny, sy); maxy = fmaxf(maxy, sy);
+    }
+    minx = fmaxf(minx, vl); maxx = fminf(maxx, vr);
+    miny = fmaxf(miny, vt); maxy = fminf(maxy, vb);
+    if (maxx <= minx || maxy <= miny) {
+        return;
+    }
+    XYWidthHeight out;
+    out.x = minx;
+    out.y = maxy;
+    out.width = maxx - minx;
+    out.height = maxy - miny;
+    gfx_adjust_viewport_or_scissor(&out, rsp.aspect_mode != 0);
+    *sc = out;
+}
+
 /* D316: the on-window pixel rect the full VI canvas (0,0)-(SCREEN_WIDTH,
  * SCREEN_HEIGHT) currently maps to, i.e. exactly the rect gfx_draw_rectangle's
  * default_viewport (below) resolves to once the safe-area crop above is
@@ -3511,6 +3624,7 @@ static void gfx_calc_and_set_viewport(const Vp_t* viewport) {
     rdp.viewport.y = y;
     rdp.viewport.width = width;
     rdp.viewport.height = height;
+    s_interp_vp_raw = rdp.viewport;   /* D578: N64 units, before the window mapping */
 
     /* Cache the raw (pre window-scale) viewport bounds for the safe-area
      * crop above -- guard against a degenerate/zero-height viewport so a
@@ -3597,23 +3711,6 @@ static void gfx_dp_set_scissor(uint32_t mode, uint32_t ulx, uint32_t uly, uint32
     float width = (lrx - ulx) / 4.0f;
     float height = (lry - uly) / 4.0f;
 
-    /* D578: GE clips each room drawn through a portal to that portal's
-     * screen rectangle (bg.c bgScissorCurrentPlayerView), computed for this
-     * frame's camera. An in-between pass draws the room at the blended
-     * camera, so the stale rectangle cut it and the fog colour showed
-     * through in rectangles while turning (maintainer playtest, Dam tunnel).
-     * In those passes, while a perspective projection is loaded (the 3D
-     * scene, not the HUD), a scissor inside the 3D viewport is widened to the
-     * viewport: the room set is still the game's, depth still occludes. */
-    if (s_interp_mode == INTERP_BLEND && s_interp_alpha < 1.0f && !g_overlay_window_space &&
-        rsp.P_matrix[2][3] != 0.0f && rdp.viewport.width > 0.0f && rdp.viewport.height > 0.0f &&
-        x >= rdp.viewport.x && x + width <= rdp.viewport.x + rdp.viewport.width &&
-        y <= rdp.viewport.y && y - height >= rdp.viewport.y - rdp.viewport.height) {
-        x = rdp.viewport.x;
-        y = rdp.viewport.y;
-        width = rdp.viewport.width;
-        height = rdp.viewport.height;
-    }
 
     // D493b: with the overscan crop off (the Original N64 preset turns it
     // off) D246's 1-unit trim is off too, and its gap at the left/right
@@ -3638,6 +3735,7 @@ static void gfx_dp_set_scissor(uint32_t mode, uint32_t ulx, uint32_t uly, uint32
     rdp.scissor.y = y;
     rdp.scissor.width = width;
     rdp.scissor.height = height;
+    s_interp_sc_raw = rdp.scissor;   /* D578: N64 units, before the window mapping */
 
     gfx_adjust_viewport_or_scissor(&rdp.scissor, rsp.aspect_mode != 0);
 
@@ -5059,8 +5157,14 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n) {
 
     Gfx* overlay = nullptr;
     uint64_t unused0, unused1;
+    float a[GFX_INTERP_SLOTS];
     for (int i = 0; i < n; i++) {
-        if (i > 0) {
+        a[i] = alphas[i];
+    }
+    s_interp_fast = false;
+    int passes = 0;
+    for (int i = 0; i < n; i++, passes++) {
+        if (passes > 0) {
             memcpy(&rsp, &s_interp_rsp_snap, sizeof(rsp));
             memcpy(&rdp, &s_interp_rdp_snap, sizeof(rdp));
             memcpy(segmentPointers, s_interp_seg_snap, sizeof(segmentPointers));
@@ -5070,11 +5174,22 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n) {
             gfx_opengl_frame_count_rewind();   /* start_frame below advances it again */
         }
         s_interp_mode = s_interp_have_prev ? INTERP_BLEND : INTERP_RECORD;
-        s_interp_alpha = alphas[i];
+        s_interp_alpha = a[i];
         s_interp_record = (i == 0);
         s_interp_taken.clear();
         s_interp_have_corr = false;
-        gfx_frame_body(commands, i == 0, &overlay, 0, &unused0, &unused1);
+        s_interp_loads_seen = 0;
+        gfx_frame_body(commands, passes == 0, &overlay, 0, &unused0, &unused1);
+        if (s_interp_fast && a[i] < 1.0f) {
+            /* Fast turn: start over with every present exact (see above). */
+            for (int k = 0; k < n; k++) {
+                a[k] = 1.0f;
+            }
+            s_interp_cur.clear();
+            s_interp_fast = false;
+            i = -1;
+            continue;
+        }
         gfx_opengl_interp_store(i, gfx_current_window_dimensions.width, gfx_current_window_dimensions.height);
     }
     if (n >= 2 && GE_ENVFLAG("GE_INTERP_SELFCHECK")) {   /* D578 debug */

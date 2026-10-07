@@ -18659,6 +18659,17 @@ VSync off were needed to run it).**
   (inverse(cur) * blended, the same for every static object), so it moves
   with its neighbours. Regression set green (2P residue 6 frames <= 12 px
   that run; alpha-1 runs cannot reach either change).
+- Fourth pass: (a) everything flickered while walking forward. The widened
+  scissor let rooms drawn WITHOUT depth test (`bg.c` render modes
+  G_RM_AA_OPA_SURF2 / OPA_TERR2 rely on the portal clip and draw order)
+  paint over nearer ones in every in-between pass. Widening removed; the
+  portal rectangle is now MOVED instead (`gfx_interp_scissor`): its corners
+  as view directions are rotated by the drawing room's camera correction
+  and re-projected, in N64 units, then window-mapped. (b) Holes remained
+  on very fast flicks: the game culls rooms for the current camera only,
+  so an in-between view can look at rooms that are not in the DL at all.
+  A frame whose camera turns > 6 deg per tick (measured on the first 8
+  modelview LOADs) is re-drawn with every present exact.
 - Dumps: every game frame is captured once (fixed two ways in which a slow
   present could skip a frame entirely). Clean `GE_QUITFRAME` exits.
 
