@@ -724,6 +724,10 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D571 | **Project icon restyled to the in-game sight red as pixel art (exe, window, favicon)** — full `## D571` entry at file tail | CHANGED 2026-10-06 (maintainer request; make_icon.py; social preview unchanged) |
 | D572 | **Linux tarball glibc floor lowered from 2.38 to 2.31: CI builds in the Steam Runtime sniper container with SDL2 2.30.0 from source** — full `## D572` entry at file tail | CHANGED 2026-10-07 (maintainer request; packaging only; X220 glibc 2.36 fresh install PASS) |
 | D573 | **`sndPlaySfx` / `langGet` pointer guards used an absolute [64 KiB, 16 GiB) literal; replaced by `portAddrIsMapped()` (DRAM arena views + mapped cart image)** — full `## D573` entry at file tail | FIXED 2026-10-07 (from #108, italoarruda; Windows build + golden: egypt PASS, dam A/B identical to baseline) |
+| D574 | **Legacy front-end menu-pointer Velocity mode deleted (`Input.MenuPointerMode` / `Input.MenuPointerSpeed`); retired ini keys dropped silently** — full `## D574` entry at file tail | FIXED 2026-10-07 (D561 follow-up; build + ini runtime check) |
+| D575 | **Update check (D551) gave no result on Linux/macOS when `/releases/latest` exceeded 64 KB (curl SIGPIPE); parse helpers moved to a header with an offline test** — full `## D575` entry at file tail | FIXED 2026-10-07 (harness 19/19; live Linux/Deck matrix owed) |
+| D576 | **`ge007.log` written next to the ini (previous run kept as `ge007.prev.log`, 8 MiB cap)** — full `## D576` entry at file tail | FIXED 2026-10-07 (Windows runtime check) |
+| D577 | **F10 slider labels ended in ".." at HUD 150: the slider bar and value column now shrink when the page's widest slider label does not fit** — full `## D577` entry at file tail | FIXED 2026-10-07 (captures HUD 100 unchanged / HUD 150 whole) |
 | D407 | **Tanks cannot be boarded/exited on PC — the v0.4.0 use/reload split (D378/D393) removed the B-button tap the engine's tank handlers in `bondview2.c` consume (user report 2026-09-28, Runway/Streets)** — full `## D407` entry at file tail | **CLOSED (2026-09-28 bookkeeping: tank board/exit accepted by the user; shipped in v0.4.0).** Earlier: PARTIAL (fix landed in v0.4.0, port-only): present `GE_CONT_B` on the use (E / pad A) rising edge only while `g_PlayerIsInTank == 1` or `g_BondCanEnterTank != 0`; E keeps its D378 no-reload-fallback semantics elsewhere, N64 layout unaffected. D407(b) same cycle: front PC Options page-edge highlight clamp + mouse-wheel / W-S paging (wheel queue consumed on the menu, D223); its wheel mapping shipped inverted and was fixed to match W/S (wheel up = step up). D407(c): board-animation lockout, menu-accept B gate in tank states, in-tank aim routed through the legacy velocity stick + `Input.TankAimScale` knob. RESOLVED 2026-09-28: all port-only (src/game zero-diff), 10 TANKDBG probes stripped, release binary verified clean, user live tank drive signed off (board + exit OK, aim feel good). |
 | D408 | **`Game.SkipIntro` skips the post-mission failure dossier: with it on, entering a level then aborting (watch Z+A) or dying (KIA) returns straight to the menus — no REPORT / "Mission status: KILLED IN ACTION / ABORTED" screen** (user report 2026-09-28; save/AllUnlocked ruled out) — full `## D408` entry at file tail | FIXED 2026-09-30 (SkipIntro hook gated to first boot; live dossier check owed). |
 | D415 | **Shooting a light fixture does not "kill" its flickering light (Bunker, Caverns): the fixture takes the hit but the flicker keeps going (community report, issue #87 comment by the reporter, 2026-09-28, 00 Agent playthrough of v0.4.0).** — full `## D415` entry at file tail | FIXED (2026-09-29 bookkeeping: root-caused and fixed as D430 + D431, user-verified vs GEPD/1964 on Caverns 2026-09-29; #119). Earlier: ROOT-CAUSED as D430 (see there); fix in tree, live check owed. |
@@ -16049,7 +16053,7 @@ Under PORT `struct image_entry` puts `dataoffset:24` in bits 0-23 (D67), so byte
 | Video.DrawDistanceAutoFov / LodDistanceAutoFov | 0 / 0 | 0 / 0 | yes (identity guard) |
 | Video.FovScale, Game.HudScale | 100, 100 | 100, 100 | yes (identity) |
 | Game.ScreenShakeIntensity, Game.NoHitFlash | 1.0, 0 | 1.0, 0 | yes (identity) |
-| Video.CrosshairHide/Color/Size/Style | 0/0/100/0 | same | yes (identity) |
+| Video.CrosshairHide | 0 | same | yes (identity) |
 | Input.AimMode | 0 (N64) | 0 | yes (identity) |
 | Input.AimRange | 0 (PC) | 1 (N64 limits, D338) | yes |
 | Culling | — | — | no key: frustum planes / fog-LOD scale (D222) and the room pool (D294 `portRoomPoolScale`) derive from FOV, widescreen, draw and LOD distance and are identity at the values above |
@@ -16059,6 +16063,7 @@ Under PORT `struct image_entry` puts `dataoffset:24` in bits 0-23 (D67), so byte
 | Video.CrosshairRed/Green/Blue, DisplayFPS | — | — | no (only used with Custom colour / overlay) |
 | Game.SkipIntro, Game.AllUnlocked | 0, 0 | 0, 0 | **no** — progression/convenience, not presentation (AllUnlocked has save implications, D387) |
 | Input.* feel (sensitivities, deadzones, smoothing, mouse model AimAbsolute/MouseDirectLook/NaturalPitch, CrouchMode), Input.Bind.*, Bond.* (per-save), Audio.*, Debug.* | — | — | **no** — spec: bindings/volumes untouched; mouse modes have no N64 counterpart |
+| Video.CrosshairColor/Size/Style, Video.CrosshairAlpha, Video.CrosshairHealthColor (D511) | 0/100/0/100/0 | same | **no** — removed/kept out 2026-10-07 (maintainer: presets are visual options; the crosshair look is a user aiming preference). They survive a preset press and never flip Display mode to Custom. `CrosshairHide` and `CrosshairPersistent` (D436) stay in: they decide when the sight is drawn, which is N64 behaviour |
 
 **Overscan — which is faithful:** `SafeAreaCrop=0`. The N64 VI scans out the whole 640x480 framebuffer including GE's black safe-area border; a CRT's overscan hid part of it but by a set-dependent amount, and emulators/1964 show the full frame. The crop (`gfx_pc.cpp` `gfx_adjust_viewport_or_scissor`) is a port-side remap that stretches the inset gameplay viewport to the window (and trims the D246 1-unit side margin), so 0 = the signal the console output.
 **4:3 limitation:** the preset gives a 4:3 *projection*; in a non-4:3 window it is stretched to the window (as the N64 image is on a 16:9 TV set to stretch). A pillarboxed gameplay mode does not exist in fast3d today — follow-up for the ROADMAP (lead).
@@ -18453,3 +18458,79 @@ in existing `#ifdef PORT` blocks.
 (7416 px, 2.414% over tol): the same count, byte for byte, on a baseline build
 of the same branch without this change (run twice), so that is pre-existing
 Dam drift, not D573.
+
+## D574: legacy menu-pointer Velocity mode deleted — FIXED 2026-10-07 (D561 follow-up)
+
+D561 removed the F10 row for `Input.MenuPointerMode` but kept the key and the
+D165 velocity path for one release. Now deleted: the `menuMode &&
+!menuPointerMode` branch in `port/src/input.c` (mouse velocity fed to the
+front-end cursor as stick input), `MENU_POINTER_GAIN`, both config
+registrations, and the `kResetDefaults` row in `optionsoverlay.c`. The Direct
+(1:1) pointer is the only behaviour, as it has been by default. Existing inis
+still carry the two keys, and an unregistered key would surface the D472
+"unknown key" notice in F10, so `port/src/config.c` gains `kRetiredKeys[]`:
+those keys are dropped without a log line or notice, and `configSave` (which
+writes only registered keys) removes them on the next save.
+
+Implemented by the local model from a scoped brief; reviewed by the lead.
+**Verified:** build rc 0; grep leaves only the two retired-key strings; a
+Windows run with an ini holding `MenuPointerMode = 0` / `MenuPointerSpeed = 150`
+logged no unknown key and wrote the ini back without them.
+
+## D575: update check gave no result on responses over 64 KB (Linux/macOS) — FIXED 2026-10-07
+
+`fetchLatest()` (`port/src/updatecheck.c`, non-Windows) read curl's output
+through `popen()` into a 64 KB buffer and closed the pipe when it was full;
+curl, still writing, died on SIGPIPE, and the nonzero exit made the whole
+check report "no result" although `tag_name` sits in the first ~1.5 KB. Now
+the rest of the pipe is drained before `pclose()`, a full buffer counts as
+success (an HTTP error, curl `-f` with an empty body, still fails), and the cap
+is 256 KB (static buffer). Windows (WinHTTP) already stopped cleanly at the
+cap; unchanged. `parseVer` / `versionNewer` / `extractTag` moved verbatim to
+`port/include/updatecheck_parse.h` (static inline, no SDL) so
+`tools_pc/updatecheck_test.c` can test them offline: 10 version comparisons
+and 9 tag-extraction cases (spaces, newline, missing field, control bytes,
+empty, unterminated, over-long tag into a 32-byte buffer, a 300 KB body).
+
+Implemented by the local model from a scoped brief; reviewed by the lead.
+**Verified:** harness 19/19 PASS; Windows build rc 0. **Owed (maintainer):**
+the live half of the D551 validation matrix: throwaway builds with an old
+`GE007_VERSION` on Windows and the Deck against the real endpoint.
+
+## D576: `ge007.log` next to the ini — FIXED 2026-10-07
+
+A normal (double-click) launch loses stderr, so every `sysLogPrintf` /
+`sysFatalError` line now also goes to `$S/ge007.log` (`port/src/system.c`).
+`sysLogOpenFile()` runs in `main()` just before the startup banner (`$S`
+resolves from the working/exe dir with no setup), moves a previous log to
+`ge007.prev.log`, and registers an `atexit` close. Each line is formatted once
+into a 1 KB buffer and written with one call to stderr and one to the file
+(whole lines when threads log at once), flushed per line so a crash keeps the
+log. The file stops at 8 MiB with one note line; a fatal line is written even
+past the cap. If the file cannot be opened, logging stays stderr-only. Lines
+over ~1 KB are now truncated on stderr too (none in normal runs).
+
+Implemented by the local model from a scoped brief; the lead fixed one
+off-by-one in review (the truncation clamp let the terminator land one byte
+past the buffer, because `vsnprintf` returns the untruncated length) and made
+the fatal line bypass the cap. **Verified (Windows):** two front-end runs with
+`GE_QUITFRAME`: banner is line 1, the first run's log became
+`ge007.prev.log`, the file is byte-identical to stderr.
+
+## D577: F10 slider labels ellipsised at HUD 150 — FIXED 2026-10-07
+
+`overlayLayout()` (`port/src/optionsoverlay.c`) placed the slider bar at fixed
+canvas units (value column 54, bar 66), but the canvas shrinks with
+`Game.HudScale` (D512: `ovW = 320*100/hud`). At HUD 150 a slider label had 53
+units (160 at HUD 100), so "Anisotropic filtering", "Draw distance", "Fog
+distance" showed as "Anisotrop..", "Draw dist..", "Fog dista..". (Open item
+from D554.) Now, on a settings page, the widest slider label over the whole
+page (so the bar never moves while scrolling) is measured; if it does not fit,
+the bar shrinks first (66 -> 32), then the value column (54 -> 40); anything
+still too long keeps the existing ".." fallback. A page that fits is laid out
+exactly as before. Drag hit-testing and the label limits read the same layout.
+
+**Verified:** build rc 0; 1280x720 captures of the Video page with
+`GE_OPTIONSOVERLAY_SECTION=__HdrVideo`: HUD 150 labels whole (before/after
+pair); HUD 100 bar, value and label positions match the unfixed build.
+**Owed (maintainer):** by-eye pass of the other slider pages at HUD 150.

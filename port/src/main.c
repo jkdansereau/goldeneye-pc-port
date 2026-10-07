@@ -133,6 +133,12 @@ int main(int argc, char **argv)
         return 0;
     }
 
+    /* D576: also log to $S/ge007.log (next to the ini) -- on a normal
+     * double-click launch stderr is lost. $S resolves from the CWD/exe dir
+     * and needs no prior setup, so open it here and let the banner below
+     * be the file's first line. */
+    sysLogOpenFile();
+
     sysLogPrintf(LOG_INFO, "GoldenEye 007 PC port starting "
                 "(%s, %s %s) -- %s",
                 GE007_ROMID, GE007_VERSION_HASH, GE007_VERSION_CODENAME,

@@ -756,7 +756,9 @@ static void videoApplyLowEndDefaults(void)
  * entry: key, N64 value, port default (the C initializer). The full audit,
  * including the keys deliberately left OUT (MSAA, VSync, FpsCap, window /
  * fullscreen, accuracy fixes, input feel, bindings, volumes, SkipIntro,
- * AllUnlocked), is in findings D440.
+ * AllUnlocked, and the crosshair look -- Color/Size/Style and the D511
+ * Alpha/HealthColor: user aiming preferences, 2026-10-07), is in findings
+ * D440. Hide and Persistent stay: they decide WHEN the sight is drawn.
  * Culling needs no key of its own: frustum-cull planes, the fog/LOD scale
  * (D222) and the room-pool budget (D294, portRoomPoolScale) all derive from
  * FovScale / widescreen / draw / LOD distance and are identity when those
@@ -779,9 +781,6 @@ static const struct { const char *key; double n64, port; } kVideoPresets[] = {
     { "Game.NoHitFlash",             0,   0 },   /* D232 */
     { "Video.CrosshairHide",         0,   0 },   /* D373 */
     { "Video.CrosshairPersistent",   0,   0 },   /* D436: aim mode only, as the N64 */
-    { "Video.CrosshairColor",        0,   0 },   /* authored red sprite */
-    { "Video.CrosshairSize",       100, 100 },
-    { "Video.CrosshairStyle",        0,   0 },
     { "Input.AimMode",               0,   0 },   /* N64 aim (D337) */
     { "Input.AimRange",              1,   0 },   /* N64 aim limits (D338) */
 };

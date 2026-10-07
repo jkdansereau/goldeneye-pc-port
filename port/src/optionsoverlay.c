@@ -863,6 +863,8 @@ static float ovScale(void)
 }
 extern void gfx_set_overlay_scale(float s);
 
+static s32 bodyWidth(const char *str);   /* D577: used by overlayLayout */
+
 static struct OvLayout overlayLayout(void)
 {
     struct OvLayout o;
@@ -885,8 +887,32 @@ static struct OvLayout overlayLayout(void)
     o.hintY = o.bottom + 3;
     o.labelX = o.left + 10;
     o.valueR = o.right - 10;
-    o.barX1 = o.valueR - 54;
-    o.barX0 = o.barX1 - 66;
+    {   /* D577: the bar and value column are fixed canvas units, but the
+         * canvas shrinks with HudScale (D512), so at HUD 150 slider labels
+         * only had 53 units and ended in "..". When the page's widest slider
+         * label does not fit, shorten the bar (66 -> 32), then the value
+         * column (54 -> 40). Measured over the whole page so the bar never
+         * moves while scrolling; a page that fits (HUD 100) is unchanged. */
+        s32 valueW = 54, barW = 66, need = 0;
+        if (s_section >= 0) {
+            for (int p = 0; p < s_visN; p++) {
+                const struct Row *r = &rows[s_visIdx[p]];
+                if (r->kind != ROW_SLIDER || isSepRow(r)) continue;
+                s32 lw = bodyWidth(r->label) + 4;   /* + the 4-unit gap before the bar */
+                if (lw > need) need = lw;
+            }
+        }
+        s32 over = need - (o.valueR - valueW - barW - o.labelX);
+        if (over > 0) {
+            s32 cut = over < barW - 32 ? over : barW - 32;
+            barW -= cut;
+            over -= cut;
+        }
+        if (over > 0)
+            valueW -= over < valueW - 40 ? over : valueW - 40;
+        o.barX1 = o.valueR - valueW;
+        o.barX0 = o.barX1 - barW;
+    }
     return o;
 }
 
@@ -2018,7 +2044,6 @@ static const struct { const char *key; double def; } kResetDefaults[] = {
     { "Input.PadTriggerPct",     25 },  /* = 25 (was 23; rounded, D508) */
     { "Input.RumbleScale", 0.5 },       /* = gRumbleScale (0.5f), D401 */
     { "Input.CrouchMode",        1 },   /* = 1 (toggle; D556) */
-    { "Input.MenuPointerMode",   1 },   /* = 1 (direct pointer); no F10 row since D561 (front-end-only legacy option, ini key kept) */
     { "Input.MouseSmoothing",    0 },   /* = 0 (raw) */
     { "Input.MouseRawInput",     0 },   /* = 0 (off) */
     { "Input.ControlScheme",     0 },   /* = 0 (Modern), D513 */

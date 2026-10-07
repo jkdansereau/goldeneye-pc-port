@@ -188,7 +188,6 @@ extern s32 lvlGetCurrentStageToLoad(void);
 #define CONTROLLER_CONFIG_HONEY_    0
 #define CONTROLLER_CONFIG_SOLITARE_ 1
 #define CONTROLLER_CONFIG_GOODNIGHT_ 3   /* 1.4: SOLITARE movement, swapped button roles (bondview2.c) */
-#define MENU_POINTER_GAIN  1.5
 #define TRIG_THRESHOLD     (30 * 256)
 #define RSTICK_THRESHOLD   0x4000
 /* Mouse-look tuning. GE's aim model is mode-dependent (bondview2.c
@@ -861,7 +860,6 @@ static int sensLink       = 1;     /* F10 overlay: keep aim/turn sens at the
 static int mouseTurnSpeed = 50;     /* hipfire yaw sensitivity, percent
                                         (40 = M-123 match point at GepdSens=30; 50 = the user's
                                         "~20-35% faster" default request, same +25% as gepdSens) */
-static int menuPointerSpeed = 100;  /* front-end cursor speed, percent */
 static int mouseInvertY   = 0;      /* 1 = mouse-down looks up */
 static int mouseYScale    = 100;    /* extra vertical (pitch) sensitivity, % */
 static int mouseSmoothing = 0;      /* 0 = raw; 1..90 = low-pass strength (%) */
@@ -1078,7 +1076,6 @@ static int wheelFwd  = 0;
 static int wheelBack = 0;
 
 /* Item 1 (D165) — front-end pointer P-controller state. */
-static int    menuPointerMode  = 1;    /* 0 = legacy velocity, 1 = 1:1 pointer */
 static int    hipfirePitchSpeed = 100; /* D166: hipfire pitch pulse rate, percent */
 static int    menuPrevActive = 0;
 static double hipPitchPhase = 0.0;              /* D166: hipfire pitch pulse phase 0..1     */
@@ -2490,14 +2487,7 @@ static unsigned inputComputePadSlot(int idx, signed char *stick_x, signed char *
                              lookDtScale, edx, dyLook);
             }
 
-            if (menuMode && !menuPointerMode) {
-                /* Legacy velocity mode (Input.MenuPointerMode = 0): mouse
-                 * velocity -> stick. Kept as a fallback; integrates as
-                 * velocity^2 through front.c (D165). */
-                double g = MENU_POINTER_GAIN * (menuPointerSpeed / 100.0);
-                sx += (int)(edx * g);
-                sy -= (int)(dyLook * g);   /* front-end cursor: +sy = up */
-            } else if (menuMode) {
+            if (menuMode) {
                 /* Front-end menu pointer.
                  *
                  * front.c frontUpdateControlStickPosition() is the game's cursor
@@ -3929,8 +3919,6 @@ PD_CONSTRUCTOR static void inputConfigInit(void)
     configRegisterInt("Input.TankAimScale", &tankAimScale, 10, 300);   /* D407 */
     configRegisterInt("Input.MouseTurnSpeed", &mouseTurnSpeed, 1, 500);
     configRegisterInt("Input.SensLink", &sensLink, 0, 1);
-    configRegisterInt("Input.MenuPointerSpeed", &menuPointerSpeed, 10, 500);
-    configRegisterInt("Input.MenuPointerMode", &menuPointerMode, 0, 1);
     configRegisterInt("Input.HipfirePitchSpeed", &hipfirePitchSpeed, 10, 500);
     configRegisterInt("Input.MouseInvertY", &mouseInvertY, 0, 1);
     configRegisterInt("Input.MouseYScale", &mouseYScale, 1, 500);
