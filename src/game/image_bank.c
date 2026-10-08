@@ -99,12 +99,23 @@ struct sImageTableEntry *mpstageselimages;
 extern u8* _GlobalimagetableSegmentRomStart;
 
 
-void texSetBitstring(s32 pos) {
+#ifdef PORT
+void texSetBitstring(u8 *pos)
+#else
+void texSetBitstring(s32 pos)
+#endif
+{
 #if defined(PORT)
-    /* MACOS-ADDR-WINDOW/M2: callers pass a host pointer through this s32 parameter, which
-     * truncates it. Because PORT_ADDR_BASE is 4 GiB-aligned the low 32 bits
-     * are the N64/window offset, so re-base them. Identity at base 0. */
-    img_curpos = (u8 *)portN64ToHost((u32)pos);
+    /* D588: the argument is a LIVE host pointer; take it at full pointer
+     * width. The pre-#95 code zero-extended the s32 (D441); the #95
+     * re-apply re-based it through portN64ToHost(), which remaps the D131
+     * image-relative range [0x40000000, 0x70000000) onto the image and
+     * mis-maps any native (out-of-window) pointer whose low 32 bits fall
+     * there -- e.g. the Windows game thread's native 8 MB stack
+     * (0x618Dxxxx..0x620Dxxxx), whose compbuffer pointer faulted in
+     * texReadBits(). Full width is identity at base 0 (Win/Linux) and
+     * exact for in-window (macOS) pointers. */
+    img_curpos = pos;
 #else
     img_curpos = pos;
 #endif
