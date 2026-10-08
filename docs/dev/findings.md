@@ -18687,11 +18687,12 @@ prerequisite for a meaningful dam gate, and is owed with Task 4.
 | D586 | **Apple `gen_macho_syms.py --base` parse was dead code (undefined `args`), the shifted literals emitted bare (assembler "expected newline"), and the generated `.s` dir missing on a fresh macOS build dir — arm64 macOS build now completes and boots (self-test ALL PASS, 600+ frames, no SIGSEGV)** — full `## D586` entry at file tail | FIXED 2026-10-07 (macos branch) |
 | D587 | **macos sweep: 9 of the first 13 levels SIGSEGV at one site — `if_actor_able_set_on_path` derefs the raw N64 patrol-path address in the s32 `pathid` slot (ours' D441 zero-extend is base-0-only); adopted theirs' `PORT_N64PTR` rebase** — full `## D587` entry at file tail | FIXED 2026-10-07 (macos branch) |
 | D588 | **Windows x86_64 SIGSEGV (deterministic 3/3) in `texReadBits` under `lvlStageLoad`: the #95 `texSetBitstring` re-base maps the native worker-thread stack (low-32 in the D131 image-rel range `[0x40M,0x70M)`) onto the PE image; fix = full pointer-width arg (`u8 *`) + widen `rzipGetSomething()` to `u8 *` on the PORT build (N64-identity, Mac-neutral)** — full `## D588` entry at file tail | FIXED 2026-10-07 (macos branch) |
-| D589 | **macOS arm64: wide-pixel (32-bit RGBA / 16-bit) textures render as colourful static / confetti (the Surface 1/2 billboard trees) while x86_64 renders them correctly. The "pool holds the rev32" line is SUPERSEDED: the decode-time pool is 134/134 byte-identical Mac/Win (the writer side is clean); the rev32 happens at the *import* — fast3d's `gfx_tex_source_is_c_array` mis-classifies every DRAM/cart source as a C-compiled array on arm64 macOS (host/raw address-space mixup) and `gfx_tex_normalize_source` bswaps it. See D591 for the root-cause line + fix (`9c59cbe7`), now **Mac A/B verified** (carray=0, decoded texels no longer reversed). BUT the frame still diverges (the rock striping) from a SECOND cause — a GL-layer divergence (GL texture-object / mipmap / sampling, downstream of byte-identical fast3d texels), **D592** (the initial "import-order" framing was a camera-dependent red herring, later DISPROVEN). D589 stays OPEN on D592.** — full `## D589` entry at file tail | PARTIAL 2026-10-08 (macos branch; byte order fixed+verified = D591; SECOND CAUSE OPEN = D592 (GL-layer divergence; decode/d75/import-order disproven) — D589 stays open) |
+| D589 | **macOS arm64: wide-pixel (32-bit RGBA / 16-bit) textures render as colourful static / confetti (the Surface 1/2 billboard trees) while x86_64 renders them correctly. The "pool holds the rev32" line is SUPERSEDED: the decode-time pool is 134/134 byte-identical Mac/Win (the writer side is clean); the rev32 happens at the *import* — fast3d's `gfx_tex_source_is_c_array` mis-classifies every DRAM/cart source as a C-compiled array on arm64 macOS (host/raw address-space mixup) and `gfx_tex_normalize_source` bswaps it. See D591 for the root-cause line + fix (`9c59cbe7`), now **Mac A/B verified** (carray=0, decoded texels no longer reversed). The frame still diverged (the "rock striping") from a SECOND cause, **D592** (initially framed as a GL-layer / NPOT `glGenerateMipmap` divergence, later CLOSED as a **non-issue** — a VHF-metric false-positive on natural rock grain; the sampler state + NPOT mip levels are byte-identical Win/Mac and the maintainer's live Mac look is clean). D589 is RESOLVED (both causes closed: D591 fixed, D592 non-issue).** — full `## D589` entry at file tail | RESOLVED 2026-10-08 (macos branch; byte order fixed+verified = D591; the SECOND CAUSE D592 is CLOSED as a non-issue — VHF-metric false-positive, sampler+mips byte-identical Win/Mac, maintainer live-look clean; NPOT guard + 82dbea9c reverted b80dcd08) |
 | D590 | **Windows x86_64 deterministic SIGSEGV in `load_bg_file` (bg-load worker thread, 4/4 incl. a plain run) — the D588 bug class at a different site: `load_bg_file` reads the stack `header` array (full-width host `bg_addr_t` on PORT) through `PORT_N64PTR`, which truncates to 32 bits and re-maps the worker-stack address onto the PE image (`fault = imagebase + (low32 − 0x40000000)`); fix = drop `PORT_N64PTR` for the full-width operands (`ptr_bg_data`/`ptr_bgdata_offsets`/`gptr_stan`) — plain casts, N64-identity; 5/5 Dam runs exit 0; `PORT_ADDR_STRICT` Dam run clean (path-coverage caveat)** — full `## D590` entry at file tail | FIXED 2026-10-08 (macos branch) |
 | D591 | **arm64 macOS fast3d mis-classifies every DRAM/cart texture source as a “C-compiled array” and byte-swaps it — the rev32 behind the D589 confetti. `gfx_tex_source_is_c_array` (`port/fast3d/gfx_pc.cpp`) stripped `PORT_ADDR_BASE` before comparing to host-space `PORT_DRAM_V1/K0_BASE` bounds; at `PORT_ADDR_BASE==0` the two spaces coincide (accidentally correct) but at 16 TiB (arm64 macOS) every in-window source falls through to the C-array default and `gfx_tex_normalize_source` bswaps it. Decode-time pool is 134/134 byte-identical Mac/Win; the reversal is import-time only. Fix = compare the host pointer directly (drop the subtraction), port-layer only, no-op at base 0. Win verified byte-identical (400/400 r-bins + PPM unchanged); **Mac A/B now verified** (carray=0, raw8 matches Win, rev32 gone).** — full `## D591` entry at file tail | FIXED + Mac A/B VERIFIED 2026-10-08 (macos branch; `9c59cbe7`) — byte order confirmed gone on the Mac; the remaining D589 scatter is the second cause D592 |
-| D592 | **arm64 macOS — the remaining cross-platform frame diff (the "rock striping") is *downstream of byte-identical fast3d texels*. The D591 byte-order fix is verified (rev32 gone), yet the same scene still differs: the Mac renders the rock with a regular interleaved striping while Windows is clean. Byte comparison keyed by the stable RAW source address (new `GE_TEXDUMPROW` / `GE_TEXN`+d75 probes) proves the decode / normalize / D75-swap path is clean — the D75 odd-row swap is 0 on both platforms, the source blobs are 128/128 identical, and the exact `glTexImage2D` input (GL-level PPMs) is 400/400 identical. So the cause is in the GL texture-object / mipmap / sampling layer (GL-driver/GPU). The "import-order divergence" and "alt-row swizzle" theories are both DISPROVEN; the import-order line was a camera-dependent red herring. **Root PINNED (HIGH confidence): the Apple M3 GL 4.1 (Metal) backend's `glGenerateMipmap` on NPOT textures (dominant 32x48 ×61) sampled via trilinear produces the row-shifted striping; MSAA (6.1%) and aniso (5.1%) exonerated by a 5-run A/B; the RGBA32 upload (incl. alpha) is 116/116 byte-identical.** Fix owed: port-layer NPOT mip-guard.** — full `## D592` entry at file tail | OPEN 2026-10-08 (macos branch; second cause keeping D589 open; the Metal NPOT-mipmap pin STOOD DOWN after the Mac guard A/B (guard + 82dbea9c companion fix: black-regression removed, but rock-band high-freq unchanged 11.16→11.17, most-striped cell is smooth-shaded — the mip chain is not the cause); re-pin owed via P0 camera-pinned pixel test on a symptom-matching repro) |
+| D592 | **arm64 macOS — the "rock striping" (the remaining cross-platform frame diff after the D591 byte-order fix) is a VHF-metric FALSE-POSITIVE, not a GL-layer defect. The CPU texel bytes, the GL sampler state, and the NPOT mip level counts are all byte-identical Win/Mac (the `GE_TEXSTATE` probe: the Metal backend builds the full NPOT mip chain, the aniso extension is present on both, and the NPOT rock texture gets min=trilinear/mag=linear/aniso=4 on both sides); a 0-pink scan confirmed D591 held; and the maintainer's live Mac look showed the Dam rendering clean (no visible striping, ammo counter not pink, F10 menu fine). The "most-striped" cell was smooth-shaded rock grain, not a periodic row-stripe. The NPOT `glGenerateMipmap` guard + companion single-level sampler fix (`9bed5904` / `82dbea9c`) were reverted as dead weight (`b80dcd08`, which also strips the `GE_TEXSTATE` probe).** — full `## D592` entry at file tail | CLOSED (non-issue) 2026-10-08 (macos branch; VHF-metric false-positive — sampler state + NPOT mip levels byte-identical Win/Mac, maintainer live Mac look clean, 0 pink; NPOT guard `9bed5904` + companion `82dbea9c` reverted `b80dcd08`; `GE_TEXSTATE` stripped; the genuine symptom was D591, fixed. The D592 live look was mouse-look-only due to D594) |
 | D593 | **Windows x86_64 — an occasional render-thread stall fired the kernel's "no frame rendered for N ms" watchdog (observed once, 8001 ms, on an NVIDIA RTX 5090 during a `GE_TEXDUMP`/`GE_TEXRAW` heavy-I/O debug run; pre-existing, NOT the D591 x86_64 no-op). Tracked, not yet root-caused (probe I/O load vs a genuine render-thread hang).** — full `## D593` entry at file tail | OPEN 2026-10-08 (Windows; single observation; repro + root-cause owed) |
+| D594 | **arm64 macOS — partial input: mouse-look (relative motion) + F10 work, but WASD/arrows and mouse *buttons* do not, and the cursor "exits" the window. A standard-SDL2 input path with no macOS-specific breakage; root-cause owed (a `GE_KEYLOG` probe is next — log which SDL key/motion/button events actually reach the game).** — full `## D594` entry at file tail | OPEN 2026-10-08 (macos branch; root-cause owed; `GE_KEYLOG` probe next; not blocking D592 (closed) or D591 (verified)) |
 
 ## D584: arena-start leg fixed; next arm64 truncation family is the D441 s32-held DRAM pointer slots — PARTIAL 2026-10-07 (macos branch)
 
@@ -19226,7 +19227,7 @@ whose D441 note sits on the very range this function tests), D457 / D131
 to host-space `PORT_DRAM_*` bounds ⇒ every in-window source falls through
 to the C-array default and gets bswapped).
 
-## D592: arm64 macOS — the remaining cross-platform frame diff (the "rock striping") is *downstream of byte-identical fast3d texels*, in the GL texture-object / mipmap / sampling layer. The "import-order" and "alt-row swizzle" theories are DISPROVEN. **The initial "Metal NPOT-`glGenerateMipmap` → trilinear striping" pin (HIGH confidence, 2026-10-08) has STOOD DOWN: the `GE_NPOT_NOGENMIP` guard + companion single-level sampler fix (`9bed5904` + `82dbea9c`) was Mac A/B'd on Dam — it removes a black-pixel regression the skip-only guard introduced, but does NOT change the rock-band high-freq energy (11.16 → 11.17), and the "most-striped" cell is a smooth-shaded rock, not a periodic stripe. The mip chain is not the cause.** OPEN — re-pinning owed via the camera-pinned (P0) pixel test on a *symptom-matching* repro (snow walls / ammo counter), not Dam 2026-10-08 (macos branch; second cause keeping D589 open after the D591 byte-order fix)
+## D592: arm64 macOS — the "rock striping" (the remaining cross-platform frame diff after the D591 byte-order fix) — **CLOSED as a NON-ISSUE (VHF-metric false-positive), 2026-10-08.** The "stripes" were natural rock grain flagged by a crude high-frequency metric, *not* a GL-layer artifact: the CPU texel bytes, the GL sampler state, and the NPOT mip level counts are all **byte-identical Win/Mac**, and the **maintainer's live Mac look shows the Dam rendering clean** (no visible striping; ammo counter not pink; F10 menu fine). The NPOT `glGenerateMipmap` guard + companion single-level sampler fix (`9bed5904` / `82dbea9c`) were **reverted as dead weight** (`b80dcd08`); the genuine cross-platform symptom (pink HUD) was **D591 (fixed)**. 2026-10-08 (macos branch; the "second cause" that kept D589 open is resolved — see Close-out below)
 
 ### Symptom
 
@@ -19391,6 +19392,52 @@ disproving the swizzle theory), D219/M-114 (the HUD-pink class, *not*
 present here). The rNNN "import-order" theory is retired as a red herring
 (camera-dependent), kept only as the tooling note in the evidence above.
 
+### Close-out (2026-10-08) — CLOSED as a non-issue; NPOT guard + companion reverted
+
+Three new data points (all 2026-10-08) close D592 as a **metric false-
+positive, not a GL-layer defect**:
+
+- **`GE_TEXSTATE` GL-state probe (added `de5a0fea`, stripped `b80dcd08`).**
+  The effective sampler state the port sets is **byte-identical Win/Mac**:
+  the NPOT rock texture gets `min=0x2703` (GL_LINEAR_MIPMAP_LINEAR =
+  trilinear), `mag=0x2601` (linear), **aniso=4**, `mmode=MIPMAP_LINEAR`, and
+  the aniso extension is present on **both** platforms. The **NPOT mip level
+  counts are also identical** (32×48→6, 48×32→6, 32×33→6, 56×54→6, 16×3→5,
+  64×17→7): the Apple M3 (Metal) backend **does build the full NPOT mip
+  chain** — it does not silently drop the mips. So neither the sampler
+  *state* nor the mip *chain* differs between platforms; there is no
+  GL-layer divergence to fix.
+- **Pink/magenta scan of frame-150 (both sides): 0 pink pixels on Win, 0 on
+  Mac** → the D219/M-114 "ammo HUD pink" class is not present; **D591
+  (the byte-order fix) held** — the genuine cross-platform symptom is gone.
+- **The maintainer's live Mac look (mouse-look across the Dam): "stuff looks
+  fine, ammo counter is fine, F10 menu is fine, what I can see is fine."**
+  No visible striping. The "most-striped" cell had already shown a *smooth*
+  per-row profile (rock grain, not a periodic row-stripe), so the VHF metric
+  was counting natural rock grain as "stripes."
+
+**Disposition.** D592 is closed as a **non-issue**: the "rock striping" was a
+false positive of the crude vertical-high-frequency metric on naturally-
+shaded rock, and every byte-level layer (CPU texels, GL sampler state, NPOT
+mip level counts) is byte-identical Win/Mac. **The `GE_NPOT_NOGENMIP` guard +
+companion single-level sampler fix (`9bed5904` / `82dbea9c`) are reverted
+(`b80dcd08`) as dead weight** — their motivation (a bad NPOT mip chain) is
+disproven and the guard A/B showed no effect on the rock region. The
+`GE_TEXSTATE` D592 probe is stripped in the same commit. The second cause that
+kept **D589** open is thereby resolved (its remaining diff was D592, now
+closed).
+
+**Caveat (honest scope):** the maintainer's look was **mouse-look only**
+(camera turn, no free walking) because of **D594** (a macOS partial-input bug
+— see below), so it is a *limited-vantage* confirmation, not a full-scene
+sweep. It agrees, however, with every byte-level test and with the smooth-
+per-row cell analysis, so the close stands. A full-scene headless camera
+sweep would be a nice-to-have, not owed.
+
+Cross-tag **D594** (the macOS partial-input bug that forced the mouse-look-
+only look), D591 (the byte-order fix that removed the real symptom), D589
+(closed on this), D219/M-114 (the HUD-pink class, confirmed absent).
+
 ## D593: Windows x86_64 — an occasional render-thread stall fired the kernel's "no frame rendered for N ms" watchdog (observed 8001 ms) — OPEN 2026-10-08 (Windows; tracked from a single observation during the D591 verification; pre-existing, root-cause owed)
 
 ### Observation
@@ -19433,3 +19480,52 @@ D591 (observed during its Win verification; the fix is a confirmed x86_64
 no-op), D344 (the `exit()`-during-GL-render memory class the render-park
 watchdog guards). Not on the D589/D592 critical path (a Windows reliability
 flake, independent of the arm64 GL-layer work).
+
+## D594: arm64 macOS — partial input: mouse-look (relative motion) and F10 work, but keyboard movement (WASD/arrows) and mouse *buttons* do not; the cursor "exits" the window — OPEN 2026-10-08 (macos branch; observed during the D592 live-look; root-cause owed)
+
+### Symptom
+While doing the D592 live Mac look (a **native** macOS Terminal.app launch of
+`ge007.aarch64 -level_33`), the Dam scene renders correctly, but the game is
+**look-only**:
+- **Mouse-look (relative motion) WORKS** — the camera turns with mouse
+  movement.
+- **F10 WORKS** — the F10 menu (pause/options) responds.
+- **WASD / arrow-key movement does NOT work** — the player cannot move.
+- **Mouse buttons (left/right click) do NOT work** — no fire / no aim-activate.
+- The cursor appears to **"exit" the window** (a relative-mouse-mode capture
+  issue).
+
+### Known (2026-10-08)
+- **Not an ssh-launch artifact:** it reproduces from a *native* macOS
+  Terminal.app launch (a proper GUI session), so it is not the
+  "ssh-launched window has no key focus" case.
+- The input code (`port/src/input.c`) is **standard SDL2** (keyboard + mouse +
+  gamecontroller via `SDL_INIT_GAMECONTROLLER`); the only `PLATFORM_MACOS`
+  code in `port/src/{input,system,video}.c` is image-base / exe-dir / time —
+  **nothing input-specific.**
+- Likely suspects (root-cause owed): (a) the SDL **relative-mouse-mode**
+  interaction on macOS — `input.c:1589-1590` explicitly sets
+  `SDL_HINT_MOUSE_RELATIVE_MODE_WARP=0` + `RELATIVE_SYSTEM_SCALE=0`, so the
+  cursor is not warped back to centre and drifts out ("exits"); (b) whether
+  SDL **keyboard** events are delivered at all (F10 works but WASD doesn't is
+  odd for a plain KEYDOWN stream — suggests either a per-key binding/mapping
+  gap or a focus subtlety); (c) mouse-*button* events being suppressed in
+  relative mode.
+
+### Next (owed)
+- Add a small env-gated `GE_KEYLOG` probe (port layer, `input.c`): log every
+  `SDL_KEYDOWN`/`KEYUP`, `SDL_MOUSEMOTION` (rel/abs), and
+  `SDL_MOUSEBUTTONDOWN`/`UP` event with its key/scancode/type, so we can see
+  exactly which events reach the game. Have the maintainer run it (native
+  launch), press WASD + click + turn the mouse, and read the log:
+  - KEYDOWNs for A/W/S/D **are** logged but nothing moves → the
+    keys→stick/step **mapping** is the gap.
+  - They are **not** logged (but F10 is) → a per-key delivery/focus issue.
+  - Mouse **BUTTON** events absent but **MOTION** present → the relative-mode
+    button path on macOS.
+- Cross-tag D592 (the D592 live look was mouse-look-only *because of* D594;
+  D592 is still closed on its own byte-level evidence).
+
+### Status
+OPEN (root-cause owed; `GE_KEYLOG` probe next). Not blocking D592 (closed) or
+the D591 byte-order fix (verified).
