@@ -1404,6 +1404,131 @@ extern "C" long gfx_opengl_interp_diff(int a, int b) {
     return diff;
 }
 
+/* D578 holecap: an interpolated image can only contain what the previous or the
+ * current exact frame contain (it is a motion between them), so an in-between
+ * pixel that differs from BOTH exact neighbours by more than `thresh` cannot be
+ * explained by motion: it is a glitch (a hole). Works at 1/4 resolution via a GPU
+ * blit; a block is 4x4 small pixels (16x16 real), solid at >= 14/16 unexplained.
+ * Called once per game frame: ib = slot of the in-between pass (or -1 for a frame
+ * with none), ex = the exact slot; `tag` = game frame number (the chain breaks on
+ * a gap). On a hit saves ib/ex at full resolution plus the previous exact frame at
+ * 1/4 as PPM for the first `maxsave` hits. Returns the solid block count. */
+static GLuint s_hc_fbo[2], s_hc_tex[2];
+static size_t s_hc_w, s_hc_h;
+static std::vector<uint8_t> s_hc_prev, s_hc_ex, s_hc_ib;
+static unsigned s_hc_prev_tag = 0xffffffffu;
+
+static void gfx_opengl_hc_blit_read(int slot, int which, std::vector<uint8_t>& out) {
+    glDisable(GL_SCISSOR_TEST);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, s_islot_fbo[slot]);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, s_hc_fbo[which]);
+    glBlitFramebuffer(0, 0, (GLint)s_islot_w, (GLint)s_islot_h, 0, 0, (GLint)s_hc_w, (GLint)s_hc_h,
+                      GL_COLOR_BUFFER_BIT, GL_LINEAR);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, s_hc_fbo[which]);
+    glReadBuffer(GL_COLOR_ATTACHMENT0);
+    out.resize(s_hc_w * s_hc_h * 4);
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    glReadPixels(0, 0, (GLsizei)s_hc_w, (GLsizei)s_hc_h, GL_RGBA, GL_UNSIGNED_BYTE, out.data());
+}
+
+static void gfx_opengl_hc_write_ppm(const char* nm, const uint8_t* src, size_t w, size_t h) {
+    FILE* fp = fopen(nm, "wb");
+    if (!fp) {
+        return;
+    }
+    fprintf(fp, "P6%c%zu %zu%c255%c", 10, w, h, 10, 10);
+    std::vector<uint8_t> row(w * 3);
+    for (size_t y = 0; y < h; y++) {
+        const uint8_t* sr = &src[((h - 1 - y) * w) * 4];
+        for (size_t x = 0; x < w; x++) {
+            row[x * 3] = sr[x * 4]; row[x * 3 + 1] = sr[x * 4 + 1]; row[x * 3 + 2] = sr[x * 4 + 2];
+        }
+        fwrite(row.data(), 1, row.size(), fp);
+    }
+    fclose(fp);
+}
+
+extern "C" long gfx_opengl_interp_holecap(int ib, int ex, unsigned tag, float alpha, int thresh, int minblocks, int maxsave) {
+    static int saved = 0;
+    if (ex < 0 || ex >= GFX_INTERP_SLOTS || s_islot_fbo[ex] == 0 || s_islot_w < 64 || s_islot_h < 64) {
+        return -1;
+    }
+    const size_t w = s_islot_w / 4, h = s_islot_h / 4;
+    if (w != s_hc_w || h != s_hc_h || s_hc_fbo[0] == 0) {
+        if (s_hc_fbo[0] == 0) {
+            glGenFramebuffers(2, s_hc_fbo);
+            glGenTextures(2, s_hc_tex);
+        }
+        GLint prevTex = 0;
+        glGetIntegerv(GL_TEXTURE_BINDING_2D, &prevTex);
+        for (int i = 0; i < 2; i++) {
+            glBindTexture(GL_TEXTURE_2D, s_hc_tex[i]);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, (GLsizei)w, (GLsizei)h, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+            glBindFramebuffer(GL_FRAMEBUFFER, s_hc_fbo[i]);
+            glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, s_hc_tex[i], 0);
+        }
+        glBindTexture(GL_TEXTURE_2D, (GLuint)prevTex);
+        s_hc_w = w;
+        s_hc_h = h;
+        s_hc_prev_tag = 0xffffffffu;
+    }
+    gfx_opengl_hc_blit_read(ex, 0, s_hc_ex);
+    long blocks = 0;
+    const bool chained = s_hc_prev_tag != 0xffffffffu && tag == s_hc_prev_tag + 1 && s_hc_prev.size() == s_hc_ex.size();
+    if (ib >= 0 && ib < GFX_INTERP_SLOTS && s_islot_fbo[ib] != 0 && chained) {
+        gfx_opengl_hc_blit_read(ib, 1, s_hc_ib);
+        size_t bx0 = ~(size_t)0, by0 = ~(size_t)0, bx1 = 0, by1 = 0;
+        for (size_t by = 0; by + 4 <= h; by += 4) {
+            for (size_t bx = 0; bx + 4 <= w; bx += 4) {
+                int bad = 0;
+                for (size_t y = by; y < by + 4; y++) {
+                    const size_t o = (y * w + bx) * 4;
+                    for (int x = 0; x < 4; x++) {
+                        const uint8_t* pi = &s_hc_ib[o + x * 4];
+                        const uint8_t* pe = &s_hc_ex[o + x * 4];
+                        const uint8_t* pp = &s_hc_prev[o + x * 4];
+                        const int d1 = std::max(abs((int)pi[0] - (int)pe[0]), std::max(abs((int)pi[1] - (int)pe[1]), abs((int)pi[2] - (int)pe[2])));
+                        const int d2 = std::max(abs((int)pi[0] - (int)pp[0]), std::max(abs((int)pi[1] - (int)pp[1]), abs((int)pi[2] - (int)pp[2])));
+                        bad += (d1 > thresh && d2 > thresh);
+                    }
+                }
+                if (bad >= 14) {
+                    blocks++;
+                    bx0 = std::min(bx0, bx); by0 = std::min(by0, by); bx1 = std::max(bx1, bx + 4); by1 = std::max(by1, by + 4);
+                }
+            }
+        }
+        if (blocks >= minblocks && saved < maxsave) {
+            static std::vector<uint8_t> fa, fb;
+            const size_t W = s_islot_w, H = s_islot_h;
+            fa.resize(W * H * 4);
+            fb.resize(W * H * 4);
+            glPixelStorei(GL_PACK_ALIGNMENT, 1);
+            glBindFramebuffer(GL_READ_FRAMEBUFFER, s_islot_fbo[ib]);
+            glReadBuffer(GL_COLOR_ATTACHMENT0);
+            glReadPixels(0, 0, (GLsizei)W, (GLsizei)H, GL_RGBA, GL_UNSIGNED_BYTE, fa.data());
+            glBindFramebuffer(GL_READ_FRAMEBUFFER, s_islot_fbo[ex]);
+            glReadPixels(0, 0, (GLsizei)W, (GLsizei)H, GL_RGBA, GL_UNSIGNED_BYTE, fb.data());
+            char nm[96];
+            snprintf(nm, sizeof(nm), "holecap_%u_ib.ppm", tag);
+            gfx_opengl_hc_write_ppm(nm, fa.data(), W, H);
+            snprintf(nm, sizeof(nm), "holecap_%u_ex.ppm", tag);
+            gfx_opengl_hc_write_ppm(nm, fb.data(), W, H);
+            snprintf(nm, sizeof(nm), "holecap_%u_prev.ppm", tag);
+            gfx_opengl_hc_write_ppm(nm, s_hc_prev.data(), w, h);
+            saved++;
+            sysLogPrintf(LOG_NOTE, "D578 HOLECAP frame %u alpha %.2f: %ld unexplained 16x16 blocks (bbox x %zu-%zu y %zu-%zu of %zux%zu); saved holecap_%u_{ib,ex,prev}.ppm (%d/%d)",
+                         tag, alpha, blocks, bx0 * 4, bx1 * 4, (h - by1) * 4, (h - by0) * 4, W, H, tag, saved, maxsave);
+        }
+    }
+    s_hc_prev.swap(s_hc_ex);
+    s_hc_prev_tag = tag;
+    gfx_opengl_interp_restore_binding();
+    return blocks;
+}
+
 /* D578: block until the GL queue (and so a VSync'd swap) completes, so the
  * render worker's present clock learns the display's real refresh timing. */
 extern "C" void gfx_opengl_interp_sync(void) {

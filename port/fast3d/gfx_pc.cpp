@@ -1716,7 +1716,9 @@ extern "C" u32 videoGetFrameCount(void);   /* port/src/video.c */
  * dclamp (GL depth clamp on in-between passes instead of the far-clip widening),
  * projset (exact frame when the projection-LOAD set changes),
  * exactproj (in-between passes keep the exact room projection), clipfix (widen both source
- * projections before the lerp, structural gate). Absent file = all off. Lets a tester
+ * projections before the lerp, structural gate), tristat (per-room triangle fate log),
+ * nocull / nodepth / fullsciss (remove one stage on in-between passes),
+ * holecap (save in-between vs exact images when solid blocks differ). Absent file = all off. Lets a tester
  * stand at a bug and have each interpolation feature flipped over ssh. */
 static char s_interp_live[128] = "";
 static void interp_live_refresh(void) {
@@ -1838,6 +1840,7 @@ static void __attribute__((unused)) gfx_interp_conservative_clip_fixed(float M[4
  * with the clamp OFF. projset (d578_live word): a frame whose projection LOAD
  * count, or which projections are built from the game's current (n,f), differs
  * from the previous tick is presented exact (why = 4). Both off by default. */
+extern "C" long gfx_opengl_interp_holecap(int a, int b, unsigned tag, float alpha, int thresh, int minblocks, int maxsave);
 extern "C" int gfx_opengl_interp_depth_clamp(int on);
 extern "C" void gfx_opengl_interp_depth_clamp_restore(void);
 static bool s_interp_dclamp_active = false;   /* this pass: in-between, dclamp on, GL clamp available */
@@ -1873,6 +1876,26 @@ static unsigned s_dg_gate_pass = 0, s_dg_gate_fail = 0, s_dg_clipfix_applied = 0
 static float s_dg_r0_max = 0.0f, s_dg_r1_min = 1e9f, s_dg_r1_max = -1e9f;
 static bool s_interp_exactproj_active = false;   /* this pass: room projection drawn exact (exactproj) */
 static bool s_interp_clipfix_active = false;     /* this pass: widen both source projections pre-lerp (clipfix) */
+/* D578 stage-elimination words, in-between passes only: each removes ONE stage so a result is decisive
+ * (nocull = no backface cull, nodepth = no depth test, fullsciss = room scissors become the viewport). */
+static bool s_x_nocull = false, s_x_nodepth = false, s_x_fullsciss = false;
+
+/* D578 tristat: where does a triangle go? Per room (gSPSegment 14 base) and per
+ * pass: seen, trivially rejected (and by which plane), backface-culled, crossing
+ * the eye plane (some but not all w <= 0), and emitted to the GL batch. An
+ * in-between pass is compared with the exact pass of the same game frame; a
+ * room that loses geometry names the stage that drops it. Live word `tristat`. */
+struct TriStat { uint32_t seen, rej, cull, eye, emit, rb[6]; std::vector<float> cr; /* per tri: signed screen cross / extent^2, NaN = not evaluated */ };
+static bool s_ts_on = false;
+static uint32_t s_ts_key = 0xffffffffu;
+static TriStat* s_ts_cur = nullptr;
+static std::unordered_map<uint32_t, TriStat> s_ts_room;
+struct TriPass { float alpha; std::unordered_map<uint32_t, TriStat> room; };
+static std::vector<TriPass> s_ts_passes;
+static unsigned s_ts_events = 0;
+static unsigned s_ts_agg_n = 0, s_ts_agg_loss = 0, s_ts_agg_gain = 0;   /* in-between passes: total / emit < 97% / emit > 103% of exact */
+static long s_ts_agg_net = 0;
+static long s_ts_agg_rej_net = 0, s_ts_agg_cull_net = 0;     /* sum of (ib - ex) */
 
 /* D578 clipfix: structural test + rewrite of a projection LOAD's clip range.
  * The room load is M = lookat * persp (row vectors) with persp[2][2] = A,
@@ -2147,6 +2170,95 @@ static void gfx_interp_apply_corr(float matrix[4][4], bool proj, bool load) {
     float inv[4][4];
     if (!proj && load && s_interp_have_corr && gfx_interp_affine_inverse(matrix, inv)) {
         gfx_matrix_mul(matrix, matrix, s_interp_corr);
+    }
+}
+
+/* D578 tristat: compare each in-between pass of a game frame with its exact
+ * pass, per room; log frames where an in-between pass emits clearly fewer
+ * triangles (the geometry that "becomes invisible"). */
+static void gfx_interp_tristat_report(void) {
+    const TriPass* ex = nullptr;
+    for (const TriPass& tp : s_ts_passes) {
+        if (tp.alpha >= 1.0f) {
+            ex = &tp;
+        }
+    }
+    if (!ex) {
+        return;
+    }
+    TriStat exT = {};
+    for (const auto& kv : ex->room) {
+        exT.seen += kv.second.seen; exT.rej += kv.second.rej; exT.cull += kv.second.cull;
+        exT.eye += kv.second.eye; exT.emit += kv.second.emit;
+    }
+    for (const TriPass& tp : s_ts_passes) {
+        if (&tp == ex || tp.alpha >= 1.0f) {
+            continue;
+        }
+        TriStat ibT = {};
+        for (const auto& kv : tp.room) {
+            ibT.seen += kv.second.seen; ibT.rej += kv.second.rej; ibT.cull += kv.second.cull;
+            ibT.eye += kv.second.eye; ibT.emit += kv.second.emit;
+        }
+        /* worst rooms: most emitted triangles lost vs the exact pass */
+        uint32_t worst[3] = { 0, 0, 0 };
+        int lost[3] = { 0, 0, 0 };
+        for (const auto& kv : ex->room) {
+            auto it = tp.room.find(kv.first);
+            const int ib = it == tp.room.end() ? 0 : (int)it->second.emit;
+            const int d = (int)kv.second.emit - ib;
+            for (int k = 0; k < 3; k++) {
+                if (d > lost[k]) {
+                    for (int m = 2; m > k; m--) { lost[m] = lost[m - 1]; worst[m] = worst[m - 1]; }
+                    lost[k] = d; worst[k] = kv.first;
+                    break;
+                }
+            }
+        }
+        const int total = (int)exT.emit - (int)ibT.emit;
+        s_ts_agg_n++;
+        s_ts_agg_net += (long)ibT.emit - (long)exT.emit;
+        s_ts_agg_rej_net += (long)ibT.rej - (long)exT.rej;
+        s_ts_agg_cull_net += (long)ibT.cull - (long)exT.cull;
+        if (ibT.emit * 100 < exT.emit * 97) {
+            s_ts_agg_loss++;
+        } else if (ibT.emit * 100 > exT.emit * 103) {
+            s_ts_agg_gain++;
+        }
+        if (!(total > 20 && ibT.emit * 100 < exT.emit * 97) && lost[0] < 40) {
+            continue;
+        }
+        if (s_ts_events++ >= 40 && (s_ts_events % 30) != 0) {
+            continue;
+        }
+        dg_log("D578 TRISTAT frame %u alpha %.2f: emit ib %u / ex %u (lost %d) | seen %u/%u rej %u/%u cull %u/%u eye %u/%u (ib/ex)",
+               (unsigned)videoGetFrameCount(), tp.alpha, ibT.emit, exT.emit, total, ibT.seen, exT.seen, ibT.rej, exT.rej,
+               ibT.cull, exT.cull, ibT.eye, exT.eye);
+        for (int k = 0; k < 3 && lost[k] > 0; k++) {
+            const TriStat z = {};
+            const TriStat& e = ex->room.at(worst[k]);
+            auto it = tp.room.find(worst[k]);
+            const TriStat& b = it == tp.room.end() ? z : it->second;
+            /* Same DL, same order: tri k of this room in both passes is the same triangle. */
+            unsigned flipCull = 0, flipUncull = 0, grazing = 0, big = 0;
+            float maxMag = 0.0f;
+            for (size_t q = 0; q < e.cr.size() && q < b.cr.size(); q++) {
+                const float ce = e.cr[q], cb = b.cr[q];
+                if (std::isnan(ce) || std::isnan(cb) || (ce > 0) == (cb > 0)) {
+                    continue;
+                }
+                if (ce > 0) { flipCull++; } else { flipUncull++; }
+                const float mag = fmaxf(fabsf(ce), fabsf(cb));
+                maxMag = fmaxf(maxMag, mag);
+                if (mag < 0.02f) { grazing++; } else { big++; }
+            }
+            dg_log("D578 TRISTAT   room %05x flips: ex->ib culled %u, unculled %u | grazing(<0.02) %u, large %u, max |cross/ext^2| %.3f",
+                   (unsigned)(worst[k] & 0xfffff), flipCull, flipUncull, grazing, big, (double)maxMag);
+            dg_log("D578 TRISTAT   room %05x lost %d: ib seen %u rej %u (L%u R%u B%u T%u F%u) cull %u eye %u emit %u | "
+                   "ex seen %u rej %u cull %u eye %u emit %u",
+                   (unsigned)(worst[k] & 0xfffff), lost[k], b.seen, b.rej, b.rb[0], b.rb[1], b.rb[2], b.rb[3], b.rb[5],
+                   b.cull, b.eye, b.emit, e.seen, e.rej, e.cull, e.eye, e.emit);
+        }
     }
 }
 
@@ -3208,6 +3320,20 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
     struct LoadedVertex* v2 = &rsp.loaded_vertices[vtx2_idx];
     struct LoadedVertex* v3 = &rsp.loaded_vertices[vtx3_idx];
     struct LoadedVertex* v_arr[3] = { v1, v2, v3 };
+    TriStat* ts = nullptr;
+    if (s_ts_on) {
+        if (s_ts_cur == nullptr || s_ts_key != s_interp_seg14) {
+            s_ts_key = s_interp_seg14;
+            s_ts_cur = &s_ts_room[s_ts_key];
+        }
+        ts = s_ts_cur;
+        ts->seen++;
+        ts->cr.push_back(NAN);
+        const int nb = (v1->w <= 0) + (v2->w <= 0) + (v3->w <= 0);
+        if (nb > 0 && nb < 3) {
+            ts->eye++;
+        }
+    }
 
     if ((rsp.extra_geometry_mode & G_NO_CLIPPING_EXT) == 0) {
         /* D233: the outcode bits set in gfx_sp_vertex (x<-w / x>w / y<-w /
@@ -3232,11 +3358,18 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
         if (!any_behind_camera && (v1->clip_rej & v2->clip_rej & v3->clip_rej)) {
             // The whole triangle lies outside the visible area
             if (tri_dbg()) d75d_note_rej(videoGetFrameCount(), 0);
+            if (ts) {
+                const uint8_t m = v1->clip_rej & v2->clip_rej & v3->clip_rej;
+                ts->rej++;
+                for (int b = 0; b < 6; b++) {
+                    ts->rb[b] += (m >> b) & 1;
+                }
+            }
             return;
         }
     }
 
-    if ((rsp.geometry_mode & G_CULL_BOTH) != 0) {
+    if ((rsp.geometry_mode & G_CULL_BOTH) != 0 && !s_x_nocull) {
         float dx1 = v1->x / (v1->w) - v2->x / (v2->w);
         float dy1 = v1->y / (v1->w) - v2->y / (v2->w);
         float dx2 = v3->x / (v3->w) - v2->x / (v2->w);
@@ -3248,6 +3381,10 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
             // If all vertices lie behind the eye, the triangle will be rejected anyway.
             cross = -cross;
         }
+        if (ts) {
+            const float ext = fmaxf(fmaxf(dx1 * dx1 + dy1 * dy1, dx2 * dx2 + dy2 * dy2), 1e-12f);
+            ts->cr.back() = cross / ext;
+        }
 
         // If inverted culling is requested, negate the cross
         // if ((rsp.extra_geometry_mode & G_EX_INVERT_CULLING) == 1) {
@@ -3258,24 +3395,31 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
             case G_CULL_FRONT:
                 if (cross <= 0) {
                     if (tri_dbg()) d75d_note_rej(videoGetFrameCount(), 1);
+                    if (ts) ts->cull++;
                     return;
                 }
                 break;
             case G_CULL_BACK:
                 if (cross >= 0) {
                     if (tri_dbg()) d75d_note_rej(videoGetFrameCount(), 1);
+                    if (ts) ts->cull++;
                     return;
                 }
                 break;
             case G_CULL_BOTH:
                 // Why is this even an option?
                 if (tri_dbg()) d75d_note_rej(videoGetFrameCount(), 1);
+                if (ts) ts->cull++;
                 return;
         }
     }
+    if (ts) ts->emit++;
 
     bool depth_test = ((rsp.geometry_mode & G_ZBUFFER) == G_ZBUFFER || (rdp.other_mode_l & G_ZS_PRIM) == G_ZS_PRIM) &&
                       ((rdp.other_mode_h & G_CYC_1CYCLE) == G_CYC_1CYCLE || (rdp.other_mode_h & G_CYC_2CYCLE) == G_CYC_2CYCLE);
+    if (s_x_nodepth) {
+        depth_test = false;   /* D578 stage elimination */
+    }
     bool depth_update = (rdp.other_mode_l & Z_UPD) == Z_UPD;
     bool depth_compare = (rdp.other_mode_l & Z_CMP) == Z_CMP;
     bool depth_source_prim = (rdp.other_mode_l & G_ZS_PRIM) == G_ZS_PRIM /* && gDP.primDepth.z == 1.0f */;
@@ -4064,6 +4208,10 @@ static void gfx_adjust_viewport_or_scissor(XYWidthHeight* area, bool preserve_as
  * turning, a few px off at the edges for walking). N64 units throughout,
  * then the usual window mapping. Full-view scissors (HUD, menus) are left. */
 static void gfx_interp_scissor(XYWidthHeight* sc) {
+    if (s_x_fullsciss && !g_overlay_window_space && s_interp_seg14 != 0) {
+        *sc = rdp.viewport;   /* D578 stage elimination: a room is never clipped to its portal rectangle */
+        return;
+    }
     /* D578 portal replay (port/src/interpportal.c): in an in-between pass, a room's
      * scissor is recomputed by re-running bg.c's portal traversal for the
      * interpolated camera. Falls through to the matrix correction below when the
@@ -5821,6 +5969,10 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n) {
     const bool projset_live = interp_live("projset");
     const bool exactproj_live = interp_live("exactproj");   /* D578 experiments, see gfx_interp_clipfix_eval */
     const bool clipfix_live = interp_live("clipfix");
+    s_ts_on = interp_live("tristat");
+    const bool holecap_live = interp_live("holecap");
+    const bool xcull_live = interp_live("nocull"), xdepth_live = interp_live("nodepth"), xsciss_live = interp_live("fullsciss");
+    s_ts_passes.clear();
     if (interp_live("allexact")) {
         for (int k = 0; k < n; k++) {
             a[k] = 1.0f;
@@ -5860,6 +6012,18 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n) {
         /* D578 dclamp: in-between passes clamp depth in GL, the exact pass
          * does not. The state is restored to the default (clamp on) after the
          * loop. Absent GL support the switch silently does nothing (logged once). */
+        {
+            const bool ib = s_interp_mode == INTERP_BLEND && a[i] < 1.0f;
+            s_x_nocull = ib && xcull_live;
+            s_x_nodepth = ib && xdepth_live;
+            s_x_fullsciss = ib && xsciss_live;
+            if (s_x_fullsciss) {
+                rdp.viewport_or_scissor_changed = true;
+            }
+        }
+        s_ts_room.clear();
+        s_ts_cur = nullptr;
+        s_ts_key = 0xffffffffu;
         s_interp_exactproj_active = exactproj_live && s_interp_mode == INTERP_BLEND && a[i] < 1.0f;
         s_interp_clipfix_active = clipfix_live && !exactproj_live && s_interp_mode == INTERP_BLEND && a[i] < 1.0f;
         s_interp_dclamp_active = false;
@@ -5872,6 +6036,9 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n) {
         }
         gfx_frame_body(commands, passes == 0, &overlay, 0, &unused0, &unused1);
         s_interp_body_runs++;
+        if (s_ts_on) {
+            s_ts_passes.push_back(TriPass{ a[i], s_ts_room });
+        }
         if (s_interp_mode == INTERP_BLEND && a[i] < 1.0f) {
             /* D578 diag: fold this in-between pass into the 10 s stats. */
             s_dg_passes++;
@@ -5992,6 +6159,7 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n) {
             s_interp_clamp_active = true;
             s_interp_cnt_clamp++;
             s_interp_cur.clear();
+            s_ts_passes.clear();
             i = -1;
             continue;
         }
@@ -6012,10 +6180,15 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n) {
             s_interp_cur.clear();
             s_interp_fast = false;
             s_interp_last_exact = true;
+            s_ts_passes.clear();
             i = -1;
             continue;
         }
         gfx_opengl_interp_store(i, gfx_current_window_dimensions.width, gfx_current_window_dimensions.height);
+    }
+    if (holecap_live && a[n - 1] >= 1.0f) {
+        /* D578 holecap: every game frame (the chain needs consecutive exact frames). */
+        gfx_opengl_interp_holecap((n >= 2 && a[0] < 1.0f) ? 0 : -1, n - 1, videoGetFrameCount(), a[0], 48, 2, 8);
     }
     if (n >= 2 && GE_ENVFLAG("GE_INTERP_SELFCHECK")) {   /* D578 debug */
         static int s_logged = 0;
@@ -6032,6 +6205,12 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n) {
     s_interp_dclamp_active = false;
     s_interp_exactproj_active = false;
     s_interp_clipfix_active = false;
+    s_x_nocull = s_x_nodepth = s_x_fullsciss = false;
+    if (s_ts_on) {
+        gfx_interp_tristat_report();
+        s_ts_on = false;
+        s_ts_cur = nullptr;
+    }
     s_dg_sig_prev.swap(s_dg_sig_cur);
     s_dg_sig_prev_valid = true;
     {
@@ -6041,6 +6220,12 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n) {
         const auto now = std::chrono::steady_clock::now();
         if (now - s_dg_t0 >= std::chrono::seconds(10)) {
             s_dg_t0 = now;
+            if (s_ts_agg_n > 0) {
+                dg_log("D578 TRISTAT agg: %u in-between passes, emit<97%%: %u, emit>103%%: %u, net emit (ib-ex) %ld, net rej %ld, net cull %ld",
+                       s_ts_agg_n, s_ts_agg_loss, s_ts_agg_gain, s_ts_agg_net, s_ts_agg_rej_net, s_ts_agg_cull_net);
+                s_ts_agg_n = s_ts_agg_loss = s_ts_agg_gain = 0;
+                s_ts_agg_net = s_ts_agg_rej_net = s_ts_agg_cull_net = 0;
+            }
             if (s_dg_passes > 0) {
                 dg_log(
                         "D578 PROJDIAG passes=%u loads/pass min=%u avg=%.2f max=%u | clip applied=%u disabled=%u badnf=%u "
