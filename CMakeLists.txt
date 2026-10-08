@@ -490,10 +490,10 @@ endif()
 # Apple: the two absolute-symbol files are converted to Mach-O spelling
 # (scripts/gen_macho_syms.py: .global -> .globl with a leading underscore,
 # ELF-style directives dropped). dram_syms.S is C-preprocessed first: it
-# pulls PORT_DRAM_V1_BASE from portaddr.h (or the high-arena override above),
-# and the Mach-O assembler does not run the C preprocessor on .s input. The
-# -D passed here is a clean literal (the header's default, or the arena
-# override), so the generator emits plain numbers.
+# pulls the arena bases from portaddr.h (PORT_ADDR_BASE + offset; the header
+# self-detects the 16 TiB arm64 base from its own __ASSEMBLER__ branch, no
+# -D needed), and the Mach-O assembler does not run the C preprocessor on
+# .s input. Only the high-arena test flavour passes a -D override.
 if(APPLE)
   find_package(Python3 REQUIRED COMPONENTS Interpreter)
   set(SRC_ROMASSETS "${CMAKE_BINARY_DIR}/port/src/romassets_${ASSET_REGION}_macho.s")
@@ -507,10 +507,9 @@ if(APPLE)
     DEPENDS "${SRC_ROMASSETS_INPUT}"
             "${CMAKE_SOURCE_DIR}/scripts/gen_macho_syms.py"
     VERBATIM)
+  set(_dram_syms_pp_def "")
   if(GE_HIGHARENA_BASE)
     set(_dram_syms_pp_def "-DPORT_DRAM_V1_BASE=${GE_HIGHARENA_BASE}")
-  else()
-    set(_dram_syms_pp_def "-DPORT_DRAM_V1_BASE=0x70000000")  # == portaddr.h default
   endif()
   add_custom_command(
     OUTPUT "${SRC_DRAM_SYMS_EXPANDED}"

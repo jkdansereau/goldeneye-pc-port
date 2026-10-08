@@ -1,5 +1,11 @@
 #!/usr/bin/env python3
-"""Convert ELF/PE GAS absolute symbols to Mach-O spelling."""
+"""Convert ELF/PE GAS absolute symbols to Mach-O spelling.
+
+Also accepts C-preprocessed input (`cc -E` on a .S, the dram_syms path on
+Apple): gcc's `# N "file"` line markers pass through as harmless `#`
+comments, and C-style integer suffixes in `.set` expressions are stripped
+(`0x70000000UL` -> `0x70000000`) so the Mach-O assembler never has to parse
+them."""
 
 import pathlib
 import re
@@ -28,8 +34,11 @@ def main() -> int:
             r"^(\s*)\.set\s+([A-Za-z_]\w*)(\s*,.*)$", line
         )
         if match:
+            expr = re.sub(
+                r"\b(0[xX][0-9a-fA-F]+|\d+)(?:[uU][lL]{1,2}|[uUlL])\b", r"\1", match.group(3)
+            )
             lines.append(
-                f"{match.group(1)}.set _{match.group(2)}{match.group(3)}"
+                f"{match.group(1)}.set _{match.group(2)}{expr}"
             )
             continue
 
