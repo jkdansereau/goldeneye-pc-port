@@ -18692,7 +18692,8 @@ prerequisite for a meaningful dam gate, and is owed with Task 4.
 | D591 | **arm64 macOS fast3d mis-classifies every DRAM/cart texture source as a “C-compiled array” and byte-swaps it — the rev32 behind the D589 confetti. `gfx_tex_source_is_c_array` (`port/fast3d/gfx_pc.cpp`) stripped `PORT_ADDR_BASE` before comparing to host-space `PORT_DRAM_V1/K0_BASE` bounds; at `PORT_ADDR_BASE==0` the two spaces coincide (accidentally correct) but at 16 TiB (arm64 macOS) every in-window source falls through to the C-array default and `gfx_tex_normalize_source` bswaps it. Decode-time pool is 134/134 byte-identical Mac/Win; the reversal is import-time only. Fix = compare the host pointer directly (drop the subtraction), port-layer only, no-op at base 0. Win verified byte-identical (400/400 r-bins + PPM unchanged); **Mac A/B now verified** (carray=0, raw8 matches Win, rev32 gone).** — full `## D591` entry at file tail | FIXED + Mac A/B VERIFIED 2026-10-08 (macos branch; `9c59cbe7`) — byte order confirmed gone on the Mac; the remaining D589 scatter is the second cause D592 |
 | D592 | **arm64 macOS — the "rock striping" (the remaining cross-platform frame diff after the D591 byte-order fix) is a VHF-metric FALSE-POSITIVE, not a GL-layer defect. The CPU texel bytes, the GL sampler state, and the NPOT mip level counts are all byte-identical Win/Mac (the `GE_TEXSTATE` probe: the Metal backend builds the full NPOT mip chain, the aniso extension is present on both, and the NPOT rock texture gets min=trilinear/mag=linear/aniso=4 on both sides); a 0-pink scan confirmed D591 held; and the maintainer's live Mac look showed the Dam rendering clean (no visible striping, ammo counter not pink, F10 menu fine). The "most-striped" cell was smooth-shaded rock grain, not a periodic row-stripe. The NPOT `glGenerateMipmap` guard + companion single-level sampler fix (`9bed5904` / `82dbea9c`) were reverted as dead weight (`b80dcd08`, which also strips the `GE_TEXSTATE` probe).** — full `## D592` entry at file tail | CLOSED (non-issue) 2026-10-08 (macos branch; VHF-metric false-positive — sampler state + NPOT mip levels byte-identical Win/Mac, maintainer live Mac look clean, 0 pink; NPOT guard `9bed5904` + companion `82dbea9c` reverted `b80dcd08`; `GE_TEXSTATE` stripped; the genuine symptom was D591, fixed. The D592 live look was mouse-look-only due to D594) |
 | D593 | **Windows x86_64 — an occasional render-thread stall fired the kernel's "no frame rendered for N ms" watchdog (observed once, 8001 ms, on an NVIDIA RTX 5090 during a `GE_TEXDUMP`/`GE_TEXRAW` heavy-I/O debug run; pre-existing, NOT the D591 x86_64 no-op). Tracked, not yet root-caused (probe I/O load vs a genuine render-thread hang).** — full `## D593` entry at file tail | OPEN 2026-10-08 (Windows; single observation; repro + root-cause owed) |
-| D594 | **arm64 macOS — partial input: mouse-look (relative motion) + F10 work, but WASD/arrows and mouse *buttons* do not, and the cursor "exits" the window. Prime suspect: the game's keyboard/mouse **poll** (`SDL_GetKeyboardState`/`SDL_GetMouseState` in `inputComputePadSlot`) runs on the **scheduler thread**, but on macOS SDL event delivery is main-thread-only (the render-thread pump is disabled), so the scheduler-thread poll may never see the state the main-thread pump updates — which is why event-driven F10 works but the polled WASD / mouse buttons don't. Root-cause owed via the `GE_KEYLOG` probe (now implemented, two sites: main-thread event log + scheduler-thread poll log).** — full `## D594` entry at file tail | OPEN 2026-10-08 (macos branch; `GE_KEYLOG` probe implemented + Windows-validated, the Mac run is next; not blocking D592 (closed) or D591 (verified)) |
+| D594 | **arm64 macOS — partial input: mouse-look (relative motion) + F10 work, but the mouse *buttons* (fire / aim) do not, and the cursor "exits" the window. `GE_KEYLOG` **disproved** the cross-thread-poll prime suspect (WASD + LMB reach both the main-thread pump and the scheduler-thread poll); the real gap was the `actHeld` mouse gate on `current_menu == RUN_STAGE` (a forced `-level_NN` start leaves `current_menu == INVALID (-1)`, so the mouse was never read) + the macOS `reconcileGrab` `windowFocused` gate. Fixed by matching PD's input model (in-stage = RUN_STAGE *or* INVALID; macOS grab = PD's MLOCK_ON, no focus gate).** — full `## D594` entry at file tail | **FIXED 2026-10-08** (macos branch; `actHeld` menu gate + macOS `reconcileGrab` focus gate → PD MLOCK_ON; LMB fire verified on the Mac; unblocked D595) |
+| D595 | **arm64 macOS — deterministic SIGSEGV in `modelSetAnimFrame` when an AI plays a hit/stagger/death animation (fire → `triggered_on_shot_hit` → `modelSetAnimation2`); the anim-table resolver `initResolveAnimTable` read the live `ptr_animation_table` host pointer as a truncated `(s32)`, dropping the 16 TiB `PORT_ADDR_BASE` on arm64 macOS → every `struck_anim` resolved to bogus low memory. §A1 live-host-pointer-truncation class (D588/D590/D591).** — full `## D595` entry at file tail | **FIXED 2026-10-08** (macos branch; read the base at full pointer width — identity on x86_64; verified no crash on the Mac) |
 
 ## D584: arena-start leg fixed; next arm64 truncation family is the D441 s32-held DRAM pointer slots — PARTIAL 2026-10-07 (macos branch)
 
@@ -19481,7 +19482,7 @@ no-op), D344 (the `exit()`-during-GL-render memory class the render-park
 watchdog guards). Not on the D589/D592 critical path (a Windows reliability
 flake, independent of the arm64 GL-layer work).
 
-## D594: arm64 macOS — partial input: mouse-look (relative motion) and F10 work, but keyboard movement (WASD/arrows) and mouse *buttons* do not; the cursor "exits" the window — OPEN 2026-10-08 (macos branch; observed during the D592 live-look; root-cause owed)
+## D594: arm64 macOS — partial input: mouse-look (relative motion) and F10 work, but mouse *buttons* (fire / aim) do not; the cursor "exits" the window — FIXED 2026-10-08 (macos branch; observed during the D592 live-look; root-caused + fixed via the `GE_KEYLOG` probe; unblocked D595)
 
 ### Symptom
 While doing the D592 live Mac look (a **native** macOS Terminal.app launch of
@@ -19527,6 +19528,44 @@ that the main-thread pump is the only thing updating — which would explain why
 the scheduler thread) do not**, while relative mouse-look (a different, shared
 mechanism) still works. Prime suspect; `GE_KEYLOG` (below) confirms.
 
+### Root-cause (CONFIRMED 2026-10-08) — the cross-thread poll suspect is DISPROVEN; it was a menu-state gate
+
+The `GE_KEYLOG` probe (two Mac runs, `GE_KEYLOG=1 … -level_33`) **disproved** the
+structural cross-thread-poll suspect: WASD `SDL_KEYDOWN` **and** LMB
+`MOUSEBUTTONDOWN` both reach **both** the main-thread pump (`E main …`) and the
+scheduler-thread poll (`P sched A/W/S/D/LMB …`). So the poll *does* see the
+state. The "WASD does not work" line of the D592 live-look **did not
+reproduce** — the WASD poll reads fine on macOS.
+
+The reproducible defect is the **mouse *button*** actions (fire, aim). Root
+cause: `actHeld()` (`port/src/input.c`) gates the mouse-button read on
+`current_menu == GE_MENU_RUN_STAGE` (**11**). But a forced-level start
+(`-level_NN`, the standard capture/test path) leaves `current_menu` at
+`MENU_INVALID` (**-1**) and never transitions it to `MENU_RUN_STAGE` — so the
+gate was false and `SDL_GetMouseState` was never consulted, silently disabling
+every mouse-driven action. PD has **no such gate** (it reads the fire/aim
+buttons directly), which is why PD fires fine on the same trackpad. A second,
+secondary macOS gap: `reconcileGrab()` gated the cursor capture on
+`windowFocused`, but `FOCUS_GAINED`/`FOCUS_LOST` are unreliable on macOS
+(AppKit key-window; absent over ssh), so the click-to-lock could stay
+un-armed and the relative-look/grab would release (the "cursor exits" symptom).
+
+### Fix (2026-10-08, macos branch) — match PD's input model
+1. **`actHeld()`**: the in-stage test now matches the file-wide `menuMode`
+   semantics — `current_menu == RUN_STAGE || current_menu == INVALID` (not a
+   strict `== RUN_STAGE`). A real front-end menu is a specific `MENU_` id
+   (`menuMode` 1) and still stays a UI control; only the in-stage states
+   (RUN_STAGE or the forced-start INVALID) treat the mouse as a gameplay
+   button. This is exactly the PD model.
+2. **macOS grab = PD's MLOCK_ON**: on `PLATFORM_MACOS`, `captureArmed` defaults
+   to 1 (armed by default) and `reconcileGrab()` drops the `windowFocused`
+   gate (wants the grab whenever in-stage and no menu/aim-hold). The mouse is
+   locked in-stage like PD's `MLOCK_ON`; menus and aim-holds still free the
+   cursor. Non-macOS platforms keep the original click-to-lock unchanged.
+
+**Consequence:** once fire worked, it immediately exposed a *separate* arm64-only
+crash in the weapon-fire → AI hit-reaction animation path — filed as **D595**.
+
 ### Probe (`GE_KEYLOG`) — IMPLEMENTED 2026-10-08 (port layer, two sites)
 Two env-gated, default-off loggers write to `./ge_keylog.txt` (validated on
 Windows): `geKeyLogEvent` in `video.c` logs each `SDL_KEYDOWN`/`KEYUP`/
@@ -19547,6 +19586,75 @@ delivery/focus issue (the window isn't the AppKit key window for regular keys).
   D592 is still closed on its own byte-level evidence).
 
 ### Status
-OPEN (root-cause owed; `GE_KEYLOG` probe implemented + Windows-validated, the
-Mac run is the next step). Not blocking D592 (closed) or the D591 byte-order
-fix (verified).
+**FIXED 2026-10-08 (macos branch).** Root-caused via `GE_KEYLOG` (cross-thread
+poll disproven; the real gap was the `actHeld` `current_menu` menu gate + the
+macOS `reconcileGrab` focus gate) and fixed by matching PD's input model
+(see Fix above). Verified on the Mac: LMB fire now reaches the input layer
+(`GE_CONT_G` set), relative-look + F10 unchanged, no crash. Unblocked **D595**
+(the arm64 AI-anim crash that firing then exposed — also fixed). Not blocking
+D592 (closed) or the D591 byte-order fix (verified).
+
+## D595: arm64 macOS — deterministic SIGSEGV in `modelSetAnimFrame` when an AI plays a hit/stagger/death animation — the anim-table resolver truncated the live `ptr_animation_table` host pointer to `(s32)`, dropping the 16 TiB base — FIXED 2026-10-08 (macos branch; §A1 cross-tag; unblocked by D594)
+
+### Symptom
+Once mouse fire worked (**D594** fixed), the first time a shot hit a guard and
+the guard played a hit / stagger / death-reaction animation, the game SIGSEGV'd:
+```
+#02 modelSetAnimFrame + 164
+#03 modelSetAnimation2 + 168
+#04 triggered_on_shot_hit + 1172
+#07 chraiDefaultWeaponFireHandler
+```
+arm64 macOS only — the identical fire → AI-anim path is clean on Windows and
+Linux (x86_64).
+
+### Root-cause
+`initResolveAnimTable()` (`src/game/initactorpropstuff.c`) resolves the
+`ModelAnimation *struck_anim` pointers of the `StruckAnim` reaction tables
+(`death_stagger`, and the `g_HitReactionTable[*].deathAnims / flinchAnims` via
+`initWeaponAnimGroups`). Each entry holds a small N64 ROM offset
+(`PTR_ANIM_*`, e.g. `0x1C`); the resolver adds it to the base of the loaded
+anim table, `ptr_animation_table` (`mempAllocBytesInBank(…, MEMPOOL_PERMANENT)`
+— a **live host pointer**).
+
+The PORT path read that base **as a truncated `(s32)`**:
+```c
+entry[-1].struck_anim = (ModelAnimation *)(uintptr_t)(u32)((*((s32 *)entries)) + (0, address));
+```
+On every `PORT_ADDR_BASE == 0` platform (Windows / Linux x86_64) the PERMANENT
+bank is s32-low (`0x70xxxxxx`), so the `(s32)` read is identity. On **arm64
+macOS** (`PORT_ADDR_BASE = 16 TiB`), `ptr_animation_table` is `0x10007xxxxxx`;
+reading it as `(s32)` keeps only the low 32 bits, so every resolved
+`struck_anim` landed in bogus low memory (`0x00007xxxxxx`). The first time
+`modelSetAnimation2` handed that garbage `ModelAnimation` to
+`modelSetAnimFrame` → `modelConstrainOrWrapAnimFrame` dereferenced
+`anim->unk07`/`anim->unk04` → SIGSEGV.
+
+This is the **§A1 live-host-pointer-truncation** class (D588 / D590 / D591):
+a stored/live host pointer fed through a `(s32)` (truncating) rebase. The other
+anim-resolution sites (`bondhead.c`, `bondview2.c`) already use a full-width
+`(uintptr_t)&ptr_animation_table->data` base; `initResolveAnimTable` was the
+one site still on the `(s32)` form.
+
+### Fix (2026-10-08, macos branch) — §A1 narrow exception (pointer-width misread; no logic/behavior change)
+Read the base at full pointer width and add the small N64 ROM offset as `u32`
+(the offset is never widened, per the §A1 rule):
+```c
+entry[-1].struck_anim =
+    (ModelAnimation *)((uintptr_t)(*entries).struck_anim + (u32)address);
+```
+`(*entries).struck_anim` reads the 8-byte `ptr_animation_table` value at
+full width. **Identity on every `PORT_ADDR_BASE == 0` platform** (the value is
+s32-low there, so the 8-byte read == the old 4-byte read); correct on arm64
+macOS.
+
+### Verification (2026-10-08, Mac)
+Rebuilt; `-level_33` at the Dam; LMB fire (now that D594 works) into a guard →
+the guard plays its hit/death animation, **no SIGSEGV**, no `ge007.crash.log`,
+frames advance. (Win/Linux unaffected by the change — identity read.)
+
+### Status
+**FIXED 2026-10-08 (macos branch).** §A1 cross-tag: see the `porting-notes.md`
+§A1 catalogue (D595 entry — the `initResolveAnimTable` site of the
+`ptr_animation_table`-truncation class). Unblocked by D594 (mouse fire); this
+was the last input-blocker to a playable arm64 macOS build.

@@ -834,7 +834,14 @@ void inputApplyMouseRequests(void)
  * pointer could not reach the outer grid cells. Click-to-lock is the only
  * mode now; existing ini files setting the old key are ignored.
  * Controller input is entirely independent of all of this. */
+/* D594: on macOS the FOCUS_GAINED-driven click-to-lock is unreliable (AppKit
+ * key-window; no focus events over ssh), so start armed like PD's MLOCK_ON --
+ * the mouse is locked by default in-stage (see reconcileGrab()). */
+#ifdef PLATFORM_MACOS
+static int captureArmed     = 1;   /* D594: PD MLOCK_ON default (see reconcileGrab) */
+#else
 static int captureArmed     = 0;   /* user has clicked to lock (capture mode) */
+#endif
 static int windowFocused    = 1;
 static int mouseAimSpeed  = 16;     /* aim-mode sensitivity, percent (B3: 50 -> 25 M-29 -> 16; still overshot at 25) */
 static int gepdSens       = 38;     /* D194 Input.GepdSens: GEPD SENSITIVITY setting, range 1..500
@@ -2035,9 +2042,18 @@ static void inputBindingProbe(void)
 static int actHeld(const Uint8 *ks, int act)
 {
     /* Front-end mouse clicks stay fixed UI controls. Click-to-lock while
-     * playing cannot fire a newly rebound button until the grab succeeds. */
-    Uint32 mb = mouseEnabled && mouseGrabbed &&
-                current_menu == GE_MENU_RUN_STAGE && !optionsOverlayIsOpen()
+     * playing cannot fire a newly rebound button until the grab succeeds.
+     * D594: the in-stage test must match the file-wide `menuMode` semantics
+     * (RUN_STAGE *or* INVALID). A forced-level start (-level_NN) leaves
+     * current_menu at MENU_INVALID, so the old strict ==RUN_STAGE check
+     * silently disabled every mouse-driven action (fire, aim) in that path --
+     * the reason mouse look worked but the mouse button never did. PD has no
+     * such gate; a real front-end menu is a specific MENU_ id (menuMode 1),
+     * so it still stays a UI control. */
+    int inStage = (current_menu == GE_MENU_RUN_STAGE ||
+                   current_menu == GE_MENU_INVALID);
+    Uint32 mb = mouseEnabled && mouseGrabbed && inStage &&
+                !optionsOverlayIsOpen()
               ? SDL_GetMouseState(NULL, NULL) : 0;
     for (int k = 0; k < BIND_MAX_KEYS; k++) {
         int code = g_bind[act][k];
@@ -3023,7 +3039,17 @@ static void applyGrab(int want)
  * per controller-0 poll (menuMode known there) and from the notify hooks. */
 static void reconcileGrab(int menuMode)
 {
+#ifdef PLATFORM_MACOS
+    /* D594: the FOCUS_GAINED-driven `windowFocused` gate is unreliable on
+     * macOS (AppKit key-window; no focus events over ssh), so a click-to-lock
+     * that waits on it never arms and the mouse button + look stay dead. PD
+     * keeps the mouse locked by default (MLOCK_ON); match it -- drop only the
+     * focus gate. Menus and aim-holds still free the cursor (menuMode /
+     * s_absAimSuspend, exactly as on every other platform). */
+    int want = captureArmed && !menuMode;
+#else
     int want = captureArmed && windowFocused && !menuMode; /* click-to-lock */
+#endif
     if (s_absAimSuspend) {
         want = 0;   /* D194: an aim hold wants the free cursor for absolute aim */
     }
