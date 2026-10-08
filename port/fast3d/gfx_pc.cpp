@@ -1427,9 +1427,39 @@ static void import_texture(int i, int tile, bool importReplacement) {
                 hi += sprintf(hex + hi, " %02x", ((const uint8_t*)orig_addr)[k]);
             for (int k = 0; k < 8 && k < (int)loaded_texture.size_bytes; k++)
                 hi += sprintf(hex + hi, "n %02x", loaded_texture.addr[k]);
+            /* D592: log the D75 odd-row-swap verdict (d75) + dxt0 + the
+             * RAW-space source address (host ptr - PORT_ADDR_BASE; the low-32
+             * address the game uses, a stable cross-platform key for DRAM/cart
+             * sources) so a specific texture's import can be aligned across
+             * platforms and the d75_swap / classifier divergence localised
+             * from the log line alone. The rNNN index (tdc) is positional
+             * (camera-dependent import order) and is NOT a stable key. */
+            const uint64_t rawaddr =
+                (uint64_t)((uintptr_t)orig_addr - (uintptr_t)PORT_ADDR_BASE);
             sysLogPrintf(LOG_NOTE,
-                "GE_TEXN[%d] carray=%d raw8=%s norm8=%s", tdc - 1,
-                gfx_tex_source_is_c_array(orig_addr) ? 1 : 0, hex, hex);
+                "GE_TEXN[%d] carray=%d dxt0=%d d75=%d rawaddr=%llX line=%u size=%u raw8=%s norm8=%s",
+                tdc - 1, gfx_tex_source_is_c_array(orig_addr) ? 1 : 0,
+                (int)loaded_texture.dxt0, (int)d75_swap, rawaddr,
+                (unsigned)rdp.texture_tile[tile].line_size_bytes,
+                (unsigned)loaded_texture.size_bytes, hex, hex);
+        }
+        /* D592: GE_TEXDUMPROW=1 additionally dumps the FINAL (post-bswap +
+         * post-D75-swap + post-destride) source bytes keyed by the stable RAW
+         * source address (reusing the texdump/ dir the rNNN dumps use), so a
+         * specific texture can be byte-compared across platforms WITHOUT the
+         * positional rNNN index. Last import of a given rawaddr wins (the
+         * source + transforms are identical per import, so order-independent).
+         * Diagnostic-only, no behavior change. */
+        static int ge_texdump_row = -1;
+        if (ge_texdump_row < 0) ge_texdump_row = getenv("GE_TEXDUMPROW") != NULL;
+        if (ge_texdump_row) {
+            const uint64_t rawaddr2 =
+                (uint64_t)((uintptr_t)orig_addr - (uintptr_t)PORT_ADDR_BASE);
+            char nm2[180];
+            snprintf(nm2, sizeof nm2, "texdump/row_%llX_f%u_s%u.bin", rawaddr2,
+                     (unsigned)fmt, (unsigned)siz);
+            FILE* bfr = fopen(nm2, "wb");
+            if (bfr) { fwrite(loaded_texture.addr, 1, loaded_texture.size_bytes, bfr); fclose(bfr); }
         }
         /* GE_TEXRAW=1 additionally writes the raw source bytes handed to the
          * importer (texdump/rNNN_f<fmt>_s<siz>_<w>x<h>.bin) -- lets a decode
