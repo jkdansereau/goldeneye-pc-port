@@ -1149,6 +1149,8 @@ int videoRestartRequested(void)
     return s_restartReq;
 }
 
+int videoVSyncOn(void) { return cfgVSync != 0; }   /* D600: the tick lock only engages with VSync */
+
 int videoQuitRequested(void)
 {
     return SDL_AtomicGet(&s_quitReq) != 0;

@@ -203,6 +203,26 @@ static OSMesg g_viRetraceMsg = 0;
 static uint64_t g_nextTickUs = 0;
 static uint32_t g_tickIntervalUs = 1000000 / 60; /* NTSC frame rate */
 
+/* D600: display-locked retrace. The pacemaker below is a free-running wall
+ * clock (16666 us: 1e6/60 truncated, ~40 ppm fast) while the swap blocks on
+ * the display's vblank, so with VSync on the tick's phase slides against the
+ * vblank (~7 min beat on a 60.000 Hz panel). Once the tick lands inside the
+ * render+swap window every frame is late and boss.c's tick gate skips
+ * (22-33 ms frames) until the phase slides back out; every launch starts at a
+ * random phase, so a restart "re-rolls" it. Fix: a first-order phase lock.
+ * After each swap return (= a vblank) the render side nudges the NEXT tick so
+ * it fires D600_TARGET_US after the vblank, leaving the rest of the period
+ * for game logic + render. Only engaged when VSync is on and consecutive swap
+ * returns are one game frame apart (a 60 Hz-class display); otherwise the
+ * pacemaker free-runs exactly as before. GE_NOTICKLOCK=1 disables it (A/B). */
+#define D600_TARGET_US    1500
+#define D600_MAX_NUDGE_US 100
+static int64_t  g_tickNudgeUs = 0;        /* written by the render side, consumed by the pacemaker */
+static uint64_t g_vbLastUs = 0;
+static int      g_tickLockMode = 0;       /* 0 undecided, 1 on, -1 off (env / runaway guard) */
+static int      g_tickLockSame = 0;       /* consecutive saturated nudges, runaway guard */
+static int      g_tickLockLogN = 0;
+
 static PortThread *portFind(OSThread *t)
 {
     for (int i = 0; i < PORT_MAX_THREADS; ++i) {
@@ -314,7 +334,7 @@ static void *portTickThread(void *arg)
 
         now = sysGetMicroseconds();
         if (now >= g_nextTickUs) {
-            g_nextTickUs += g_tickIntervalUs;
+            g_nextTickUs += (int64_t)g_tickIntervalUs + __atomic_exchange_n(&g_tickNudgeUs, 0, __ATOMIC_RELAXED);   /* D600 */
             if (g_nextTickUs <= now) g_nextTickUs = now + g_tickIntervalUs;
             portPostVIEvent();
         }
@@ -1278,6 +1298,47 @@ s32 osMotorStop(OSPfs *pfs)
 
 void osSpTaskLoad(OSTask *t) { (void)t; /* nothing to load on the host */ }
 
+/* D600: called by the render side right after videoEndFrame() returns, i.e.
+ * just after the blocking swap returned at a vblank. */
+static void portNoteSwapReturn(void)
+{
+    if (g_tickLockMode == 0) {
+        g_tickLockMode = (g_determEnabled || getenv("GE_NOTICKLOCK") != NULL) ? -1 : 1;
+        if (g_tickLockMode < 0) sysLogPrintf(LOG_NOTE, "D600: display-locked tick disabled");
+    }
+    if (g_tickLockMode < 0) return;
+    uint64_t t = sysGetMicroseconds();
+    uint64_t last = g_vbLastUs;
+    g_vbLastUs = t;
+    if (!videoVSyncOn() || last == 0) return;
+    const int64_t P = (int64_t)g_tickIntervalUs;
+    const int64_t gap = (int64_t)(t - last);
+    if (gap < P * 9 / 10 || gap > P * 11 / 10) return;   /* not one vblank per game frame: leave it free-running */
+    int64_t next = (int64_t)__atomic_load_n(&g_nextTickUs, __ATOMIC_RELAXED);
+    int64_t phase = (next - (int64_t)t) % P;
+    if (phase < 0) phase += P;
+    int64_t err = phase - D600_TARGET_US;               /* >0: tick is later than target */
+    if (err >= P / 2) err -= P; else if (err < -P / 2) err += P;
+    int64_t nudge = -err / 8;
+    if (nudge > D600_MAX_NUDGE_US) nudge = D600_MAX_NUDGE_US;
+    if (nudge < -D600_MAX_NUDGE_US) nudge = -D600_MAX_NUDGE_US;
+    /* Runaway guard (a driver that ignores vsync makes the swap return track
+     * the render, and the loop would chase it): a lock that stays saturated
+     * far longer than a full-period slew needs is not converging. */
+    if (nudge == D600_MAX_NUDGE_US || nudge == -D600_MAX_NUDGE_US) {
+        if (++g_tickLockSame > 400) {
+            g_tickLockMode = -1;
+            sysLogPrintf(LOG_WARNING, "D600: display-locked tick not converging; disabled (swap may not block on vblank)");
+            return;
+        }
+    } else {
+        g_tickLockSame = 0;
+    }
+    __atomic_store_n(&g_tickNudgeUs, nudge, __ATOMIC_RELAXED);
+    if ((++g_tickLockLogN % 300) == 1)
+        sysLogPrintf(LOG_NOTE, "D600: tick lock phase=%lld us err=%lld us nudge=%lld us", (long long)phase, (long long)err, (long long)nudge);
+}
+
 static void portRenderGfxTask(Gfx *dl)
 {
     uint64_t t0 = sysGetMicroseconds();
@@ -1285,6 +1346,7 @@ static void portRenderGfxTask(Gfx *dl)
     videoSyncSplitScreen();
     gfx_run(dl);
     videoEndFrame();
+    portNoteSwapReturn();   /* D600 */
     g_lastFrameUs = sysGetMicroseconds();
     if (++g_framesRendered <= 5 || (g_framesRendered % 300) == 0)
         sysLogPrintf(LOG_NOTE, "frame %d rendered in %llu us",

@@ -18698,7 +18698,9 @@ prerequisite for a meaningful dam gate, and is owed with Task 4.
 | D595 | **arm64 macOS — deterministic SIGSEGV in `modelSetAnimFrame` when an AI plays a hit/stagger/death animation (fire → `triggered_on_shot_hit` → `modelSetAnimation2`); the anim-table resolver `initResolveAnimTable` read the live `ptr_animation_table` host pointer as a truncated `(s32)`, dropping the 16 TiB `PORT_ADDR_BASE` on arm64 macOS → every `struck_anim` resolved to bogus low memory. §A1 live-host-pointer-truncation class (D588/D590/D591).** — full `## D595` entry at file tail | **FIXED 2026-10-08** (macos branch; read the base at full pointer width — identity on x86_64; verified no crash on the Mac) |
 | D596 | **the `win/` golden set predates D565/D569/D570, so `verify.sh` on the `macos` branch (and the main tip) reported a `REGRESSION worst_cell=3.106875` that is a stale reference, not a branch regression — the branch's Windows identity gate was unmeasurable. Recipe-side fix: regenerate the `win/` set from `e0a2d4b9` (pre-D581 tree; `scratch/wt-goldens`), `capture_p7.sh -p win` with LOWERCASE level names (the `golden_dump_for` case table is lowercase — `Dam` silently falls to the default window); `verify.sh sweep` 21/21 PASS.** — full `## D596` entry at file tail | **FIXED 2026-10-08** (macos branch; win goldens regenerated from `e0a2d4b9`, 21/21 PASS; recipe-side only, no game-code change; the linux/deck sets need their own re-capture round before any new cross-platform number is read) |
 | D597 | **GE_INPUTSCRIPT gains `MLB<n>`/`MRB<n>` (sustained mouse-button tokens, slot 0): the D337 harness could script mouse motion (MDX/MDY) but no mouse *button*, so the D595-class "fire at an AI" regression had no headless recipe and the D594 unblock (LMB reaches `IA_FIRE` in a forced-level start) was unverifiable headlessly. Port-only: the bit ORs into the polled `SDL_GetMouseState` mask in `inputComputePadSlot`'s harness block; the game's own mouse bindings drive it; no change when the env is unset; the `GE_KEYLOG` probe now logs the effective mask.** — full `## D597` entry at file tail | **FIXED 2026-10-08** (macos branch; Windows menu + forced-level keylog checks; Mac sweep-fire no-crash run + no-env no-op run; the live E1 LMB fire is the struck-animation ground truth; cmd-wrapper gotcha: direct PE launch from this MSYS shell drops `GE_*` env vars — wrap in `cmd.exe //c`) |
-| D598 | **arm64 macOS gameplay is "a bit choppy" on heavy levels (Cradle-class) — unmeasured (maintainer live observation, 2026-10-08). First clue: the port's per-300-frame blocks complete in 6–17 ms on the M3, so the CPU side is far faster than the frame budget — the chop is more likely display/swap pacing (Metal-backend swap interval / vsync / the scheduler's 60 Hz pacing assumption) than software-RSP throughput; a measurement plan (reproduce → block-time A/B vs Win → display-path bisect) is in the entry.** — full `## D598` entry at file tail | **OPEN 2026-10-08** (macos branch; unmeasured — owed before the merge is "final") |
+| D598 | **arm64 macOS gameplay is "a bit choppy" on heavy levels (Cradle-class) — unmeasured (maintainer live observation, 2026-10-08). First clue: the port's per-300-frame blocks complete in 6–17 ms on the M3, so the CPU side is far faster than the frame budget — the chop is more likely display/swap pacing (Metal-backend swap interval / vsync / the scheduler's 60 Hz pacing assumption) than software-RSP throughput; a measurement plan (reproduce → block-time A/B vs Win → display-path bisect) is in the entry.** — full `## D598` entry at file tail | **RESOLVED 2026-10-08 by D600** (display-locked retrace tick; live playtest confirmation owed) |
+| D599 | **arm64 macOS: SIGBUS (signal 10) the moment a game controller is connected — `padTabPub` was declared `SDL_atomic_t` (4 bytes) but accessed through `SDL_AtomicGetPtr/SetPtr((void **)&padTabPub)` (8-byte atomic pointer ops). On arm64 the 4-byte-aligned object faults in the 8-byte atomic; on x86 it silently overlaps the adjacent `padTabSig`. Port-layer fix: declare it `void *`.** — full `## D599` entry at file tail | **FIXED 2026-10-08** (macos branch; Mac M3 re-run with a connected Xbox pad: menu + Dam clean, pad table rebuilds; Windows/Linux builds not re-run) |
+| D600 | **VSync-on frame pacing: the 60 Hz VI retrace tick is a free-running wall-clock pacemaker (16666 us, ~40 ppm fast) not locked to the display vblank, so its phase slides against the blocking swap (~7 min beat on a 60.000 Hz panel); when it lands in the render+swap window every frame is late, the tick gate skips, and fps stays at 40-50 until the phase slides back. Random start phase per launch = a restart re-rolls it. Port-layer fix: first-order phase lock of the tick to the swap-return time.** — full `## D600` entry at file tail | **FIXED 2026-10-08** (macos branch; Mac M3: 11000-frame Cradle run flat 16.67 ms / swap-pace flat 13.6 ms, no creep; Windows: guard self-disables where the swap does not block, baseline unchanged; live-playtest confirmation owed; resolves D598) |
 
 ## D584: arena-start leg fixed; next arm64 truncation family is the D441 s32-held DRAM pointer slots — PARTIAL 2026-10-07 (macos branch)
 
@@ -19823,5 +19825,137 @@ performance gate (frame counts, not pacing) — a clean sweep says nothing
 about D598. `ge_keylog.txt` / the run log from the live pass are in
 `~/ge007/cap33/` on the Mac (local note, not in the tree).
 
-**Status: OPEN 2026-10-08 (macos branch; unmeasured — see the owed list
-above).**
+**Measurement 1 (2026-10-08, M3, scripted Cradle `-level_41`, `GE_PERFSTAT=1`,
+2400 frames, same ini as the live pass, no crash log).** Frame interval is a
+flat 16.66-16.67 ms (60.0 fps) in every 300-frame window; 0 frames >20 ms
+after the 2-frame startup spike (78 ms at frame 2); max steady-state spike
+17.6 ms; game-thread busy 0.02-0.03 ms/msg; `run` 10-11 ms of which GPU
+1.4-1.6 ms; swap/pace 8-9 ms (idle headroom). So in-process pacing and CPU/GPU
+cost are NOT the problem on the scripted spawn scene (tris ~2000). Caveat: the
+scene is light (no firefight); a live heavy moment, or a display-side effect
+(compositor, fullscreen mode; the M3 MacBook Air panel is fixed 60 Hz, not ProMotion) that
+the in-process interval cannot see, is not excluded. Next: a `GE_PERFSTAT=1`
+log captured during an actual chop; and compare the display refresh rate.
+
+**Measurement 2 (2026-10-08, M3 MacBook Air, automated battery
+`scratch/mac_preplay.sh` + A/B `mac_pace_ab.sh`/`mac_pace_rep.sh`, isolated run dir).**
+Windowed 1280x720 vsync, 3000 frames: statue/train/runway/surface2 hold 60.0 fps;
+facility/streets/control/archives/cradle ran 40-51 fps (interval 18-25 ms, mix of
+16.7 and 33 ms frames) although dl 0.2-0.9 ms and GPU 0.7-1.3 ms, with swap/pace
+14-15 ms. The slow mode is a per-RUN bimodal state, not a level property: facility
+repeated 4x at cap60 = 60.0 x4; at FpsCap=0 = 60,60,43.1,60; an earlier identical
+facility config ran 41.5. It does not follow vsync on/off, windowed vs fullscreen, or
+FpsCap alone (all four vsync/fullscreen combos read 60.0 once). Cradle's slow run
+recovered over time (46->51 fps as swap/pace fell). Reads as intermittent
+vsync/compositor phase lock or CPU-core placement (fanless Air, uptime 31 d; idle CPU, no thermal flags, but memory pressure: 15 GB used / 0.4 GB free), not
+render cost. Not a crash/correctness issue. Next: repeat n>=10 per config with
+`taskpolicy`/QoS and `powermetrics` core residency to separate the two.
+
+**Measurement 3 (2026-10-08).** 10 back-to-back facility launches (windowed
+1280x720, vsync, FpsCap 60) with memory pressure sampled per run: 10/10 at 59.9-60.0
+fps, system memory free 89-92 %, 0 swapouts. So memory pressure is not the cause and
+the slow mode did not reproduce in a quiet 10-run series. The slow runs occurred
+inside long back-to-back batteries launched over ssh (unfocused/occluded window,
+possible App Nap / core demotion, or sustained-load heat soak on the fanless Air);
+the maintainer's foreground fullscreen Cradle run was a flat 60.0. Working
+conclusion (LOW confidence): harness artifact, not a port defect. Reopen only if the
+maintainer sees sustained sub-60 in foreground live play; then capture `GE_PERFSTAT=1`.
+
+**Measurement 4 (2026-10-08, maintainer live playtest with GE_PERFSTAT; SUPERSEDES the
+"harness artifact" conclusion of measurement 3).** The maintainer reproduced it live:
+random, session-wide, fps does not recover, sometimes survives one restart, gone after
+two. The live log shows, within ONE process, `swap/pace` creeping 10.7 -> 15.1 ms over
+~8700 frames (~0.5 us/frame) while real work (`dl`, `run - swap`) stays flat, and the
+interval flipping 16.7 -> 22-25 ms once the wait passes ~14 ms; the next process
+started at swap/pace 14.9 and hit the cliff within ~2700 frames. Nothing performance
+related is cached across launches (ge007.ini holds settings only, ge007.shaders is a
+shader-name list unchanged since 10-07). **Diagnosis (strong fit, not yet A/B'd):** the
+VI retrace is posted by a free-running wall-clock pacemaker thread
+(`portTickThread`, `g_tickIntervalUs = 1000000 / 60` = 16666 us, integer-truncated, i.e.
+~40 ppm FAST vs 16666.67 us) that is NOT locked to the display's vsync. Pacemaker phase
+slides ~0.67 us/frame against the swap, a ~7 min beat; when the tick lands within the
+render+swap window every frame is late and the tick gate skips (33 ms frames). Each
+launch starts at a random phase, so a restart re-rolls it (explains bimodal per-run
+results, "two restarts fixes it", and Cradle's slow recovery). The same architecture
+exists on every platform with vsync (D475 "frame limiter skipping a retrace", parked
+Statue/Cradle hitching) — macOS just shows it with a slow, visible beat.
+Next (after the maintainer's session): decisive A/B with a temporary `GE_TICKUS` override
+(16666 vs 16667 vs 16670: drift sign/rate must change as predicted), then a
+display-locked pacemaker (re-anchor `g_nextTickUs` to the swap-return time when
+VSync=1) — port layer, determinism path untouched.
+
+**Status: RESOLVED 2026-10-08 by D600 (display-locked retrace tick; live playtest confirmation owed). Measurements 1-4 above are the evidence trail; measurement 3's "harness artifact" conclusion was wrong.**
+
+## D599: arm64 macOS SIGBUS on controller connect — `padTabPub` type/size mismatch with SDL_Atomic{Get,Set}Ptr — FIXED 2026-10-08 (macos branch)
+
+**Symptom.** Maintainer connected an Xbox Series X controller during a live
+macOS playtest (menu): immediate `ge007.crash.log`, SIGNAL 10 (SIGBUS),
+backtrace `padTabGet+140 <- inputComputePad <- contSnapshotFromKeyboard <-
+osContStartReadData <- joyPoll`, fault address = `&padTabPub`.
+
+**Root cause.** `port/src/input.c`: `static SDL_atomic_t padTabPub;` is a 4-byte
+`int` struct, but `padTabGet` publishes/reads a `PadTable *` through
+`SDL_AtomicSetPtr/GetPtr((void **)&padTabPub)`, i.e. 8-byte atomic accesses.
+The object sits at a 4-aligned (not 8-aligned) address (`...e2c`), and the
+arm64 8-byte atomic load faults (SIGBUS). `padTabGet` is only reached when a
+pad is present (`pads[idx] ? padActHeld(&padTabGet()->...)`), which is why the
+earlier no-pad sweeps and live passes never hit it (Launch E's pad item E3 was
+conditional on a pad being attached). On x86_64 the same code does not fault but
+overlaps the next object (`padTabSig`) with the pointer's upper half: a latent
+memory-overlap bug on Windows/Linux too, benign only by layout luck.
+
+**Fix.** `static void *padTabPub;` (pointer-sized and aligned). Call sites
+unchanged. Port layer only; no game code. Behaviour change on x86: `padTabSig`
+is no longer clobbered by the published-pointer store.
+
+**Verification (Mac M3, Xbox Series X pad connected).** Menu 1200 frames and
+Dam 1500 frames: rc 0, no crash log, `input: pad table rebuilt` logged.
+Windows/Linux not rebuilt for this one-line change; build + a pad run owed there.
+Also found while looking: the other `SDL_atomic_t` objects in port/ are all
+int-style accesses (audio.c, input.c, optionsoverlay.c) — no further pointer misuse.
+
+**Status: FIXED 2026-10-08 (macos branch).**
+
+## D600: display-locked retrace tick (fixes the D598 macOS "choppy / fps never recovers / restart re-rolls it") — FIXED 2026-10-08 (macos branch)
+
+**Symptom.** Maintainer live playtest on the M3 MacBook Air: random, session-wide
+slowdown (40-50 fps) that does not recover, sometimes survives one restart and is gone
+after two; VSync off stops it. Not CPU/GPU load, memory pressure or thermals (D598
+measurements 1-3).
+
+**Mechanism.** `portTickThread` (libultra.c) posts the VI retrace on a free-running
+wall clock: `g_tickIntervalUs = 1000000 / 60` = 16666 us (truncated; true 16666.67,
+i.e. ~40 ppm fast). With VSync on, the render worker's swap blocks on the display
+vblank. The tick phase therefore slides against the vblank by ~0.67 us/frame (live
+log: `swap/pace` creeping 10.7 -> 15.1 ms over ~8700 frames = ~0.5 us/frame, ~7 min
+per full beat). While the tick is inside the render+swap window every frame is late
+and boss.c's tick gate skips (frame intervals 22-33 ms) until the phase slides back
+out. Each launch starts at a random phase, so a restart re-rolls it. Nothing is
+cached across launches. The same architecture exists on every VSync platform
+(D475 "frame limiter skipping a retrace", parked Statue/Cradle hitching); macOS shows
+it because its swap blocks and the beat is slow and visible.
+
+**Fix (port layer only).** `portNoteSwapReturn()` in `port/src/libultra.c`, called
+after `videoEndFrame()` in `portRenderGfxTask`: a first-order phase lock. Phase =
+(next tick - swap-return time) mod period; error vs a 1500 us target; the next tick
+is nudged by err/8, clamped to +-100 us/frame, consumed by the pacemaker via an
+atomic exchange. Engages only when `videoVSyncOn()` (new accessor, video.c/h) and
+consecutive swap returns are within 10 % of one game frame; otherwise the pacemaker
+free-runs exactly as before. Runaway guard: >400 consecutive saturated nudges disables
+it (a driver that does not block on vblank would make the swap return track the
+render). `GE_NOTICKLOCK=1` disables it (A/B), `GE_DETERM` keeps it off. Log line
+`D600: tick lock phase=... err=... nudge=...` every 300 locked frames.
+
+**Verification.** Mac M3, windowed 1280x720 VSync 1 FpsCap 60, Cradle 11000 frames:
+phase converged from 7685 us off-target to ~1.1-2.3 ms band within the first window and
+held; `interval` 16.66-16.67 ms in every 300-frame block; `swap/pace` flat 13.5-13.65 ms
+(previously creeping ~0.5 ms/1000 frames); no crash log. Windows x86_64: the swap
+returns in <1 ms (does not block on vblank), the guard disabled the lock after the
+initial slew as designed, steady 16.72 ms identical to the `GE_NOTICKLOCK=1` baseline.
+**Not covered:** an unlocked-vs-locked same-session A/B over a full ~7 min beat (the
+unlocked behaviour is from the maintainer's live log), real gameplay load, the
+interp (D578) branch interaction (its swap-driven presents sit on top of the same
+pacemaker; recheck when merging), Linux/Deck. Maintainer live playtest owed.
+
+**Status: FIXED 2026-10-08 (macos branch; live confirmation owed).**
+
