@@ -974,6 +974,30 @@ s32 texInflateNonZlib(u8 *src, u8 *dst, s32 arg2, s32 forcenumimages, struct tex
             osSyncPrintf("D219RAW texnum=%d format=%d width=%d height=%d compmethod=%d i=%d\n",
                          (int)g_TexNumToLoad, (int)format, (int)width, (int)height, (int)compmethod, (int)i);
         }
+        /* D589 next-step (docs/dev/findings.md): diagnostic-only, inert
+         * unless GE_TEXSRC is set. Log the first 32 SOURCE bytes (payload
+         * start, pre-decode) of the first image of every non-zlib RZ file,
+         * so a same-seed A/B can compare the bitstream region on both
+         * platforms: the pool-side GE_TEXRAW dumps are a clean per-word
+         * reversal (rev32) on arm64, and this tells us whether the source
+         * region is already reversed (upstream) or the write is.
+         * No behavior change -- print only. */
+        if (i == 0)
+        {
+            static int s_d589src = -1;
+            if (s_d589src < 0)
+                s_d589src = getenv("GE_TEXSRC") ? 500 : 0;
+            if (s_d589src-- > 0)
+            {
+                const u8 *pp = (const u8 *)img_curpos;
+                int k;
+                osSyncPrintf("D589SRC texnum=%d fmt=%d w=%d h=%d cm=%d src=",
+                             (int)g_TexNumToLoad, (int)format, (int)width, (int)height, (int)compmethod);
+                for (k = 0; k < 32; k++)
+                    osSyncPrintf(" %02x", (unsigned)pp[k]);
+                osSyncPrintf("\n");
+            }
+        }
 #endif
 
         switch (compmethod)
