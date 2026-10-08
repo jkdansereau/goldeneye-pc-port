@@ -18697,7 +18697,7 @@ prerequisite for a meaningful dam gate, and is owed with Task 4.
 | D594 | **arm64 macOS — partial input: mouse-look (relative motion) + F10 work, but the mouse *buttons* (fire / aim) do not, and the cursor "exits" the window. `GE_KEYLOG` **disproved** the cross-thread-poll prime suspect (WASD + LMB reach both the main-thread pump and the scheduler-thread poll); the real gap was the `actHeld` mouse gate on `current_menu == RUN_STAGE` (a forced `-level_NN` start leaves `current_menu == INVALID (-1)`, so the mouse was never read) + the macOS `reconcileGrab` `windowFocused` gate. Fixed by matching PD's input model (in-stage = RUN_STAGE *or* INVALID; macOS grab = PD's MLOCK_ON, no focus gate).** — full `## D594` entry at file tail | **FIXED 2026-10-08** (macos branch; `actHeld` menu gate + macOS `reconcileGrab` focus gate → PD MLOCK_ON; LMB fire verified on the Mac; unblocked D595) |
 | D595 | **arm64 macOS — deterministic SIGSEGV in `modelSetAnimFrame` when an AI plays a hit/stagger/death animation (fire → `triggered_on_shot_hit` → `modelSetAnimation2`); the anim-table resolver `initResolveAnimTable` read the live `ptr_animation_table` host pointer as a truncated `(s32)`, dropping the 16 TiB `PORT_ADDR_BASE` on arm64 macOS → every `struck_anim` resolved to bogus low memory. §A1 live-host-pointer-truncation class (D588/D590/D591).** — full `## D595` entry at file tail | **FIXED 2026-10-08** (macos branch; read the base at full pointer width — identity on x86_64; verified no crash on the Mac) |
 | D596 | **the `win/` golden set predates D565/D569/D570, so `verify.sh` on the `macos` branch (and the main tip) reported a `REGRESSION worst_cell=3.106875` that is a stale reference, not a branch regression — the branch's Windows identity gate was unmeasurable. Recipe-side fix: regenerate the `win/` set from `e0a2d4b9` (pre-D581 tree; `scratch/wt-goldens`), `capture_p7.sh -p win` with LOWERCASE level names (the `golden_dump_for` case table is lowercase — `Dam` silently falls to the default window); `verify.sh sweep` 21/21 PASS.** — full `## D596` entry at file tail | **FIXED 2026-10-08** (macos branch; win goldens regenerated from `e0a2d4b9`, 21/21 PASS; recipe-side only, no game-code change; the linux/deck sets need their own re-capture round before any new cross-platform number is read) |
-| D597 | **GE_INPUTSCRIPT gains `MLB<n>`/`MRB<n>` (sustained mouse-button tokens, slot 0): the D337 harness could script mouse motion (MDX/MDY) but no mouse *button*, so the D595-class "fire at an AI" regression had no headless recipe and the D594 unblock (LMB reaches `IA_FIRE` in a forced-level start) was unverifiable headlessly. Port-only: the bit ORs into the polled `SDL_GetMouseState` mask in `inputComputePadSlot`'s harness block; the game's own mouse bindings drive it; no change when the env is unset; the `GE_KEYLOG` probe now logs the effective mask.** — full `## D597` entry at file tail | **Windows-verified 2026-10-08** (macos branch; menu + forced-level keylog checks pass; Mac D595-regression run pending; cmd-wrapper gotcha: direct PE launch from this MSYS shell drops `GE_*` env vars — wrap in `cmd.exe //c`) |
+| D597 | **GE_INPUTSCRIPT gains `MLB<n>`/`MRB<n>` (sustained mouse-button tokens, slot 0): the D337 harness could script mouse motion (MDX/MDY) but no mouse *button*, so the D595-class "fire at an AI" regression had no headless recipe and the D594 unblock (LMB reaches `IA_FIRE` in a forced-level start) was unverifiable headlessly. Port-only: the bit ORs into the polled `SDL_GetMouseState` mask in `inputComputePadSlot`'s harness block; the game's own mouse bindings drive it; no change when the env is unset; the `GE_KEYLOG` probe now logs the effective mask.** — full `## D597` entry at file tail | **FIXED 2026-10-08** (macos branch; Windows menu + forced-level keylog checks; Mac sweep-fire no-crash run + no-env no-op run; the live E1 LMB fire is the struck-animation ground truth; cmd-wrapper gotcha: direct PE launch from this MSYS shell drops `GE_*` env vars — wrap in `cmd.exe //c`) |
 
 ## D584: arena-start leg fixed; next arm64 truncation family is the D441 s32-held DRAM pointer slots — PARTIAL 2026-10-07 (macos branch)
 
@@ -19747,9 +19747,19 @@ Also usable as a runtime smoke check in #131's self-hosted sweep.
 - In-level path (the D594 unblock): same-recipe forced `-level_09` run —
   script parsed, `LMB=1` in the poll log for the scripted window, frames
   advance, no crash.
-- **Mac D595-regression run still owed** (aim `MDX` + `MLB1` at a Dam
-  guard: pre-D595 SIGSEGV, post-D595 clean) — needs the Mac awake; this is
-  also the headless form of the #131 runtime smoke check.
+- **Mac D595-regression run (2026-10-08, `macos` tip + this change, M3
+  Mac):** `GE_INPUTSCRIPT="400:MDX60,MLB1;1000:MDX-60;1600:MDX0,MLB0"`
+  (sweep right then left *while* firing) on Dam 33, `GE_PCDUMP=900-1800:300`,
+  `GE_QUITFRAME=1802` — rc=0 clean `GE_QUITFRAME` exit, **no
+  `ge007.crash.log`**, 4/4 frames (each a full 921 615-byte P6), and
+  `ge_keylog.txt` shows `LMB=1` for the scripted window then 0 — the
+  D597 injection reaches the Mac scheduler poll. A no-env
+  `GE_PCDUMP=900-1500:300` run alongside: 3/3 frames, clean, no keylog
+  file (the env-unset path is a no-op, as required). *Nuance:* the headless
+  log cannot confirm the crosshair actually hit a guard, so the
+  struck-animation ground truth is the maintainer's live LMB fire (the
+  checklist's E1); the sweep-fire run is the standing automatable
+  no-crash-while-firing gate (and the #131 runtime smoke check).
 
 **Gotcha (cost two runs + two probe rebuilds):** this MSYS2 shell drops
 *custom* `GE_*` env vars on a **direct PE launch** (`GE_...=1 ./build-pc/
@@ -19761,6 +19771,6 @@ wasn't polling at all). **Wrap the game in `cmd.exe //c "timeout 90
 `FOO=1 cmd.exe //c "if defined FOO (echo SEEN)"` → SEEN). The Mac (zsh)
 and Deck launches are unaffected — native shells pass env natively.
 
-**Status: Windows-verified 2026-10-08 (macos branch); Mac D595-regression
-run pending; no game-code change, no behavior change when the env is
-unset.**
+**Status: FIXED 2026-10-08 (macos branch; Windows + Mac verified; no
+game-code change, no behavior change when the env is unset; the live
+E1 LMB-fire is the struck-animation ground truth).**
