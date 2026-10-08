@@ -1807,6 +1807,7 @@ static int s_interp_unmatched = 0;
  * alphas to be pulled toward 1 by this factor (0 = none) instead of going
  * fully exact; s_interp_clamp_active: the frame is already a clamped re-run. */
 static int s_interp_why = 0;
+static int s_interp_body_runs = 0;
 static float s_interp_clamp_req = 0.0f;
 static bool s_interp_clamp_active = false;
 static unsigned s_interp_cnt_turn = 0, s_interp_cnt_clamp = 0, s_interp_cnt_set = 0;
@@ -2034,10 +2035,22 @@ static void gfx_interp_matrix(float matrix[4][4], bool proj, bool load) {
                     float cs = ((c[0][0] + c[1][1] + c[2][2]) / sc - 1.0f) * 0.5f;
                     cs = cs > 1.0f ? 1.0f : (cs < -1.0f ? -1.0f : cs);
                     const float tickDeg = acosf(cs) * 57.29578f / (1.0f - t);
-                    if (tickDeg > interp_fast_turn_deg()) {
+                    /* D578 (a): same graded scheme as the projection check
+                     * below -- soften (alphas pulled toward 1) from softDeg,
+                     * fully exact only above the hard limit (the larger of
+                     * the fast-turn gate and GE_INTERPFALLBACK_HARD). The
+                     * old 6 deg cliff was the real turn-exact trigger. */
+                    const float softDeg = GE_ENVF("GE_INTERPFALLBACK_DEG", 1.5f);
+                    const float hardLim = fmaxf(interp_fast_turn_deg(), GE_ENVF("GE_INTERPFALLBACK_HARD", 8.0f));
+                    if (tickDeg > hardLim) {
                         s_interp_fast = true;
                         if (!s_interp_why) {
                             s_interp_why = 1;
+                        }
+                    } else if (!s_interp_clamp_active && tickDeg > softDeg) {
+                        const float req = softDeg / tickDeg;
+                        if (s_interp_clamp_req == 0.0f || req < s_interp_clamp_req) {
+                            s_interp_clamp_req = req;
                         }
                     }
                 }
@@ -5436,6 +5449,10 @@ static float s_interp_safe_snap[2];
 
 /* D578: the last gfx_interp_tick fell back to exact presents (stats only). */
 static bool s_interp_last_exact = false;
+extern "C" int gfx_interp_body_runs(void) {   /* D578: passes actually drawn, incl. discarded restarts */
+    return s_interp_body_runs;
+}
+
 extern "C" int gfx_interp_last_exact(void) {
     return s_interp_last_exact ? 1 : 0;
 }
@@ -5504,6 +5521,7 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n) {
     }
     s_interp_fast = false;
     s_interp_last_exact = false;
+    s_interp_body_runs = 0;
     s_interp_why = 0;
     s_interp_clamp_active = false;
     s_interp_clamp_req = 0.0f;
@@ -5527,6 +5545,7 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n) {
         s_interp_unmatched = 0;
         s_interp_clamp_req = 0.0f;
         gfx_frame_body(commands, passes == 0, &overlay, 0, &unused0, &unused1);
+        s_interp_body_runs++;
         if (s_interp_mode == INTERP_BLEND && a[i] < 1.0f && !GE_ENVFLAG("GE_INTERPSET_OFF")) {
             int changed = s_interp_unmatched;
             for (auto& kv : s_interp_prev) {
@@ -5537,7 +5556,17 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n) {
                     }
                 }
             }
-            if (changed > (int)GE_ENVF("GE_INTERPSET_MAX", 0.0f)) {
+            /* D578 (b): unmatched matrices already draw at their current
+             * (exact, camera-corrected) transform while matched ones blend, so
+             * only a genuine set change (> GE_INTERPSET_MIN matrices AND
+             * > GE_INTERPSET_PCT percent of the previous set: a cut) makes the
+             * whole frame exact. */
+            int prevTotal = 0;
+            for (auto& kv : s_interp_prev) {
+                prevTotal += (int)kv.second.size();
+            }
+            const int setMin = (int)fmaxf(GE_ENVF("GE_INTERPSET_MAX", 0.0f), GE_ENVF("GE_INTERPSET_MIN", 4.0f));
+            if (changed > setMin && changed * 100 > prevTotal * (int)GE_ENVF("GE_INTERPSET_PCT", 20.0f)) {
                 s_interp_fast = true;
                 if (!s_interp_why) {
                     s_interp_why = 2;

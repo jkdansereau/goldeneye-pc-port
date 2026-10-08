@@ -62,6 +62,7 @@ extern void gfx_run(Gfx *commands);
 /* D578: frame interpolation (port/fast3d/gfx_pc.cpp). */
 extern void gfx_interp_reset(void);
 extern int gfx_interp_last_exact(void);
+extern int gfx_interp_body_runs(void);
 extern void gfx_interp_trigger_counts(unsigned* turn, unsigned* clamp, unsigned* set);
 extern int gfx_interp_tick(Gfx *commands, const float *alphas, int n);
 extern void videoSyncSplitScreen(void); /* D416 */
@@ -1379,8 +1380,8 @@ static void portRenderGfxTaskInterp(Gfx *dl, uint64_t viUs, int hz)
         extern int optionsOverlayIsOpen(void);
         if (optionsOverlayIsOpen()) maxN = 1;
     }
-    if (s_ipPassEma > 0 && s_ipPassEma * maxN > 0.6 * (double)tick) {
-        maxN = (int)(0.6 * (double)tick / s_ipPassEma);   /* slow GPU/CPU: fewer passes */
+    if (s_ipPassEma > 0 && s_ipPassEma * maxN > 0.8 * (double)tick) {
+        maxN = (int)(0.8 * (double)tick / s_ipPassEma);   /* slow GPU/CPU: fewer passes */
         if (maxN < 1) maxN = 1;
     }
     if (swapDriven) {
@@ -1447,7 +1448,12 @@ static void portRenderGfxTaskInterp(Gfx *dl, uint64_t viUs, int hz)
     const uint64_t t0 = sysGetMicroseconds();
     s_ipSlots = gfx_interp_tick(dl, alphas, n);
     if (s_ipSlots > 0) {
-        const double per = (double)(sysGetMicroseconds() - t0) / s_ipSlots;
+        /* D578 (c): divide by the passes actually drawn (an exact restart
+         * discards earlier ones) and reject single slow outliers. */
+        int runs = gfx_interp_body_runs();
+        if (runs < s_ipSlots) runs = s_ipSlots;
+        double per = (double)(sysGetMicroseconds() - t0) / runs;
+        if (s_ipPassEma > 0 && per > 1.5 * s_ipPassEma) per = 1.5 * s_ipPassEma;
         s_ipPassEma = s_ipPassEma > 0 ? 0.9 * s_ipPassEma + 0.1 * per : per;
     }
     s_ipShown = 0;
