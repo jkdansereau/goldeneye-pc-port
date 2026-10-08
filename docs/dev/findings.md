@@ -18708,3 +18708,28 @@ hysteresis (cap-fb4): "not all fixed yet", residual artifact not identified.
 (candidates: distant flicker at the widened-band pop, post-turn settle, or
 holes on gentle turns below 1.5 deg/tick). Default-60 goldens unaffected
 (PASS). Owed: live 120 Hz Windows, Deck OLED 90 Hz, X220 checks.
+
+**Far-clip tuning (Dam playtest, same day).** Widening 1.5x: distant NPCs flicker
+through solid walls; 1.25x: partial NPC flicker, tunnel phasing unchanged; off:
+distant geometry flicker returns. Default is now 1.1x
+(`GE_INTERPCLIP_FAR`; `GE_INTERPCLIP_OFF=1` disables). Remaining limitation:
+upper tunnel / outside rooms phase in and out on blended frames when they sit at
+the game's per-tick visibility edge (not in that tick's display list; no blend
+can draw them). Portal scissors (`GE_INTERPSCIS_OFF`) not conclusively ruled out.
+
+**Set-change fallback + pacing (same day).** A frame whose set of matched
+matrices changed since the last tick (new/vanished rooms or objects) is now
+presented exact (`GE_INTERPSET_OFF=1` disables; Dam playtest: "pretty good").
+Cost on a Steam Deck OLED at 90 Hz: ~0.5 ms per in-between pass, no
+measurable effect on present rate (set check / fallback / clip / scissors
+A/B all within noise). Pacing: game-frame arrival jitters by up to 7 ms, so
+an early frame dropped a still-pending second slot (~10% of slots; 79 of 90
+presents/s on the Deck). The worker now presents a pending slot that is due
+within one present period before drawing the new frame
+(`GE_INTERP_NOFLUSH=1` restores dropping): Deck 90 Hz median 78-79 -> 82-83
+presents/s. A first slot that falls before the frame is drawn is shifted
+alone instead of shifting the whole grid. Remaining ~8% shortfall at 90 Hz is
+unexplained (present gaps of 13-20 ms on the Wayland compositor path).
+`GE_PERFSTAT=1` now also prints the per-second present rate. X220 (60 Hz
+panel, `GE_INTERP_FORCE=1` 120 stress): 116-120 presents/s, no crashes in
+six levels; Deck six-level sweep: no crashes.

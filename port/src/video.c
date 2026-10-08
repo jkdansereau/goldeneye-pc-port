@@ -1551,6 +1551,11 @@ void videoEndFrame(void)
         vidAvgFPS = (float)(fpsNumFrames / (now - fpsWindowStart));
         fpsNumFrames = 0;
         fpsWindowStart = now;
+        {
+            static int s_perfOn = -1;   /* D578: per-second present rate for stress sweeps */
+            if (s_perfOn < 0) s_perfOn = getenv("GE_PERFSTAT") != NULL;
+            if (s_perfOn) fprintf(stderr, "PERFSTAT presents=%.1f/s frame=%u\n", vidAvgFPS, (unsigned)frames);
+        }
     }
 }
 

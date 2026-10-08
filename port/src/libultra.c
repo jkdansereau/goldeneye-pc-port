@@ -1348,10 +1348,7 @@ static void portRenderGfxTaskInterp(Gfx *dl, uint64_t viUs, int hz)
      * this frame from the screen altogether. */
     /* Nothing can be shown before this frame's passes are drawn: schedule
      * the first slot no earlier than the expected draw time (2 passes). */
-    {
-        const int64_t ready = A + (int64_t)(2.0 * s_ipPassEma) + 500;
-        if (s_ipNext < ready) s_ipNext = ready;
-    }
+    const int64_t ready = A + (int64_t)(2.0 * s_ipPassEma) + 500;
     if (s_ipNext > A + tick / 2) s_ipNext = A + tick / 2;
     int maxN = IP_SLOTS;
     /* With the F10 overlay open, one pass per game frame: it is a menu, and
@@ -1367,7 +1364,10 @@ static void portRenderGfxTaskInterp(Gfx *dl, uint64_t viUs, int hz)
         if (maxN < 1) maxN = 1;
     }
     for (int64_t t = s_ipNext; n < maxN && (n == 0 || t < A + tick); t += P) {
-        s_ipTimes[n++] = t;
+        /* A slot that falls before the frame is drawn is shown at `ready`; the
+         * grid itself is not shifted (shifting it stretched the period to
+         * ~13 ms on a Deck OLED and lost ~8% of the 90 Hz presents). */
+        s_ipTimes[n++] = t < ready ? ready : t;
     }
     /* The lag (present time minus the sim time it shows) is set so this
      * frame's LAST present shows the frame exactly (alpha 1) and earlier ones
@@ -1495,6 +1495,21 @@ static void *portRenderWorker(void *arg)
          * follows video.c's decision. */
         if (s_ipShown == 0 && s_ipSlots > 0) {
             portInterpPresentNext();
+        }
+        /* Also flush a pending slot that is due within one present period:
+         * game-frame arrival jitters by several ms (measured on a Deck OLED,
+         * 7 ms), so an early frame used to drop a second slot that was about
+         * to be due (10% of slots, 79 of 90 presents/s). With VSync the swap
+         * waits for the next refresh anyway, so showing it a little early
+         * costs nothing. GE_INTERP_NOFLUSH=1 restores dropping (A/B). */
+        {
+            static int noflush = -1;
+            if (noflush < 0) noflush = getenv("GE_INTERP_NOFLUSH") != NULL;
+            const int hzNow = videoInterpHz();
+            if (!noflush && hzNow > 0 && s_ipShown > 0 && s_ipShown < s_ipSlots &&
+                s_ipTimes[s_ipShown] - (int64_t)sysGetMicroseconds() < 1000000 / hzNow) {
+                portInterpPresentNext();
+            }
         }
         s_ipSlots = s_ipShown = 0;
         const int hz = videoInterpHz();

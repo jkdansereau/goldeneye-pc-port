@@ -1726,14 +1726,18 @@ extern "C" u32 videoGetFrameCount(void);   /* port/src/video.c */
  * turn in exact-presents for its whole duration, so the widened-vs-exact
  * pop at an engage/disengage boundary (the "distant flicker" of cap-fb2)
  * does not occur inside a turn. Knobs: GE_INTERPCLIP_OFF (plain lerp, A/B
- * baseline), GE_INTERPCLIP_FAR (default 1.5), GE_INTERPCLIP_NEAR (default
+ * baseline), GE_INTERPCLIP_FAR (default 1.1), GE_INTERPCLIP_NEAR (default
  * 1.0). Applied to in-between passes only (this call site), projection
  * LOADs only; 60 fps and the exact 120 fps frames are untouched. */
 static void gfx_interp_conservative_clip(float matrix[4][4]) {
+    /* Default ON at a small margin (FAR 1.1). Maintainer playtest 2026-10-07 on
+     * Dam: 1.5 made distant NPCs flicker through walls, 1.25 partly did too, 0
+     * (off) brings back the distant-geometry flicker; 1.1 is the best compromise.
+     * GE_INTERPCLIP_OFF=1 disables it. */
     if (GE_ENVFLAG("GE_INTERPCLIP_OFF")) {
-        return;   /* plain-lerp clip (pre-fix baseline, A/B) */
+        return;
     }
-    const float kf = GE_ENVF("GE_INTERPCLIP_FAR", 1.5f);
+    const float kf = GE_ENVF("GE_INTERPCLIP_FAR", 1.1f);
     const float kn = GE_ENVF("GE_INTERPCLIP_NEAR", 1.0f);
     if (kf == 1.0f && kn == 1.0f) {
         return;
@@ -1792,6 +1796,12 @@ static struct XYWidthHeight s_interp_sc_raw, s_interp_vp_raw;
  * one run (interp_fast_turn_deg / GE_INTERPGATE_ABFILE, defined above). */
 static int s_interp_loads_seen = 0;
 static bool s_interp_fast = false;
+/* D578: matrices this blend pass could not pair with the previous frame (new
+ * rooms/objects), plus previous-frame matrices nobody claimed (vanished ones),
+ * counted after the pass. Nonzero means the visible set changed between game
+ * ticks: a blend cannot draw what is missing from one list, so the frame is
+ * presented exact (GE_INTERPSET_OFF=1 disables; GE_INTERPSET_MAX tolerates N). */
+static int s_interp_unmatched = 0;
 
 /* D578 (tunnel holes, step c): the gate threshold is A/B-able in the SAME
  * run as the camera replay, by the same file-toggle pattern (flag file in
@@ -1946,6 +1956,7 @@ static void gfx_interp_matrix(float matrix[4][4], bool proj, bool load) {
     }
     auto it = s_interp_prev.find(key);
     if (it == s_interp_prev.end()) {
+        s_interp_unmatched++;
         gfx_interp_apply_corr(matrix, proj, load);
         return;
     }
@@ -1965,6 +1976,7 @@ static void gfx_interp_matrix(float matrix[4][4], bool proj, bool load) {
         }
     }
     if (best < 0) {
+        s_interp_unmatched++;
         gfx_interp_apply_corr(matrix, proj, load);
         return;
     }
@@ -5468,7 +5480,27 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n) {
         s_interp_taken.clear();
         s_interp_have_corr = false;
         s_interp_loads_seen = 0;
+        s_interp_unmatched = 0;
         gfx_frame_body(commands, passes == 0, &overlay, 0, &unused0, &unused1);
+        if (s_interp_mode == INTERP_BLEND && a[i] < 1.0f && !GE_ENVFLAG("GE_INTERPSET_OFF")) {
+            int changed = s_interp_unmatched;
+            for (auto& kv : s_interp_prev) {
+                const std::vector<uint8_t>& tk = s_interp_taken[kv.first];
+                for (size_t j = 0; j < kv.second.size(); j++) {
+                    if (j >= tk.size() || !tk[j]) {
+                        changed++;
+                    }
+                }
+            }
+            if (changed > (int)GE_ENVF("GE_INTERPSET_MAX", 0.0f)) {
+                s_interp_fast = true;
+                static int setlog = 0;
+                if (setlog++ < 12 || setlog % 120 == 0) {
+                    fprintf(stderr, "D578 SETCHANGE frame %u: %d unmatched matrices -> exact presents\n",
+                            (unsigned)videoGetFrameCount(), changed);
+                }
+            }
+        }
         if (s_interp_fast && a[i] < 1.0f) {
             /* Fast turn: start over with every present exact (see above). */
             for (int k = 0; k < n; k++) {
