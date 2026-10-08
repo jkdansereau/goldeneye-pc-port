@@ -18696,6 +18696,7 @@ prerequisite for a meaningful dam gate, and is owed with Task 4.
 | D593 | **Windows x86_64 — an occasional render-thread stall fired the kernel's "no frame rendered for N ms" watchdog (observed once, 8001 ms, on an NVIDIA RTX 5090 during a `GE_TEXDUMP`/`GE_TEXRAW` heavy-I/O debug run; pre-existing, NOT the D591 x86_64 no-op). Tracked, not yet root-caused (probe I/O load vs a genuine render-thread hang).** — full `## D593` entry at file tail | OPEN 2026-10-08 (Windows; single observation; repro + root-cause owed) |
 | D594 | **arm64 macOS — partial input: mouse-look (relative motion) + F10 work, but the mouse *buttons* (fire / aim) do not, and the cursor "exits" the window. `GE_KEYLOG` **disproved** the cross-thread-poll prime suspect (WASD + LMB reach both the main-thread pump and the scheduler-thread poll); the real gap was the `actHeld` mouse gate on `current_menu == RUN_STAGE` (a forced `-level_NN` start leaves `current_menu == INVALID (-1)`, so the mouse was never read) + the macOS `reconcileGrab` `windowFocused` gate. Fixed by matching PD's input model (in-stage = RUN_STAGE *or* INVALID; macOS grab = PD's MLOCK_ON, no focus gate).** — full `## D594` entry at file tail | **FIXED 2026-10-08** (macos branch; `actHeld` menu gate + macOS `reconcileGrab` focus gate → PD MLOCK_ON; LMB fire verified on the Mac; unblocked D595) |
 | D595 | **arm64 macOS — deterministic SIGSEGV in `modelSetAnimFrame` when an AI plays a hit/stagger/death animation (fire → `triggered_on_shot_hit` → `modelSetAnimation2`); the anim-table resolver `initResolveAnimTable` read the live `ptr_animation_table` host pointer as a truncated `(s32)`, dropping the 16 TiB `PORT_ADDR_BASE` on arm64 macOS → every `struck_anim` resolved to bogus low memory. §A1 live-host-pointer-truncation class (D588/D590/D591).** — full `## D595` entry at file tail | **FIXED 2026-10-08** (macos branch; read the base at full pointer width — identity on x86_64; verified no crash on the Mac) |
+| D596 | **the `win/` golden set predates D565/D569/D570, so `verify.sh` on the `macos` branch (and the main tip) reported a `REGRESSION worst_cell=3.106875` that is a stale reference, not a branch regression — the branch's Windows identity gate was unmeasurable. Recipe-side fix: regenerate the `win/` set from `e0a2d4b9` (pre-D581 tree; `scratch/wt-goldens`), `capture_p7.sh -p win` with LOWERCASE level names (the `golden_dump_for` case table is lowercase — `Dam` silently falls to the default window); `verify.sh sweep` 21/21 PASS.** — full `## D596` entry at file tail | **FIXED 2026-10-08** (macos branch; win goldens regenerated from `e0a2d4b9`, 21/21 PASS; recipe-side only, no game-code change; the linux/deck sets need their own re-capture round before any new cross-platform number is read) |
 
 ## D584: arena-start leg fixed; next arm64 truncation family is the D441 s32-held DRAM pointer slots — PARTIAL 2026-10-07 (macos branch)
 
@@ -19660,3 +19661,49 @@ frames advance. (Win/Linux unaffected by the change — identity read.)
 §A1 catalogue (D595 entry — the `initResolveAnimTable` site of the
 `ptr_animation_table`-truncation class). Unblocked by D594 (mouse fire); this
 was the last input-blocker to a playable arm64 macOS build.
+
+## D596: the `win/` golden set predates D565/D569/D570 — the `macos` branch's Windows identity gate was unmeasurable; regenerated from `e0a2d4b9` (pre-D581 tree), 21/21 PASS — FIXED 2026-10-08 (macos branch; recipe-side only, no game-code change)
+
+**Symptom.** `tools_pc/golden/<level>/win` was last regenerated at `4b710728`
+(the v0.5.0 fold-in), i.e. before the D565 fog-distance floor and the
+D569/D570 crosshair changes. `verify.sh` against the stale set reports
+`REGRESSION worst_cell=3.106875` (limit 3.0) **from both the `macos` branch
+and the main checkout's tip** — a stale reference, not a branch regression
+(HANDOFF-MAC-TRACK-C §4). The consequence: the `macos` branch (whose
+D579-D584 edits are all identity at `PORT_ADDR_BASE == 0`) had *no working
+Windows pixel gate* — a Windows-side regression on that branch would be
+invisible.
+
+**Fix (recipe-side only):** regenerate the `win/` set from `e0a2d4b9` (the
+D580 commit — the top of the chain *before* the branch's own Apple/guard
+edits D581/D582/D584; D579/D580 are identity on Windows at base 0, so the
+reference keeps the current release-line look — D565/D569/D570 included —
+while staying independent of the branch's edits). Worktree `scratch/wt-goldens`
+(`git worktree add` at `e0a2d4b9`, `data/` junction to the main checkout),
+`./build-pc.sh ntsc-final`, then `tools_pc/capture_p7.sh -b build-pc -p win
+-j 2` with **lowercase level names**. 63 frames, every level rc=0
+(dam 1500-1700:100, frigate/surface2/streets/depot/cradle 1000-1400:200,
+cuba 300-900:300 `SNONE`, the rest 900-1500:300 — per `golden_dump_for`).
+
+**Gotcha (cost one re-capture):** `capture_p7.sh`'s windows come out of
+`verify.sh`'s `golden_dump_for`, whose case table is **lowercase**
+(`dam`, `frigate|...`, `cuba`). Passing `Dam:33` / `Cradle:41` ... silently
+fell through to the default `900-1500:300` window for every level — the
+capture log's per-level `window=` line is the only tell. Lowercase names
+are also what the golden folder names are.
+
+**Verification (2026-10-08, Windows, `macos` tip `43542455`):**
+`./tools_pc/verify.sh sweep -j 2` over all 21 levels: **21/21 PASS** —
+worst structural cell 8.44 (streets, cell-mean units; every per-pixel tier
+within its per-level limit; run-to-run residual). The gate is measurable
+again on the branch.
+
+**Caveat (cross-platform spread):** the `linux/` and `deck/` sets (captured
+2026-10-05 from a pre-D565/D569 tree) now differ from the new `win/` set by
+exactly that visual delta. Per the D521 rule the cross-platform spread is
+informational only (never a parity gate; each platform's gate is its own
+captures against its own goldens) — but a *fresh* linux/deck capture round
+on those boxes is owed before reading any new cross-platform number.
+
+**Status: FIXED 2026-10-08 (macos branch; win goldens regenerated from
+`e0a2d4b9`, 21/21 PASS, recipe-side only).**
