@@ -18691,6 +18691,7 @@ prerequisite for a meaningful dam gate, and is owed with Task 4.
 | D590 | **Windows x86_64 deterministic SIGSEGV in `load_bg_file` (bg-load worker thread, 4/4 incl. a plain run) — the D588 bug class at a different site: `load_bg_file` reads the stack `header` array (full-width host `bg_addr_t` on PORT) through `PORT_N64PTR`, which truncates to 32 bits and re-maps the worker-stack address onto the PE image (`fault = imagebase + (low32 − 0x40000000)`); fix = drop `PORT_N64PTR` for the full-width operands (`ptr_bg_data`/`ptr_bgdata_offsets`/`gptr_stan`) — plain casts, N64-identity; 5/5 Dam runs exit 0; `PORT_ADDR_STRICT` Dam run clean (path-coverage caveat)** — full `## D590` entry at file tail | FIXED 2026-10-08 (macos branch) |
 | D591 | **arm64 macOS fast3d mis-classifies every DRAM/cart texture source as a “C-compiled array” and byte-swaps it — the rev32 behind the D589 confetti. `gfx_tex_source_is_c_array` (`port/fast3d/gfx_pc.cpp`) stripped `PORT_ADDR_BASE` before comparing to host-space `PORT_DRAM_V1/K0_BASE` bounds; at `PORT_ADDR_BASE==0` the two spaces coincide (accidentally correct) but at 16 TiB (arm64 macOS) every in-window source falls through to the C-array default and `gfx_tex_normalize_source` bswaps it. Decode-time pool is 134/134 byte-identical Mac/Win; the reversal is import-time only. Fix = compare the host pointer directly (drop the subtraction), port-layer only, no-op at base 0. Win verified byte-identical (400/400 r-bins + PPM unchanged); **Mac A/B now verified** (carray=0, raw8 matches Win, rev32 gone).** — full `## D591` entry at file tail | FIXED + Mac A/B VERIFIED 2026-10-08 (macos branch; `9c59cbe7`) — byte order confirmed gone on the Mac; the remaining D589 scatter is the second cause D592 |
 | D592 | **arm64 macOS — the remaining cross-platform frame diff (the "rock striping") is *downstream of byte-identical fast3d texels*. The D591 byte-order fix is verified (rev32 gone), yet the same scene still differs: the Mac renders the rock with a regular interleaved striping while Windows is clean. Byte comparison keyed by the stable RAW source address (new `GE_TEXDUMPROW` / `GE_TEXN`+d75 probes) proves the decode / normalize / D75-swap path is clean — the D75 odd-row swap is 0 on both platforms, the source blobs are 128/128 identical, and the exact `glTexImage2D` input (GL-level PPMs) is 400/400 identical. So the cause is in the GL texture-object / mipmap / sampling layer (GL-driver/GPU). The "import-order divergence" and "alt-row swizzle" theories are both DISPROVEN; the import-order line was a camera-dependent red herring. **Root PINNED (HIGH confidence): the Apple M3 GL 4.1 (Metal) backend's `glGenerateMipmap` on NPOT textures (dominant 32x48 ×61) sampled via trilinear produces the row-shifted striping; MSAA (6.1%) and aniso (5.1%) exonerated by a 5-run A/B; the RGBA32 upload (incl. alpha) is 116/116 byte-identical.** Fix owed: port-layer NPOT mip-guard.** — full `## D592` entry at file tail | OPEN 2026-10-08 (macos branch; second cause keeping D589 open; GL-layer root PINNED to Metal NPOT-mipmap/trilinear; fix IMPLEMENTED (GE_NPOT_NOGENMIP guard, 9bed5904, Win A/B'd); Mac striping-clear + P0 camera pin owed) |
+| D593 | **Windows x86_64 — an occasional render-thread stall fired the kernel's "no frame rendered for N ms" watchdog (observed once, 8001 ms, on an NVIDIA RTX 5090 during a `GE_TEXDUMP`/`GE_TEXRAW` heavy-I/O debug run; pre-existing, NOT the D591 x86_64 no-op). Tracked, not yet root-caused (probe I/O load vs a genuine render-thread hang).** — full `## D593` entry at file tail | OPEN 2026-10-08 (Windows; single observation; repro + root-cause owed) |
 
 ## D584: arena-start leg fixed; next arm64 truncation family is the D441 s32-held DRAM pointer slots — PARTIAL 2026-10-07 (macos branch)
 
@@ -19368,3 +19369,46 @@ byte-order fix that closed the rev32 half — it also closed the D75 gate,
 disproving the swizzle theory), D219/M-114 (the HUD-pink class, *not*
 present here). The rNNN "import-order" theory is retired as a red herring
 (camera-dependent), kept only as the tooling note in the evidence above.
+
+## D593: Windows x86_64 — an occasional render-thread stall fired the kernel's "no frame rendered for N ms" watchdog (observed 8001 ms) — OPEN 2026-10-08 (Windows; tracked from a single observation during the D591 verification; pre-existing, root-cause owed)
+
+### Observation
+During the D591 Windows verification (an `ntsc-final` build on an NVIDIA
+GeForce RTX 5090, GL 4.6), one run with the heavy-I/O debug probes enabled
+(`GE_TEXDUMP=1 GE_TEXRAW=1`, which `fopen`/`fwrite` hundreds of
+`texdump/*.bin` / `.ppm` / `.rgba32` files) **stalled the render thread for
+8001 ms** and the kernel's render-park watchdog logged **"no frame rendered
+for 8001 ms"** before the run recovered / was cut. The same run family
+otherwise exits 0 and N-1 of the batch were clean, so this is a flake, not a
+deterministic hang.
+
+### Context
+- **Pre-existing / not D591.** The D591 fix (`gfx_tex_source_is_c_array`) is
+  a no-op at `PORT_ADDR_BASE==0` (x86_64) — it cannot stall the render
+  thread. The stall was observed while D591 code was present, but the
+  mechanism is unrelated.
+- **Suspected trigger: the probe I/O load.** The `GE_TEXDUMP` /
+  `GE_TEXRAW` / `GE_TEXDUMPROW` family writes a large number of small files
+  on the render thread; a page-fault / disk-flush burst on a fast-GPU host
+  can exceed the watchdog threshold. If so, the stall is **probe-induced**
+  (a debugging-tool cost), not a real game defect — normal play (no `GE_`
+  probes) is unaffected.
+- **Alternative: a genuine one-off render-thread / GPU-driver stall** (a
+  D344-class `exit()`-during-GL-render interaction, or an NVIDIA driver
+  hiccup). This would be the more important case.
+
+### Next (owed)
+- **Reproduce in isolation:** a plain (no-`GE_`-probe) Win loop vs a
+  probe-heavy loop; record whether the "no frame rendered" watchdog only
+  fires with the heavy I/O. That separates probe-induced cost from a real
+  hang.
+- If probe-induced: document it as a known cost of the `GE_` dump family
+  (and, if cheap, batch the file writes or move them off the render thread).
+  If a genuine hang: root-cause the render-thread stall (D344 / driver) and
+  fix in the port layer.
+
+### Cross-tag
+D591 (observed during its Win verification; the fix is a confirmed x86_64
+no-op), D344 (the `exit()`-during-GL-render memory class the render-park
+watchdog guards). Not on the D589/D592 critical path (a Windows reliability
+flake, independent of the arm64 GL-layer work).
