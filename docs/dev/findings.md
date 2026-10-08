@@ -18687,7 +18687,7 @@ prerequisite for a meaningful dam gate, and is owed with Task 4.
 | D586 | **Apple `gen_macho_syms.py --base` parse was dead code (undefined `args`), the shifted literals emitted bare (assembler "expected newline"), and the generated `.s` dir missing on a fresh macOS build dir — arm64 macOS build now completes and boots (self-test ALL PASS, 600+ frames, no SIGSEGV)** — full `## D586` entry at file tail | FIXED 2026-10-07 (macos branch) |
 | D587 | **macos sweep: 9 of the first 13 levels SIGSEGV at one site — `if_actor_able_set_on_path` derefs the raw N64 patrol-path address in the s32 `pathid` slot (ours' D441 zero-extend is base-0-only); adopted theirs' `PORT_N64PTR` rebase** — full `## D587` entry at file tail | FIXED 2026-10-07 (macos branch) |
 | D588 | **Windows x86_64 SIGSEGV (deterministic 3/3) in `texReadBits` under `lvlStageLoad`: the #95 `texSetBitstring` re-base maps the native worker-thread stack (low-32 in the D131 image-rel range `[0x40M,0x70M)`) onto the PE image; fix = full pointer-width arg (`u8 *`) + widen `rzipGetSomething()` to `u8 *` on the PORT build (N64-identity, Mac-neutral)** — full `## D588` entry at file tail | FIXED 2026-10-07 (macos branch) |
-| D589 | **macOS arm64: wide-pixel (32-bit RGBA / 16-bit) textures render as colourful static / confetti (the Surface 1/2 billboard trees) while x86_64 renders them correctly. Aligned A/B (same seed+level, common import prefix) shows the arm64 texpool/upload-source bytes are a per-32-bit-word reversal (`rev32`) of x86_64's wherever content aligns; the TLUT/palette is byte-identical, so the defect is in the texel byte order, not the palette. Per the D219 contract the 32-bit family must hold native host-order words (`import_texture_rgba32` applies `PD_BE32`) — on arm64 the pool is holding the reversed (big-endian) order. Not yet pinned to the writing line (two candidates: a big-endian write into the 32-bit pool, or the pccg-sidecar / runtime-bitstream source region mis-addressed on the 16 TiB image-rel, D131 class).** — full `## D589` entry at file tail | DIAGNOSED 2026-10-07 (macos branch; root-cause line + fix owed) |
+| D589 | **macOS arm64: wide-pixel (32-bit RGBA / 16-bit) textures render as colourful static / confetti (the Surface 1/2 billboard trees) while x86_64 renders them correctly. Aligned A/B (same seed+level, common import prefix) shows the arm64 texpool/upload-source bytes are a per-32-bit-word reversal (`rev32`) of x86_64's wherever content aligns; the TLUT/palette is byte-identical, so the defect is in the texel byte order, not the palette. Per the D219 contract the 32-bit family must hold native host-order words (`import_texture_rgba32` applies `PD_BE32`) — on arm64 the pool is holding the reversed (big-endian) order. Not yet pinned to the writing line (two candidates: a big-endian write into the 32-bit pool, or the pccg-sidecar / runtime-bitstream source region mis-addressed on the 16 TiB image-rel, D131 class).** — full `## D589` entry at file tail | DIAGNOSED 2026-10-07 (macos branch; root-cause line + fix owed); offline L1/L2 2026-10-08: ASCII tell retired (4-bit CI packing), tdc-index pairing invalid (464/800 names diverged), `GE_TEXP` Win pool-cursor baseline captured — Mac leg owed |
 | D590 | **Windows x86_64 deterministic SIGSEGV in `load_bg_file` (bg-load worker thread, 4/4 incl. a plain run) — the D588 bug class at a different site: `load_bg_file` reads the stack `header` array (full-width host `bg_addr_t` on PORT) through `PORT_N64PTR`, which truncates to 32 bits and re-maps the worker-stack address onto the PE image (`fault = imagebase + (low32 − 0x40000000)`); fix = drop `PORT_N64PTR` for the full-width operands (`ptr_bg_data`/`ptr_bgdata_offsets`/`gptr_stan`) — plain casts, N64-identity; 5/5 Dam runs exit 0; `PORT_ADDR_STRICT` Dam run clean (path-coverage caveat)** — full `## D590` entry at file tail | FIXED 2026-10-08 (macos branch) |
 
 ## D584: arena-start leg fixed; next arm64 truncation family is the D441 s32-held DRAM pointer slots — PARTIAL 2026-10-07 (macos branch)
@@ -18943,6 +18943,43 @@ identically on both platforms, so the reversed pool must originate upstream:
   crashes with a null-PC (`PC=0x0` SIGSEGV) on Surface 1/Dam at the
   early-quit path — a *separate* defect to file (the full-sweep / full-boot
   runs are unaffected); do not let it mask the texture diagnosis.
+
+**Offline L1/L2 leads (2026-10-08, `scratch/d589-dam/` dumps; the Mac is
+unreachable — no new A/B):**
+
+- **L1 (find the ASCII writer) — the ASCII tell is a false positive.** The
+  "ASCII runs" in the Mac r000 bin are the normal shape of 4-bit CI packed
+  pixel data: every byte holds two 4-bit palette indices, so most bytes are
+  printable ASCII, and adjacent pixels frequently share an index (repeating
+  byte pairs like `76 98 98 87 98 98 …`). The **Windows** r000 bin shows the
+  same character exactly. r000 is *not* being clobbered by non-texture
+  data; there is no second writer at this bin. The ASCII-run reasoning in
+  the D589 review is retired.
+- **Pairing check (before trusting any Mac-vs-Win bin comparison): the
+  import sequences have diverged.** Of 800 dump names per side, **464 do not
+  match** (the `WxH` suffix disagrees at the same rNNN index — e.g. r036 is
+  `48x32` on Mac vs `32x32` on Win), and of the 336 names that *do* match,
+  334 differ in content. Pairing by tdc index is invalid until the import
+  lists are aligned; any byte-level "rev32" comparison made on mis-paired
+  bins proves nothing.
+- **L2 (pool-cursor state) — Win baseline captured; Mac leg owed.** A
+  `GE_TEXP`-gated probe in `texLoad` (image.c, after the pool write) dumps
+  the pool cursors + the just-written tex header for the first 8 loads.
+  Win (`-level_33`, `GE_RSEED=0x0123456789abcdef`, `GE_QUITFRAME=300`):
+  pool `%p` is the BSS `ptr_texture_alloc_start` (in-image on Win),
+  `start/end` sit in DRAM V1 (`0x70112050/0x701ae450`), `leftpos` advances
+  by `bytesout + 8` (the 8-byte texturenum slot) and **`rightpos` descends
+  by 24 per load = PC `sizeof(struct tex)`** (N64: 16). Run the same probe
+  on the Mac (`GE_TEXP=1`) and compare the *relative* cursor positions
+  (`leftpos - start`, `rightpos - end`) and the per-tex fmt/maxlod/w/h.
+  If the relative state diverges at the same texnum → the pool state (not
+  the pixel byte order) is where the platform difference enters, and the
+  rev32 story retires per the D589 plan. ABI note for that comparison: on
+  PC `struct texpool` is 32 bytes (four widened pointers, vs 16 on N64)
+  and `struct tex` is 24 (vs 16); `bondview.h`'s `item_related[2]`
+  texpool array and the D85 `ptr_texture_alloc_start` retype carry that
+  widening — all uses are pointer-typed (compiler-handled strides), no
+  manual 16-byte arithmetic found.
 
 Cross-tag D219 (the wide-pixel byte-order contract), D159 (the sibling
 odd-row pre-swap class, `#ifdef PORT` no-op in `image.c`), D131 (image-rel
