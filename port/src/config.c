@@ -336,6 +336,16 @@ int configSetValue(const char *key, double v)
     return 0;
 }
 
+/* 1 if the last configLoad read this registered int key from the ini (0 on a
+ * fresh install or an ini that predates the key). Lets a default depend on
+ * "the user never chose" (D578 gamescope VSync default). */
+int configIntKeyWasLoaded(const char *key)
+{
+    for (int i = 0; i < numIntOpts; i++)
+        if (ci_eq(intOpts[i].key, key)) return intOpts[i].seen;
+    return 0;
+}
+
 int configGetValue(const char *key, double *out)
 {
     for (int i = 0; i < numIntOpts; i++)

@@ -146,7 +146,8 @@ static const char *const kGameplayView[] = { "Original", "Extended", NULL };   /
  * re-presenting the same simulated frame -- confusing for no real benefit. */
 /* D578: 90/120/144 draw interpolated frames between the 60 Hz game frames
  * (port/fast3d/gfx_pc.cpp); the sim rate is unchanged. */
-static const int         kFpsCapSeq[] = { 30, 60, 90, 120, 144 };
+/* -1 = Auto: match the display refresh (60..144; the default). */
+static const int         kFpsCapSeq[] = { -1, 30, 60, 90, 120, 144 };
 #define FPSCAP_N ((int)(sizeof(kFpsCapSeq) / sizeof(kFpsCapSeq[0])))
 
 /* Windowed-mode resolution presets. Filtered at init to those that fit the
@@ -1849,7 +1850,8 @@ static void ddBuild(const struct Row *r)
     } else if (r->kind == ROW_FPSCAP) {
         for (int i = 0; i < FPSCAP_N; i++) {
             s_ddVals[i] = kFpsCapSeq[i];
-            snprintf(s_ddLab[i], sizeof(s_ddLab[i]), "%d FPS", kFpsCapSeq[i]);
+            if (kFpsCapSeq[i] < 0) snprintf(s_ddLab[i], sizeof(s_ddLab[i]), "Auto (%d FPS)", videoAutoFpsCap());
+            else snprintf(s_ddLab[i], sizeof(s_ddLab[i]), "%d FPS", kFpsCapSeq[i]);
             if (kFpsCapSeq[i] == cur) s_ddCur = i;
         }
         s_ddN = FPSCAP_N;
@@ -2087,7 +2089,7 @@ static const struct { const char *key; double def; } kResetDefaults[] = {
     { "Video.Fullscreen", 0 },   /* = 0 (windowed) */
     { "Video.FullscreenMode", 0 },   /* = 0 (borderless, D511) */
     { "Video.VSync",        1 }, /* = 1 (on) */
-    { "Video.FpsCap",      60 }, /* = 60 */
+    { "Video.FpsCap",      -1 }, /* = -1 (Auto: match display refresh) */
     { "Video.DisplayFPS",   0 }, /* registered 0 */
     /* AUDIO (port/src/audio.c, D470) */
     { "Audio.MasterVolume", 100 }, /* = 100 (bit-identical passthrough) */
@@ -2965,7 +2967,8 @@ static void valueText(int i, char *out, int n)
     }
     if (r->kind == ROW_FPSCAP) {
         int fps = (int)lround(v);
-        if (fps <= 0) snprintf(out, n, "Uncapped");
+        if (fps < 0) snprintf(out, n, "Auto (%d FPS)", videoAutoFpsCap());
+        else if (fps == 0) snprintf(out, n, "Uncapped");
         else          snprintf(out, n, "%d FPS", fps);
         return;
     }
@@ -3789,7 +3792,7 @@ int optionsRowIsShown(int i)
  * resolution, VSync, anti-aliasing, volumes and sensitivities carry no tip). */
 static const struct { const char *key, *help; } kRowHelp[] = {
     { "__DisplayMode", "Modern, original or custom graphics presets." },
-    { "Video.FpsCap", "Above 60 adds blended in-between frames. The game still runs at 60." },   /* D578 */
+    { "Video.FpsCap", "Auto matches your display. Above 60 adds blended in-between frames. The game still runs at 60." },   /* D578 */
     { "Video.AspectMode", "Fill window fits the picture to the whole window." },   /* D560: shown only while Fill window is selected (optionsRowHelp) */
     { "Video.CrosshairHide", "When off, the crosshair stays hidden, even with Sight on screen." },
     { "Video.CrosshairPersistent", "Shows the crosshair all the time. The N64 shows it only while aiming. Off by default." },

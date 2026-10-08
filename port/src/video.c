@@ -57,7 +57,7 @@ static int initDone = 0;
  * at modern resolutions without requiring 4x anti-aliasing.
  */
 static int cfgVSync         = 1;   /* swap interval: 0 = off, 1 = on            */
-static int cfgFpsCap        = 60;  /* frame cap in fps; 0 = uncapped (vsync); menu: 30/60, and 90/120/144 = D578 interpolation */
+static int cfgFpsCap        = -1;  /* frame cap in fps; -1 = Auto (match display refresh, 60..144), 0 = uncapped (vsync); menu: Auto/30/60, and 90/120/144 = D578 interpolation */
 static int cfgMSAA          = 2;   /* 1/2/4/8/16 samples; 2x default is lighter on low-end GPUs */
 static int cfgTexFilter     = 1;   /* 0 = nearest, 1 = bilinear (default), 2 = N64 3-point + trilinear, 3 = trilinear (Trilinear option, playtest 2026-10-03) */
 static int cfgFixMipTex     = 1;   /* RC2: clip mip-contaminated texture uploads to base height */
@@ -540,7 +540,7 @@ PD_CONSTRUCTOR static void videoConfigInit(void)
     configRegisterInt("Video.CrosshairHealthColor", &cfgCrosshairHealth, 0, 1);   /* D511 */
     configRegisterInt("Game.AllUnlocked", &portAllUnlocked, 0, 1);
     configRegisterInt("Video.VSync",         &cfgVSync,      0, 1);
-    configRegisterInt("Video.FpsCap",        &cfgFpsCap,     0, 1000);
+    configRegisterInt("Video.FpsCap",        &cfgFpsCap,    -1, 1000);
     configRegisterInt("Video.MSAA",          &cfgMSAA,       1, 16);   /* D443: 16x added */
     configRegisterInt("Video.TextureFilter", &cfgTexFilter,  0, 3);   /* Trilinear option (playtest 2026-10-03) */
     configRegisterInt("Video.FixMipTextures", &cfgFixMipTex, 0, 1);
@@ -805,7 +805,7 @@ int videoApplyPreset(int which)
     /* D578: Original N64 also drops an interpolated frame rate back to the
      * console's (a lower cap such as 30 is left alone). Not a bundle key, so
      * picking 120 does not flip Display mode to Custom. */
-    if (which == VIDEO_PRESET_N64 && cfgFpsCap > 60) {
+    if (which == VIDEO_PRESET_N64 && (cfgFpsCap > 60 || cfgFpsCap < 0)) {
         configSetValue("Video.FpsCap", 60);
         if (initDone) videoRequestLiveConfigForKey("Video.FpsCap");
         changed++;
@@ -1028,14 +1028,26 @@ static SDL_atomic_t s_interpHzAtomic;
 static int s_dumpBias = 0;
 static int s_dumpSlot = -1;   /* D578: GE_PCDUMP_PRESENTS names each present */
 
+/* Auto (Video.FpsCap = -1): match the display. Refresh unknown, or no faster
+ * than the sim (60 Hz panel, 59.94 reported as 59/60) -> the VI rate, i.e. the
+ * plain non-interpolated path; otherwise the refresh clamped to 144. */
+int videoAutoFpsCap(void)
+{
+    const int vi = (osTvType == 0) ? 50 : 60;
+    const int refresh = gfx_sdl_get_refresh_rate();
+    if (refresh <= vi + 5) return vi;
+    return refresh > 144 ? 144 : refresh;
+}
+
 static void videoApplyFpsCap(void)
 {
     static int lastHz = -1, lastTarget = -1;
     const int vi = (osTvType == 0) ? 50 : 60;   /* OS_TV_PAL; MPAL is 60 Hz (D488) */
+    const int cap = cfgFpsCap < 0 ? videoAutoFpsCap() : cfgFpsCap;   /* effective cap */
     int hz = 0;
-    if (cfgFpsCap > vi) {
+    if (cap > vi) {
         const int refresh = gfx_sdl_get_refresh_rate();
-        hz = cfgFpsCap;
+        hz = cap;
         /* Presents cannot reach the screen faster than it refreshes: with VSync
          * the swap waits for it, and without it a composited window (Windows
          * DWM, measured ~8 ms per swap on a 60 Hz panel) still does. */
@@ -1063,7 +1075,7 @@ static void videoApplyFpsCap(void)
     SDL_AtomicSet(&s_interpHzAtomic, hz);
     /* Interpolation paces its own presents; otherwise the old cap (a cap
      * above the VI rate without interpolation can only mean the VI rate). */
-    const int target = hz > 0 ? 0 : (cfgFpsCap > vi ? vi : cfgFpsCap);
+    const int target = hz > 0 ? 0 : (cap > vi ? vi : cap);
     if (target != lastTarget) {
         lastTarget = target;
         gfx_set_target_fps(target);
@@ -1090,6 +1102,22 @@ void videoInterpInfo(int *refreshHz, int *swapInterval)
 
 int videoInit(void)
 {
+    /* D578: fresh install (no Video.VSync in the ini) under gamescope / Steam
+     * Deck Game Mode: gamescope already syncs to the panel, and our own VSync
+     * path tops out ~75 fps there, so default VSync off. An ini that has the
+     * key (any user choice, or a prior run) is never touched. */
+    {
+        const char *gs = getenv("GAMESCOPE_WAYLAND_DISPLAY");
+        const char *sd = getenv("SteamDeck");
+        const int gamescope = (gs && *gs) || (sd && !strcmp(sd, "1"));
+        if (gamescope && !configIntKeyWasLoaded("Video.VSync")) {
+            cfgVSync = 0;
+            configSave();   /* configLoad already wrote VSync=1 for this fresh ini */
+            sysLogPrintf(LOG_NOTE, "video: gamescope/Steam Deck detected, fresh ini: Video.VSync defaulted to 0");
+        } else if (gamescope) {
+            sysLogPrintf(LOG_NOTE, "video: gamescope/Steam Deck detected; Video.VSync=%d kept from ini", cfgVSync);
+        }
+    }
     /* D569: Crosshair color is Original (0) or Custom RGB (8), as in the PD
      * port. Inis from v0.5.0 builds before this may hold a named preset 1..7:
      * carry its colour into the Custom channels once, so nothing changes. */

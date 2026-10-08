@@ -41,6 +41,7 @@ void videoSubmitCommands(Gfx *cmds);   /* runs the software RSP on the list */
 void videoEndFrame(void);
 /* D578: frame interpolation present rate (0 = off) and the worker-side present. */
 int videoInterpHz(void);
+int videoAutoFpsCap(void);   /* D578: what Video.FpsCap=-1 (Auto) resolves to now */
 int videoInterpVSync(void);   /* D578: swaps block on the display refresh */
 void videoInterpInfo(int *refreshHz, int *swapInterval);   /* D578 log */
 void videoInterpPresent(int slot);
