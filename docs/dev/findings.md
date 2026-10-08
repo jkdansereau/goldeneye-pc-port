@@ -18687,6 +18687,7 @@ prerequisite for a meaningful dam gate, and is owed with Task 4.
 | D586 | **Apple `gen_macho_syms.py --base` parse was dead code (undefined `args`), the shifted literals emitted bare (assembler "expected newline"), and the generated `.s` dir missing on a fresh macOS build dir — arm64 macOS build now completes and boots (self-test ALL PASS, 600+ frames, no SIGSEGV)** — full `## D586` entry at file tail | FIXED 2026-10-07 (macos branch) |
 | D587 | **macos sweep: 9 of the first 13 levels SIGSEGV at one site — `if_actor_able_set_on_path` derefs the raw N64 patrol-path address in the s32 `pathid` slot (ours' D441 zero-extend is base-0-only); adopted theirs' `PORT_N64PTR` rebase** — full `## D587` entry at file tail | FIXED 2026-10-07 (macos branch) |
 | D588 | **Windows x86_64 SIGSEGV (deterministic 3/3) in `texReadBits` under `lvlStageLoad`: the #95 `texSetBitstring` re-base maps the native worker-thread stack (low-32 in the D131 image-rel range `[0x40M,0x70M)`) onto the PE image; fix = full pointer-width arg (`u8 *`) + widen `rzipGetSomething()` to `u8 *` on the PORT build (N64-identity, Mac-neutral)** — full `## D588` entry at file tail | FIXED 2026-10-07 (macos branch) |
+| D589 | **macOS arm64: wide-pixel (32-bit RGBA / 16-bit) textures render as colourful static / confetti (the Surface 1/2 billboard trees) while x86_64 renders them correctly. Aligned A/B (same seed+level, common import prefix) shows the arm64 texpool/upload-source bytes are a per-32-bit-word reversal (`rev32`) of x86_64's wherever content aligns; the TLUT/palette is byte-identical, so the defect is in the texel byte order, not the palette. Per the D219 contract the 32-bit family must hold native host-order words (`import_texture_rgba32` applies `PD_BE32`) — on arm64 the pool is holding the reversed (big-endian) order. Not yet pinned to the writing line (two candidates: a big-endian write into the 32-bit pool, or the pccg-sidecar / runtime-bitstream source region mis-addressed on the 16 TiB image-rel, D131 class).** — full `## D589` entry at file tail | DIAGNOSED 2026-10-07 (macos branch; root-cause line + fix owed) |
 
 ## D584: arena-start leg fixed; next arm64 truncation family is the D441 s32-held DRAM pointer slots — PARTIAL 2026-10-07 (macos branch)
 
@@ -18829,3 +18830,99 @@ Verification: Windows build 251/251 clean; the previously-3/3-crashing
 stack ⇒ D588 changes no Mac behaviour here). Cross-tag D131 (image-rel
 range), D441 (base-0 zero-extend), D585 (#95 re-apply that introduced the
 re-base).
+
+---
+
+## D589: macOS arm64 wide-pixel textures render as colourful static (Surface 1/2 billboard trees) — the arm64 texpool holds the byte-reversed order — DIAGNOSED 2026-10-07 (macos branch; root-cause line + fix owed)
+
+### Symptom
+
+Live user report on the macOS (arm64) build: the **Surface 1 / Surface 2
+billboard trees** (and, on the Dam, the rock-face textures) render as
+**colourful static / confetti** (green/purple/pink dithered noise, no tree
+structure) instead of the correct snow pines. Sky, ground, weapon and
+single-byte-format (CI4/CI8/I4/I8/IA8) textures render correctly on the Mac;
+only the **wide-pixel** (32-bit RGBA / 16-bit) textures garble. The x86_64
+(Windows) build renders the same scenes correctly.
+
+This is a *content* (byte-order) defect in the texels, **not** a geometry /
+billboard defect — the quads sit at the right place and size on both platforms
+(cf. D236, the closed billboard *wall/sheet* issue, which was a tiling /
+geometry problem, a different bug). It is also *Mac-only*: x86_64 is fine.
+
+### Evidence (all same-seed, same-level A/B; the Mac is at `c675ee99`, the
+Windows at `8bfc5a1b` — D588 is Mac-neutral so the texture code is identical)
+
+1. **Captures.** `mac-surface1-f900` = confetti trees; `win-surface1-f900`
+   = structured snow pines, same frame / camera / seed.
+2. **The TLUT is NOT the bug.** Aligning the two `GE_TEXI` import logs by
+   normalised N64 address (Mac addr = 16 TiB window base + off; Windows
+   base-0), every import with a real palette (`palfmt != 0`) carries the
+   **identical** `pal[0..3]` on both platforms. The palettes load correctly on
+   the Mac, so the garble is in the texel bytes, not the palette.
+3. **The texel bytes are byte-reversed on the Mac.** A fresh single-frame
+   Dam A/B (`-level_33`, `GE_RSEED=0x0123456789abcdef`, `GE_INPUTSCRIPT=20:START`,
+   `GE_TEXDUMP=1 GE_TEXRAW=1`) aligned by **import sequence** (same seed +
+   level ⇒ the common prefix of the two import lists is 1:1; 99 aligned
+   indices) shows: wherever the two runs imported the *same content*, the
+   arm64 `texdump/rNNN` bytes are exactly `rev32` (reverse the 4 bytes of each
+   32-bit word) of the x86_64 bytes. Worked example (aligned index 60, a
+   32-bit RGBA texture): mac `… 5f 2f 00 00` → win `… 00 00 2f 5f`. The
+   16-bit (IA/RGBA16) family shows the same per-word reversal. The residual
+   "other" mismatches are import-*moment* divergence (the two runs re-import
+   a given 2048-byte block at slightly different frames, so the block content
+   differs past the first few words), **not** a different transform — the first
+   aligned words are still `rev32`.
+
+### Why this garbles (the D219 contract)
+
+`src/game/image.c` (D219 / M-113 / M-115): the runtime-decoded wide-pixel
+families have opposite byte-order contracts, keyed on GBI size:
+
+- **16-bit** (`import_texture_rgba16` / `import_texture_ia16`): read the pool
+  as *manually big-endian* bytes → the store must `bswap16` (`PORT_PIXEL16`).
+- **32-bit** (`import_texture_rgba32`, `port/fast3d/gfx_pc.cpp:896`): does
+  `PD_BE32()` on a **native** u32 load — it expects the pool to hold **native
+  host-order words** (`PORT_PIXEL32` = identity).
+
+On x86_64 (little-endian) the pool holds native-LE words, `import_texture_rgba32`
+applies `PD_BE32`, and the GPU gets the correct texels. The A/B shows the
+**arm64 pool holds the reversed (big-endian) order**, so after `PD_BE32` the
+arm64 GPU samples byte-swapped texels (R↔A, G↔B) → the colourful static.
+
+### Root cause (two candidates; the writing line is not yet pinned)
+
+`import_texture_rgba32` and `texReadUncompressed` (the `TEXFORMAT_RGBA32` /
+`RGB24` `dst32[x] = PORT_PIXEL32(px)` store) are *shared* code and run
+identically on both platforms, so the reversed pool must originate upstream:
+
+1. **(a) a big-endian write into the 32-bit pool on arm64.** Something in the
+   sidecar / asset pipeline lays the 32-bit texels down byte-reversed on the
+   16 TiB base. The sidecar load (`port/src/pccg.c:119 pccgLoadSidecars`) is a
+   byte-exact `fsRead`, so if it is the source it must be a mis-addressed read
+   (candidate 2).
+2. **(b) the source region is mis-addressed on the 16 TiB image-rel** (D131
+   class, the same family as D588): either the pccg sidecar is read from the
+   wrong in-window address, or the runtime bitstream (`texReadBits`,
+   `img_curpos`) points at a shifted region, so the decoder reconstructs
+   byte-reversed texels.
+
+### Next (concrete, owed)
+
+- Instrument the write: dump the *source* region bytes (before `import_*`)
+  for one 32-bit RGBA texture on **both** platforms — `GE_TEXDUMP_ADDR=<host
+  addr>` (host addr differs per platform: 16 TiB window on arm64, base-0 on
+  x86_64; take it from each run's own `GE_TEXI` log) — and compare. If the
+  source is already `rev32` → mechanism (b) (mis-addressed / byte-reversed
+  source); if the source is native-LE on both but the pool is `rev32` on the
+  Mac → mechanism (a) (a Mac-specific store) and the defect is the `dst32` /
+  sidecar write.
+- Note: the arm64 **single-frame** run (`GE_PCDUMP=900:900 GE_QUITFRAME=901`)
+  crashes with a null-PC (`PC=0x0` SIGSEGV) on Surface 1/Dam at the
+  early-quit path — a *separate* defect to file (the full-sweep / full-boot
+  runs are unaffected); do not let it mask the texture diagnosis.
+
+Cross-tag D219 (the wide-pixel byte-order contract), D159 (the sibling
+odd-row pre-swap class, `#ifdef PORT` no-op in `image.c`), D131 (image-rel
+range), D441 (the address model), D236 (the closed billboard *wall*, a
+different geometry bug).
