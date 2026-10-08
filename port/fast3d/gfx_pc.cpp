@@ -1497,6 +1497,21 @@ static void import_texture(int i, int tile, bool importReplacement) {
         siz_eff = G_IM_SIZ_8b;
     }
 
+    /* D589 pin probe: log the import routing decision (does the D229
+     * CI-source -> ci8 route fire?) for the first imports, so a same-seed
+     * A/B shows whether the two platforms pick the same importer for the
+     * same tile. Diagnostic-only, inert unless GE_TEXIMP2 is set. */
+    if (getenv("GE_TEXIMP2"))
+    {
+        static int n_teximp2 = 0;
+        if (n_teximp2++ < 64)
+            sysLogPrintf(LOG_NOTE,
+                "TEXIMP2[%d] tile=%d fmt=%u siz=%u eff=(%u,%u) src_fmt=%u addr=%p size=%u\n",
+                n_teximp2 - 1, tile, fmt, siz, fmt_eff, siz_eff,
+                loaded_texture.src_fmt, (void *)orig_addr,
+                loaded_texture.size_bytes);
+    }
+
     if (fmt_eff == G_IM_FMT_RGBA) {
         if (siz_eff == G_IM_SIZ_16b) {
             import_texture_rgba16(tile, loaded_texture, rdp.tex_lod);

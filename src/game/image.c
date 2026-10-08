@@ -1110,6 +1110,29 @@ s32 texInflateNonZlib(u8 *src, u8 *dst, s32 arg2, s32 forcenumimages, struct tex
                 osSyncPrintf(" %04x", (unsigned)p16[dbgk]);
             osSyncPrintf("\n");
         }
+        /* D589 next-step (docs/dev/findings.md): companion to GE_TEXSRC --
+         * dump the first 32 POOL bytes (post-decode, pre-swap/shrink) of the
+         * first image of every non-zlib RZ file, so a same-seed A/B tells us
+         * which pool writes (if any) diverge between platforms. The source
+         * bytes (GE_TEXSRC) are byte-identical on both; this shows the
+         * decoded output. Diagnostic-only, inert unless GE_TEXSRC is set.
+         * No behavior change -- print only. */
+        if (i == 0)
+        {
+            static int s_d589dst = -1;
+            if (s_d589dst < 0)
+                s_d589dst = getenv("GE_TEXSRC") ? 500 : 0;
+            if (s_d589dst-- > 0)
+            {
+                const u8 *oo = &dst[totalbytesout];
+                int k;
+                osSyncPrintf("D589DST texnum=%d fmt=%d w=%d h=%d cm=%d dst=",
+                             (int)g_TexNumToLoad, (int)format, (int)width, (int)height, (int)compmethod);
+                for (k = 0; k < 32; k++)
+                    osSyncPrintf(" %02x", (unsigned)oo[k]);
+                osSyncPrintf("\n");
+            }
+        }
 #endif
 
         if (arg2 == 1 && forcenumimages > 0)
