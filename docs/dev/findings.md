@@ -18683,6 +18683,9 @@ prerequisite for a meaningful dam gate, and is owed with Task 4.
 | D582 | **`GE_MEMPOOL_CEILING` (`port/src/n64stubs.c`) hard-coded the D441 base-0 arena top; now `#if PORT_ADDR_BASE != 0`-keyed so arm64 gets the arena-relative ceiling and base-0 platforms keep the literal** — full `## D582` entry at file tail | FIXED 2026-10-07 (macos branch; base-0 identity by construction) |
 | D583 | **Mempool arena start is truncated to 32 bits at three carriers (`osVirtualToPhysical`, `PHYS_TO_K0`, `src/boss.c:168 u32 start`) so arm64 macOS banks live at arena-relative addresses -> SIGSEGV in `inflate`; blocker for the #95 address-model re-application** — full `## D583` entry at file tail | DIAGNOSED 2026-10-07 (macos branch; arena-start leg fixed as D584, rest owed with the #95 re-application) |
 | D584 | **Arena-start leg fixed (`src/boss.c`: PORT-only `uintptr_t start` + the direct committed address, D453 class); the next arm64 family is the D441 s32-held DRAM pointer slots (`initanitable.c` `expand_ani_table_entries`), whose `(uintptr_t)(u32)` zero-extend is base-0-only and needs `portN64ToHost`** — full `## D584` entry at file tail | PARTIAL 2026-10-07 (macos branch: Mac boot advanced `langInit` -> `alloc_load_expand_ani_table`; remaining sites owed with the #95 re-application) |
+| D585 | **PR #95 (macos branch) re-applied onto `release/v0.5.1` — the stale-base merge the macos track carried as a behind-`origin/macos` pull; 3-way over the v0.5.1 tree, resolved by signature (keep ours unless the D441 `(uintptr_t)(u32)` truncation needs theirs' `PORT_N64PTR` rebase; memp always theirs; D573 guards supersede theirs)** — full `## D585` entry at file tail | FIXED 2026-10-07 (macos branch) |
+| D586 | **Apple `gen_macho_syms.py --base` parse was dead code (undefined `args`), the shifted literals emitted bare (assembler "expected newline"), and the generated `.s` dir missing on a fresh macOS build dir — arm64 macOS build now completes and boots (self-test ALL PASS, 600+ frames, no SIGSEGV)** — full `## D586` entry at file tail | FIXED 2026-10-07 (macos branch) |
+| D587 | **macos sweep: 9 of the first 13 levels SIGSEGV at one site — `if_actor_able_set_on_path` derefs the raw N64 patrol-path address in the s32 `pathid` slot (ours' D441 zero-extend is base-0-only); adopted theirs' `PORT_N64PTR` rebase** — full `## D587` entry at file tail | FIXED 2026-10-07 (macos branch) |
 
 ## D584: arena-start leg fixed; next arm64 truncation family is the D441 s32-held DRAM pointer slots — PARTIAL 2026-10-07 (macos branch)
 
@@ -18716,3 +18719,61 @@ tier-2 sites the D441 census logged as owed (`initanitable.c` heap slots,
 The `port_addr.c` implementation is still not in this branch's tree, so those
 stay with the #95 re-application rather than being patched one cast at a
 time under a locally invented name.
+
+## D585: PR #95 (macos branch) re-applied onto release/v0.5.1 — the stale-base merge the macos track had been carrying as a 5-commit-behind origin/macos — FIXED 2026-10-07 (macos branch)
+
+The macos track's #95 (danturn's macos-branch model work: `port_addr.c`
+implementation, the D441 `PORT_N64PTR` rebase sites, the mema/front/etc.
+arm64 fixes) sat on a stale base (5 commits behind at the pull, 45 ahead /
+5 behind overall). Re-applied as a 3-way (`git apply -3`) over
+`release/v0.5.1 @ 72c4f4c0`: 23 files clean, 37 conflicted (~110 markers),
+resolved by signature: keep ours (v0.5.1) unless ours truncates an arena
+address through the D441 `(uintptr_t)(u32)(slot)` pattern — then adopt
+theirs' `PORT_N64PTR` rebase. Full-width base+offset carriers (ours' D457/D456)
+are Mac-safe and kept. memp.c always theirs (pool start/end need
+`portN64ToHost`; `poolAreaStart` is an N64 address carried from boss.c).
+The FlyingParticles buffer stays ours (static C array → real host pointer;
+rebasing a .bss address would truncate it). D573's `portAddrIsMapped`
+supersedes theirs' `portAddrIsInWindow` guards; theirs' TEMP D65
+`GE_D63` probe block dropped (v0.5.1 removed it). Header unified to the
+D579 one-header model (`portaddr.h`, not `port_addr.h`). Post-resolver
+mechanical fixes: boss.c include block + unclosed `#ifdef PORT` at the
+rspGfxTaskStart block, image.c duplicate dst16/dst8 arms (theirs'
+MACOS-TEXALIGN block declares all three at full width), mpmenu.c comma-
+expression `#ifdef` arms restored, model.c PROMOTE N64 arm restored
+(theirs' `portN64ToHost` landed in the wrong branch; PROMOTE is Mac-safe
+as-is: the zero-extension cancels through `diff`). Windows build verified
+clean (252 steps, fresh exe) before landing. Rule-2 class §A1 throughout
+(pointer-width carriers, address-carry fixes at the game-side carrier per
+D584's reasoning); no logic/behaviour change.
+
+## D586: Apple `gen_macho_syms.py --base` parse was dead code (referenced an undefined `args`) and the generated `.s` dir is missing on a fresh macOS build dir — FIXED 2026-10-07 (macos branch)
+
+Three build-layer fixes for the Apple path: (a) the `--base` branch in
+`scripts/gen_macho_syms.py` referenced `args` — the script has no argparse;
+replaced with a manual `sys.argv` parse (`base = int(argv[1], 0)`); (b) the
+`--base`-shifted literals were emitted bare (`10001049A390` — the assembler
+reads it as invalid, "expected newline"); now `0x`-prefixed; (c) the
+`cc -E -o` custom commands for `romassets_*_macho.s` / `dram_syms` fail on a
+fresh macOS build dir because `build-pc/port/src` doesn't exist yet — added
+`file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/port/src")` before the Apple
+custom commands. `dram_syms` is NOT `--base`d (it includes `portaddr.h` and
+uses `PORT_DRAM_V1_BASE + offset`, preprocessed); `romassets_u.s`'s 1762 raw
+cart-address `.set` lines are. Result: the arm64 macOS build completes and
+boots — self-test ALL PASS, ROM mapped, 600+ frames rendered, no SIGSEGV
+(the D584 ladder's endpoint cleared by D585's re-application).
+
+## D587: macos sweep — 9 of the first 13 levels SIGSEGV at the same site: `if_actor_able_set_on_path` derefs the raw N64 patrol-path address held in the s32 `pathid` slot — FIXED 2026-10-07 (macos branch)
+
+The arm64 sweep's first crash family is uniform: fault addrs `0x701b…`–`0x7021…`
+(N64 DRAM, unmapped on the Mac window) at `if_actor_able_set_on_path + 64`
+under `ai` → `chrlvActionTick` → `chrTick` → `propsTick` → `lvlRender`.
+`src/game/chraction.c` carried ours' D441 zero-extend `(struct patrol_path
+*)(uintptr_t)(u32)(pathid)` — base-0-only (the resolver kept ours because ours
+does not *truncate*, it zero-extends, which is only correct with
+`PORT_ADDR_BASE == 0`). Adopted theirs' rebase: `PORT_N64PTR(struct patrol_path,
+pathid)` (identity at base 0; `portN64ToHost` maps the DRAM slot into the
+window on the Mac; `pathid == 0` yields NULL, same as the old cast). Rule-2
+class §A1 (address-carry at the game-side carrier, per D584's reasoning).
+Windows build re-verified clean. Remaining `(uintptr_t)(u32)` D441 sites stay
+under the task-6 audit until the sweep reaches them.

@@ -4996,7 +4996,7 @@ bool if_actor_able_set_on_path(ChrRecord *self, s32 pathid)
     if (pathid && chrIsNotDeadOrShot(self))
     {
 #ifdef PORT
-        set_actor_on_path(self, (struct patrol_path *)(uintptr_t)(u32)(pathid));  /* D441: zero-extend s32-held DRAM ptr */
+        set_actor_on_path(self, PORT_N64PTR(struct patrol_path, pathid));  /* D587: s32-held DRAM patrol-path slot; PORT_N64PTR rebases on macos (identity at base 0) */
 #else
         set_actor_on_path(self, pathid);
 #endif
