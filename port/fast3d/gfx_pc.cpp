@@ -1403,6 +1403,24 @@ static void import_texture(int i, int tile, bool importReplacement) {
             ((rdp.texture_tile[tile].lrs - rdp.texture_tile[tile].uls) >> 2) + 1,
             ((rdp.texture_tile[tile].lrt - rdp.texture_tile[tile].ult) >> 2) + 1,
             pal[0], pal[1], pal[2], pal[3]);
+        /* D589: raw-vs-normalized source discriminator (diagnostic-only, in
+         * the GE_TEXDUMP log family; the rNNN bins dump the NORMALIZED
+         * pointer, so a pool-region import classified as a C array dumps a
+         * bswapped copy and reads as a clean rev32 against the raw pool even
+         * when the pool itself is byte-identical cross-platform). carray is
+         * the gfx_tex_source_is_c_array verdict on orig_addr; raw8/norm8 are
+         * the first 8 bytes of each view. */
+        {
+            char hex[64];
+            int hi = 0;
+            for (int k = 0; k < 8 && k < (int)loaded_texture.size_bytes; k++)
+                hi += sprintf(hex + hi, " %02x", ((const uint8_t*)orig_addr)[k]);
+            for (int k = 0; k < 8 && k < (int)loaded_texture.size_bytes; k++)
+                hi += sprintf(hex + hi, "n %02x", loaded_texture.addr[k]);
+            sysLogPrintf(LOG_NOTE,
+                "GE_TEXN[%d] carray=%d raw8=%s norm8=%s", tdc - 1,
+                gfx_tex_source_is_c_array(orig_addr) ? 1 : 0, hex, hex);
+        }
         /* GE_TEXRAW=1 additionally writes the raw source bytes handed to the
          * importer (texdump/rNNN_f<fmt>_s<siz>_<w>x<h>.bin) -- lets a decode
          * bug be told apart from a source-data bug offline (D183). */
