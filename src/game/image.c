@@ -300,6 +300,32 @@ s32 texInflateZlib(u8 *src, u8 *dst, s32 arg2, s32 forcenumimages, struct texpoo
 
         decompressdata(img_curpos, &scratch2, (struct huft *)&scratch);
         imagebytesout = texAlignIndices(scratch2, width, height, format, &dst[totalbytesout]);
+#ifdef PORT
+        /* D589 pin probe: companion to the non-zlib D589SRC/D589DST dumps --
+         * for the first ~60 zlib texture files, print the first 32 bytes of
+         * the DECOMPRESSED scratch and of the POOL just written, so a
+         * same-seed A/B localizes whether a platform divergence enters at
+         * the zlib output, the pool write, or after the write (memory view).
+         * Diagnostic-only, inert unless GE_ZLIBDUMP is set; print only. */
+        if (j == 0)
+        {
+            static int s_zdump = -1;
+            if (s_zdump < 0)
+                s_zdump = getenv("GE_ZLIBDUMP") ? 60 : 0;
+            if (s_zdump-- > 0)
+            {
+                int k;
+                osSyncPrintf("ZDUMP texnum=%d fmt=%d w=%d h=%d scratch=",
+                             (int)arg4->rightpos->texturenum, (int)format, (int)width, (int)height);
+                for (k = 0; k < 32; k++)
+                    osSyncPrintf(" %02x", (unsigned)scratch2[k]);
+                osSyncPrintf(" pool=");
+                for (k = 0; k < 32; k++)
+                    osSyncPrintf(" %02x", (unsigned)dst[totalbytesout + k]);
+                osSyncPrintf("\n");
+            }
+        }
+#endif
         texSetBitstring(rzipGetSomething());
 
         if ((arg2 == 1) && (forcenumimages > 0))
