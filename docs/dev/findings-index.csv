@@ -449,4 +449,4 @@ D590,FIXED,"Windows x86_64 deterministic SIGSEGV in load_bg_file (bg-load worker
 D591,FIXED,arm64 macOS fast3d mis-classifies every DRAM/cart texture source as a “C-compiled array” and byte-swaps it —,FIXED + Mac A/B VERIFIED 2026-10-08 (macos branch; 9c59cbe7) —
 D592,CLOSED,"arm64 macOS — the ""rock striping"" (the remaining cross-platform frame diff after the D591 byte-order fix) is a VHF-metric FALSE-POSITIVE, not a GL-layer defect.",CLOSED (non-issue) 2026-10-08 (macos branch; VHF-metric false-positive —
 D593,OPEN,"Windows x86_64 — an occasional render-thread stall fired the kernel's ""no frame rendered for N ms"" watchdog (observed once, 8001 ms, on an NVIDIA RTX 5090 duri…",OPEN 2026-10-08 (Windows; single observation; repro + root-cause owed)
-D594,OPEN,arm64 macOS — partial input:,OPEN 2026-10-08 (macos branch; root-cause owed; GE_KEYLOG probe next; not blocking D592 (closed) or D591 (verified))
+D594,OPEN,arm64 macOS — partial input:,"OPEN 2026-10-08 (macos branch; GE_KEYLOG probe implemented + Windows-validated, the Mac run is next; not blocking D592 (closed) or D591 (verified))"

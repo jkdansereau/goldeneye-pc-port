@@ -18692,7 +18692,7 @@ prerequisite for a meaningful dam gate, and is owed with Task 4.
 | D591 | **arm64 macOS fast3d mis-classifies every DRAM/cart texture source as a “C-compiled array” and byte-swaps it — the rev32 behind the D589 confetti. `gfx_tex_source_is_c_array` (`port/fast3d/gfx_pc.cpp`) stripped `PORT_ADDR_BASE` before comparing to host-space `PORT_DRAM_V1/K0_BASE` bounds; at `PORT_ADDR_BASE==0` the two spaces coincide (accidentally correct) but at 16 TiB (arm64 macOS) every in-window source falls through to the C-array default and `gfx_tex_normalize_source` bswaps it. Decode-time pool is 134/134 byte-identical Mac/Win; the reversal is import-time only. Fix = compare the host pointer directly (drop the subtraction), port-layer only, no-op at base 0. Win verified byte-identical (400/400 r-bins + PPM unchanged); **Mac A/B now verified** (carray=0, raw8 matches Win, rev32 gone).** — full `## D591` entry at file tail | FIXED + Mac A/B VERIFIED 2026-10-08 (macos branch; `9c59cbe7`) — byte order confirmed gone on the Mac; the remaining D589 scatter is the second cause D592 |
 | D592 | **arm64 macOS — the "rock striping" (the remaining cross-platform frame diff after the D591 byte-order fix) is a VHF-metric FALSE-POSITIVE, not a GL-layer defect. The CPU texel bytes, the GL sampler state, and the NPOT mip level counts are all byte-identical Win/Mac (the `GE_TEXSTATE` probe: the Metal backend builds the full NPOT mip chain, the aniso extension is present on both, and the NPOT rock texture gets min=trilinear/mag=linear/aniso=4 on both sides); a 0-pink scan confirmed D591 held; and the maintainer's live Mac look showed the Dam rendering clean (no visible striping, ammo counter not pink, F10 menu fine). The "most-striped" cell was smooth-shaded rock grain, not a periodic row-stripe. The NPOT `glGenerateMipmap` guard + companion single-level sampler fix (`9bed5904` / `82dbea9c`) were reverted as dead weight (`b80dcd08`, which also strips the `GE_TEXSTATE` probe).** — full `## D592` entry at file tail | CLOSED (non-issue) 2026-10-08 (macos branch; VHF-metric false-positive — sampler state + NPOT mip levels byte-identical Win/Mac, maintainer live Mac look clean, 0 pink; NPOT guard `9bed5904` + companion `82dbea9c` reverted `b80dcd08`; `GE_TEXSTATE` stripped; the genuine symptom was D591, fixed. The D592 live look was mouse-look-only due to D594) |
 | D593 | **Windows x86_64 — an occasional render-thread stall fired the kernel's "no frame rendered for N ms" watchdog (observed once, 8001 ms, on an NVIDIA RTX 5090 during a `GE_TEXDUMP`/`GE_TEXRAW` heavy-I/O debug run; pre-existing, NOT the D591 x86_64 no-op). Tracked, not yet root-caused (probe I/O load vs a genuine render-thread hang).** — full `## D593` entry at file tail | OPEN 2026-10-08 (Windows; single observation; repro + root-cause owed) |
-| D594 | **arm64 macOS — partial input: mouse-look (relative motion) + F10 work, but WASD/arrows and mouse *buttons* do not, and the cursor "exits" the window. A standard-SDL2 input path with no macOS-specific breakage; root-cause owed (a `GE_KEYLOG` probe is next — log which SDL key/motion/button events actually reach the game).** — full `## D594` entry at file tail | OPEN 2026-10-08 (macos branch; root-cause owed; `GE_KEYLOG` probe next; not blocking D592 (closed) or D591 (verified)) |
+| D594 | **arm64 macOS — partial input: mouse-look (relative motion) + F10 work, but WASD/arrows and mouse *buttons* do not, and the cursor "exits" the window. Prime suspect: the game's keyboard/mouse **poll** (`SDL_GetKeyboardState`/`SDL_GetMouseState` in `inputComputePadSlot`) runs on the **scheduler thread**, but on macOS SDL event delivery is main-thread-only (the render-thread pump is disabled), so the scheduler-thread poll may never see the state the main-thread pump updates — which is why event-driven F10 works but the polled WASD / mouse buttons don't. Root-cause owed via the `GE_KEYLOG` probe (now implemented, two sites: main-thread event log + scheduler-thread poll log).** — full `## D594` entry at file tail | OPEN 2026-10-08 (macos branch; `GE_KEYLOG` probe implemented + Windows-validated, the Mac run is next; not blocking D592 (closed) or D591 (verified)) |
 
 ## D584: arena-start leg fixed; next arm64 truncation family is the D441 s32-held DRAM pointer slots — PARTIAL 2026-10-07 (macos branch)
 
@@ -19512,20 +19512,41 @@ While doing the D592 live Mac look (a **native** macOS Terminal.app launch of
   gap or a focus subtlety); (c) mouse-*button* events being suppressed in
   relative mode.
 
-### Next (owed)
-- Add a small env-gated `GE_KEYLOG` probe (port layer, `input.c`): log every
-  `SDL_KEYDOWN`/`KEYUP`, `SDL_MOUSEMOTION` (rel/abs), and
-  `SDL_MOUSEBUTTONDOWN`/`UP` event with its key/scancode/type, so we can see
-  exactly which events reach the game. Have the maintainer run it (native
-  launch), press WASD + click + turn the mouse, and read the log:
-  - KEYDOWNs for A/W/S/D **are** logged but nothing moves → the
-    keys→stick/step **mapping** is the gap.
-  - They are **not** logged (but F10 is) → a per-key delivery/focus issue.
-  - Mouse **BUTTON** events absent but **MOTION** present → the relative-mode
-    button path on macOS.
+### Root-cause candidate (structural, 2026-10-08)
+The game's keyboard/mouse **poll** (`SDL_GetKeyboardState` / `SDL_GetMouseState`
+in `inputComputePadSlot`, `input.c`) runs on the **scheduler thread**
+(`osContStartReadData → inputComputePad`, `input.c:767`). On macOS the
+render-thread SDL pump is **disabled** (`gfx_sdl2.cpp`: AppKit requires polling
+on the main thread, so `gfx_sdl_handle_events` returns immediately) and all
+SDL event delivery is **main-thread-only** — the main-thread pump
+(`videoPumpEvents`, `video.c`) handles the *events* (F10, ESC, window, mouse-
+button for click-to-lock) but **not** the held-key poll. So the scheduler-
+thread `SDL_GetKeyboardState`/`SDL_GetMouseState` may read stale/zero state
+that the main-thread pump is the only thing updating — which would explain why
+**F10 (an event on the main thread) works but WASD / mouse buttons (a poll on
+the scheduler thread) do not**, while relative mouse-look (a different, shared
+mechanism) still works. Prime suspect; `GE_KEYLOG` (below) confirms.
+
+### Probe (`GE_KEYLOG`) — IMPLEMENTED 2026-10-08 (port layer, two sites)
+Two env-gated, default-off loggers write to `./ge_keylog.txt` (validated on
+Windows): `geKeyLogEvent` in `video.c` logs each `SDL_KEYDOWN`/`KEYUP`/
+`SDL_MOUSEBUTTONDOWN`/`UP` on the **main thread** (`E main …`); `geKeyLogPoll`
+in `input.c` logs the scheduler-thread **poll**'s A/W/S/D + LMB/RMB on change
+(`P sched …`). Run it natively on the Mac (`GE_KEYLOG=1 ./build-mac/ge007.aarch64
+-level_33`), press WASD + click, then read the log:
+- `E main KEYDOWN` for W/A/S/D **present** but `P sched A/W/S/D` stays 0 → the
+cross-thread poll is the bug (scheduler thread never sees the main-thread
+  keyboard/mouse state). Fix: read the poll on the main thread (or pass the
+  state across), port-layer only.
+- No `E main KEYDOWN` for W/A/S/D (but F10's arrives) → a per-key
+delivery/focus issue (the window isn't the AppKit key window for regular keys).
+- `P sched` shows the keys but nothing moves → the keys→stick mapping is the gap.
+- `GE_KEYLOG` is registered in [`GE-PROBE-CATALOG.md`](GE-PROBE-CATALOG.md) as
+  **STRIP before main** (a one-off D594 diagnostic, no shipping value).
 - Cross-tag D592 (the D592 live look was mouse-look-only *because of* D594;
   D592 is still closed on its own byte-level evidence).
 
 ### Status
-OPEN (root-cause owed; `GE_KEYLOG` probe next). Not blocking D592 (closed) or
-the D591 byte-order fix (verified).
+OPEN (root-cause owed; `GE_KEYLOG` probe implemented + Windows-validated, the
+Mac run is the next step). Not blocking D592 (closed) or the D591 byte-order
+fix (verified).

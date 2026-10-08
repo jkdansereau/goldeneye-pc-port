@@ -1261,6 +1261,28 @@ void videoStartFrame(void)
  * requires this main-thread pump, so fast3d's render-thread event handler is
  * disabled there; on other platforms it remains as a backstop.
  */
+/* D594 probe (GE_KEYLOG): log the SDL input *events* that reach the main
+ * (host) thread's pump to ./ge_keylog.txt. Paired with the scheduler-thread
+ * poll log in input.c, it shows whether key/mouse-button events arrive on
+ * macOS at all, and whether the game's per-frame poll (a *different* thread)
+ * ever sees them. Env-gated; no behavior change when GE_KEYLOG is unset.
+ * Strip: delete this helper + its single call in videoPumpEvents. */
+static void geKeyLogEvent(const SDL_Event *e) {
+    if (!getenv("GE_KEYLOG")) return;
+    static FILE *fp = NULL;
+    if (!fp) { fp = fopen("ge_keylog.txt", "a"); if (!fp) return; setvbuf(fp, NULL, _IOLBF, 0); }
+    if (e->type == SDL_KEYDOWN)
+        fprintf(fp, "E main  KEYDOWN      sym=0x%x scan=%u repeat=%d\n", e->key.keysym.sym, e->key.keysym.scancode, e->key.repeat);
+    else if (e->type == SDL_KEYUP)
+        fprintf(fp, "E main  KEYUP        sym=0x%x scan=%u\n", e->key.keysym.sym, e->key.keysym.scancode);
+    else if (e->type == SDL_MOUSEBUTTONDOWN)
+        fprintf(fp, "E main  MOUSEBT-DOWN button=%u\n", e->button.button);
+    else if (e->type == SDL_MOUSEBUTTONUP)
+        fprintf(fp, "E main  MOUSEBT-UP   button=%u\n", e->button.button);
+    /* SDL_MOUSEMOTION deliberately not logged (flood; mouse-look is the
+     * known-good path, so its motion is not the D594 question). */
+}
+
 void videoPumpEvents(void)
 {
     if (!initDone) {
@@ -1275,6 +1297,7 @@ void videoPumpEvents(void)
 
     SDL_Event ev;
     while (SDL_PollEvent(&ev)) {
+        geKeyLogEvent(&ev);   /* D594 probe: which events reach the main thread */
         switch (ev.type) {
         case SDL_AUDIODEVICEREMOVED:
             /* D470: an open output device vanished; audio.c falls back to default. */

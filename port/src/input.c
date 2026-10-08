@@ -2108,6 +2108,25 @@ unsigned inputComputePad(int idx, signed char *stick_x, signed char *stick_y)
     return r;
 }
 
+/* D594 probe (GE_KEYLOG): log what the *scheduler-thread* per-frame poll
+ * actually sees for A/W/S/D + the mouse buttons, to ./ge_keylog.txt (the
+ * same file as the main-thread event log in video.c; O_APPEND lines stay
+ * whole). Logs only on state change so a 60 fps poll does not flood.
+ * Env-gated; no behavior change when GE_KEYLOG is unset.
+ * Strip: delete this helper + its single call in inputComputePadSlot. */
+static void geKeyLogPoll(const Uint8 *ks, Uint32 mb) {
+    if (!getenv("GE_KEYLOG")) return;
+    static int pA=-1, pW=-1, pS=-1, pD=-1, pL=-1, pR=-1;
+    int A = ks[SDL_SCANCODE_A], W = ks[SDL_SCANCODE_W],
+        S = ks[SDL_SCANCODE_S], D = ks[SDL_SCANCODE_D];
+    int L = (mb & SDL_BUTTON(1)) != 0, R = (mb & SDL_BUTTON(2)) != 0;
+    if (A==pA && W==pW && S==pS && D==pD && L==pL && R==pR) return;
+    pA=A; pW=W; pS=S; pD=D; pL=L; pR=R;
+    static FILE *fp = NULL;
+    if (!fp) { fp = fopen("ge_keylog.txt", "a"); if (!fp) return; setvbuf(fp, NULL, _IOLBF, 0); }
+    fprintf(fp, "P sched A=%d W=%d S=%d D=%d LMB=%d RMB=%d\n", A, W, S, D, L, R);
+}
+
 static unsigned inputComputePadSlot(int idx, signed char *stick_x, signed char *stick_y)
 {
     unsigned button = 0;
@@ -2210,6 +2229,7 @@ static unsigned inputComputePadSlot(int idx, signed char *stick_x, signed char *
     if (idx == 0 && !inputMpPadsOwnP1()) {
         const Uint8 *ks = SDL_GetKeyboardState(NULL);
         Uint32 mb = mouseEnabled ? SDL_GetMouseState(NULL, NULL) : 0;
+        geKeyLogPoll(ks, mb);   /* D594 probe: what the scheduler-thread poll sees */
         int menuMode = (current_menu != GE_MENU_RUN_STAGE &&
                         current_menu != GE_MENU_INVALID);
 
