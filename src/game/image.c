@@ -2750,17 +2750,19 @@ void texLoad(s32 *updateword, struct texpool *pool)
             pool->leftpos += bytesout;
 
 #ifdef PORT
-            /* D589 L2 probe (GE_TEXP-gated): pool-cursor state after each
-             * pool write, for the first ~8 loads. Relative offsets
+            /* D589 L2 probe (GE_TEXP-gated): pool-cursor state after each pool
+             * write, FULL SEQUENCE (one line per pool load; the env var is
+             * the gate). `seq` makes the log line indexable: the first
+             * line that differs between two runs/platforms IS the
+             * divergence point (load index + texnum). Relative offsets
              * (leftpos-start / rightpos-end) are the cross-platform-
              * comparable state; the raw pointers expose any arm64
              * texpool/mempool widening or second-writer drift. */
             if (getenv("GE_TEXP"))
             {
-                static int s_texp = 8;
-                if (s_texp-- > 0)
-                    osSyncPrintf("TEXP texnum=%d bytesout=%d pool=%p start=%p end=%p leftpos=%p(+%d) rightpos=%p(-%d) tex@%p fmt=%d maxlod=%d w=%d h=%d\n",
-                                 (int)g_TexNumToLoad, (int)bytesout, (void *)pool, (void *)pool->start,
+                static int s_texpseq = 0;
+                osSyncPrintf("TEXP seq=%d texnum=%d bytesout=%d pool=%p start=%p end=%p leftpos=%p(+%d) rightpos=%p(-%d) tex@%p fmt=%d maxlod=%d w=%d h=%d\n",
+                             ++s_texpseq, (int)g_TexNumToLoad, (int)bytesout, (void *)pool, (void *)pool->start,
                                  (void *)pool->end, (void *)pool->leftpos,
                                  (int)((u8 *)pool->leftpos - (u8 *)pool->start),
                                  (void *)pool->rightpos,

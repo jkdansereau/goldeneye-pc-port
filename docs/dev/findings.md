@@ -18687,7 +18687,7 @@ prerequisite for a meaningful dam gate, and is owed with Task 4.
 | D586 | **Apple `gen_macho_syms.py --base` parse was dead code (undefined `args`), the shifted literals emitted bare (assembler "expected newline"), and the generated `.s` dir missing on a fresh macOS build dir — arm64 macOS build now completes and boots (self-test ALL PASS, 600+ frames, no SIGSEGV)** — full `## D586` entry at file tail | FIXED 2026-10-07 (macos branch) |
 | D587 | **macos sweep: 9 of the first 13 levels SIGSEGV at one site — `if_actor_able_set_on_path` derefs the raw N64 patrol-path address in the s32 `pathid` slot (ours' D441 zero-extend is base-0-only); adopted theirs' `PORT_N64PTR` rebase** — full `## D587` entry at file tail | FIXED 2026-10-07 (macos branch) |
 | D588 | **Windows x86_64 SIGSEGV (deterministic 3/3) in `texReadBits` under `lvlStageLoad`: the #95 `texSetBitstring` re-base maps the native worker-thread stack (low-32 in the D131 image-rel range `[0x40M,0x70M)`) onto the PE image; fix = full pointer-width arg (`u8 *`) + widen `rzipGetSomething()` to `u8 *` on the PORT build (N64-identity, Mac-neutral)** — full `## D588` entry at file tail | FIXED 2026-10-07 (macos branch) |
-| D589 | **macOS arm64: wide-pixel (32-bit RGBA / 16-bit) textures render as colourful static / confetti (the Surface 1/2 billboard trees) while x86_64 renders them correctly. Aligned A/B (same seed+level, common import prefix) shows the arm64 texpool/upload-source bytes are a per-32-bit-word reversal (`rev32`) of x86_64's wherever content aligns; the TLUT/palette is byte-identical, so the defect is in the texel byte order, not the palette. Per the D219 contract the 32-bit family must hold native host-order words (`import_texture_rgba32` applies `PD_BE32`) — on arm64 the pool is holding the reversed (big-endian) order. Not yet pinned to the writing line (two candidates: a big-endian write into the 32-bit pool, or the pccg-sidecar / runtime-bitstream source region mis-addressed on the 16 TiB image-rel, D131 class).** — full `## D589` entry at file tail | DIAGNOSED 2026-10-07 (macos branch; root-cause line + fix owed); offline L1/L2 2026-10-08: ASCII tell retired (4-bit CI packing), tdc-index pairing invalid (464/800 names diverged); **L2 Mac leg done 2026-10-08: first-8 pool-cursor loads + `sizeof` identical Mac/Win (only `long` 8v4 differs) — pool/allocator state is NOT the divergence, rev32 story further weakened; next = L3 (K0/V1 dual-view mirror check at import time)** |
+| D589 | **macOS arm64: wide-pixel (32-bit RGBA / 16-bit) textures render as colourful static / confetti (the Surface 1/2 billboard trees) while x86_64 renders them correctly. Aligned A/B (same seed+level, common import prefix) shows the arm64 texpool/upload-source bytes are a per-32-bit-word reversal (`rev32`) of x86_64's wherever content aligns; the TLUT/palette is byte-identical, so the defect is in the texel byte order, not the palette. Per the D219 contract the 32-bit family must hold native host-order words (`import_texture_rgba32` applies `PD_BE32`) — on arm64 the pool is holding the reversed (big-endian) order. Not yet pinned to the writing line (two candidates: a big-endian write into the 32-bit pool, or the pccg-sidecar / runtime-bitstream source region mis-addressed on the 16 TiB image-rel, D131 class).** — full `## D589` entry at file tail | DIAGNOSED 2026-10-07 (macos branch; root-cause line + fix owed); offline L1/L2 2026-10-08: ASCII tell retired (4-bit CI packing), tdc-index pairing invalid (464/800 names diverged); **L2 Mac leg done 2026-10-08: matches through load 8 (first-8 pool-cursor loads + `sizeof` identical Mac/Win; only `long` 8v4 differs) — allocator NOT yet retired; next = full-sequence `GE_TEXP` sweep + self-determinism check, then the first diverging load (incl. the uninitialised-read suspect), L3 only if it points at a view/mirror problem** |
 | D590 | **Windows x86_64 deterministic SIGSEGV in `load_bg_file` (bg-load worker thread, 4/4 incl. a plain run) — the D588 bug class at a different site: `load_bg_file` reads the stack `header` array (full-width host `bg_addr_t` on PORT) through `PORT_N64PTR`, which truncates to 32 bits and re-maps the worker-stack address onto the PE image (`fault = imagebase + (low32 − 0x40000000)`); fix = drop `PORT_N64PTR` for the full-width operands (`ptr_bg_data`/`ptr_bgdata_offsets`/`gptr_stan`) — plain casts, N64-identity; 5/5 Dam runs exit 0; `PORT_ADDR_STRICT` Dam run clean (path-coverage caveat)** — full `## D590` entry at file tail | FIXED 2026-10-08 (macos branch) |
 
 ## D584: arena-start leg fixed; next arm64 truncation family is the D441 s32-held DRAM pointer slots — PARTIAL 2026-10-07 (macos branch)
@@ -18962,8 +18962,8 @@ unreachable — no new A/B):**
   334 differ in content. Pairing by tdc index is invalid until the import
   lists are aligned; any byte-level "rev32" comparison made on mis-paired
   bins proves nothing.
-- **L2 (pool-cursor state) — RESOLVED 2026-10-08, both legs: the pool
-  state is NOT the divergence.** A `GE_TEXP`-gated probe in `texLoad`
+- **L2 (pool-cursor state) — 2026-10-08, both legs run: the pool state
+  MATCHES THROUGH LOAD 8; the allocator half is NOT yet retired.** A `GE_TEXP`-gated probe in `texLoad`
   (image.c, after the pool write) dumps the pool cursors + the just-
   written tex header for the first 8 loads, plus a `GE_SIZEOF` startup
   line (`port/src/main.c`: struct tex/texpool + native scalar widths).
@@ -18982,13 +18982,17 @@ unreachable — no new A/B):**
   both (the D457 widening); the only ABI-width difference is `long`
   (8 arm64 / 4 x86_64), which neither struct contains. Artifacts:
   `scratch/d589-dam/{mac-texp,win-texp1500}/`.
-  **Consequence: the allocator/pool-state half of the rev32 story
-  retires — the divergence is after the first 8 loads / at import-time
-  reads, i.e. L3 (the K0/V1 dual-view mirror check at import time) is
-  next.** Caveat: this covers only the first 8 loads; the earlier
-  224/400 texdump-bin `size_bytes` divergence happens later in the
-  sequence, so a full-sequence cursor sweep is still owed before re-
-  doing the texdump A/B.
+  **Consequence: the pool/allocator state MATCHES THROUGH LOAD 8 — the
+  divergence is later in the sequence / at import-time reads. Not
+  retired, only not-yet-reached: the earlier 224/400 texdump-bin
+  `size_bytes` divergence happens later, so a full-sequence cursor sweep
+  (the raised `GE_TEXP` cap, self-determinism first — the loads run on
+  the bg-load worker thread, so a platform that differs from its *own*
+  second run makes every cross-platform diff meaningless) is owed
+  before L3 or any texdump A/B. If the first diverging load is found,
+  also check its decode for uninitialised-byte consumption (the 1×1
+  texnum=1608 zlib scratch showed stale stack garbage in bytes 1–31 —
+  a classic cross-platform difference source), before L3 (K0/V1).
 
 Cross-tag D219 (the wide-pixel byte-order contract), D159 (the sibling
 odd-row pre-swap class, `#ifdef PORT` no-op in `image.c`), D131 (image-rel
