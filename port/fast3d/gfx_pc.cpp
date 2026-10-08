@@ -832,10 +832,20 @@ void gfx_texture_cache_delete_range(const uint8_t* start, const uint8_t* end) {
 // texels (0xED0F...) decode from the swapped pairs (0x4FCC/0xCC4F) as bright
 // green/pink — the garbled Rareware-logo pixels.
 static bool gfx_tex_source_is_c_array(const uint8_t* addr) {
-    // Ranges are N64-space, so strip the window base first (identity at
-    // PORT_ADDR_BASE==0, where the ranges are the raw addresses).
-    const uintptr_t a = (uintptr_t)addr - (uintptr_t)PORT_ADDR_BASE;
-    if (a >= 0x10000000u && a < 0x20000000u) return false; // cart map + sidecar
+    // All boundaries are HOST-space (PORT_DRAM_V1_BASE / PORT_DRAM_K0_BASE
+    // already include PORT_ADDR_BASE, see port/include/portaddr.h), so
+    // compare the host pointer directly. D591 (docs/dev/findings.md):
+    // this used to strip PORT_ADDR_BASE first, putting `a` in N64 raw
+    // space (0x70xxxxxx) and comparing it against host-space bounds
+    // (0x100070000000 on arm64 macOS). Invisible at PORT_ADDR_BASE==0
+    // (x86_64, the two spaces coincide); on arm64 macOS every DRAM / cart
+    // source then failed all three range checks and fell through to
+    // `return true`, so fast3d bswapped (PD_BE32 copy) every texture
+    // source -- a clean rev32 of the whole texture pool (garbled walls,
+    // pink ammo HUD; the D219/M-114 symptom class).
+    const uintptr_t a = (uintptr_t)addr;
+    if (a >= (uintptr_t)PORT_ADDR_BASE + 0x10000000 &&
+        a < (uintptr_t)PORT_ADDR_BASE + 0x20000000) return false; // cart map + sidecar
     // V1 dram + KSEG0 mirror: the two mapped views (port/src/dram.c). D441:
     // was `a >= V1 && a < 0x90000000`, which went empty with the arena at
     // 0x90000000 and bswapped every DRAM texture (mirrored texel pairs).
