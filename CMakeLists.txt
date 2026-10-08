@@ -511,11 +511,17 @@ if(APPLE)
   if(GE_HIGHARENA_BASE)
     set(_dram_syms_pp_def "-DPORT_DRAM_V1_BASE=${GE_HIGHARENA_BASE}")
   endif()
+  # D579: the COMMAND list must stay one CMake argument per argv element:
+  # quoting the whole "cc -E -I..." as ONE string works on Windows (cmd
+  # parses the command line) but /bin/sh on macOS/Linux treats the entire
+  # string as a single filename ("No such file or directory").
   add_custom_command(
     OUTPUT "${SRC_DRAM_SYMS_EXPANDED}"
-    COMMAND "${CMAKE_C_COMPILER} -E -I${CMAKE_SOURCE_DIR}/port/include ${_dram_syms_pp_def}"
+    COMMAND "${CMAKE_C_COMPILER}" "-E"
+            "-I${CMAKE_SOURCE_DIR}/port/include"
+            ${_dram_syms_pp_def}
             "${SRC_DRAM_SYMS_INPUT}"
-            -o "${SRC_DRAM_SYMS_EXPANDED}"
+            "-o" "${SRC_DRAM_SYMS_EXPANDED}"
     DEPENDS "${SRC_DRAM_SYMS_INPUT}"
             "${CMAKE_SOURCE_DIR}/port/include/portaddr.h"
     VERBATIM)
