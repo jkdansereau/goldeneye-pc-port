@@ -18687,10 +18687,10 @@ prerequisite for a meaningful dam gate, and is owed with Task 4.
 | D586 | **Apple `gen_macho_syms.py --base` parse was dead code (undefined `args`), the shifted literals emitted bare (assembler "expected newline"), and the generated `.s` dir missing on a fresh macOS build dir — arm64 macOS build now completes and boots (self-test ALL PASS, 600+ frames, no SIGSEGV)** — full `## D586` entry at file tail | FIXED 2026-10-07 (macos branch) |
 | D587 | **macos sweep: 9 of the first 13 levels SIGSEGV at one site — `if_actor_able_set_on_path` derefs the raw N64 patrol-path address in the s32 `pathid` slot (ours' D441 zero-extend is base-0-only); adopted theirs' `PORT_N64PTR` rebase** — full `## D587` entry at file tail | FIXED 2026-10-07 (macos branch) |
 | D588 | **Windows x86_64 SIGSEGV (deterministic 3/3) in `texReadBits` under `lvlStageLoad`: the #95 `texSetBitstring` re-base maps the native worker-thread stack (low-32 in the D131 image-rel range `[0x40M,0x70M)`) onto the PE image; fix = full pointer-width arg (`u8 *`) + widen `rzipGetSomething()` to `u8 *` on the PORT build (N64-identity, Mac-neutral)** — full `## D588` entry at file tail | FIXED 2026-10-07 (macos branch) |
-| D589 | **macOS arm64: wide-pixel (32-bit RGBA / 16-bit) textures render as colourful static / confetti (the Surface 1/2 billboard trees) while x86_64 renders them correctly. The "pool holds the rev32" line is SUPERSEDED: the decode-time pool is 134/134 byte-identical Mac/Win (the writer side is clean); the rev32 happens at the *import* — fast3d's `gfx_tex_source_is_c_array` mis-classifies every DRAM/cart source as a C-compiled array on arm64 macOS (host/raw address-space mixup) and `gfx_tex_normalize_source` bswaps it. See D591 for the root-cause line + fix (`9c59cbe7`), now **Mac A/B verified** (carray=0, decoded texels no longer reversed). BUT the frame still diverges ~31.8% (broad scene scatter, HUD clean, no pink) from a SECOND cause — the cross-platform import-order divergence, **D592**. D589 stays OPEN on D592.** — full `## D589` entry at file tail | PARTIAL 2026-10-08 (macos branch; byte order fixed+verified = D591; SECOND CAUSE OPEN = D592 import-order divergence — D589 stays open) |
+| D589 | **macOS arm64: wide-pixel (32-bit RGBA / 16-bit) textures render as colourful static / confetti (the Surface 1/2 billboard trees) while x86_64 renders them correctly. The "pool holds the rev32" line is SUPERSEDED: the decode-time pool is 134/134 byte-identical Mac/Win (the writer side is clean); the rev32 happens at the *import* — fast3d's `gfx_tex_source_is_c_array` mis-classifies every DRAM/cart source as a C-compiled array on arm64 macOS (host/raw address-space mixup) and `gfx_tex_normalize_source` bswaps it. See D591 for the root-cause line + fix (`9c59cbe7`), now **Mac A/B verified** (carray=0, decoded texels no longer reversed). BUT the frame still diverges (the rock striping) from a SECOND cause — a GL-layer divergence (GL texture-object / mipmap / sampling, downstream of byte-identical fast3d texels), **D592** (the initial "import-order" framing was a camera-dependent red herring, later DISPROVEN). D589 stays OPEN on D592.** — full `## D589` entry at file tail | PARTIAL 2026-10-08 (macos branch; byte order fixed+verified = D591; SECOND CAUSE OPEN = D592 (GL-layer divergence; decode/d75/import-order disproven) — D589 stays open) |
 | D590 | **Windows x86_64 deterministic SIGSEGV in `load_bg_file` (bg-load worker thread, 4/4 incl. a plain run) — the D588 bug class at a different site: `load_bg_file` reads the stack `header` array (full-width host `bg_addr_t` on PORT) through `PORT_N64PTR`, which truncates to 32 bits and re-maps the worker-stack address onto the PE image (`fault = imagebase + (low32 − 0x40000000)`); fix = drop `PORT_N64PTR` for the full-width operands (`ptr_bg_data`/`ptr_bgdata_offsets`/`gptr_stan`) — plain casts, N64-identity; 5/5 Dam runs exit 0; `PORT_ADDR_STRICT` Dam run clean (path-coverage caveat)** — full `## D590` entry at file tail | FIXED 2026-10-08 (macos branch) |
 | D591 | **arm64 macOS fast3d mis-classifies every DRAM/cart texture source as a “C-compiled array” and byte-swaps it — the rev32 behind the D589 confetti. `gfx_tex_source_is_c_array` (`port/fast3d/gfx_pc.cpp`) stripped `PORT_ADDR_BASE` before comparing to host-space `PORT_DRAM_V1/K0_BASE` bounds; at `PORT_ADDR_BASE==0` the two spaces coincide (accidentally correct) but at 16 TiB (arm64 macOS) every in-window source falls through to the C-array default and `gfx_tex_normalize_source` bswaps it. Decode-time pool is 134/134 byte-identical Mac/Win; the reversal is import-time only. Fix = compare the host pointer directly (drop the subtraction), port-layer only, no-op at base 0. Win verified byte-identical (400/400 r-bins + PPM unchanged); **Mac A/B now verified** (carray=0, raw8 matches Win, rev32 gone).** — full `## D591` entry at file tail | FIXED + Mac A/B VERIFIED 2026-10-08 (macos branch; `9c59cbe7`) — byte order confirmed gone on the Mac; the remaining D589 scatter is the second cause D592 |
-| D592 | **macOS arm64 texture *import order* diverges from x86_64 Windows — the rNNN texdump index is a per-run *positional* counter (the Nth import event), so cross-platform rNNN bins are not alignable. After the D591 byte-order fix the same seeded Dam still diverges ~31.8% at the pixel level: broad whole-scene scatter (per-cell 0–73%, worst top-right), HUD clean, NO pink/magenta on either side. Same *set* of textures (decoded-shape multiset 1166/1167; the Mac imports 10 fewer 16-bit/`f2`) in a *different* order (identical through r000–r098, then scrambled). Root (bg-load worker ordering / import-position binding / the 10 missing `f2`) not yet pinned.** — full `## D592` entry at file tail | OPEN 2026-10-08 (macos branch; second cause keeping D589 open) |
+| D592 | **arm64 macOS — the remaining cross-platform frame diff (the "rock striping") is *downstream of byte-identical fast3d texels*. The D591 byte-order fix is verified (rev32 gone), yet the same scene still differs: the Mac renders the rock with a regular interleaved striping while Windows is clean. Byte comparison keyed by the stable RAW source address (new `GE_TEXDUMPROW` / `GE_TEXN`+d75 probes) proves the decode / normalize / D75-swap path is clean — the D75 odd-row swap is 0 on both platforms, the source blobs are 128/128 identical, and the exact `glTexImage2D` input (GL-level PPMs) is 400/400 identical. So the cause is in the GL texture-object / mipmap / sampling layer (GL-driver/GPU). The "import-order divergence" and "alt-row swizzle" theories are both DISPROVEN; the import-order line was a camera-dependent red herring. Root not yet pinned (mip-gen / NPOT / sampling on the macOS backend).** — full `## D592` entry at file tail | OPEN 2026-10-08 (macos branch; second cause keeping D589 open; GL-layer divergence, root not yet pinned) |
 
 ## D584: arena-start leg fixed; next arm64 truncation family is the D441 s32-held DRAM pointer slots — PARTIAL 2026-10-07 (macos branch)
 
@@ -18836,7 +18836,7 @@ re-base).
 
 ---
 
-## D589: macOS arm64 wide-pixel textures render as colourful static (Surface 1/2 billboard trees) — PARTIAL 2026-10-08 (macos branch; the rev32 / byte-order half is root-caused + FIXED + Mac-verified as D591; a SECOND cause — the cross-platform import-order divergence, D592 — keeps D589 open, ~31.8% broad scene scatter remains, HUD clean, no pink)
+## D589: macOS arm64 wide-pixel textures render as colourful static (Surface 1/2 billboard trees) — PARTIAL 2026-10-08 (macos branch; the rev32 / byte-order half is root-caused + FIXED + Mac-verified as D591; a SECOND cause — a GL-layer divergence (GL texture-object / mipmap / sampling, downstream of byte-identical fast3d texels; D592) — keeps D589 open, the rock striping remaining; the decode/normalize/D75-swap path and the glTexImage2D input are proven byte-identical Mac/Win)
 
 ### Symptom
 
@@ -19027,9 +19027,8 @@ Cross-tag D219 (the wide-pixel byte-order contract), D159 (the sibling
 odd-row pre-swap class, `#ifdef PORT` no-op in `image.c`), D131 (image-rel
 range), D441 (the address model), D236 (the closed billboard *wall*, a
 different geometry bug), **D591 (the byte-order root-cause, now
-verified-fixed), D592 (the second cause: cross-platform import-order
-divergence — D589 stays open on this)**. The D589 "pairing check" above
-(464/800 name mismatch) is the same import-order divergence seen earlier;
+verified-fixed), D592 (the second cause — a GL-layer divergence, downstream of byte-identical fast3d texels; the initial import-order theory was a camera-dependent red herring, DISPROVEN — D589 stays open on this)**. The D589 "pairing check" above
+(464/800 name mismatch) is the same camera-dependent import-order effect, now retired as a red herring (see D592);
 
 ## D590: Windows x86_64 deterministic SIGSEGV in `load_bg_file` (bg-load worker thread) — the bg-load path re-based a full-width host `bg_addr_t` through `PORT_N64PTR`, mapping the worker-thread stack header array onto the PE image — FIXED 2026-10-08 (macos branch)
 
@@ -19204,9 +19203,8 @@ only (no `src/game` change); a plain no-op on the N64 build and on
   GE_INPUTSCRIPT=20:START`): **`GE_TEXN carray=0` on all 6 probe lines**
   (was `carray=1` pre-fix) and the Mac `raw8` bytes now equal the Win
   baseline byte-for-byte. The rev32 is gone. **But the D589 symptom is not
-  fully closed** — a *second, distinct* cause surfaced (the cross-platform
-  import-order divergence, **D592**): the frame still diverges ~31.8% at
-  the pixel level, spread across the whole 3D scene (no pink/magenta on
+  fully closed** — a *second, distinct* cause surfaced (a GL-layer divergence — GL texture-object / mipmap / sampling, downstream of byte-identical fast3d texels; **D592**; the initial "import-order" framing was a camera-dependent red herring, later DISPROVEN): the frame still diverges at
+  the pixel level (the rock striping; the exact `glTexImage2D` input is byte-identical Mac/Win; no pink/magenta on
   either side in the HUD region — the D219/M-114 "ammo HUD pink" class is
   *not* present; the HUD is clean). So **D591 (byte order) is
   verified-fixed; D589 stays open on D592.** Maintainer visual-sanity
@@ -19227,7 +19225,7 @@ whose D441 note sits on the very range this function tests), D457 / D131
 to host-space `PORT_DRAM_*` bounds ⇒ every in-window source falls through
 to the C-array default and gets bswapped).
 
-## D592: macOS arm64 texture *import order* diverges from x86_64 Windows — the rNNN texdump index is a per-run positional counter, so cross-platform rNNN bins are not alignable and the frame scatter is broad — OPEN 2026-10-08 (macos branch; second cause keeping D589 open after the D591 byte-order fix)
+## D592: arm64 macOS — the remaining cross-platform frame diff (the "rock striping") is *downstream of byte-identical fast3d texels*: the decode / normalize / D75-swap path AND the exact `glTexImage2D` input are proven byte-identical Mac/Win (source blobs 128/128; GL-upload PPMs 400/400), so the cause is in the GL texture-object / mipmap / sampling layer (the GL-driver/GPU path). The original "import-order divergence" and the hypothesized "alt-row / odd-row swizzle" theories are both DISPROVEN — OPEN 2026-10-08 (macos branch; second cause keeping D589 open after the D591 byte-order fix; GL-layer root not yet pinned)
 
 ### Symptom
 
@@ -19242,70 +19240,86 @@ HUD region (the D219/M-114 "ammo HUD pink" class is not present — the HUD
 is clean). Geometry + HUD are structurally aligned on both sides; what
 differs is the *texture content* scattered across regions.
 
-### Evidence (same seed / level / quit-frame; decoded-shape multiset, not rNNN pairing)
+### Evidence (byte-level, 2026-10-08; keyed by the stable RAW source address, not rNNN)
 
-The `GE_TEXI` import log (`port/fast3d/gfx_pc.cpp`, `GE_TEXDUMP`-gated)
-carries a per-process **positional** counter `tdc` (the Nth import event
-this run) as the rNNN index. Aligning the two import streams by that
-index is *only* valid while the order is identical:
+The rNNN "import-order" line above was a **red herring**: frame 150's
+camera pose already differs between the two runs (truck / hut / horizon /
+clouds all shifted), so the *visible* texture set — and hence the import
+*order* — differs for a benign reason. `tdc` is positional by construction,
+so rNNN is not a cross-platform key. The decisive test is the **decoded
+bytes, keyed by the stable RAW-space source address** (`orig_addr -
+PORT_ADDR_BASE`, the low-32 address the game uses), via two new
+`GE_`-gated probes (`GE_TEXN` now logs the `d75` verdict + `dxt0` +
+`rawaddr`; `GE_TEXDUMPROW=1` dumps the FINAL post-transform source bytes
+to `texdump/row_<rawaddr>_f<fmt>_s<siz>.bin`):
 
-- **Identical prefix, then scrambled.** r000–r098 match field-for-field
-  (`fmt`, `siz`, `size`, `tile=WxH`). From **r099 onward the two streams
-  no longer agree** at the same index (e.g. r099 `48x32` Win vs `32x32`
-  Mac; r100 has what Win had at r099; the values are jumbled, not a clean
-  constant offset).
-- **Same *set*, different *order*.** The multiset of decoded-shape keys
-  `(fmt, siz, size, WxH)` matches **1166/1167** (only 11 Win-only + 1
-  Mac-only shapes differ; 31 distinct shapes per side). So both platforms
-  import essentially the same textures — just in a different order, and
-  the **Mac imports 10 fewer 16-bit/`f2` textures** (Win 1177 total vs Mac
-  1167; the whole 10-line gap is `f2`).
-- **Consequence for tooling:** the rNNN-suffixed `texdump/*.bin` files
-  (and the earlier D589 "464/800 name mismatch") are **not** a valid
-  cross-platform comparison key once the order diverges — a matching
-  `rNNN_WxH` name is a coincidence, and the PPM (31.8%) is the ground
-  truth, not the bin-name match count.
+- **The D75 odd-row swap never fires on either platform.** Every one of
+  the ~1170 imports is `carray=0` (a DRAM pool source, raw `0x70xxxxxx`)
+  and `d75=0`. D591 fixed `gfx_tex_source_is_c_array`, so the `d75_swap`
+  gate (which re-uses that classifier, `gfx_pc.cpp:1275`) is now 0
+  everywhere. The "alt-row / odd-row swizzle" hypothesis is therefore
+  **disproven** — there is no swizzle being applied or skipped.
+- **The decoded source is byte-identical cross-platform.** Of 141 unique
+  `rawaddr` row-bins per side, 112 share an address and are **100%
+  byte-identical (0 differ)**; the 29 Win-only + 29 Mac-only are the
+  *same content at different pool addresses* (the pool allocator placed
+  the 16-bit/`f2` textures differently) — by content hash the two
+  platforms have **exactly the same 128 unique texture blobs, 0 differ**.
+  The decode / `gfx_tex_normalize_source` / destride path is clean.
+- **The exact `glTexImage2D` input is byte-identical cross-platform.** The
+  `GE_TEXDUMP` GL-level PPMs (`gfx_opengl_upload_texture`, `tNNN_WxH_mipM`
+  = the post-expansion RGBA32 buffer handed to the driver, 400 per side)
+  match as a **multiset of (W,H,content): 400/400, 0 differ**.
+- **Conclusion:** fast3d produces byte-identical texels down to the
+  driver hand-off, yet the Mac renders the rock striped (maintainer
+  eyeball). The divergence is **downstream of the CPU texel data** — in
+  the GL texture-object build, `glGenerateMipmap`, or sampling (the
+  GL-driver / GPU path) — not in the decode/normalize/swap or
+  import-order logic.
 
-### Root cause (not yet pinned — what's owed)
+### Root cause (GL texture-object / mipmap / sampling — not yet pinned)
 
-The divergence is in the **import *ordering* / import count**, not the
-texel decode (which is aligned — the multiset matches). Three candidate
-sources, all in the port layer, none yet isolated:
+Because the CPU-side input to `glTexImage2D` is proven identical, the
+striping must be introduced by the **GL backend / driver / GPU** that
+builds and samples the texture object — the one layer that genuinely
+differs between the platforms (x86_64 Windows vs arm64 macOS).
+Candidates, in order of likelihood:
 
-1. **bg-load worker thread ordering.** The texture loads run on the
-   bg-load worker thread (`portThreadWrapper`); if it feeds completed loads
-   to the import path in a completion/timing-dependent order (work queue,
-   thread count, or a cache-eviction LRU whose iteration order is
-   platform-specific), the import stream order — and hence the positional
-   rNNN counter — diverges.
-2. **A texture→object binding that keys on import position.** If fast3d
-   binds the Nth imported texture to the Nth draw call (rather than by
-   source identity / `loaded_texture.addr`), a reordering downstream of
-   r099 misbinds ~91% of imports → the broad scatter. This would make the
-   scatter *harmless-looking* (individually-correct textures) yet
-   frame-divergent.
-3. **The 10 missing `f2` imports.** The Mac skips 10 16-bit texture
-   imports Win performs. If those are large scene textures, their absence
-   (fallback colour / wrong texture) contributes to the scene divergence.
+1. **`glGenerateMipmap` on the macOS backend** (ANGLE→Metal, or Mesa).
+   The trilinear / three-point filter modes force mip generation at upload
+   (`gfx_opengl_upload_texture`); a backend whose mip-chain build shifts
+   rows for some texture size would sample as "interleaved striping" on
+   the base texture's neighbours.
+2. **A size/format-specific `glTexImage2D` / NPOT handling quirk** in the
+   macOS ANGLE build that swizzles rows for a particular `WxH`.
+3. **A sampling / UV / filter-state difference** (mip level selected,
+   `GL_UNPACK_*` state leaking between uploads).
+
+What is *not* the cause (documented as ruled out by the byte comparison):
+the decode path, `gfx_tex_source_is_c_array` / `gfx_tex_normalize_source`
+(D591, fixed), the D75 odd-row swap (0 on both platforms), destride, and
+import ordering (benign camera effect). Keep D589 open on this.
 
 ### Next (concrete, owed)
 
-- **Self-determinism first** (the loads run on the worker thread): two
-  back-to-back seeded Mac runs must give an *identical* `GE_TEXI` order
-  and count before any cross-platform diff is trusted. Same for Windows.
-- **Localize the first ordering divergence:** diff the two `GE_TEXI`
-  streams positionally from r099 and find whether it's a reordering
-  (multiset-stable) or a genuine import/skip difference (the 10 `f2`).
-  Instrument the bg-load queue order (`GE_`-gated, diagnostic-only).
-- **Test the binding hypothesis:** if texture→object binding keys on
-  import position, that is the fidelity bug (a `src/game`/fast3d binding
-  keyed on a non-deterministic counter — would need the rule-2 sign-off);
-  if it keys on source identity, the order divergence is cosmetic-to-the-
-  final-frame and the 31.8% must come from the 10 missing `f2` (chase
-  those specifically).
-- Do **not** fold this into D591 (byte order) — it is a distinct, later-in-
-  the-pipeline defect. Keep D589 open on this until the scatter is explained.
+- **Isolate the GL layer.** Identify which specific texture(s) stripe
+  (from a maintained frame, not the camera-shifted frame 150); then A/B
+  the GL knobs on the Mac: `gen_mipmaps=0` / `FILTER_NEAREST` (rules the
+  mip path in/out), and log the GL vendor/version (ANGLE vs Mesa) + the
+  affected `WxH` / `GL_RGBA8` size. If mip-gen is the trigger, force a CPU
+  mip build or a known-good size.
+- **Confirm the macOS ANGLE/GL build** actually in use and whether this is
+  a known ANGLE/Metal texture quirk (a driver bug would be reported, not
+  "fixed", in the port — possibly via a `GE_`-gated workaround).
+- **Self-determinism** (worker-thread loads): still a good hygiene step,
+  but it is no longer on D592's critical path (the byte-level diff is
+  already pinned to the GL layer).
+- Do **not** fold this into D591 (byte order) — it is a distinct,
+  later-in-the-pipeline defect. Keep D589 open on this until the GL-layer
+  cause is pinned and the scene matches.
 
 Cross-tag D589 (the symptom this second cause keeps open), D591 (the
-byte-order fix that closed the rev32 half), D219/M-114 (the HUD-pink class
-that is *not* present here — the scatter is 3D-scene, not HUD).
+byte-order fix that closed the rev32 half — it also closed the D75 gate,
+disproving the swizzle theory), D219/M-114 (the HUD-pink class, *not*
+present here). The rNNN "import-order" theory is retired as a red herring
+(camera-dependent), kept only as the tooling note in the evidence above.
