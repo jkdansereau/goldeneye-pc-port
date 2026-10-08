@@ -18697,6 +18697,7 @@ prerequisite for a meaningful dam gate, and is owed with Task 4.
 | D594 | **arm64 macOS — partial input: mouse-look (relative motion) + F10 work, but the mouse *buttons* (fire / aim) do not, and the cursor "exits" the window. `GE_KEYLOG` **disproved** the cross-thread-poll prime suspect (WASD + LMB reach both the main-thread pump and the scheduler-thread poll); the real gap was the `actHeld` mouse gate on `current_menu == RUN_STAGE` (a forced `-level_NN` start leaves `current_menu == INVALID (-1)`, so the mouse was never read) + the macOS `reconcileGrab` `windowFocused` gate. Fixed by matching PD's input model (in-stage = RUN_STAGE *or* INVALID; macOS grab = PD's MLOCK_ON, no focus gate).** — full `## D594` entry at file tail | **FIXED 2026-10-08** (macos branch; `actHeld` menu gate + macOS `reconcileGrab` focus gate → PD MLOCK_ON; LMB fire verified on the Mac; unblocked D595) |
 | D595 | **arm64 macOS — deterministic SIGSEGV in `modelSetAnimFrame` when an AI plays a hit/stagger/death animation (fire → `triggered_on_shot_hit` → `modelSetAnimation2`); the anim-table resolver `initResolveAnimTable` read the live `ptr_animation_table` host pointer as a truncated `(s32)`, dropping the 16 TiB `PORT_ADDR_BASE` on arm64 macOS → every `struck_anim` resolved to bogus low memory. §A1 live-host-pointer-truncation class (D588/D590/D591).** — full `## D595` entry at file tail | **FIXED 2026-10-08** (macos branch; read the base at full pointer width — identity on x86_64; verified no crash on the Mac) |
 | D596 | **the `win/` golden set predates D565/D569/D570, so `verify.sh` on the `macos` branch (and the main tip) reported a `REGRESSION worst_cell=3.106875` that is a stale reference, not a branch regression — the branch's Windows identity gate was unmeasurable. Recipe-side fix: regenerate the `win/` set from `e0a2d4b9` (pre-D581 tree; `scratch/wt-goldens`), `capture_p7.sh -p win` with LOWERCASE level names (the `golden_dump_for` case table is lowercase — `Dam` silently falls to the default window); `verify.sh sweep` 21/21 PASS.** — full `## D596` entry at file tail | **FIXED 2026-10-08** (macos branch; win goldens regenerated from `e0a2d4b9`, 21/21 PASS; recipe-side only, no game-code change; the linux/deck sets need their own re-capture round before any new cross-platform number is read) |
+| D597 | **GE_INPUTSCRIPT gains `MLB<n>`/`MRB<n>` (sustained mouse-button tokens, slot 0): the D337 harness could script mouse motion (MDX/MDY) but no mouse *button*, so the D595-class "fire at an AI" regression had no headless recipe and the D594 unblock (LMB reaches `IA_FIRE` in a forced-level start) was unverifiable headlessly. Port-only: the bit ORs into the polled `SDL_GetMouseState` mask in `inputComputePadSlot`'s harness block; the game's own mouse bindings drive it; no change when the env is unset; the `GE_KEYLOG` probe now logs the effective mask.** — full `## D597` entry at file tail | **Windows-verified 2026-10-08** (macos branch; menu + forced-level keylog checks pass; Mac D595-regression run pending; cmd-wrapper gotcha: direct PE launch from this MSYS shell drops `GE_*` env vars — wrap in `cmd.exe //c`) |
 
 ## D584: arena-start leg fixed; next arm64 truncation family is the D441 s32-held DRAM pointer slots — PARTIAL 2026-10-07 (macos branch)
 
@@ -19707,3 +19708,59 @@ on those boxes is owed before reading any new cross-platform number.
 
 **Status: FIXED 2026-10-08 (macos branch; win goldens regenerated from
 `e0a2d4b9`, 21/21 PASS, recipe-side only).**
+
+## D597: GE_INPUTSCRIPT gains `MLB<n>`/`MRB<n>` (sustained mouse-button tokens, slot 0) — headless scripted fire; automates the D595-class regression — port-only test-harness addition, 2026-10-08
+
+**Motivation.** D595 (the arm64 SIGSEGV on an AI's struck animation) was
+reproduced only with a *human* at the mouse (aim + LMB on a guard). The
+`GE_INPUTSCRIPT` harness could script mouse *motion* (MDX/MDY, D337) and
+pad/keyboard buttons, but no mouse *button* — so the D595-class crash (and
+any future "fire at an AI" check) had no headless recipe. It is also what
+makes the D594 unblock *verifiable* headlessly (LMB now reaches the game's
+`IA_FIRE` binding in a forced-level start).
+
+**Fix (port-only, test harness):** two sustained tokens, slot 0 only
+(slots 1-3 have no mouse path — ignored with the existing one-per-script
+warning, like MDX/MDY):
+
+- `MLB<n>` / `MRB<n>` — sustain LMB/RMB: `n=1` press, `0` release; latest
+  entry wins (same "latest entry" semantics as MDX/MDY).
+- Injection: OR'd into the polled `SDL_GetMouseState` mask in
+  `inputComputePadSlot`'s D337 harness block (a headless window has no real
+  mouse state), so the game's own mouse-button bindings (LMB = `IA_FIRE` in
+  the mouse scheme) drive it exactly like a real press. No game-code change;
+  no change when `GE_INPUTSCRIPT` is unset (the OR sits inside the
+  `scriptIsActive(0)` block; the `D594` `GE_KEYLOG` probe now logs the
+  *effective* mask, scripted bits included).
+
+**Headless D595-regression recipe (Mac, `macos` tip):**
+`GE_INPUTSCRIPT="<intro>:START;<aim-frame>:MDX<n>,MLB1;<release>:MLB0"`
+aimed at a Dam guard — pre-D595 the same script SIGSEGVs (D595 repro);
+post-D595 the guard plays its struck animation and the run completes clean.
+Also usable as a runtime smoke check in #131's self-hosted sweep.
+
+**Verification (2026-10-08, Windows, `macos` tip + this change):**
+- Menu path: `GE_INPUTSCRIPT="200:MLB1;600:MLB0,MRB1;900:MRB0" GE_KEYLOG=1`
+  — `ge_keylog.txt` shows the poll log stepping `LMB=1` (200–600),
+  `RMB=1` (600–900), both 0 after; `GE_INPUTSCRIPT: 2 entries parsed` in
+  the run log.
+- In-level path (the D594 unblock): same-recipe forced `-level_09` run —
+  script parsed, `LMB=1` in the poll log for the scripted window, frames
+  advance, no crash.
+- **Mac D595-regression run still owed** (aim `MDX` + `MLB1` at a Dam
+  guard: pre-D595 SIGSEGV, post-D595 clean) — needs the Mac awake; this is
+  also the headless form of the #131 runtime smoke check.
+
+**Gotcha (cost two runs + two probe rebuilds):** this MSYS2 shell drops
+*custom* `GE_*` env vars on a **direct PE launch** (`GE_...=1 ./build-pc/
+ge007.x86_64.exe` — the native child sees a stripped env; `getenv`
+returns null; same class as the documented TMP/TEMP drop, but it hit
+`GE_INPUTSCRIPT`/`GE_KEYLOG` too, which looked like the script harness
+wasn't polling at all). **Wrap the game in `cmd.exe //c "timeout 90
+.<exe> ..."`** and every env var passes intact (verified:
+`FOO=1 cmd.exe //c "if defined FOO (echo SEEN)"` → SEEN). The Mac (zsh)
+and Deck launches are unaffected — native shells pass env natively.
+
+**Status: Windows-verified 2026-10-08 (macos branch); Mac D595-regression
+run pending; no game-code change, no behavior change when the env is
+unset.**

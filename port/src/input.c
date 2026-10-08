@@ -1254,6 +1254,8 @@ static void inputOpenPads(void)
  * SUSTAINED: the stick stays deflected until a later entry changes it; SNONE
  * re-centres it. CHOLD/CREL hold/release GEPD crouch (D377);
  * UHOLD/UREL and RELOADHOLD/RELOADREL exercise dedicated use/reload (D378).
+ * MLB<n>/MRB<n> (D597) press/release the sustained mouse buttons (n=1 press,
+ * 0 release; slot 0 only): headless fire for the D595-class regression.
  * "Frame" = count of controller-0 reads since launch (roughly
  * 2 per rendered frame -- watch GE_INPUTLOG to calibrate). Unset env => no
  * effect; when set it is the ONLY controller-0 input source.
@@ -1283,7 +1285,7 @@ static int scriptMsMode(void)
 }
 
 struct scriptEntry { long frame; unsigned mask; int sx, sy; int hasStick;
-                     int hasMouse, mdx, mdy; int hasHold, hold;    /* D337 mouse/aim tokens */
+                     int hasMouse, mdx, mdy, mlb, mrb; int hasHold, hold; /* D337/D597 mouse tokens */
                      int hasZHold, zhold;                          /* D207: sustained fire */
                      int hasCHold; unsigned chold;                 /* abpad: sustained C buttons (1.2 walk/strafe) */
                      int hasCrouch, crouch;                       /* D377: free-crouch QA */
@@ -1296,7 +1298,7 @@ struct scriptSlot {
     int count;        /* -1 = not parsed yet, 0 = parsed empty */
     long frame;       /* controller reads for this slot since launch */
     int curSX, curSY; /* stick set by the last scriptApply() for this slot */
-    int mouseOn, mdx, mdy;   /* sustained scripted mouse (slot 0 only) */
+    int mouseOn, mdx, mdy, mlb, mrb;   /* sustained scripted mouse (slot 0 only) */
     int hold, zhold, crouch, use, reload;  /* latest sustained holds */
     unsigned chold;          /* latest sustained C-button mask */
     int ignoredWarned;       /* P1..P3: warned once about mouse/crouch tokens */
@@ -1354,6 +1356,29 @@ static void scriptApplyToken(struct scriptEntry *e, const char *s, int n,
         memcpy(num, s + 3, k); num[k] = 0;
         e->hasMouse = 1;
         if (s[2] == 'X' || s[2] == 'x') e->mdx = atoi(num); else e->mdy = atoi(num);
+        return;
+    }
+    /* D597: sustained scripted mouse buttons: MLB<n> MRB<n> (n=1 press,
+     * 0 release; latest entry wins), slot 0 only. Headless fire for the
+     * D595-class regression: aim with MDX, MLB1 on an AI -> struck animation
+     * with no SIGSEGV. A headless window has no real mouse state, so the
+     * bit ORs into the polled mask (see the D337 block in
+     * inputComputePadSlot); the game's mouse-button bindings (LMB=IA_FIRE)
+     * then drive it like a real press. */
+    if (n > 3 && (SDL_strncasecmp("MLB", s, 3) == 0 || SDL_strncasecmp("MRB", s, 3) == 0)) {
+        if (slot > 0) {   /* no mouse path on slots 1-3: ignore, warn once */
+            struct scriptSlot *st = &scriptSlots[slot];
+            if (!st->ignoredWarned) {
+                st->ignoredWarned = 1;
+                sysLogPrintf(LOG_WARNING, "%s: mouse tokens are ignored for slots 1-3 ('%.*s')",
+                             scriptTag(slot), n, s);
+            }
+            return;
+        }
+        char num[16]; int k = n - 3; if (k > 15) k = 15;
+        memcpy(num, s + 3, k); num[k] = 0;
+        e->hasMouse = 1;
+        if (s[1] == 'L') e->mlb = atoi(num) != 0; else e->mrb = atoi(num) != 0;   /* MLB/MRB: the L/R is index 1 */
         return;
     }
     if (n == 5 && SDL_strncasecmp("RHOLD", s, 5) == 0) { e->hasHold = 1; e->hold = 1; return; }
@@ -1421,7 +1446,7 @@ static void scriptParse(int slot)
         e->mask = 0;
         e->sx = e->sy = 0;
         e->hasStick = 0;
-        e->hasMouse = e->mdx = e->mdy = 0;
+        e->hasMouse = e->mdx = e->mdy = e->mlb = e->mrb = 0;
         e->hasHold = e->hold = 0;
         e->hasZHold = e->zhold = 0;
         e->hasCHold = 0; e->chold = 0;
@@ -1470,6 +1495,8 @@ static void scriptRefreshHolds(int slot)
             st->mouseOn = 1;
             st->mdx = st->entries[i].mdx;
             st->mdy = st->entries[i].mdy;
+            st->mlb = st->entries[i].mlb;   /* D597 */
+            st->mrb = st->entries[i].mrb;
         }
         if (st->entries[i].hasHold && st->entries[i].frame > bestH) {
             bestH = st->entries[i].frame;
@@ -2245,7 +2272,6 @@ static unsigned inputComputePadSlot(int idx, signed char *stick_x, signed char *
     if (idx == 0 && !inputMpPadsOwnP1()) {
         const Uint8 *ks = SDL_GetKeyboardState(NULL);
         Uint32 mb = mouseEnabled ? SDL_GetMouseState(NULL, NULL) : 0;
-        geKeyLogPoll(ks, mb);   /* D594 probe: what the scheduler-thread poll sees */
         int menuMode = (current_menu != GE_MENU_RUN_STAGE &&
                         current_menu != GE_MENU_INVALID);
 
@@ -2278,8 +2304,13 @@ static unsigned inputComputePadSlot(int idx, signed char *stick_x, signed char *
                 mouseDX = (double)scriptSlots[0].mdx;
                 mouseDY = (double)scriptSlots[0].mdy;
                 mouseGrabbed = 1;
+                /* D597: scripted sustained mouse buttons (MLB/MRB) OR into the
+                 * polled mask; a headless window has no real mouse state. */
+                if (scriptSlots[0].mlb) mb |= SDL_BUTTON(1);
+                if (scriptSlots[0].mrb) mb |= SDL_BUTTON(2);
             }
         }
+        geKeyLogPoll(ks, mb);   /* D594 probe: effective polled state (real OR scripted) */
         /* D196: the F10 options overlay forces the OS cursor visible via
          * inputSuspendForOverlay() but nothing re-hides it on close unless
          * reconcileGrab() happens to re-grab (only true if you had already
