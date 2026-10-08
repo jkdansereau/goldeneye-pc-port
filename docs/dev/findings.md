@@ -18926,6 +18926,18 @@ identically on both platforms, so the reversed pool must originate upstream:
   source); if the source is native-LE on both but the pool is `rev32` on the
   Mac → mechanism (a) (a Mac-specific store) and the defect is the `dst32` /
   sidecar write.
+
+- **BLOCKED (2026-10-08):** the D589 A/B needs a working Windows `build-pc/` to
+  produce the Win-side rNNN pool dumps, but the Windows build now hits a
+  **new deterministic `load_bg_file` SIGSEGV** (`src/game/bg.c:897`,
+  `exe+0x729b`, bg-load worker thread, 4/4 incl. a plain run with no probe env
+  vars — so it is NOT the `GE_ZLIBDUMP`/`GE_D589POOL` probes and NOT a
+  `bg.c` change; the tree is clean at `eed6b774`). Two open hypotheses: a
+  build/reconfigure delta from the full 251-object rebuild (CMakeCache
+  regenerated) vs. the new `image_rel=1` path in `load_bg_file` (D579/D585
+  unification). Full state + investigation order:
+  `docs/dev/notes/HANDOFF-WIN-LOADBG-CRASH.md`. The Mac is also unreachable
+  (`ssh james@<lan-address>` timed out ×3).
 - Note: the arm64 **single-frame** run (`GE_PCDUMP=900:900 GE_QUITFRAME=901`)
   crashes with a null-PC (`PC=0x0` SIGSEGV) on Surface 1/Dam at the
   early-quit path — a *separate* defect to file (the full-sweep / full-boot
