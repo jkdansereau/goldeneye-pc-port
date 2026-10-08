@@ -1,4 +1,7 @@
 #include <ultra64.h>
+#ifdef PORT
+#include <stdio.h> /* D589 D589POOL probe only (decode-time full pool dump) */
+#endif
 #include "bondconstants.h"
 #include "image.h"
 #include "image_bank.h"
@@ -323,6 +326,30 @@ s32 texInflateZlib(u8 *src, u8 *dst, s32 arg2, s32 forcenumimages, struct texpoo
                 for (k = 0; k < 32; k++)
                     osSyncPrintf(" %02x", (unsigned)dst[totalbytesout + k]);
                 osSyncPrintf("\n");
+            }
+        }
+        /* D589 pin probe (session D+): FULL decoded-image pool dump at DECODE
+         * time (zlib path -- post-texAlignIndices, pre-swap), the companion
+         * to the non-zlib D589POOL dump above. Same env gate, same
+         * address-keyed naming (texdump/d_z_<texnum>.bin). */
+        if (j == 0)
+        {
+            static int s_d589poolz = -1;
+            if (s_d589poolz < 0)
+                s_d589poolz = getenv("GE_D589POOL") ? 300 : 0;
+            if (s_d589poolz-- > 0)
+            {
+                char pn[64];
+                snprintf(pn, sizeof pn, "texdump/d_z_%d.bin", (int)arg4->rightpos->texturenum);
+                FILE* pf = fopen(pn, "wb");
+                if (pf)
+                {
+                    fwrite(&dst[totalbytesout], 1, (size_t)imagebytesout, pf);
+                    fclose(pf);
+                }
+                osSyncPrintf("D589POOL z texnum=%d addr=%p bytes=%d\n",
+                             (int)arg4->rightpos->texturenum, (void *)&dst[totalbytesout],
+                             (int)imagebytesout);
             }
         }
 #endif
@@ -1157,6 +1184,35 @@ s32 texInflateNonZlib(u8 *src, u8 *dst, s32 arg2, s32 forcenumimages, struct tex
                 for (k = 0; k < 32; k++)
                     osSyncPrintf(" %02x", (unsigned)oo[k]);
                 osSyncPrintf("\n");
+            }
+        }
+        /* D589 pin probe (session D+): FULL decoded-image pool dump at DECODE
+         * time (non-zlib path), so a same-seed A/B tells a writer-side
+         * divergence (pool already rev32 the instant the decode writes it)
+         * from a later clobber (pool correct at decode, rev32 at import time).
+         * The 32-byte D589DST/ZDUMP windows above are too narrow to settle
+         * that. Writes texdump/d_nz_<texnum>.bin and logs the pool address
+         * (host pointer, comparable to GE_TEXI's addr=) so the bin can be
+         * matched to the import-time rNNN bin by address. Diagnostic-only,
+         * inert unless GE_D589POOL. */
+        if (i == 0)
+        {
+            static int s_d589pool = -1;
+            if (s_d589pool < 0)
+                s_d589pool = getenv("GE_D589POOL") ? 300 : 0;
+            if (s_d589pool-- > 0)
+            {
+                char pn[64];
+                snprintf(pn, sizeof pn, "texdump/d_nz_%d.bin", (int)g_TexNumToLoad);
+                FILE* pf = fopen(pn, "wb");
+                if (pf)
+                {
+                    fwrite(&dst[totalbytesout], 1, (size_t)imagebytesout, pf);
+                    fclose(pf);
+                }
+                osSyncPrintf("D589POOL nz texnum=%d addr=%p bytes=%d\n",
+                             (int)g_TexNumToLoad, (void *)&dst[totalbytesout],
+                             (int)imagebytesout);
             }
         }
 #endif
