@@ -807,6 +807,46 @@ static void gfx_opengl_upload_texture(const uint8_t* rgba32_buf, uint32_t width,
 		glGenerateMipmap(GL_TEXTURE_2D);
 #endif
 	}
+#ifdef PORT
+	/* D592 (Q2, T2): GE_TEXSTATE -- diagnostic: for the NPOT rock/scene
+	 * shapes, log how many mip levels glGenerateMipmap actually produced
+	 * (guard-off NPOT -> a full chain; guard-on -> 1). Answers "does the
+	 * NPOT rock get mips?" from GL state, not CPU bytes. Env-gated,
+	 * diagnostic-only (no behavior change). Strip before main. */
+	static int ge_texstate_up = -1;
+	if (ge_texstate_up < 0)
+		ge_texstate_up = getenv("GE_TEXSTATE") != NULL;
+	if (ge_texstate_up) {
+		const bool npot = (width && height) &&
+			((width & (width - 1)) != 0 || (height & (height - 1)) != 0);
+		if (npot && width < 512 && height < 512) {
+			int level_count = 0;
+			while (level_count < 24) {
+				GLint lw = 0;
+				glGetTexLevelParameteriv(GL_TEXTURE_2D, level_count, GL_TEXTURE_WIDTH, &lw);
+				if (lw == 0)
+					break;
+				level_count++;
+			}
+			static unsigned long long seen[64];
+			static int nseen = 0;
+			const unsigned long long key =
+				((unsigned long long)width << 32) | (unsigned long long)height;
+			bool dup = false;
+			for (int i = 0; i < nseen; i++)
+				if (seen[i] == key) {
+					dup = true;
+					break;
+				}
+			if (!dup && nseen < 64)
+				seen[nseen++] = key;
+			if (!dup)
+				sysLogPrintf(LOG_NOTE,
+					"TEXSTATE up %ux%u gen_mip=%d levels=%d (npot)",
+					width, height, (int)gen_mipmaps, level_count);
+		}
+	}
+#endif
 }
 
 static uint32_t gfx_cm_to_opengl(uint32_t val) {
@@ -885,6 +925,71 @@ static void gfx_opengl_set_sampler_parameters(int tile, bool linear_filter, uint
     if (mipmaps) {
         glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY, current_anisotropy_level);
     }
+#endif
+#ifdef PORT
+	/* D592 (Q2, T2): GE_TEXSTATE -- diagnostic: log the EFFECTIVE sampler
+	 * state for the bound texture (min/mag filter, mip level count,
+	 * GL_TEXTURE_MAX_LEVEL, aniso actually applied + extension availability),
+	 * deduped by state so it prints once per distinct config, not per frame.
+	 * Env-gated, diagnostic-only. Strip before main. */
+	static int ge_texstate_s = -1;
+	if (ge_texstate_s < 0)
+		ge_texstate_s = getenv("GE_TEXSTATE") != NULL;
+	if (ge_texstate_s) {
+		int level_count = 0;
+		while (level_count < 24) {
+			GLint lw = 0;
+			glGetTexLevelParameteriv(GL_TEXTURE_2D, level_count, GL_TEXTURE_WIDTH, &lw);
+			if (lw == 0)
+				break;
+			level_count++;
+		}
+		GLint max_level = 0, qmin = 0, qmag = 0;
+		float qaniso = 0.0f;
+		/* MIN/MAG filter, MAX_LEVEL, MAX_ANISOTROPY are texture-OBJECT
+		 * parameters -> glGetTexParameter*; only the per-level WIDTH (the loop
+		 * above) is a level parameter -> glGetTexLevelParameter*. */
+		static void (*pGetTexParamiv)(GLenum, GLenum, GLint *) = 0;
+		static void (*pGetTexParamfv)(GLenum, GLenum, float *) = 0;
+		if (!pGetTexParamiv)
+			pGetTexParamiv = (void (*)(GLenum, GLenum, GLint *))SDL_GL_GetProcAddress("glGetTexLevelParameteriv");
+		if (!pGetTexParamfv)
+			pGetTexParamfv = (void (*)(GLenum, GLenum, float *))SDL_GL_GetProcAddress("glGetTexLevelParameterfv");
+		if (pGetTexParamiv) {
+			pGetTexParamiv(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, &max_level);
+			pGetTexParamiv(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, &qmin);
+			pGetTexParamiv(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, &qmag);
+		}
+		if (pGetTexParamfv)
+			pGetTexParamfv(GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY, &qaniso);
+		static unsigned long long seen[32];
+		static int nseen = 0;
+		/* Dedup + report on the SET values (always known); the q() fields are
+		 * the GL-queried confirmation (valid only when qp=y). */
+		const unsigned long long key =
+			((unsigned long long)(unsigned)min_filter << 44) |
+			((unsigned long long)(unsigned)max_filter << 36) |
+			((unsigned long long)(unsigned)level_count << 24) |
+			((unsigned long long)(unsigned)mipmaps << 20) |
+			((unsigned long long)(unsigned)current_anisotropy_level << 0);
+		bool dup = false;
+		for (int i = 0; i < nseen; i++)
+			if (seen[i] == key) {
+				dup = true;
+				break;
+			}
+		if (!dup && nseen < 32)
+			seen[nseen++] = key;
+		if (!dup)
+			sysLogPrintf(LOG_NOTE,
+				"TEXSTATE sam t%d set(min=%x mag=%x mip=%d aniso=%d mode=%d mmode=%d) q(min=%x mag=%x maxlev=%d aniso=%.1f levels=%d ext=%s qp=%s)",
+				tile, min_filter, max_filter, (int)mipmaps, current_anisotropy_level,
+				(int)current_filter_mode, (int)current_mipmap_filter_mode,
+				qmin, qmag, max_level, qaniso, level_count,
+				(GLAD_GL_ARB_texture_filter_anisotropic ||
+				 GLAD_GL_EXT_texture_filter_anisotropic) ? "yes" : "no",
+				pGetTexParamiv ? "y" : "n");
+	}
 #endif
 
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, gfx_cm_to_opengl(cms));
