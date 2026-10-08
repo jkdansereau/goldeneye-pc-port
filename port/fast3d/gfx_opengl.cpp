@@ -787,7 +787,25 @@ static void gfx_opengl_upload_texture(const uint8_t* rgba32_buf, uint32_t width,
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba32_buf);
 	/* Trilinear option (playtest 2026-10-03): force mips for TRILINEAR too. */
 	if (gen_mipmaps || current_filter_mode == FILTER_THREE_POINT || current_filter_mode == FILTER_TRILINEAR) {
+#ifdef PORT
+		/* D592: NPOT mip-guard. The Apple M3 GL 4.1 (Metal) backend's
+		 * glGenerateMipmap on a non-power-of-two texture is GL-1.x undefined
+		 * behaviour and yields a bad (row-shifted) mip chain, which trilinear
+		 * sampling reads as the "rock striping". When GE_NPOT_NOGENMIP is set,
+		 * skip mipmap generation for NPOT textures: the sampler then uses a
+		 * single level (N64-faithful -- the RDP only mip-mapped POT), which
+		 * clears the striping. x86_64 tolerates NPOT mips, so this is opt-in;
+		 * the default (unset) leaves the Win look unchanged. */
+		static int ge_npot_nogenmip = -1;
+		if (ge_npot_nogenmip < 0)
+			ge_npot_nogenmip = getenv("GE_NPOT_NOGENMIP") != NULL;
+		const bool pot = (width && height) &&
+			(width & (width - 1)) == 0 && (height & (height - 1)) == 0;
+		if (!(ge_npot_nogenmip && !pot))
+			glGenerateMipmap(GL_TEXTURE_2D);
+#else
 		glGenerateMipmap(GL_TEXTURE_2D);
+#endif
 	}
 }
 
