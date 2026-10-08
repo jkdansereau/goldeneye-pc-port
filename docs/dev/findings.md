@@ -18577,3 +18577,108 @@ emits `(0x100000000000 + 0x70000000)` `.set` lines that
 `gen_macho_syms.py` normalises to clean Mach-O; the real Apple `as`
 build on the <lan-address> Mac is the outstanding proof.
 | D579 | **Address model unified into one header: D441's `portaddr.h` arena macros + #95's `port_addr.h` window model (`PORT_ADDR_BASE`, `portN64ToHost`, image-relative encoding), with #95's `portAddrIsInWindow` folded into D573's `portAddrIsMapped`** — full `## D579` entry at file tail | DONE 2026-10-07 (macos branch; Windows identity gate: build + dam golden PASS; Mac `as` build owed) |
+
+## D580: D34 `ANIM_DATA_x` re-basing guard was `__x86_64__`-only — arm64 macOS link failed with hundreds of undefined `_ANIM_DATA_*` — FIXED 2026-10-07 (macos branch)
+
+`assets/animationtable_data.h` redefines the `ANIM_DATA_x` symbols as lvalues
+into `g_pc_animdata_base` (D34: the N64 `animationtable_data.c` segment links
+at VMA 0, so `&ANIM_DATA_x` is a segment offset and game code re-bases it;
+the PC form points at the loaded image base instead, and the N64 array
+definitions are not compiled on PC). The guard was `#if defined(__x86_64__)`,
+so the first Apple-silicon link fell through to the N64 `extern s32
+_ANIM_DATA_*` declarations and failed with hundreds of undefined symbols.
+Widened to `__x86_64__ || (__aarch64__ && __APPLE__)`: the arm64 image is
+loaded at the 16 TiB `PORT_ADDR_BASE` window, which is the same re-basing
+class, and `port/src/romdata.c` already sets `g_pc_animdata_base`
+unconditionally. Mechanical guard widening — no logic change, no N64-side
+change (rule 2's ABI/layout class).
+
+## D581: macOS arm64 SIGKILL at exec — the `-pagezero_size` link flag is x86_64-only (and the deployment-target floor probe is blind on macOS) — FIXED 2026-10-07 (macos branch)
+
+The first arm64 Mac binary was killed ~0.3 s after launch with no output and
+no port-side crash log: `rc=137` (SIGKILL) from the shell, before `main`
+rans. Cause: the CMake APPLE branch applied `-Wl,-pagezero_size,0x10000`
+unconditionally (inherited from #88, whose rationale is explicitly *x86_64*
+macOS — the 4 GiB `__PAGEZERO` default wastes virtual address space for the
+low-arena model). On Apple Silicon the kernel enforces a **4 GiB minimum**
+`__PAGEZERO` (the SVE ABI constraint); a smaller value makes `execve` fail
+outright, so nothing runs — not dyld, not the port's `crashHandler`, hence
+no log line. Reproduced in isolation: a six-line `printf` program linked
+with `-Wl,-pagezero_size,0x10000` exits 137 on the Mac, and the same
+program with the default pagezero runs. Fix: gate the flag to non-arm64
+Apple (`TARGET_ARCH` match `^aarch64$` keeps the default 4 GiB), which is
+also what the low-arena-vs-`PORT_ADDR_BASE` decision in D579 already keys
+on.
+
+Same block, second macOS-only trap: the deployment-target floor was chosen
+from `CMAKE_OSX_ARCHITECTURES`, which is **empty** in this build (the build
+targets the host arch), so an arm64 Mac took the 10.13 (Intel) floor and
+`ld` warned that the brew-gcc aarch64 runtime objects and the generated
+`.s` objects carry a newer floor than the linked one. CMake's own
+`CMAKE_HOST_SYSTEM_PROCESSOR` is *also* empty on macOS — its `uname -p`
+probe returns `unknown` there, the same class of blind arch probe as D515's
+stripped-env `PROCESSOR_ARCHITECTURE` — so the block now asks `uname -m`
+directly (bare name: there is no `/bin/uname` on macOS, and
+`execute_process` looks the name up in PATH) and takes the 11.0 (Big Sur,
+first arm64 release) floor on `aarch64`. Cosmetic (warnings only), but it
+keeps the floor honest for the shipped Mac bundle.
+
+## D582: `GE_MEMPOOL_CEILING` in `port/src/n64stubs.c` assumed the D441 base-0 arena — now keyed on `PORT_ADDR_BASE` — FIXED 2026-10-07 (macos branch)
+
+`port/src/n64stubs.c` caps the `-m` mempool size at
+`GE_MEMPOOL_CEILING = 0x70000000u + 0x700000`, i.e. "the top of the 8 MB
+V1 view minus a page", which is only meaningful when the arena sits at
+0x70000000 (D441's base-0 model). With `PORT_ADDR_BASE != 0` (arm64 macOS,
+D579/D581) the arena is at `PORT_ADDR_BASE + 0x70000000` and the ceiling
+must move with it, so the define is now `#if PORT_ADDR_BASE != 0`-guarded:
+base-0 platforms keep the literal `0x700000` offset byte-identically (the
+D441 comment stays true there), arm64 gets `+0x7FF000` — the top of the
+8 MB V1 mapping less 0x1000, consistent with `port/src/dram_syms.S`, which
+parks `animations_frame_buffer` at `PORT_DRAM_V1_BASE + 0x7FFD30`.
+
+## D583: mempool arena start is carried in 32-bit types end to end — arm64 macOS SIGSEGVs inside `inflate` at the arena-relative address (blocker for the #95 model re-application) — DIAGNOSED 2026-10-07 (not fixed here)
+
+With D581/D582 in, the Mac binary boots (video/audio/input init, ROM mapped)
+and then SIGSEGVs at fault addr `0x707FE8E2` — an *arena-relative* address:
+the live pointer would be `PORT_ADDR_BASE + 0x707FE8E2`. Backtrace
+(`ge007.crash.log`, port crash handler): `portThreadWrapper -> bossEntry ->
+bossInitMainthreadData -> langInit -> fileIndexLoadToBank -> load_resource ->
+decompressdata -> inflate (system zlib)`. The chain that loses the base:
+
+1. `port/src/dram_syms.S` — `_bssSegmentEnd = PORT_DRAM_V1_BASE + 0x50000`,
+   a full 64-bit committed address on arm64 (correct, mapped).
+2. `src/boss.c:264` — `start = PHYS_TO_K0(osVirtualToPhysical(&_bssSegmentEnd))`:
+   `osVirtualToPhysical` (`port/src/libultra.c:1425`) returns `u32`, and
+   `PHYS_TO_K0` (`port/shim/PR/R4300.h:25`) is `((u32)(x))` — two truncations
+   in the port layer.
+3. `src/boss.c:168` — `u32 start;` — the game-side carrier (the third
+   truncation). `src/memp.c` was already widened for its half of this
+   (D453: "arena start is a host pointer; carry it in `uintptr_t`, not
+   `s32`" — `mempCheckMemflagTokens(uintptr_t, s32)`), but the caller's
+   local never was, so every bank start handed back by
+   `mempSetBankStarts`/`mempAllocBytesInBank` is the relative
+   `0x7005xxxx`, unmapped on arm64 (the 4 GiB `__PAGEZERO` forbids the
+   base-0 view there — D581).
+
+This is the same class as D453 and D131 (pointer-width-driven truncation),
+but it is *not* a one-line widening: three carriers, one of them a game-file
+local, and the identical pattern recurs at the ~46 sites #95 carries
+`PORT_N64PTR`/`portN64ToHost` for. Fixing it belongs to the #95 address-model
+re-application (Task 4 of the macOS plan), not to a local patch — the
+`port_addr.c` implementation (`portN64ToHost`/`portHostToN64`,
+`g_portImageBase`, `g_portUseImageRel`, `portAddrInit`) is still not in this
+branch's tree (D579 declares the API in `portaddr.h`; the implementation
+lands with the re-application).
+
+**Gate record for the D580-D582 work (Windows identity leg):** build 250/250
+rc 0; `tools_pc/verify.sh dam` reports REGRESSION `worst_cell=3.106875`
+(2.4 % of pixels over tol, `maxchan=150`). The identical number reproduces
+from the main checkout's tip against the same `tools_pc/golden/dam/win` set,
+whose last regeneration is commit 4b710728 (the v0.5.0 fold-in) — the D565
+fog-distance floor and the D569/D570 crosshair changes postdate it. Stale
+goldens, not a D580-D582 regression; regenerating the win golden set is the
+prerequisite for a meaningful dam gate, and is owed with Task 4.
+| D580 | **D34 `ANIM_DATA_x` re-basing guard in `assets/animationtable_data.h` was `__x86_64__`-only: the first arm64 macOS link failed with hundreds of undefined `_ANIM_DATA_*`** — full `## D580` entry at file tail | FIXED 2026-10-07 (macos branch; mechanical guard widening, arm64 link clean) |
+| D581 | **macOS arm64 SIGKILL at exec: `-Wl,-pagezero_size,0x10000` (#88, x86_64 rationale) violates the kernel's 4 GiB minimum `__PAGEZERO` on Apple Silicon; plus the deployment-target floor probe is blind on macOS (`CMAKE_HOST_SYSTEM_PROCESSOR` empty there)** — full `## D581` entry at file tail | FIXED 2026-10-07 (macos branch; probe-confirmed; arm64 keeps the 4 GiB pagezero, floor 11.0) |
+| D582 | **`GE_MEMPOOL_CEILING` (`port/src/n64stubs.c`) hard-coded the D441 base-0 arena top; now `#if PORT_ADDR_BASE != 0`-keyed so arm64 gets the arena-relative ceiling and base-0 platforms keep the literal** — full `## D582` entry at file tail | FIXED 2026-10-07 (macos branch; base-0 identity by construction) |
+| D583 | **Mempool arena start is truncated to 32 bits at three carriers (`osVirtualToPhysical`, `PHYS_TO_K0`, `src/boss.c:168 u32 start`) so arm64 macOS banks live at arena-relative addresses -> SIGSEGV in `inflate`; blocker for the #95 address-model re-application** — full `## D583` entry at file tail | DIAGNOSED 2026-10-07 (macos branch; fix owed with the #95 re-application, Task 4) |
