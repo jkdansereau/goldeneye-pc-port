@@ -18690,7 +18690,7 @@ prerequisite for a meaningful dam gate, and is owed with Task 4.
 | D589 | **macOS arm64: wide-pixel (32-bit RGBA / 16-bit) textures render as colourful static / confetti (the Surface 1/2 billboard trees) while x86_64 renders them correctly. The "pool holds the rev32" line is SUPERSEDED: the decode-time pool is 134/134 byte-identical Mac/Win (the writer side is clean); the rev32 happens at the *import* — fast3d's `gfx_tex_source_is_c_array` mis-classifies every DRAM/cart source as a C-compiled array on arm64 macOS (host/raw address-space mixup) and `gfx_tex_normalize_source` bswaps it. See D591 for the root-cause line + fix (`9c59cbe7`), now **Mac A/B verified** (carray=0, decoded texels no longer reversed). BUT the frame still diverges (the rock striping) from a SECOND cause — a GL-layer divergence (GL texture-object / mipmap / sampling, downstream of byte-identical fast3d texels), **D592** (the initial "import-order" framing was a camera-dependent red herring, later DISPROVEN). D589 stays OPEN on D592.** — full `## D589` entry at file tail | PARTIAL 2026-10-08 (macos branch; byte order fixed+verified = D591; SECOND CAUSE OPEN = D592 (GL-layer divergence; decode/d75/import-order disproven) — D589 stays open) |
 | D590 | **Windows x86_64 deterministic SIGSEGV in `load_bg_file` (bg-load worker thread, 4/4 incl. a plain run) — the D588 bug class at a different site: `load_bg_file` reads the stack `header` array (full-width host `bg_addr_t` on PORT) through `PORT_N64PTR`, which truncates to 32 bits and re-maps the worker-stack address onto the PE image (`fault = imagebase + (low32 − 0x40000000)`); fix = drop `PORT_N64PTR` for the full-width operands (`ptr_bg_data`/`ptr_bgdata_offsets`/`gptr_stan`) — plain casts, N64-identity; 5/5 Dam runs exit 0; `PORT_ADDR_STRICT` Dam run clean (path-coverage caveat)** — full `## D590` entry at file tail | FIXED 2026-10-08 (macos branch) |
 | D591 | **arm64 macOS fast3d mis-classifies every DRAM/cart texture source as a “C-compiled array” and byte-swaps it — the rev32 behind the D589 confetti. `gfx_tex_source_is_c_array` (`port/fast3d/gfx_pc.cpp`) stripped `PORT_ADDR_BASE` before comparing to host-space `PORT_DRAM_V1/K0_BASE` bounds; at `PORT_ADDR_BASE==0` the two spaces coincide (accidentally correct) but at 16 TiB (arm64 macOS) every in-window source falls through to the C-array default and `gfx_tex_normalize_source` bswaps it. Decode-time pool is 134/134 byte-identical Mac/Win; the reversal is import-time only. Fix = compare the host pointer directly (drop the subtraction), port-layer only, no-op at base 0. Win verified byte-identical (400/400 r-bins + PPM unchanged); **Mac A/B now verified** (carray=0, raw8 matches Win, rev32 gone).** — full `## D591` entry at file tail | FIXED + Mac A/B VERIFIED 2026-10-08 (macos branch; `9c59cbe7`) — byte order confirmed gone on the Mac; the remaining D589 scatter is the second cause D592 |
-| D592 | **arm64 macOS — the remaining cross-platform frame diff (the "rock striping") is *downstream of byte-identical fast3d texels*. The D591 byte-order fix is verified (rev32 gone), yet the same scene still differs: the Mac renders the rock with a regular interleaved striping while Windows is clean. Byte comparison keyed by the stable RAW source address (new `GE_TEXDUMPROW` / `GE_TEXN`+d75 probes) proves the decode / normalize / D75-swap path is clean — the D75 odd-row swap is 0 on both platforms, the source blobs are 128/128 identical, and the exact `glTexImage2D` input (GL-level PPMs) is 400/400 identical. So the cause is in the GL texture-object / mipmap / sampling layer (GL-driver/GPU). The "import-order divergence" and "alt-row swizzle" theories are both DISPROVEN; the import-order line was a camera-dependent red herring. **Root PINNED (HIGH confidence): the Apple M3 GL 4.1 (Metal) backend's `glGenerateMipmap` on NPOT textures (dominant 32x48 ×61) sampled via trilinear produces the row-shifted striping; MSAA (6.1%) and aniso (5.1%) exonerated by a 5-run A/B; the RGBA32 upload (incl. alpha) is 116/116 byte-identical.** Fix owed: port-layer NPOT mip-guard.** — full `## D592` entry at file tail | OPEN 2026-10-08 (macos branch; second cause keeping D589 open; GL-layer root PINNED to Metal NPOT-mipmap/trilinear; fix IMPLEMENTED (GE_NPOT_NOGENMIP guard, 9bed5904, Win A/B'd); Mac striping-clear + P0 camera pin owed) |
+| D592 | **arm64 macOS — the remaining cross-platform frame diff (the "rock striping") is *downstream of byte-identical fast3d texels*. The D591 byte-order fix is verified (rev32 gone), yet the same scene still differs: the Mac renders the rock with a regular interleaved striping while Windows is clean. Byte comparison keyed by the stable RAW source address (new `GE_TEXDUMPROW` / `GE_TEXN`+d75 probes) proves the decode / normalize / D75-swap path is clean — the D75 odd-row swap is 0 on both platforms, the source blobs are 128/128 identical, and the exact `glTexImage2D` input (GL-level PPMs) is 400/400 identical. So the cause is in the GL texture-object / mipmap / sampling layer (GL-driver/GPU). The "import-order divergence" and "alt-row swizzle" theories are both DISPROVEN; the import-order line was a camera-dependent red herring. **Root PINNED (HIGH confidence): the Apple M3 GL 4.1 (Metal) backend's `glGenerateMipmap` on NPOT textures (dominant 32x48 ×61) sampled via trilinear produces the row-shifted striping; MSAA (6.1%) and aniso (5.1%) exonerated by a 5-run A/B; the RGBA32 upload (incl. alpha) is 116/116 byte-identical.** Fix owed: port-layer NPOT mip-guard.** — full `## D592` entry at file tail | OPEN 2026-10-08 (macos branch; second cause keeping D589 open; the Metal NPOT-mipmap pin STOOD DOWN after the Mac guard A/B (guard + 82dbea9c companion fix: black-regression removed, but rock-band high-freq unchanged 11.16→11.17, most-striped cell is smooth-shaded — the mip chain is not the cause); re-pin owed via P0 camera-pinned pixel test on a symptom-matching repro) |
 | D593 | **Windows x86_64 — an occasional render-thread stall fired the kernel's "no frame rendered for N ms" watchdog (observed once, 8001 ms, on an NVIDIA RTX 5090 during a `GE_TEXDUMP`/`GE_TEXRAW` heavy-I/O debug run; pre-existing, NOT the D591 x86_64 no-op). Tracked, not yet root-caused (probe I/O load vs a genuine render-thread hang).** — full `## D593` entry at file tail | OPEN 2026-10-08 (Windows; single observation; repro + root-cause owed) |
 
 ## D584: arena-start leg fixed; next arm64 truncation family is the D441 s32-held DRAM pointer slots — PARTIAL 2026-10-07 (macos branch)
@@ -19226,7 +19226,7 @@ whose D441 note sits on the very range this function tests), D457 / D131
 to host-space `PORT_DRAM_*` bounds ⇒ every in-window source falls through
 to the C-array default and gets bswapped).
 
-## D592: arm64 macOS — the remaining cross-platform frame diff (the "rock striping") is *downstream of byte-identical fast3d texels*, in the GL texture-object / mipmap / sampling layer. **Root cause PINNED 2026-10-08 (HIGH confidence): the Apple M3 GL 4.1 (Metal) backend's `glGenerateMipmap` on NPOT textures (dominant shape 32x48 ×61) sampled via trilinear produces the row-shifted "striping"; MSAA + aniso exonerated by a 5-run A/B.** The "import-order" and "alt-row swizzle" theories are DISPROVEN — OPEN (fix IMPLEMENTED as the `GE_NPOT_NOGENMIP` guard, `9bed5904`, Win A/B'd; Mac striping-clearing confirmation + a clean camera-pinned (P0) pixel test still owed) 2026-10-08 (macos branch; second cause keeping D589 open after the D591 byte-order fix)
+## D592: arm64 macOS — the remaining cross-platform frame diff (the "rock striping") is *downstream of byte-identical fast3d texels*, in the GL texture-object / mipmap / sampling layer. The "import-order" and "alt-row swizzle" theories are DISPROVEN. **The initial "Metal NPOT-`glGenerateMipmap` → trilinear striping" pin (HIGH confidence, 2026-10-08) has STOOD DOWN: the `GE_NPOT_NOGENMIP` guard + companion single-level sampler fix (`9bed5904` + `82dbea9c`) was Mac A/B'd on Dam — it removes a black-pixel regression the skip-only guard introduced, but does NOT change the rock-band high-freq energy (11.16 → 11.17), and the "most-striped" cell is a smooth-shaded rock, not a periodic stripe. The mip chain is not the cause.** OPEN — re-pinning owed via the camera-pinned (P0) pixel test on a *symptom-matching* repro (snow walls / ammo counter), not Dam 2026-10-08 (macos branch; second cause keeping D589 open after the D591 byte-order fix)
 
 ### Symptom
 
@@ -19351,12 +19351,33 @@ off; the striping has no fast3d-side origin — it is the Metal GL layer.
   of pixels, localized to the NPOT scene/rock cells (NVIDIA's NPOT mips were
   only the grazing-angle shimmer the guard removes); the unset path is
   code-identical to before.
-- **Confirm.** A camera-pinned frame (P0, owed) for a clean pixel test; and
-  a one-run A/B of the mip-guard (on vs off) to confirm the striping
-  disappears. If the guard does NOT clear it, the mechanism is deeper in the
-  Metal texture store (not just `glGenerateMipmap`); a per-mip
-  `glGetTexImage` dump would pin the exact row shift, and a known Metal
-  texture quirk would be reported (report, not fix).
+- **Companion sampler fix (`82dbea9c`):** the skip-only guard left the sampler
+  on a mipmap-aware min filter, so on Metal the (now-absent) mip levels read as
+  **black** — a Mac R0-off vs R1-on A/B showed a +5.5 % black-pixel regression
+  over the NPOT rock region (a cell went to solid 0,0,0). `set_sampler`
+  now, under `GE_NPOT_NOGENMIP`, queries the bound texture for a mip level 1
+  and forces the single-level (`MIPMAP_DISABLED`) min filter when it is absent.
+  POT textures (level 1 present) and the default-off path are untouched.
+- **Mac A/B NEGATIVE RESULT (2026-10-08, guard + companion):** rebuilt the
+  arm64 binary and A/B'd `GE_NPOT_NOGENMIP` off (R0) vs on (R1) on Dam
+  (`-level_33`, PCDUMP=150, pinned seed/input). The black regression is gone
+  (R1 black 3.63 % vs R0 3.65 %), **but the "rock-band" vertical high-freq
+  energy is UNCHANGED (11.16 → 11.17) — the guard does NOT clear the
+  striping.** Worse, the "most-striped" cell (per-cell vertical variance ×
+  sign-changes) has a **smooth** per-row-mean profile (40→…→90→back, R0≈R1),
+  i.e. a smoothly-shaded rock, *not* a periodic row-stripe. So (a) the
+  NPOT-mipmap → trilinear pin is **not supported** (removing the mip chain
+  changes nothing), and (b) this Dam frame-150 repro may not even show the
+  user's actual symptom (fine-grained noise on walls/snow, the D219/M-114
+  pink-HUD class). **The pin stands down; D592 re-pinning is owed via the P0
+  camera-pinned pixel test on a symptom-matching repro (snow walls / ammo
+  counter), not on Dam.** Visual package: `scratch/d589-dam/ab3-mac/npot_guard/`
+- **Confirm.** A camera-pinned frame (P0, owed) for a clean pixel test — now
+  the **critical** next step, since the guard A/B came back negative (the
+  mip chain is not the cause). If a per-mip `glGetTexImage` / `glGetTexLevel`
+  dump is wanted it should target the *actual* symptom repro (snow walls /
+  ammo counter), not Dam. A known Metal texture quirk would be reported
+  (report, not fix) if the cause is confirmed to be driver-side.
 - **Self-determinism** (worker-thread loads): still a good hygiene step,
   but it is no longer on D592's critical path (the byte-level diff is
   already pinned to the GL layer).
