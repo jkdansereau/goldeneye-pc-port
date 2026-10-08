@@ -1707,6 +1707,43 @@ extern "C" u32 videoGetFrameCount(void);   /* port/src/video.c */
     } \
     _ge_envf_v; })
 
+/* D578 dev/test: live feature switches read from a one-line text file
+ * (default "d578_live" in the working directory; override GE_INTERPLIVE_FILE),
+ * re-read once per game frame by interp_live_refresh(). Words: allexact (every
+ * present exact), noclip (no far-clip widening), noportal (no portal replay),
+ * nosciss (game scissor on every pass), noreach (no undrawn-room fallback),
+ * dclamp (GL depth clamp on in-between passes instead of the far-clip widening),
+ * projset (exact frame when the projection-LOAD set changes). Absent file = all off. Lets a tester
+ * stand at a bug and have each interpolation feature flipped over ssh. */
+static char s_interp_live[128] = "";
+static void interp_live_refresh(void) {
+    static unsigned s_tick = 0;
+    if ((s_tick++ % 20) != 0) {
+        return;   /* ~3 stats per second is plenty */
+    }
+    const char *nm = GE_ENVSTR("GE_INTERPLIVE_FILE");
+    if (!nm || !nm[0]) {
+        nm = "d578_live";
+    }
+    char buf[128] = "";
+    FILE *fp = fopen(nm, "rb");
+    if (fp) {
+        size_t n = fread(buf, 1, sizeof(buf) - 1, fp);
+        buf[n] = 0;
+        fclose(fp);
+    }
+    if (strcmp(buf, s_interp_live) != 0) {
+        fprintf(stderr, "D578 live switches: [%s] at frame %u\n", buf, videoGetFrameCount());
+        sysLogPrintf(LOG_NOTE, "D578 live switches: [%s]", buf);
+        memcpy(s_interp_live, buf, sizeof(buf));
+    }
+}
+static bool interp_live(const char *w) {
+    return strstr(s_interp_live, w) != NULL;
+}
+
+extern "C" int gfx_interp_live_has(const char *w) { return interp_live(w) ? 1 : 0; }   /* D578 dev: video.c F12 burst */
+
 /* D578 (tunnel vanish): widen the in-between pass's depth-clip range. A lerp
  * of the two frames' folded projections (guPerspective * lookat, the matrix
  * GE loads for room geometry) cuts the corner between the two source
@@ -1736,7 +1773,7 @@ static void gfx_interp_conservative_clip(float matrix[4][4]) {
      * Dam: 1.5 made distant NPCs flicker through walls, 1.25 partly did too, 0
      * (off) brings back the distant-geometry flicker; 1.1 is the best compromise.
      * GE_INTERPCLIP_OFF=1 disables it. */
-    if (GE_ENVFLAG("GE_INTERPCLIP_OFF")) {
+    if (GE_ENVFLAG("GE_INTERPCLIP_OFF") || interp_live("noclip")) {
         return;
     }
     const float kf = GE_ENVF("GE_INTERPCLIP_FAR", 1.1f);
@@ -1769,6 +1806,79 @@ static void gfx_interp_conservative_clip(float matrix[4][4]) {
     }
     matrix[2][2] += ((n2 + f2) / (n2 - f2) - (n + f) / (n - f)) * l22;
     matrix[3][2] += (2.0f * n2 * f2 / (n2 - f2) - 2.0f * n * f / (n - f)) * l22;
+}
+
+/* D578 (Dam in-between flicker): the corrected far-clip rewrite, UNUSED until
+ * the dclamp A/B says whether widening is wanted at all. The room projection
+ * is lookat * persp (row vectors, D32), so its z column is
+ *   M[i][2] = A*L[i][2] (i < 3),  M[3][2] = A*T.z + B
+ * with A = (n+f)/(n-f), B = 2nf/(n-f) and T the lookat translation (nonzero:
+ * GE builds the lookat from the camera position relative to the model origin).
+ * Changing (n,f) -> (n2,f2) therefore scales the three basis entries by A2/A
+ * and shifts only the translation row by the B difference. The live
+ * gfx_interp_conservative_clip adds dA*l22 / dB*l22 with l22 = M[3][2]/k
+ * (~1, NOT L[2][2]) to M[2][2] / M[3][2] only: a heading-dependent tilt. */
+static void __attribute__((unused)) gfx_interp_conservative_clip_fixed(float M[4][4], float n, float f,
+                                                                       float n2, float f2) {
+    const float A = (n + f) / (n - f), B = 2.0f * n * f / (n - f);
+    const float A2 = (n2 + f2) / (n2 - f2), B2 = 2.0f * n2 * f2 / (n2 - f2);
+    for (int i = 0; i < 3; i++) {
+        M[i][2] *= A2 / A;
+    }
+    M[3][2] = (M[3][2] - B) * A2 / A + B2;
+}
+
+/* D578 (Dam in-between flicker): diagnostics and the dclamp / projset
+ * experiments. dclamp (d578_live word): in-between passes (alpha < 1) rely on
+ * GL depth clamp instead of the far-clip widening -- the widening is skipped
+ * and the CPU far reject (z > w) is dropped for that pass; the exact pass runs
+ * with the clamp OFF. projset (d578_live word): a frame whose projection LOAD
+ * count, or which projections are built from the game's current (n,f), differs
+ * from the previous tick is presented exact (why = 4). Both off by default. */
+extern "C" int gfx_opengl_interp_depth_clamp(int on);
+extern "C" void gfx_opengl_interp_depth_clamp_restore(void);
+static bool s_interp_dclamp_active = false;   /* this pass: in-between, dclamp on, GL clamp available */
+
+struct InterpProjDiag { float knorm, kabs, l22; uint8_t code; int16_t best, idx; };
+enum { PD_APPLIED = 0, PD_DISABLED, PD_BAD_NF, PD_KNORM, PD_DCLAMP, PD_NCODES };
+#define PD_MAXP 8
+static InterpProjDiag s_dg_pass[PD_MAXP], s_dg_last[PD_MAXP];
+static int s_dg_pass_n = 0, s_dg_last_n = 0, s_dg_pidx = 0;
+static unsigned s_dg_passes = 0, s_dg_loads_sum = 0, s_dg_loads_max = 0, s_dg_loads_min = 0xffffffffu;
+static unsigned s_dg_code[PD_NCODES], s_dg_pair_total = 0, s_dg_pair_mis = 0, s_dg_projset_exact = 0;
+static float s_dg_kr_min = 1e9f, s_dg_kr_max = 0.0f, s_dg_l22_min = 1e9f, s_dg_l22_max = -1e9f;
+/* Per-tick projection signature: one byte per projection LOAD, 1 = built from
+ * the current (n,f) (|P[3][0..2]| ~ |k|). */
+static std::vector<uint8_t> s_dg_sig_cur, s_dg_sig_prev;
+static bool s_dg_sig_prev_valid = false;
+
+/* Mirror of gfx_interp_conservative_clip's early-outs (same order), without
+ * touching the matrix. Returns a PD_* code; fills the measured values. */
+static int gfx_interp_proj_classify(const float m[4][4], float* knorm, float* kabs, float* l22, bool* nfok) {
+    float zr[2];
+    viGetZRange(zr);
+    const float n = zr[0], f = zr[1];
+    *knorm = sqrtf(m[3][0] * m[3][0] + m[3][1] * m[3][1] + m[3][2] * m[3][2]);
+    *kabs = 0.0f;
+    *l22 = 0.0f;
+    *nfok = false;
+    const bool nfgood = n > 1e-3f && f > n * 1.5f;
+    if (nfgood) {
+        const float k = 2.0f * n * f / (n - f);
+        *kabs = -k;
+        *l22 = m[3][2] / k;
+        *nfok = fabsf(*knorm - (-k)) <= 0.05f * (-k);
+    }
+    if (GE_ENVFLAG("GE_INTERPCLIP_OFF") || interp_live("noclip")) {
+        return PD_DISABLED;
+    }
+    if (GE_ENVF("GE_INTERPCLIP_FAR", 1.1f) == 1.0f && GE_ENVF("GE_INTERPCLIP_NEAR", 1.0f) == 1.0f) {
+        return PD_DISABLED;
+    }
+    if (!nfgood) {
+        return PD_BAD_NF;
+    }
+    return *nfok ? PD_APPLIED : PD_KNORM;
 }
 
 /* Raw (unblended) projection of the most recent G_MTX_PROJECTION LOAD. GE folds
@@ -1967,11 +2077,26 @@ static void gfx_interp_apply_corr(float matrix[4][4], bool proj, bool load) {
 
 static void gfx_interp_matrix(float matrix[4][4], bool proj, bool load) {
     const uint64_t key = gfx_interp_key(proj ? 0 : s_interp_next_geo, proj);
+    int pidx = -1;   /* D578 diag: ordinal of this projection LOAD within the pass */
     if (proj && load) {
         /* Raw matrix as the game loaded it, before this pass blends it. */
         memcpy(s_interp_proj_raw, matrix, sizeof(s_interp_proj_raw));
         s_interp_have_proj_raw = true;
         interpPortalNoteProj(matrix, matrix);   /* D578: blended == raw unless the blend below says otherwise */
+        pidx = s_dg_pidx++;
+        if (pidx < PD_MAXP) {
+            InterpProjDiag& dg = s_dg_pass[pidx];
+            bool nfok;
+            dg.code = (uint8_t)gfx_interp_proj_classify(matrix, &dg.knorm, &dg.kabs, &dg.l22, &nfok);
+            dg.best = -2;   /* -2 = not paired (exact pass / no previous) */
+            dg.idx = (int16_t)pidx;
+            s_dg_pass_n = pidx + 1;
+            if (s_interp_record) {
+                s_dg_sig_cur.push_back(nfok ? 1 : 0);
+            }
+        } else if (s_interp_record) {
+            s_dg_sig_cur.push_back(2);
+        }
     }
     if (s_interp_record) {
         InterpMtx rec;
@@ -2008,6 +2133,13 @@ static void gfx_interp_matrix(float matrix[4][4], bool proj, bool load) {
         return;
     }
     taken[best] = 1;
+    if (pidx >= 0 && pidx < PD_MAXP) {
+        s_dg_pass[pidx].best = (int16_t)best;
+        s_dg_pair_total++;
+        if (best != pidx) {
+            s_dg_pair_mis++;
+        }
+    }
     if (!gfx_interp_plausible(cand[best].m, matrix, proj)) {
         return;
     }
@@ -2077,7 +2209,13 @@ static void gfx_interp_matrix(float matrix[4][4], bool proj, bool load) {
     }
     if (proj && load) {
         interpPortalNoteProj(raw, matrix);   /* D578: blended projection, before the far-clip widening */
-        gfx_interp_conservative_clip(matrix);
+        if (s_interp_dclamp_active) {
+            if (pidx >= 0 && pidx < PD_MAXP) {
+                s_dg_pass[pidx].code = PD_DCLAMP;
+            }
+        } else {
+            gfx_interp_conservative_clip(matrix);
+        }
         if (interp_fallback_on()) {
             /* D578 (tunnel holes, step d): total blended-vs-exact offset on
              * the projection (the camera turn the modelview gate cannot see).
@@ -2795,7 +2933,7 @@ static void gfx_sp_vertex(size_t n_vertices, size_t dest_index, const Vtx* verti
             d->clip_rej |= 8; // CLIP_TOP
         }
         // if (z < -w) d->clip_rej |= 16; // CLIP_NEAR
-        if (z > w) {
+        if (z > w && !s_interp_dclamp_active) {   /* D578 dclamp: GL clamps depth instead */
             d->clip_rej |= 32; // CLIP_FAR
         }
 
@@ -3838,7 +3976,8 @@ static void gfx_interp_scissor(XYWidthHeight* sc) {
      * replacement; GE_INTERPPORTAL_CHECK=1 also validates the replay at alpha = 1. */
     if (!g_overlay_window_space && s_interp_seg14 != 0) {
         const bool blend_pass = (s_interp_mode == INTERP_BLEND && s_interp_alpha < 1.0f);
-        const bool replace = blend_pass && !GE_ENVFLAG("GE_INTERPPORTAL_OFF") && !GE_ENVFLAG("GE_INTERPSCIS_OFF");
+        const bool replace = blend_pass && !GE_ENVFLAG("GE_INTERPPORTAL_OFF") && !GE_ENVFLAG("GE_INTERPSCIS_OFF") &&
+                             !interp_live("noportal") && !interp_live("nosciss");
         if (replace || GE_ENVFLAG("GE_INTERPPORTAL_CHECK")) {
             const XYWidthHeight r0 = s_interp_sc_raw;
             int pl = 0, pt = 0, pr = 0, pb = 0;
@@ -3851,7 +3990,7 @@ static void gfx_interp_scissor(XYWidthHeight* sc) {
             }
         }
     }
-    if (GE_ENVFLAG("GE_INTERPSCIS_OFF")) {
+    if (GE_ENVFLAG("GE_INTERPSCIS_OFF") || interp_live("nosciss")) {
         return;   /* D578 diagnostic: keep the game's rectangle on every pass (pre-D578 behaviour) */
     }
     if (s_interp_mode != INTERP_BLEND || s_interp_alpha >= 1.0f || !s_interp_have_corr || g_overlay_window_space) {
@@ -4768,7 +4907,7 @@ static void gfx_sp_vertex_float(size_t n_vertices, size_t dest_index, const Port
         if (x > w) d->clip_rej |= 2;
         if (y < -w) d->clip_rej |= 4;
         if (y > w) d->clip_rej |= 8;
-        if (z > w) d->clip_rej |= 32;
+        if (z > w && !s_interp_dclamp_active) d->clip_rej |= 32;   /* D578 dclamp */
         d->x = x;
         d->y = y;
         d->z = z;
@@ -5530,6 +5669,7 @@ extern "C" void gfx_interp_trigger_counts(unsigned* turn, unsigned* clamp, unsig
 extern "C" void gfx_interp_reset(void) {
     s_interp_have_prev = false;
     s_interp_rooms_prev_valid = false;
+    s_dg_sig_prev_valid = false;
     s_interp_prev.clear();
     s_interp_cur.clear();
     s_interp_mode = INTERP_OFF;
@@ -5581,6 +5721,14 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n) {
     for (int i = 0; i < n; i++) {
         a[i] = alphas[i];
     }
+    interp_live_refresh();
+    const bool dclamp_live = interp_live("dclamp");     /* D578: from the d578_live file, re-read every ~20 game frames */
+    const bool projset_live = interp_live("projset");
+    if (interp_live("allexact")) {
+        for (int k = 0; k < n; k++) {
+            a[k] = 1.0f;
+        }
+    }
     s_interp_fast = false;
     s_interp_last_exact = false;
     s_interp_body_runs = 0;
@@ -5607,8 +5755,56 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n) {
         s_interp_unmatched = 0;
         s_interp_clamp_req = 0.0f;
         s_interp_rooms_pass.clear();
+        s_dg_pidx = 0;
+        s_dg_pass_n = 0;
+        if (i == 0) {
+            s_dg_sig_cur.clear();
+        }
+        /* D578 dclamp: in-between passes clamp depth in GL, the exact pass
+         * does not. The state is restored to the default (clamp on) after the
+         * loop. Absent GL support the switch silently does nothing (logged once). */
+        s_interp_dclamp_active = false;
+        if (dclamp_live) {
+            const bool inBetween = s_interp_mode == INTERP_BLEND && a[i] < 1.0f;
+            s_interp_dclamp_active = gfx_opengl_interp_depth_clamp(inBetween ? 1 : 0) && inBetween;
+        }
         gfx_frame_body(commands, passes == 0, &overlay, 0, &unused0, &unused1);
         s_interp_body_runs++;
+        if (s_interp_mode == INTERP_BLEND && a[i] < 1.0f) {
+            /* D578 diag: fold this in-between pass into the 10 s stats. */
+            s_dg_passes++;
+            s_dg_loads_sum += (unsigned)s_dg_pidx;
+            s_dg_loads_max = std::max(s_dg_loads_max, (unsigned)s_dg_pidx);
+            s_dg_loads_min = std::min(s_dg_loads_min, (unsigned)s_dg_pidx);
+            for (int p = 0; p < s_dg_pass_n; p++) {
+                const InterpProjDiag& dg = s_dg_pass[p];
+                s_dg_code[dg.code]++;
+                if (dg.kabs > 0.0f) {
+                    const float r = dg.knorm / dg.kabs;
+                    s_dg_kr_min = std::min(s_dg_kr_min, r);
+                    s_dg_kr_max = std::max(s_dg_kr_max, r);
+                    s_dg_l22_min = std::min(s_dg_l22_min, dg.l22);
+                    s_dg_l22_max = std::max(s_dg_l22_max, dg.l22);
+                }
+            }
+            memcpy(s_dg_last, s_dg_pass, sizeof(s_dg_pass));
+            s_dg_last_n = s_dg_pass_n;
+        }
+        /* D578 projset: the projection LOADs of this tick (recorded on pass 0)
+         * must match the previous tick's (count, and which are built from the
+         * current n,f); otherwise the frame is exact. */
+        if (projset_live && s_interp_mode == INTERP_BLEND && a[i] < 1.0f && s_dg_sig_prev_valid &&
+            s_dg_sig_cur != s_dg_sig_prev) {
+            s_interp_fast = true;
+            if (!s_interp_why) {
+                s_interp_why = 4;
+            }
+            static int pslog = 0;
+            if (pslog++ < 12 || pslog % 120 == 0) {
+                fprintf(stderr, "D578 PROJSET frame %u: projection loads %zu -> %zu (or n,f class changed) -> exact presents\n",
+                        (unsigned)videoGetFrameCount(), s_dg_sig_prev.size(), s_dg_sig_cur.size());
+            }
+        }
         std::sort(s_interp_rooms_pass.begin(), s_interp_rooms_pass.end());
         s_interp_rooms_pass.erase(std::unique(s_interp_rooms_pass.begin(), s_interp_rooms_pass.end()),
                                   s_interp_rooms_pass.end());
@@ -5622,6 +5818,26 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n) {
             if (roomlog++ < 12 || roomlog % 120 == 0) {
                 fprintf(stderr, "D578 ROOMCHANGE frame %u: room set %zu -> %zu -> exact presents\n",
                         (unsigned)videoGetFrameCount(), s_interp_rooms_prev.size(), s_interp_rooms_pass.size());
+            }
+        }
+        /* D578 (tunnel holes): the portal replay at this pass's interpolated camera
+         * reached a room the game never drew for the current camera -> that room is
+         * absent from the list, so this pass would show a hole. Exact presents
+         * (same class as a room-set change). GE_INTERPREACH_OFF=1 / "noreach" in
+         * d578_live disables it. */
+        {
+            const int extra = interpPortalTakeExtraRooms();
+            if (extra > 0 && s_interp_mode == INTERP_BLEND && a[i] < 1.0f && !s_interp_fast &&
+                !GE_ENVFLAG("GE_INTERPREACH_OFF") && !interp_live("noreach")) {
+                s_interp_fast = true;
+                if (!s_interp_why) {
+                    s_interp_why = 3;
+                }
+                static int reachlog = 0;
+                if (reachlog++ < 12 || reachlog % 120 == 0) {
+                    fprintf(stderr, "D578 REACH frame %u: replay reaches %d undrawn room(s) at alpha %.2f -> exact presents\n",
+                            (unsigned)videoGetFrameCount(), extra, a[i]);
+                }
             }
         }
         if (s_interp_mode == INTERP_BLEND && a[i] < 1.0f && !GE_ENVFLAG("GE_INTERPSET_OFF")) {
@@ -5670,7 +5886,9 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n) {
             continue;
         }
         if (s_interp_fast && a[i] < 1.0f) {
-            if (s_interp_why == 3) {
+            if (s_interp_why == 4) {
+                s_dg_projset_exact++;   /* D578 projset (own counter: the trigger-count ABI is fixed) */
+            } else if (s_interp_why == 3) {
                 s_interp_cnt_room++;
             } else if (s_interp_why == 2) {
                 s_interp_cnt_set++;
@@ -5696,6 +5914,41 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n) {
             s_logged++;
             fprintf(stderr, "D578 SELFCHECK frame %u: pass 0 vs %d differ in %ld px (alpha %.3f / %.3f)\n",
                     (unsigned)num_dls, n - 1, d, alphas[0], alphas[n - 1]);
+        }
+    }
+    if (dclamp_live) {
+        gfx_opengl_interp_depth_clamp_restore();   /* nothing leaks past this game frame */
+    }
+    s_interp_dclamp_active = false;
+    s_dg_sig_prev.swap(s_dg_sig_cur);
+    s_dg_sig_prev_valid = true;
+    {
+        /* D578 diag: one summary line per ~10 s (own clock: the shared stats
+         * line lives in libultra.c, outside this change's files). */
+        static auto s_dg_t0 = std::chrono::steady_clock::now();
+        const auto now = std::chrono::steady_clock::now();
+        if (now - s_dg_t0 >= std::chrono::seconds(10)) {
+            s_dg_t0 = now;
+            if (s_dg_passes > 0) {
+                fprintf(stderr,
+                        "D578 PROJDIAG passes=%u loads/pass min=%u avg=%.2f max=%u | clip applied=%u disabled=%u badnf=%u "
+                        "knorm-skip=%u dclamp=%u | knorm/|k| %.3f..%.3f l22 %.3f..%.3f | pairs %u order-mismatch %u | "
+                        "projset-exact=%u [dclamp=%d projset=%d]\n",
+                        s_dg_passes, s_dg_loads_min, (double)s_dg_loads_sum / s_dg_passes, s_dg_loads_max,
+                        s_dg_code[PD_APPLIED], s_dg_code[PD_DISABLED], s_dg_code[PD_BAD_NF], s_dg_code[PD_KNORM],
+                        s_dg_code[PD_DCLAMP], s_dg_kr_min, s_dg_kr_max, s_dg_l22_min, s_dg_l22_max,
+                        s_dg_pair_total, s_dg_pair_mis, s_dg_projset_exact, dclamp_live ? 1 : 0, projset_live ? 1 : 0);
+                for (int p = 0; p < s_dg_last_n; p++) {
+                    const InterpProjDiag& dg = s_dg_last[p];
+                    fprintf(stderr, "D578 PROJDIAG   last pass proj[%d]: knorm=%.2f |k|=%.2f l22=%.3f code=%u paired-with=%d\n",
+                            p, dg.knorm, dg.kabs, dg.l22, (unsigned)dg.code, (int)dg.best);
+                }
+            }
+            s_dg_passes = s_dg_loads_sum = s_dg_loads_max = 0;
+            s_dg_loads_min = 0xffffffffu;
+            memset(s_dg_code, 0, sizeof(s_dg_code));
+            s_dg_pair_total = s_dg_pair_mis = s_dg_projset_exact = 0;
+            s_dg_kr_min = 1e9f; s_dg_kr_max = 0.0f; s_dg_l22_min = 1e9f; s_dg_l22_max = -1e9f;
         }
     }
     s_interp_mode = INTERP_OFF;

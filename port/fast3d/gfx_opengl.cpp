@@ -1182,6 +1182,32 @@ static int s_gpuq_idx = 0, s_gpuq_valid[2] = { 0, 0 };
 static double s_gpuq_ms = 0.0;
 static int s_gpuq_n = 0, s_gpuq_frames = 0;
 
+/* D578 dclamp A/B: switch GL depth clamp for one interpolation pass. Returns 0
+ * (no-op, logged once) when the context lacks it. Init leaves the clamp ON, so
+ * the restore puts that default back after every game frame. */
+extern "C" int gfx_opengl_interp_depth_clamp(int on) {
+    static bool warned = false;
+    if (!GLAD_GL_ARB_depth_clamp) {
+        if (!warned) {
+            warned = true;
+            sysLogPrintf(LOG_NOTE, "D578: dclamp requested but GL_DEPTH_CLAMP is unavailable; ignored");
+        }
+        return 0;
+    }
+    if (on) {
+        glEnable(GL_DEPTH_CLAMP);
+    } else {
+        glDisable(GL_DEPTH_CLAMP);
+    }
+    return 1;
+}
+
+extern "C" void gfx_opengl_interp_depth_clamp_restore(void) {
+    if (GLAD_GL_ARB_depth_clamp) {
+        glEnable(GL_DEPTH_CLAMP);
+    }
+}
+
 /* D578: an extra interpolation pass of the same game frame must reuse its
  * noise seed (frame_count advances once per game frame, as at 60 fps). */
 extern "C" void gfx_opengl_frame_count_rewind(void) {
@@ -1261,6 +1287,40 @@ extern "C" bool gfx_opengl_dump_bound_fbo(uint32_t width, uint32_t height, const
         size_t stride = (size_t)width * 3;
         for (uint32_t row = 0; row < height; row++)
             fwrite(pixels + (size_t)(height - 1 - row) * stride, 1, stride, f);
+    }
+    fclose(f);
+    free(pixels);
+    return true;
+}
+
+/* D578 dev: same read-back as above but box-averaged 4x4 down (quarter size
+ * per axis) so a few-second burst stays small on a handheld's disk. */
+extern "C" bool gfx_opengl_dump_bound_fbo_small(uint32_t width, uint32_t height, const char* path) {
+    size_t n = (size_t)width * height * 3;
+    uint8_t* pixels = (uint8_t*)malloc(n);
+    if (!pixels) return false;
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+    glReadBuffer(GL_BACK);
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    glFinish();
+    glReadPixels(0, 0, (GLsizei)width, (GLsizei)height, GL_RGB, GL_UNSIGNED_BYTE, pixels);
+    FILE* f = fopen(path, "wb");
+    if (!f) { free(pixels); return false; }
+    const uint32_t w4 = width / 4, h4 = height / 4;
+    fprintf(f, "P6\n%u %u\n255\n", w4, h4);
+    for (uint32_t row = 0; row < h4; row++) {
+        const uint32_t sy = height - 1 - row * 4;   /* GL rows are bottom-up */
+        for (uint32_t col = 0; col < w4; col++) {
+            unsigned acc[3] = { 0, 0, 0 };
+            for (uint32_t dy = 0; dy < 4; dy++) {
+                for (uint32_t dx = 0; dx < 4; dx++) {
+                    const uint8_t* px = pixels + ((size_t)(sy - dy) * width + col * 4 + dx) * 3;
+                    acc[0] += px[0]; acc[1] += px[1]; acc[2] += px[2];
+                }
+            }
+            uint8_t o[3] = { (uint8_t)(acc[0] / 16), (uint8_t)(acc[1] / 16), (uint8_t)(acc[2] / 16) };
+            fwrite(o, 1, 3, f);
+        }
     }
     fclose(f);
     free(pixels);

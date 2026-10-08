@@ -1187,13 +1187,49 @@ static void rp_check_blend(const RpCam *cam)
     }
 }
 
+/* D578 (tunnel holes): rooms the replay reaches at the interpolated camera that
+ * the game's list for the CURRENT camera never drew. Such a room is simply
+ * absent from the display list, so the in-between pass shows background where
+ * the exact frame has wall. Counted per replay, taken by the pass loop. */
+static int s_extra_rooms;
+static unsigned s_cnt_extra;
+
 static void rp_replay_now(void)
 {
+    int i, extra = 0;
     rp.V = s_cam.V;
     rp.ppos = s_cam.ppos;
     rp_run();
     s_replay_valid = 1;
     s_cnt_replays++;
+    if (!s_cam.exact && S != NULL) {
+        for (i = 0; i < rp.nrooms; i++) {
+            int l, t, r, b;
+            if (rp_game_index(rp.rooms[i].roomid) >= 0 || !rp_box_ok(&rp.rooms[i].bbox)) { continue; }
+            rp_rect(&rp.rooms[i].bbox, &l, &t, &r, &b);
+            if (r - l >= 3 && b - t >= 3) { extra++; }   /* ignore sub-3px slivers */
+        }
+    }
+    s_extra_rooms = extra;
+    if (extra) { s_cnt_extra++; }
+}
+
+int interpPortalTakeExtraRooms(void)
+{
+    int n = s_extra_rooms;
+    s_extra_rooms = 0;
+    return n;
+}
+
+unsigned interpPortalExtraCount(void)
+{
+    return s_cnt_extra;
+}
+
+void interpPortalCounts(unsigned out[8])
+{
+    out[0] = s_cnt_replace; out[1] = s_cnt_replays; out[2] = s_cnt_fullview; out[3] = s_cnt_gatefail;
+    out[4] = s_cnt_noroom; out[5] = s_cnt_unreached; out[6] = s_cnt_nocam; out[7] = s_cnt_nosnap;
 }
 
 int interpPortalScissor(uint32_t seg14, float rl, float rt, float rr, float rb,

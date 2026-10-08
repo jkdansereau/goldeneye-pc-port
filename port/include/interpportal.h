@@ -41,6 +41,15 @@ void interpPortalNoteProj(const float raw[4][4], const float blended[4][4]);
 int interpPortalScissor(uint32_t seg14, float rl, float rt, float rr, float rb,
                         int replace, int *ol, int *ot, int *or_, int *ob);
 
+/* D578: replay counters {replaced, replays, fullview, gatefail, noroom, unreached, nocam, nosnap} */
+void interpPortalCounts(unsigned out[8]);
+
+/* D578: rooms the replay reached at the interpolated camera that the game did
+ * not draw (a hole risk); read-and-clear after a pass. interpPortalExtraCount
+ * = replays that found any. */
+int interpPortalTakeExtraRooms(void);
+unsigned interpPortalExtraCount(void);
+
 #ifdef __cplusplus
 }
 #endif

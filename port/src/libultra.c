@@ -1488,6 +1488,16 @@ static void portRenderGfxTaskInterp(Gfx *dl, uint64_t viUs, int hz)
                          "D578 interp triggers: %u turn-exact, %u turn-softened, %u set-change-exact, "
                          "%u room-change-exact",
                          trTurn, trClamp, trSet, trRoom);
+            {
+                extern void interpPortalCounts(unsigned out[8]);
+                extern unsigned interpPortalExtraCount(void);
+                unsigned pc[8];
+                interpPortalCounts(pc);
+                sysLogPrintf(LOG_NOTE,
+                             "D578 portal replay: replaced %u, replays %u, fullview %u, gatefail %u, noroom %u, "
+                             "unreached %u, nocam %u, nosnap %u, undrawn-room replays %u",
+                             pc[0], pc[1], pc[2], pc[3], pc[4], pc[5], pc[6], pc[7], interpPortalExtraCount());
+            }
             sysLogPrintf(LOG_NOTE,
                          "D578 interp: %.1f presents/s, target %d Hz, refresh %d Hz, swap interval %d, "
                          "%s, vblank period %.0f us, %u game frames, %.0f%% exact",
