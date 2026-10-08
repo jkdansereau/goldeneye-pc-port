@@ -7,6 +7,7 @@
 #include <cstring>
 #include <cassert>
 #include <cstdio>
+#include <cstdarg>
 
 #include <map>
 #include <unordered_map>
@@ -1713,7 +1714,9 @@ extern "C" u32 videoGetFrameCount(void);   /* port/src/video.c */
  * present exact), noclip (no far-clip widening), noportal (no portal replay),
  * nosciss (game scissor on every pass), noreach (no undrawn-room fallback),
  * dclamp (GL depth clamp on in-between passes instead of the far-clip widening),
- * projset (exact frame when the projection-LOAD set changes). Absent file = all off. Lets a tester
+ * projset (exact frame when the projection-LOAD set changes),
+ * exactproj (in-between passes keep the exact room projection), clipfix (widen both source
+ * projections before the lerp, structural gate). Absent file = all off. Lets a tester
  * stand at a bug and have each interpolation feature flipped over ssh. */
 static char s_interp_live[128] = "";
 static void interp_live_refresh(void) {
@@ -1839,7 +1842,22 @@ extern "C" int gfx_opengl_interp_depth_clamp(int on);
 extern "C" void gfx_opengl_interp_depth_clamp_restore(void);
 static bool s_interp_dclamp_active = false;   /* this pass: in-between, dclamp on, GL clamp available */
 
-struct InterpProjDiag { float knorm, kabs, l22; uint8_t code; int16_t best, idx; };
+/* D578 diag: the Deck runs under Game Mode with stderr on a pipe nobody can read,
+ * so diagnostic lines also go to the game log (sysLogPrintf). */
+static void dg_log(const char* fmt, ...) {
+    char buf[768];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof(buf), fmt, ap);
+    va_end(ap);
+    fputs(buf, stderr);
+    for (size_t n = strlen(buf); n > 0 && (buf[n - 1] == '\n' || buf[n - 1] == '\r'); n--) {
+        buf[n - 1] = 0;
+    }
+    sysLogPrintf(LOG_NOTE, "%s", buf);
+}
+
+struct InterpProjDiag { float knorm, kabs, l22, r0, r1; uint8_t code, gate; int16_t best, idx; };
 enum { PD_APPLIED = 0, PD_DISABLED, PD_BAD_NF, PD_KNORM, PD_DCLAMP, PD_NCODES };
 #define PD_MAXP 8
 static InterpProjDiag s_dg_pass[PD_MAXP], s_dg_last[PD_MAXP];
@@ -1851,6 +1869,63 @@ static float s_dg_kr_min = 1e9f, s_dg_kr_max = 0.0f, s_dg_l22_min = 1e9f, s_dg_l
  * the current (n,f) (|P[3][0..2]| ~ |k|). */
 static std::vector<uint8_t> s_dg_sig_cur, s_dg_sig_prev;
 static bool s_dg_sig_prev_valid = false;
+static unsigned s_dg_gate_pass = 0, s_dg_gate_fail = 0, s_dg_clipfix_applied = 0;
+static float s_dg_r0_max = 0.0f, s_dg_r1_min = 1e9f, s_dg_r1_max = -1e9f;
+static bool s_interp_exactproj_active = false;   /* this pass: room projection drawn exact (exactproj) */
+static bool s_interp_clipfix_active = false;     /* this pass: widen both source projections pre-lerp (clipfix) */
+
+/* D578 clipfix: structural test + rewrite of a projection LOAD's clip range.
+ * The room load is M = lookat * persp (row vectors) with persp[2][2] = A,
+ * persp[3][2] = B, persp[2][3] = -1, so for every vertex z' = A*d + B and
+ * w' = -d (d = eye-space depth): z' + A*w' = B. Per matrix:
+ *   M[i][2] + A*M[i][3] = 0 (rows 0-2),  M[3][2] + A*M[3][3] = B.
+ * That holds for any heading and camera position (the old |P[3][0..2]| ~ |k|
+ * gate depended on the lookat translation and rejected every folded load at
+ * Dam). It also rejects menu/watch projections built from their own (n,f):
+ * their row-3 residual is B' - B. Widening to (n2,f2) then needs no lookat:
+ *   M[i][2] = -A2*M[i][3] (i < 3),  M[3][2] = -A2*M[3][3] + B2
+ * which is gfx_interp_conservative_clip_fixed above, read off the matrix itself.
+ * Returns false (matrix untouched) when the structure does not hold. */
+static bool gfx_interp_clipfix_eval(const float M[4][4], float* r0, float* r1) {
+    float zr[2];
+    viGetZRange(zr);
+    const float n = zr[0], f = zr[1];
+    *r0 = 0.0f;
+    *r1 = 0.0f;
+    if (!(n > 1e-3f && f > n * 1.5f)) {
+        return false;
+    }
+    const float A = (n + f) / (n - f), B = 2.0f * n * f / (n - f);
+    for (int i = 0; i < 3; i++) {
+        *r0 = std::max(*r0, fabsf(M[i][2] + A * M[i][3]));
+    }
+    *r1 = M[3][2] + A * M[3][3] - B;
+    return *r0 <= 0.01f && fabsf(*r1) <= 0.05f * fabsf(B);
+}
+
+static bool gfx_interp_clipfix_widen(float M[4][4]) {
+    float r0, r1;
+    if (GE_ENVFLAG("GE_INTERPCLIP_OFF") || interp_live("noclip")) {
+        return false;   /* same feature, same off-switch */
+    }
+    const float kf = GE_ENVF("GE_INTERPCLIP_FAR", 1.1f);
+    const float kn = GE_ENVF("GE_INTERPCLIP_NEAR", 1.0f);
+    if (kf == 1.0f && kn == 1.0f) {
+        return false;
+    }
+    if (!gfx_interp_clipfix_eval(M, &r0, &r1)) {
+        return false;
+    }
+    float zr[2];
+    viGetZRange(zr);
+    const float n2 = zr[0] * kn, f2 = zr[1] * kf;
+    const float A2 = (n2 + f2) / (n2 - f2), B2 = 2.0f * n2 * f2 / (n2 - f2);
+    for (int i = 0; i < 3; i++) {
+        M[i][2] = -A2 * M[i][3];
+    }
+    M[3][2] = -A2 * M[3][3] + B2;
+    return true;
+}
 
 /* Mirror of gfx_interp_conservative_clip's early-outs (same order), without
  * touching the matrix. Returns a PD_* code; fills the measured values. */
@@ -2089,6 +2164,7 @@ static void gfx_interp_matrix(float matrix[4][4], bool proj, bool load) {
             bool nfok;
             dg.code = (uint8_t)gfx_interp_proj_classify(matrix, &dg.knorm, &dg.kabs, &dg.l22, &nfok);
             dg.best = -2;   /* -2 = not paired (exact pass / no previous) */
+            dg.gate = gfx_interp_clipfix_eval(matrix, &dg.r0, &dg.r1) ? 1 : 0;
             dg.idx = (int16_t)pidx;
             s_dg_pass_n = pidx + 1;
             if (s_interp_record) {
@@ -2140,6 +2216,9 @@ static void gfx_interp_matrix(float matrix[4][4], bool proj, bool load) {
             s_dg_pair_mis++;
         }
     }
+    if (proj && load && s_interp_exactproj_active) {
+        return;   /* D578 exactproj: pairing claimed above (set-change accounting), projection stays exact */
+    }
     if (!gfx_interp_plausible(cand[best].m, matrix, proj)) {
         return;
     }
@@ -2147,6 +2226,20 @@ static void gfx_interp_matrix(float matrix[4][4], bool proj, bool load) {
     const float (*a)[4] = cand[best].m;
     float raw[4][4];
     memcpy(raw, matrix, sizeof(raw));
+    float prevw[4][4];
+    if (proj && load && s_interp_clipfix_active) {
+        /* D578 clipfix: widen both sources (each only if it passes the
+         * structural gate), then lerp the widened matrices. */
+        memcpy(prevw, a, sizeof(prevw));
+        const bool wp = gfx_interp_clipfix_widen(prevw);
+        const bool wc = gfx_interp_clipfix_widen(matrix);
+        if (wp) {
+            a = prevw;
+        }
+        if (wp || wc) {
+            s_dg_clipfix_applied++;
+        }
+    }
     for (int i = 0; i < 4; i++) {
         float la = 0, lb = 0, lr = 0;
         for (int j = 0; j < 4; j++) {
@@ -2214,7 +2307,9 @@ static void gfx_interp_matrix(float matrix[4][4], bool proj, bool load) {
                 s_dg_pass[pidx].code = PD_DCLAMP;
             }
         } else {
-            gfx_interp_conservative_clip(matrix);
+            if (!s_interp_clipfix_active) {
+                gfx_interp_conservative_clip(matrix);
+            }
         }
         if (interp_fallback_on()) {
             /* D578 (tunnel holes, step d): total blended-vs-exact offset on
@@ -5724,6 +5819,8 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n) {
     interp_live_refresh();
     const bool dclamp_live = interp_live("dclamp");     /* D578: from the d578_live file, re-read every ~20 game frames */
     const bool projset_live = interp_live("projset");
+    const bool exactproj_live = interp_live("exactproj");   /* D578 experiments, see gfx_interp_clipfix_eval */
+    const bool clipfix_live = interp_live("clipfix");
     if (interp_live("allexact")) {
         for (int k = 0; k < n; k++) {
             a[k] = 1.0f;
@@ -5763,10 +5860,15 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n) {
         /* D578 dclamp: in-between passes clamp depth in GL, the exact pass
          * does not. The state is restored to the default (clamp on) after the
          * loop. Absent GL support the switch silently does nothing (logged once). */
+        s_interp_exactproj_active = exactproj_live && s_interp_mode == INTERP_BLEND && a[i] < 1.0f;
+        s_interp_clipfix_active = clipfix_live && !exactproj_live && s_interp_mode == INTERP_BLEND && a[i] < 1.0f;
         s_interp_dclamp_active = false;
         if (dclamp_live) {
             const bool inBetween = s_interp_mode == INTERP_BLEND && a[i] < 1.0f;
             s_interp_dclamp_active = gfx_opengl_interp_depth_clamp(inBetween ? 1 : 0) && inBetween;
+            if (s_interp_dclamp_active) {
+                s_interp_clipfix_active = false;
+            }
         }
         gfx_frame_body(commands, passes == 0, &overlay, 0, &unused0, &unused1);
         s_interp_body_runs++;
@@ -5779,6 +5881,14 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n) {
             for (int p = 0; p < s_dg_pass_n; p++) {
                 const InterpProjDiag& dg = s_dg_pass[p];
                 s_dg_code[dg.code]++;
+                if (dg.gate) {
+                    s_dg_gate_pass++;
+                } else {
+                    s_dg_gate_fail++;
+                }
+                s_dg_r0_max = std::max(s_dg_r0_max, dg.r0);
+                s_dg_r1_min = std::min(s_dg_r1_min, dg.r1);
+                s_dg_r1_max = std::max(s_dg_r1_max, dg.r1);
                 if (dg.kabs > 0.0f) {
                     const float r = dg.knorm / dg.kabs;
                     s_dg_kr_min = std::min(s_dg_kr_min, r);
@@ -5801,7 +5911,7 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n) {
             }
             static int pslog = 0;
             if (pslog++ < 12 || pslog % 120 == 0) {
-                fprintf(stderr, "D578 PROJSET frame %u: projection loads %zu -> %zu (or n,f class changed) -> exact presents\n",
+                dg_log( "D578 PROJSET frame %u: projection loads %zu -> %zu (or n,f class changed) -> exact presents\n",
                         (unsigned)videoGetFrameCount(), s_dg_sig_prev.size(), s_dg_sig_cur.size());
             }
         }
@@ -5920,6 +6030,8 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n) {
         gfx_opengl_interp_depth_clamp_restore();   /* nothing leaks past this game frame */
     }
     s_interp_dclamp_active = false;
+    s_interp_exactproj_active = false;
+    s_interp_clipfix_active = false;
     s_dg_sig_prev.swap(s_dg_sig_cur);
     s_dg_sig_prev_valid = true;
     {
@@ -5930,17 +6042,19 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n) {
         if (now - s_dg_t0 >= std::chrono::seconds(10)) {
             s_dg_t0 = now;
             if (s_dg_passes > 0) {
-                fprintf(stderr,
+                dg_log(
                         "D578 PROJDIAG passes=%u loads/pass min=%u avg=%.2f max=%u | clip applied=%u disabled=%u badnf=%u "
                         "knorm-skip=%u dclamp=%u | knorm/|k| %.3f..%.3f l22 %.3f..%.3f | pairs %u order-mismatch %u | "
-                        "projset-exact=%u [dclamp=%d projset=%d]\n",
+                        "projset-exact=%u | gate pass=%u fail=%u r0max=%.2g r1 %.3g..%.3g clipfix-applied=%u [dclamp=%d projset=%d exactproj=%d clipfix=%d]\n",
                         s_dg_passes, s_dg_loads_min, (double)s_dg_loads_sum / s_dg_passes, s_dg_loads_max,
                         s_dg_code[PD_APPLIED], s_dg_code[PD_DISABLED], s_dg_code[PD_BAD_NF], s_dg_code[PD_KNORM],
                         s_dg_code[PD_DCLAMP], s_dg_kr_min, s_dg_kr_max, s_dg_l22_min, s_dg_l22_max,
-                        s_dg_pair_total, s_dg_pair_mis, s_dg_projset_exact, dclamp_live ? 1 : 0, projset_live ? 1 : 0);
+                        s_dg_pair_total, s_dg_pair_mis, s_dg_projset_exact, s_dg_gate_pass, s_dg_gate_fail,
+                        (double)s_dg_r0_max, (double)s_dg_r1_min, (double)s_dg_r1_max, s_dg_clipfix_applied,
+                        dclamp_live ? 1 : 0, projset_live ? 1 : 0, exactproj_live ? 1 : 0, clipfix_live ? 1 : 0);
                 for (int p = 0; p < s_dg_last_n; p++) {
                     const InterpProjDiag& dg = s_dg_last[p];
-                    fprintf(stderr, "D578 PROJDIAG   last pass proj[%d]: knorm=%.2f |k|=%.2f l22=%.3f code=%u paired-with=%d\n",
+                    dg_log( "D578 PROJDIAG   last pass proj[%d]: knorm=%.2f |k|=%.2f l22=%.3f code=%u paired-with=%d\n",
                             p, dg.knorm, dg.kabs, dg.l22, (unsigned)dg.code, (int)dg.best);
                 }
             }
@@ -5948,6 +6062,8 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n) {
             s_dg_loads_min = 0xffffffffu;
             memset(s_dg_code, 0, sizeof(s_dg_code));
             s_dg_pair_total = s_dg_pair_mis = s_dg_projset_exact = 0;
+            s_dg_gate_pass = s_dg_gate_fail = s_dg_clipfix_applied = 0;
+            s_dg_r0_max = 0.0f; s_dg_r1_min = 1e9f; s_dg_r1_max = -1e9f;
             s_dg_kr_min = 1e9f; s_dg_kr_max = 0.0f; s_dg_l22_min = 1e9f; s_dg_l22_max = -1e9f;
         }
     }
