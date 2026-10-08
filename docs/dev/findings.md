@@ -18687,8 +18687,9 @@ prerequisite for a meaningful dam gate, and is owed with Task 4.
 | D586 | **Apple `gen_macho_syms.py --base` parse was dead code (undefined `args`), the shifted literals emitted bare (assembler "expected newline"), and the generated `.s` dir missing on a fresh macOS build dir — arm64 macOS build now completes and boots (self-test ALL PASS, 600+ frames, no SIGSEGV)** — full `## D586` entry at file tail | FIXED 2026-10-07 (macos branch) |
 | D587 | **macos sweep: 9 of the first 13 levels SIGSEGV at one site — `if_actor_able_set_on_path` derefs the raw N64 patrol-path address in the s32 `pathid` slot (ours' D441 zero-extend is base-0-only); adopted theirs' `PORT_N64PTR` rebase** — full `## D587` entry at file tail | FIXED 2026-10-07 (macos branch) |
 | D588 | **Windows x86_64 SIGSEGV (deterministic 3/3) in `texReadBits` under `lvlStageLoad`: the #95 `texSetBitstring` re-base maps the native worker-thread stack (low-32 in the D131 image-rel range `[0x40M,0x70M)`) onto the PE image; fix = full pointer-width arg (`u8 *`) + widen `rzipGetSomething()` to `u8 *` on the PORT build (N64-identity, Mac-neutral)** — full `## D588` entry at file tail | FIXED 2026-10-07 (macos branch) |
-| D589 | **macOS arm64: wide-pixel (32-bit RGBA / 16-bit) textures render as colourful static / confetti (the Surface 1/2 billboard trees) while x86_64 renders them correctly. Aligned A/B (same seed+level, common import prefix) shows the arm64 texpool/upload-source bytes are a per-32-bit-word reversal (`rev32`) of x86_64's wherever content aligns; the TLUT/palette is byte-identical, so the defect is in the texel byte order, not the palette. Per the D219 contract the 32-bit family must hold native host-order words (`import_texture_rgba32` applies `PD_BE32`) — on arm64 the pool is holding the reversed (big-endian) order. Not yet pinned to the writing line (two candidates: a big-endian write into the 32-bit pool, or the pccg-sidecar / runtime-bitstream source region mis-addressed on the 16 TiB image-rel, D131 class).** — full `## D589` entry at file tail | DIAGNOSED 2026-10-07 (macos branch; root-cause line + fix owed); offline L1/L2 2026-10-08: ASCII tell retired (4-bit CI packing), tdc-index pairing invalid (464/800 names diverged); **L2 Mac leg done 2026-10-08: matches through load 8 (first-8 pool-cursor loads + `sizeof` identical Mac/Win; only `long` 8v4 differs) — allocator NOT yet retired; next = full-sequence `GE_TEXP` sweep + self-determinism check, then the first diverging load (incl. the uninitialised-read suspect), L3 only if it points at a view/mirror problem** |
+| D589 | **macOS arm64: wide-pixel (32-bit RGBA / 16-bit) textures render as colourful static / confetti (the Surface 1/2 billboard trees) while x86_64 renders them correctly. The "pool holds the rev32" line is SUPERSEDED: the decode-time pool is 134/134 byte-identical Mac/Win (the writer side is clean); the rev32 happens at the *import* — fast3d's `gfx_tex_source_is_c_array` mis-classifies every DRAM/cart source as a C-compiled array on arm64 macOS (host/raw address-space mixup) and `gfx_tex_normalize_source` bswaps it. See D591 for the root-cause line + fix (`9c59cbe7`).** — full `## D589` entry at file tail | ROOT-CAUSED 2026-10-08 (macos branch; mechanism = D591, fix committed; Mac A/B verification owed, Mac was down at commit time) |
 | D590 | **Windows x86_64 deterministic SIGSEGV in `load_bg_file` (bg-load worker thread, 4/4 incl. a plain run) — the D588 bug class at a different site: `load_bg_file` reads the stack `header` array (full-width host `bg_addr_t` on PORT) through `PORT_N64PTR`, which truncates to 32 bits and re-maps the worker-stack address onto the PE image (`fault = imagebase + (low32 − 0x40000000)`); fix = drop `PORT_N64PTR` for the full-width operands (`ptr_bg_data`/`ptr_bgdata_offsets`/`gptr_stan`) — plain casts, N64-identity; 5/5 Dam runs exit 0; `PORT_ADDR_STRICT` Dam run clean (path-coverage caveat)** — full `## D590` entry at file tail | FIXED 2026-10-08 (macos branch) |
+| D591 | **arm64 macOS fast3d mis-classifies every DRAM/cart texture source as a “C-compiled array” and byte-swaps it — the rev32 behind the D589 confetti. `gfx_tex_source_is_c_array` (`port/fast3d/gfx_pc.cpp`) stripped `PORT_ADDR_BASE` before comparing to host-space `PORT_DRAM_V1/K0_BASE` bounds; at `PORT_ADDR_BASE==0` the two spaces coincide (accidentally correct) but at 16 TiB (arm64 macOS) every in-window source falls through to the C-array default and `gfx_tex_normalize_source` bswaps it. Decode-time pool is 134/134 byte-identical Mac/Win; the reversal is import-time only. Fix = compare the host pointer directly (drop the subtraction), port-layer only, no-op at base 0. Win verified byte-identical (400/400 r-bins + PPM unchanged).** — full `## D591` entry at file tail | FIXED 2026-10-08 (macos branch; `9c59cbe7`); Mac A/B verification owed (Mac unreachable at commit time) |
 
 ## D584: arena-start leg fixed; next arm64 truncation family is the D441 s32-held DRAM pointer slots — PARTIAL 2026-10-07 (macos branch)
 
@@ -18834,7 +18835,7 @@ re-base).
 
 ---
 
-## D589: macOS arm64 wide-pixel textures render as colourful static (Surface 1/2 billboard trees) — the arm64 texpool holds the byte-reversed order — DIAGNOSED 2026-10-07 (macos branch; root-cause line + fix owed)
+## D589: macOS arm64 wide-pixel textures render as colourful static (Surface 1/2 billboard trees) — the fast3d import bswaps every DRAM source (host/raw address-space mixup in `gfx_tex_source_is_c_array`) — ROOT-CAUSED 2026-10-08 (macos branch; see D591; fix in `9c59cbe7`, Mac A/B verification owed)
 
 ### Symptom
 
@@ -19088,3 +19089,98 @@ full-width), D131 (the image-rel window), D441 (the address model), D589
 `docs/porting-notes.md` (incl. the fault-addr diagnostic tell:
 **fault addr == imagebase + (low32 − 0x40000000)** ⇒ a live host pointer
 was truncated and re-based).
+
+## D591: arm64 macOS fast3d mis-classifies every DRAM/cart texture source as a "C-compiled array" and byte-swaps it — the rev32 that makes the D589 pool render as static — FIXED 2026-10-08 (macos branch; Mac A/B verification owed, Mac was down at commit time)
+
+### Symptom
+
+The D589 symptom (Surface 1/2 billboard trees + Dam rock faces render as
+colourful confetti/static on the macOS arm64 build, while sky/ground/CI
+textures and the *entire Windows* image are correct) was, by the time of
+this finding, **localized to a single line but the mechanism was still
+labelled "the pool holds the rev32" (unproven)**. A full-sequence A/B
+settled the mechanism:
+
+- **Decode-time pool is byte-identical.** `GE_TEXDUMP`+`GE_TEXRAW` on both
+  platforms: 400 import-time `r*.bin` dumps each. The 134 `d_nz_*.bin`
+  decode-time pool dumps are **134/134 byte-identical** Mac vs Win — the
+  writer/`rle_expand`/pool-store side is clean (the D589 "pool holds the
+  rev32" theory is wrong: the pool is correct).
+- **Import-time sources are a clean rev32 on the Mac only.** The
+  import-time `r*.bin` bins differ 347/350 on the common names, and the
+  wide-pixel classes are an *exact* 32-bit byte reversal: r000 (f3 64x64)
+  and r003 (f2 1x1) are **100% rev32** (Mac bin == `byteswap32` of the Win
+  bin, byte 0 onward); the 8-bit CI classes show the ~50% coincidence rate
+  you'd expect from single-byte texels. The GE_TEXN discriminator probe
+  (added in the same work, `port/fast3d/gfx_pc.cpp`, `GE_TEXDUMP`-gated)
+  shows the whole story on one line each side:
+
+  ```
+  Win: GE_TEXN[0] carray=0 raw8= 76 98 87 98 98 98 a9 bb ...  norm8==raw8
+  Mac: GE_TEXN[0] carray=1 raw8= 76 98 87 98 98 98 a9 bb ...  norm8=rev32(raw8)
+  ```
+
+  Same `raw8` (the pool bytes are identical), **different `carray` verdict**
+  → on the Mac `gfx_tex_normalize_source` bswaps every pool source; on
+  Windows it passes the raw pointer through.
+
+### Root cause
+
+`gfx_tex_source_is_c_array` (`port/fast3d/gfx_pc.cpp:834`) mixes two
+address spaces in one test. It stripped the window base first, putting
+`a` in **N64 raw space** (a pool pointer `0x1000701994f8` → `a =
+0x701994f8`), but the range bounds it compared against are
+**host-space** — `PORT_DRAM_V1_BASE`/`PORT_DRAM_K0_BASE` are defined as
+`PORT_ADDR_BASE + 0x70000000`/`+0x80000000` (`port/include/portaddr.h:86,89`).
+At `PORT_ADDR_BASE == 0` (x86_64/Windows/Linux) the two spaces coincide so
+the test is accidentally correct. At `PORT_ADDR_BASE == 0x100000000000`
+(arm64 macOS) they diverge by 16 TiB: `a = 0x701994f8` is **above** the
+cart window in raw space (`0x701994f8 > 0x20000000`, so the cart check
+fails) and far **below** the host-space `PORT_DRAM_V1_BASE =
+0x100070000000` (so both DRAM checks fail), so all three range checks miss
+and the function falls through to `return true` ("C-compiled array") for
+every DRAM and cart texture source. `gfx_tex_normalize_source` then
+builds a stable `PD_BE32`-swapped copy of each such source, and fast3d
+consumes the swapped copy — a clean rev32 of the whole wide-pixel texture
+pool. That is the D589 confetti (and the D219/M-114 "ammo HUD pink"
+symptom class).
+
+The K0→V1 mirror normalisation at `gfx_pc.cpp:1285` does it right (compares
+the host pointer against the host-space `PORT_DRAM_K0_BASE` directly, no
+subtraction); the C-array test was the one site that stripped the base.
+
+### Fix
+
+`port/fast3d/gfx_pc.cpp` `gfx_tex_source_is_c_array`: compare the **host
+pointer** directly against the host-space bounds (drop the
+`− PORT_ADDR_BASE`), and express the cart range as
+`PORT_ADDR_BASE + 0x10000000 … PORT_ADDR_BASE + 0x20000000`. Port-layer
+only (no `src/game` change); a plain no-op on the N64 build and on
+`PORT_ADDR_BASE==0`. Commit `9c59cbe7`.
+
+### Verification state (at commit time)
+
+- **Windows: no-op confirmed.** Rebuilt `build-pc` (x86_64, `ntsc-final`),
+  ran the seeded Dam with `GE_TEXDUMP=1 GE_TEXRAW=1 GE_PCDUMP=150
+  GE_RSEED=0x0123456789abcdef GE_QUITFRAME=1500 GE_INPUTSCRIPT=20:START`:
+  `GE_TEXN[0] carray=0` (unchanged), and all **400/400** import-time
+  `r*.bin` are **byte-identical** to the pre-fix capture (and PPM
+  `frame_000150` regenerated at the same size). Windows behaviour is
+  unchanged by the fix, as the `PORT_ADDR_BASE==0` no-op requires.
+- **Mac A/B (owed).** The arm64 Mac at `james@<lan-address>` was
+  **unreachable** (ssh connection timed out twice) at commit time, so the
+  Mac-side confirmation — `GE_TEXN[0] carray=0`, the 400 `r*.bin`
+  matching the Win bins, and the PPM frame converging to the Win frame —
+  is still owed. Handoff: `docs/dev/notes/HANDOFF-D591-MAC.md`.
+
+### Cross-tag
+
+D589 (the symptom this root-causes; its "pool holds the rev32" line is
+superseded by this entry), D219/M-114 (the "ammo HUD pink" symptom class
+— same rev32 mechanism), D441 (the host-address model / above-4-GiB tier
+whose D441 note sits on the very range this function tests), D457 / D131
+(the address-space model). §A1 cross-tag added to
+`docs/porting-notes.md` (diagnostic tell: a platform where
+`PORT_ADDR_BASE != 0` and a range test strips the base *before* comparing
+to host-space `PORT_DRAM_*` bounds ⇒ every in-window source falls through
+to the C-array default and gets bswapped).
