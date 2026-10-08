@@ -18733,3 +18733,13 @@ unexplained (present gaps of 13-20 ms on the Wayland compositor path).
 `GE_PERFSTAT=1` now also prints the per-second present rate. X220 (60 Hz
 panel, `GE_INTERP_FORCE=1` 120 stress): 116-120 presents/s, no crashes in
 six levels; Deck six-level sweep: no crashes.
+
+### D578 addendum: swap-driven present pacing (2026-10-07)
+
+Symptom: uneven presents at 90/120 and Steam Deck Game Mode could not hold 90 fps at 15-25% load. Cause: the render worker made a blocking vsync swap (the "never shown" present and the flush present) BEFORE drawing the next game frame, and the game waits for SP/DP done, which is posted only after the draw; under gamescope a swap blocks a full refresh, so game frames were missed. Slot times were also a free-running timer grid while the image appeared at whatever vblank the swap landed on.
+
+Fix (port/src/libultra.c, VSync on only): (1) no swap before SP/DP done. The finished passes already live in the present-slot FBOs (gfx_opengl_interp_store), so gfx_pc retains everything needed and nothing in the game's buffers is read after the draw; leftover slots of the previous frame are simply dropped. (2) Presents run back-to-back, each blocking swap = one refresh; slot times (hence alphas) are predicted vblanks from an EMA of swap-return gaps (s_vbLast/s_vbP), first slot = first vblank after the passes are drawn. A min-gap guard (0.7 of the target period) covers a swap that does not actually block. Passes are still all drawn up front (gfx_interp_tick is not lazy), only the times are vblank-aligned. (3) The flush workaround and GE_INTERP_NOFLUSH were removed. VSync off keeps the old timer grid and pre-draw never-shown present (swap does not block there). (4) Always-on 10 s line "D578 interp: ... presents/s, target, refresh, swap interval, vblank period, % exact" plus a start line (libultra.c; helpers videoInterpVSync/videoInterpInfo in video.c, gfx_interp_last_exact in gfx_pc.cpp).
+
+Smoke (Windows, 120 Hz, FpsCap 120, GE_INTERP_FORCE, level default): 115-119 presents/s. Deck Game Mode unverified. Confidence medium: the remaining risk is a swap held by gamescope for more than one refresh delaying the worker's pickup of the next game frame (at most one refresh, no longer two).
+
+D578 addendum (swap-driven vblank period): s_vbP is now seeded from the real refresh (videoInterpInfo) and its gap filter is relative to the s_vbP estimate (0.75..1.3x), with a median re-seed after 16 consecutive off-period gaps; minGap is 0.7*s_vbP; s_vbLast/s_vbP/s_ipLastN reset on the interp-off transition. Fixes target != refresh (120 on 90 Hz Deck, gamescope caps). Build-verified only; confidence medium until Deck-checked.

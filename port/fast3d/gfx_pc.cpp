@@ -5407,6 +5407,12 @@ static struct RDP s_interp_rdp_snap;
 static uintptr_t s_interp_seg_snap[16];
 static float s_interp_safe_snap[2];
 
+/* D578: the last gfx_interp_tick fell back to exact presents (stats only). */
+static bool s_interp_last_exact = false;
+extern "C" int gfx_interp_last_exact(void) {
+    return s_interp_last_exact ? 1 : 0;
+}
+
 /* Forget the previous frame's matrices (interpolation off, or a stall: the
  * next frame is drawn as built, then blending resumes). */
 extern "C" void gfx_interp_reset(void) {
@@ -5463,6 +5469,7 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n) {
         a[i] = alphas[i];
     }
     s_interp_fast = false;
+    s_interp_last_exact = false;
     int passes = 0;
     for (int i = 0; i < n; i++, passes++) {
         if (passes > 0) {
@@ -5508,6 +5515,7 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n) {
             }
             s_interp_cur.clear();
             s_interp_fast = false;
+            s_interp_last_exact = true;
             i = -1;
             continue;
         }

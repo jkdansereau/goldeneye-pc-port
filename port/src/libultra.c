@@ -61,6 +61,7 @@
 extern void gfx_run(Gfx *commands);
 /* D578: frame interpolation (port/fast3d/gfx_pc.cpp). */
 extern void gfx_interp_reset(void);
+extern int gfx_interp_last_exact(void);
 extern int gfx_interp_tick(Gfx *commands, const float *alphas, int n);
 extern void videoSyncSplitScreen(void); /* D416 */
 
@@ -1306,6 +1307,23 @@ static double s_ipPassEma;         /* CPU cost of one pass, us */
 static int64_t s_ipTimes[IP_SLOTS];
 static int s_ipSlots, s_ipShown;   /* stored / already shown */
 static int s_ipWasOn;
+/* Swap-driven pacing (VSync on): a blocking swap returns at a vblank, so the
+ * swap-return times ARE the display clock. s_vbLast = last return, s_vbP =
+ * measured refresh period (EMA of gaps near one period). */
+static int64_t s_vbLast;
+static double s_vbP;
+static int s_ipLastN = 2;
+static unsigned s_vbOut;           /* consecutive off-period gaps */
+static double s_vbOutGap[8];
+
+/* 10 s stats window (worker thread only). */
+static int64_t s_stStart;
+static unsigned s_stFrames, s_stExactFrames, s_stPresents;
+
+static int portInterpSwapDriven(void)
+{
+    return videoInterpVSync() && videoInterpHz() > 0;
+}
 
 static int portInterpLog(void)
 {
@@ -1348,8 +1366,9 @@ static void portRenderGfxTaskInterp(Gfx *dl, uint64_t viUs, int hz)
      * this frame from the screen altogether. */
     /* Nothing can be shown before this frame's passes are drawn: schedule
      * the first slot no earlier than the expected draw time (2 passes). */
-    const int64_t ready = A + (int64_t)(2.0 * s_ipPassEma) + 500;
-    if (s_ipNext > A + tick / 2) s_ipNext = A + tick / 2;
+    const int swapDriven = portInterpSwapDriven();
+    int64_t ready = A + (int64_t)(2.0 * s_ipPassEma) + 500;
+    if (!swapDriven && s_ipNext > A + tick / 2) s_ipNext = A + tick / 2;
     int maxN = IP_SLOTS;
     /* With the F10 overlay open, one pass per game frame: it is a menu, and
      * replaying its text in a second pass measured a few px of difference
@@ -1363,12 +1382,38 @@ static void portRenderGfxTaskInterp(Gfx *dl, uint64_t viUs, int hz)
         maxN = (int)(0.6 * (double)tick / s_ipPassEma);   /* slow GPU/CPU: fewer passes */
         if (maxN < 1) maxN = 1;
     }
+    if (swapDriven) {
+        /* VSync: slot times are predicted vblanks (swap-return times), not a
+         * free-running timer. The first slot is the first vblank after the
+         * passes are drawn, then one per refresh. Two iterations: the draw
+         * time depends on the pass count, which depends on the times. */
+        const double Pm = (s_vbP > 0.0) ? s_vbP : (double)P;
+        int cnt = s_ipLastN;
+        for (int iter = 0; iter < 2; iter++) {
+            ready = A + (int64_t)((double)cnt * s_ipPassEma) + 500;
+            int64_t vb;
+            if (s_vbLast == 0) {
+                vb = ready + (int64_t)Pm;
+            } else {
+                int64_t m = (int64_t)(((double)(ready - s_vbLast)) / Pm) + 1;
+                if (m < 1) m = 1;
+                vb = s_vbLast + (int64_t)((double)m * Pm);
+            }
+            n = 0;
+            for (int64_t t = vb; n < maxN && (n == 0 || t < A + tick); t += (int64_t)Pm) {
+                s_ipTimes[n++] = t;
+            }
+            if (n == cnt) break;
+            cnt = n;
+        }
+    } else
     for (int64_t t = s_ipNext; n < maxN && (n == 0 || t < A + tick); t += P) {
         /* A slot that falls before the frame is drawn is shown at `ready`; the
          * grid itself is not shifted (shifting it stretched the period to
          * ~13 ms on a Deck OLED and lost ~8% of the 90 Hz presents). */
         s_ipTimes[n++] = t < ready ? ready : t;
     }
+    s_ipLastN = n;
     /* The lag (present time minus the sim time it shows) is set so this
      * frame's LAST present shows the frame exactly (alpha 1) and earlier ones
      * fall between it and the previous frame. Only matrices are blended;
@@ -1410,6 +1455,33 @@ static void portRenderGfxTaskInterp(Gfx *dl, uint64_t viUs, int hz)
     if (++g_framesRendered <= 5 || (g_framesRendered % 300) == 0)
         sysLogPrintf(LOG_NOTE, "frame %d rendered (%d interp pass(es), %.0f us each, %d Hz presents)",
                      g_framesRendered, s_ipSlots, s_ipPassEma, hz);
+
+    /* D578: always-on pacing stats, once per 10 s while interpolating. */
+    {
+        int allOne = 1;
+        for (int i = 0; i < n; i++) if (alphas[i] < 1.0f) allOne = 0;
+        s_stFrames++;
+        if (allOne || gfx_interp_last_exact()) s_stExactFrames++;
+        const int64_t now = (int64_t)sysGetMicroseconds();
+        int refresh = 0, swapIv = 0;
+        if (s_stStart == 0) {
+            s_stStart = now;
+            videoInterpInfo(&refresh, &swapIv);
+            sysLogPrintf(LOG_NOTE, "D578 interp start: target %d Hz, refresh %d Hz, swap interval %d, %s pacing",
+                         hz, refresh, swapIv, swapDriven ? "swap-driven" : "timer");
+        } else if (now - s_stStart >= 10 * 1000000) {
+            const double secs = (double)(now - s_stStart) / 1e6;
+            videoInterpInfo(&refresh, &swapIv);
+            sysLogPrintf(LOG_NOTE,
+                         "D578 interp: %.1f presents/s, target %d Hz, refresh %d Hz, swap interval %d, "
+                         "%s, vblank period %.0f us, %u game frames, %.0f%% exact",
+                         (double)s_stPresents / secs, hz, refresh, swapIv,
+                         swapDriven ? "swap-driven" : "timer", s_vbP, s_stFrames,
+                         s_stFrames ? 100.0 * (double)s_stExactFrames / (double)s_stFrames : 0.0);
+            s_stStart = now;
+            s_stFrames = s_stExactFrames = s_stPresents = 0;
+        }
+    }
 }
 
 /* Show the next stored slot; called once it is due. */
@@ -1417,6 +1489,20 @@ static void portInterpPresentNext(void)
 {
     const int k = s_ipShown++;
     const int64_t due = s_ipTimes[k];
+    if (portInterpSwapDriven() && s_vbLast != 0) {
+        /* Swap-driven: no timer, the blocking swap is the clock. Guard only
+         * against a swap that does not block (no real VSync): never present
+         * twice within 0.7 of the target period. */
+        const int hz0 = videoInterpHz();
+        /* Based on the measured display period, not the target rate. */
+        const int64_t minGap = (int64_t)(0.7 * (s_vbP > 0.0 ? s_vbP : 1000000.0 / (hz0 > 0 ? hz0 : 60)));
+        for (;;) {
+            const int64_t left = s_vbLast + minGap - (int64_t)sysGetMicroseconds();
+            if (left <= 0) break;
+            if (left > 2000) sysSleep(1000);
+            else sysCpuRelax();
+        }
+    }
     const int64_t t0 = (int64_t)sysGetMicroseconds();
     videoInterpPresent(k);
     const int64_t r = (int64_t)sysGetMicroseconds();
@@ -1425,10 +1511,44 @@ static void portInterpPresentNext(void)
                      (long long)(t0 - due), (long long)(r - t0));
     const int hz = videoInterpHz();
     const int64_t P = 1000000 / (hz > 0 ? hz : 60);
-    /* With VSync the swap blocks to the display's refresh: when it held us
-     * noticeably, re-lock the clock to just before the next refresh so the
-     * next swap barely waits. Otherwise keep the even grid. */
-    s_ipNext = (r - due > 2000) ? r + P - 1000 : due + P;
+    s_stPresents++;
+    if (portInterpSwapDriven()) {
+        /* The swap returned at a vblank: that is the display clock. Track the
+         * refresh period from gaps near one period (a missed vblank or an idle
+         * stretch is not a period). */
+        if (s_vbLast != 0) {
+            const double gap = (double)(r - s_vbLast);
+            if (s_vbP <= 0.0) {
+                /* Seed from the REAL refresh, not the target rate (120 target
+                 * on a 90 Hz Deck, gamescope caps): else every gap is rejected. */
+                int rf = 0, iv = 0;
+                videoInterpInfo(&rf, &iv);
+                s_vbP = (rf > 0) ? 1e6 / (double)rf : (double)P;
+            }
+            if (gap > 0.75 * s_vbP && gap < 1.3 * s_vbP) {
+                s_vbP = 0.95 * s_vbP + 0.05 * gap;
+                s_vbOut = 0;
+            } else {
+                /* Slow re-seed: many consecutive off-period gaps mean the
+                 * estimate is wrong (swap interval change, cap); take the
+                 * median of the recent gaps. */
+                s_vbOutGap[s_vbOut++ & 7] = gap;
+                if (s_vbOut >= 16) {
+                    double a[8];
+                    for (int i = 0; i < 8; i++) a[i] = s_vbOutGap[i];
+                    for (int i = 1; i < 8; i++)
+                        for (int j = i; j > 0 && a[j - 1] > a[j]; j--) { double t = a[j]; a[j] = a[j - 1]; a[j - 1] = t; }
+                    s_vbP = 0.5 * (a[3] + a[4]);
+                    s_vbOut = 0;
+                }
+            }
+        }
+        s_vbLast = r;
+        s_ipNext = r + P;
+    } else {
+        /* No VSync: even timer grid (re-locked after a long swap). */
+        s_ipNext = (r - due > 2000) ? r + P - 1000 : due + P;
+    }
 }
 
 static void *portRenderWorker(void *arg)
@@ -1449,6 +1569,10 @@ static void *portRenderWorker(void *arg)
             }
             /* D578: sleep until the next stored present is due, or a frame. */
             int64_t waitUs = 100 * 1000;
+            if (s_ipShown < s_ipSlots && portInterpSwapDriven()) {
+                presentDue = 1;   /* back-to-back: the blocking swap paces */
+                break;
+            }
             if (s_ipShown < s_ipSlots) {
                 waitUs = s_ipTimes[s_ipShown] - (int64_t)sysGetMicroseconds();
                 if (waitUs <= 0) {
@@ -1489,27 +1613,16 @@ static void *portRenderWorker(void *arg)
         pthread_mutex_unlock(&s_rwLock);
 
         /* D578: a new game frame drops the unshown slots of the previous one
-         * (they would be late), except that a frame never shown at all gets
-         * its first slot now: one late frame beats a skipped one (happens
-         * when the game catches up after a slow frame). Interpolation
-         * follows video.c's decision. */
-        if (s_ipShown == 0 && s_ipSlots > 0) {
+         * (they would be late). With VSync nothing is presented here: a swap
+         * blocks for a refresh, and the game waits for SP/DP done (posted
+         * below, after the passes are drawn), so a swap before the draw cost
+         * the game whole retraces (Deck Game Mode: 90 fps unreachable on idle
+         * hardware). The finished passes live in the present-slot FBOs
+         * (gfx_opengl_interp_store), so presenting after SP/DP is safe. Without
+         * VSync (non-blocking swap) a frame never shown at all still gets its
+         * first slot now: one late frame beats a skipped one. */
+        if (!portInterpSwapDriven() && s_ipShown == 0 && s_ipSlots > 0) {
             portInterpPresentNext();
-        }
-        /* Also flush a pending slot that is due within one present period:
-         * game-frame arrival jitters by several ms (measured on a Deck OLED,
-         * 7 ms), so an early frame used to drop a second slot that was about
-         * to be due (10% of slots, 79 of 90 presents/s). With VSync the swap
-         * waits for the next refresh anyway, so showing it a little early
-         * costs nothing. GE_INTERP_NOFLUSH=1 restores dropping (A/B). */
-        {
-            static int noflush = -1;
-            if (noflush < 0) noflush = getenv("GE_INTERP_NOFLUSH") != NULL;
-            const int hzNow = videoInterpHz();
-            if (!noflush && hzNow > 0 && s_ipShown > 0 && s_ipShown < s_ipSlots &&
-                s_ipTimes[s_ipShown] - (int64_t)sysGetMicroseconds() < 1000000 / hzNow) {
-                portInterpPresentNext();
-            }
         }
         s_ipSlots = s_ipShown = 0;
         const int hz = videoInterpHz();
@@ -1518,6 +1631,7 @@ static void *portRenderWorker(void *arg)
         } else {
             if (s_ipWasOn) {
                 s_ipWasOn = 0;
+                s_vbLast = 0; s_vbP = 0.0; s_vbOut = 0; s_ipLastN = 2;   /* re-measure next time */
                 gfx_interp_reset();
             }
             portRenderGfxTask(dl);

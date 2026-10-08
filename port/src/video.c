@@ -1075,6 +1075,18 @@ int videoInterpHz(void)
     return SDL_AtomicGet(&s_interpHzAtomic);
 }
 
+int videoInterpVSync(void)
+{
+    return cfgVSync != 0;
+}
+
+/* Render worker (GL thread): display refresh and the live GL swap interval. */
+void videoInterpInfo(int *refreshHz, int *swapInterval)
+{
+    *refreshHz = gfx_sdl_get_refresh_rate();
+    *swapInterval = wmAPI ? wmAPI->get_swap_interval() : -1;
+}
+
 
 int videoInit(void)
 {
