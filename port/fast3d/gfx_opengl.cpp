@@ -842,6 +842,26 @@ static void gfx_opengl_set_sampler_parameters(int tile, bool linear_filter, uint
         mipmaps = true;
     }
     mipmaps = mipmaps && (current_mipmap_filter_mode != MIPMAP_DISABLED);
+#ifdef PORT
+    /* D592: NPOT mip-guard (companion to the glGenerateMipmap skip in
+     * gfx_opengl_upload_texture). When GE_NPOT_NOGENMIP is set, NPOT textures
+     * are uploaded WITHOUT mip levels (the Apple M3 / Metal backend builds a
+     * bad NPOT mip chain -> the "rock striping"). Their sampler must not use a
+     * mipmap-aware min filter either: a *_MIPMAP_* filter reads the (non-
+     * existent) mip levels as black. Force the single-level (MIPMAP_DISABLED)
+     * filter when the bound texture has no mip level 1. Default-off => no
+     * query, no change to the x86_64 look. */
+    static int ge_npot_nogenmip_s = -1;
+    if (ge_npot_nogenmip_s < 0)
+        ge_npot_nogenmip_s = getenv("GE_NPOT_NOGENMIP") != NULL;
+    if (ge_npot_nogenmip_s && mipmaps) {
+        glActiveTexture(GL_TEXTURE0 + tile);
+        GLint l1w = 0;
+        glGetTexLevelParameteriv(GL_TEXTURE_2D, 1, GL_TEXTURE_WIDTH, &l1w);
+        if (l1w == 0)
+            mipmaps = false;   /* NPOT, no mips generated -> single level */
+    }
+#endif
     const int mip_idx = mipmaps ? current_mipmap_filter_mode : 0;
     const GLint min_filter = linear_filter ? min_filters[current_filter_mode][mip_idx] : GL_NEAREST;
     /* Trilinear option (playtest 2026-10-03): TRILINEAR magnifies LINEAR too. */
