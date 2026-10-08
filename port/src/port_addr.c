@@ -21,7 +21,12 @@
 #include "system.h"
 #include "portaddr.h"
 #ifdef PORT_ADDR_STRICT
+#if defined(PLATFORM_MACOS) || defined(__APPLE__) || defined(__linux__)
+/* backtrace support is POSIX-only; the block below is guarded the same way
+ * (mingw-w64 has no execinfo.h without -static-libgcc; strict checks still
+ * log the bad address there, just without a native backtrace). */
 #include <execinfo.h>
+#endif
 #endif
 
 #if defined(PLATFORM_MACOS) && defined(PLATFORM_ARM)
