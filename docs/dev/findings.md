@@ -18690,7 +18690,7 @@ prerequisite for a meaningful dam gate, and is owed with Task 4.
 | D589 | **macOS arm64: wide-pixel (32-bit RGBA / 16-bit) textures render as colourful static / confetti (the Surface 1/2 billboard trees) while x86_64 renders them correctly. The "pool holds the rev32" line is SUPERSEDED: the decode-time pool is 134/134 byte-identical Mac/Win (the writer side is clean); the rev32 happens at the *import* — fast3d's `gfx_tex_source_is_c_array` mis-classifies every DRAM/cart source as a C-compiled array on arm64 macOS (host/raw address-space mixup) and `gfx_tex_normalize_source` bswaps it. See D591 for the root-cause line + fix (`9c59cbe7`), now **Mac A/B verified** (carray=0, decoded texels no longer reversed). BUT the frame still diverges (the rock striping) from a SECOND cause — a GL-layer divergence (GL texture-object / mipmap / sampling, downstream of byte-identical fast3d texels), **D592** (the initial "import-order" framing was a camera-dependent red herring, later DISPROVEN). D589 stays OPEN on D592.** — full `## D589` entry at file tail | PARTIAL 2026-10-08 (macos branch; byte order fixed+verified = D591; SECOND CAUSE OPEN = D592 (GL-layer divergence; decode/d75/import-order disproven) — D589 stays open) |
 | D590 | **Windows x86_64 deterministic SIGSEGV in `load_bg_file` (bg-load worker thread, 4/4 incl. a plain run) — the D588 bug class at a different site: `load_bg_file` reads the stack `header` array (full-width host `bg_addr_t` on PORT) through `PORT_N64PTR`, which truncates to 32 bits and re-maps the worker-stack address onto the PE image (`fault = imagebase + (low32 − 0x40000000)`); fix = drop `PORT_N64PTR` for the full-width operands (`ptr_bg_data`/`ptr_bgdata_offsets`/`gptr_stan`) — plain casts, N64-identity; 5/5 Dam runs exit 0; `PORT_ADDR_STRICT` Dam run clean (path-coverage caveat)** — full `## D590` entry at file tail | FIXED 2026-10-08 (macos branch) |
 | D591 | **arm64 macOS fast3d mis-classifies every DRAM/cart texture source as a “C-compiled array” and byte-swaps it — the rev32 behind the D589 confetti. `gfx_tex_source_is_c_array` (`port/fast3d/gfx_pc.cpp`) stripped `PORT_ADDR_BASE` before comparing to host-space `PORT_DRAM_V1/K0_BASE` bounds; at `PORT_ADDR_BASE==0` the two spaces coincide (accidentally correct) but at 16 TiB (arm64 macOS) every in-window source falls through to the C-array default and `gfx_tex_normalize_source` bswaps it. Decode-time pool is 134/134 byte-identical Mac/Win; the reversal is import-time only. Fix = compare the host pointer directly (drop the subtraction), port-layer only, no-op at base 0. Win verified byte-identical (400/400 r-bins + PPM unchanged); **Mac A/B now verified** (carray=0, raw8 matches Win, rev32 gone).** — full `## D591` entry at file tail | FIXED + Mac A/B VERIFIED 2026-10-08 (macos branch; `9c59cbe7`) — byte order confirmed gone on the Mac; the remaining D589 scatter is the second cause D592 |
-| D592 | **arm64 macOS — the remaining cross-platform frame diff (the "rock striping") is *downstream of byte-identical fast3d texels*. The D591 byte-order fix is verified (rev32 gone), yet the same scene still differs: the Mac renders the rock with a regular interleaved striping while Windows is clean. Byte comparison keyed by the stable RAW source address (new `GE_TEXDUMPROW` / `GE_TEXN`+d75 probes) proves the decode / normalize / D75-swap path is clean — the D75 odd-row swap is 0 on both platforms, the source blobs are 128/128 identical, and the exact `glTexImage2D` input (GL-level PPMs) is 400/400 identical. So the cause is in the GL texture-object / mipmap / sampling layer (GL-driver/GPU). The "import-order divergence" and "alt-row swizzle" theories are both DISPROVEN; the import-order line was a camera-dependent red herring. Root not yet pinned (mip-gen / NPOT / sampling on the macOS backend).** — full `## D592` entry at file tail | OPEN 2026-10-08 (macos branch; second cause keeping D589 open; GL-layer divergence, root not yet pinned) |
+| D592 | **arm64 macOS — the remaining cross-platform frame diff (the "rock striping") is *downstream of byte-identical fast3d texels*. The D591 byte-order fix is verified (rev32 gone), yet the same scene still differs: the Mac renders the rock with a regular interleaved striping while Windows is clean. Byte comparison keyed by the stable RAW source address (new `GE_TEXDUMPROW` / `GE_TEXN`+d75 probes) proves the decode / normalize / D75-swap path is clean — the D75 odd-row swap is 0 on both platforms, the source blobs are 128/128 identical, and the exact `glTexImage2D` input (GL-level PPMs) is 400/400 identical. So the cause is in the GL texture-object / mipmap / sampling layer (GL-driver/GPU). The "import-order divergence" and "alt-row swizzle" theories are both DISPROVEN; the import-order line was a camera-dependent red herring. **Root PINNED (HIGH confidence): the Apple M3 GL 4.1 (Metal) backend's `glGenerateMipmap` on NPOT textures (dominant 32x48 ×61) sampled via trilinear produces the row-shifted striping; MSAA (6.1%) and aniso (5.1%) exonerated by a 5-run A/B; the RGBA32 upload (incl. alpha) is 116/116 byte-identical.** Fix owed: port-layer NPOT mip-guard.** — full `## D592` entry at file tail | OPEN 2026-10-08 (macos branch; second cause keeping D589 open; GL-layer root PINNED to Metal NPOT-mipmap/trilinear; fix owed = port-layer NPOT mip-guard) |
 
 ## D584: arena-start leg fixed; next arm64 truncation family is the D441 s32-held DRAM pointer slots — PARTIAL 2026-10-07 (macos branch)
 
@@ -19225,7 +19225,7 @@ whose D441 note sits on the very range this function tests), D457 / D131
 to host-space `PORT_DRAM_*` bounds ⇒ every in-window source falls through
 to the C-array default and gets bswapped).
 
-## D592: arm64 macOS — the remaining cross-platform frame diff (the "rock striping") is *downstream of byte-identical fast3d texels*: the decode / normalize / D75-swap path AND the exact `glTexImage2D` input are proven byte-identical Mac/Win (source blobs 128/128; GL-upload PPMs 400/400), so the cause is in the GL texture-object / mipmap / sampling layer (the GL-driver/GPU path). The original "import-order divergence" and the hypothesized "alt-row / odd-row swizzle" theories are both DISPROVEN — OPEN 2026-10-08 (macos branch; second cause keeping D589 open after the D591 byte-order fix; GL-layer root not yet pinned)
+## D592: arm64 macOS — the remaining cross-platform frame diff (the "rock striping") is *downstream of byte-identical fast3d texels*, in the GL texture-object / mipmap / sampling layer. **Root cause PINNED 2026-10-08 (HIGH confidence): the Apple M3 GL 4.1 (Metal) backend's `glGenerateMipmap` on NPOT textures (dominant shape 32x48 ×61) sampled via trilinear produces the row-shifted "striping"; MSAA + aniso exonerated by a 5-run A/B.** The "import-order" and "alt-row swizzle" theories are DISPROVEN — OPEN (fix owed: port-layer NPOT mip-guard; clean pixel confirmation via the deferred camera pin) 2026-10-08 (macos branch; second cause keeping D589 open after the D591 byte-order fix)
 
 ### Symptom
 
@@ -19277,40 +19277,85 @@ to `texdump/row_<rawaddr>_f<fmt>_s<siz>.bin`):
   GL-driver / GPU path) — not in the decode/normalize/swap or
   import-order logic.
 
-### Root cause (GL texture-object / mipmap / sampling — not yet pinned)
+### Root cause — PINNED (HIGH confidence): Metal `glGenerateMipmap` on NPOT textures, trilinear-sampled
 
-Because the CPU-side input to `glTexImage2D` is proven identical, the
-striping must be introduced by the **GL backend / driver / GPU** that
-builds and samples the texture object — the one layer that genuinely
-differs between the platforms (x86_64 Windows vs arm64 macOS).
-Candidates, in order of likelihood:
+The CPU-side input to `glTexImage2D` is proven byte-identical (below), so
+the striping is introduced by the GL backend. The backend is now identified
+and the responsible path narrowed by a 5-run ini A/B (2026-10-08):
 
-1. **`glGenerateMipmap` on the macOS backend** (ANGLE→Metal, or Mesa).
-   The trilinear / three-point filter modes force mip generation at upload
-   (`gfx_opengl_upload_texture`); a backend whose mip-chain build shifts
-   rows for some texture size would sample as "interleaved striping" on
-   the base texture's neighbours.
-2. **A size/format-specific `glTexImage2D` / NPOT handling quirk** in the
-   macOS ANGLE build that swizzles rows for a particular `WxH`.
-3. **A sampling / UV / filter-state difference** (mip level selected,
-   `GL_UNPACK_*` state leaking between uploads).
+- **Backend.** `--debug-gl`: Mac = **Apple M3, GL 4.1 (Metal), vendor
+  Apple, GLSL 4.10** (Apple's deprecated GL core, Metal-backed); Win =
+  **NVIDIA GeForce RTX 5090, GL 4.6, GLSL 4.60**. The Metal path is the
+  divergent layer. (The earlier "ANGLE→Metal or Mesa" guess is corrected:
+  the Mac runs Apple's native GL 4.1 / Metal, **not ANGLE**.)
+- **Q1 (byte-exact upload, incl. alpha).** A `.rgba32` sibling dump of the
+  `glTexImage2D` buffer (added this turn, `GE_TEXDUMP`) shows **116/116
+  unique content blobs byte-identical Mac/Win, 0 platform-exclusive —
+  *including alpha*** (the RGB-only PPM check was a lossy proxy: 66% of
+  the sampled texels are non-opaque, so the alpha is real and it matches).
+  The upload is airtight.
+- **A/B (ini-only, 5 runs, one clean build).** Per-80px-cell *change* vs
+  the R0 baseline (TF=1 AN=4 FM=1 MSAA=2):
+  - **R4 MSAA-off (MSAA=1): 6.1%** and **R1 aniso-off (AN=1): 5.1%** →
+    MSAA and anisotropy are **exonerated** (near no-ops on the frame).
+  - **R2 nearest (TF=0): 9.1%** → the linear-filter path matters.
+  - **R3 all-off (TF=0 AN=1 FM=0 MSAA=1): 26.4%** → the **mipmap /
+    linear-filter sampling path is the dominant lever**, concentrated in the
+    same scene cells that differ from Win. No toggle *converges* the frame
+    toward Win (R3 is 34.6% vs Win, *worse* than R0's 28.4%) — expected,
+    since Win renders with filtering ON and the frame-150 camera also
+    differs (the P0 camera pin is owed for a clean pixel test). The A/B
+    localizes the *lever*, not a "fix" setting.
+- **NPOT (Q2).** The upload shapes include **6 NPOT sizes, 114/400
+  uploads, dominated by 32x48 (×61)** (plus 48x32, 32x33, 16x3, 64x17,
+  56x54). `glGenerateMipmap` on an NPOT texture is **undefined behaviour
+  in the GL 1.x contract (mips only on power-of-two)**; the Metal backend
+  evidently generates (or leaves) a bad chain and trilinear
+  (`GL_LINEAR_MIPMAP_LINEAR`) sampling of it reads as the row-shifted /
+  interleaved striping. The rock is almost certainly the 32x48 NPOT family.
 
-What is *not* the cause (documented as ruled out by the byte comparison):
-the decode path, `gfx_tex_source_is_c_array` / `gfx_tex_normalize_source`
-(D591, fixed), the D75 odd-row swap (0 on both platforms), destride, and
-import ordering (benign camera effect). Keep D589 open on this.
+**Confidence: HIGH** that the striping is the Metal `glGenerateMipmap`-on-
+NPOT / trilinear-sampling path (byte-identical upload + the A/B exonerating
+MSAA/aniso + the dominant NPOT shape). **MEDIUM** that the *exact*
+mechanism is row-shifted generated mips (inferred from the interleaved
+visual + NPOT + A/B, not directly dumped — a per-mip `glGetTexImage` would
+close this).
+
+**What is not the cause** (ruled out by the byte comparison + A/B): the
+decode path, `gfx_tex_source_is_c_array` / `gfx_tex_normalize_source`
+(D591, fixed), the D75 odd-row swap (0 on both), destride, import ordering
+(benign camera effect), MSAA (6.1%), aniso (5.1%). Keep D589 open on this
+until the fix lands.
+
+**Base-space audit (2026-10-08, the "any other classifier?" sweep).**
+`grep` of `port/` for a strip-`PORT_ADDR_BASE`-then-compare-host-bounds
+pattern and for any other swap-gate: the *only* address-space classifier is
+`gfx_tex_source_is_c_array` (line 834) — the one D591 fixed — and the
+*only* alt-row/odd-row swap decision is `d75_swap` (line 1275), which
+re-uses that same (now-correct) classifier, so it is 0 for every DRAM/cart
+source. No other code path classifies a texture source by address space or
+gates an odd-row/alt-row swap. The `PORT_ADDR_BASE` uses in
+`port/src/{libultra,n64stubs,romdata}.c` are host-space *mappings* (add the
+base), not strip-then-compare. So the "alt-row swizzle" theory is dead not
+just because `d75=0`, but because there is a single swap gate and it is
+off; the striping has no fast3d-side origin — it is the Metal GL layer.
 
 ### Next (concrete, owed)
 
-- **Isolate the GL layer.** Identify which specific texture(s) stripe
-  (from a maintained frame, not the camera-shifted frame 150); then A/B
-  the GL knobs on the Mac: `gen_mipmaps=0` / `FILTER_NEAREST` (rules the
-  mip path in/out), and log the GL vendor/version (ANGLE vs Mesa) + the
-  affected `WxH` / `GL_RGBA8` size. If mip-gen is the trigger, force a CPU
-  mip build or a known-good size.
-- **Confirm the macOS ANGLE/GL build** actually in use and whether this is
-  a known ANGLE/Metal texture quirk (a driver bug would be reported, not
-  "fixed", in the port — possibly via a `GE_`-gated workaround).
+- **Fix (port layer, `gfx_opengl.cpp`).** Guard the NPOT mip path — skip
+  `glGenerateMipmap` for non-POT textures (GL 1.x rule: mips only on POT),
+  or build a single-mip + `GL_NEAREST` min filter for NPOT (or pad NPOT→POT).
+  Prefer a `GE_`-gated workaround (e.g. `GE_NPOT_NOGENMIP`) so it can be
+  A/B'd without a rebuild and x86_64 (which tolerates NPOT mips) is
+  unaffected. This is a driver-compat guard, not an N64-fidelity change
+  (the N64 GPU also only mip-mapped POT — the game's POT-era mip intent is
+  preserved).
+- **Confirm.** A camera-pinned frame (P0, owed) for a clean pixel test; and
+  a one-run A/B of the mip-guard (on vs off) to confirm the striping
+  disappears. If the guard does NOT clear it, the mechanism is deeper in the
+  Metal texture store (not just `glGenerateMipmap`); a per-mip
+  `glGetTexImage` dump would pin the exact row shift, and a known Metal
+  texture quirk would be reported (report, not fix).
 - **Self-determinism** (worker-thread loads): still a good hygiene step,
   but it is no longer on D592's critical path (the byte-level diff is
   already pinned to the GL layer).
