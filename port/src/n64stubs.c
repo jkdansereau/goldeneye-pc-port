@@ -23,6 +23,7 @@
 #include <PR/ultratypes.h>
 #include <PR/os.h>
 #include <tlb_manage.h>
+#include "portaddr.h"
 
 /* --- Segment start/end getters (normally linker-script symbols) --------- */
 /* On the PC the ROM is loaded by romdata.c; these are unused. Return 0.   */

@@ -4,6 +4,10 @@
 #include "image_bank.h"
 #ifdef PORT
 #include <gimgfixup.h>
+#include "portaddr.h"
+#else
+/* N64 build: the port address window is the identity (see port_addr.h). */
+#define PORT_N64PTR(T, x) ((T *)(x))
 #endif
 
 // bss
@@ -96,8 +100,11 @@ extern u8* _GlobalimagetableSegmentRomStart;
 
 
 void texSetBitstring(s32 pos) {
-#ifdef PORT
-    img_curpos = (u8 *)(uintptr_t)(u32)(pos);  /* D441: zero-extend s32-held DRAM ptr */
+#if defined(PORT)
+    /* MACOS-ADDR-WINDOW/M2: callers pass a host pointer through this s32 parameter, which
+     * truncates it. Because PORT_ADDR_BASE is 4 GiB-aligned the low 32 bits
+     * are the N64/window offset, so re-base them. Identity at base 0. */
+    img_curpos = (u8 *)portN64ToHost((u32)pos);
 #else
     img_curpos = pos;
 #endif
@@ -178,7 +185,7 @@ extern Gfx* globalDL_0x900;
 extern Gfx* globalDL_0x9a8;
 extern Gfx* globalDL_0xa50;
 
-#if defined(__x86_64__)
+#if defined(PLATFORM_64BIT)
 /* D39 (docs/dev/findings.md): on N64 all 49 symbols above link inside the
  * Globalimagetable segment at physical 0x02xxxxxx (ge007.ld), so
  * `globalbank_rdram_offset + (u32)&sym` rebases each onto pGlobalimagetable.
@@ -259,13 +266,13 @@ void texReset(void)
     pGlobalimagetable = ((u32)pGlobalimagetable + 0xFFFU) & 0xFFFFF000;
 #endif
 
-    romCopy(pGlobalimagetable, &_GlobalimagetableSegmentRomStart, size);
+    romCopy(PORT_N64PTR(void, pGlobalimagetable), &_GlobalimagetableSegmentRomStart, size);
 
 #ifdef PORT
     /* D68 (docs/dev/findings.md): the ROM copy is N64 big-endian; convert
      * the CPU-interpreted u32 fields (IMAGESEG Gfx w1 words and
      * sImageTableEntry.index) to host order before any code reads them. */
-    gimgFixupGlobalimagetable((u8 *)pGlobalimagetable);
+    gimgFixupGlobalimagetable((u8 *)PORT_N64PTR(void, pGlobalimagetable));
 #endif
 
 #ifdef PORT
@@ -340,6 +347,6 @@ void texReset(void)
     /* D68: explosion.c executes the compiled globalDL_0xNNN shadows via
      * g_ExplosionDisplayLists[]; copy the IMAGESEG words that texLoad()
      * patched in the ROM copy over into those arrays. */
-    gimgSyncCompiledGlobalDLs((u8 *)pGlobalimagetable);
+    gimgSyncCompiledGlobalDLs((u8 *)PORT_N64PTR(void, pGlobalimagetable));
 #endif
 }

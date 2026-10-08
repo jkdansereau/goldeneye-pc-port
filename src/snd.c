@@ -2,6 +2,9 @@
 #include <PR/libaudio.h>
 #include <os_extension.h>
 #include "music.h"
+#ifdef PORT
+#include "portaddr.h"
+#endif
 #include "snd.h"
 #ifdef PORT
 #include <stdio.h>

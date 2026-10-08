@@ -37,6 +37,16 @@ def main() -> int:
             expr = re.sub(
                 r"\b(0[xX][0-9a-fA-F]+|\d+)(?:[uU][lL]{1,2}|[uUlL])\b", r"\1", match.group(3)
             )
+            if args.base:
+                # Add the window base to the expression's first numeric
+                # literal (romassets lines are a single literal; dram lines
+                # never take --base — see the docstring).
+                expr = re.sub(
+                    r"(0[xX][0-9a-fA-F]+|\d+)",
+                    lambda m: f"{(int(m.group(1), 0) + args.base):X}",
+                    expr,
+                    count=1,
+                )
             lines.append(
                 f"{match.group(1)}.set _{match.group(2)}{expr}"
             )

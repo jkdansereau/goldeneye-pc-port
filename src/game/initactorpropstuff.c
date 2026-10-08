@@ -6,6 +6,16 @@
 #include "math.h"
 #include "math_floor.h"
 
+/* MACOS-ADDR-WINDOW/M2: these tables store animation addresses as N64 values (s32/union
+ * offset) that are then cast to pointers. Re-base when the pointer is formed;
+ * identity at PORT_ADDR_BASE == 0. */
+#if defined(PORT)
+#include "portaddr.h"
+#define ANI_ADDR(x) ((void *)portN64ToHost((u32)(x)))
+#else
+#define ANI_ADDR(x) ((void *)(x))
+#endif
+
 
 /**
  * Gets the number of currently allocated heads and bodies
