@@ -18636,7 +18636,7 @@ D441 comment stays true there), arm64 gets `+0x7FF000` — the top of the
 8 MB V1 mapping less 0x1000, consistent with `port/src/dram_syms.S`, which
 parks `animations_frame_buffer` at `PORT_DRAM_V1_BASE + 0x7FFD30`.
 
-## D583: mempool arena start is carried in 32-bit types end to end — arm64 macOS SIGSEGVs inside `inflate` at the arena-relative address (blocker for the #95 model re-application) — DIAGNOSED 2026-10-07 (not fixed here)
+## D583: mempool arena start is carried in 32-bit types end to end — arm64 macOS SIGSEGVs inside `inflate` at the arena-relative address (blocker for the #95 model re-application) — DIAGNOSED 2026-10-07, arena-start leg FIXED (see D584)
 
 With D581/D582 in, the Mac binary boots (video/audio/input init, ROM mapped)
 and then SIGSEGVs at fault addr `0x707FE8E2` — an *arena-relative* address:
@@ -18681,4 +18681,38 @@ prerequisite for a meaningful dam gate, and is owed with Task 4.
 | D580 | **D34 `ANIM_DATA_x` re-basing guard in `assets/animationtable_data.h` was `__x86_64__`-only: the first arm64 macOS link failed with hundreds of undefined `_ANIM_DATA_*`** — full `## D580` entry at file tail | FIXED 2026-10-07 (macos branch; mechanical guard widening, arm64 link clean) |
 | D581 | **macOS arm64 SIGKILL at exec: `-Wl,-pagezero_size,0x10000` (#88, x86_64 rationale) violates the kernel's 4 GiB minimum `__PAGEZERO` on Apple Silicon; plus the deployment-target floor probe is blind on macOS (`CMAKE_HOST_SYSTEM_PROCESSOR` empty there)** — full `## D581` entry at file tail | FIXED 2026-10-07 (macos branch; probe-confirmed; arm64 keeps the 4 GiB pagezero, floor 11.0) |
 | D582 | **`GE_MEMPOOL_CEILING` (`port/src/n64stubs.c`) hard-coded the D441 base-0 arena top; now `#if PORT_ADDR_BASE != 0`-keyed so arm64 gets the arena-relative ceiling and base-0 platforms keep the literal** — full `## D582` entry at file tail | FIXED 2026-10-07 (macos branch; base-0 identity by construction) |
-| D583 | **Mempool arena start is truncated to 32 bits at three carriers (`osVirtualToPhysical`, `PHYS_TO_K0`, `src/boss.c:168 u32 start`) so arm64 macOS banks live at arena-relative addresses -> SIGSEGV in `inflate`; blocker for the #95 address-model re-application** — full `## D583` entry at file tail | DIAGNOSED 2026-10-07 (macos branch; fix owed with the #95 re-application, Task 4) |
+| D583 | **Mempool arena start is truncated to 32 bits at three carriers (`osVirtualToPhysical`, `PHYS_TO_K0`, `src/boss.c:168 u32 start`) so arm64 macOS banks live at arena-relative addresses -> SIGSEGV in `inflate`; blocker for the #95 address-model re-application** — full `## D583` entry at file tail | DIAGNOSED 2026-10-07 (macos branch; arena-start leg fixed as D584, rest owed with the #95 re-application) |
+| D584 | **Arena-start leg fixed (`src/boss.c`: PORT-only `uintptr_t start` + the direct committed address, D453 class); the next arm64 family is the D441 s32-held DRAM pointer slots (`initanitable.c` `expand_ani_table_entries`), whose `(uintptr_t)(u32)` zero-extend is base-0-only and needs `portN64ToHost`** — full `## D584` entry at file tail | PARTIAL 2026-10-07 (macos branch: Mac boot advanced `langInit` -> `alloc_load_expand_ani_table`; remaining sites owed with the #95 re-application) |
+
+## D584: arena-start leg fixed; next arm64 truncation family is the D441 s32-held DRAM pointer slots — PARTIAL 2026-10-07 (macos branch)
+
+The D583 chain is fixed at its game-side carrier instead of at the two port-side
+ones: `src/boss.c` now declares `start` as `uintptr_t` under `#ifdef PORT`
+(the N64 `u32` branch untouched) and takes the committed address directly,
+`start = (uintptr_t)&_bssSegmentEnd`, instead of the N64 round-trip through
+`osVirtualToPhysical` (returns `u32`) and `PHYS_TO_K0` (`((u32)(x))`).
+Identity at `PORT_ADDR_BASE == 0`: both expressions yield `0x70050000` for
+any address below 4 GiB, and the only other use of `start` is the `(u32)`-cast
+size operand, which truncates identically either way — so the Windows/Linux
+extent `(block - start)` is base-invariant and unchanged. This is the D453
+pattern ("arena start is a host pointer; carry it in `uintptr_t`, not `s32`")
+applied to the caller that D453 left behind; rule-2 class §A1 (pointer-width
+carrier), no behaviour change, no N64-side change.
+
+**Effect on the Mac:** the mempool banks are now committed addresses
+(`PORT_DRAM_V1_BASE + 0x50000` .. `+0x7FF000`, inside the 8 MB V1 mapping),
+`langInit` completes, and the run advances to the next family: SIGSEGV at
+`0x707B50E4` inside `alloc_load_expand_ani_table` (src/game/initanitable.c).
+
+**That family, named:** `expand_ani_table_entries` stores DRAM pointers in
+**s32 slots** (`animation_table_ptrs1/2`, `*var_v0`) and D441 fixed the
+dereference with `(struct anim_entry *)(uintptr_t)(u32)(*var_v0)` — a
+**zero-extend of the arena-relative value**, which is only correct while the
+arena sits below 4 GiB (D441's base-0 tier). On arm64 the slot must be
+converted with `portN64ToHost` (add `PORT_ADDR_BASE`), i.e. exactly the
+`PORT_N64PTR` territory of #95 — and the same shape recurs at the other
+tier-2 sites the D441 census logged as owed (`initanitable.c` heap slots,
+`mema.c`, the `struct player`/`struct hand` raw offsets in porting-notes §A1).
+The `port_addr.c` implementation is still not in this branch's tree, so those
+stay with the #95 re-application rather than being patched one cast at a
+time under a locally invented name.
