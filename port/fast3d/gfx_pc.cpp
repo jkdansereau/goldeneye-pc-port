@@ -1802,6 +1802,14 @@ static bool s_interp_fast = false;
  * ticks: a blend cannot draw what is missing from one list, so the frame is
  * presented exact (GE_INTERPSET_OFF=1 disables; GE_INTERPSET_MAX tolerates N). */
 static int s_interp_unmatched = 0;
+/* D578: why the current frame fell back / was softened (stats): 1 = turn,
+ * 2 = set change. s_interp_clamp_req: a moderate turn asks for the frame's
+ * alphas to be pulled toward 1 by this factor (0 = none) instead of going
+ * fully exact; s_interp_clamp_active: the frame is already a clamped re-run. */
+static int s_interp_why = 0;
+static float s_interp_clamp_req = 0.0f;
+static bool s_interp_clamp_active = false;
+static unsigned s_interp_cnt_turn = 0, s_interp_cnt_clamp = 0, s_interp_cnt_set = 0;
 
 /* D578 (tunnel holes, step c): the gate threshold is A/B-able in the SAME
  * run as the camera replay, by the same file-toggle pattern (flag file in
@@ -2028,6 +2036,9 @@ static void gfx_interp_matrix(float matrix[4][4], bool proj, bool load) {
                     const float tickDeg = acosf(cs) * 57.29578f / (1.0f - t);
                     if (tickDeg > interp_fast_turn_deg()) {
                         s_interp_fast = true;
+                        if (!s_interp_why) {
+                            s_interp_why = 1;
+                        }
                     }
                 }
             }
@@ -2050,14 +2061,30 @@ static void gfx_interp_matrix(float matrix[4][4], bool proj, bool load) {
              * for every present of this frame. */
             const float off = gfx_interp_cam_offset_deg(raw, matrix);
             const float perTick = off / fmaxf(1.0f - s_interp_alpha, 0.05f);
+            /* Two-level (D578 follow-up, Deck 90 Hz: 9-64% of frames went
+             * exact on ordinary stick turns): between GE_INTERPFALLBACK_DEG
+             * (1.5) and GE_INTERPFALLBACK_HARD (default 8 deg/tick, a genuine
+             * cut/flick) the frame is re-run with its alphas pulled toward 1
+             * so the blended offset equals the threshold-level offset that
+             * showed no holes (still moves smoothly, just less of the step);
+             * only above HARD (hysteresis release at 70%) go fully exact. */
+            const float softDeg = GE_ENVF("GE_INTERPFALLBACK_DEG", 1.5f);
+            const float hardDeg = GE_ENVF("GE_INTERPFALLBACK_HARD", 8.0f);
             static bool s_fb_engaged = false;
-            if (perTick > GE_ENVF("GE_INTERPFALLBACK_DEG", 1.5f)) {
+            if (perTick > hardDeg) {
                 s_fb_engaged = true;
-            } else if (perTick < 0.5f) {
+            } else if (perTick < hardDeg * 0.7f) {
                 s_fb_engaged = false;
+            }
+            if (!s_fb_engaged && !s_interp_clamp_active && perTick > softDeg &&
+                s_interp_clamp_req == 0.0f) {
+                s_interp_clamp_req = softDeg / perTick;
             }
             if (s_fb_engaged) {
                 s_interp_fast = true;
+                if (!s_interp_why) {
+                    s_interp_why = 1;
+                }
                 static int fblog = 0;
                 if (fblog++ < 8 || fblog % 120 == 0) {
                     fprintf(stderr,
@@ -5413,6 +5440,13 @@ extern "C" int gfx_interp_last_exact(void) {
     return s_interp_last_exact ? 1 : 0;
 }
 
+extern "C" void gfx_interp_trigger_counts(unsigned* turn, unsigned* clamp, unsigned* set) {
+    *turn = s_interp_cnt_turn;
+    *clamp = s_interp_cnt_clamp;
+    *set = s_interp_cnt_set;
+    s_interp_cnt_turn = s_interp_cnt_clamp = s_interp_cnt_set = 0;
+}
+
 /* Forget the previous frame's matrices (interpolation off, or a stall: the
  * next frame is drawn as built, then blending resumes). */
 extern "C" void gfx_interp_reset(void) {
@@ -5470,6 +5504,9 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n) {
     }
     s_interp_fast = false;
     s_interp_last_exact = false;
+    s_interp_why = 0;
+    s_interp_clamp_active = false;
+    s_interp_clamp_req = 0.0f;
     int passes = 0;
     for (int i = 0; i < n; i++, passes++) {
         if (passes > 0) {
@@ -5488,6 +5525,7 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n) {
         s_interp_have_corr = false;
         s_interp_loads_seen = 0;
         s_interp_unmatched = 0;
+        s_interp_clamp_req = 0.0f;
         gfx_frame_body(commands, passes == 0, &overlay, 0, &unused0, &unused1);
         if (s_interp_mode == INTERP_BLEND && a[i] < 1.0f && !GE_ENVFLAG("GE_INTERPSET_OFF")) {
             int changed = s_interp_unmatched;
@@ -5501,6 +5539,9 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n) {
             }
             if (changed > (int)GE_ENVF("GE_INTERPSET_MAX", 0.0f)) {
                 s_interp_fast = true;
+                if (!s_interp_why) {
+                    s_interp_why = 2;
+                }
                 static int setlog = 0;
                 if (setlog++ < 12 || setlog % 120 == 0) {
                     fprintf(stderr, "D578 SETCHANGE frame %u: %d unmatched matrices -> exact presents\n",
@@ -5508,7 +5549,25 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n) {
                 }
             }
         }
+        if (!s_interp_fast && s_interp_clamp_req > 0.0f && !s_interp_clamp_active && a[i] < 1.0f) {
+            /* Moderate turn: start over with the alphas pulled toward 1. */
+            for (int k = 0; k < n; k++) {
+                if (a[k] < 1.0f) {
+                    a[k] = 1.0f - (1.0f - a[k]) * s_interp_clamp_req;
+                }
+            }
+            s_interp_clamp_active = true;
+            s_interp_cnt_clamp++;
+            s_interp_cur.clear();
+            i = -1;
+            continue;
+        }
         if (s_interp_fast && a[i] < 1.0f) {
+            if (s_interp_why == 2) {
+                s_interp_cnt_set++;
+            } else {
+                s_interp_cnt_turn++;
+            }
             /* Fast turn: start over with every present exact (see above). */
             for (int k = 0; k < n; k++) {
                 a[k] = 1.0f;

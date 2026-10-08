@@ -1895,3 +1895,7 @@ Frame interpolation (D578) draws each game DL several times. Everything a fresh 
 
 ### Never put a blocking vsync swap ahead of the draw the game is waiting on (D578)
 A render worker that must post "task done" after drawing must not swap (a blocking VSync present) before the draw: under a compositor (gamescope) each swap blocks a full refresh and the game misses retraces while CPU/GPU idle. Draw, post done, then present; derive interpolation alphas from predicted vblanks (swap-return times), not a free-running timer.
+
+## D28. A "fall back to exact" gate on a per-tick rate needs a graded response, not a cliff (D578)
+
+A fallback that turns interpolation off for the whole frame above a low threshold (1.5 deg/tick view turn) fired on ordinary stick turns (9-64% of frames on a 90 Hz Deck). Prefer pulling the blend alphas toward 1 in proportion to threshold/measured (bounded offset, still smooth) and reserve full fallback for genuine cuts. Also: the display list references live game memory, so deferring a draw past SP/DP done is unsafe without copying every referenced buffer.

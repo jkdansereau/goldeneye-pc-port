@@ -48,6 +48,7 @@ void gfx_set_target_fps(int);
 void gfx_interp_reset(void);
 int gfx_interp_tick(Gfx* commands, const float* alphas, int n);
 int gfx_interp_last_exact(void);
+void gfx_interp_trigger_counts(unsigned* turn, unsigned* clamp, unsigned* set);
 void gfx_interp_present(int slot, int vsync);
 void gfx_set_texture_filter(enum FilteringMode mode);
 void gfx_set_mipmap_filter(enum MipmapFilteringMode mode);
