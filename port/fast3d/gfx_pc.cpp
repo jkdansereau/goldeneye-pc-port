@@ -11,6 +11,7 @@
 #include <map>
 #include <unordered_map>
 #include <vector>
+#include <algorithm>
 #include <list>
 #include <set>
 #include <stack>
@@ -1811,6 +1812,18 @@ static int s_interp_body_runs = 0;
 static float s_interp_clamp_req = 0.0f;
 static bool s_interp_clamp_active = false;
 static unsigned s_interp_cnt_turn = 0, s_interp_cnt_clamp = 0, s_interp_cnt_set = 0;
+static unsigned s_interp_cnt_room = 0;
+/* D578 (room-change-exact): bg.c draws every room as gSPSegment(14 =
+ * SPSEGMENT_BG_VTX, room vertices) + gSPDisplayList, inside a per-room portal
+ * scissor. The visible room set and its scissors are computed for the CURRENT
+ * camera only, so when the set differs from the previous game frame an
+ * in-between pass has rooms missing (fog-colour holes) or extra. The
+ * segment-14 base (unique per room) identifies the room; the sorted, unique
+ * list is compared prev -> cur and a difference makes the frame exact
+ * (GE_INTERPROOM_OFF=1 disables). */
+static std::vector<uintptr_t> s_interp_rooms_pass;
+static std::vector<uintptr_t> s_interp_rooms_prev;
+static bool s_interp_rooms_prev_valid = false;
 
 /* D578 (tunnel holes, step c): the gate threshold is A/B-able in the SAME
  * run as the camera replay, by the same file-toggle pattern (flag file in
@@ -4031,6 +4044,9 @@ static void gfx_sp_moveword(uint8_t index, uint16_t offset, uintptr_t data) {
             // GE registers segment bases as OS_K0_TO_PHYSICAL(ptr); store the
             // live host pointer so seg_addr() resolves seg+offset correctly.
             segmentPointers[(offset >> 2) & 0xff] = (data < PORT_DRAM_SIZE) ? (data + PORT_DRAM_K0_BASE) : data;
+            if (((offset >> 2) & 0xff) == 14 && s_interp_mode != INTERP_OFF) {
+                s_interp_rooms_pass.push_back((uintptr_t)data);   /* D578: room id (bg.c SPSEGMENT_BG_VTX) */
+            }
             break;
     }
 }
@@ -5457,17 +5473,19 @@ extern "C" int gfx_interp_last_exact(void) {
     return s_interp_last_exact ? 1 : 0;
 }
 
-extern "C" void gfx_interp_trigger_counts(unsigned* turn, unsigned* clamp, unsigned* set) {
+extern "C" void gfx_interp_trigger_counts(unsigned* turn, unsigned* clamp, unsigned* set, unsigned* room) {
     *turn = s_interp_cnt_turn;
     *clamp = s_interp_cnt_clamp;
     *set = s_interp_cnt_set;
-    s_interp_cnt_turn = s_interp_cnt_clamp = s_interp_cnt_set = 0;
+    *room = s_interp_cnt_room;
+    s_interp_cnt_turn = s_interp_cnt_clamp = s_interp_cnt_set = s_interp_cnt_room = 0;
 }
 
 /* Forget the previous frame's matrices (interpolation off, or a stall: the
  * next frame is drawn as built, then blending resumes). */
 extern "C" void gfx_interp_reset(void) {
     s_interp_have_prev = false;
+    s_interp_rooms_prev_valid = false;
     s_interp_prev.clear();
     s_interp_cur.clear();
     s_interp_mode = INTERP_OFF;
@@ -5544,8 +5562,24 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n) {
         s_interp_loads_seen = 0;
         s_interp_unmatched = 0;
         s_interp_clamp_req = 0.0f;
+        s_interp_rooms_pass.clear();
         gfx_frame_body(commands, passes == 0, &overlay, 0, &unused0, &unused1);
         s_interp_body_runs++;
+        std::sort(s_interp_rooms_pass.begin(), s_interp_rooms_pass.end());
+        s_interp_rooms_pass.erase(std::unique(s_interp_rooms_pass.begin(), s_interp_rooms_pass.end()),
+                                  s_interp_rooms_pass.end());
+        if (s_interp_mode == INTERP_BLEND && a[i] < 1.0f && s_interp_rooms_prev_valid &&
+            s_interp_rooms_pass != s_interp_rooms_prev && !GE_ENVFLAG("GE_INTERPROOM_OFF")) {
+            s_interp_fast = true;
+            if (!s_interp_why) {
+                s_interp_why = 3;
+            }
+            static int roomlog = 0;
+            if (roomlog++ < 12 || roomlog % 120 == 0) {
+                fprintf(stderr, "D578 ROOMCHANGE frame %u: room set %zu -> %zu -> exact presents\n",
+                        (unsigned)videoGetFrameCount(), s_interp_rooms_prev.size(), s_interp_rooms_pass.size());
+            }
+        }
         if (s_interp_mode == INTERP_BLEND && a[i] < 1.0f && !GE_ENVFLAG("GE_INTERPSET_OFF")) {
             int changed = s_interp_unmatched;
             for (auto& kv : s_interp_prev) {
@@ -5592,7 +5626,9 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n) {
             continue;
         }
         if (s_interp_fast && a[i] < 1.0f) {
-            if (s_interp_why == 2) {
+            if (s_interp_why == 3) {
+                s_interp_cnt_room++;
+            } else if (s_interp_why == 2) {
                 s_interp_cnt_set++;
             } else {
                 s_interp_cnt_turn++;
@@ -5622,6 +5658,8 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n) {
     s_interp_record = false;
     s_interp_prev.swap(s_interp_cur);
     s_interp_have_prev = true;
+    s_interp_rooms_prev = s_interp_rooms_pass;
+    s_interp_rooms_prev_valid = true;
     return n;
 }
 

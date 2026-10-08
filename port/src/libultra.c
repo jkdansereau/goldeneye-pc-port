@@ -63,7 +63,7 @@ extern void gfx_run(Gfx *commands);
 extern void gfx_interp_reset(void);
 extern int gfx_interp_last_exact(void);
 extern int gfx_interp_body_runs(void);
-extern void gfx_interp_trigger_counts(unsigned* turn, unsigned* clamp, unsigned* set);
+extern void gfx_interp_trigger_counts(unsigned* turn, unsigned* clamp, unsigned* set, unsigned* room);
 extern int gfx_interp_tick(Gfx *commands, const float *alphas, int n);
 extern void videoSyncSplitScreen(void); /* D416 */
 
@@ -1479,10 +1479,12 @@ static void portRenderGfxTaskInterp(Gfx *dl, uint64_t viUs, int hz)
         } else if (now - s_stStart >= 10 * 1000000) {
             const double secs = (double)(now - s_stStart) / 1e6;
             videoInterpInfo(&refresh, &swapIv);
-            unsigned trTurn = 0, trClamp = 0, trSet = 0;
-            gfx_interp_trigger_counts(&trTurn, &trClamp, &trSet);
-            sysLogPrintf(LOG_NOTE, "D578 interp triggers: %u turn-exact, %u turn-softened, %u set-change-exact",
-                         trTurn, trClamp, trSet);
+            unsigned trTurn = 0, trClamp = 0, trSet = 0, trRoom = 0;
+            gfx_interp_trigger_counts(&trTurn, &trClamp, &trSet, &trRoom);
+            sysLogPrintf(LOG_NOTE,
+                         "D578 interp triggers: %u turn-exact, %u turn-softened, %u set-change-exact, "
+                         "%u room-change-exact",
+                         trTurn, trClamp, trSet, trRoom);
             sysLogPrintf(LOG_NOTE,
                          "D578 interp: %.1f presents/s, target %d Hz, refresh %d Hz, swap interval %d, "
                          "%s, vblank period %.0f us, %u game frames, %.0f%% exact",
