@@ -30,6 +30,7 @@
 #include "platform.h"
 #include "portaddr.h"   /* Stage B: arena windows */
 #include "envflag.h"
+#include "interpportal.h"   /* D578: portal-scissor replay */
 
 #include "gfx_pc.h"
 #include "gfx_cc.h"
@@ -1822,6 +1823,9 @@ static unsigned s_interp_cnt_room = 0;
  * list is compared prev -> cur and a difference makes the frame exact
  * (GE_INTERPROOM_OFF=1 disables). */
 static std::vector<uintptr_t> s_interp_rooms_pass;
+/* D578: last gSPSegment(14) value (room vertices base) of this pass; maps a
+ * room scissor to its room for the portal replay (interpportal.c). */
+static uint32_t s_interp_seg14 = 0;
 static std::vector<uintptr_t> s_interp_rooms_prev;
 static bool s_interp_rooms_prev_valid = false;
 
@@ -1967,6 +1971,7 @@ static void gfx_interp_matrix(float matrix[4][4], bool proj, bool load) {
         /* Raw matrix as the game loaded it, before this pass blends it. */
         memcpy(s_interp_proj_raw, matrix, sizeof(s_interp_proj_raw));
         s_interp_have_proj_raw = true;
+        interpPortalNoteProj(matrix, matrix);   /* D578: blended == raw unless the blend below says otherwise */
     }
     if (s_interp_record) {
         InterpMtx rec;
@@ -2071,6 +2076,7 @@ static void gfx_interp_matrix(float matrix[4][4], bool proj, bool load) {
         }
     }
     if (proj && load) {
+        interpPortalNoteProj(raw, matrix);   /* D578: blended projection, before the far-clip widening */
         gfx_interp_conservative_clip(matrix);
         if (interp_fallback_on()) {
             /* D578 (tunnel holes, step d): total blended-vs-exact offset on
@@ -2157,6 +2163,9 @@ static void gfx_sp_matrix(uint8_t parameters, const int32_t* addr) {
 
     if (s_interp_mode != INTERP_OFF && !addr_bad) {   /* D578 */
         gfx_interp_matrix(matrix, (parameters & G_MTX_PROJECTION) != 0, (parameters & G_MTX_LOAD) != 0);
+    } else if (!addr_bad && (parameters & G_MTX_PROJECTION) && (parameters & G_MTX_LOAD) &&
+               GE_ENVFLAG("GE_INTERPPORTAL_CHECK")) {
+        interpPortalNoteProj(matrix, matrix);   /* D578: the alpha = 1 replay check also runs without interpolation */
     }
 
     if (parameters & G_MTX_PROJECTION) {
@@ -2952,6 +2961,7 @@ static inline int gfx_lod_tile_offset(const int i) {
 }
 
 static void gfx_interp_scissor(XYWidthHeight* sc);   /* D578, defined after gfx_adjust_viewport_or_scissor */
+static XYWidthHeight gfx_scissor_raw(uint32_t ulx, uint32_t uly, uint32_t lrx, uint32_t lry);   /* D578 */
 
 static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bool is_rect) {
     /* D75D: only real model triangles (all indices < MAX_VERTICES); the
@@ -3821,6 +3831,26 @@ static void gfx_adjust_viewport_or_scissor(XYWidthHeight* area, bool preserve_as
  * turning, a few px off at the edges for walking). N64 units throughout,
  * then the usual window mapping. Full-view scissors (HUD, menus) are left. */
 static void gfx_interp_scissor(XYWidthHeight* sc) {
+    /* D578 portal replay (port/src/interpportal.c): in an in-between pass, a room's
+     * scissor is recomputed by re-running bg.c's portal traversal for the
+     * interpolated camera. Falls through to the matrix correction below when the
+     * scissor cannot be mapped to a room. GE_INTERPPORTAL_OFF=1 disables the
+     * replacement; GE_INTERPPORTAL_CHECK=1 also validates the replay at alpha = 1. */
+    if (!g_overlay_window_space && s_interp_seg14 != 0) {
+        const bool blend_pass = (s_interp_mode == INTERP_BLEND && s_interp_alpha < 1.0f);
+        const bool replace = blend_pass && !GE_ENVFLAG("GE_INTERPPORTAL_OFF") && !GE_ENVFLAG("GE_INTERPSCIS_OFF");
+        if (replace || GE_ENVFLAG("GE_INTERPPORTAL_CHECK")) {
+            const XYWidthHeight r0 = s_interp_sc_raw;
+            int pl = 0, pt = 0, pr = 0, pb = 0;
+            if (interpPortalScissor(s_interp_seg14, (float)r0.x, (float)r0.y - (float)r0.height,
+                                    (float)r0.x + (float)r0.width, (float)r0.y, replace ? 1 : 0, &pl, &pt, &pr, &pb)) {
+                XYWidthHeight pout = gfx_scissor_raw((uint32_t)pl << 2, (uint32_t)pt << 2, (uint32_t)pr << 2, (uint32_t)pb << 2);
+                gfx_adjust_viewport_or_scissor(&pout, rsp.aspect_mode != 0);
+                *sc = pout;
+                return;
+            }
+        }
+    }
     if (GE_ENVFLAG("GE_INTERPSCIS_OFF")) {
         return;   /* D578 diagnostic: keep the game's rectangle on every pass (pre-D578 behaviour) */
     }
@@ -4044,8 +4074,11 @@ static void gfx_sp_moveword(uint8_t index, uint16_t offset, uintptr_t data) {
             // GE registers segment bases as OS_K0_TO_PHYSICAL(ptr); store the
             // live host pointer so seg_addr() resolves seg+offset correctly.
             segmentPointers[(offset >> 2) & 0xff] = (data < PORT_DRAM_SIZE) ? (data + PORT_DRAM_K0_BASE) : data;
-            if (((offset >> 2) & 0xff) == 14 && s_interp_mode != INTERP_OFF) {
-                s_interp_rooms_pass.push_back((uintptr_t)data);   /* D578: room id (bg.c SPSEGMENT_BG_VTX) */
+            if (((offset >> 2) & 0xff) == 14) {
+                s_interp_seg14 = (uint32_t)data;
+                if (s_interp_mode != INTERP_OFF) {
+                    s_interp_rooms_pass.push_back((uintptr_t)data);   /* D578: room id (bg.c SPSEGMENT_BG_VTX) */
+                }
             }
             break;
     }
@@ -4062,7 +4095,10 @@ static void gfx_sp_texture(uint16_t sc, uint16_t tc, uint8_t level, uint8_t tile
     }
 }
 
-static void gfx_dp_set_scissor(uint32_t mode, uint32_t ulx, uint32_t uly, uint32_t lrx, uint32_t lry) {
+/* The game's N64-pixel scissor (10.2 fixed in) as the raw XYWidthHeight
+ * (x, BOTTOM y, width, height), including the D493b edge trim. Shared by
+ * gfx_dp_set_scissor and the D578 portal replay. */
+static XYWidthHeight gfx_scissor_raw(uint32_t ulx, uint32_t uly, uint32_t lrx, uint32_t lry) {
     float x = ulx / 4.0f;
     float y = lry / 4.0f;
     float width = (lrx - ulx) / 4.0f;
@@ -4088,10 +4124,16 @@ static void gfx_dp_set_scissor(uint32_t mode, uint32_t ulx, uint32_t uly, uint32
         }
     }
 
-    rdp.scissor.x = x;
-    rdp.scissor.y = y;
-    rdp.scissor.width = width;
-    rdp.scissor.height = height;
+    XYWidthHeight out;
+    out.x = x;
+    out.y = y;
+    out.width = width;
+    out.height = height;
+    return out;
+}
+
+static void gfx_dp_set_scissor(uint32_t mode, uint32_t ulx, uint32_t uly, uint32_t lrx, uint32_t lry) {
+    rdp.scissor = gfx_scissor_raw(ulx, uly, lrx, lry);
     s_interp_sc_raw = rdp.scissor;   /* D578: N64 units, before the window mapping */
 
     gfx_adjust_viewport_or_scissor(&rdp.scissor, rsp.aspect_mode != 0);
@@ -5318,6 +5360,8 @@ static void gfx_frame_body(Gfx* commands, bool emit_overlay, Gfx** overlay_io, u
     rdp.viewport_or_scissor_changed = true;
     rendering_state.viewport = {};
     rendering_state.scissor = {};
+    interpPortalPassBegin(commands);   /* D578: select the frame snapshot, drop the cached replay */
+    s_interp_seg14 = 0;
     *perf_tpre = perf_t0 ? gfx_perf_now_ns() : 0;
     gfx_run_dl(commands);
     {

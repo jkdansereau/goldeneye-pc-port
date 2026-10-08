@@ -596,8 +596,11 @@ void osEnqueueMesg(OSMesgQueue *mq, OSMesg msg)
     pthread_mutex_unlock(&pq->lock);
 }
 
+extern void interpPortalOnSend(void *mq, void *msg);   /* D578: port/src/interpportal.c */
+
 s32 osSendMesg(OSMesgQueue *mq, OSMesg msg, s32 flag)
 {
+    interpPortalOnSend(mq, msg);   /* D578: game-thread snapshot for the portal-scissor replay */
     PortQueue *pq = portQueueGet(mq);
     pthread_mutex_lock(&pq->lock);
     while (mq->validCount >= mq->msgCount) {
