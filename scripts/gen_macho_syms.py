@@ -51,7 +51,7 @@ def main() -> int:
                 # never take --base — see the docstring).
                 expr = re.sub(
                     r"(0[xX][0-9a-fA-F]+|\d+)",
-                    lambda m, _b=base: f"{(int(m.group(1), 0) + _b):X}",
+                    lambda m, _b=base: f"0x{(int(m.group(1), 0) + _b):X}",
                     expr,
                     count=1,
                 )
