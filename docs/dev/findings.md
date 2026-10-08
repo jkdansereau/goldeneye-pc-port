@@ -18698,6 +18698,7 @@ prerequisite for a meaningful dam gate, and is owed with Task 4.
 | D595 | **arm64 macOS — deterministic SIGSEGV in `modelSetAnimFrame` when an AI plays a hit/stagger/death animation (fire → `triggered_on_shot_hit` → `modelSetAnimation2`); the anim-table resolver `initResolveAnimTable` read the live `ptr_animation_table` host pointer as a truncated `(s32)`, dropping the 16 TiB `PORT_ADDR_BASE` on arm64 macOS → every `struck_anim` resolved to bogus low memory. §A1 live-host-pointer-truncation class (D588/D590/D591).** — full `## D595` entry at file tail | **FIXED 2026-10-08** (macos branch; read the base at full pointer width — identity on x86_64; verified no crash on the Mac) |
 | D596 | **the `win/` golden set predates D565/D569/D570, so `verify.sh` on the `macos` branch (and the main tip) reported a `REGRESSION worst_cell=3.106875` that is a stale reference, not a branch regression — the branch's Windows identity gate was unmeasurable. Recipe-side fix: regenerate the `win/` set from `e0a2d4b9` (pre-D581 tree; `scratch/wt-goldens`), `capture_p7.sh -p win` with LOWERCASE level names (the `golden_dump_for` case table is lowercase — `Dam` silently falls to the default window); `verify.sh sweep` 21/21 PASS.** — full `## D596` entry at file tail | **FIXED 2026-10-08** (macos branch; win goldens regenerated from `e0a2d4b9`, 21/21 PASS; recipe-side only, no game-code change; the linux/deck sets need their own re-capture round before any new cross-platform number is read) |
 | D597 | **GE_INPUTSCRIPT gains `MLB<n>`/`MRB<n>` (sustained mouse-button tokens, slot 0): the D337 harness could script mouse motion (MDX/MDY) but no mouse *button*, so the D595-class "fire at an AI" regression had no headless recipe and the D594 unblock (LMB reaches `IA_FIRE` in a forced-level start) was unverifiable headlessly. Port-only: the bit ORs into the polled `SDL_GetMouseState` mask in `inputComputePadSlot`'s harness block; the game's own mouse bindings drive it; no change when the env is unset; the `GE_KEYLOG` probe now logs the effective mask.** — full `## D597` entry at file tail | **FIXED 2026-10-08** (macos branch; Windows menu + forced-level keylog checks; Mac sweep-fire no-crash run + no-env no-op run; the live E1 LMB fire is the struck-animation ground truth; cmd-wrapper gotcha: direct PE launch from this MSYS shell drops `GE_*` env vars — wrap in `cmd.exe //c`) |
+| D598 | **arm64 macOS gameplay is "a bit choppy" on heavy levels (Cradle-class) — unmeasured (maintainer live observation, 2026-10-08). First clue: the port's per-300-frame blocks complete in 6–17 ms on the M3, so the CPU side is far faster than the frame budget — the chop is more likely display/swap pacing (Metal-backend swap interval / vsync / the scheduler's 60 Hz pacing assumption) than software-RSP throughput; a measurement plan (reproduce → block-time A/B vs Win → display-path bisect) is in the entry.** — full `## D598` entry at file tail | **OPEN 2026-10-08** (macos branch; unmeasured — owed before the merge is "final") |
 
 ## D584: arena-start leg fixed; next arm64 truncation family is the D441 s32-held DRAM pointer slots — PARTIAL 2026-10-07 (macos branch)
 
@@ -19594,7 +19595,9 @@ delivery/focus issue (the window isn't the AppKit key window for regular keys).
 poll disproven; the real gap was the `actHeld` `current_menu` menu gate + the
 macOS `reconcileGrab` focus gate) and fixed by matching PD's input model
 (see Fix above). Verified on the Mac: LMB fire now reaches the input layer
-(`GE_CONT_G` set), relative-look + F10 unchanged, no crash. Unblocked **D595**
+(`GE_CONT_G` set), relative-look + F10 unchanged, no crash; and the
+maintainer's **2026-10-08 live pass (Launch E)** confirmed mouse, keyboard
+and pad all work as expected on the Mac, matching Win/Linux. Unblocked **D595**
 (the arm64 AI-anim crash that firing then exposed — also fixed). Not blocking
 D592 (closed) or the D591 byte-order fix (verified).
 
@@ -19656,6 +19659,12 @@ macOS.
 Rebuilt; `-level_33` at the Dam; LMB fire (now that D594 works) into a guard →
 the guard plays its hit/death animation, **no SIGSEGV**, no `ge007.crash.log`,
 frames advance. (Win/Linux unaffected by the change — identity read.)
+Plus the **maintainer's live pass (Launch E, 2026-10-08)**: real LMB fire at
+Dam guards (the E1 ground-truth hit-anim check) with **no crash and no
+`ge007.crash.log`** for the whole session; the `GE_KEYLOG` log shows the
+real `MOUSEBT-DOWN button=1` events on the main-thread side *and* `LMB=1`
+on the scheduler-poll side — the struck-animation path was exercised by hand,
+not just by the D597 scripted sweep-fire.
 
 ### Status
 **FIXED 2026-10-08 (macos branch).** §A1 cross-tag: see the `porting-notes.md`
@@ -19774,3 +19783,45 @@ and Deck launches are unaffected — native shells pass env natively.
 **Status: FIXED 2026-10-08 (macos branch; Windows + Mac verified; no
 game-code change, no behavior change when the env is unset; the live
 E1 LMB-fire is the struck-animation ground truth).**
+
+## D598: arm64 macOS — gameplay is "a bit choppy" on heavy levels (Cradle-class); unmeasured — OPEN 2026-10-08 (macos branch; maintainer live observation)
+
+**Symptom.** During the 2026-10-08 maintainer live pass (Launch E,
+`MENU-LIVE-CHECKLIST.md`), input/menus all behaved as on Win/Linux, but
+gameplay is "a bit choppy on levels such as Cradle" (maintainer's words —
+Cradle 41 is an AI-dense level; "levels such as" implies a load pattern,
+not one level). Menus and lighter scenes read fine.
+
+**First clue (not a diagnosis).** The live run's console log shows the
+port's per-300-frame blocks completing in **6–17 ms** on the M3
+(`frame N rendered in X us`) — i.e. the scheduler-thread work (software
+RSP + game logic) is far faster than the 5 s a 300-frame block represents
+at 60 Hz. If the CPU side is that idle, the choppiness is more likely in
+the *display/swap pacing* layer (GL swap interval on the Metal backend,
+vsync, or the scheduler's 60 Hz frame-timing/pacing assumption running
+against a VSync-ed display) than in software-RSP throughput. This is a
+hypothesis to test, not a conclusion — a heavy Cradle frame may still
+spike the block time.
+
+**Owed (measurement, before the merge is "final"):**
+1. Reproduce: Cradle 41 live on the Mac; note the chop pattern
+   (constant vs frame-aligned spikes; menu/Dam comparison).
+2. Instrument: the port already logs per-300-frame block time (`NOTE
+   frame N rendered in X us`) — run Cradle on Mac + Win with the same
+   `GE_RSEED` and compare block times at matching frames (is the CPU side
+   fast on both, or spiky only on Mac?).
+3. If block times are fine on Mac, bisect the display path: GL swap
+   interval / vsync state on the Metal backend, `SDL` window flags, and
+   whether the scheduler's 60 Hz pacing loop assumes an *un*-VSynced
+   swap (a VSync-ed swap adds display-timing coupling the N64/Win
+   pacing logic never had).
+4. Record the fix (or the "display-backend limitation" call, if that's
+   what it is) with before/after block-time numbers.
+
+**Cross-refs.** The D441 Mac sweep is a crash/corruption detector, not a
+performance gate (frame counts, not pacing) — a clean sweep says nothing
+about D598. `ge_keylog.txt` / the run log from the live pass are in
+`~/ge007/cap33/` on the Mac (local note, not in the tree).
+
+**Status: OPEN 2026-10-08 (macos branch; unmeasured — see the owed list
+above).**
