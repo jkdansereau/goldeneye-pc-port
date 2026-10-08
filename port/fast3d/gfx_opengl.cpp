@@ -757,18 +757,29 @@ static void gfx_opengl_upload_texture(const uint8_t* rgba32_buf, uint32_t width,
          * globalDL_0x078..0x9a8) -- that's the one shape we actually need. */
         const bool is_fire_shape = (width == 16 && height == 14);
         if ((is_fire_shape || td < 400) && width && height && width < 4096 && height < 4096) {
-            char nm[128];
+            char base[128], nm[160];
             if (is_fire_shape) {
-                snprintf(nm, sizeof nm, "texdump/fire%03d_%ux%u_mip%d.ppm", td_fire++, width, height, (int)gen_mipmaps);
+                snprintf(base, sizeof base, "texdump/fire%03d_%ux%u_mip%d", td_fire++, width, height, (int)gen_mipmaps);
             } else {
-                snprintf(nm, sizeof nm, "texdump/t%03d_%ux%u_mip%d.ppm", td++, width, height, (int)gen_mipmaps);
+                snprintf(base, sizeof base, "texdump/t%03d_%ux%u_mip%d", td++, width, height, (int)gen_mipmaps);
             }
+            /* D592: PPM = the RGB triage view (alpha dropped). */
+            snprintf(nm, sizeof nm, "%s.ppm", base);
             FILE* f = fopen(nm, "wb");
             if (f) {
                 fprintf(f, "P6\n%u %u\n255\n", width, height);
                 for (uint32_t p = 0; p < width * height; p++)
                     fwrite(rgba32_buf + 4 * p, 1, 3, f);
                 fclose(f);
+            }
+            /* D592 (Q1): the EXACT 4-byte RGBA32 glTexImage2D input (with
+             * alpha), so the Mac/Win upload comparison is byte-exact (the PPM
+             * alone cannot reveal an alpha / channel-order artifact). */
+            snprintf(nm, sizeof nm, "%s.rgba32", base);
+            FILE* fb = fopen(nm, "wb");
+            if (fb) {
+                fwrite(rgba32_buf, 1, (size_t)width * height * 4, fb);
+                fclose(fb);
             }
         }
     }
