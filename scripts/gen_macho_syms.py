@@ -13,12 +13,20 @@ import sys
 
 
 def main() -> int:
-    if len(sys.argv) != 3:
-        print(f"usage: {sys.argv[0]} INPUT OUTPUT", file=sys.stderr)
+    argv = sys.argv[1:]
+    base = 0
+    if argv and argv[0] == "--base":
+        if len(argv) < 2:
+            print(f"usage: {sys.argv[0]} [--base N] INPUT OUTPUT", file=sys.stderr)
+            return 2
+        base = int(argv[1], 0)
+        argv = argv[2:]
+    if len(argv) != 2:
+        print(f"usage: {sys.argv[0]} [--base N] INPUT OUTPUT", file=sys.stderr)
         return 2
 
-    source = pathlib.Path(sys.argv[1])
-    output = pathlib.Path(sys.argv[2])
+    source = pathlib.Path(argv[0])
+    output = pathlib.Path(argv[1])
     lines = []
 
     for line in source.read_text(encoding="utf-8").splitlines():
@@ -37,13 +45,13 @@ def main() -> int:
             expr = re.sub(
                 r"\b(0[xX][0-9a-fA-F]+|\d+)(?:[uU][lL]{1,2}|[uUlL])\b", r"\1", match.group(3)
             )
-            if args.base:
+            if base:
                 # Add the window base to the expression's first numeric
                 # literal (romassets lines are a single literal; dram lines
                 # never take --base — see the docstring).
                 expr = re.sub(
                     r"(0[xX][0-9a-fA-F]+|\d+)",
-                    lambda m: f"{(int(m.group(1), 0) + args.base):X}",
+                    lambda m, _b=base: f"{(int(m.group(1), 0) + _b):X}",
                     expr,
                     count=1,
                 )
