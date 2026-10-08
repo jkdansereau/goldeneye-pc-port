@@ -444,6 +444,7 @@ D585,FIXED,PR #95 (macos branch) re-applied onto release/v0.5.1 —,FIXED 2026-1
 D586,FIXED,"Apple gen_macho_syms.py --base parse was dead code (undefined args), the shifted literals emitted bare (assembler ""expected newline""), and the generated .s dir…",FIXED 2026-10-07 (macos branch)
 D587,FIXED,macos sweep: 9 of the first 13 levels SIGSEGV at one site —,FIXED 2026-10-07 (macos branch)
 D588,FIXED,Windows x86_64 SIGSEGV (deterministic 3/3) in texReadBits under lvlStageLoad:,FIXED 2026-10-07 (macos branch)
-D589,RESOLVED,macOS arm64: wide-pixel (32-bit RGBA / 16-bit) textures render as colourful static / confetti (the Surface 1/2 billboard trees) while x86_64 renders them corre…,"ROOT-CAUSED 2026-10-08 (macos branch; mechanism = D591, fix committed; Mac A/B verification owed, Mac was down at commit time)"
+D589,PARTIAL,macOS arm64: wide-pixel (32-bit RGBA / 16-bit) textures render as colourful static / confetti (the Surface 1/2 billboard trees) while x86_64 renders them corre…,PARTIAL 2026-10-08 (macos branch; byte order fixed+verified = D591; SECOND CAUSE OPEN = D592 import-order divergence —
 D590,FIXED,"Windows x86_64 deterministic SIGSEGV in load_bg_file (bg-load worker thread, 4/4 incl.",FIXED 2026-10-08 (macos branch)
-D591,FIXED,arm64 macOS fast3d mis-classifies every DRAM/cart texture source as a “C-compiled array” and byte-swaps it —,FIXED 2026-10-08 (macos branch; 9c59cbe7); Mac A/B verification owed (Mac unreachable at commit time)
+D591,FIXED,arm64 macOS fast3d mis-classifies every DRAM/cart texture source as a “C-compiled array” and byte-swaps it —,FIXED + Mac A/B VERIFIED 2026-10-08 (macos branch; 9c59cbe7) —
+D592,OPEN,macOS arm64 texture *import order* diverges from x86_64 Windows —,OPEN 2026-10-08 (macos branch; second cause keeping D589 open)
