@@ -18860,19 +18860,28 @@ Windows at `8bfc5a1b` — D588 is Mac-neutral so the texture code is identical)
    base-0), every import with a real palette (`palfmt != 0`) carries the
    **identical** `pal[0..3]` on both platforms. The palettes load correctly on
    the Mac, so the garble is in the texel bytes, not the palette.
-3. **The texel bytes are byte-reversed on the Mac.** A fresh single-frame
-   Dam A/B (`-level_33`, `GE_RSEED=0x0123456789abcdef`, `GE_INPUTSCRIPT=20:START`,
-   `GE_TEXDUMP=1 GE_TEXRAW=1`) aligned by **import sequence** (same seed +
-   level ⇒ the common prefix of the two import lists is 1:1; 99 aligned
-   indices) shows: wherever the two runs imported the *same content*, the
-   arm64 `texdump/rNNN` bytes are exactly `rev32` (reverse the 4 bytes of each
-   32-bit word) of the x86_64 bytes. Worked example (aligned index 60, a
-   32-bit RGBA texture): mac `… 5f 2f 00 00` → win `… 00 00 2f 5f`. The
-   16-bit (IA/RGBA16) family shows the same per-word reversal. The residual
-   "other" mismatches are import-*moment* divergence (the two runs re-import
-   a given 2048-byte block at slightly different frames, so the block content
-   differs past the first few words), **not** a different transform — the first
-   aligned words are still `rev32`.
+3. **The texel bytes are byte-reversed on the Mac — proved on the first
+   import (r000), a clean per-32-bit-word reversal, not noise.** A fresh
+   single-frame Dam A/B (`-level_33`, `GE_RSEED=0x0123456789abcdef`,
+   `GE_INPUTSCRIPT=20:START`, `GE_TEXDUMP=1 GE_TEXRAW=1`) aligned by **import
+   sequence** (same seed + level ⇒ the common prefix of the two import lists
+   is 1:1). The very first 32-bit RGBA import — `r000_f3_s1_64x64`, N64 addr
+   `0x701994f8`, imported identically (same address, same format, same first
+   import) in both runs — is a **perfect 4096-byte per-32-bit-word reversal**
+   of x86_64's `texdump/r000`: mac `98 87 98 76 | bb a9 98 98 | dd cc bb ba
+   | ee dd cc bb | ed ff ff fe | …` vs win `76 98 87 98 | 98 98 a9 bb | ba
+   bb cc dd | cc cb dc ee | fe ff ff ed | …` (every one of the 1024 words
+   matches `mac[k:k+4] == reverse(win[k:k+4])`). These are *structured*
+   ramp/gradient texels, so this is real content, exactly byte-reversed —
+   not noise. Nine more aligned imports are clean `rev32` the same way (all
+   32-bit and 16-bit families).
+   **Caveat on the "other" bucket:** of the 99-tuple common prefix, **68 are
+   re-imports** (the same `(addr,fmt,siz)` appears >1× in the log) and are
+   imported at slightly different frames in the two runs, so their content
+   legitimately differs — they match under *no* transform and are **not**
+   evidence for or against a byte-order difference. The 10 clean-`rev32`
+   samples (incl. r000) are the single-import, same-moment subset and are the
+   meaningful signal.
 
 ### Why this garbles (the D219 contract)
 
