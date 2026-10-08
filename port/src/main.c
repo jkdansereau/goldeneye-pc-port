@@ -36,6 +36,7 @@
 #include "crash.h"
 #include "thread_config.h"
 #include "game/language.h" /* D295/M-148: JPN glyph-cache types + j_text_trigger */
+#include "game/image.h"    /* D589 L2: GE_SIZEOF ABI-width probe types */
 
 /* Defined in the game (src/init.c). The port calls into the real game entry. */
 extern void mainproc(void *args);
@@ -150,6 +151,16 @@ int main(int argc, char **argv)
      * crashInit so the reservation is in place for every later stage, and any
      * failure here is reported before SDL/GL are involved. */
     portAddrInit();
+
+    /* D589 L2 companion probe (GE_SIZEOF-gated): the cross-platform ABI
+     * widths that a pool-cursor comparison must be normalised against —
+     * struct tex/texpool (the D457 pointer-widened structs) + native
+     * scalar widths. One line at startup, zero cost when unset. */
+    if (getenv("GE_SIZEOF"))
+        osSyncPrintf("SIZEOF tex=%u texpool=%u long=%u ptr=%u u64=%u int=%u\n",
+                     (unsigned)sizeof(struct tex), (unsigned)sizeof(struct texpool),
+                     (unsigned)sizeof(long), (unsigned)sizeof(void *),
+                     (unsigned)sizeof(u64), (unsigned)sizeof(int));
 
     /* Crash handler first, so any failure below is debuggable. */
     crashInit();
