@@ -18704,7 +18704,7 @@ prerequisite for a meaningful dam gate, and is owed with Task 4.
 | D601 | **Long-session hang at stage load (macOS playtest, Archives): the active sound-state list (`D_800243E4.node`) became cyclic, so `sndSetSfxSlotVolume`'s walk in `lvlStageLoad` never ends (game thread live-spins, audio thread contends, watchdog fires, black screen). Cause: unsynchronised list mutation between the game thread and amMain — `sndSetupSound` read the free-list head BEFORE taking the interrupt section, and `sndUnlinkClearSound` mutated both lists with NO section.** — full `## D601` entry at file tail | **FIXED 2026-10-08, live confirmation owed** (macos branch; `#ifdef PORT` guard, D152/D285 class; evidence = live lldb read of the hung process) |
 | D602 | **macOS end-credits SIGBUS: `bondviewRenderCredits` -> `textMeasure` faulted on `langGet()` result = bank + 0x721E08F2 (garbage slot offset in a loaded text bank), at the START of the credits in a ~1 h natural session; the same Cuba stage booted fresh (`-level_54`) renders the whole cast roll correctly on the Mac. ROOT CAUSE NOT FOUND — mitigated with an impossible-offset guard + one-shot diagnostic.** — full `## D602` entry at file tail | **MITIGATED 2026-10-08, OPEN** (macos branch; `langGet` returns NULL for offset > 1 MiB and logs the bank state once as `D602:`; needs one natural-flow re-trigger to diagnose) |
 | D603 | **arm64 macOS multiplayer (2P, stage 38) SIGSEGV in `modelSetAnimFrame` via `playerTick`: the player body-model animation pointer `anim` (an `s32` holding an N64-form address) was zero-extended `(uintptr_t)(u32)(anim)` — D441's base-0 tier — instead of re-based with `PORT_N64PTR`, so `modelSetAnimation` got the bare `0x707b2658`. §A1 s32-slot class, D587/D595 sibling.** — full `## D603` entry at file tail | **FIXED 2026-10-08, live confirmation owed** (macos branch; identity at PORT_ADDR_BASE==0; headless 2/3/4P + solo smoke clean but the death/firing-animation path is not reachable headlessly) |
-| D604 | **arm64 macOS multiplayer respawn SIGSEGV: `mp_respawn_handler` kept the spawn pad's `stan` in a `StandTile *` local (PORT) but three D441 casts `(uintptr_t)(u32)(start_stan)` truncated that 64-bit pointer to 32 bits, dropping the window base; `bondviewYPositionRelated` then dereferenced bare `0x7016ff30`. (My D603 audit had wrongly called these casts a no-op.)** — full `## D604` entry at file tail | **FIXED 2026-10-08, live confirmation owed** (macos branch; identity at PORT_ADDR_BASE==0; disassembly confirms a 64-bit load now) |
+| D604 | **arm64 macOS multiplayer respawn SIGSEGV: `mp_respawn_handler` kept the spawn pad's `stan` in a `StandTile *` local (PORT) but three D441 casts `(uintptr_t)(u32)(start_stan)` truncated that 64-bit pointer to 32 bits, dropping the window base; `bondviewYPositionRelated` then dereferenced bare `0x7016ff30`. (My D603 audit had wrongly called these casts a no-op.)** — full `## D604` entry at file tail | **FIXED + LIVE-CONFIRMED 2026-10-08** (macos branch; maintainer 2P respawn OK; identity at PORT_ADDR_BASE==0) |
 
 ## D584: arena-start leg fixed; next arm64 truncation family is the D441 s32-held DRAM pointer slots — PARTIAL 2026-10-07 (macos branch)
 
@@ -20084,7 +20084,7 @@ were judged "a `StandTile *` local, no-op" — **WRONG, see D604**: `(u32)` of a
 a ModelNode pointer stored in an s32) and `front.c:8620` (menu video buffer) were not proven reached
 and are the next suspects if a similar bare-`0x70xxxxxx` fault appears.
 
-**Status: FIXED 2026-10-08 (macos branch; live confirmation owed).**
+**Status: FIXED 2026-10-08 (macos branch). The same maintainer 2P session (after D604) ran through spawn/respawn with no crash; the death-animation branch itself is still only indirectly exercised.**
 
 ## D604: macOS multiplayer (re)spawn crash — `(u32)` cast truncates a pointer-typed `start_stan` — FIXED 2026-10-08 (macos branch; live confirmation owed)
 
@@ -20117,5 +20117,5 @@ every level). No other pointer-typed operand under a `(u32)` cast was found.
 **The faulting path is a respawn (press Enter after dying in MP) and is not reachable headlessly**;
 the disassembly (64-bit load) plus the maintainer's live 2P retest (die, press Enter) is the proof.
 
-**Status: FIXED 2026-10-08 (macos branch; live confirmation owed).**
+**Status: FIXED + LIVE-CONFIRMED 2026-10-08 (maintainer, macOS 2P: Enter/start/respawn with keyboard+mouse P1 and 1 controller works).**
 
