@@ -324,6 +324,12 @@ D605,FIXED,"Issue #145 (v0.6.0): F10 ""Invert look"" never reached the look stic
 D606,FIXED,Issue #144 (v0.6.0 triage):,"FIXED 2026-10-09 (v0.6.0 line; port-only in port/src/optionsoverlay.c, src/game zero-diff; off by default so goldens stay byte-identical; smoke-verified:"
 D407,CLOSED,Tanks cannot be boarded/exited on PC —,CLOSED (2026-09-28 bookkeeping:
 D408,FIXED,Game.SkipIntro skips the post-mission failure dossier:,FIXED 2026-09-30 (SkipIntro hook gated to first boot; live dossier check owed).
+D409,RESOLVED,"Mod-loader M1: PERMANENT memory bank must grow for a drop-in mod's language/text banks (rommodPermanentExtra, fixed 64 KiB; measured GF64 delta for the seven s…","RESOLVED (M1, port-only)"
+D410,RESOLVED,"Mod-loader M1: ROM file-table identity is by NAME, not position —","RESOLVED (M1, port-only)"
+D411,RESOLVED,"Mod-loader M1: out-of-range texture numbers in a mod's display lists → zero-filled placeholder instead of FATAL (piServiceDma guard, mod-active only; supersede…",RESOLVED (M1 limitation documented)
+D412,RESOLVED,Mod-loader M1: mod MODELFILEHEADER counts (NS/NT) applied to converted sidecars; bad-texnum / implausible-bitstream DMA backstop (D412b) —,"RESOLVED (M1, port-only)"
+D413,RESOLVED,Mod-loader M1 capacity-class edits in src/game (vanilla-identical):,RESOLVED (M1; Rule-2 capacity class —
+D414,FIXED,fast3d blended combiner alpha on render modes without FORCE_BL:,"FIXED (M1, port-layer only; vanilla golden gate 3/3)"
 D415,FIXED,"Shooting a light fixture does not ""kill"" its flickering light (Bunker, Caverns):",FIXED (2026-09-29 bookkeeping:
 D416,RESOLVED,"2-player split-screen crashes (issue #99, v0.3.0 4827bc8, fault addr 0xa43a0ed4, PC 0x14009e758):",RESOLVED in-harness (converter + D417 + D418 fix the 2P crash and split-screen flicker; 18/18 2P/3P/4P x 6-stage load runs clean; live pad play still owed).
 D417,RESOLVED,enum PROP unsigned on GCC:,"RESOLVED (src/bondconstants.h PROP__PORT_SIGNED = -1, D3/D142 precedent; Rule-2 review done 2026-10-06:"

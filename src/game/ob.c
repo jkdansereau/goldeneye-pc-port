@@ -2,6 +2,7 @@
 #ifdef PORT
 #include "pcmodels.h" /* D50: PC-layout model sidecars */
 #include "pccg.h"     /* D69: PC-layout bg/stan sidecars */
+#include "rommod.h"   /* mod-loader M1: drop-in mod table patch (after both) */
 #endif
 #include "macro.h"
 #include "ob.h"
@@ -142,6 +143,10 @@ void obInit(void)
      * and crash. Both calls are one-shot/idempotent. */
     pcmodelsPatchTable();
     pccgPatchTable();
+    /* Mod-loader M1: re-point modded counters at the mod ROM / mod sidecars.
+     * Runs after the vanilla sidecar patches so the mod wins precedence;
+     * one-shot, and a no-op when no --mod is active. */
+    rommodPatchTable();
 #endif
 }
 

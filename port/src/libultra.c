@@ -893,6 +893,14 @@ static void piServiceDma(s32 direction, u32 srcPA, void *dstVA, u32 size)
     if (size == 0)
         return;
     if (direction == OS_READ) {
+        /* Mod-loader M1 (C3' R3): audio-band reads at baked vanilla
+         * addresses redirect into the mod ROM copy (no-op without a mod). */
+        {
+            extern unsigned int rommodRedirectCartAddr(unsigned int, unsigned int);
+            unsigned int remap = rommodRedirectCartAddr(srcPA, size);
+            if (remap)
+                srcPA = remap;
+        }
         if (!romdataCartAddrValid(srcPA, size)) {
             sysLogPrintf(LOG_WARNING,
                          "osPiStartDma: ROM read out of range "
@@ -902,7 +910,60 @@ static void piServiceDma(s32 direction, u32 srcPA, void *dstVA, u32 size)
         }
         /* Validate the DMA target too. The N64 PI happily DMAs to any KSEG
          * address; on PC an unmapped target is a wild memcpy. */
+        /* Mod-loader M1 (D412): a texnum beyond the vanilla compiled
+         * g_Textures[] range yields a garbage this/next offset pair whose
+         * size can land UNDER the D411 0x10000 threshold while still
+         * exceeding texLoad's on-stack 4000-byte compbuffer (observed 0xa810
+         * for GF64 texnum 3315): the copy smashes the stack and
+         * texInflateNonZlib then hangs in its unknown-compmethod loop. Any
+         * images-segment-band read above compbuffer capacity is a bad
+         * texnum — zero-fill the decode window (an all-zero bitstream decodes
+         * to an empty 0x0 image) instead. Mod-active only; a vanilla texture
+         * can never exceed the buffer (it would smash the N64 stack too),
+         * and file loads DMA from other cart bands. */
+        {
+            extern unsigned int rommodTotalSize(void);
+            /* Region-correct band from the generated asset symbols (the
+             * images segment moves between U/P/J ROMs). */
+            extern u8 _imagesSegmentRomStart, _imagesSegmentRomEnd;
+            if (rommodTotalSize() != 0 && size > 0xFC8 &&
+                srcPA >= (unsigned int)(uintptr_t)&_imagesSegmentRomStart &&
+                srcPA < (unsigned int)(uintptr_t)&_imagesSegmentRomEnd &&
+                dramHostAddrValid((uintptr_t)dstVA, 0xF00)) {
+                static int d402count = 0;
+                sysLogPrintf(LOG_WARNING,
+                             "D412 mod bad-texnum DMA (size=0x%X src=0x%08X): "
+                             "zero-filled 0xF00 placeholder #%d\n",
+                             size, srcPA, ++d402count);
+                memset(dstVA, 0, 0xF00);
+                return;
+            }
+        }
         if (!dramHostAddrValid((uintptr_t)dstVA, size)) {
+            /* Mod-loader M1 (D411): a mod display list may reference texture
+             * IDs beyond the vanilla compiled g_Textures[] range (2698
+             * entries; GF64's ROM-side table extends to ~3400+). texLoad then
+             * computes a garbage next-this size (observed 0x400010) for its
+             * on-stack 4000-byte compbuffer. Zero-fill the window the decode
+             * actually reads (header byte + bitstream header, well under 0xF00
+             * including alignment slack) so texInflateNonZlib yields an empty
+             * 0x0 image and the level keeps loading with a placeholder
+             * texture. Mod-active only; vanilla DMA sizes never reach this
+             * branch (textures <= ~0x660, file loads land in correctly-sized
+             * mapped buffers). */
+            {
+                extern unsigned int rommodTotalSize(void);
+                if (size > 0x10000 && rommodTotalSize() != 0 &&
+                    dramHostAddrValid((uintptr_t)dstVA, 0xF00)) {
+                    static int d399count = 0;
+                    sysLogPrintf(LOG_WARNING,
+                                 "D411 mod OOB texnum DMA (size=0x%X src=0x%08X): "
+                                 "zero-filled 0xF00 placeholder #%d\n",
+                                 size, srcPA, ++d399count);
+                    memset(dstVA, 0, 0xF00);
+                    return;
+                }
+            }
             /* No __builtin_return_address here: the caller's frame chain is
              * not always walkable (it faulted). Log the raw stack window
              * instead — return addresses are in it and symbolicate offline.
@@ -939,6 +1000,61 @@ static void piServiceDma(s32 direction, u32 srcPA, void *dstVA, u32 size)
                           "(src=0x%08X)", dstVA, size, srcPA);
         }
         memcpy(dstVA, (const void *)(uintptr_t)srcPA, size);
+        /* Mod-loader M1 (D412b): D411/D412 catch bad-texnum DMAs by SIZE,
+         * but a garbage this/next pair can also produce a TINY size (e.g.
+         * GF64 texnum 3619: offsets 0xa/0x3 -> size 0x10) that copies real
+         * image-band bytes which are not a texture at all. Decoding such a
+         * misaligned bitstream hits texInflateNonZlib's unknown-compmethod
+         * `while (TRUE)` hang (compmethods only 0..9 exist). Validate the
+         * GE bitstream header at every alignment texLoad could use (it DMAs
+         * from an 8-aligned src and decodes from dst + (thisoffset & 7)):
+         *   byte0: u z llllll  (z = zlib, lod count; ROM max 7)
+         *   then : fmt(4) width(8) height(8) compmethod(4)
+         * Any alignment with a plausible header passes untouched (a real
+         * texture's own alignment always does); if none is plausible the
+         * buffer is zero-filled, which decodes as an empty 0x0 image --
+         * same placeholder behavior as D411/D412. Mod-active only: vanilla
+         * texnums resolve to real tables and can never fail this.
+         * Decoders with compmethod <= 9 are bounded even on garbage (huffman
+         * tree build is O(chansize), all loops iterate per output pixel,
+         * w*h capped at 0x2000 by texInflateNonZlib before the switch), so
+         * anything that passes here decodes to junk pixels, not a hang. */
+        {
+            extern unsigned int rommodTotalSize(void);
+            extern u8 _imagesSegmentRomStart, _imagesSegmentRomEnd;
+            if (rommodTotalSize() != 0 && size <= 0xFC8 &&
+                srcPA >= (unsigned int)(uintptr_t)&_imagesSegmentRomStart &&
+                srcPA <  (unsigned int)(uintptr_t)&_imagesSegmentRomEnd) {
+                const u8 *buf = (const u8 *)dstVA;
+                int plausible = 0;
+                for (s32 k = 0; k < 8 && k < (s32)size && !plausible; k++) {
+                    s32 lod = buf[k] & 0x3f;
+                    if (lod > 7) continue;
+                    if (buf[k] & 0x40) { /* zlib: require the zlib CMF byte */
+                        if (k + 3 <= (s32)size && buf[k + 1] == 0x78)
+                            plausible = 1;
+                        continue;
+                    }
+                    if (k + 5 > (s32)size) continue;
+                    s32 fmt = buf[k + 1] >> 4;
+                    s32 w   = ((buf[k + 1] & 0xF) << 4) | (buf[k + 2] >> 4);
+                    s32 h   = ((buf[k + 2] & 0xF) << 4) | (buf[k + 3] >> 4);
+                    s32 cm  = buf[k + 3] & 0xF;
+                    if (fmt <= 0x0C && w >= 1 && w <= 256 &&
+                        h >= 1 && h <= 256 && cm <= 9)
+                        plausible = 1;
+                }
+                if (!plausible) {
+                    static int d402bcount = 0;
+                    sysLogPrintf(LOG_WARNING,
+                                 "D412b mod implausible texture bitstream "
+                                 "(size=0x%X src=0x%08X): zero-filled "
+                                 "placeholder #%d\n",
+                                 size, srcPA, ++d402bcount);
+                    memset(dstVA, 0, size);
+                }
+            }
+        }
     } else {
         /* OS_WRITE: the game never writes the cart (saves go to EEPROM via
          * osEeprom*, shimmed separately). Log and drop. */

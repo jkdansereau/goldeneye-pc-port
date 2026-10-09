@@ -51,7 +51,11 @@ void init_load_objpos_table(void)
     g_LastOnScreenProp = (PropRecord *) g_OnScreenPropList;
     g_FreeProps = g_Props;
 
+#ifdef PORT
+    for (i = 0; i < (g_MaxProps - 1); i++)   /* vanilla: MAX_PROPS, chrai.h */
+#else
     for (i = 0; i < (MAX_PROPS - 1); i++)
+#endif
     {
         g_Props[i].prev = &g_Props[i + 1];
     }

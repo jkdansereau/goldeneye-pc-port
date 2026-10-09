@@ -34,11 +34,11 @@ struct StanPrefixRecord *stan_prefix;
 s32 dword_CODE_bss_8007B124;
 
 //CODE.bss:8007B128
-StandTile *firststaninroom[139];
+StandTile *firststaninroom[STAN_MAX_ROOMS];
 //CODE.bss:8007B354
 s32 dword_CODE_bss_8007B354;
 //CODE.bss:8007B358 //stan list array
-StanRoomBounds g_StanRoomBounds[139];
+StanRoomBounds g_StanRoomBounds[STAN_MAX_ROOMS];
 //CODE.bss:8007B9DC
 s32 dword_CODE_bss_8007B9DC; //region?
 //CODE.bss:8007B9E0
@@ -273,7 +273,7 @@ void stanBuildRoomData(void)
     dword_CODE_bss_8007B9DC = 0;
 
     // Must remain on one line for matching.
-    for (k = 0; k < 139; k++) firststaninroom[k] = NULL;
+    for (k = 0; k < STAN_MAX_ROOMS; k++) firststaninroom[k] = NULL;
 
     tile = stan_prefix->ptr_firstroom;
 

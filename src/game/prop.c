@@ -37,7 +37,9 @@
 ITEM_IDS lastmpweaponnum;
 
 // redeclare with the element count so ARRAYCOUNT works in proplvreset2
+#ifndef PORT /* PORT: pointer + g_PitemZCount, see chrobjdata.h */
 extern ItemModelFileRecord PitemZ_entries[341];
+#endif
 
 // forward declarations
 
@@ -1282,10 +1284,19 @@ void proplvreset2(enum LEVELID stageId)
      * 
      * The last entry in the PitemZ_entries table is a terminator which is why 1 is subtracted from the loop length.
      */
+#ifdef PORT
+    /* Mod-loader M1: PitemZ_entries is a pointer under PORT (chrobjdata.h);
+     * g_PitemZCount is the row count ARRAYCOUNT gave (vanilla 341). */
+    for (pitem = PitemZ_entries; pitem < &PitemZ_entries[g_PitemZCount - 1]; pitem++)
+    {
+        pitem->header->RootNode = NULL;
+    }
+#else
     for (pitem = PitemZ_entries; pitem < &PitemZ_entries[ARRAYCOUNT(PitemZ_entries) - 1]; pitem++)
     {
         pitem->header->RootNode = NULL;
     }
+#endif
 
     if ((stageId <= (LEVELID_MAX + 1)) && setup_text_pointers[stageId])
     {
@@ -1316,6 +1327,7 @@ void proplvreset2(enum LEVELID stageId)
         strcat(strResource, setup_text_pointers[stageId] + 1); // Add remaining text back U[mp_] + setupxxxZ
 
         g_ptrStageSetupFile = _fileNameLoadToBank(strResource, FILELOADMETHOD_DEFAULT, 256, MEMPOOL_STAGE);
+
 
         local_stage = g_ptrStageSetupFile;
         langLoadToAddr(langGetLangBankIndexFromStagenum(stageId));

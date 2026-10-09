@@ -6,6 +6,9 @@
 #include <PR/R4300.h>
 #include "ramrom.h"
 #include "decompress.h"
+#if defined(PORT)
+#include "rommod.h"   /* mod-loader M1: capacity-class texture cap */
+#endif
 
 
 #define TEX_ALPHA_WEIGHT 961
@@ -159,7 +162,14 @@ s32 D_800492E4[] =
 
 //D:80049300
 //need way to calculate size at compile time from external data
+#ifdef PORT
+/* Mod-loader M1: the ROM table under its own name; the game reads it through
+ * the g_Textures pointer below (image.h), which a drop-in mod repoints at its
+ * own exactly-sized table (port/src/rommod.c). Contents unchanged. */
+struct image_entry g_Textures_rom[] = {
+#else
 struct image_entry g_Textures[] = {
+#endif
     #include <assets/images.def>
 #ifdef PORT
     {0xFFFF, HIT_DEFAULT, HIT_DEFAULT, 0, 0, 0, 0}
@@ -168,6 +178,9 @@ struct image_entry g_Textures[] = {
 #endif
 };
 #undef IMAGE
+#ifdef PORT
+struct image_entry *g_Textures = g_Textures_rom;
+#endif
 
 
 void nullsub_41(s32 arg0) {
@@ -2636,7 +2649,14 @@ void texLoadFromModelFileHeader(ModelFileHeader* arg0, struct texpool* arg1)
 
     for (i = 0; i < arg0->numtextures; i++)
     {
+#ifdef PORT
+        /* Mod-loader M1 (capacity class): a drop-in mod's texture table may
+         * extend past the compiled MAX_TEXTURES; rommodTextureCap() returns
+         * MAX_TEXTURES unchanged in vanilla. */
+        if ((s32)textures[i].TextureID < (s32)rommodTextureCap(MAX_TEXTURES))
+#else
         if ((s32)textures[i].TextureID < (s32)MAX_TEXTURES)
+#endif
         {
             texLoad(&textures[i], arg1);
         }

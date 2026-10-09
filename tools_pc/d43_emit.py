@@ -35,6 +35,8 @@ from collections import Counter
 # ---------------------------------------------------------------- config ---
 REGION = "ntsc-final"
 CHECK_ONLY = False
+SOFT_CHECKS = False   # mod use: capacity-check failures warn, don't fail
+EXTRA_MODELS = None   # mod use: CSV name,ns,nt from the mod's item table
 if len(sys.argv) > 1:
     if sys.argv[1] == "--check-only":
         CHECK_ONLY = True
@@ -46,6 +48,15 @@ OUT_DIR = f"data/pcmodels-{REGION}"
 TABLE = "assets/obseg/file_resource_table.inc.c"
 # D258: each region has its own ROM layout; read its own filelist
 FILELIST = "scripts/filelist.%s.csv" % {"ntsc-final": "u", "pal-final": "e", "jpn-final": "j"}[REGION]
+# mod-pipeline overrides (modprepare.py): convert a MOD ROM with a C1-derived
+# filelist; --soft downgrades the PC-runtime capacity checks to warnings (a
+# mod model that exceeds a fixed DMA/decompress buffer is reported, not fatal).
+for _i, _a in enumerate(sys.argv):
+    if _a == "--rom" and _i + 1 < len(sys.argv): ROM_PATH = sys.argv[_i + 1]
+    elif _a == "--filelist" and _i + 1 < len(sys.argv): FILELIST = sys.argv[_i + 1]
+    elif _a == "--out" and _i + 1 < len(sys.argv): OUT_DIR = sys.argv[_i + 1]
+    elif _a == "--soft": SOFT_CHECKS = True
+    elif _a == "--extra-models" and _i + 1 < len(sys.argv): EXTRA_MODELS = sys.argv[_i + 1]
 
 rom = open(ROM_PATH, "rb").read()
 rows = list(csv.reader(open(FILELIST)))
@@ -66,6 +77,20 @@ for root, dirs, files in os.walk("assets"):
                     nsnt[a[0]] = (int(a[4], 0), int(a[8], 0))
                 except ValueError:
                     pass
+
+# Mod-loader: model headers from the MOD's own item table (modprops.py) —
+# CSV name,ns,nt. They override the vanilla header counts (a mod that remade
+# a model patched its header too) and add model files the vanilla build has
+# no header for (GF64 renames most props). Iterated after the table models.
+extra_models = []
+if EXTRA_MODELS:
+    for r in csv.reader(open(EXTRA_MODELS)):
+        if len(r) < 3 or r[0] == "name":
+            continue
+        nm, ns_, nt_ = r[0], int(r[1]), int(r[2])
+        for cand in (nm, nm[1:], nm[:-1], nm[1:-1]):
+            nsnt[cand] = (ns_, nt_)
+        extra_models.append(nm)
 
 # file_resource_table order (manifest order) + which entries are model files
 table_names = []
@@ -253,6 +278,46 @@ def placement_order(nodes, src, R0):
             stack.append(nxt)
     return out
 
+def infer_nsnt(src, D, hint):
+    """MOD support (mod-loader): a full-ROM mod that remodeled a file may also
+    have patched the compiled MODELFILEHEADER, so the vanilla (NS, NT) hint
+    mis-parses the tree. Infer (NS, NT) from the binary: NS = leading run of
+    words that are zero or in-file seg-5 VMAs (the switch table), then accept
+    the NT whose R0 = 4*NS + 12*NT yields a clean parse (full visit_seq +
+    placement with only known opcodes). Prefers NS == prefix, then NT closest
+    to the hint. Returns (NS, NT) or None."""
+    prefix = 0
+    i = 0
+    while i + 4 <= D:
+        w = be32r(src, i)
+        if w == 0 or ((w >> 24) == 5 and (w & MASK) < D):
+            prefix += 1
+            i += 4
+        else:
+            break
+    hNS, hNT = hint
+    cands = []
+    for NS in sorted(set([prefix, hNS, max(0, prefix - 1), max(0, prefix - 2)])):
+        for NT in range(max(0, hNT - 32), hNT + 33):
+            R0 = 4 * NS + 12 * NT
+            if R0 >= D:
+                continue
+            try:
+                nodes, _ = build_nodes(src, D, NS, NT)
+                if not nodes:
+                    continue
+                visit_seq(nodes, src, R0)
+                placed = placement_order(nodes, src, R0)
+            except Exception:
+                continue
+            if any(op not in N64_REC for _, op in placed):
+                continue
+            cands.append((NS != prefix, abs(NT - hNT), NS, NT))
+    if not cands:
+        return None
+    cands.sort()
+    return cands[0][2], cands[0][3]
+
 def gdl_end(src, D, g):
     o = g
     while o + 8 <= D:
@@ -263,14 +328,22 @@ def gdl_end(src, D, g):
 
 # ------------------------------------------------------------- per file ----
 errors = []
+inferred = []   # (name, hint, inferred) for mod-patched MODELFILEHEADERs
+header_nsnt = {}   # name -> effective (NS, NT) used for the emitted layout
 stats = Counter()
 results = {}   # name -> dict
 
 def process(name):
-    key, (addr, size) = find_row(name)
+    key, row = find_row(name)
     if not key:
+        # --soft (MOD runs): the mod may have renamed/dropped this file —
+        # nothing to convert; the prepare diff treats it as absent.
+        if SOFT_CHECKS:
+            stats["missing"] += 1
+            return
         errors.append(f"{name}: no filelist row")
         return
+    addr, size = row
     src = zlib.decompress(rom[addr:addr + size][2:], -15)
     D = len(src)
     # nsnt is keyed by header symbol (e.g. "armourguard"), not file base
@@ -284,12 +357,27 @@ def process(name):
         return
     NS, NT = nsnt[hkey]
 
-    nodes, R0 = build_nodes(src, D, NS, NT)
-    if not nodes:
-        errors.append(f"{name}: empty tree")
-        return
-    seq = visit_seq(nodes, src, R0)          # GDL packing order
-    placed = placement_order(nodes, src, R0)  # object placement order
+    def _parse(ns_, nt_):
+        nds, r0 = build_nodes(src, D, ns_, nt_)
+        if not nds:
+            raise ValueError("empty tree")
+        s = visit_seq(nds, src, r0)          # GDL packing order
+        pl = placement_order(nds, src, r0)   # object placement order
+        if any(op not in N64_REC for _, op in pl):
+            raise ValueError("unknown opcode in placement")
+        return nds, r0, s, pl
+    hNS_, hNT_ = NS, NT
+    try:
+        nodes, R0, seq, placed = _parse(NS, NT)
+    except Exception:
+        inf = infer_nsnt(src, D, (NS, NT))
+        if inf is None:
+            errors.append(f"{name}: no clean (NS,NT) parse (header hint {NS},{NT})")
+            return
+        NS, NT = inf
+        inferred.append((name, (hNS_, hNT_), (NS, NT)))
+        nodes, R0, seq, placed = _parse(NS, NT)
+    header_nsnt[name] = (NS, NT)
 
     # ---- layout pass (d43_convert verbatim) ----
     regions = []   # (old_off, old_size, new_off)
@@ -819,6 +907,7 @@ PC_PTR_OFF = {
 
 # ------------------------------------------------------------------- main ---
 model_names = [n for n in table_names if is_model_name(n)]
+model_names += [n for n in dict.fromkeys(extra_models) if n not in model_names]
 stats["table_models"] = len(model_names)
 
 for name in model_names:
@@ -834,6 +923,10 @@ if errors:
     sys.exit(1)
 
 print(f"files converted: {len(results)} / {stats['table_models']}")
+if inferred:
+    print(f"(NS,NT) inferred for {len(inferred)} files (mod-patched headers):")
+    for nm, hint, got in sorted(inferred):
+        print(f"    {nm}: header {hint} -> binary {got}")
 tot = sum(round8(r["C"]) for r in results.values())
 print(f"sum round8(C_pc) = {tot}   max C = {hex(max(r['C'] for r in results.values()))}"
       f"   max D = {hex(max(r['D'] for r in results.values()))}")
@@ -850,8 +943,8 @@ WEAPON_BUF = 0xF000
 fail = 0
 def chk(cond, msg):
     global fail
-    tag = "OK  " if cond else "FAIL"
-    if not cond:
+    tag = "OK  " if cond else ("FAIL" if not SOFT_CHECKS else "WARN")
+    if not cond and not SOFT_CHECKS:
         fail += 1
     print(f"{tag} {msg}")
 
@@ -968,7 +1061,10 @@ for name, r in results.items():
     pass
 # (N64 compressed sizes: recomputed below from ROM for the DIRECT set only)
 for name, b in DIRECT.items():
-    key, (addr, size) = find_row(name)
+    key, row = find_row(name)
+    if not key or name not in results:
+        continue  # mod renamed/dropped the file: nothing to sanity-check
+    addr, size = row
     Cn = size - 2
     Dn = results[name]["Dn64"]
     ok = round8(Cn) + 8 <= b and Dn + round8(Cn) <= b
@@ -987,6 +1083,8 @@ else:
     off = 0
     chunks = []
     for name in model_names:
+        if name not in results:
+            continue  # --soft: mod renamed/dropped the file
         r = results[name]
         start = (off + 15) & ~15
         if start > off:
@@ -1002,6 +1100,20 @@ else:
         for c in chunks:
             f.write(c)
     # decimal fields: the C parser uses strtol(..., 10)
+    # headers.csv: the (NS, NT) each emitted image was laid out with
+    # (R0_pc = 8*NS + 12*NT). For a vanilla run every row equals the compiled
+    # MODELFILEHEADER; a MOD run whose files carry mod-patched headers reports
+    # the inferred values so the runtime can apply them (mod-loader M1 —
+    # objecthandler_2.c computes Switches/Textures/RootNode from the header's
+    # numSwitches/numtextures, which on PC are still the vanilla compiled
+    # values unless patched).
+    with open(os.path.join(OUT_DIR, "headers.csv"), "w", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["name", "ns", "nt"])
+        for name in model_names:
+            if name in header_nsnt:
+                ns_, nt_ = header_nsnt[name]
+                w.writerow([name, ns_, nt_])
     with open(os.path.join(OUT_DIR, "manifest.csv"), "w", newline="") as f:
         w = csv.writer(f)
         w.writerow(["name", "offset", "size"])

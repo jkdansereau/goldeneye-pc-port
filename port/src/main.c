@@ -27,6 +27,7 @@
 #include "updatecheck.h"
 #include "fs.h"
 #include "romdata.h"
+#include "rommod.h" /* mod-loader M1: --mod <name> */
 #include "dram.h"
 #include "video.h"
 #include "audio.h"
@@ -72,7 +73,10 @@ static void portPrintHelp(const char *argv0)
            "                    (removes ge007.eep save and ge007.ini; the\n"
            "                    ini is re-written with defaults on exit)\n"
            "  -level_XX         boot straight into a solo level (per-level\n"
-           "                    memory pools are auto-injected)\n\n"
+           "                    memory pools are auto-injected)\n"
+           "  --mod <name>      play a prepared drop-in mod from\n"
+           "                    data/mods/<name>/ (tools_pc/modprepare.py;\n"
+           "                    no flag = vanilla baseline)\n\n"
            "config: ge007.ini in the data dir (written on first run).\n\n"
            "solo levels (-level_XX):\n", argv0 ? argv0 : "ge007");
     for (size_t i = 0; i < sizeof(kSoloLevels) / sizeof(kSoloLevels[0]); ++i) {
@@ -187,6 +191,15 @@ int main(int argc, char **argv)
      *     (fileGetIsCheatUnlocked, fileIsStageUnlockedAtDifficulty); the
      *     save is never patched. */
     portAllUnlockedApply();
+
+    /* 1b. Mod-loader M1: a --mod <name> selects a prepared mod (C3' design).
+     *     Must run before romdataInit() so the cart-base reservation sizes
+     *     the mod ROM region in; with no flag every rommod* call is a no-op. */
+    {
+        const char *modName = sysArgGetString("--mod");
+        if (modName && rommodRequest(modName) != 0)
+            return 1;
+    }
 
     /* 2. Load the ROM and map segments. */
     if (romdataInit() != 0) {

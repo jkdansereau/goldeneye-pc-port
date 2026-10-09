@@ -2853,10 +2853,17 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
         gfx_rapi->load_shader(prg);
         rendering_state.shader_program = prg;
     }
-    if (use_alpha != rendering_state.alpha_blend || use_modulate != rendering_state.modulate) {
+    /* Mod-loader M1: the RDP blender only runs on interior (full-coverage)
+     * pixels when FORCE_BL is set; otherwise the combiner alpha never reaches
+     * the framebuffer (it only feeds alpha-compare / coverage). Blend in GL
+     * only in the cases the hardware would, else an RM with the XLU-style
+     * blender inputs but no FORCE_BL and combiner alpha 0 (GF64 room walls)
+     * comes out fully transparent. Alpha stays in the shader for discards. */
+    const bool do_blend = use_alpha && (rdp.other_mode_l & (FORCE_BL | CVG_X_ALPHA)) != 0;
+    if (do_blend != rendering_state.alpha_blend || use_modulate != rendering_state.modulate) {
         gfx_flush();
-        gfx_rapi->set_use_alpha(use_alpha, use_modulate);
-        rendering_state.alpha_blend = use_alpha;
+        gfx_rapi->set_use_alpha(do_blend, use_modulate);
+        rendering_state.alpha_blend = do_blend;
         rendering_state.modulate = use_modulate;
     }
     uint8_t num_inputs;

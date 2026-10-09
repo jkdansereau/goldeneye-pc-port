@@ -38,6 +38,9 @@
 #include "assets/obseg/text/LtitleE.h"
 #include "matrixmath.h"
 #include "bg.h"
+#if defined(PORT)
+#include "rommod.h"   /* mod-loader M1: capacity-class texture cap */
+#endif
 #ifdef PORT
 #include <stdio.h>
 #include "romdata.h" /* D178: briefing-segment byte-order fixup */
@@ -4952,6 +4955,15 @@ void init_menu0f_mpcharsel(void)
     tab_next_highlight = 0;
     tab_start_highlight = 0;
 
+#if defined(PORT)
+    /* Mod-loader M1 (capacity class): a drop-in mod's texture table may
+     * extend past the compiled MAX_TEXTURES; rommodTextureCap() returns the
+     * vanilla cap unchanged without a mod. */
+    u32 mpPhotoTexCap = rommodTextureCap(MAX_TEXTURES - 1);
+#else
+    const u32 mpPhotoTexCap = MAX_TEXTURES - 1;
+#endif
+
     for ( i = 0; i < 64; i += 1)
     {
         s32 selected_photo = mp_chr_setup[i].select_photo;
@@ -4959,25 +4971,25 @@ void init_menu0f_mpcharsel(void)
         // Multiplayer character images are composed of 4 textures.
 
         // upper left
-        if (mpcharselimages[selected_photo * 4 + 0].index < (u32)(MAX_TEXTURES - 1))
+        if (mpcharselimages[selected_photo * 4 + 0].index < mpPhotoTexCap)
         {
             texLoadFromTextureNum(mpcharselimages[selected_photo * 4 + 0].index, 0);
         }
 
         // upper right
-        if (mpcharselimages[selected_photo * 4 + 1].index < (u32)(MAX_TEXTURES - 1))
+        if (mpcharselimages[selected_photo * 4 + 1].index < mpPhotoTexCap)
         {
             texLoadFromTextureNum(mpcharselimages[selected_photo * 4 + 1].index, 0);
         }
 
         // lower left
-        if (mpcharselimages[selected_photo * 4 + 2].index < (u32)(MAX_TEXTURES - 1))
+        if (mpcharselimages[selected_photo * 4 + 2].index < mpPhotoTexCap)
         {
             texLoadFromTextureNum(mpcharselimages[selected_photo * 4 + 2].index, 0);
         }
 
         // lower right
-        if (mpcharselimages[selected_photo * 4 + 3].index < (u32)(MAX_TEXTURES - 1))
+        if (mpcharselimages[selected_photo * 4 + 3].index < mpPhotoTexCap)
         {
             texLoadFromTextureNum(mpcharselimages[selected_photo * 4 + 3].index, 0);
         }
