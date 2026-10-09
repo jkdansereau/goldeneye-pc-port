@@ -46,6 +46,11 @@ int texpackTexNumFor(const void *addr);
  * owned by the decode cache and valid until the next texpack* call. */
 const uint8_t *texpackReplacement(int texnum, int *outWidth, int *outHeight);
 
+/* A5 (D545): frame-boundary hook for first-use stall metering -- called
+ * once per rendered frame from gfx_start_frame (gfx_pc.cpp). Inert unless
+ * a pack is selected. */
+void texpackFrameStart(void);
+
 /* "1" while a pack is selected, "0" otherwise (log/diagnostic helper). */
 int texpackEnabled(void);
 

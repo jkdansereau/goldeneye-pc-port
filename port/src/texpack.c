@@ -175,6 +175,18 @@ static int                  g_cache_head;   /* next slot to (re)use */
 static int                  g_cache_count;
 static size_t               g_cache_bytes;
 
+/* A5 (D545): first-use stall metering. The PNG decode is synchronous on
+ * the render thread (under g_lock, see the file header), so what a frame
+ * pays for a first-use import is exactly the time spent in texpackDecode.
+ * All counters are render-thread only (texpackFrameStart + decode, both on
+ * the render thread) and need no lock of their own. */
+static double   g_stat_total_ms;      /* cumulative decode time, all files  */
+static double   g_stat_worst_file_ms; /* single slowest file decode         */
+static double   g_stat_frame_ms;      /* decode time accrued this frame     */
+static double   g_stat_worst_frame_ms;/* largest per-frame accumulation     */
+static unsigned g_stat_n_decode;
+static unsigned g_stat_n_evict;
+
 static int texpackFindFile(int texnum)
 {
     int lo = 0, hi = g_nfiles - 1;
@@ -207,6 +219,7 @@ static void texpackCacheEvictOne(void)
         e->px = NULL;
         e->texnum = -1;
         g_cache_count--;
+        g_stat_n_evict++;   /* A5 (D545): FIFO pressure */
     }
     g_cache_head = (g_cache_head + 1) & (TEXPACK_CACHE_MAX - 1);
 }
@@ -217,9 +230,12 @@ static const uint8_t *texpackDecodeLocked(const struct texpack_file *f)
     s32 w, h;
     uint8_t *px;
 
+    /* A5 (D545): time the synchronous decode -- this is the frame stall. */
+    const uint64_t t0 = sysGetMicroseconds();
     px = pngRead(f->path, &w, &h);
     if (!px)
         return NULL;
+    const double ms = (double)(sysGetMicroseconds() - t0) / 1000.0;
 
     /* Make room (oldest first; TEXPACK_CACHE_MAX slots is also the cap). */
     while (g_cache_count >= TEXPACK_CACHE_MAX ||
@@ -235,8 +251,38 @@ static const uint8_t *texpackDecodeLocked(const struct texpack_file *f)
     g_cache_count++;
     g_cache_head = (g_cache_head + 1) & (TEXPACK_CACHE_MAX - 1);
 
-    sysLogPrintf(LOG_INFO, "texpack: decoded %s (%dx%d)", f->path, w, h);
+    /* A5 (D545): stall counters + a flushed summary line (force-killed
+     * measurement runs must not lose it to stdio buffering, D542 class).
+     * Every 16th decode, plus every decode over 5 ms. */
+    g_stat_total_ms += ms;
+    g_stat_n_decode++;
+    g_stat_frame_ms += ms;
+    if (ms > g_stat_worst_file_ms)
+        g_stat_worst_file_ms = ms;
+    /* D545: also track the worst frame live so a mid-frame log line shows the
+     * current frame's stall (texpackFrameStart re-commits it, harmlessly). */
+    if (g_stat_frame_ms > g_stat_worst_frame_ms)
+        g_stat_worst_frame_ms = g_stat_frame_ms;
+    if (g_stat_n_decode % 16 == 1 || ms >= 5.0) {
+        sysLogPrintf(LOG_INFO, "texpack: decoded %s (%dx%d) in %.1f ms; %u decodes, %.1f ms total, worst file %.1f ms, worst frame %.1f ms, %u evictions",
+                     f->path, w, h, ms, g_stat_n_decode, g_stat_total_ms,
+                     g_stat_worst_file_ms, g_stat_worst_frame_ms, g_stat_n_evict);
+        fflush(NULL);
+    }
     return px;
+}
+
+/* A5 (D545): frame boundary hook, called once per rendered frame from
+ * gfx_start_frame (gfx_pc.cpp) so the worst-frame stall is attributable.
+ * Render thread only; the counters are render-thread-owned. Inert (and
+ * skipped) when no pack is selected. */
+void texpackFrameStart(void)
+{
+    if (!g_enabled)
+        return;
+    if (g_stat_frame_ms > g_stat_worst_frame_ms)
+        g_stat_worst_frame_ms = g_stat_frame_ms;
+    g_stat_frame_ms = 0.0;
 }
 
 const uint8_t *texpackReplacement(int texnum, int *outWidth, int *outHeight)
