@@ -51,6 +51,9 @@ struct GfxRenderingAPI {
     bool (*start_draw_to_framebuffer)(int fb_id, float noise_scale);
     void (*copy_framebuffer)(int fb_dst, int fb_src, int left, int top, bool flip_y, bool use_back);
     void (*clear_framebuffer)(bool clear_color, bool clear_depth);
+    /* D579: scissored clear of one axis-aligned region of the BOUND target
+     * (x, y in GL bottom-up target pixels, as for set_scissor). */
+    void (*clear_region)(bool clear_color, bool clear_depth, int x, int y, int w, int h);
     void (*resolve_msaa_color_buffer)(int fb_id_target, int fb_id_source);
     void* (*get_framebuffer_texture_id)(int fb_id);
     void (*select_texture_fb)(int fb_id);

@@ -1689,6 +1689,29 @@ void gfx_opengl_clear_framebuffer(bool clear_color, bool clear_depth) {
     glEnable(GL_SCISSOR_TEST);
 }
 
+/* D579: scissored clear of one region of the bound target. Same
+ * bottom-up pixel coordinates as gfx_opengl_set_scissor. Mirrors the
+ * depth-mask save/restore of gfx_opengl_clear_framebuffer. */
+void gfx_opengl_clear_region(bool clear_color, bool clear_depth, int x, int y, int w, int h) {
+    if (w <= 0 || h <= 0) return;
+
+    GLbitfield mask = 0;
+    if (clear_color) {
+        glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+        mask |= GL_COLOR_BUFFER_BIT;
+    }
+    if (clear_depth) {
+        glDepthMask(GL_TRUE);
+        mask |= GL_DEPTH_BUFFER_BIT;
+    }
+    glScissor(x, y, w, h);
+    glEnable(GL_SCISSOR_TEST);
+    glClear(mask);
+    if (clear_depth) {
+        glDepthMask(current_depth_mask ? GL_TRUE : GL_FALSE);
+    }
+}
+
 void gfx_opengl_resolve_msaa_color_buffer(int fb_id_target, int fb_id_source) {
     if (!gfx_framebuffers_enabled) {
         return;
@@ -1825,6 +1848,7 @@ struct GfxRenderingAPI gfx_opengl_api = {
     gfx_opengl_start_draw_to_framebuffer,
     gfx_opengl_copy_framebuffer,
     gfx_opengl_clear_framebuffer,
+    gfx_opengl_clear_region,
     gfx_opengl_resolve_msaa_color_buffer,
     gfx_opengl_get_framebuffer_texture_id,
     gfx_opengl_select_texture_fb,

@@ -3327,6 +3327,42 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
     struct LoadedVertex* v2 = &rsp.loaded_vertices[vtx2_idx];
     struct LoadedVertex* v3 = &rsp.loaded_vertices[vtx3_idx];
     struct LoadedVertex* v_arr[3] = { v1, v2, v3 };
+    /* D579 (#150 wall-through): per-triangle telemetry of the close-range
+     * path. GE_D579T=1 logs, for every triangle with a vertex at w < 50
+     * (camera ~3 world units from the player; near plane ~15), which gate
+     * handled it: R0 = the D233 clip_rej trivial-reject AND, C = the
+     * backface-cull reject (with cross + mode), N = the D543 near-clip
+     * "all behind" reject, E = emitted to GL (with depth mode + the
+     * cull bits + x/y + NDC cross for the offline determinant pairing:
+     * C and E rows carry the same (x, y, w) coordinates, so a face's
+     * gate in the default run can be matched to its fate in the
+     * GE_X_NOCULL=1 run). Rects are tagged R (the skybox/background
+     * quads). One line each, capped per frame so a hugging-against-a-wall
+     * session stays readable. */
+    static int s_d579t = -1, s_d579t_frame = -1, s_d579t_n = 0;
+    if (s_d579t < 0) {
+        const char* e = getenv("GE_D579T");
+        s_d579t = (e && e[0] == '1') ? 1 : 0;
+    }
+    bool d579t = false;
+    if (s_d579t) {
+        const uint32_t f = videoGetFrameCount();
+        if (f != s_d579t_frame) { s_d579t_frame = f; s_d579t_n = 0; }
+        float wm = v1->w < v2->w ? (v1->w < v3->w ? v1->w : v3->w) : (v2->w < v3->w ? v2->w : v3->w);
+        d579t = wm < 50.0f && s_d579t_n < 64;
+        if (d579t) s_d579t_n++;
+    }
+    auto d579t_log = [&](const char* gate, const char* extra) {
+        if (!d579t) return;
+        auto zw = [](float w, float z) { if (fabsf(w) < 0.001f) return 9999; int t = (int)(z / w * 100); return t > 9999 ? 9999 : (t < -9999 ? -9999 : t); };
+        char ex[256]; ex[0] = 0;
+        if (extra && extra[0]) snprintf(ex, sizeof(ex), " %s", extra);
+        dg_log("D579T f%u %s %s w %d %d %d z/w %d %d %d rej %x %x %x%s",
+            videoGetFrameCount(), is_rect ? "R" : "T", gate,
+            (int)v1->w, (int)v2->w, (int)v3->w,
+            zw(v1->w, v1->z), zw(v2->w, v2->z), zw(v3->w, v3->z),
+            v1->clip_rej, v2->clip_rej, v3->clip_rej, ex);
+    };
     TriStat* ts = nullptr;
     if (s_ts_on) {
         if (s_ts_cur == nullptr || s_ts_key != s_interp_seg14) {
@@ -3364,6 +3400,7 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
         bool any_behind_camera = (v1->w < 0) || (v2->w < 0) || (v3->w < 0);
         if (!any_behind_camera && (v1->clip_rej & v2->clip_rej & v3->clip_rej)) {
             // The whole triangle lies outside the visible area
+            d579t_log("R0", "");
             if (tri_dbg()) d75d_note_rej(videoGetFrameCount(), 0);
             if (ts) {
                 const uint8_t m = v1->clip_rej & v2->clip_rej & v3->clip_rej;
@@ -3377,30 +3414,62 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
     }
 
     if ((rsp.geometry_mode & G_CULL_BOTH) != 0 && !s_x_nocull) {
-        float dx1 = v1->x / (v1->w) - v2->x / (v2->w);
-        float dy1 = v1->y / (v1->w) - v2->y / (v2->w);
-        float dx2 = v3->x / (v3->w) - v2->x / (v2->w);
-        float dy2 = v3->y / (v3->w) - v2->y / (v2->w);
-        float cross = dx1 * dy2 - dy1 * dx2;
-
-        if ((v1->w < 0) ^ (v2->w < 0) ^ (v3->w < 0)) {
-            // If one vertex lies behind the eye, negating cross will give the correct result.
-            // If all vertices lie behind the eye, the triangle will be rejected anyway.
-            cross = -cross;
+        /* D579 (#150): GE_X_NOCULL=1 skips the gate entirely (dev A/B: is
+         * the backface-cull the wall-through cause? independent of the D578
+         * in-between s_x_nocull stage). */
+        static int s_x_nocull_env = -1;
+        if (s_x_nocull_env < 0) {
+            const char* e = getenv("GE_X_NOCULL");
+            s_x_nocull_env = (e && e[0] == '1') ? 1 : 0;
         }
-        if (ts) {
-            const float ext = fmaxf(fmaxf(dx1 * dx1 + dy1 * dy1, dx2 * dx2 + dy2 * dy2), 1e-12f);
-            ts->cr.back() = cross / ext;
-        }
+        if (s_x_nocull_env) { /* skip to emit */ }
+        else { /* D579 (#150) fix: the cull test is a 2-D face-orientation
+         * check, well-defined only when all three vertices sit in front of
+         * the camera (all w > 0). The shipped NDC form (per-vertex x/w) is
+         * the golden-captured decision and is used VERBATIM for those
+         * triangles -- no cull decision for any all-in-front triangle
+         * changes, so goldens are safe by construction. Mixed-w triangles
+         * (a vertex behind the camera plane) are NOT cull-tested: the
+         * per-vertex x/w form is undefined across w = 0 and the old XOR
+         * behind-eye sign flip is a guess, and that guess is exactly where
+         * the wall-hug leak came from -- the cull killed wall faces the
+         * N64 keeps (1964 shows the wall; the no-cull A/B shows the
+         * port's skybox leaking through). In the N64 pipeline the ucode
+         * has no CPU near clip (gmain.s audit, D543): mixed-w triangles
+         * reach the RDP, whose hardware near clip decides. So they fall
+         * through to the D543 clip below, which mirrors the RDP (all
+         * behind -> discarded; straddling -> clipped + emitted). The
+         * earlier clip-space (w-scaled) cull variants are REFUTED -- the
+         * 2026-10-08 A/Bs (GE_CULLCLIP "worse", GE_CULLV2 "completely
+         * broken") show their sign diverges from the NDC decision on
+         * normal disparate-w geometry (near + far vertex triangle), not
+         * just mixed-w, so they are removed, not tuned. */
+        const bool any_w_neg = (v1->w < 0) || (v2->w < 0) || (v3->w < 0);
+        if (!any_w_neg) {
+            float dx1, dy1, dx2, dy2;
+            dx1 = v1->x / (v1->w) - v2->x / (v2->w);
+            dy1 = v1->y / (v1->w) - v2->y / (v2->w);
+            dx2 = v3->x / (v3->w) - v2->x / (v2->w);
+            dy2 = v3->y / (v3->w) - v2->y / (v2->w);
+            float cross = dx1 * dy2 - dy1 * dx2;
+            if (ts) {
+                const float ext = fmaxf(fmaxf(dx1 * dx1 + dy1 * dy1, dx2 * dx2 + dy2 * dy2), 1e-12f);
+                ts->cr.back() = cross / ext;
+            }
 
-        // If inverted culling is requested, negate the cross
-        // if ((rsp.extra_geometry_mode & G_EX_INVERT_CULLING) == 1) {
-        //     cross = -cross;
-        // }
+            // If inverted culling is requested, negate the cross
+            // if ((rsp.extra_geometry_mode & G_EX_INVERT_CULLING) == 1) {
+            //     cross = -cross;
+            // }
 
         switch (rsp.geometry_mode & G_CULL_BOTH) {
             case G_CULL_FRONT:
                 if (cross <= 0) {
+                    char ex[160];
+                    float cxcross = (v1->x - v2->x) * (v3->y - v2->y) - (v1->y - v2->y) * (v3->x - v2->x);
+                    snprintf(ex, sizeof(ex), "cross %+.1f cx %+.1f x %d %d %d y %d %d %d mode F",
+                        cross, cxcross, (int)v1->x, (int)v2->x, (int)v3->x, (int)v1->y, (int)v2->y, (int)v3->y);
+                    d579t_log("C", ex);
                     if (tri_dbg()) d75d_note_rej(videoGetFrameCount(), 1);
                     if (ts) ts->cull++;
                     return;
@@ -3408,6 +3477,11 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
                 break;
             case G_CULL_BACK:
                 if (cross >= 0) {
+                    char ex[160];
+                    float cxcross = (v1->x - v2->x) * (v3->y - v2->y) - (v1->y - v2->y) * (v3->x - v2->x);
+                    snprintf(ex, sizeof(ex), "cross %+.1f cx %+.1f x %d %d %d y %d %d %d mode B",
+                        cross, cxcross, (int)v1->x, (int)v2->x, (int)v3->x, (int)v1->y, (int)v2->y, (int)v3->y);
+                    d579t_log("C", ex);
                     if (tri_dbg()) d75d_note_rej(videoGetFrameCount(), 1);
                     if (ts) ts->cull++;
                     return;
@@ -3415,10 +3489,16 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
                 break;
             case G_CULL_BOTH:
                 // Why is this even an option?
+                d579t_log("C", "mode BOTH");
                 if (tri_dbg()) d75d_note_rej(videoGetFrameCount(), 1);
                 if (ts) ts->cull++;
                 return;
+            }
         }
+        /* D579: any_w_neg -> no cull decision; the D543 near clip below
+         * mirrors the RDP (all behind -> discarded; straddling ->
+         * clipped + emitted). */
+        }   // end of cull (GE_X_NOCULL=1 skips all of it)
     }
     if (ts) ts->emit++;
 
@@ -3432,6 +3512,28 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
     bool depth_source_prim = (rdp.other_mode_l & G_ZS_PRIM) == G_ZS_PRIM /* && gDP.primDepth.z == 1.0f */;
     uint16_t zmode = rdp.other_mode_l & ZMODE_DEC;
     uint8_t depth_mode = (depth_test ? 1 : 0) | (depth_update ? 2 : 0) | (depth_compare ? 4 : 0) | (depth_source_prim ? 8 : 0) | (zmode >> 6);
+    {
+        /* D579: E rows carry the same (x, y) + w (the base row logs w and
+         * z/w) as C rows so the offline pairing can match faces across runs;
+         * the NDC cross is the exact quantity the cull gate tests on all-in
+         * front faces (na when mixed-w, where the gate is skipped). */
+        char ex[200];
+        if (v1->w > 0 && v2->w > 0 && v3->w > 0) {
+            float dx1 = v1->x / v1->w - v2->x / v2->w;
+            float dy1 = v1->y / v1->w - v2->y / v2->w;
+            float dx2 = v3->x / v3->w - v2->x / v2->w;
+            float dy2 = v3->y / v3->w - v2->y / v2->w;
+            snprintf(ex, sizeof(ex), "dm %x zf %u cm %u x %d %d %d y %d %d %d cross %+.1f",
+                depth_mode, (unsigned)v1->fog, (unsigned)(rsp.geometry_mode & G_CULL_BOTH),
+                (int)v1->x, (int)v2->x, (int)v3->x, (int)v1->y, (int)v2->y, (int)v3->y,
+                dx1 * dy2 - dy1 * dx2);
+        } else {
+            snprintf(ex, sizeof(ex), "dm %x zf %u cm %u x %d %d %d y %d %d %d cross na",
+                depth_mode, (unsigned)v1->fog, (unsigned)(rsp.geometry_mode & G_CULL_BOTH),
+                (int)v1->x, (int)v2->x, (int)v3->x, (int)v1->y, (int)v2->y, (int)v3->y);
+        }
+        d579t_log("E", ex);
+    }
 
     if (depth_mode != rendering_state.depth_mode) {
         gfx_flush();
@@ -3842,6 +3944,7 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
             if (d[i] > 0.0f) n_in++;
         }
         if (n_in == 0) {
+            d579t_log("N", "all behind"); // D579T: near-clip dropped the whole triangle
             return; // entirely behind the near plane
         }
         if (n_in < 3) {
@@ -4501,13 +4604,28 @@ static XYWidthHeight gfx_scissor_raw(uint32_t ulx, uint32_t uly, uint32_t lrx, u
     float width = (lrx - ulx) / 4.0f;
     float height = (lry - uly) / 4.0f;
 
+    /* D579 (issue #150): a portal that straddles the near plane projects to a
+     * garbage screen box; through the N64 12-bit scissor packing that becomes
+     * a degenerate/inverted box (width<=0 or height<=0), so the room is not
+     * drawn and the skybox/clear shows through (the disappearing-geometry bug).
+     * When the camera is up against a portal the room fills the screen, so
+     * fall back to the full logical framebuffer (a full-view scissor). Legit
+     * portals and full-view HUD scissors are non-degenerate, so this only
+     * fires on the garbage near-plane case. */
+    const bool degenerate = (width <= 0.0f) || (height <= 0.0f);
+    if (degenerate) {
+        x = 0.0f;
+        y = (float)SCREEN_HEIGHT;
+        width = (float)SCREEN_WIDTH;
+        height = (float)SCREEN_HEIGHT;
+    }
 
     // D493b: with the overscan crop off (the Original N64 preset turns it
     // off) D246's 1-unit trim is off too, and its gap at the left/right
     // edges showed live scene/background pixels. Keep the geometry unscaled
     // and scissor those two logical columns out instead, so they show the
     // frame clear (black) like the rest of the overscan border.
-    if (!g_safe_area_crop_enabled && !g_split_screen && !g_overlay_window_space) {
+    if (!degenerate && !g_safe_area_crop_enabled && !g_split_screen && !g_overlay_window_space) {
         const float edge = 1.0f;
         if (x < edge) {
             width -= edge - x;
@@ -4536,6 +4654,27 @@ static void gfx_dp_set_scissor(uint32_t mode, uint32_t ulx, uint32_t uly, uint32
     gfx_adjust_viewport_or_scissor(&rdp.scissor, rsp.aspect_mode != 0);
 
     rdp.viewport_or_scissor_changed = true;
+
+    /* TEMP D579 (issue #150): log the FINAL scissor box the port applies
+     * (post 12-bit pack, post window mapping). A degenerate/inverted box
+     * (w<=0 or h<=0) means the room is not drawn -> skybox/clear shows
+     * through (the disappearing-geometry bug). GE_DSCI=1 to enable. */
+    {
+        static int dsci_on = -1;
+        if (dsci_on < 0) dsci_on = getenv("GE_DSCI") != NULL;
+        if (dsci_on) {
+            /* raw box from the packed 12-bit values (what gfx_scissor_raw
+             * computes before the D579 full-view fallback) */
+            float rw = ((float)lrx - (float)ulx) / 4.0f;
+            float rh = ((float)lry - (float)uly) / 4.0f;
+            const bool deg = (rw <= 0.0f) || (rh <= 0.0f);
+            fprintf(stderr, "DSCI u=%u v=%u r=%u b=%u raw=(%.1f,%.1f,%.1f,%.1f)%s -> box=(%d,%d,%d,%d)\n",
+                    ulx, uly, lrx, lry, (float)ulx / 4.0f, (float)lry / 4.0f, rw, rh,
+                    deg ? " DEGEN->FULLVIEW" : "",
+                    (int32_t)rdp.scissor.x, (int32_t)rdp.scissor.y,
+                    (int32_t)rdp.scissor.width, (int32_t)rdp.scissor.height);
+        }
+    }
 }
 
 static void gfx_dp_set_texture_image(uint32_t format, uint32_t size, uint32_t width, uint32_t tex_flags, const void* addr) {
@@ -5589,6 +5728,13 @@ extern "C" void gfx_init(const GfxInitSettings *settings) {
     gfx_current_game_window_viewport.height = gfx_current_dimensions.height = settings->window_settings.height;
     game_framebuffer = gfx_rapi->create_framebuffer();
     game_framebuffer_msaa_resolved = gfx_rapi->create_framebuffer();
+    /* D579: fresh FBO attachments are GL-undefined; clear them once at creation
+     * so boot frames see black (N64 VRAM at hardware reset), now that the
+     * per-frame color clear is gone (see gfx_frame_body). */
+    gfx_rapi->start_draw_to_framebuffer(game_framebuffer, 1.0f);
+    gfx_rapi->clear_framebuffer(true, true);
+    gfx_rapi->start_draw_to_framebuffer(game_framebuffer_msaa_resolved, 1.0f);
+    gfx_rapi->clear_framebuffer(true, true);
 
     if (gfx_msaa_level > 1 && !gfx_framebuffers_enabled) {
         sysLogPrintf(LOG_WARNING, "F3D: MSAA set to %d, but framebuffers are not available; disabling", gfx_msaa_level);
@@ -5753,7 +5899,50 @@ static void gfx_frame_body(Gfx* commands, bool emit_overlay, Gfx** overlay_io, u
     gfx_rapi->start_frame();
     gfx_rapi->start_draw_to_framebuffer(game_renders_to_framebuffer ? game_framebuffer : 0,
                                         (float)gfx_current_dimensions.height / SCREEN_HEIGHT);
-    gfx_rapi->clear_framebuffer(true, false);
+    /* D579 (issue #150): the N64 RSP has no color clear -- gmain.s clears
+     * depth only (G_CLEAR_DEPTH_EXT) and the VI never writes VRAM -- so regions
+     * a frame does not draw keep the PREVIOUS frame's pixels (stale VRAM).
+     * The port's per-frame black color clear is a port addition: when a room
+     * scissor box collapses (a portal straddling the near plane -- the N64-
+     * matching finite-garbage clamp path, D106/D271), the undrawn regions show
+     * black on the port (the "black wedge + peephole" of #150) but the previous
+     * frame's content on N64, where the seam is nearly invisible. Match the N64:
+     * do NOT clear the 4:3 canvas (it is persistent VRAM). The 16:9 letterbox
+     * bars, however, are a TV-side concept (the N64's 4:3 hardware had no bars;
+     * a 16:9 TV shows black around 4:3 video), so clear those to black --
+     * otherwise a blanket no-clear leaks stale game pixels into the bars (the
+     * file-select regression). Depth is not cleared here either: the game emits
+     * G_CLEAR_DEPTH_EXT when it needs a depth reset (line 5536), exactly as on
+     * N64, and the original port cleared color-only.
+     */
+    {
+        const bool diff = gfx_current_dimensions.width != gfx_current_game_window_viewport.width ||
+                          gfx_current_dimensions.height != gfx_current_game_window_viewport.height;
+        int32_t cw = gfx_current_dimensions.width, ch = gfx_current_dimensions.height;
+        int32_t tw, th, ox, oy;
+        if (game_renders_to_framebuffer && diff) {
+            /* Game FBO is canvas-sized; the canvas fills it, no bars inside
+             * (window-side bars are cleared at the G_COPYFB_EXT blit). */
+            tw = cw;
+            th = ch;
+            ox = 0;
+            oy = 0;
+        } else {
+            /* Target is window-sized (MSAA FBO or the default framebuffer);
+             * the canvas sits at the game-window-viewport offset. */
+            tw = gfx_current_window_dimensions.width;
+            th = gfx_current_window_dimensions.height;
+            ox = gfx_current_game_window_viewport.x;
+            oy = gfx_current_game_window_viewport.y;
+        }
+        /* Bar rects (target top-down) cleared to black. clear_region() takes
+         * GL bottom-up y, so top/bottom are mirrored and the full-height side
+         * bars are y-agnostic. clear_region() no-ops on zero-size bars. */
+        gfx_rapi->clear_region(true, false, 0, 0, ox, th);                             /* left   */
+        gfx_rapi->clear_region(true, false, ox + cw, 0, tw - ox - cw, th);             /* right  */
+        gfx_rapi->clear_region(true, false, ox, th - oy, cw, oy);                     /* top    */
+        gfx_rapi->clear_region(true, false, ox, 0, cw, th - oy - ch);                 /* bottom */
+    }
     rdp.viewport_or_scissor_changed = true;
     rendering_state.viewport = {};
     rendering_state.scissor = {};

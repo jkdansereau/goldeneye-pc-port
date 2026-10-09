@@ -1786,6 +1786,27 @@ s32 sub_GAME_7F0B5864(s32 portalnum, bbox2d *bbox)
             }
         }
 #endif
+#ifdef PORT
+        /* TEMP D579 (issue #150): for near-plane-straddling portals (nz>0),
+         * log the view-space z of the portal points plus the raw bound
+         * magnitudes and which degenerate path fired. run5's GE_DSCI data
+         * found zero degenerate scissor boxes, so this stays as a
+         * cross-check for the portal census, not a suspect. */
+        static int d579on = -1;
+        static int d579n = 0;
+        if (d579on < 0) d579on = getenv("GE_D579") != NULL;
+        if (d579on) {
+            s32 k, nz = 0;
+            for (k = 0; k < pointcount; k++) if (points[k].z <= 0.0f) nz++;
+            if (nz > 0 && (d579n++ % 30) == 0) {
+                osSyncPrintf("D579 portal=%d npts=%d nz=%d z=[", portalnum, pointcount, nz);
+                for (k = 0; k < pointcount; k++) osSyncPrintf("%s%.1f", k ? " " : "", (double)points[k].z);
+                osSyncPrintf("] b=(%.3g,%.3g)-(%.3g,%.3g) deg=%d\n",
+                    (double)bounds.min.x, (double)bounds.min.y,
+                    (double)bounds.max.x, (double)bounds.max.y, (int)degenerate);
+            }
+        }
+#endif
         if (degenerate)
         {
             bounds.min.x = g_CurrentPlayer->screensize.min.x;
