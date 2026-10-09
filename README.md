@@ -12,7 +12,8 @@ and an in-game options menu. No
 emulator, and not a binary recompilation: the game's own
 reconstructed C, rebuilt from the
 [GoldenEye 007 decompilation](https://github.com/n64decomp/007), compiled
-for your PC and running from your own ROM.
+for your PC and running from your own ROM. The project is AI-assisted and
+aims for 1:1 fidelity with the N64 original.
 
 **[Download the latest release](https://github.com/jkdansereau/goldeneye-pc-port/releases)**,
 then follow the [Quick start](#quick-start).
