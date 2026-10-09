@@ -1879,6 +1879,9 @@ static bool s_interp_clipfix_active = false;     /* this pass: widen both source
 /* D578 stage-elimination words, in-between passes only: each removes ONE stage so a result is decisive
  * (nocull = no backface cull, nodepth = no depth test, fullsciss = room scissors become the viewport). */
 static bool s_x_nocull = false, s_x_nodepth = false, s_x_fullsciss = false;
+/* D578 mvblend / nocorr (d578_live dev words): in-between passes blend modelviews
+ * (off by default, see gfx_interp_matrix), or leave unmatched ones uncorrected. */
+static bool s_x_mvblend = false, s_x_nocorr = false;
 
 /* D578 tristat: where does a triangle go? Per room (gSPSegment 14 base) and per
  * pass: seen, trivially rejected (and by which plane), backface-culled, crossing
@@ -2300,10 +2303,22 @@ static void gfx_interp_matrix(float matrix[4][4], bool proj, bool load) {
     if (s_interp_mode != INTERP_BLEND || s_interp_alpha >= 1.0f) {
         return;
     }
+    if (!proj && !s_x_mvblend) {
+        /* D578 (Dam tunnel / gap flicker): in-between passes draw modelviews
+         * exactly as the game loaded them; only the projection (which carries
+         * the camera) is blended. Nearest-transform pairing of modelviews
+         * matched room/prop matrices to the wrong previous-frame instance and
+         * drew geometry between two places (maintainer Deck A/B 2026-10-09:
+         * exact modelviews clean, no-correction-only still flickers; unkeyed
+         * and ambiguous-pair exclusions were not enough). Cost: moving models
+         * update at the game-tick cadence. mvblend (d578_live) restores the
+         * old blend for development. */
+        return;
+    }
     auto it = s_interp_prev.find(key);
     if (it == s_interp_prev.end()) {
         s_interp_unmatched++;
-        gfx_interp_apply_corr(matrix, proj, load);
+        if (proj || !s_x_nocorr) gfx_interp_apply_corr(matrix, proj, load);
         return;
     }
     const std::vector<InterpMtx>& cand = it->second;
@@ -2323,7 +2338,7 @@ static void gfx_interp_matrix(float matrix[4][4], bool proj, bool load) {
     }
     if (best < 0) {
         s_interp_unmatched++;
-        gfx_interp_apply_corr(matrix, proj, load);
+        if (proj || !s_x_nocorr) gfx_interp_apply_corr(matrix, proj, load);
         return;
     }
     taken[best] = 1;
@@ -6132,6 +6147,8 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n) {
             s_x_nocull = ib && xcull_live;
             s_x_nodepth = ib && xdepth_live;
             s_x_fullsciss = ib && xsciss_live;
+            s_x_mvblend = ib && interp_live("mvblend");
+            s_x_nocorr = ib && interp_live("nocorr");
             if (s_x_fullsciss) {
                 rdp.viewport_or_scissor_changed = true;
             }
@@ -6303,7 +6320,7 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n) {
     }
     if (holecap_live && a[n - 1] >= 1.0f) {
         /* D578 holecap: every game frame (the chain needs consecutive exact frames). */
-        gfx_opengl_interp_holecap((n >= 2 && a[0] < 1.0f) ? 0 : -1, n - 1, videoGetFrameCount(), a[0], 48, 2, 8);
+        gfx_opengl_interp_holecap((n >= 2 && a[0] < 1.0f) ? 0 : -1, n - 1, videoGetFrameCount(), a[0], 48, 30, 16);   /* D578: >= 30 blocks skips one-frame tracers/sparks (19-block tracer burned the cap on the Deck, 2026-10-09) */
     }
     if (n >= 2 && GE_ENVFLAG("GE_INTERP_SELFCHECK")) {   /* D578 debug */
         static int s_logged = 0;
@@ -6321,6 +6338,7 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n) {
     s_interp_exactproj_active = false;
     s_interp_clipfix_active = false;
     s_x_nocull = s_x_nodepth = s_x_fullsciss = false;
+    s_x_mvblend = s_x_nocorr = false;
     if (s_ts_on) {
         gfx_interp_tristat_report();
         s_ts_on = false;

@@ -1089,6 +1089,22 @@ static int rp_game_index(s32 room)
     return -1;
 }
 
+/* D578: the game's rect for `room` in the snapshot one game frame before S
+ * (same level), or 0 if that frame is not in the ring or did not draw it. */
+static int rp_prev_game_rect(s32 room, bbox2d *out)
+{
+    int i, j;
+    for (i = 0; i < RP_SLOTS; i++) {
+        const IpSnap *p = &s_ring[i];
+        if (!p->valid || p == S || p->frame + 1 != S->frame || p->portals != S->portals) { continue; }
+        for (j = 0; j < p->ndrawn; j++) {
+            if (p->d_room[j] == room) { *out = p->d_bbox[j]; return 1; }
+        }
+        return 0;
+    }
+    return 0;
+}
+
 static int rp_replay_index(s32 room)
 {
     int i;
@@ -1351,6 +1367,24 @@ int interpPortalScissor(uint32_t seg14, float rl, float rt, float rr, float rb,
     rb2 = rp.rooms[ri].bbox;
     if (rp_env("GE_INTERPPORTAL_UNION", &env_union)) {
         rp_rect_union(&rb2, &S->d_bbox[gi]);
+    }
+    {
+        /* D578 (Dam tunnel overdraw): the in-between camera lies between
+         * the previous and current exact cameras, so a room's true rect lies
+         * near its game rects in those two frames. The replay can return a
+         * near-full-view rect (seen: room 131, 128..1164 x 33..600 slot px,
+         * vs a small portal opening), and a room drawn without depth then
+         * paints over nearer rooms. Clamp the replayed rect to the union of
+         * the two game rects, padded. */
+        const float pad = 8.0f;
+        bbox2d lim = S->d_bbox[gi], prev;
+        if (rp_prev_game_rect(room, &prev)) { rp_rect_union(&lim, &prev); }
+        lim.min.x -= pad; lim.min.y -= pad; lim.max.x += pad; lim.max.y += pad;
+        if (rb2.min.x < lim.min.x) { rb2.min.x = lim.min.x; }
+        if (rb2.min.y < lim.min.y) { rb2.min.y = lim.min.y; }
+        if (rb2.max.x > lim.max.x) { rb2.max.x = lim.max.x; }
+        if (rb2.max.y > lim.max.y) { rb2.max.y = lim.max.y; }
+        if (rb2.max.x <= rb2.min.x || rb2.max.y <= rb2.min.y) { s_cnt_unreached++; return 0; }
     }
     rp_rect(&rb2, ol, ot, or_, ob);
     if (*or_ <= *ol || *ob <= *ot) { s_cnt_unreached++; return 0; }
