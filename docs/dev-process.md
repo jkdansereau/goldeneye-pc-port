@@ -298,6 +298,15 @@ retrieval; the rules below are the zero- and low-cost countermeasures.
   `pi/extensions/compaction-ledger/` extension encodes this prompt (and,
   with `GE_COMPACT_MODEL`, summarizes on a stronger model than the
   session's labor model).
+- **Regression triage first.** Before any probe or theory on a bug,
+  ask when it first appeared. If a release window is known, list the
+  commits in `git log <good>..<bad>` that touch the subsystem and run the
+  off switch each of them shipped with, one run per switch. The #150
+  wall-hug see-through (D579) spent days on cull/ucode/guard-band probes; a
+  single `GE_NEARCLIP=0` run named the v0.5.0 feature (D543) and the fix
+  was one line. Corollaries: when an A/B refutes a layer, leave that layer;
+  when a probe shows the code behaving correctly, pivot instead of probing
+  deeper; a delegated decode is a cross-check, never the lead.
 - **Briefs are mandatory** (§1): no investigation kickoff without a
   BUDGET line and a filled brief template — including the MODEL line
   below, so the tier choice is visible in the brief itself.

@@ -3327,42 +3327,6 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
     struct LoadedVertex* v2 = &rsp.loaded_vertices[vtx2_idx];
     struct LoadedVertex* v3 = &rsp.loaded_vertices[vtx3_idx];
     struct LoadedVertex* v_arr[3] = { v1, v2, v3 };
-    /* D579 (#150 wall-through): per-triangle telemetry of the close-range
-     * path. GE_D579T=1 logs, for every triangle with a vertex at w < 50
-     * (camera ~3 world units from the player; near plane ~15), which gate
-     * handled it: R0 = the D233 clip_rej trivial-reject AND, C = the
-     * backface-cull reject (with cross + mode), N = the D543 near-clip
-     * "all behind" reject, E = emitted to GL (with depth mode + the
-     * cull bits + x/y + NDC cross for the offline determinant pairing:
-     * C and E rows carry the same (x, y, w) coordinates, so a face's
-     * gate in the default run can be matched to its fate in the
-     * GE_X_NOCULL=1 run). Rects are tagged R (the skybox/background
-     * quads). One line each, capped per frame so a hugging-against-a-wall
-     * session stays readable. */
-    static int s_d579t = -1, s_d579t_frame = -1, s_d579t_n = 0;
-    if (s_d579t < 0) {
-        const char* e = getenv("GE_D579T");
-        s_d579t = (e && e[0] == '1') ? 1 : 0;
-    }
-    bool d579t = false;
-    if (s_d579t) {
-        const uint32_t f = videoGetFrameCount();
-        if (f != s_d579t_frame) { s_d579t_frame = f; s_d579t_n = 0; }
-        float wm = v1->w < v2->w ? (v1->w < v3->w ? v1->w : v3->w) : (v2->w < v3->w ? v2->w : v3->w);
-        d579t = wm < 50.0f && s_d579t_n < 64;
-        if (d579t) s_d579t_n++;
-    }
-    auto d579t_log = [&](const char* gate, const char* extra) {
-        if (!d579t) return;
-        auto zw = [](float w, float z) { if (fabsf(w) < 0.001f) return 9999; int t = (int)(z / w * 100); return t > 9999 ? 9999 : (t < -9999 ? -9999 : t); };
-        char ex[256]; ex[0] = 0;
-        if (extra && extra[0]) snprintf(ex, sizeof(ex), " %s", extra);
-        dg_log("D579T f%u %s %s w %d %d %d z/w %d %d %d rej %x %x %x%s",
-            videoGetFrameCount(), is_rect ? "R" : "T", gate,
-            (int)v1->w, (int)v2->w, (int)v3->w,
-            zw(v1->w, v1->z), zw(v2->w, v2->z), zw(v3->w, v3->z),
-            v1->clip_rej, v2->clip_rej, v3->clip_rej, ex);
-    };
     TriStat* ts = nullptr;
     if (s_ts_on) {
         if (s_ts_cur == nullptr || s_ts_key != s_interp_seg14) {
@@ -3400,7 +3364,6 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
         bool any_behind_camera = (v1->w < 0) || (v2->w < 0) || (v3->w < 0);
         if (!any_behind_camera && (v1->clip_rej & v2->clip_rej & v3->clip_rej)) {
             // The whole triangle lies outside the visible area
-            d579t_log("R0", "");
             if (tri_dbg()) d75d_note_rej(videoGetFrameCount(), 0);
             if (ts) {
                 const uint8_t m = v1->clip_rej & v2->clip_rej & v3->clip_rej;
@@ -3414,16 +3377,7 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
     }
 
     if ((rsp.geometry_mode & G_CULL_BOTH) != 0 && !s_x_nocull) {
-        /* D579 (#150): GE_X_NOCULL=1 skips the gate entirely (dev A/B: is
-         * the backface-cull the wall-through cause? independent of the D578
-         * in-between s_x_nocull stage). */
-        static int s_x_nocull_env = -1;
-        if (s_x_nocull_env < 0) {
-            const char* e = getenv("GE_X_NOCULL");
-            s_x_nocull_env = (e && e[0] == '1') ? 1 : 0;
-        }
-        if (s_x_nocull_env) { /* skip to emit */ }
-        else { /* D579 (#150) fix: the cull test is a 2-D face-orientation
+        { /* D579 (#150) fix: the cull test is a 2-D face-orientation
          * check, well-defined only when all three vertices sit in front of
          * the camera (all w > 0). The shipped NDC form (per-vertex x/w) is
          * the golden-captured decision and is used VERBATIM for those
@@ -3456,37 +3410,6 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
             const float cr = cross / ext;
             if (ts) ts->cr.back() = cr;
 
-            /* D579 (#150) ill-conditioning suppression (dev knob, default off).
-             * GE_D579K=<W>: when the camera hugs a wall a face has one vertex
-             * very near the camera (small w) and the others far (large w).
-             * Sign facts (checked 2026-10-10): for a WELL-conditioned face
-             * (all w similar) the NDC `cross` and the clip-space determinant
-             * `cx` ALWAYS agree in sign (cx == w^2 * cross at equal w); only
-             * disparate-w faces can disagree. With disparate w the per-vertex
-             * NDC cross is ill-conditioned -- near-degenerate in NDC, so its
-             * sign is float noise -- and the cull can kill the wall face the
-             * N64 keeps (1964 shows the wall; the GE_X_NOCULL A/B is normal).
-             * Suppressing the cull for those highly disparate-w faces
-             * (wmax > W*wmin) emits them, matching the no-cull A/B. Measured:
-             * that sliver is 100% the same-sign (cross,cx) set -- ~4% of
-             * culled faces while walking, up to ~85% face-to-the-wall (where
-             * nocull is the confirmed-correct look). Well-conditioned faces
-             * (wmax <= W*wmin) keep the NDC decision verbatim, so goldens are
-             * safe by construction (knob default off). (The full clip-space-
-             * determinant cull variants are REFUTED: their sign diverges from
-             * NDC on normal disparate-w geometry, not just this sliver.) */
-            static double s_d579k_env = -1.0;
-            if (s_d579k_env < 0.0) {
-                const char* e = getenv("GE_D579K");
-                s_d579k_env = (e && e[0]) ? strtod(e, nullptr) : 0.0;
-                if (s_d579k_env < 0.0) s_d579k_env = 0.0;
-            }
-            const float wmn = fminf(v1->w, fminf(v2->w, v3->w));
-            const float wmx = fmaxf(v1->w, fmaxf(v2->w, v3->w));
-            const bool suppress = (s_d579k_env > 0.0) && (wmn > 0.0f)
-                                  && (wmx > (float)s_d579k_env * wmn);
-            if (suppress) d579t_log("K", "suppressed");
-
             // If inverted culling is requested, negate the cross
             // if ((rsp.extra_geometry_mode & G_EX_INVERT_CULLING) == 1) {
             //     cross = -cross;
@@ -3494,24 +3417,14 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
 
         switch (rsp.geometry_mode & G_CULL_BOTH) {
             case G_CULL_FRONT:
-                if (cross <= 0 && !suppress) {
-                    char ex[160];
-                    float cxcross = (v1->x - v2->x) * (v3->y - v2->y) - (v1->y - v2->y) * (v3->x - v2->x);
-                    snprintf(ex, sizeof(ex), "cross %+.1f cx %+.1f x %d %d %d y %d %d %d mode F",
-                        cross, cxcross, (int)v1->x, (int)v2->x, (int)v3->x, (int)v1->y, (int)v2->y, (int)v3->y);
-                    d579t_log("C", ex);
+                if (cross <= 0) {
                     if (tri_dbg()) d75d_note_rej(videoGetFrameCount(), 1);
                     if (ts) ts->cull++;
                     return;
                 }
                 break;
             case G_CULL_BACK:
-                if (cross >= 0 && !suppress) {
-                    char ex[160];
-                    float cxcross = (v1->x - v2->x) * (v3->y - v2->y) - (v1->y - v2->y) * (v3->x - v2->x);
-                    snprintf(ex, sizeof(ex), "cross %+.1f cx %+.1f x %d %d %d y %d %d %d mode B",
-                        cross, cxcross, (int)v1->x, (int)v2->x, (int)v3->x, (int)v1->y, (int)v2->y, (int)v3->y);
-                    d579t_log("C", ex);
+                if (cross >= 0) {
                     if (tri_dbg()) d75d_note_rej(videoGetFrameCount(), 1);
                     if (ts) ts->cull++;
                     return;
@@ -3519,7 +3432,6 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
                 break;
             case G_CULL_BOTH:
                 // Why is this even an option?
-                d579t_log("C", "mode BOTH");
                 if (tri_dbg()) d75d_note_rej(videoGetFrameCount(), 1);
                 if (ts) ts->cull++;
                 return;
@@ -3528,7 +3440,7 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
         /* D579: any_w_neg -> no cull decision; the D543 near clip below
          * mirrors the RDP (all behind -> discarded; straddling ->
          * clipped + emitted). */
-        }   // end of cull (GE_X_NOCULL=1 skips all of it)
+        }
     }
     if (ts) ts->emit++;
 
@@ -3542,29 +3454,6 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
     bool depth_source_prim = (rdp.other_mode_l & G_ZS_PRIM) == G_ZS_PRIM /* && gDP.primDepth.z == 1.0f */;
     uint16_t zmode = rdp.other_mode_l & ZMODE_DEC;
     uint8_t depth_mode = (depth_test ? 1 : 0) | (depth_update ? 2 : 0) | (depth_compare ? 4 : 0) | (depth_source_prim ? 8 : 0) | (zmode >> 6);
-    {
-        /* D579: E rows carry the same (x, y) + w (the base row logs w and
-         * z/w) as C rows so the offline pairing can match faces across runs;
-         * the NDC cross is the exact quantity the cull gate tests on all-in
-         * front faces (na when mixed-w, where the gate is skipped). */
-        char ex[200];
-        if (v1->w > 0 && v2->w > 0 && v3->w > 0) {
-            float dx1 = v1->x / v1->w - v2->x / v2->w;
-            float dy1 = v1->y / v1->w - v2->y / v2->w;
-            float dx2 = v3->x / v3->w - v2->x / v2->w;
-            float dy2 = v3->y / v3->w - v2->y / v2->w;
-            snprintf(ex, sizeof(ex), "dm %x zf %u cm %u x %d %d %d y %d %d %d cross %+.1f",
-                depth_mode, (unsigned)v1->fog, (unsigned)(rsp.geometry_mode & G_CULL_BOTH),
-                (int)v1->x, (int)v2->x, (int)v3->x, (int)v1->y, (int)v2->y, (int)v3->y,
-                dx1 * dy2 - dy1 * dx2);
-        } else {
-            snprintf(ex, sizeof(ex), "dm %x zf %u cm %u x %d %d %d y %d %d %d cross na",
-                depth_mode, (unsigned)v1->fog, (unsigned)(rsp.geometry_mode & G_CULL_BOTH),
-                (int)v1->x, (int)v2->x, (int)v3->x, (int)v1->y, (int)v2->y, (int)v3->y);
-        }
-        d579t_log("E", ex);
-    }
-
     if (depth_mode != rendering_state.depth_mode) {
         gfx_flush();
         gfx_rapi->set_depth_mode(depth_test, depth_update, depth_compare, depth_source_prim, zmode);
@@ -3966,15 +3855,22 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
     int n_out_tris = 1;
     struct LoadedVertex nc_vtx[2];
     if (nearclip_on && !is_rect && (rsp.extra_geometry_mode & G_NO_CLIPPING_EXT) == 0) {
-        const float NEAR_EPS = 1e-4f;
+        /* D579 (#150): clip at the CAMERA plane (w = eps), not the near
+         * plane (z = -w). GL runs with GL_DEPTH_CLAMP (gfx_opengl.cpp), so
+         * geometry between the eye and the near plane is drawn, like the
+         * N64 (1964 shows the wall). Cutting at z = -w deleted exactly that
+         * geometry: a wall the player hugs vanished and the sky showed
+         * through (regression since v0.5.0 / D543; GE_NEARCLIP=0 cured it).
+         * D543's purpose -- no attribute extrapolation across w = 0 -- only
+         * needs the camera-plane cut. */
+        const float NEAR_EPS = 1e-2f;
         float d[3];
         int n_in = 0;
         for (int i = 0; i < 3; i++) {
-            d[i] = v_arr[i]->z + v_arr[i]->w - NEAR_EPS;
+            d[i] = v_arr[i]->w - NEAR_EPS;
             if (d[i] > 0.0f) n_in++;
         }
         if (n_in == 0) {
-            d579t_log("N", "all behind"); // D579T: near-clip dropped the whole triangle
             return; // entirely behind the near plane
         }
         if (n_in < 3) {
@@ -4006,7 +3902,12 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
                             if (fabsf(fw) < 0.001f) fw = 0.001f;
                             float winv = 1.0f / fw;
                             if (!gfx_fog_vertex && winv < 0.0f) winv = std::numeric_limits<int16_t>::max();
-                            o->fog = clampf(o->z * winv * rsp.fog_mul + rsp.fog_offset, 0.f, 255.f);
+                            /* D579: the cut is now at w = eps, in front of
+                             * which z/w can sit below -1; clamp to the
+                             * near-plane value so D553's static haze at
+                             * the player's feet is unchanged. */
+                            const float zw = std::max(o->z * winv, -1.0f);
+                            o->fog = clampf(zw * rsp.fog_mul + rsp.fog_offset, 0.f, 255.f);
                         } else {
                             o->fog = a->fog;
                         }
@@ -4685,26 +4586,6 @@ static void gfx_dp_set_scissor(uint32_t mode, uint32_t ulx, uint32_t uly, uint32
 
     rdp.viewport_or_scissor_changed = true;
 
-    /* TEMP D579 (issue #150): log the FINAL scissor box the port applies
-     * (post 12-bit pack, post window mapping). A degenerate/inverted box
-     * (w<=0 or h<=0) means the room is not drawn -> skybox/clear shows
-     * through (the disappearing-geometry bug). GE_DSCI=1 to enable. */
-    {
-        static int dsci_on = -1;
-        if (dsci_on < 0) dsci_on = getenv("GE_DSCI") != NULL;
-        if (dsci_on) {
-            /* raw box from the packed 12-bit values (what gfx_scissor_raw
-             * computes before the D579 full-view fallback) */
-            float rw = ((float)lrx - (float)ulx) / 4.0f;
-            float rh = ((float)lry - (float)uly) / 4.0f;
-            const bool deg = (rw <= 0.0f) || (rh <= 0.0f);
-            fprintf(stderr, "DSCI u=%u v=%u r=%u b=%u raw=(%.1f,%.1f,%.1f,%.1f)%s -> box=(%d,%d,%d,%d)\n",
-                    ulx, uly, lrx, lry, (float)ulx / 4.0f, (float)lry / 4.0f, rw, rh,
-                    deg ? " DEGEN->FULLVIEW" : "",
-                    (int32_t)rdp.scissor.x, (int32_t)rdp.scissor.y,
-                    (int32_t)rdp.scissor.width, (int32_t)rdp.scissor.height);
-        }
-    }
 }
 
 static void gfx_dp_set_texture_image(uint32_t format, uint32_t size, uint32_t width, uint32_t tex_flags, const void* addr) {
