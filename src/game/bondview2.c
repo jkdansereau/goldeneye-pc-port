@@ -10964,7 +10964,12 @@ join_768:
             {
                 startframe = (0.0f <= frame) ? (frame) : (0.0f);
 #ifdef PORT
-                modelSetAnimation(ppointers[index]->bodyModel, (ModelAnimation *)(uintptr_t)(u32)(anim), 0, startframe, angle, 16.0f);  /* D441: zero-extend s32-held DRAM ptr */
+                /* D603: `anim` is an s32 holding an N64-form address ((s32)ptr_animation_table + a ROM
+                 * offset, or a firing-table word). The D441 zero-extend is only right where the DRAM
+                 * window base is 0 (Windows/Linux); on arm64 macOS the base must be re-added
+                 * (PORT_N64PTR; identity at base 0) or modelSetAnimFrame faults on the bare 0x70xxxxxx
+                 * address (live 2P crash, stage 38, playerTick). §A1 s32-slot class, cf. D587/D595. */
+                modelSetAnimation(ppointers[index]->bodyModel, PORT_N64PTR(ModelAnimation, (u32)(anim)), 0, startframe, angle, 16.0f);
 #else
                 modelSetAnimation(ppointers[index]->bodyModel, (ModelAnimation *) anim, 0, startframe, angle, 16.0f);
 #endif
