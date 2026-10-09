@@ -475,6 +475,12 @@ static int  padPreset[MAX_PADS] = {0};           /* D518: per-seat (Input.PadPre
  * (D498: declared here so the stick-style helpers below can read it.) */
 static int naturalPitchMode = 1;                 /* Input.NaturalPitch */
 static int controlScheme = 0;                    /* D513 Input.ControlScheme: 0 Modern (port forces the style), 1 OG (the game's own selection is honoured) */
+/* D513 accessor (#145): watchsettings.c gates D564's pin of the game's own
+ * "Look up/down" value on this: in the Modern scheme the port's Invert
+ * look rows own the inversion; in Original the game's watch setting is
+ * the live control (the game honours it in bondview2's stick-pitch path),
+ * so it must stay user-settable there. */
+int inputControlScheme(void) { return controlScheme; }
 static char padStr[MAX_PADS][PA_COUNT][32];      /* Input.Pad[N].<Action> */
 static char padStrKey[MAX_PADS][PA_COUNT][40];
 static PadTable padTabBuf[2];
@@ -1040,7 +1046,7 @@ static int padLookSensY    = 100;             /* right-stick look: vertical (pit
 static int padSouthpaw     = 0;               /* 1 = swap fire (G) / grenade (R) trigger actions */
 static int padLookSmooth   = 0;               /* right-stick look low-pass strength, 0-10 (0 = off, 10 = max) */
 static int padTriggerPct   = 25;              /* trigger press point, % of travel (~30*256) */
-static int padLookInvertY  = 0;               /* 1 = invert right-stick (look) Y */
+static int padLookInvertY  = 0;               /* 1 = invert the look stick's Y (right stick in SOLITARE roles, left stick in HONEY roles -- #145) */
 static int inputDefaultsRev = 0;              /* D546: 1 once the deadzone default migration ran */
 /* Per-pad look-smoothing EMA state (Wave A item 5), one X/Y pair per pad. Reset
  * on hot-unplug (inputRescanPads) so a smoothed value can't stick after the
@@ -2814,11 +2820,19 @@ static unsigned inputComputePadSlot(int idx, signed char *stick_x, signed char *
         } else {
             int px = scaleAxis(lx, padDeadzoneL);
             int py = -scaleAxis(ly, padDeadzoneL);       /* SDL up = negative -> N64 up = positive */
+            /* #145: in the HONEY role the LEFT stick is the look stick (1.1/
+             * 1.3 -- and, after the D498/D518 physical swap for 1.3 Frost,
+             * this channel carries the physical right stick, the 1.3 look
+             * stick). Inverting it, not the right stick (which is the digital
+             * movement C-button source in this role), is what makes F10's
+             * "Invert look" affect in-game vertical aim under the game's own
+             * original styles. The SOLITARE branch above already inverts its
+             * (look) right-stick channel. */
+            if (padLookInvertY) py = -py;
             if (px) sx = px;
             if (py) sy = py;
             if (idx == 0 && (px || py)) s_aimDevMouse = 0;   /* D337: pad aim active */
 
-            if (padLookInvertY) ry = -ry;
             if (rx >  RSTICK_THRESHOLD) button |= GE_CONT_F;
             if (rx < -RSTICK_THRESHOLD) button |= GE_CONT_C;
             if (ry >  RSTICK_THRESHOLD) button |= GE_CONT_D;

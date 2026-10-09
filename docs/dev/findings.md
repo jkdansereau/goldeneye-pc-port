@@ -728,6 +728,8 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D575 | **Update check (D551) gave no result on Linux/macOS when `/releases/latest` exceeded 64 KB (curl SIGPIPE); parse helpers moved to a header with an offline test** — full `## D575` entry at file tail | FIXED 2026-10-07 (harness 19/19; live Linux/Deck matrix owed) |
 | D576 | **`ge007.log` written next to the ini (previous run kept as `ge007.prev.log`, 8 MiB cap)** — full `## D576` entry at file tail | FIXED 2026-10-07 (Windows runtime check) |
 | D577 | **F10 slider labels ended in ".." at HUD 150: the slider bar and value column now shrink when the page's widest slider label does not fit** — full `## D577` entry at file tail | FIXED 2026-10-07 (captures HUD 100 unchanged / HUD 150 whole) |
+| D605 | **Issue #145 (v0.6.0): F10 "Invert look" never reached the look stick in the HONEY role (game styles 1.1/1.3 -- left stick looks, right stick is the digital movement C-button source), so it was inert under the game's own original styles; and the D564 pin of the game's own watch "Look up/down" stayed on in Original mode, locking the player's native in-game control** — full `## D605` entry at file tail | FIXED 2026-10-09 (v0.6.0 line; port-only: the HONEY branch inverts the left (look) channel instead of the right, the D564 pin is lifted in the Original scheme so the watch row is live again; build green, the #145 maintainer/user live pad pass owed) |
+| D606 | **Issue #144 (v0.6.0 triage): no on-screen mission timer; added the optional PD-style always-visible timer reading the game's own mission clock** — full `## D606` entry at file tail | FIXED 2026-10-09 (v0.6.0 line; port-only in `port/src/optionsoverlay.c`, `src/game` zero-diff; off by default so goldens stay byte-identical; smoke-verified: a 1200-frame @60 run shows "TIME 0:20" — the timer tracks the game clock exactly; live multi-minute level pass owed) |
 | D407 | **Tanks cannot be boarded/exited on PC — the v0.4.0 use/reload split (D378/D393) removed the B-button tap the engine's tank handlers in `bondview2.c` consume (user report 2026-09-28, Runway/Streets)** — full `## D407` entry at file tail | **CLOSED (2026-09-28 bookkeeping: tank board/exit accepted by the user; shipped in v0.4.0).** Earlier: PARTIAL (fix landed in v0.4.0, port-only): present `GE_CONT_B` on the use (E / pad A) rising edge only while `g_PlayerIsInTank == 1` or `g_BondCanEnterTank != 0`; E keeps its D378 no-reload-fallback semantics elsewhere, N64 layout unaffected. D407(b) same cycle: front PC Options page-edge highlight clamp + mouse-wheel / W-S paging (wheel queue consumed on the menu, D223); its wheel mapping shipped inverted and was fixed to match W/S (wheel up = step up). D407(c): board-animation lockout, menu-accept B gate in tank states, in-tank aim routed through the legacy velocity stick + `Input.TankAimScale` knob. RESOLVED 2026-09-28: all port-only (src/game zero-diff), 10 TANKDBG probes stripped, release binary verified clean, user live tank drive signed off (board + exit OK, aim feel good). |
 | D408 | **`Game.SkipIntro` skips the post-mission failure dossier: with it on, entering a level then aborting (watch Z+A) or dying (KIA) returns straight to the menus — no REPORT / "Mission status: KILLED IN ACTION / ABORTED" screen** (user report 2026-09-28; save/AllUnlocked ruled out) — full `## D408` entry at file tail | FIXED 2026-09-30 (SkipIntro hook gated to first boot; live dossier check owed). |
 | D415 | **Shooting a light fixture does not "kill" its flickering light (Bunker, Caverns): the fixture takes the hit but the flicker keeps going (community report, issue #87 comment by the reporter, 2026-09-28, 00 Agent playthrough of v0.4.0).** — full `## D415` entry at file tail | FIXED (2026-09-29 bookkeeping: root-caused and fixed as D430 + D431, user-verified vs GEPD/1964 on Caverns 2026-09-29; #119). Earlier: ROOT-CAUSED as D430 (see there); fix in tree, live check owed. |
@@ -18534,3 +18536,97 @@ exactly as before. Drag hit-testing and the label limits read the same layout.
 `GE_OPTIONSOVERLAY_SECTION=__HdrVideo`: HUD 150 labels whole (before/after
 pair); HUD 100 bar, value and label positions match the unfixed build.
 **Owed (maintainer):** by-eye pass of the other slider pages at HUD 150.
+
+## D605: #145 "Invert look" inert under the game's own original styles (v0.6.0) -- FIXED 2026-10-09 (port-only; live pad pass owed)
+
+**Status: FIXED 2026-10-09 (v0.6.0 line, branch `fix/v060-pad-look-invert`).
+Two port-only changes; build green (Windows, v0.5.1 base). The issue
+reporter's live pad pass (Classic controls + 1.1, both invert states,
+watch row) is owed; the face-button/menu-role questions of the issue are
+the separate maintainer decision on the v0.6.0 ROADMAP row.**
+
+**Bug (GitHub #145, reported on v0.5.0):** with F10 "Control style"
+= Classic/Original + controller style 1.1, toggling F10 "Invert look"
+(`Input.PadLookInvertY`) had no in-game effect on vertical aim, and the
+game's own in-watch "Look up/down" row looked locked (it is the game's
+own UI, but D564 pins the value to its factory default every tick, so
+any change reverts).
+
+**Part (a) -- the port's row missed the look stick.** In the HONEY role
+(game styles 1.1/1.3; the port presets 1.2 Christmas / 1.3 Frost run it
+too, the latter with the D498/D518 physical stick swap) the LEFT stick
+is the analog look stick and the right stick feeds the digital
+C-button movement (E/D/C/F thresholds) -- the reverse of the SOLITARE
+role (1.2/1.4, where the right stick looks and is inverted on its
+scaled channel already). `inputPoll` inverted the right-stick raw in the
+HONEY branch, i.e. the *movement* C-button source, while the look
+channel passed through untouched. Fix (`port/src/input.c`): invert the
+left (post-swap look) channel `py` there, and stop inverting `ry`. The
+SOLITARE branch already inverted its look channel; menus are untouched
+(menu navigation always sources the left stick before this logic).
+Semantics: `Input.PadLookInvertY` now inverts the stick that LOOKS in
+the active role, in both schemes.
+
+**Part (d) -- the D564 pin now respects the scheme.** D564 removed the
+port UI row for the game's own "Look up/down" (`Bond.Look`) and pinned
+`cur_player_look_vertical_inverted` to 0 so a stale value could not flip
+the pad stick on the game's pitch path. In the Modern scheme that stays
+correct (the port writes the view directly on the mouse/centred-pad
+paths). In the ORIGINAL scheme the game honours the setting on the N64
+stick-pitch path (`bondview2.c` builds `moveData.invertPitch` from it),
+so pinning it removes the player's native control -- exactly the
+"locked" watch row the issue reports. Fix (`port/src/watchsettings.c`):
+gate the pin on `inputControlScheme() == 0` (new accessor over the D513
+`Input.ControlScheme`); in Original mode the in-watch row is the live
+control again, as on the N64, and the F10 rows still apply on top (a
+player who sets both inverts twice -- their choice, as on any system
+with two inversion layers).
+
+**Verification owed (maintainer / issue reporter):** Classic + 1.1 with
+a pad: F10 Invert look on/off flips vertical aim; the in-game watch
+"Look up/down" row accepts its toggle and takes effect; Modern scheme
+unchanged (pin still on, F10 rows as before). Build-checked only so far
+(the invert path is a sign flip in the pad poll; no headless probe
+covers it -- `GE_PADMAPTEST` exercises the action table, not this).
+
+## D606: #144 optional PD-style always-visible mission timer (v0.6.0) -- FIXED 2026-10-09 (port-only; smoke-verified, live level pass owed)
+
+**Request (v0.5.0 issue triage, #144):** an optional, always-on-screen
+mission timer, PD-style. Port-only QoL; must not move a golden byte when
+off.
+
+**Source of the time (the faithful N64 mission clock, not a wall
+clock):** `lvlGetCurrentMultiPlayerSec()` (`src/game/lv.c:1764`,
+declared `lv.h:79`) returns `g_CurrentMultiPlayerSec`, which
+`lv.c:1306/1308` advances each tick by the region clock accumulator:
+`D_80048394 += g_ClockTimer; g_CurrentMultiPlayerSec = D_80048394 /`
+`(50.0f on VERSION_EU, else 60.0f)`. That is the same accumulator the
+in-game watch TIME page and the `AI_IFMissionTime` conditions read, so
+the on-screen number is exactly the game's own mission time -- it runs
+while a stage is active and the menu is static, matching the N64
+watch.
+
+**Implementation (`port/src/optionsoverlay.c` only, `src/game`
+zero-diff):**
+- New F10 toggle row `Game.MissionTimer` (label "Mission timer",
+  `kOnOff`), default 0, registered in `overlayConfigInit` and in
+  `kResetDefaults`; row help added to `kRowHelp`.
+- `missionTimerTick()` runs once per emitted frame (same cadence as the
+  D213 FPS readout above it in `overlayEmitLocked`): with the toggle
+  off, or outside an active stage (`current_menu` neither
+  `MENU_RUN_STAGE` nor `MENU_INVALID`), no text is produced and the row
+  simply does not exist on screen; otherwise it formats the clock as
+  `TIME M:SS` (H:MM:SS at 3600 s and up).
+- Emit path: the closed-panel mini DL (top-right, green 0x40ff60ff,
+  same style as the D213 FPS line) now draws the FPS readout at y=6 and
+  the timer under it at y=22 when both are visible; the `!s_open` early
+  return fires only when neither has text, so with the toggle off the
+  overlay appends nothing and the golden dumps stay byte-identical.
+
+**Verification (2026-10-09, worktree smoke run):** 1200-frame @60 fps
+run with `Game.MissionTimer=1` renders **"TIME 0:20"** in the top-right
+(1200 frames / 60 = 20 s -- the timer tracks the game clock exactly,
+not wall time); the crop confirms placement and the green readout
+style. Build green. **Owed:** a live multi-minute level pass (the H:MM:SS
+format at 60+ minutes, and any overlap with other top-right content on
+a small window) -- cheap for the maintainer to eyeball.
