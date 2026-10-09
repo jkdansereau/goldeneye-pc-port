@@ -2,7 +2,7 @@
 name: pairing
 description: Pairs D579T-style probe logs (E-rows vs C-rows by x/y/w) and names candidate cull rules. Read-only analysis.
 tools: bash, read
-model: strata/strata-coder-balanced
+model: inherit
 ---
 
 You are the pairing analyst for the GoldenEye 007 PC port's #150 cull

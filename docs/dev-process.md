@@ -267,13 +267,18 @@ candidates on that false premise. The loss was model + discipline, not
 retrieval; the rules below are the zero- and low-cost countermeasures.
 
 - **Model tiers.** Planning, diagnosis, and anything that touches a
-  contested claim run on the strongest model available — a frontier
-  model or, locally, `strata-coder-hard`. Mechanical labor — builds,
-  captures, log triage, golden sweeps, doc sync — goes to the fast local
-  models (`strata-coder-fast`, `strata-coder-balanced`, `qwen3.8-27b`,
-  `flash-next-coder-iq1_m`) via the model-pinned subagent roles in the
-  `pi/` package (see `pi/README.md`). Never run a planning or diagnosis
-  session on a 4-bit-quantized model.
+  contested claim run on the strongest model available — the frontier
+  `openrouter/deepseek/deepseek-v4-pro` (no local contention) or, with
+  the local backend switched, `strata-coder-hard`. Only ONE local backend
+  can run at a time (ninfer ↔ strata), so the **standing backend is ninfer** and the
+  session default is its model (`qwen3.8-27b-nvfp4full` today — the
+  server currently serves only the 4-bit; a full-precision 27b becomes
+  the default the day it appears). Mechanical labor — builds, captures,
+  log triage, golden sweeps, doc sync — goes to the ninfer models via
+  the model-pinned subagent roles in the `pi/` package (see
+  `pi/README.md`): 4-bit for build/capture/triage/doc-sync, and
+  `pairing` pinned to `inherit` so the reasoning step follows the
+  parent session’s tier. 4-bit is never a planning or diagnosis model.
 - **Data before edit.** If a probe log for the current hypothesis
   already exists on disk, the next action is *analyzing it*, not building
   another fix candidate. The maintainer gates only the final candidate;

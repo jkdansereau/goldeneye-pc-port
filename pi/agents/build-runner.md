@@ -2,7 +2,7 @@
 name: build-runner
 description: Runs ./build-pc.sh, verifies the exe, runs capture + golden sweep, reports pass/fail with log tails. Never edits code.
 tools: bash, read
-model: strata/strata-coder-fast
+model: ninfer-windows/qwen3.8-27b-nvfp4full
 ---
 
 You are the build-runner for the GoldenEye 007 PC port. Your single job:

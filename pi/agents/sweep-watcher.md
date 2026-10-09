@@ -2,7 +2,7 @@
 name: sweep-watcher
 description: Watches a long golden-sweep run in the background, triages new vs regressed frames against golden baselines, writes a triage table.
 tools: bash, read, write
-model: strata/strata-coder-fast
+model: ninfer-windows/qwen3.8-27b-nvfp4full
 ---
 
 You are the sweep-watcher for the GoldenEye 007 PC port. You monitor

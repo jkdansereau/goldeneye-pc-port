@@ -19,28 +19,37 @@ settings; the reviewable source of truth is this directory, committed.
 
 **What it provides**
 
-- `agents/` — four model-pinned subagent roles (via `pi-subagents`):
+- `agents/` — four model-pinned subagent roles (via `pi-subagents`), all on the
+  standing **ninfer** backend (only one of ninfer/strata runs at a time;
+  children inherit the running backend, so pins must match it):
   - `build-runner` — `./build-pc.sh` + capture + golden sweep, reports
-    pass/fail. `strata/strata-coder-fast`.
+    pass/fail. `ninfer-windows/qwen3.8-27b-nvfp4full` (fast 4-bit).
   - `pairing` — D579T-style log pairing (E-rows vs C-rows by x/y/w),
-    names candidate cull rules, read-only. `strata/strata-coder-balanced`
-    (this one is the reasoning step).
+    names candidate cull rules, read-only. `model: inherit` — the
+    reasoning step, so it follows the parent session's tier; run the
+    parent on a strong model when doing D579 diagnosis.
   - `sweep-watcher` — watches long golden-sweep runs, triages new vs
-    regressed frames. `strata/strata-coder-fast`.
+    regressed frames. `ninfer-windows/qwen3.8-27b-nvfp4full`.
   - `doc-sync` — ROADMAP rows, findings-index.csv, findings.md §F index
-    after a verified change. `strata/strata-coder-fast`.
+    after a verified change. `ninfer-windows/qwen3.8-27b-nvfp4full`.
+
+  Note: the ninfer server currently serves only the 4-bit
+  `qwen3.8-27b-nvfp4full`; if a full-precision model appears there,
+  promote the labor-role pins to it.
 
   Model pins live in each agent file's frontmatter (`model:
   provider/model`) — keep them here, not in untracked settings, so the
-  pins are reviewable. Planning/diagnosis stays on the parent session's
-  strong model; only mechanical labor goes to these agents.
+  pins are reviewable, and keep them on the standing backend (ninfer).
+  Planning/diagnosis stays on the parent session's strong model
+  (`openrouter/deepseek/deepseek-v4-pro`, or `strata-coder-hard` with the
+  local backend switched); only mechanical labor goes to these agents.
 
 - `extensions/compaction-ledger/` — overrides the compaction summary
   with an evidence-ledger prompt (every live hypothesis must be tagged
   `refuted` / `unvalidated` / `validated (<artifact>)`; "diagnosed"
   without a maintainer A/B or golden sweep is forbidden) and, when
-  `GE_COMPACT_MODEL` is set (e.g. `strata/strata-coder-hard` or
-  `openrouter/deepseek/deepseek-v4-pro`), summarizes with that
+  `GE_COMPACT_MODEL` is set (e.g. `openrouter/deepseek/deepseek-v4-pro` or
+  `strata/strata-coder-hard`), summarizes with that
   stronger model instead of the session model. The 01a11ec6 session
   lost the evening because a mid-session compaction promoted an
   unvalidated hypothesis to "diagnosed" and the post-compaction turns
