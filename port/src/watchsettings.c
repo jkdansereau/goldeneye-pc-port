@@ -27,6 +27,7 @@ extern u16 musicTrack1GetVolume(void);
 extern u16 get_mTrack2Vol(void);
 extern void fileBuildWriteNewSave(u32 folder);
 extern void set_cur_player_look_vertical_inverted(u32 value);
+extern int inputControlScheme(void);   /* D513: 0 Modern, 1 Original */
 extern void cur_player_set_aim_control(u32 value);
 extern void cur_player_set_lookahead(u32 value);
 extern void cur_player_set_sight_onscreen_control(u32 value);
@@ -623,12 +624,19 @@ void watchSettingsGameTick(void)
      * during a level/menu transition. Each command's folder is re-checked
      * against selected_folder_num at apply time, so a stale cross-file edit
      * is still dropped, never misapplied. */
-    /* D564: the game's own "Look up/down" option is not exposed (the port's
-     * Mouse / Controller "Invert look" rows are the inversion controls). Pin it
-     * to its factory value (0, as a blank profile has it) so a value saved by an
-     * older build or set via the in-game watch menu cannot silently flip the
-     * pad stick on the game's pitch path. RAM only; one int compare per tick. */
-    if (stageActive() && g_CurrentPlayer && get_cur_player_look_vertical_inverted() != 0)
+    /* D564: the game's own "Look up/down" option is not exposed in the
+     * Modern scheme (the port's Mouse / Controller "Invert look" rows are
+     * the inversion controls there -- the port writes the view directly on
+     * those paths). Pin it to its factory value (0, as a blank profile has
+     * it) so a value saved by an older build or set via the in-game watch
+     * menu cannot silently flip the pad stick on the game's pitch path.
+     * #145 (v0.6.0): in the Original scheme the pin is LIFTED -- the game
+     * honours the setting in bondview2's stick-pitch path
+     * (moveData.invertPitch), so the in-game watch "Look up/down" row is
+     * the player's live control again, exactly as on the N64. RAM only;
+     * one int compare per tick. */
+    if (stageActive() && g_CurrentPlayer && inputControlScheme() == 0 &&
+        get_cur_player_look_vertical_inverted() != 0)
         set_cur_player_look_vertical_inverted(0);
 
     if (!stageActive() || !g_CurrentPlayer) {

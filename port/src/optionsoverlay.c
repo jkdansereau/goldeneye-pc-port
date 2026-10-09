@@ -379,10 +379,13 @@ static struct Row rows[] = {
     { .key="__HdrGame", .label="GAME", .kind=ROW_HEADER },
     /* Aim control (hold vs toggle the aim button) is a per-file watch row
      * like Auto-aim; the port honours the game's toggle. The game's own
-     * "Look up/down" (Bond.Look) row was removed (D564): the port's mouse and
-     * centred-pad look write the view directly and never consult it, so the
-     * Mouse / Controller "Invert look" rows are the only inversion controls;
-     * watchsettings.c pins the game's value to its factory default. */
+     * "Look up/down" (Bond.Look) row was removed (D564): in the Modern
+     * scheme the port's mouse and centred-pad look write the view directly
+     * and never consult it, so the Mouse / Controller "Invert look" rows
+     * are the only inversion controls there (watchsettings.c pins the
+     * game's value to its factory default). #145: in the Original scheme
+     * the pin is lifted and the in-game watch row is live again -- the
+     * rows above still apply on top (pad look stick, #145 fix). */
     { .key="Bond.AimControl", .label="Aim control", .kind=ROW_TOGGLE,
       .names=kHold, .found=1, .uiMax=1, .cfgMax=1, .saveScoped=1 },
     { .key="Bond.AutoAim", .label="Auto-aim", .kind=ROW_TOGGLE,
