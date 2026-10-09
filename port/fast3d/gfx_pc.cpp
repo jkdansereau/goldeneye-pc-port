@@ -3452,10 +3452,40 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
             dx2 = v3->x / (v3->w) - v2->x / (v2->w);
             dy2 = v3->y / (v3->w) - v2->y / (v2->w);
             float cross = dx1 * dy2 - dy1 * dx2;
-            if (ts) {
-                const float ext = fmaxf(fmaxf(dx1 * dx1 + dy1 * dy1, dx2 * dx2 + dy2 * dy2), 1e-12f);
-                ts->cr.back() = cross / ext;
+            const float ext = fmaxf(fmaxf(dx1 * dx1 + dy1 * dy1, dx2 * dx2 + dy2 * dy2), 1e-12f);
+            const float cr = cross / ext;
+            if (ts) ts->cr.back() = cr;
+
+            /* D579 (#150) ill-conditioning suppression (dev knob, default off).
+             * GE_D579K=<W>: when the camera hugs a wall a face has one vertex
+             * very near the camera (small w) and the others far (large w).
+             * Sign facts (checked 2026-10-10): for a WELL-conditioned face
+             * (all w similar) the NDC `cross` and the clip-space determinant
+             * `cx` ALWAYS agree in sign (cx == w^2 * cross at equal w); only
+             * disparate-w faces can disagree. With disparate w the per-vertex
+             * NDC cross is ill-conditioned -- near-degenerate in NDC, so its
+             * sign is float noise -- and the cull can kill the wall face the
+             * N64 keeps (1964 shows the wall; the GE_X_NOCULL A/B is normal).
+             * Suppressing the cull for those highly disparate-w faces
+             * (wmax > W*wmin) emits them, matching the no-cull A/B. Measured:
+             * that sliver is 100% the same-sign (cross,cx) set -- ~4% of
+             * culled faces while walking, up to ~85% face-to-the-wall (where
+             * nocull is the confirmed-correct look). Well-conditioned faces
+             * (wmax <= W*wmin) keep the NDC decision verbatim, so goldens are
+             * safe by construction (knob default off). (The full clip-space-
+             * determinant cull variants are REFUTED: their sign diverges from
+             * NDC on normal disparate-w geometry, not just this sliver.) */
+            static double s_d579k_env = -1.0;
+            if (s_d579k_env < 0.0) {
+                const char* e = getenv("GE_D579K");
+                s_d579k_env = (e && e[0]) ? strtod(e, nullptr) : 0.0;
+                if (s_d579k_env < 0.0) s_d579k_env = 0.0;
             }
+            const float wmn = fminf(v1->w, fminf(v2->w, v3->w));
+            const float wmx = fmaxf(v1->w, fmaxf(v2->w, v3->w));
+            const bool suppress = (s_d579k_env > 0.0) && (wmn > 0.0f)
+                                  && (wmx > (float)s_d579k_env * wmn);
+            if (suppress) d579t_log("K", "suppressed");
 
             // If inverted culling is requested, negate the cross
             // if ((rsp.extra_geometry_mode & G_EX_INVERT_CULLING) == 1) {
@@ -3464,7 +3494,7 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
 
         switch (rsp.geometry_mode & G_CULL_BOTH) {
             case G_CULL_FRONT:
-                if (cross <= 0) {
+                if (cross <= 0 && !suppress) {
                     char ex[160];
                     float cxcross = (v1->x - v2->x) * (v3->y - v2->y) - (v1->y - v2->y) * (v3->x - v2->x);
                     snprintf(ex, sizeof(ex), "cross %+.1f cx %+.1f x %d %d %d y %d %d %d mode F",
@@ -3476,7 +3506,7 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
                 }
                 break;
             case G_CULL_BACK:
-                if (cross >= 0) {
+                if (cross >= 0 && !suppress) {
                     char ex[160];
                     float cxcross = (v1->x - v2->x) * (v3->y - v2->y) - (v1->y - v2->y) * (v3->x - v2->x);
                     snprintf(ex, sizeof(ex), "cross %+.1f cx %+.1f x %d %d %d y %d %d %d mode B",
