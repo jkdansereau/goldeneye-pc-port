@@ -19,6 +19,12 @@
 #include "gfx_cc.h"
 #include "gfx_rendering_api.h"
 #include "gfx_pc.h"
+#include "interpportal.h"   /* D578 L3: replayed room scissors for the holecap classifier */
+
+/* D578 L3: the glad (GL 1.0 base) header lacks this token. */
+#ifndef GL_CLEAR_COLOR
+#define GL_CLEAR_COLOR 0x0C22
+#endif
 
 using namespace std;
 
@@ -1416,6 +1422,7 @@ extern "C" long gfx_opengl_interp_diff(int a, int b) {
 static GLuint s_hc_fbo[2], s_hc_tex[2];
 static size_t s_hc_w, s_hc_h;
 static std::vector<uint8_t> s_hc_prev, s_hc_ex, s_hc_ib;
+static std::vector<float> s_hc_depth;   /* D578 L3: ex-pass depth readback (main FBO) */
 static unsigned s_hc_prev_tag = 0xffffffffu;
 
 static void gfx_opengl_hc_blit_read(int slot, int which, std::vector<uint8_t>& out) {
@@ -1521,6 +1528,141 @@ extern "C" long gfx_opengl_interp_holecap(int ib, int ex, unsigned tag, float al
             saved++;
             sysLogPrintf(LOG_NOTE, "D578 HOLECAP frame %u alpha %.2f: %ld unexplained 16x16 blocks (bbox x %zu-%zu y %zu-%zu of %zux%zu); saved holecap_%u_{ib,ex,prev}.ppm (%d/%d)",
                          tag, alpha, blocks, bx0 * 4, bx1 * 4, (h - by1) * 4, (h - by0) * 4, W, H, tag, saved, maxsave);
+            /* D578 L3: classify the hole pixels. An in-between frame can only
+             * show: what it drew (room geometry, sky) or the clear colour it
+             * started from. CLEAR = equals the GL clear colour; SKY = matches
+             * a colour present in the sky band (top rows) of ex/prev; DEPTH =
+             * the ex pass has geometry at the pixel (its depth < 1) while ib
+             * shows sky/clear: a depth-winner / draw-order difference; COLOR =
+             * everything else (same-geometry colour divergence, e.g. D540).
+             * The ib-vs-ex depth DIFFERENCE itself is not readable: the interp
+             * slot FBOs hold a colour blit only, so the main FBO's (ex pass)
+             * depth is the only pass depth available. */
+            {
+                float clr[4] = { 0, 0, 0, 1 };
+                glGetFloatv(GL_CLEAR_COLOR, clr);
+                const int ci = (int) (clr[0] * 255.0f + 0.5f);
+                const int cj = (int) (clr[1] * 255.0f + 0.5f);
+                const int ck = (int) (clr[2] * 255.0f + 0.5f);
+                /* sky palette: distinct colours of the top screen rows of ex and
+                 * prev (the buffers are GL bottom-up: the top is row h-1) */
+                std::vector<uint8_t> sky;
+                auto sky_add = [&](const uint8_t *src, size_t sw, int rows, int colstep) {
+                    for (int r2 = 0; r2 < rows && (size_t) r2 < s_hc_h; r2++) {
+                        const size_t sy2 = s_hc_h - 1 - (size_t) r2;
+                        for (size_t sx2 = 0; sx2 < sw; sx2 += colstep) {
+                            const uint8_t *px = &src[(sy2 * sw + sx2) * 4];
+                            for (size_t k = 0; k < sky.size(); k += 3) {
+                                if (abs((int) px[0] - (int) sky[k]) < 12 &&
+                                    abs((int) px[1] - (int) sky[k + 1]) < 12 &&
+                                    abs((int) px[2] - (int) sky[k + 2]) < 12) {
+                                    return;
+                                }
+                            }
+                            if (sky.size() < 192) {
+                                sky.push_back(px[0]); sky.push_back(px[1]); sky.push_back(px[2]);
+                            }
+                        }
+                    }
+                };
+                sky_add(s_hc_ex.data(), w, 4, 4);
+                sky_add(s_hc_prev.data(), w, 4, 4);
+                /* ex-pass depth from the main FBO (the pass loop's last target) */
+                bool have_depth = false;
+                size_t dw = 0, dh = 0;
+                if (current_framebuffer == 0) {
+                    dw = s_islot_w; dh = s_islot_h;
+                    glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+                    have_depth = true;
+                } else if (current_framebuffer < framebuffers.size() &&
+                           framebuffers[current_framebuffer].has_depth_buffer) {
+                    dw = framebuffers[current_framebuffer].width;
+                    dh = framebuffers[current_framebuffer].height;
+                    glBindFramebuffer(GL_READ_FRAMEBUFFER, framebuffers[current_framebuffer].fbo);
+                    have_depth = true;
+                }
+                if (have_depth && dw > 0 && dh > 0) {
+                    s_hc_depth.assign(dw * dh, 1.0f);
+                    glReadPixels(0, 0, (GLsizei) dw, (GLsizei) dh, GL_DEPTH_COMPONENT, GL_FLOAT, s_hc_depth.data());
+                }
+                size_t npx = 0, nclear = 0, nsky = 0, ndepth = 0, ncolor = 0;
+                for (size_t by = 0; by + 4 <= h; by += 4) {
+                    for (size_t bx = 0; bx + 4 <= w; bx += 4) {
+                        /* classify per block; only blocks that pass the hole test
+                         * above (bad >= 14) count, so N matches the hole bbox */
+                        int bad = 0;
+                        size_t bc[4] = { 0, 0, 0, 0 };   /* clear sky depth color */
+                        for (size_t y = by; y < by + 4; y++) {
+                            const size_t o = (y * w + bx) * 4;
+                            for (int x = 0; x < 4; x++) {
+                                const uint8_t *pi = &s_hc_ib[o + x * 4];
+                                const uint8_t *pe = &s_hc_ex[o + x * 4];
+                                const uint8_t *pp = &s_hc_prev[o + x * 4];
+                                const int d1 = std::max(abs((int) pi[0] - (int) pe[0]), std::max(abs((int) pi[1] - (int) pe[1]), abs((int) pi[2] - (int) pe[2])));
+                                const int d2 = std::max(abs((int) pi[0] - (int) pp[0]), std::max(abs((int) pi[1] - (int) pp[1]), abs((int) pi[2] - (int) pp[2])));
+                                if (d1 > thresh && d2 > thresh) {
+                                    bad++;
+                                    const int r = pi[0], g = pi[1], b2 = pi[2];
+                                    if (abs(r - ci) <= 2 && abs(g - cj) <= 2 && abs(b2 - ck) <= 2) {
+                                        bc[0]++;
+                                    } else {
+                                        bool is_sky = false;
+                                        for (size_t k = 0; k < sky.size() && !is_sky; k += 3) {
+                                            is_sky = (abs(r - (int) sky[k]) <= 10 &&
+                                                       abs(g - (int) sky[k + 1]) <= 10 &&
+                                                       abs(b2 - (int) sky[k + 2]) <= 10);
+                                        }
+                                        if (is_sky) {
+                                            bc[1]++;
+                                        } else if (have_depth) {
+                                            /* this pixel's centre in depth-buffer px; both
+                                             * buffers are GL bottom-up, so no flip */
+                                            size_t fx = ((bx + x) * 4 + 2) * dw / W, fy = (y * 4 + 2) * dh / H;
+                                            if (fx >= dw) { fx = dw - 1; }
+                                            if (fy >= dh) { fy = dh - 1; }
+                                            bc[s_hc_depth[fy * dw + fx] < 0.999f ? 2 : 3]++;
+                                        } else {
+                                            bc[3]++;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if (bad >= 14) {
+                            npx += bad;
+                            nclear += bc[0]; nsky += bc[1]; ndepth += bc[2]; ncolor += bc[3];
+                        }
+                    }
+                }
+                sysLogPrintf(LOG_NOTE, "D578 HOLECAP %u %zu clear %zu sky %zu depth %zu color %zu bbox x %zu y %zu x1 %zu y1 %zu%s",
+                             tag, npx, nclear, nsky, ndepth, ncolor,
+                             bx0 * 4, (h - by1) * 4, bx1 * 4, (h - by0) * 4, have_depth ? "" : " (depth n/a)");
+                /* rooms whose replayed scissor does NOT contain the hole bbox:
+                 * the room's blended triangles extend past its replayed clip.
+                 * N64-px rects are scaled to slot pixels (320x240 -> slot). */
+                if (bx1 > bx0 && by1 > by0) {
+                    IpScisRec recs[64];
+                    const int nrec = interpPortalScissorRecords(recs, 64);
+                    if (nrec == 0) {
+                        sysLogPrintf(LOG_NOTE, "D578 HOLECAP %u room -1 sc 0 0 0 0 (no replayed scissors: pass kept the game's rects)", tag);
+                    } else {
+                        const float sxx = (float) W / 320.0f, syy = (float) H / 240.0f;
+                        const size_t hx0 = bx0 * 4, hy0 = (h - by1) * 4, hx1 = bx1 * 4, hy1 = (h - by0) * 4;
+                        int logged = 0;
+                        for (int i = 0; i < nrec; i++) {
+                            const size_t rx0 = (size_t) (recs[i].x0 * sxx), ry0 = (size_t) (recs[i].y0 * syy);
+                            const size_t rx1 = (size_t) (recs[i].x1 * sxx), ry1 = (size_t) (recs[i].y1 * syy);
+                            if (rx0 <= hx0 && ry0 <= hy0 && rx1 >= hx1 && ry1 >= hy1) { continue; }
+                            if (logged++ < 32) {
+                                sysLogPrintf(LOG_NOTE, "D578 HOLECAP %u room %d sc %zu %zu %zu %zu", tag, recs[i].room, rx0, ry0, rx1, ry1);
+                            }
+                        }
+                        if (logged >= 32) {
+                            sysLogPrintf(LOG_NOTE, "D578 HOLECAP %u rooms: %d more (log capped)", tag, nrec - logged);
+                        }
+                    }
+                }
+            }
         }
     }
     s_hc_prev.swap(s_hc_ex);

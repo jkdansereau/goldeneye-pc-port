@@ -1194,6 +1194,28 @@ static void rp_check_blend(const RpCam *cam)
 static int s_extra_rooms;
 static unsigned s_cnt_extra;
 
+/* D578 L3 (holecap): (room, replayed scissor rect) of every room whose scissor
+ * a blended pass actually replaced, grouped per replay (rp_replay_now bumps
+ * s_rec_id). The getter (below) returns the latest group; a pass that replaced
+ * nothing (exact pass, fallback to the matrix correction) adds no records. */
+#define RP_MAXSCIS 128
+typedef struct { int room, l, t, r, b; unsigned id; } RpScisRec;
+static RpScisRec s_scis[RP_MAXSCIS];
+static int s_nscis;
+static unsigned s_rec_id;
+
+static void rp_scis_record(int room, int l, int t, int r, int b)
+{
+    if (s_nscis == 0 || s_scis[s_nscis - 1].id != s_rec_id) { s_nscis = 0; }
+    if (s_nscis < RP_MAXSCIS) {
+        s_scis[s_nscis].room = room;
+        s_scis[s_nscis].l = l; s_scis[s_nscis].t = t;
+        s_scis[s_nscis].r = r; s_scis[s_nscis].b = b;
+        s_scis[s_nscis].id = s_rec_id;
+        s_nscis++;
+    }
+}
+
 static void rp_replay_now(void)
 {
     int i, extra = 0;
@@ -1202,6 +1224,7 @@ static void rp_replay_now(void)
     rp_run();
     s_replay_valid = 1;
     s_cnt_replays++;
+    if (++s_rec_id == 0) { s_rec_id = 1; s_nscis = 0; }   /* new replay: new record group */
     if (!s_cam.exact && S != NULL) {
         for (i = 0; i < rp.nrooms; i++) {
             int l, t, r, b;
@@ -1218,6 +1241,24 @@ int interpPortalTakeExtraRooms(void)
 {
     int n = s_extra_rooms;
     s_extra_rooms = 0;
+    return n;
+}
+
+int interpPortalScissorRecords(IpScisRec *out, int max)
+{
+    int i, n = 0;
+    unsigned id;
+
+    if (s_nscis == 0 || max <= 0) { return 0; }
+    id = s_scis[s_nscis - 1].id;
+    for (i = s_nscis - 1; i >= 0 && s_scis[i].id == id; i--) {
+        if (n < max) {
+            out[n].room = s_scis[i].room;
+            out[n].x0 = s_scis[i].l; out[n].y0 = s_scis[i].t;
+            out[n].x1 = s_scis[i].r; out[n].y1 = s_scis[i].b;
+        }
+        n++;
+    }
     return n;
 }
 
@@ -1314,6 +1355,7 @@ int interpPortalScissor(uint32_t seg14, float rl, float rt, float rr, float rb,
     rp_rect(&rb2, ol, ot, or_, ob);
     if (*or_ <= *ol || *ob <= *ot) { s_cnt_unreached++; return 0; }
     s_cnt_replace++;
+    rp_scis_record(room, *ol, *ot, *or_, *ob);   /* D578 L3: for the holecap classifier */
     if ((s_cnt_replace % 4000) == 1) {
         fprintf(stderr, "D578 PORTAL stats: replaced=%u replays=%u fullview=%u gatefail=%u noroom=%u unreached=%u nocam=%u nosnap=%u\n",
                 s_cnt_replace, s_cnt_replays, s_cnt_fullview, s_cnt_gatefail, s_cnt_noroom, s_cnt_unreached, s_cnt_nocam, s_cnt_nosnap);

@@ -50,6 +50,14 @@ void interpPortalCounts(unsigned out[8]);
 int interpPortalTakeExtraRooms(void);
 unsigned interpPortalExtraCount(void);
 
+/* D578 L3 (holecap classifier): the replayed room scissors of the latest
+ * blended pass: (room id, rect in N64 pixels, top-down, clamped like
+ * bgScissorCurrentPlayerView). One entry per room whose scissor the replay
+ * actually replaced. Returns the count (capped at `max`); 0 when the latest
+ * pass replaced none (or no pass replaced any). Render thread, read-only. */
+typedef struct IpScisRec { int room, x0, y0, x1, y1; } IpScisRec;
+int interpPortalScissorRecords(IpScisRec *out, int max);
+
 #ifdef __cplusplus
 }
 #endif
