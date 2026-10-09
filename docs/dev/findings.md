@@ -18701,6 +18701,7 @@ prerequisite for a meaningful dam gate, and is owed with Task 4.
 | D598 | **arm64 macOS gameplay is "a bit choppy" on heavy levels (Cradle-class) — unmeasured (maintainer live observation, 2026-10-08). First clue: the port's per-300-frame blocks complete in 6–17 ms on the M3, so the CPU side is far faster than the frame budget — the chop is more likely display/swap pacing (Metal-backend swap interval / vsync / the scheduler's 60 Hz pacing assumption) than software-RSP throughput; a measurement plan (reproduce → block-time A/B vs Win → display-path bisect) is in the entry.** — full `## D598` entry at file tail | **RESOLVED 2026-10-08 by D600** (display-locked retrace tick; live playtest confirmation owed) |
 | D599 | **arm64 macOS: SIGBUS (signal 10) the moment a game controller is connected — `padTabPub` was declared `SDL_atomic_t` (4 bytes) but accessed through `SDL_AtomicGetPtr/SetPtr((void **)&padTabPub)` (8-byte atomic pointer ops). On arm64 the 4-byte-aligned object faults in the 8-byte atomic; on x86 it silently overlaps the adjacent `padTabSig`. Port-layer fix: declare it `void *`.** — full `## D599` entry at file tail | **FIXED 2026-10-08** (macos branch; Mac M3 re-run with a connected Xbox pad: menu + Dam clean, pad table rebuilds; Windows/Linux builds not re-run) |
 | D600 | **VSync-on frame pacing: the 60 Hz VI retrace tick is a free-running wall-clock pacemaker (16666 us, ~40 ppm fast) not locked to the display vblank, so its phase slides against the blocking swap (~7 min beat on a 60.000 Hz panel); when it lands in the render+swap window every frame is late, the tick gate skips, and fps stays at 40-50 until the phase slides back. Random start phase per launch = a restart re-rolls it. Port-layer fix: first-order phase lock of the tick to the swap-return time.** — full `## D600` entry at file tail | **FIXED 2026-10-08** (macos branch; Mac M3: 11000-frame Cradle run flat 16.67 ms / swap-pace flat 13.6 ms, no creep; Windows: guard self-disables where the swap does not block, baseline unchanged; live-playtest confirmation owed; resolves D598) |
+| D601 | **Long-session hang at stage load (macOS playtest, Archives): the active sound-state list (`D_800243E4.node`) became cyclic, so `sndSetSfxSlotVolume`'s walk in `lvlStageLoad` never ends (game thread live-spins, audio thread contends, watchdog fires, black screen). Cause: unsynchronised list mutation between the game thread and amMain — `sndSetupSound` read the free-list head BEFORE taking the interrupt section, and `sndUnlinkClearSound` mutated both lists with NO section.** — full `## D601` entry at file tail | **FIXED 2026-10-08, live confirmation owed** (macos branch; `#ifdef PORT` guard, D152/D285 class; evidence = live lldb read of the hung process) |
 
 ## D584: arena-start leg fixed; next arm64 truncation family is the D441 s32-held DRAM pointer slots — PARTIAL 2026-10-07 (macos branch)
 
@@ -19956,6 +19957,51 @@ initial slew as designed, steady 16.72 ms identical to the `GE_NOTICKLOCK=1` bas
 unlocked behaviour is from the maintainer's live log), real gameplay load, the
 interp (D578) branch interaction (its swap-driven presents sit on top of the same
 pacemaker; recheck when merging), Linux/Deck. Maintainer live playtest owed.
+
+**Status: FIXED 2026-10-08 (macos branch; live confirmation owed).**
+
+## D601: cyclic sound-state list at stage load (unsynchronised sndSetupSound / sndUnlinkClearSound) — FIXED 2026-10-08 (macos branch; live confirmation owed)
+
+**Symptom.** Maintainer's ~1 h macOS playtest (225,697 rendered frames, flat 60 fps on
+D600): loading Archives gave a permanent black screen. Log: `D152: osSetIntMask lock
+stuck >2s -- stealing from owner=<mainThread> depth=3`, then `kernel heartbeat: no frame
+rendered for 8002/13018/18035 ms` (frames frozen at 225697), `D204 audio queue full`.
+
+**Evidence (live process, lldb via Terminal + `sample`).** The game thread was inside
+`lvlStageLoad -> sndSetScalerApplyVolumeAllSfxSlot -> sndSetSfxSlotVolume` (snd.c walk),
+spinning on `alEvtqPostEvent`; amMain contended in `sndPlayerVoiceHandler ->
+alEvtqNextEvent`. Reading the list from the hung process (`scratch/ldb_hang.py`):
+`g_sndAllocatedVoicesCount = 3`, but the active list `D_800243E4.node.next` is a 4-node
+**cycle** (the tail's `next` points back at the first node instead of NULL), so
+`while (item != NULL)` never terminates. `s_imHeld/Owner/Depth` = 0/0/0 at capture (the
+2 s steal had already reshuffled ownership: consequence, not cause).
+
+**Cause.** The port runs the N64 audio manager (amMain) as a real preemptible thread; the
+N64 relied on interrupt masking, emulated by the global recursive `osSetIntMask(OS_IM_NONE)`
+section. Two list mutators were not covered by it:
+1. `sndSetupSound` (game thread via `sndPlaySfx`) read the free-list head
+   `g_sndPlayerSoundStatePtr` BEFORE taking the section, so a concurrent free (below) made
+   it pop a stale node and relink one state into the active list twice -> cycle.
+2. `sndUnlinkClearSound` (amMain, via `sndDisposeSound`) unlinked from the active list and
+   pushed onto the free list with NO section at all; the game thread's guarded code
+   therefore had nothing to exclude. (Same one-sided-exclusion class as D152
+   `sndSetSfxSlotVolume` and D285 the preempt scan.)
+Rare (needs a play-SFX on the game thread to land inside a dispose on amMain), hence ~1 h.
+
+**Fix.** `src/snd.c`, both under `#ifdef PORT`, concurrency-correctness only (N64 build
+byte-identical): `sndSetupSound` takes the section before reading the free-list head and
+releases it before returning; `sndUnlinkClearSound` runs its whole body inside the section
+(recursive, so nested callers are unaffected). **Rule-2 bucket call (flag for the
+maintainer):** treated as the D152/D285 precedent class (add the missing OS_IM_NONE guard
+that the port's preemptive audio thread needs; no logic change), not a bucket-(c) behaviour
+change, so no sign-off was requested; veto = revert the two guards.
+
+**Verification.** Windows build clean. Mac M3 (rebuilt with the guards): scripted Dam fire 6000 frames,
+Archives 3500 and Cradle 3500 frames all rc 0, no crash log, 0 `D152` lines, 0 watchdog
+heartbeats (smoke only; the race is rare). A deterministic repro does not exist; the confirm is
+the next long playtest (no `D152 ... stealing` line, no heartbeat). Stage-load robustness
+alternative not taken: a bounded walk / cycle guard in `sndSetSfxSlotVolume` would hide any
+future corruption rather than prevent it.
 
 **Status: FIXED 2026-10-08 (macos branch; live confirmation owed).**
 
