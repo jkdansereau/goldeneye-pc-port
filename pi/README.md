@@ -33,9 +33,12 @@ settings; the reviewable source of truth is this directory, committed.
   - `doc-sync` — ROADMAP rows, findings-index.csv, findings.md §F index
     after a verified change. `ninfer-windows/qwen3.8-27b-nvfp4full`.
 
-  Note: the ninfer server currently serves only the 4-bit
-  `qwen3.8-27b-nvfp4full`; if a full-precision model appears there,
-  promote the labor-role pins to it.
+  Note: NInfer serves one model per launcher — `ninfer-coding.bat`
+  (4-bit `qwen3.8-27b-nvfp4full`) is the standing default; the
+  `ninfer-quality.bat` launcher serves the ≈6-bit groupwise-int
+  `qwen3.8-27b` as the strong local tier (a launcher restart + new pi
+  session, not a backend switch). If a better/faster artifact appears in
+  the closed NInfer set, promote the labor-role pins to it.
 
   Model pins live in each agent file's frontmatter (`model:
   provider/model`) — keep them here, not in untracked settings, so the
