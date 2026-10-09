@@ -1885,7 +1885,8 @@ static bool s_x_nocull = false, s_x_nodepth = false, s_x_fullsciss = false;
  * the eye plane (some but not all w <= 0), and emitted to the GL batch. An
  * in-between pass is compared with the exact pass of the same game frame; a
  * room that loses geometry names the stage that drops it. Live word `tristat`. */
-struct TriStat { uint32_t seen, rej, cull, eye, emit, rb[6]; std::vector<float> cr; /* per tri: signed screen cross / extent^2, NaN = not evaluated */ };
+struct TriStat { uint32_t seen, rej, cull, eye, emit, rb[6]; std::vector<float> cr; /* per tri: signed screen cross / extent^2, NaN = not evaluated */
+               uint32_t fog240, fogfull; /* D578: emitted verts with vertex fog >= 240 / >= 255; net (ib-ex) in the tristat agg line is the empirical test of the Dam flicker fog hypothesis */ };
 static bool s_ts_on = false;
 static uint32_t s_ts_key = 0xffffffffu;
 static TriStat* s_ts_cur = nullptr;
@@ -1896,6 +1897,7 @@ static unsigned s_ts_events = 0;
 static unsigned s_ts_agg_n = 0, s_ts_agg_loss = 0, s_ts_agg_gain = 0;   /* in-between passes: total / emit < 97% / emit > 103% of exact */
 static long s_ts_agg_net = 0;
 static long s_ts_agg_rej_net = 0, s_ts_agg_cull_net = 0;     /* sum of (ib - ex) */
+static long s_ts_agg_fog240_net = 0, s_ts_agg_fogfull_net = 0;   /* D578: sum of (ib - ex) fog-vertex counts */
 
 /* D578 clipfix: structural test + rewrite of a projection LOAD's clip range.
  * The room load is M = lookat * persp (row vectors) with persp[2][2] = A,
@@ -2190,6 +2192,7 @@ static void gfx_interp_tristat_report(void) {
     for (const auto& kv : ex->room) {
         exT.seen += kv.second.seen; exT.rej += kv.second.rej; exT.cull += kv.second.cull;
         exT.eye += kv.second.eye; exT.emit += kv.second.emit;
+        exT.fog240 += kv.second.fog240; exT.fogfull += kv.second.fogfull;
     }
     for (const TriPass& tp : s_ts_passes) {
         if (&tp == ex || tp.alpha >= 1.0f) {
@@ -2199,6 +2202,7 @@ static void gfx_interp_tristat_report(void) {
         for (const auto& kv : tp.room) {
             ibT.seen += kv.second.seen; ibT.rej += kv.second.rej; ibT.cull += kv.second.cull;
             ibT.eye += kv.second.eye; ibT.emit += kv.second.emit;
+            ibT.fog240 += kv.second.fog240; ibT.fogfull += kv.second.fogfull;
         }
         /* worst rooms: most emitted triangles lost vs the exact pass */
         uint32_t worst[3] = { 0, 0, 0 };
@@ -2220,6 +2224,8 @@ static void gfx_interp_tristat_report(void) {
         s_ts_agg_net += (long)ibT.emit - (long)exT.emit;
         s_ts_agg_rej_net += (long)ibT.rej - (long)exT.rej;
         s_ts_agg_cull_net += (long)ibT.cull - (long)exT.cull;
+        s_ts_agg_fog240_net += (long)ibT.fog240 - (long)exT.fog240;
+        s_ts_agg_fogfull_net += (long)ibT.fogfull - (long)exT.fogfull;
         if (ibT.emit * 100 < exT.emit * 97) {
             s_ts_agg_loss++;
         } else if (ibT.emit * 100 > exT.emit * 103) {
@@ -3173,7 +3179,8 @@ static void gfx_sp_vertex(size_t n_vertices, size_t dest_index, const Vtx* verti
              * GE_FOGPIXEL=1 (D540): the GPU gets fog * w (z*mul + w*off,
              * linear in clip space) and the shader divides by w -- exact
              * per-pixel fog. The D503 full-fog snap is opt-in (GE_FOGSNAP=1). */
-            d->fog_n = gfx_fog_vertex ? d->fog : d->z * rsp.fog_mul + d->w * rsp.fog_offset;
+            d->fog_n = gfx_fog_vertex ? d->fog
+                                      : d->z * rsp.fog_mul + d->w * rsp.fog_offset;
         } else {
             d->fog = rdp.fog_color.a;
             d->fog_n = gfx_fog_vertex ? d->fog : d->fog * d->w;
@@ -3894,6 +3901,14 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
         float z = vi->z, w = vi->w;
         if (clip_parameters.z_is_from_0_to_1) {
             z = (z + w) / 2.0f;
+        }
+        if (ts && (rsp.geometry_mode & G_FOG)) {   /* D578: fog census of what actually reaches GL */
+            if (vi->fog >= 240) {
+                ts->fog240++;
+                if (vi->fog >= 255) {
+                    ts->fogfull++;
+                }
+            }
         }
 
         buf_vbo[buf_vbo_len++] = vi->x;
@@ -6221,10 +6236,12 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n) {
         if (now - s_dg_t0 >= std::chrono::seconds(10)) {
             s_dg_t0 = now;
             if (s_ts_agg_n > 0) {
-                dg_log("D578 TRISTAT agg: %u in-between passes, emit<97%%: %u, emit>103%%: %u, net emit (ib-ex) %ld, net rej %ld, net cull %ld",
-                       s_ts_agg_n, s_ts_agg_loss, s_ts_agg_gain, s_ts_agg_net, s_ts_agg_rej_net, s_ts_agg_cull_net);
+                dg_log("D578 TRISTAT agg: %u in-between passes, emit<97%%: %u, emit>103%%: %u, net emit (ib-ex) %ld, net rej %ld, net cull %ld, net fog240 %ld, net fogfull %ld",
+                       s_ts_agg_n, s_ts_agg_loss, s_ts_agg_gain, s_ts_agg_net, s_ts_agg_rej_net, s_ts_agg_cull_net,
+                       s_ts_agg_fog240_net, s_ts_agg_fogfull_net);
                 s_ts_agg_n = s_ts_agg_loss = s_ts_agg_gain = 0;
                 s_ts_agg_net = s_ts_agg_rej_net = s_ts_agg_cull_net = 0;
+                s_ts_agg_fog240_net = s_ts_agg_fogfull_net = 0;
             }
             if (s_dg_passes > 0) {
                 dg_log(
