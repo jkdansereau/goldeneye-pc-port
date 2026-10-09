@@ -457,3 +457,4 @@ D598,RESOLVED,"arm64 macOS gameplay is ""a bit choppy"" on heavy levels (Cradle-
 D599,FIXED,arm64 macOS: SIGBUS (signal 10) the moment a game controller is connected —,FIXED 2026-10-08 (macos branch; Mac M3 re-run with a connected Xbox pad:
 D600,FIXED,VSync-on frame pacing:,FIXED 2026-10-08 (macos branch; Mac M3:
 D601,FIXED,"Long-session hang at stage load (macOS playtest, Archives):","FIXED 2026-10-08, live confirmation owed (macos branch; #ifdef PORT guard, D152/D285 class; evidence = live lldb read of the hung process)"
+D602,OPEN,macOS end-credits SIGBUS:,"MITIGATED 2026-10-08, OPEN (macos branch; langGet returns NULL for offset > 1 MiB and logs the bank state once as D602:; needs one natural-flow re-trigger to diagnose)"

@@ -18702,6 +18702,7 @@ prerequisite for a meaningful dam gate, and is owed with Task 4.
 | D599 | **arm64 macOS: SIGBUS (signal 10) the moment a game controller is connected — `padTabPub` was declared `SDL_atomic_t` (4 bytes) but accessed through `SDL_AtomicGetPtr/SetPtr((void **)&padTabPub)` (8-byte atomic pointer ops). On arm64 the 4-byte-aligned object faults in the 8-byte atomic; on x86 it silently overlaps the adjacent `padTabSig`. Port-layer fix: declare it `void *`.** — full `## D599` entry at file tail | **FIXED 2026-10-08** (macos branch; Mac M3 re-run with a connected Xbox pad: menu + Dam clean, pad table rebuilds; Windows/Linux builds not re-run) |
 | D600 | **VSync-on frame pacing: the 60 Hz VI retrace tick is a free-running wall-clock pacemaker (16666 us, ~40 ppm fast) not locked to the display vblank, so its phase slides against the blocking swap (~7 min beat on a 60.000 Hz panel); when it lands in the render+swap window every frame is late, the tick gate skips, and fps stays at 40-50 until the phase slides back. Random start phase per launch = a restart re-rolls it. Port-layer fix: first-order phase lock of the tick to the swap-return time.** — full `## D600` entry at file tail | **FIXED 2026-10-08** (macos branch; Mac M3: 11000-frame Cradle run flat 16.67 ms / swap-pace flat 13.6 ms, no creep; Windows: guard self-disables where the swap does not block, baseline unchanged; live-playtest confirmation owed; resolves D598) |
 | D601 | **Long-session hang at stage load (macOS playtest, Archives): the active sound-state list (`D_800243E4.node`) became cyclic, so `sndSetSfxSlotVolume`'s walk in `lvlStageLoad` never ends (game thread live-spins, audio thread contends, watchdog fires, black screen). Cause: unsynchronised list mutation between the game thread and amMain — `sndSetupSound` read the free-list head BEFORE taking the interrupt section, and `sndUnlinkClearSound` mutated both lists with NO section.** — full `## D601` entry at file tail | **FIXED 2026-10-08, live confirmation owed** (macos branch; `#ifdef PORT` guard, D152/D285 class; evidence = live lldb read of the hung process) |
+| D602 | **macOS end-credits SIGBUS: `bondviewRenderCredits` -> `textMeasure` faulted on `langGet()` result = bank + 0x721E08F2 (garbage slot offset in a loaded text bank), at the START of the credits in a ~1 h natural session; the same Cuba stage booted fresh (`-level_54`) renders the whole cast roll correctly on the Mac. ROOT CAUSE NOT FOUND — mitigated with an impossible-offset guard + one-shot diagnostic.** — full `## D602` entry at file tail | **MITIGATED 2026-10-08, OPEN** (macos branch; `langGet` returns NULL for offset > 1 MiB and logs the bank state once as `D602:`; needs one natural-flow re-trigger to diagnose) |
 
 ## D584: arena-start leg fixed; next arm64 truncation family is the D441 s32-held DRAM pointer slots — PARTIAL 2026-10-07 (macos branch)
 
@@ -20004,4 +20005,48 @@ alternative not taken: a bounded walk / cycle guard in `sndSetSfxSlotVolume` wou
 future corruption rather than prevent it.
 
 **Status: FIXED 2026-10-08 (macos branch; live confirmation owed).**
+
+## D602: end-credits crash on bad language-bank slot offset (macOS natural session) — MITIGATED, root cause OPEN (2026-10-08, macos branch)
+
+**Symptom.** Maintainer's ~1 h natural macOS session (206,700 rendered frames), cleared the
+campaign through Cradle, then SIGBUS at the start of the end credits, before the cast roll.
+`ge007.crash.log`: SIGNAL 10, fault addr `0x1000e236b67a` (= window base + 0xE236B67A), leaf
+callee of `bondviewRenderCredits.part.0+444` (the `textMeasure` read of the `langGet()` result).
+Registers show a valid bank pointer (`0x10007018ad88`); the string pointer is bank +
+`0x721E08F2`, i.e. the slot-table entry read from the loaded bank is not a plausible offset.
+
+**What is known.**
+- `langGet(slot)` = bank pointer + `table[slot & 0x3FF]`. The bank is mapped (it passes the D129 /
+  D573 `portAddrIsMapped` check); the table entry is garbage. Real text banks are a few KiB.
+- Bank 20 = `Llen` (the Cuba bank); the credits entries use text ids in that range. Table entries
+  are byte-swapped in place after load by `romdataFixupLangBank`, which STOPS at the first entry
+  that looks invalid (`v != 0 && (v <= i*4 || v >= blobSize)`) and trusts
+  `resource_lookup_data_array[idx].poolRemaining` as the blob size — a partial fixup (or a
+  slot id past the table, or a stale/overwritten bank) would give exactly this garbage.
+- A fresh `-level_54` boot on the Mac (and Windows, 20000 frames) is clean: the Mac cast roll
+  ("Starring 007 James Bond", "Guest Star Oddjob", "Also Featuring General Arkady Ourumov")
+  renders with correct text, so the bank/fixup work on a cold start. The failing state is
+  specific to a long session / the natural level flow (earlier stage banks loaded and freed in the
+  same process).
+- Not yet known: whether it is Mac-only, and which of the three mechanisms above it is.
+
+**Mitigation (src/game/language.c, `#ifdef PORT`, same file/precedent as D129, D456, D573).**
+`langGet` returns NULL (a missing string, which callers already handle) when the table entry
+exceeds 1 MiB, instead of handing `textMeasure` a wild pointer; and it logs ONCE, as
+`D602: langGet(0x...) bank N (name) slot S offset 0x... is impossible; bank=... poolRemaining=...
+tbl[0..3]=... tbl[slot-1..slot+1]=...`. Valid lookups are unchanged (verified: bare Cuba cast roll
+frames, no `D602` line). Worst case the affected credit lines are blank instead of a crash.
+
+**Owed.** Re-trigger via the natural flow (finish a level, then the credits; or in a long session
+pick Cuba from the unlocked mission list) and read the `D602:` line: `poolRemaining`
+and `tbl[...]` say whether the fixup stopped early, the slot is past the table, or the bank was
+overwritten. Then fix the real cause (and decide whether the guard stays).
+
+**Follow-up (2026-10-08, maintainer, guarded build, ~16k-frame session):** the end credits
+roll normally where the 1 h session crashed. The log has NO `D602:` line and no crash log, so
+the guard was not exercised: the original fault did not recur on this shorter flow. This
+neither confirms the guard nor explains the crash; the failing bank state still needs a
+long-session / natural-flow repro. The guard stays as a safety net.
+
+**Status: MITIGATED 2026-10-08, OPEN (root cause owed).**
 

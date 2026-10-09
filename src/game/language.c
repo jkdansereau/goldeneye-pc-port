@@ -10,6 +10,7 @@
 #include "romdata.h"
 #ifdef PORT
 #include "envflag.h"   /* cached getenv for hot-path probes */
+#include "system.h"   /* sysLogPrintf: D602 one-shot diagnostic */
 #endif
 #include "portaddr.h" /* MACOS-ADDR-WINDOW/M2: DRAM window base */
 extern resource_lookup_data_entry resource_lookup_data_array[]; /* ob.c */
@@ -445,6 +446,36 @@ u8 * langGet(s32 slotID)
     }
 #endif
     u32 textslot_offset = textbank_ptr[slotID & 0x03FF]; /* load the textbank ptr table then get the slot's offset */
+
+#ifdef PORT
+    /* D602: a text bank is a few KiB and every valid slot offset is below its
+     * size, so an offset this large is never a real slot: the table entry is
+     * garbage (bank only partly fixed up by romdataFixupLangBank, a slot id
+     * past the end of the table, or a stale/overwritten bank). Observed live
+     * on macOS at the start of the end credits (bondviewRenderCredits ->
+     * textMeasure faulted on bank + 0x721E08F2). Return NULL like a missing
+     * string instead of handing textMeasure a wild pointer, and log the bank
+     * state ONCE so the next occurrence is diagnosable. */
+    if (textslot_offset > 0x100000u) {
+        static int s_d602Logged = 0;
+        if (!s_d602Logged) {
+            s_d602Logged = 1;
+            s32 bank = slotID >> 10;
+            const char *bname = (const char *)LnameX_lookuptable[bank][j_text_trigger];
+            s32 fidx = bname ? fileGetIndex((char *)bname) : -1;
+            sysLogPrintf(LOG_ERROR,
+                "D602: langGet(0x%X) bank %d (%s) slot %d offset 0x%X is impossible; bank=%p poolRemaining=%u "
+                "tbl[0..3]=%08X %08X %08X %08X tbl[slot-1..slot+1]=%08X %08X %08X -- returning NULL",
+                (unsigned)slotID, (int)bank, bname ? bname : "?", (int)(slotID & 0x3FF), (unsigned)textslot_offset,
+                (void *)textbank_ptr, fidx >= 0 ? (unsigned)resource_lookup_data_array[fidx].poolRemaining : 0u,
+                (unsigned)textbank_ptr[0], (unsigned)textbank_ptr[1], (unsigned)textbank_ptr[2], (unsigned)textbank_ptr[3],
+                (slotID & 0x3FF) ? (unsigned)textbank_ptr[(slotID & 0x3FF) - 1] : 0u,
+                (unsigned)textbank_ptr[slotID & 0x3FF],
+                (unsigned)textbank_ptr[(slotID & 0x3FF) + 1]);
+        }
+        return NULL;
+    }
+#endif
 
 #ifdef PORT
     /* D456: rebuild the result at pointer width; a u32 here truncates any arena address >= 4 GiB. */
