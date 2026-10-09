@@ -8917,7 +8917,7 @@ void mp_respawn_handler(void)
     start_stan = g_Startpad[var_v1]->stan;
 
 #ifdef PORT
-    stan_height = bondviewYPositionRelated((StandTile *)(uintptr_t)(u32)(start_stan), start_pos.x, start_pos.z);  /* D441: zero-extend s32-held DRAM ptr */
+    stan_height = bondviewYPositionRelated(start_stan, start_pos.x, start_pos.z);  /* D604: start_stan is a StandTile* under PORT; the D441 (u32) cast truncated it */
 #else
     stan_height = bondviewYPositionRelated(start_stan, start_pos.x, start_pos.z);
 #endif
@@ -8936,7 +8936,7 @@ void mp_respawn_handler(void)
 #endif
 
 #ifdef PORT
-    change_player_pos_to_target(&g_CurrentPlayer->field_488, &start_pos, (StandTile *)(uintptr_t)(u32)(start_stan));  /* D441: zero-extend s32-held DRAM ptr */
+    change_player_pos_to_target(&g_CurrentPlayer->field_488, &start_pos, start_stan);  /* D604 */
 #else
     change_player_pos_to_target(&g_CurrentPlayer->field_488, &start_pos, start_stan);
 #endif
@@ -8948,7 +8948,7 @@ void mp_respawn_handler(void)
     g_CurrentPlayer->prop->pos.y = g_CurrentPlayer->bondprevpos.y = start_pos.f[1];
     g_CurrentPlayer->prop->pos.z = g_CurrentPlayer->bondprevpos.z = start_pos.f[2];
 #ifdef PORT
-    g_CurrentPlayer->prop->stan = (StandTile *)(uintptr_t)(u32)(start_stan);  /* D441: zero-extend s32-held DRAM ptr */
+    g_CurrentPlayer->prop->stan = start_stan;  /* D604 */
 #else
     g_CurrentPlayer->prop->stan = start_stan;
 #endif

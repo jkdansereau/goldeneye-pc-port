@@ -459,3 +459,4 @@ D600,FIXED,VSync-on frame pacing:,FIXED 2026-10-08 (macos branch; Mac M3:
 D601,FIXED,"Long-session hang at stage load (macOS playtest, Archives):","FIXED 2026-10-08, live confirmation owed (macos branch; #ifdef PORT guard, D152/D285 class; evidence = live lldb read of the hung process)"
 D602,OPEN,macOS end-credits SIGBUS:,"MITIGATED 2026-10-08, OPEN (macos branch; langGet returns NULL for offset > 1 MiB and logs the bank state once as D602:; needs one natural-flow re-trigger to diagnose)"
 D603,FIXED,"arm64 macOS multiplayer (2P, stage 38) SIGSEGV in modelSetAnimFrame via playerTick:","FIXED 2026-10-08, live confirmation owed (macos branch; identity at PORT_ADDR_BASE==0; headless 2/3/4P + solo smoke clean but the death/firing-animation path is not reachable headlessly)"
+D604,FIXED,arm64 macOS multiplayer respawn SIGSEGV:,"FIXED 2026-10-08, live confirmation owed (macos branch; identity at PORT_ADDR_BASE==0; disassembly confirms a 64-bit load now)"

@@ -18704,6 +18704,7 @@ prerequisite for a meaningful dam gate, and is owed with Task 4.
 | D601 | **Long-session hang at stage load (macOS playtest, Archives): the active sound-state list (`D_800243E4.node`) became cyclic, so `sndSetSfxSlotVolume`'s walk in `lvlStageLoad` never ends (game thread live-spins, audio thread contends, watchdog fires, black screen). Cause: unsynchronised list mutation between the game thread and amMain — `sndSetupSound` read the free-list head BEFORE taking the interrupt section, and `sndUnlinkClearSound` mutated both lists with NO section.** — full `## D601` entry at file tail | **FIXED 2026-10-08, live confirmation owed** (macos branch; `#ifdef PORT` guard, D152/D285 class; evidence = live lldb read of the hung process) |
 | D602 | **macOS end-credits SIGBUS: `bondviewRenderCredits` -> `textMeasure` faulted on `langGet()` result = bank + 0x721E08F2 (garbage slot offset in a loaded text bank), at the START of the credits in a ~1 h natural session; the same Cuba stage booted fresh (`-level_54`) renders the whole cast roll correctly on the Mac. ROOT CAUSE NOT FOUND — mitigated with an impossible-offset guard + one-shot diagnostic.** — full `## D602` entry at file tail | **MITIGATED 2026-10-08, OPEN** (macos branch; `langGet` returns NULL for offset > 1 MiB and logs the bank state once as `D602:`; needs one natural-flow re-trigger to diagnose) |
 | D603 | **arm64 macOS multiplayer (2P, stage 38) SIGSEGV in `modelSetAnimFrame` via `playerTick`: the player body-model animation pointer `anim` (an `s32` holding an N64-form address) was zero-extended `(uintptr_t)(u32)(anim)` — D441's base-0 tier — instead of re-based with `PORT_N64PTR`, so `modelSetAnimation` got the bare `0x707b2658`. §A1 s32-slot class, D587/D595 sibling.** — full `## D603` entry at file tail | **FIXED 2026-10-08, live confirmation owed** (macos branch; identity at PORT_ADDR_BASE==0; headless 2/3/4P + solo smoke clean but the death/firing-animation path is not reachable headlessly) |
+| D604 | **arm64 macOS multiplayer respawn SIGSEGV: `mp_respawn_handler` kept the spawn pad's `stan` in a `StandTile *` local (PORT) but three D441 casts `(uintptr_t)(u32)(start_stan)` truncated that 64-bit pointer to 32 bits, dropping the window base; `bondviewYPositionRelated` then dereferenced bare `0x7016ff30`. (My D603 audit had wrongly called these casts a no-op.)** — full `## D604` entry at file tail | **FIXED 2026-10-08, live confirmation owed** (macos branch; identity at PORT_ADDR_BASE==0; disassembly confirms a 64-bit load now) |
 
 ## D584: arena-start leg fixed; next arm64 truncation family is the D441 s32-held DRAM pointer slots — PARTIAL 2026-10-07 (macos branch)
 
@@ -20077,11 +20078,44 @@ for a real player, e.g. death/firing group) is not reached by idle or fire-only 
 re-test (including dying) is the confirmation.
 
 **Audit of the remaining D441 `(uintptr_t)(u32)` sites (not changed).** `bondview2.c:8920/8939/8951`
-act on a `StandTile *` local under PORT (no-op). `model.c:6322` verified Mac-safe (D587 audit);
+were judged "a `StandTile *` local, no-op" — **WRONG, see D604**: `(u32)` of a pointer truncates. `model.c:6322` verified Mac-safe (D587 audit);
 `objecthandler_2.c` (GDL diff arithmetic), `rsp.c` (output buffer), `mema.c:582` and
 `model.c:6028` run on every solo level on the Mac. **`chrprop.c:1311`** (`shotdata->hits[i].unk44`,
 a ModelNode pointer stored in an s32) and `front.c:8620` (menu video buffer) were not proven reached
 and are the next suspects if a similar bare-`0x70xxxxxx` fault appears.
+
+**Status: FIXED 2026-10-08 (macos branch; live confirmation owed).**
+
+## D604: macOS multiplayer (re)spawn crash — `(u32)` cast truncates a pointer-typed `start_stan` — FIXED 2026-10-08 (macos branch; live confirmation owed)
+
+**Symptom.** Maintainer, live 2P (`D416 split=1 players=2 stage=38`, P1 keyboard/mouse + 1
+controller): SIGSEGV (11) on pressing Enter as P1, fault addr `0x7016ff36` (x0 = `0x7016ff30`, a
+bare N64-form address), backtrace `mp_respawn_handler + 200 <- maybe_mp_interface <- lvlRender`.
+(Entered after D603 fixed the preceding `modelSetAnimFrame` crash in `playerTick`.)
+
+**Cause.** `src/game/bondview2.c` `mp_respawn_handler` declares, under PORT, `StandTile *start_stan`
+(correct: `PadRecord.stan` is a host pointer at pad+0x30). Three consumers still carried the D441
+casts written for an `s32` local — `(StandTile *)(uintptr_t)(u32)(start_stan)`. Applied to a
+**pointer**, `(u32)` TRUNCATES to the low 32 bits, then zero-extends: the arm64 window base
+(16 TiB) is lost and `bondviewYPositionRelated` / `change_player_pos_to_target` /
+`prop->stan` receive a bare `0x70xxxxxx`. Disassembly of the crashing build shows it:
+`ldr w21, [x0, #0x30]` (32-bit load of the pointer). Identity on Windows/Linux (base 0) so it never
+showed there. The solo twin in `bondview_r.c` has no such casts, which is why only multiplayer
+respawn hit it.
+
+**Fix.** Use `start_stan` directly at all three sites (`#ifdef PORT` branches only). Rebuilt
+disassembly: `ldr x21, [x0, #0x30]`. **Lesson / audit rule:** a D441 `(uintptr_t)(u32)(x)` cast is only
+correct when `x` is an `s32`/`u32` slot (zero-extend, base-0 tier). On a pointer-typed operand it is a
+truncation. The D603 audit (and the D587 handoff list) classed these by "s32-held" without checking
+the operand type; the other sites were re-checked by type: `chrprop.c:1311` (`s32 unk44` param ->
+ModelNode*, N64-form: needs `PORT_N64PTR` if ever dereferenced on the Mac; not reached yet),
+`front.c:8620` (`s32` menu video buffer, not read by the GL port), `rsp.c:251/256` (`s32` output
+buffer bounds, unused by the software RSP), `mema.c:582` and `model.c:6028` (`s32` slots, run
+every level). No other pointer-typed operand under a `(u32)` cast was found.
+
+**Verification.** Windows build clean; Mac rebuilt: 2P and 4P headless 2000 frames rc 0, no crash.
+**The faulting path is a respawn (press Enter after dying in MP) and is not reachable headlessly**;
+the disassembly (64-bit load) plus the maintainer's live 2P retest (die, press Enter) is the proof.
 
 **Status: FIXED 2026-10-08 (macos branch; live confirmation owed).**
 
