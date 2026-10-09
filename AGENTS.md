@@ -39,7 +39,7 @@ stale, fix the site page (or the fact upstream, as its own task).
 ## Non-negotiables
 
 1. **N64 build untouched.** `Makefile`, `tools/`, `rsp/`, `ld/` belong to the N64 build. Never modify them for the PC port.
-2. **Game logic is unmodified.** The decomp's control flow and behavior are ground truth for 1:1 fidelity — never change them. All N64 *hardware* dependencies are satisfied by the `port/` layer; if a game file seems to need a behavioral change, stop and check the exception below before assuming the fix belongs in `port/`. **Diagnosis is never restricted — only the fix.** Trace a bug as deep into `src/game` state as the evidence leads, and name the exact struct/field/logic responsible, before deciding which of three buckets it falls in (full framing: `docs/dev-process.md`). **Narrow exception (ABI/layout only):** the 32→64-bit pointer-width transition forces a small class of mechanical, semantics-preserving edits that cannot be isolated in `port/` — **any struct-layout or pointer-width-driven misread caused by 32→64-bit widening**, whether in a ROM-serialized record (a struct with a 32-bit-pointer field misaligns when read as 64-bit) or a **live runtime struct/union** (a raw-byte offset alias into a union arm whose true field shifted because an earlier member in the same union widened — the D209/D210/D255 pattern; see `docs/porting-notes.md` §A1 for the full catalogue and its diagnostic tells). These follow the PD ground-truth pattern (store the embedded address as `u32` and cast to a real pointer at the use site; or read the correctly-named/typed field instead of a raw-offset/mistyped alias), change no logic or behavior, and are each documented in `docs/dev/findings.md` §F/D3x, cross-tagged to §A1 where that pattern applies. **A genuine behavioral difference** — the decomp's byte-identical code, given verified-correct inputs, still diverging from real N64 behavior — is not covered by this exception and requires the rule-2 sign-off procedure (`docs/dev-process.md`) before any `src/game` edit. No other game-code edits are permitted.
+2. **Game logic is unmodified.** The decomp's control flow and behavior are ground truth for 1:1 fidelity — never change them. All N64 *hardware* dependencies are satisfied by the `port/` layer; if a game file seems to need a behavioral change, stop and check the exception below before assuming the fix belongs in `port/`. **Diagnosis is never restricted — only the fix.** Trace a bug as deep into `src/game` state as the evidence leads, and name the exact struct/field/logic responsible, before deciding which of three buckets it falls in (full framing: `docs/dev-process.md`). **Narrow exception (ABI/layout only):** the 32→64-bit pointer-width transition forces a small class of mechanical, semantics-preserving edits that cannot be isolated in `port/` — **any struct-layout or pointer-width-driven misread caused by 32→64-bit widening**, whether in a ROM-serialized record (a struct with a 32-bit-pointer field misaligns when read as 64-bit) or a **live runtime struct/union** (a raw-byte offset alias into a union arm whose true field shifted because an earlier member in the same union widened — the D209/D210/D255 pattern; see `docs/porting-notes.md` §A1 for the full catalogue and its diagnostic tells). These follow the PD ground-truth pattern (store the embedded address as `u32` and cast to a real pointer at the use site; or read the correctly-named/typed field instead of a raw-offset/mistyped alias), change no logic or behavior, and are each documented in `docs/dev/findings.md` §F/D3x, cross-tagged to §A1 where that pattern applies. **A genuine behavioral difference** — the decomp's byte-identical code, given verified-correct inputs, still diverging from real N64 behavior — is not covered by this exception and requires the rule-2 sign-off procedure (`docs/dev-process.md`) before any `src/game` edit.  **Capacity-only exception (user-approved 2026-09-28, D413):** raising a compiled table/array/pool capacity (or making it a pointer to the unchanged ROM array) so a drop-in mod can exceed vanilla limits is permitted under `#ifdef PORT` when vanilla behavior is provably identical (same initial contents, same constants without a mod, e.g. `rommodTextureCap()`, `g_MaxProps`, `STAN_MAX_ROOMS`) and it is documented in `docs/dev/findings.md`. No control-flow change. No other game-code edits are permitted.
 3. **Region macros mirror the Makefile.** `CMakeLists.txt` `REGION_DEFS` must match the N64 Makefile's per-region macro set exactly (finding A1). Divergence = silent branch divergence + link failures.
 4. **`src/libultrare/Makefile.libultrare` is ground truth** for original-vs-Rare libultra files (finding B3). The PC build compiles: `libultra/audio`, `libultrare/audio` (drvrNew/env/reverb), `libultra/gu`, and `libultrare/io/vitbl.c` only. All other `io/` + `os/` files are excluded and shimmed in `port/src/libultra.c`.
 5. **`rsp/graphics/gmain.s` is the RSP ground truth** — the authoritative reference for which GBI commands GE emits (modified fast3d, 1545 lines). We do not run it on PC; `port/fast3d/` replaces it. Use it to validate the software RSP's command decoding and the custom CC/RM modes.
@@ -84,19 +84,6 @@ mostly agent-authored.
    README Legal section must name every rights holder the game's trademarks
    implicate. Rewriting pushed history (squash) needs explicit maintainer
    consent, and any such report states the remote + branch it applies to.
-7. **Squashes and history rebuilds must not erase contributor PRs.** Release
-   lines may squash *our own* work, but every contributor PR whose content
-   shipped gets a zero-diff record merge at its timeline position (merge
-   commit with the PR head as second parent, tree unchanged) so the PR shows
-   as merged and the contributor's commits stay reachable in public history
-   with their authorship. If the PR's base is a stale internal branch, merge
-   it there via `gh pr merge` so the badge is true; GitHub refuses a base
-   change to a branch that already contains the head. Superseded/reworked
-   PRs are never merged — comment + let the author close. Before force-
-   pushing a rewritten release branch: back up the pushed tip to Forgejo
-   (`backup/<branch>-pre-rebuild-<date>`), pass a byte-identical tree-diff
-   gate against the old tip, re-run CI, and note the rebuild in any open
-   issue that tells people to build the branch.
 
 ## Critical files
 
@@ -189,6 +176,13 @@ Needs CMake + SDL2 + zlib + OpenGL, and must run from the MSYS2 MINGW64 shell
    and FATAL_ERRORs instead of emitting an untagged binary. Existing build
    dirs are unaffected (value already cached); a dir configured before the
    fix picks up x86_64 on its next in-place reconfigure.
+   **Stale-binary tell (2026-09-28):** when the re-exec guard fails, `build-pc.sh`
+   can still print `==> Building` / `[1/1] Linking` / `==> Done.` while the exe is
+   NOT rebuilt (cmake never ran). Never trust that output. After any build,
+   check the exe mtime (`ls -la build-pc/ge007*.exe`) and, for a new env probe,
+   `grep -c <GE_PROBE_NAME> build-pc/ge007*.exe` must be >= 1. The output name
+   is `ge007..exe` or `ge007.x86_64.exe` depending on the build path; a stale
+   sibling of the other name can sit beside the fresh one, so run the newest.
 2. **`cannot open output file ge007.x86_64.exe: Permission denied`.** A
    **running** `ge007.x86_64.exe` locks the output file (Windows rule; you
    can't relink over a live PE). Check with `Get-Process | Where-Object {

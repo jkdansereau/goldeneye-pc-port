@@ -1,9 +1,4 @@
 #include <ultra64.h>
-#if defined(PORT)
-#include "portaddr.h"
-#else
-#define PORT_N64PTR(T, x) ((T *)(x))
-#endif
 #include <limits.h>
 #include <assets/animationtable_data.h>
 #include <random.h>

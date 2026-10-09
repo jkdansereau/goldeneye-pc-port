@@ -21,7 +21,7 @@
 #include <libaudio.h>
 #include "synthInternals.h"
 #include <os.h>
-#if defined(PLATFORM_64BIT)
+#if defined(__x86_64__)
 #endif
 #include "include/assert.h"
 

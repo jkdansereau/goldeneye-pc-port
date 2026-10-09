@@ -208,8 +208,3 @@ docs/media/*.mp4
 
 # mod-loader tool build artifacts
 /tools_pc/modpatch/modpatch.exe
-
-# demo harness data (tools_pc/demobatch.sh): personal recordings + run output
-demos/
-demobatch/
-levelbench/

@@ -12,6 +12,11 @@
 
 //D:8003A228                     .globl PitemZ_entries
 #include <assets/obseg/prop/propItemModelFileRecord.inc.c>
+#ifdef PORT
+/* Mod-loader M1: see chrobjdata.h. Vanilla = the ROM table, exact size. */
+ItemModelFileRecord *PitemZ_entries = PitemZ_entries_rom;
+s32 g_PitemZCount = ARRAYCOUNT(PitemZ_entries_rom);
+#endif
 
 #if defined(VERSION_EU)
 #include <assets/obseg/prop/propExplosionDetailsRecords-eu.inc.c>

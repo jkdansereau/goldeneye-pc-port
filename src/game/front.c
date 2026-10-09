@@ -38,6 +38,9 @@
 #include "assets/obseg/text/LtitleE.h"
 #include "matrixmath.h"
 #include "bg.h"
+#if defined(PORT)
+#include "rommod.h"   /* mod-loader M1: capacity-class texture cap */
+#endif
 #ifdef PORT
 #include <stdio.h>
 #include "romdata.h" /* D178: briefing-segment byte-order fixup */
@@ -51,10 +54,6 @@
 #include "model.h"
 #ifdef PORT
 #include "hudaspect.h"   /* D335 front-end pillarbox under native widescreen */
-#include "portaddr.h"
-#else
-/* N64 build: the port address window is the identity (see port_addr.h). */
-#define PORT_N64PTR(T, x) ((T *)(x))
 #endif
 
 
@@ -996,8 +995,8 @@ Gfx *frontPrintText(Gfx *gdl, s32 *x, s32 *y, s8 *text, s32 second_font_table, s
             x,
             y,
             text,
-            PORT_N64PTR(struct fontchar, second_font_table),
-            PORT_N64PTR(struct font, first_font_table),
+            second_font_table,
+            first_font_table,
             arg6,
             (textglowR.r << 0x18) | (textglowG.r << 0x10) | (textglowB.r << 8) | textglowA.r,
             view_x,
@@ -1012,8 +1011,8 @@ Gfx *frontPrintText(Gfx *gdl, s32 *x, s32 *y, s8 *text, s32 second_font_table, s
             x,
             y,
             text,
-            PORT_N64PTR(struct fontchar, second_font_table),
-            PORT_N64PTR(struct font, first_font_table),
+            second_font_table,
+            first_font_table,
             arg6,
             view_x,
             view_y,
@@ -1525,7 +1524,7 @@ Gfx *display_aligned_white_text_to_screen(Gfx *dl, s32 arg1, s32 arg2, s32 halig
     x = arg1 - ((s32) (halign * sp48) / 2);
     y = arg2 - ((s32) (valign * sp4C) / 2);
 
-    return textRender(dl, &x, &y, text, PORT_N64PTR(struct fontchar, arg6), PORT_N64PTR(struct font, arg7), -1, viGetX(), viGetY(), 0, 0);
+    return textRender(dl, &x, &y, text, arg6, arg7, -1, viGetX(), viGetY(), 0, 0);
 }
 
 
@@ -2157,7 +2156,11 @@ void load_walletbond(void)
             b = (struct ModelNode *)mnode;
             srecord = b->Data;
 
-            arg0 = PORT_N64PTR(Gfx, (s32)srecord->BaseAddr + ((s32)srecord->Primary & 0xffffff));
+#ifdef PORT
+            arg0 = (Gfx_le *)((uintptr_t)srecord->BaseAddr + ((u32)(uintptr_t)srecord->Primary & 0xffffff));
+#else
+            arg0 = (s32)srecord->BaseAddr + ((s32)srecord->Primary & 0xffffff);
+#endif
             bgApplyDynamicCCRMLUT(arg0, NULL, CCRMLUT_WALLETBOND);
         }
     }
@@ -4952,6 +4955,15 @@ void init_menu0f_mpcharsel(void)
     tab_next_highlight = 0;
     tab_start_highlight = 0;
 
+#if defined(PORT)
+    /* Mod-loader M1 (capacity class): a drop-in mod's texture table may
+     * extend past the compiled MAX_TEXTURES; rommodTextureCap() returns the
+     * vanilla cap unchanged without a mod. */
+    u32 mpPhotoTexCap = rommodTextureCap(MAX_TEXTURES - 1);
+#else
+    const u32 mpPhotoTexCap = MAX_TEXTURES - 1;
+#endif
+
     for ( i = 0; i < 64; i += 1)
     {
         s32 selected_photo = mp_chr_setup[i].select_photo;
@@ -4959,25 +4971,25 @@ void init_menu0f_mpcharsel(void)
         // Multiplayer character images are composed of 4 textures.
 
         // upper left
-        if (mpcharselimages[selected_photo * 4 + 0].index < (u32)(MAX_TEXTURES - 1))
+        if (mpcharselimages[selected_photo * 4 + 0].index < mpPhotoTexCap)
         {
             texLoadFromTextureNum(mpcharselimages[selected_photo * 4 + 0].index, 0);
         }
 
         // upper right
-        if (mpcharselimages[selected_photo * 4 + 1].index < (u32)(MAX_TEXTURES - 1))
+        if (mpcharselimages[selected_photo * 4 + 1].index < mpPhotoTexCap)
         {
             texLoadFromTextureNum(mpcharselimages[selected_photo * 4 + 1].index, 0);
         }
 
         // lower left
-        if (mpcharselimages[selected_photo * 4 + 2].index < (u32)(MAX_TEXTURES - 1))
+        if (mpcharselimages[selected_photo * 4 + 2].index < mpPhotoTexCap)
         {
             texLoadFromTextureNum(mpcharselimages[selected_photo * 4 + 2].index, 0);
         }
 
         // lower right
-        if (mpcharselimages[selected_photo * 4 + 3].index < (u32)(MAX_TEXTURES - 1))
+        if (mpcharselimages[selected_photo * 4 + 3].index < mpPhotoTexCap)
         {
             texLoadFromTextureNum(mpcharselimages[selected_photo * 4 + 3].index, 0);
         }
@@ -7450,7 +7462,11 @@ Gfx *constructor_menu0D_missioncomplete(Gfx *DL)
     x = 0x37;
     y = 0xDC;
     DL = frontPrintText(DL, &x, &y, text, ptrFontZurichBoldChars, ptrFontZurichBold, 0xFF, viGetX(), viGetY(), 0, 0);
-    strcpy(stagename, PORT_N64PTR(char, frontGetPlayersFavoriteWeaponInHand(0, 0)));
+#ifdef PORT
+    strcpy(stagename, (char *)frontGetPlayersFavoriteWeaponInHand(0, 0));
+#else
+    strcpy(stagename, frontGetPlayersFavoriteWeaponInHand(0, 0));
+#endif
     if ((array_favweapon[0][0] > 0) && (array_favweapon[0][1] == array_favweapon[0][0]))
     {
         temp = strlen(stagename)-1;
@@ -7815,16 +7831,16 @@ Gfx *constructor_menu16_nocontrollers(Gfx *DL)
     if ((numContCon == 0) || (numContCon == 1) || (numContCon == 2) || (numContCon == 3)) {
         text = langGet(getStringID(LTITLE, TITLE_STR_118_NOCONT)); //NO CONTROLLER IN CONTROLLER SOCKET 1
     }
-    textMeasure(&y2, &x2, PORT_N64PTR(char, text), ptrFontZurichBoldChars, ptrFontZurichBold, 0);
+    textMeasure(&y2, &x2, text, ptrFontZurichBoldChars, ptrFontZurichBold, 0);
     x = 0xDC - (x2 >> 1);
     y = 0x99 - (y2 >> 1);
 #ifdef BUGFIX_R1
     if (j_text_trigger) {
-        DL = textRenderOutlined(DL, &x, &y, PORT_N64PTR(char, text), ptrFontZurichBoldChars, ptrFontZurichBold, -1, 0x8000FF, viGetX(), viGetY(), 0, 0);
+        DL = textRenderOutlined(DL, &x, &y, text, ptrFontZurichBoldChars, ptrFontZurichBold, -1, 0x8000FF, viGetX(), viGetY(), 0, 0);
     }
     else {
 #endif
-        DL = textRender(DL, &x, &y, PORT_N64PTR(char, text), ptrFontZurichBoldChars, ptrFontZurichBold, -1, viGetX(), viGetY(), 0, 0);
+        DL = textRender(DL, &x, &y, text, ptrFontZurichBoldChars, ptrFontZurichBold, -1, viGetX(), viGetY(), 0, 0);
 #ifdef BUGFIX_R1
     }
 #endif
@@ -7833,16 +7849,16 @@ Gfx *constructor_menu16_nocontrollers(Gfx *DL)
     if ((numContCon == 0) || (numContCon == 1) || (numContCon == 2) || (numContCon == 3)) {
         text = langGet(getStringID(LTITLE, TITLE_STR_119_ATTACHCONT)); //PLEASE POWER OFF AND ATTACH A CONTROLLER
     }
-    textMeasure(&y2, &x2, PORT_N64PTR(char, text), ptrFontZurichBoldChars, ptrFontZurichBold, 0);
+    textMeasure(&y2, &x2, text, ptrFontZurichBoldChars, ptrFontZurichBold, 0);
     x = 0xDC - (x2 >> 1);
     y = 0xB1 - (y2 >> 1);
 #ifdef BUGFIX_R1
     if (j_text_trigger) {
-        DL = textRenderOutlined(DL, &x, &y, PORT_N64PTR(char, text), ptrFontZurichBoldChars, ptrFontZurichBold, -1, 0x8000FF, viGetX(), viGetY(), 0, 0);
+        DL = textRenderOutlined(DL, &x, &y, text, ptrFontZurichBoldChars, ptrFontZurichBold, -1, 0x8000FF, viGetX(), viGetY(), 0, 0);
     }
     else {
 #endif
-        DL = textRender(DL, &x, &y, PORT_N64PTR(char, text), ptrFontZurichBoldChars, ptrFontZurichBold, -1, viGetX(), viGetY(), 0, 0);
+        DL = textRender(DL, &x, &y, text, ptrFontZurichBoldChars, ptrFontZurichBold, -1, viGetX(), viGetY(), 0, 0);
 #ifdef BUGFIX_R1
     }
 #endif
@@ -8049,7 +8065,11 @@ void init_menu18_displaycast(void)
 #else
     modelSetAnimPlaySpeed(cast_model, 0.5f, 0);
 #endif
-    modelSetAnimation(cast_model, PORT_N64PTR(ModelAnimation, animation_table_ptrs1[intro_animation_table[randomly_selected_intro_animation].animID]), flip, intro_animation_table[randomly_selected_intro_animation].startframeoffset, intro_animation_table[randomly_selected_intro_animation].playback_speed, 0.0f);
+#ifdef PORT
+    modelSetAnimation(cast_model, (ModelAnimation *)(uintptr_t)(u32)(animation_table_ptrs1[intro_animation_table[randomly_selected_intro_animation].animID]), flip, intro_animation_table[randomly_selected_intro_animation].startframeoffset, intro_animation_table[randomly_selected_intro_animation].playback_speed, 0.0f);  /* D441: zero-extend s32-held DRAM ptr */
+#else
+    modelSetAnimation(cast_model, animation_table_ptrs1[intro_animation_table[randomly_selected_intro_animation].animID], flip, intro_animation_table[randomly_selected_intro_animation].startframeoffset, intro_animation_table[randomly_selected_intro_animation].playback_speed, 0.0f);
+#endif
 
     g_MenuTimer = 0;
     cast_camera_dist_start = ((((f32) ((u32) randomGetNext())) * (1.0f / U32_MAX)) * 80.0f) + 70.0f;

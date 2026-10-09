@@ -55,6 +55,11 @@ OUT_DIR = f"data/pccg-{REGION}"
 TABLE = "assets/obseg/file_resource_table.inc.c"
 # D258: each region has its own ROM layout; read its own filelist
 FILELIST = "scripts/filelist.%s.csv" % {"ntsc-final": "u", "pal-final": "e", "jpn-final": "j"}[REGION]
+# mod-pipeline overrides (modprepare.py): see d43_emit.py
+for _i, _a in enumerate(sys.argv):
+    if _a == "--rom" and _i + 1 < len(sys.argv): ROM_PATH = sys.argv[_i + 1]
+    elif _a == "--filelist" and _i + 1 < len(sys.argv): FILELIST = sys.argv[_i + 1]
+    elif _a == "--out" and _i + 1 < len(sys.argv): OUT_DIR = sys.argv[_i + 1]
 
 if not os.path.exists(ROM_PATH):
     print(f"SKIP: {ROM_PATH} not present in this environment", file=sys.stderr)

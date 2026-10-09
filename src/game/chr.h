@@ -247,9 +247,19 @@ extern point2d D_800309F0;
 extern u32 num_bodies;
 extern u32 num_male_heads;
 extern u32 num_female_heads;
+#ifdef PORT
+/* Mod-loader M1: pointers to the unchanged ROM lists (*_rom in chr.c). The
+ * lists index c_item_entries, so a drop-in mod that reorders the Guard List
+ * brings its own (-1 terminated, any length); port/src/rommod.c repoints
+ * these. Uses only index them / count to -1. */
+extern s32 *list_of_bodies;
+extern s32 *random_male_heads;
+extern s32 *random_female_heads;
+#else
 extern s32 list_of_bodies[];
 extern s32 random_male_heads[];
 extern s32 random_female_heads[];
+#endif
 extern u32 current_random_body;
 extern u32 current_random_male_head;
 extern u32 current_random_female_head;

@@ -33,16 +33,6 @@
 #include "model.h"
 #include "tex.h"
 
-/* MACOS-ADDR-WINDOW/M2: animation_table_ptrs1/2 slots and vtxstore_allocate() results hold
- * N64/window addresses as s32; re-base where they become pointers. Identity at
- * PORT_ADDR_BASE == 0. */
-#if defined(PORT)
-#include "portaddr.h"
-#else
-/* N64 build: the port address window is the identity (see port_addr.h). */
-#define PORT_N64PTR(T, x) ((T *)(x))
-#endif
-
 #ifdef PORT
 #include <stdio.h>
 #include <stdlib.h>
@@ -80,7 +70,7 @@ static s32 d193aAnimIndex(void *anim) {
     s32 i;
     if (anim == NULL) return -1;
     for (i = 0; animation_table_ptrs1[i] != 0; i++) {
-        if (PORT_N64PTR(void, animation_table_ptrs1[i]) == anim) return i;
+        if ((void *)(uintptr_t)(u32)animation_table_ptrs1[i] == anim) return i;
     }
     return -1;
 }
@@ -246,7 +236,11 @@ u32 num_bodies = 0;
 u32 num_male_heads = 0;
 u32 num_female_heads = 0;
 
+#ifdef PORT
+s32 list_of_bodies_rom[] = {   /* see chr.h: list_of_bodies */
+#else
 s32 list_of_bodies[] = {
+#endif
     BODY_Jungle_Commando,BODY_St_Petersburg_Guard,BODY_Russian_Soldier,BODY_Russian_Infantry,
     BODY_Janus_Special_Forces,BODY_Brosnan_Tuxedo,BODY_Boris,BODY_Ourumov,
     BODY_Trevelyan_Janus,BODY_Valentin_,BODY_Xenia,BODY_Baron_Samedi,
@@ -260,7 +254,11 @@ s32 list_of_bodies[] = {
     BODY_Moonraker_Elite_1_Male,BODY_Moonraker_Elite_2_Female,-1,
 };
 
+#ifdef PORT
+s32 random_male_heads_rom[] = {   /* see chr.h: random_male_heads */
+#else
 s32 random_male_heads[] = {
+#endif
     HEAD_Male_Jim,HEAD_Male_Chris,HEAD_Male_Lee,HEAD_Male_Graeme,HEAD_Male_Steve_H,
     HEAD_Male_Neil,HEAD_Male_Robin,HEAD_Male_Des,HEAD_Male_Grant,HEAD_Male_Dave_Dr_Doak,
     HEAD_Male_Karl,HEAD_Male_Alan,HEAD_Male_Pete,HEAD_Male_Martin,HEAD_Male_Mark,
@@ -269,9 +267,18 @@ s32 random_male_heads[] = {
     -1
 };
 
+#ifdef PORT
+s32 random_female_heads_rom[] = {   /* see chr.h: random_female_heads */
+#else
 s32 random_female_heads[] = {
+#endif
     HEAD_Female_Sally,HEAD_Female_Marion_Rosika,HEAD_Female_Mandy,HEAD_Female_Vivien, -1
 };
+#ifdef PORT
+s32 *list_of_bodies = list_of_bodies_rom;
+s32 *random_male_heads = random_male_heads_rom;
+s32 *random_female_heads = random_female_heads_rom;
+#endif
 
 u32 current_random_body = 0;
 u32 current_random_male_head = 0;
@@ -2496,11 +2503,23 @@ s32 chrTick(PropRecord *prop)
     {
         if (D_8002C904)
         {
-            if (PORT_N64PTR(ModelAnimation, animation_table_ptrs1[g_AnimationTablePointerCountRelated]) != PORT_N64PTR(ModelAnimation, 1))
+#ifdef PORT
+            if (((ModelAnimation *)(uintptr_t)(u32)(animation_table_ptrs1[g_AnimationTablePointerCountRelated])) != ((ModelAnimation *)1))  /* D441: zero-extend s32-held DRAM ptr */
+#else
+            if (((ModelAnimation *)animation_table_ptrs1[g_AnimationTablePointerCountRelated]) != ((ModelAnimation *)1))
+#endif
             {
-                if (objecthandlerGetModelAnim(model) != PORT_N64PTR(ModelAnimation, animation_table_ptrs1[g_AnimationTablePointerCountRelated]))
+#ifdef PORT
+                if (objecthandlerGetModelAnim(model) != ((ModelAnimation *)(uintptr_t)(u32)(animation_table_ptrs1[g_AnimationTablePointerCountRelated])))  /* D441: zero-extend s32-held DRAM ptr */
+#else
+                if (objecthandlerGetModelAnim(model) != ((ModelAnimation *)animation_table_ptrs1[g_AnimationTablePointerCountRelated]))
+#endif
                 {
-                    modelSetAnimation(model, PORT_N64PTR(ModelAnimation, animation_table_ptrs1[g_AnimationTablePointerCountRelated]), 0, 0.0f, 0.5f, 0.0f);
+#ifdef PORT
+                    modelSetAnimation(model, (ModelAnimation *)(uintptr_t)(u32)(animation_table_ptrs1[g_AnimationTablePointerCountRelated]), 0, 0.0f, 0.5f, 0.0f);  /* D441: zero-extend s32-held DRAM ptr */
+#else
+                    modelSetAnimation(model, (ModelAnimation *)animation_table_ptrs1[g_AnimationTablePointerCountRelated], 0, 0.0f, 0.5f, 0.0f);
+#endif
                 }
             }
         }
@@ -3433,15 +3452,10 @@ after_opcode:
     }
 
 #ifdef PORT
-    /* PC port (D43/D45): CollisionRelatedNode is a raw vma (u32), not a pointer.
-     * MACOS-BLOODSTAIN: that vma is an N64 address (the port stores window pointers as
-     * 32-bit values, and PORT_ADDR_BASE is 4 GiB-aligned, so the low 32 bits
-     * ARE the N64 address), so it must be re-based like every other
-     * address-carrying field -- a bare cast leaves it as 0x7070_xxxx and the
-     * &relatednode->Data deref below faults. Test the re-based pointer. */
-    relatednode = PORT_N64PTR(ModelNode, ((ModelRoData_DisplayList_CollisionRecord *) node)->CollisionVertices[bestindex].CollisionRelatedNode);
+    /* PC port (D43/D45): CollisionRelatedNode is a raw vma (u32), not a pointer. */
+    relatednode = (ModelNode *)(uintptr_t)((ModelRoData_DisplayList_CollisionRecord *) node)->CollisionVertices[bestindex].CollisionRelatedNode;
 
-    if (relatednode != NULL)
+    if (((ModelRoData_DisplayList_CollisionRecord *) node)->CollisionVertices[bestindex].CollisionRelatedNode != 0)
 #else
     relatednode = (ModelNode *) ((ModelRoData_DisplayList_CollisionRecord *) node)->CollisionVertices[bestindex].CollisionRelatedNode;
 
@@ -3455,7 +3469,7 @@ after_opcode:
 
     if (((ModelRwData_DisplayList_CollisionRecord *) rwdata)->Vertices == ((ModelRoData_DisplayList_CollisionRecord *) node)->Vertices)
     {
-        newvertices = PORT_N64PTR(Vertex, vtxstore_allocate(((ModelRoData_DisplayList_CollisionRecord *) node)->numVertices, 0xcccc, 0, 0));
+        newvertices = (Vertex *) vtxstore_allocate(((ModelRoData_DisplayList_CollisionRecord *) node)->numVertices, 0xcccc, 0, 0);
 
         if (newvertices != NULL)
         {
@@ -3472,7 +3486,7 @@ after_opcode:
 
     if ((relatedrwdata != NULL) && (relatedrwdata->Vertices == relatedrodata->Vertices))
     {
-        newvertices = PORT_N64PTR(Vertex, vtxstore_allocate(relatedrodata->numVertices, 0xcccc, 0, 0));
+        newvertices = (Vertex *) vtxstore_allocate(relatedrodata->numVertices, 0xcccc, 0, 0);
 
         if (newvertices != NULL)
         {

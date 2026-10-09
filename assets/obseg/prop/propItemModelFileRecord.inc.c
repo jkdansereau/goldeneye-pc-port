@@ -1,4 +1,11 @@
+#ifdef PORT
+/* Mod-loader M1: the ROM table under its own name; the game reads it through
+ * the PitemZ_entries pointer (src/game/pobjdata.c), which a drop-in mod can
+ * repoint at a larger table. Contents and size are unchanged. */
+ItemModelFileRecord PitemZ_entries_rom[] = {
+#else
 ItemModelFileRecord PitemZ_entries[] = {
+#endif
     #include <assets/obseg/prop/alarm1/propFileRecord.inc.c>
     #include <assets/obseg/prop/alarm2/propFileRecord.inc.c>
     #include <assets/obseg/prop/explosionbit/propFileRecord.inc.c>

@@ -2,12 +2,6 @@
 //#include <bondtypes.h>
 #include <deb.h>
 #include "stan.h"
-#if defined(PORT)
-#include "portaddr.h"
-#else
-/* N64 build: the port address window is the identity (see port_addr.h). */
-#define PORT_N64PTR(T, x) ((T *)(x))
-#endif
 #include "bg.h"
 #include "chrai.h"
 #include "chr.h"
@@ -40,11 +34,11 @@ struct StanPrefixRecord *stan_prefix;
 s32 dword_CODE_bss_8007B124;
 
 //CODE.bss:8007B128
-StandTile *firststaninroom[139];
+StandTile *firststaninroom[STAN_MAX_ROOMS];
 //CODE.bss:8007B354
 s32 dword_CODE_bss_8007B354;
 //CODE.bss:8007B358 //stan list array
-StanRoomBounds g_StanRoomBounds[139];
+StanRoomBounds g_StanRoomBounds[STAN_MAX_ROOMS];
 //CODE.bss:8007B9DC
 s32 dword_CODE_bss_8007B9DC; //region?
 //CODE.bss:8007B9E0
@@ -279,7 +273,7 @@ void stanBuildRoomData(void)
     dword_CODE_bss_8007B9DC = 0;
 
     // Must remain on one line for matching.
-    for (k = 0; k < 139; k++) firststaninroom[k] = NULL;
+    for (k = 0; k < STAN_MAX_ROOMS; k++) firststaninroom[k] = NULL;
 
     tile = stan_prefix->ptr_firstroom;
 
@@ -3201,7 +3195,11 @@ void stanDetermineEOF(struct StanPrefixRecord *file /* canonically r */, s32 ori
     assert(*r==0);
     #endif
   
-    standTileStart = PORT_N64PTR(StandTile, ((s32)file->ptr_firstroom + delta) - 0x80);
+#ifdef PORT
+    standTileStart = (StandTile *)(((uintptr_t)file->ptr_firstroom + delta) - 0x80);
+#else
+    standTileStart = (StandTile *)(((s32)file->ptr_firstroom + delta) - 0x80);
+#endif
     ptr_firstroom_0 = (s32)file->ptr_firstroom + delta;
     
     newBase = list_of_tilesizes;
@@ -3211,7 +3209,11 @@ void stanDetermineEOF(struct StanPrefixRecord *file /* canonically r */, s32 ori
     {
         do
         {
-            *roomPtr = PORT_N64PTR(void, (s32)(*roomPtr) + delta);
+#ifdef PORT
+            *roomPtr = (void *) ((uintptr_t) (*roomPtr) + delta);
+#else
+            *roomPtr = (void *) ((s32) (*roomPtr) + delta);
+#endif
             roomPtr++;
         }
         while (*roomPtr != NULL);
@@ -3228,7 +3230,11 @@ void stanDetermineEOF(struct StanPrefixRecord *file /* canonically r */, s32 ori
             // Fake but required for matching.
             if (tile->tail.half);
             
-            tile = PORT_N64PTR(StandTile, (s32)tile
+#ifdef PORT
+            tile = (StandTile *)((uintptr_t)tile
+#else
+            tile = (StandTile *)((s32)tile
+#endif
                 + (tileSizes = newBase)[(tile->tail.half >> 0xc) & 0xf]);
         } 
         while (*(s32 *) tile != 0);

@@ -215,6 +215,16 @@ Rotate Image:
 
 #define SFX_RELATED_LEN 8
 #define MAX_PROPS 600
+#ifdef PORT
+/* Mod-loader M1: g_Props reserves PORT_PROPS_CEIL slots, but only g_MaxProps
+ * of them are linked onto the free list (init_load_objpos_table). g_MaxProps
+ * is MAX_PROPS unless a drop-in mod raises it (Setup Editor mods built for
+ * the 8 MB Expansion Pak place more props — GF64 Dam exhausts 600; the mod's
+ * own code raises the pool). Vanilla therefore links exactly 600 slots in
+ * the same order and exhausts exactly as on N64. */
+#define PORT_PROPS_CEIL 4096
+extern s32 g_MaxProps;
+#endif
 #define PTR_LIST_OBJECT_LOOKUP_INDICES_LEN 512
 #define BSS_8007161C_LEN 256
 #define BSS_8007161C_DATA_LEN 16
@@ -224,7 +234,14 @@ Rotate Image:
 #define PROJECTILES_ARR_MAX 20
 #define PROXIMITYARRMAX 30 /*canonical name for max mines*/
 #define EMBEDMENT_ARR_MAX 40
+#ifdef PORT
+/* Mod-loader M1: chraiUpdateOnscreenPropCount() fills this without a bound;
+ * one slot per possible prop + the NULL end makes overflow impossible for
+ * any g_MaxProps (capacity only — vanilla contents are unchanged). */
+#define ONSCREEN_PROP_LIST_LEN (PORT_PROPS_CEIL + 1)
+#else
 #define ONSCREEN_PROP_LIST_LEN 500
+#endif
 
 
 

@@ -62,7 +62,12 @@ u32 num_obj_position_data_entries;
  * 
  * This is g_Vars.props in PD.
 */
+#ifdef PORT
+PropRecord g_Props[PORT_PROPS_CEIL];   /* see g_MaxProps in chrai.h */
+s32 g_MaxProps = MAX_PROPS;
+#else
 PropRecord g_Props[MAX_PROPS];
+#endif
 
 //CODE.bss:80071618
 s16 *RoomPropListBlockIndices;

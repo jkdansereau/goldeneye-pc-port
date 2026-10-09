@@ -2,9 +2,6 @@
 #include <PR/libaudio.h>
 #include <os_extension.h>
 #include "music.h"
-#ifdef PORT
-#include "portaddr.h"
-#endif
 #include "snd.h"
 #ifdef PORT
 #include <stdio.h>
@@ -851,18 +848,6 @@ ALSoundState *sndSetupSound(struct ALBankAlt_s *soundBank, ALSound* sound)
 {
     s32 decayTimeFlag;
     ALKeyMap *keymap = sound->keyMap;
-#ifdef PORT
-    /* D601: the free-list head was read BEFORE the mask was taken. On the PC
-     * sndPlaySfx() runs on the game thread while amMain (a real preemptible
-     * thread) pushes freed states onto the same head via sndUnlinkClearSound;
-     * a stale head here pops a node that is already gone/reused, links one
-     * node into the active list twice and closes it into a cycle (live hang:
-     * Archives stage load, lvlStageLoad -> sndSetSfxSlotVolume walks the
-     * cyclic list forever). Take the section first so the read, the pop and
-     * the relink are one atomic step (the recursive section makes the inner
-     * OS_IM_NONE below a depth++). Concurrency-correctness only. */
-    OSIntMask d601Mask = osSetIntMask(OS_IM_NONE);
-#endif
     ALSoundState *state = (ALSoundState *)D_800243E4.g_sndPlayerSoundStatePtr;
     OSIntMask mask;
 
@@ -919,9 +904,6 @@ ALSoundState *sndSetupSound(struct ALBankAlt_s *soundBank, ALSound* sound)
         state->vol = (u16)0x7fff;
     }
 
-#ifdef PORT
-    osSetIntMask(d601Mask);   /* D601 */
-#endif
     return state;
 }
 
@@ -932,14 +914,6 @@ ALSoundState *sndSetupSound(struct ALBankAlt_s *soundBank, ALSound* sound)
  */
 void sndUnlinkClearSound(ALSoundState *state)
 {
-#ifdef PORT
-    /* D601: this mutates the active list (D_800243E4.node) and the free list
-     * with no section at all, from amMain, while the game thread's
-     * sndSetupSound()/sndSetSfxSlotVolume()/sndPlaySfx() take OS_IM_NONE
-     * around the same lists: the exclusion was one-sided. Same class as D152
-     * (sndSetSfxSlotVolume) and D285 (preempt scan). Concurrency only. */
-    OSIntMask d601Mask = osSetIntMask(OS_IM_NONE);
-#endif
     if (state == (ALSoundState *)D_800243E4.node.next)
     {
         D_800243E4.node.next = state->link.next;
@@ -989,9 +963,6 @@ void sndUnlinkClearSound(ALSoundState *state)
 
         state->state = NULL;
     }
-#ifdef PORT
-    osSetIntMask(d601Mask);   /* D601 */
-#endif
 }
 
 /**

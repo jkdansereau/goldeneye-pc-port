@@ -23,11 +23,11 @@
 
 #include "platform.h"
 #include "system.h"
-#include "portaddr.h"
 #include "config.h"
 #include "updatecheck.h"
 #include "fs.h"
 #include "romdata.h"
+#include "rommod.h" /* mod-loader M1: --mod <name> */
 #include "dram.h"
 #include "video.h"
 #include "audio.h"
@@ -73,7 +73,10 @@ static void portPrintHelp(const char *argv0)
            "                    (removes ge007.eep save and ge007.ini; the\n"
            "                    ini is re-written with defaults on exit)\n"
            "  -level_XX         boot straight into a solo level (per-level\n"
-           "                    memory pools are auto-injected)\n\n"
+           "                    memory pools are auto-injected)\n"
+           "  --mod <name>      play a prepared drop-in mod from\n"
+           "                    data/mods/<name>/ (tools_pc/modprepare.py;\n"
+           "                    no flag = vanilla baseline)\n\n"
            "config: ge007.ini in the data dir (written on first run).\n\n"
            "solo levels (-level_XX):\n", argv0 ? argv0 : "ge007");
     for (size_t i = 0; i < sizeof(kSoloLevels) / sizeof(kSoloLevels[0]); ++i) {
@@ -88,10 +91,6 @@ static void portAtExit(void)
     inputRumbleStopAll();   /* D493: no pad left rumbling after exit */
     videoSaveWindowState();
     configSave();
-    /* D632: release the GPU context while the process is alive (needs the
-     * window state saved first; before any relaunch so the GPU init of the
-     * new instance never overlaps this teardown). */
-    videoTeardownForExit();
     /* D443: Restart game -- runs only on the orderly D344 exit path, after the
      * ini is written, so the new instance reads the saved settings. */
     if (videoRestartRequested()) {
@@ -149,12 +148,6 @@ int main(int argc, char **argv)
                 GE007_ROMID, GE007_VERSION_HASH, GE007_VERSION_CODENAME,
                 GE007_ORIGIN_URL);
 
-    /* Reserve the N64 address-space window before anything else maps or
-     * allocates (macOS: 4 GiB PROT_NONE; elsewhere a no-op). Must precede
-     * crashInit so the reservation is in place for every later stage, and any
-     * failure here is reported before SDL/GL are involved. */
-    portAddrInit();
-
     /* Crash handler first, so any failure below is debuggable. */
     crashInit();
 
@@ -198,6 +191,15 @@ int main(int argc, char **argv)
      *     (fileGetIsCheatUnlocked, fileIsStageUnlockedAtDifficulty); the
      *     save is never patched. */
     portAllUnlockedApply();
+
+    /* 1b. Mod-loader M1: a --mod <name> selects a prepared mod (C3' design).
+     *     Must run before romdataInit() so the cart-base reservation sizes
+     *     the mod ROM region in; with no flag every rommod* call is a no-op. */
+    {
+        const char *modName = sysArgGetString("--mod");
+        if (modName && rommodRequest(modName) != 0)
+            return 1;
+    }
 
     /* 2. Load the ROM and map segments. */
     if (romdataInit() != 0) {

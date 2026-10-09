@@ -1,14 +1,12 @@
 #include <ultra64.h>
-#if defined(PORT)
-#include "portaddr.h"
-#else
-#define PORT_N64PTR(T, x) ((T *)(x))
-#endif
 #include <R4300.h>
 #include "tex.h"
 #include "image.h"
 #include "bondtypes.h"
 #include "othermodemicrocode.h"
+#if defined(PORT)
+#include "rommod.h"   /* mod-loader M1: capacity-class texture cap */
+#endif
 #include "gbi_extension.h"
 
 s32 is_less_than_certain_power_of_2(int number)
@@ -364,12 +362,19 @@ void texSelect(Gfx **gdlptr, struct sImageTableEntry *tconfig, u32 arg2, s32 arg
         width = tconfig->width;
         height = tconfig->height;
         
+#ifdef PORT
+        /* Mod-loader M1 (capacity class): a drop-in mod's texture table may
+         * extend past the compiled NUM_TEXTURES; rommodTextureCap() returns
+         * NUM_TEXTURES unchanged in vanilla. */
+        if ((u32) tconfig->index < rommodTextureCap(NUM_TEXTURES))
+#else
         if ((u32) tconfig->index < NUM_TEXTURES)
+#endif
         {
             texLoad((s32 *)tconfig, NULL);
         }
 
-        aa = PORT_N64PTR(u16, tconfig->index); /* MACOS-ADDR-WINDOW/M2: index holds the pool address */
+        aa = PHYS_TO_K0(tconfig->index);
         tex = texFindInPool((aa)[-4], NULL);
 
         if (tconfig->level == 0)

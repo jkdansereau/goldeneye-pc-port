@@ -17,7 +17,19 @@ struct headHat
 
 extern struct headHat headHat_array_8003E464[168];
 
+#ifdef PORT
+/* Mod-loader M1: the prop (PitemZ) and guard (c_item_entries) model tables are
+ * reached through pointers. By default they point at the unchanged ROM
+ * tables (PitemZ_entries_rom / c_item_entries_rom); a drop-in mod whose
+ * table is larger gets an exactly-sized table built by port/src/rommod.c.
+ * No game code takes these symbols' address or size, so indexing is
+ * identical. g_PitemZCount = rows incl. the NULL-header terminator (the
+ * proplvreset2 loop bound; vanilla 341). */
+extern struct ItemModelFileRecord *PitemZ_entries;
+extern s32 g_PitemZCount;
+#else
 extern struct ItemModelFileRecord PitemZ_entries[];
+#endif
 
 extern struct ModelSkeleton SKELETON(cctv);  /* macro declaration for skeleton_cctv */
 extern struct ModelSkeleton SKELETON(console_one_screen);  /* macro declaration for skeleton_console_one_screen */
@@ -563,7 +575,11 @@ extern struct ModelFileHeader doorconsole_header;
 extern struct ModelFileHeader chrtesttube_header;
 extern struct ModelFileHeader bollard_header;
 
+#ifdef PORT
+extern struct ChrModelFileRecord *c_item_entries;   /* see PitemZ_entries */
+#else
 extern struct ChrModelFileRecord c_item_entries[];
+#endif
 extern struct ModelSkeleton SKELETON(guard);
 extern struct ModelSkeleton SKELETON(suit_lf_hand);
 
