@@ -1327,7 +1327,18 @@ static unsigned s_stFrames, s_stExactFrames, s_stPresents;
 
 static int portInterpSwapDriven(void)
 {
-    return videoInterpVSync() && videoInterpHz() > 0;
+    /* D578: the LIVE swap interval decides, not the setting: a driver that
+     * forces VSync off (swap interval 0) gives non-blocking swaps, and
+     * swap-driven pacing then measures swap cost as the display period. */
+    static int64_t s_ivAt;
+    static int s_iv = 1;
+    const int64_t now = (int64_t)sysGetMicroseconds();
+    if (now - s_ivAt > 1000000) {   /* re-read ~1/s (render worker thread) */
+        int rf = 0;
+        videoInterpInfo(&rf, &s_iv);
+        s_ivAt = now;
+    }
+    return videoInterpVSync() && videoInterpHz() > 0 && s_iv != 0;
 }
 
 static int portInterpLog(void)
@@ -1566,6 +1577,17 @@ static void portInterpPresentNext(void)
                         for (int j = i; j > 0 && a[j - 1] > a[j]; j--) { double t = a[j]; a[j] = a[j - 1]; a[j - 1] = t; }
                     s_vbP = 0.5 * (a[3] + a[4]);
                     s_vbOut = 0;
+                }
+            }
+            {
+                /* D578: never estimate a display period longer than the real
+                 * refresh's (+10%). A run of missed vblanks or one-present
+                 * ticks re-seeded it to ~16.7 ms on a 120 Hz panel, and the
+                 * 0.7-period gate above then held presents at 60. */
+                int rf = 0, iv = 0;
+                videoInterpInfo(&rf, &iv);
+                if (rf > 0 && s_vbP > 1.1e6 / (double)rf) {
+                    s_vbP = 1e6 / (double)rf;
                 }
             }
         }

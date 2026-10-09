@@ -2303,22 +2303,10 @@ static void gfx_interp_matrix(float matrix[4][4], bool proj, bool load) {
     if (s_interp_mode != INTERP_BLEND || s_interp_alpha >= 1.0f) {
         return;
     }
-    if (!proj && !s_x_mvblend) {
-        /* D578 (Dam tunnel / gap flicker): in-between passes draw modelviews
-         * exactly as the game loaded them; only the projection (which carries
-         * the camera) is blended. Nearest-transform pairing of modelviews
-         * matched room/prop matrices to the wrong previous-frame instance and
-         * drew geometry between two places (maintainer Deck A/B 2026-10-09:
-         * exact modelviews clean, no-correction-only still flickers; unkeyed
-         * and ambiguous-pair exclusions were not enough). Cost: moving models
-         * update at the game-tick cadence. mvblend (d578_live) restores the
-         * old blend for development. */
-        return;
-    }
     auto it = s_interp_prev.find(key);
     if (it == s_interp_prev.end()) {
         s_interp_unmatched++;
-        if (proj || !s_x_nocorr) gfx_interp_apply_corr(matrix, proj, load);
+        if (proj || (s_x_mvblend && !s_x_nocorr)) gfx_interp_apply_corr(matrix, proj, load);
         return;
     }
     const std::vector<InterpMtx>& cand = it->second;
@@ -2338,10 +2326,21 @@ static void gfx_interp_matrix(float matrix[4][4], bool proj, bool load) {
     }
     if (best < 0) {
         s_interp_unmatched++;
-        if (proj || !s_x_nocorr) gfx_interp_apply_corr(matrix, proj, load);
+        if (proj || (s_x_mvblend && !s_x_nocorr)) gfx_interp_apply_corr(matrix, proj, load);
         return;
     }
     taken[best] = 1;
+    if (!proj && !s_x_mvblend) {
+        /* D578 (Dam tunnel / gap flicker): in-between passes draw modelviews
+         * exactly as the game loaded them; only the projection (which carries
+         * the camera) is blended. Nearest-transform blending of modelviews
+         * drew room/prop geometry between two instances (maintainer Deck A/B
+         * 2026-10-09). The pairing above still runs so the set-change
+         * detector below counts matched matrices correctly (skipping it made
+         * nearly every frame "a cut" and exact, which also dragged VSync
+         * pacing to 60). mvblend (d578_live) restores the old blend. */
+        return;
+    }
     if (pidx >= 0 && pidx < PD_MAXP) {
         s_dg_pass[pidx].best = (int16_t)best;
         s_dg_pair_total++;

@@ -18832,6 +18832,14 @@ Build-verified only, not run (confidence medium). `Video.FpsCap = -1` is the new
 
 **Known trade-offs (open):** (1) moving models update at the game-tick cadence in in-between passes; (2) decal shadows flicker at high FPS (Dam, Cradle catwalks; `mvblend` stops it), likely because the shadow's exact modelview disagrees with the blended surface under it. (3) The holecap trigger now needs 30 or more blocks, so one-frame tracers and sparks no longer use up the capture cap. (4) Harness: `verify.sh` pins `Video.DeckPresetApplied = 1`; Deck captures with interpolation on still come out at 1280x800 against 640x480 goldens (open tooling item).
 
+### Addendum 2026-10-09 (late): exact-frame regression + VSync 60 lock fixed; black-frame flicker open
+
+**Regression from the morning fix (17ec86c4), now fixed:** the early return that draws modelviews exact skipped the pairing, so no previous-frame modelview was marked taken. The set-change detector counted them all as changed and made ~96-100% of frames exact, so 120 fps showed duplicated exact frames and looked like 60. The pairing now runs for bookkeeping and the modelview is still drawn exact. Log after the fix: 0-6% exact at ~120 presents/s. The earlier "Dam clean" verdict was taken while most frames were exact, so the tunnel and gap need a re-check with real in-between frames.
+
+**VSync held at 60, fixed (`port/src/libultra.c`):** (1) swap-driven pacing keyed off the VSync setting, not the live swap interval, so a driver that forces VSync off produced non-blocking swaps that were measured as the display period; it now reads the live interval (~1/s). (2) The display-period estimator could re-seed to ~16.7 ms after a run of slow swaps, and the 0.7-period gate then held presents at 60 on a 120 Hz panel; the estimate is now capped at the real refresh period +10%. Verified: 120.0 presents/s, swap interval 1, period 8.33 ms, 2-6% exact.
+
+**Open: whole-screen black frames at 120 with VSync on** (a handful of frames, occasional; absent at 60, where there is no interpolation). Leading hypothesis: a slot is stored from, or shown as, an undefined back buffer after a flip-model swap, interacting with the D579 no-colour-clear model. Next session: audit the slot lifecycle.
+
 ## D579: Issue #150 "geometry disappears when too close" -- FIXED: the D543 CPU near clip cut at the near plane under GL_DEPTH_CLAMP; now cuts at the camera plane (2026-10-08, fixed 2026-10-09)
 
 **Status: FIXED 2026-10-09 (maintainer-verified at the Dam gate in 16:9, floor haze intact; golden sweep owed). Root cause and fix: see "Resolution" at the end of this entry. Everything between here and there is the superseded investigation record (the cull was never the cause).**
