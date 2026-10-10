@@ -105,7 +105,7 @@ u8 (*tlbmanageGetTlbAllocatedBlock(void))[TLB_BLOCK_SIZE]
      * everything that isn't the fixed PERMANENT bank). Stays well clear of
      * animations_frame_buffer.
      *
-     * D582 (macos branch): #95 (danturn) puts the ceiling at 0x707F0000 -
+     * D610 (macos branch): #95 (danturn) puts the ceiling at 0x707F0000 -
      * ~960 KiB further up, i.e. it reclaims the gap just below
      * animations_frame_buffer (0x707FFD30). That is a SILENT BEHAVIOUR CHANGE
      * on the base-0 platforms (MEMPOOL_STAGE gets ~960 KiB more, so the

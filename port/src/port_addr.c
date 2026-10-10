@@ -1,6 +1,6 @@
 /*
  * port_addr.c — the N64 address-space window (see port/include/portaddr.h,
- * D579's one-header model; the conversion inlines live in that header, this
+ * D607's one-header model; the conversion inlines live in that header, this
  * file owns the window reservation, the image-base state, and the self-test).
  *
  * On macOS/arm64 the whole window is reserved PROT_NONE up front so that the

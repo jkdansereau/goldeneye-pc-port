@@ -5,7 +5,7 @@
  * portaddr.h — the ONE place that names the N64-DRAM arena windows and
  * converts between 32-bit N64 addresses and live host pointers.
  *
- * D579: unifies D441's arena macros (this file, pre-unification) with the
+ * D607: unifies D441's arena macros (this file, pre-unification) with the
  * #95 macOS address-window model (port/include/port_addr.h), which is
  * superseded by this file. One header, one shifted base, one guard helper.
  *
@@ -104,7 +104,7 @@
  * also accepted any unmapped address in between. The low 64 KiB (NULL-ish)
  * is outside every window, so it is rejected.
  *
- * D579: this is the merged successor of #95's portAddrIsInWindow() -- the
+ * D607: this is the merged successor of #95's portAddrIsInWindow() -- the
  * #95 re-application folds its guard call sites (src/snd.c,
  * src/game/language.c: the same two guards) into portAddrIsMapped(), and
  * port/src/port_addr.c's self-test uses the window-bound constants above

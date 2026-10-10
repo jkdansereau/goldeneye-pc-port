@@ -55,7 +55,7 @@ if(APPLE)
   # CMAKE_OSX_ARCHITECTURES is normally EMPTY here (the build targets the host
   # arch), so an arm64 Mac used to fall into the 10.13 (Intel) floor and ld
   # warned that the brew-gcc aarch64 runtime libs and the generated .s objects
-  # carry a newer floor than the linked one. D581 (macos branch): also consult
+  # carry a newer floor than the linked one. D609 (macos branch): also consult
   # the host machine when no explicit -arch list was requested. CMake's own
   # CMAKE_HOST_SYSTEM_PROCESSOR is EMPTY on macOS (its `uname -p` probe
   # returns "unknown" there - same class as D515's stripped-env arch probe),
@@ -139,10 +139,10 @@ else()
 endif()
 message(STATUS "Target arch: ${TARGET_ARCH} (64bit=${TARGET_IS_64BIT})")
 
-# Host base of the N64 address window (port/include/portaddr.h, D579). Must be
-# set BEFORE add_definitions below, and AFTER target_architecture(): D581 showed
+# Host base of the N64 address window (port/include/portaddr.h, D607). Must be
+# set BEFORE add_definitions below, and AFTER target_architecture(): D609 showed
 # CMAKE_SYSTEM_PROCESSOR/CMAKE_HOST_SYSTEM_PROCESSOR are EMPTY on macOS, so the
-# gate uses TARGET_ARCH (the D581 pagezero gate uses the same test).
+# gate uses TARGET_ARCH (the D609 pagezero gate uses the same test).
 # 0 on Windows/Linux; 16 TiB on arm64 macOS (overridable with
 # -DPORT_ADDR_BASE=... for tooling, e.g. an ASan build whose shadow region
 # overlaps 16 TiB). Fed to the compiler (-DPORT_ADDR_BASE) and to
@@ -426,7 +426,7 @@ elseif(APPLE)
   # DRAM) and 0x80000000 (KSEG0 mirror), so shrink the guard to 64 KiB and keep
   # null/low-pointer protection only that far (#88).
   #
-  # D581: on arm64 macOS that flag is FATAL AT EXEC, not at link time. The
+  # D609: on arm64 macOS that flag is FATAL AT EXEC, not at link time. The
   # Apple-Silicon kernel enforces the 4 GiB guard region (SVE): an image whose
   # __PAGEZERO is smaller than 0x100000000 is SIGKILL'd by the kernel during
   # exec, before dyld runs - no output, no crash report, no unified-log entry
@@ -590,7 +590,7 @@ if(APPLE)
   if(GE_HIGHARENA_BASE)
     set(_dram_syms_pp_def "-DPORT_DRAM_V1_BASE=${GE_HIGHARENA_BASE}")
   endif()
-  # D579: the COMMAND list must stay one CMake argument per argv element:
+  # D607: the COMMAND list must stay one CMake argument per argv element:
   # quoting the whole "cc -E -I..." as ONE string works on Windows (cmd
   # parses the command line) but /bin/sh on macOS/Linux treats the entire
   # string as a single filename ("No such file or directory").

@@ -19203,7 +19203,9 @@ Measured with the new Deck harness (`tools_pc/levelbench.sh` + `deckrunner.sh`, 
 
 **Seen during the A/B, not chased:** a very brief Bond viewmodel glitch twice on the `oldcull` build only (not seen on the final build); Cradle turrets' explosions may draw wrongly (ROADMAP note, not investigated).
 
-## D579: Address model unified into one header (D441 `portaddr.h` + the #95 `port_addr.h`) — DONE 2026-10-07 (macos branch)
+## D607: Address model unified into one header (D441 `portaddr.h` + the #95 `port_addr.h`) — DONE 2026-10-07 (macos branch)
+
+*Labelled D579 on the macos branch; renumbered at the v0.5.1 merge (the interpolation work had used D579-D585).*
 
 The macOS arm64 window model from #95 (danturn) and the D441/D573 DRAM-arena
 macros were two headers describing the same address space in different
@@ -19244,9 +19246,11 @@ sweep + 60-second level_09 run + Linux X220 build: owed with Task 4.
 emits `(0x100000000000 + 0x70000000)` `.set` lines that
 `gen_macho_syms.py` normalises to clean Mach-O; the real Apple `as`
 build on the <lan-address> Mac is the outstanding proof.
-| D579 | **Address model unified into one header: D441's `portaddr.h` arena macros + #95's `port_addr.h` window model (`PORT_ADDR_BASE`, `portN64ToHost`, image-relative encoding), with #95's `portAddrIsInWindow` folded into D573's `portAddrIsMapped`** — full `## D579` entry at file tail | DONE 2026-10-07 (macos branch; Windows identity gate: build + dam golden PASS; Mac `as` build owed) |
+| D607 | **Address model unified into one header: D441's `portaddr.h` arena macros + #95's `port_addr.h` window model (`PORT_ADDR_BASE`, `portN64ToHost`, image-relative encoding), with #95's `portAddrIsInWindow` folded into D573's `portAddrIsMapped`** — full `## D607` entry at file tail | DONE 2026-10-07 (macos branch; Windows identity gate: build + dam golden PASS; Mac `as` build owed) |
 
-## D580: D34 `ANIM_DATA_x` re-basing guard was `__x86_64__`-only — arm64 macOS link failed with hundreds of undefined `_ANIM_DATA_*` — FIXED 2026-10-07 (macos branch)
+## D608: D34 `ANIM_DATA_x` re-basing guard was `__x86_64__`-only — arm64 macOS link failed with hundreds of undefined `_ANIM_DATA_*` — FIXED 2026-10-07 (macos branch)
+
+*Labelled D580 on the macos branch; renumbered at the v0.5.1 merge (the interpolation work had used D579-D585).*
 
 `assets/animationtable_data.h` redefines the `ANIM_DATA_x` symbols as lvalues
 into `g_pc_animdata_base` (D34: the N64 `animationtable_data.c` segment links
@@ -19261,7 +19265,9 @@ class, and `port/src/romdata.c` already sets `g_pc_animdata_base`
 unconditionally. Mechanical guard widening — no logic change, no N64-side
 change (rule 2's ABI/layout class).
 
-## D581: macOS arm64 SIGKILL at exec — the `-pagezero_size` link flag is x86_64-only (and the deployment-target floor probe is blind on macOS) — FIXED 2026-10-07 (macos branch)
+## D609: macOS arm64 SIGKILL at exec — the `-pagezero_size` link flag is x86_64-only (and the deployment-target floor probe is blind on macOS) — FIXED 2026-10-07 (macos branch)
+
+*Labelled D581 on the macos branch; renumbered at the v0.5.1 merge (the interpolation work had used D579-D585).*
 
 The first arm64 Mac binary was killed ~0.3 s after launch with no output and
 no port-side crash log: `rc=137` (SIGKILL) from the shell, before `main`
@@ -19275,7 +19281,7 @@ no log line. Reproduced in isolation: a six-line `printf` program linked
 with `-Wl,-pagezero_size,0x10000` exits 137 on the Mac, and the same
 program with the default pagezero runs. Fix: gate the flag to non-arm64
 Apple (`TARGET_ARCH` match `^aarch64$` keeps the default 4 GiB), which is
-also what the low-arena-vs-`PORT_ADDR_BASE` decision in D579 already keys
+also what the low-arena-vs-`PORT_ADDR_BASE` decision in D607 already keys
 on.
 
 Same block, second macOS-only trap: the deployment-target floor was chosen
@@ -19291,22 +19297,26 @@ directly (bare name: there is no `/bin/uname` on macOS, and
 first arm64 release) floor on `aarch64`. Cosmetic (warnings only), but it
 keeps the floor honest for the shipped Mac bundle.
 
-## D582: `GE_MEMPOOL_CEILING` in `port/src/n64stubs.c` assumed the D441 base-0 arena — now keyed on `PORT_ADDR_BASE` — FIXED 2026-10-07 (macos branch)
+## D610: `GE_MEMPOOL_CEILING` in `port/src/n64stubs.c` assumed the D441 base-0 arena — now keyed on `PORT_ADDR_BASE` — FIXED 2026-10-07 (macos branch)
+
+*Labelled D582 on the macos branch; renumbered at the v0.5.1 merge (the interpolation work had used D579-D585).*
 
 `port/src/n64stubs.c` caps the `-m` mempool size at
 `GE_MEMPOOL_CEILING = 0x70000000u + 0x700000`, i.e. "the top of the 8 MB
 V1 view minus a page", which is only meaningful when the arena sits at
 0x70000000 (D441's base-0 model). With `PORT_ADDR_BASE != 0` (arm64 macOS,
-D579/D581) the arena is at `PORT_ADDR_BASE + 0x70000000` and the ceiling
+D607/D609) the arena is at `PORT_ADDR_BASE + 0x70000000` and the ceiling
 must move with it, so the define is now `#if PORT_ADDR_BASE != 0`-guarded:
 base-0 platforms keep the literal `0x700000` offset byte-identically (the
 D441 comment stays true there), arm64 gets `+0x7FF000` — the top of the
 8 MB V1 mapping less 0x1000, consistent with `port/src/dram_syms.S`, which
 parks `animations_frame_buffer` at `PORT_DRAM_V1_BASE + 0x7FFD30`.
 
-## D583: mempool arena start is carried in 32-bit types end to end — arm64 macOS SIGSEGVs inside `inflate` at the arena-relative address (blocker for the #95 model re-application) — DIAGNOSED 2026-10-07, arena-start leg FIXED (see D584)
+## D611: mempool arena start is carried in 32-bit types end to end — arm64 macOS SIGSEGVs inside `inflate` at the arena-relative address (blocker for the #95 model re-application) — DIAGNOSED 2026-10-07, arena-start leg FIXED (see D612)
 
-With D581/D582 in, the Mac binary boots (video/audio/input init, ROM mapped)
+*Labelled D583 on the macos branch; renumbered at the v0.5.1 merge (the interpolation work had used D579-D585).*
+
+With D609/D610 in, the Mac binary boots (video/audio/input init, ROM mapped)
 and then SIGSEGVs at fault addr `0x707FE8E2` — an *arena-relative* address:
 the live pointer would be `PORT_ADDR_BASE + 0x707FE8E2`. Backtrace
 (`ge007.crash.log`, port crash handler): `portThreadWrapper -> bossEntry ->
@@ -19326,7 +19336,7 @@ decompressdata -> inflate (system zlib)`. The chain that loses the base:
    local never was, so every bank start handed back by
    `mempSetBankStarts`/`mempAllocBytesInBank` is the relative
    `0x7005xxxx`, unmapped on arm64 (the 4 GiB `__PAGEZERO` forbids the
-   base-0 view there — D581).
+   base-0 view there — D609).
 
 This is the same class as D453 and D131 (pointer-width-driven truncation),
 but it is *not* a one-line widening: three carriers, one of them a game-file
@@ -19335,23 +19345,23 @@ local, and the identical pattern recurs at the ~46 sites #95 carries
 re-application (Task 4 of the macOS plan), not to a local patch — the
 `port_addr.c` implementation (`portN64ToHost`/`portHostToN64`,
 `g_portImageBase`, `g_portUseImageRel`, `portAddrInit`) is still not in this
-branch's tree (D579 declares the API in `portaddr.h`; the implementation
+branch's tree (D607 declares the API in `portaddr.h`; the implementation
 lands with the re-application).
 
-**Gate record for the D580-D582 work (Windows identity leg):** build 250/250
+**Gate record for the D608-D610 work (Windows identity leg):** build 250/250
 rc 0; `tools_pc/verify.sh dam` reports REGRESSION `worst_cell=3.106875`
 (2.4 % of pixels over tol, `maxchan=150`). The identical number reproduces
 from the main checkout's tip against the same `tools_pc/golden/dam/win` set,
 whose last regeneration is commit 4b710728 (the v0.5.0 fold-in) — the D565
 fog-distance floor and the D569/D570 crosshair changes postdate it. Stale
-goldens, not a D580-D582 regression; regenerating the win golden set is the
+goldens, not a D608-D610 regression; regenerating the win golden set is the
 prerequisite for a meaningful dam gate, and is owed with Task 4.
-| D580 | **D34 `ANIM_DATA_x` re-basing guard in `assets/animationtable_data.h` was `__x86_64__`-only: the first arm64 macOS link failed with hundreds of undefined `_ANIM_DATA_*`** — full `## D580` entry at file tail | FIXED 2026-10-07 (macos branch; mechanical guard widening, arm64 link clean) |
-| D581 | **macOS arm64 SIGKILL at exec: `-Wl,-pagezero_size,0x10000` (#88, x86_64 rationale) violates the kernel's 4 GiB minimum `__PAGEZERO` on Apple Silicon; plus the deployment-target floor probe is blind on macOS (`CMAKE_HOST_SYSTEM_PROCESSOR` empty there)** — full `## D581` entry at file tail | FIXED 2026-10-07 (macos branch; probe-confirmed; arm64 keeps the 4 GiB pagezero, floor 11.0) |
-| D582 | **`GE_MEMPOOL_CEILING` (`port/src/n64stubs.c`) hard-coded the D441 base-0 arena top; now `#if PORT_ADDR_BASE != 0`-keyed so arm64 gets the arena-relative ceiling and base-0 platforms keep the literal** — full `## D582` entry at file tail | FIXED 2026-10-07 (macos branch; base-0 identity by construction) |
-| D583 | **Mempool arena start is truncated to 32 bits at three carriers (`osVirtualToPhysical`, `PHYS_TO_K0`, `src/boss.c:168 u32 start`) so arm64 macOS banks live at arena-relative addresses -> SIGSEGV in `inflate`; blocker for the #95 address-model re-application** — full `## D583` entry at file tail | DIAGNOSED 2026-10-07 (macos branch; arena-start leg fixed as D584, rest owed with the #95 re-application) |
-| D584 | **Arena-start leg fixed (`src/boss.c`: PORT-only `uintptr_t start` + the direct committed address, D453 class); the next arm64 family is the D441 s32-held DRAM pointer slots (`initanitable.c` `expand_ani_table_entries`), whose `(uintptr_t)(u32)` zero-extend is base-0-only and needs `portN64ToHost`** — full `## D584` entry at file tail | PARTIAL 2026-10-07 (macos branch: Mac boot advanced `langInit` -> `alloc_load_expand_ani_table`; remaining sites owed with the #95 re-application) |
-| D585 | **PR #95 (macos branch) re-applied onto `release/v0.5.1` — the stale-base merge the macos track carried as a behind-`origin/macos` pull; 3-way over the v0.5.1 tree, resolved by signature (keep ours unless the D441 `(uintptr_t)(u32)` truncation needs theirs' `PORT_N64PTR` rebase; memp always theirs; D573 guards supersede theirs)** — full `## D585` entry at file tail | FIXED 2026-10-07 (macos branch) |
+| D608 | **D34 `ANIM_DATA_x` re-basing guard in `assets/animationtable_data.h` was `__x86_64__`-only: the first arm64 macOS link failed with hundreds of undefined `_ANIM_DATA_*`** — full `## D608` entry at file tail | FIXED 2026-10-07 (macos branch; mechanical guard widening, arm64 link clean) |
+| D609 | **macOS arm64 SIGKILL at exec: `-Wl,-pagezero_size,0x10000` (#88, x86_64 rationale) violates the kernel's 4 GiB minimum `__PAGEZERO` on Apple Silicon; plus the deployment-target floor probe is blind on macOS (`CMAKE_HOST_SYSTEM_PROCESSOR` empty there)** — full `## D609` entry at file tail | FIXED 2026-10-07 (macos branch; probe-confirmed; arm64 keeps the 4 GiB pagezero, floor 11.0) |
+| D610 | **`GE_MEMPOOL_CEILING` (`port/src/n64stubs.c`) hard-coded the D441 base-0 arena top; now `#if PORT_ADDR_BASE != 0`-keyed so arm64 gets the arena-relative ceiling and base-0 platforms keep the literal** — full `## D610` entry at file tail | FIXED 2026-10-07 (macos branch; base-0 identity by construction) |
+| D611 | **Mempool arena start is truncated to 32 bits at three carriers (`osVirtualToPhysical`, `PHYS_TO_K0`, `src/boss.c:168 u32 start`) so arm64 macOS banks live at arena-relative addresses -> SIGSEGV in `inflate`; blocker for the #95 address-model re-application** — full `## D611` entry at file tail | DIAGNOSED 2026-10-07 (macos branch; arena-start leg fixed as D612, rest owed with the #95 re-application) |
+| D612 | **Arena-start leg fixed (`src/boss.c`: PORT-only `uintptr_t start` + the direct committed address, D453 class); the next arm64 family is the D441 s32-held DRAM pointer slots (`initanitable.c` `expand_ani_table_entries`), whose `(uintptr_t)(u32)` zero-extend is base-0-only and needs `portN64ToHost`** — full `## D612` entry at file tail | PARTIAL 2026-10-07 (macos branch: Mac boot advanced `langInit` -> `alloc_load_expand_ani_table`; remaining sites owed with the #95 re-application) |
+| D613 | **PR #95 (macos branch) re-applied onto `release/v0.5.1` — the stale-base merge the macos track carried as a behind-`origin/macos` pull; 3-way over the v0.5.1 tree, resolved by signature (keep ours unless the D441 `(uintptr_t)(u32)` truncation needs theirs' `PORT_N64PTR` rebase; memp always theirs; D573 guards supersede theirs)** — full `## D613` entry at file tail | FIXED 2026-10-07 (macos branch) |
 | D586 | **Apple `gen_macho_syms.py --base` parse was dead code (undefined `args`), the shifted literals emitted bare (assembler "expected newline"), and the generated `.s` dir missing on a fresh macOS build dir — arm64 macOS build now completes and boots (self-test ALL PASS, 600+ frames, no SIGSEGV)** — full `## D586` entry at file tail | FIXED 2026-10-07 (macos branch) |
 | D587 | **macos sweep: 9 of the first 13 levels SIGSEGV at one site — `if_actor_able_set_on_path` derefs the raw N64 patrol-path address in the s32 `pathid` slot (ours' D441 zero-extend is base-0-only); adopted theirs' `PORT_N64PTR` rebase** — full `## D587` entry at file tail | FIXED 2026-10-07 (macos branch) |
 | D588 | **Windows x86_64 SIGSEGV (deterministic 3/3) in `texReadBits` under `lvlStageLoad`: the #95 `texSetBitstring` re-base maps the native worker-thread stack (low-32 in the D131 image-rel range `[0x40M,0x70M)`) onto the PE image; fix = full pointer-width arg (`u8 *`) + widen `rzipGetSomething()` to `u8 *` on the PORT build (N64-identity, Mac-neutral)** — full `## D588` entry at file tail | FIXED 2026-10-07 (macos branch) |
@@ -19362,7 +19372,7 @@ prerequisite for a meaningful dam gate, and is owed with Task 4.
 | D593 | **Windows x86_64 — an occasional render-thread stall fired the kernel's "no frame rendered for N ms" watchdog (observed once, 8001 ms, on an NVIDIA RTX 5090 during a `GE_TEXDUMP`/`GE_TEXRAW` heavy-I/O debug run; pre-existing, NOT the D591 x86_64 no-op). Tracked, not yet root-caused (probe I/O load vs a genuine render-thread hang).** — full `## D593` entry at file tail | OPEN 2026-10-08 (Windows; single observation; repro + root-cause owed) |
 | D594 | **arm64 macOS — partial input: mouse-look (relative motion) + F10 work, but the mouse *buttons* (fire / aim) do not, and the cursor "exits" the window. `GE_KEYLOG` **disproved** the cross-thread-poll prime suspect (WASD + LMB reach both the main-thread pump and the scheduler-thread poll); the real gap was the `actHeld` mouse gate on `current_menu == RUN_STAGE` (a forced `-level_NN` start leaves `current_menu == INVALID (-1)`, so the mouse was never read) + the macOS `reconcileGrab` `windowFocused` gate. Fixed by matching PD's input model (in-stage = RUN_STAGE *or* INVALID; macOS grab = PD's MLOCK_ON, no focus gate).** — full `## D594` entry at file tail | **FIXED 2026-10-08** (macos branch; `actHeld` menu gate + macOS `reconcileGrab` focus gate → PD MLOCK_ON; LMB fire verified on the Mac; unblocked D595) |
 | D595 | **arm64 macOS — deterministic SIGSEGV in `modelSetAnimFrame` when an AI plays a hit/stagger/death animation (fire → `triggered_on_shot_hit` → `modelSetAnimation2`); the anim-table resolver `initResolveAnimTable` read the live `ptr_animation_table` host pointer as a truncated `(s32)`, dropping the 16 TiB `PORT_ADDR_BASE` on arm64 macOS → every `struck_anim` resolved to bogus low memory. §A1 live-host-pointer-truncation class (D588/D590/D591).** — full `## D595` entry at file tail | **FIXED 2026-10-08** (macos branch; read the base at full pointer width — identity on x86_64; verified no crash on the Mac) |
-| D596 | **the `win/` golden set predates D565/D569/D570, so `verify.sh` on the `macos` branch (and the main tip) reported a `REGRESSION worst_cell=3.106875` that is a stale reference, not a branch regression — the branch's Windows identity gate was unmeasurable. Recipe-side fix: regenerate the `win/` set from `e0a2d4b9` (pre-D581 tree; `scratch/wt-goldens`), `capture_p7.sh -p win` with LOWERCASE level names (the `golden_dump_for` case table is lowercase — `Dam` silently falls to the default window); `verify.sh sweep` 21/21 PASS.** — full `## D596` entry at file tail | **FIXED 2026-10-08** (macos branch; win goldens regenerated from `e0a2d4b9`, 21/21 PASS; recipe-side only, no game-code change; the linux/deck sets need their own re-capture round before any new cross-platform number is read) |
+| D596 | **the `win/` golden set predates D565/D569/D570, so `verify.sh` on the `macos` branch (and the main tip) reported a `REGRESSION worst_cell=3.106875` that is a stale reference, not a branch regression — the branch's Windows identity gate was unmeasurable. Recipe-side fix: regenerate the `win/` set from `e0a2d4b9` (pre-D609 tree; `scratch/wt-goldens`), `capture_p7.sh -p win` with LOWERCASE level names (the `golden_dump_for` case table is lowercase — `Dam` silently falls to the default window); `verify.sh sweep` 21/21 PASS.** — full `## D596` entry at file tail | **FIXED 2026-10-08** (macos branch; win goldens regenerated from `e0a2d4b9`, 21/21 PASS; recipe-side only, no game-code change; the linux/deck sets need their own re-capture round before any new cross-platform number is read) |
 | D597 | **GE_INPUTSCRIPT gains `MLB<n>`/`MRB<n>` (sustained mouse-button tokens, slot 0): the D337 harness could script mouse motion (MDX/MDY) but no mouse *button*, so the D595-class "fire at an AI" regression had no headless recipe and the D594 unblock (LMB reaches `IA_FIRE` in a forced-level start) was unverifiable headlessly. Port-only: the bit ORs into the polled `SDL_GetMouseState` mask in `inputComputePadSlot`'s harness block; the game's own mouse bindings drive it; no change when the env is unset; the `GE_KEYLOG` probe now logs the effective mask.** — full `## D597` entry at file tail | **FIXED 2026-10-08** (macos branch; Windows menu + forced-level keylog checks; Mac sweep-fire no-crash run + no-env no-op run; the live E1 LMB fire is the struck-animation ground truth; cmd-wrapper gotcha: direct PE launch from this MSYS shell drops `GE_*` env vars — wrap in `cmd.exe //c`) |
 | D598 | **arm64 macOS gameplay is "a bit choppy" on heavy levels (Cradle-class) — unmeasured (maintainer live observation, 2026-10-08). First clue: the port's per-300-frame blocks complete in 6–17 ms on the M3, so the CPU side is far faster than the frame budget — the chop is more likely display/swap pacing (Metal-backend swap interval / vsync / the scheduler's 60 Hz pacing assumption) than software-RSP throughput; a measurement plan (reproduce → block-time A/B vs Win → display-path bisect) is in the entry.** — full `## D598` entry at file tail | **RESOLVED 2026-10-08 by D600** (display-locked retrace tick; live playtest confirmation owed) |
 | D599 | **arm64 macOS: SIGBUS (signal 10) the moment a game controller is connected — `padTabPub` was declared `SDL_atomic_t` (4 bytes) but accessed through `SDL_AtomicGetPtr/SetPtr((void **)&padTabPub)` (8-byte atomic pointer ops). On arm64 the 4-byte-aligned object faults in the 8-byte atomic; on x86 it silently overlaps the adjacent `padTabSig`. Port-layer fix: declare it `void *`.** — full `## D599` entry at file tail | **FIXED 2026-10-08** (macos branch; Mac M3 re-run with a connected Xbox pad: menu + Dam clean, pad table rebuilds; Windows/Linux builds not re-run) |
@@ -19372,9 +19382,11 @@ prerequisite for a meaningful dam gate, and is owed with Task 4.
 | D603 | **arm64 macOS multiplayer (2P, stage 38) SIGSEGV in `modelSetAnimFrame` via `playerTick`: the player body-model animation pointer `anim` (an `s32` holding an N64-form address) was zero-extended `(uintptr_t)(u32)(anim)` — D441's base-0 tier — instead of re-based with `PORT_N64PTR`, so `modelSetAnimation` got the bare `0x707b2658`. §A1 s32-slot class, D587/D595 sibling.** — full `## D603` entry at file tail | **FIXED 2026-10-08, live confirmation owed** (macos branch; identity at PORT_ADDR_BASE==0; headless 2/3/4P + solo smoke clean but the death/firing-animation path is not reachable headlessly) |
 | D604 | **arm64 macOS multiplayer respawn SIGSEGV: `mp_respawn_handler` kept the spawn pad's `stan` in a `StandTile *` local (PORT) but three D441 casts `(uintptr_t)(u32)(start_stan)` truncated that 64-bit pointer to 32 bits, dropping the window base; `bondviewYPositionRelated` then dereferenced bare `0x7016ff30`. (My D603 audit had wrongly called these casts a no-op.)** — full `## D604` entry at file tail | **FIXED + LIVE-CONFIRMED 2026-10-08** (macos branch; maintainer 2P respawn OK; identity at PORT_ADDR_BASE==0) |
 
-## D584: arena-start leg fixed; next arm64 truncation family is the D441 s32-held DRAM pointer slots — PARTIAL 2026-10-07 (macos branch)
+## D612: arena-start leg fixed; next arm64 truncation family is the D441 s32-held DRAM pointer slots — PARTIAL 2026-10-07 (macos branch)
 
-The D583 chain is fixed at its game-side carrier instead of at the two port-side
+*Labelled D584 on the macos branch; renumbered at the v0.5.1 merge (the interpolation work had used D579-D585).*
+
+The D611 chain is fixed at its game-side carrier instead of at the two port-side
 ones: `src/boss.c` now declares `start` as `uintptr_t` under `#ifdef PORT`
 (the N64 `u32` branch untouched) and takes the committed address directly,
 `start = (uintptr_t)&_bssSegmentEnd`, instead of the N64 round-trip through
@@ -19405,7 +19417,9 @@ The `port_addr.c` implementation is still not in this branch's tree, so those
 stay with the #95 re-application rather than being patched one cast at a
 time under a locally invented name.
 
-## D585: PR #95 (macos branch) re-applied onto release/v0.5.1 — the stale-base merge the macos track had been carrying as a 5-commit-behind origin/macos — FIXED 2026-10-07 (macos branch)
+## D613: PR #95 (macos branch) re-applied onto release/v0.5.1 — the stale-base merge the macos track had been carrying as a 5-commit-behind origin/macos — FIXED 2026-10-07 (macos branch)
+
+*Labelled D585 on the macos branch; renumbered at the v0.5.1 merge (the interpolation work had used D579-D585).*
 
 The macos track's #95 (danturn's macos-branch model work: `port_addr.c`
 implementation, the D441 `PORT_N64PTR` rebase sites, the mema/front/etc.
@@ -19421,7 +19435,7 @@ The FlyingParticles buffer stays ours (static C array → real host pointer;
 rebasing a .bss address would truncate it). D573's `portAddrIsMapped`
 supersedes theirs' `portAddrIsInWindow` guards; theirs' TEMP D65
 `GE_D63` probe block dropped (v0.5.1 removed it). Header unified to the
-D579 one-header model (`portaddr.h`, not `port_addr.h`). Post-resolver
+D607 one-header model (`portaddr.h`, not `port_addr.h`). Post-resolver
 mechanical fixes: boss.c include block + unclosed `#ifdef PORT` at the
 rspGfxTaskStart block, image.c duplicate dst16/dst8 arms (theirs'
 MACOS-TEXALIGN block declares all three at full width), mpmenu.c comma-
@@ -19430,7 +19444,7 @@ expression `#ifdef` arms restored, model.c PROMOTE N64 arm restored
 as-is: the zero-extension cancels through `diff`). Windows build verified
 clean (252 steps, fresh exe) before landing. Rule-2 class §A1 throughout
 (pointer-width carriers, address-carry fixes at the game-side carrier per
-D584's reasoning); no logic/behaviour change.
+D612's reasoning); no logic/behaviour change.
 
 ## D586: Apple `gen_macho_syms.py --base` parse was dead code (referenced an undefined `args`) and the generated `.s` dir is missing on a fresh macOS build dir — FIXED 2026-10-07 (macos branch)
 
@@ -19446,7 +19460,7 @@ custom commands. `dram_syms` is NOT `--base`d (it includes `portaddr.h` and
 uses `PORT_DRAM_V1_BASE + offset`, preprocessed); `romassets_u.s`'s 1762 raw
 cart-address `.set` lines are. Result: the arm64 macOS build completes and
 boots — self-test ALL PASS, ROM mapped, 600+ frames rendered, no SIGSEGV
-(the D584 ladder's endpoint cleared by D585's re-application).
+(the D612 ladder's endpoint cleared by D613's re-application).
 
 ## D587: macos sweep — 9 of the first 13 levels SIGSEGV at the same site: `if_actor_able_set_on_path` derefs the raw N64 patrol-path address held in the s32 `pathid` slot — FIXED 2026-10-07 (macos branch)
 
@@ -19459,21 +19473,21 @@ does not *truncate*, it zero-extends, which is only correct with
 `PORT_ADDR_BASE == 0`). Adopted theirs' rebase: `PORT_N64PTR(struct patrol_path,
 pathid)` (identity at base 0; `portN64ToHost` maps the DRAM slot into the
 window on the Mac; `pathid == 0` yields NULL, same as the old cast). Rule-2
-class §A1 (address-carry at the game-side carrier, per D584's reasoning).
+class §A1 (address-carry at the game-side carrier, per D612's reasoning).
 Windows build re-verified clean. Remaining `(uintptr_t)(u32)` D441 sites stay
 under the task-6 audit until the sweep reaches them.
 
 ## D588: Windows x86_64 SIGSEGV in `texReadBits` (deterministic 3/3) — the #95 `texSetBitstring` re-base mis-maps the native worker-thread stack into the D131 image-rel range — FIXED 2026-10-07 (macos branch)
 
 Symptom: the worktree `ge007.x86_64.exe` (head c675ee99, post-#95 re-apply
-D585) SIGSEGVs deterministically (3/3) in a worker thread at
+D613) SIGSEGVs deterministically (3/3) in a worker thread at
 `texReadBits` (`src/game/image_bank.c`) under `texInflateNonZlib` →
 `texLoad` → `texLoadFromDisplayList` → `lvlStageLoad`. Fault addrs are of the
 form `imagebase + (native_stack_low32 − 0x40000000)` — e.g. `0x161ccebc1`
 = `0x140000000 + (0x61ccebc1 − 0x40000000)` — i.e. inside the PE image but
 past its end (unmapped).
 
-Root cause: the #95 re-apply (D585) changed the `PORT` body of
+Root cause: the #95 re-apply (D613) changed the `PORT` body of
 `texSetBitstring` from the D441 base-0 zero-extend `(u8 *)(uintptr_t)(u32)pos`
 to `portN64ToHost((u32)pos)`. The callers pass a **live host pointer** —
 texLoad's stack `compbuffer`, or the DRAM mempool cursor returned by
@@ -19511,7 +19525,7 @@ Verification: Windows build 251/251 clean; the previously-3/3-crashing
 `-level_33` (dam) run now passes `lvlStageLoad`, renders 300 frames, and exits
 0 on `GE_QUITFRAME` with no fault/backtrace. Mac build unaffected (in-window
 stack ⇒ D588 changes no Mac behaviour here). Cross-tag D131 (image-rel
-range), D441 (base-0 zero-extend), D585 (#95 re-apply that introduced the
+range), D441 (base-0 zero-extend), D613 (#95 re-apply that introduced the
 re-base).
 
 ---
@@ -19617,7 +19631,7 @@ identically on both platforms, so the reversed pool must originate upstream:
   vars — so it is NOT the `GE_ZLIBDUMP`/`GE_D589POOL` probes and NOT a
   `bg.c` change; the tree is clean at `eed6b774`). Two open hypotheses: a
   build/reconfigure delta from the full 251-object rebuild (CMakeCache
-  regenerated) vs. the new `image_rel=1` path in `load_bg_file` (D579/D585
+  regenerated) vs. the new `image_rel=1` path in `load_bg_file` (D607/D613
   unification). Full state + investigation order:
   `docs/dev/notes/HANDOFF-WIN-LOADBG-CRASH.md`. The Mac is also unreachable
   (`ssh james@<lan-address>` timed out ×3).
@@ -20344,7 +20358,7 @@ not just by the D597 scripted sweep-fire.
 `ptr_animation_table`-truncation class). Unblocked by D594 (mouse fire); this
 was the last input-blocker to a playable arm64 macOS build.
 
-## D596: the `win/` golden set predates D565/D569/D570 — the `macos` branch's Windows identity gate was unmeasurable; regenerated from `e0a2d4b9` (pre-D581 tree), 21/21 PASS — FIXED 2026-10-08 (macos branch; recipe-side only, no game-code change)
+## D596: the `win/` golden set predates D565/D569/D570 — the `macos` branch's Windows identity gate was unmeasurable; regenerated from `e0a2d4b9` (pre-D609 tree), 21/21 PASS — FIXED 2026-10-08 (macos branch; recipe-side only, no game-code change)
 
 **Symptom.** `tools_pc/golden/<level>/win` was last regenerated at `4b710728`
 (the v0.5.0 fold-in), i.e. before the D565 fog-distance floor and the
@@ -20352,13 +20366,13 @@ D569/D570 crosshair changes. `verify.sh` against the stale set reports
 `REGRESSION worst_cell=3.106875` (limit 3.0) **from both the `macos` branch
 and the main checkout's tip** — a stale reference, not a branch regression
 (HANDOFF-MAC-TRACK-C §4). The consequence: the `macos` branch (whose
-D579-D584 edits are all identity at `PORT_ADDR_BASE == 0`) had *no working
+D607-D612 edits are all identity at `PORT_ADDR_BASE == 0`) had *no working
 Windows pixel gate* — a Windows-side regression on that branch would be
 invisible.
 
 **Fix (recipe-side only):** regenerate the `win/` set from `e0a2d4b9` (the
-D580 commit — the top of the chain *before* the branch's own Apple/guard
-edits D581/D582/D584; D579/D580 are identity on Windows at base 0, so the
+D608 commit — the top of the chain *before* the branch's own Apple/guard
+edits D609/D610/D612; D607/D608 are identity on Windows at base 0, so the
 reference keeps the current release-line look — D565/D569/D570 included —
 while staying independent of the branch's edits). Worktree `scratch/wt-goldens`
 (`git worktree add` at `e0a2d4b9`, `data/` junction to the main checkout),

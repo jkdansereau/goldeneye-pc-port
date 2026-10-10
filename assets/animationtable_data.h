@@ -208,7 +208,7 @@
  * PTR_ANIM_x exactly. Address-only: the record data itself is romCopy'd
  * from ROM into ptr_animation_table, and assets/animationtable_data.c is
  * not compiled into the PC image. Never dereference these lvalues.
- * D580: the arm64 macOS image loads at the 16 TiB window base
+ * D608: the arm64 macOS image loads at the 16 TiB window base
  * (PORT_ADDR_BASE) — same re-basing class, mechanical guard widening. */
 extern unsigned char *g_pc_animdata_base;
 #define ANIM_DATA_empty (g_pc_animdata_base[0x0u])
@@ -574,7 +574,7 @@ extern s32 ANIM_DATA_credits_natalya_kissing;
 extern s32 ANIM_DATA_helicopter_cradle;
 extern s32 ANIM_DATA_plane_runway;
 extern s32 ANIM_DATA_helicopter_takeoff;
-#endif /* __x86_64__ / arm64 macOS (D34, D580) */
+#endif /* __x86_64__ / arm64 macOS (D34, D608) */
 
 
 
