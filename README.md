@@ -26,7 +26,7 @@ then follow the [Quick start](#quick-start).
 
 **v0.6.0** is the current release. It is a **pre-1.0 release, not a
 finished product**: the campaign and split-screen multiplayer play end to
-end, but expect missing pieces (PAL/JP ROMs, a macOS download) and the occasional
+end, but expect missing pieces (PAL/JP ROMs, a notarized macOS build) and the occasional
 breaking change between versions. v1.0 is the target for a feature-complete
 build.
 
@@ -129,7 +129,7 @@ the first launch lowers draw distance and anti-aliasing to keep up. A
 keyboard and mouse, or a controller (Xbox, PlayStation, Switch and most
 SDL-supported pads); split-screen needs one controller per extra player.
 
-**macOS (Apple Silicon, experimental):** build from source (see [Building](#building-from-source)); there is no macOS download. **Not yet:** ARM Linux and Windows 7 are on the [roadmap](#roadmap).
+**macOS (Apple Silicon, experimental):** an M1 or later Mac on macOS 14 or newer, using the `macos-arm64` download (nothing to install; it is not notarized, so see [macOS](#macos-apple-silicon-experimental) for the one-line unblock) or a [source build](#building-from-source). **Not yet:** ARM Linux and Windows 7 are on the [roadmap](#roadmap).
 
 ## Quick start
 
@@ -240,8 +240,9 @@ Backspace.
   its original rate), at the cost of one tick of latency. It has no effect on
   a 60 Hz display, and the *Original N64* preset keeps 60. See
   [framerate and pacing](docs/framerate-and-pacing.md).
-- **macOS (Apple Silicon), experimental:** builds from source only; no
-  download.
+- **macOS (Apple Silicon), experimental:** a `macos-arm64` download, not
+  notarized (one Terminal command to unblock it, see [macOS](#macos-apple-silicon-experimental)),
+  or build from source. I'd like test reports.
 - **Graphics options:** resolution, borderless or exclusive fullscreen,
   a Center window action while windowed, MSAA (up to 16×), anisotropic
   filtering, and nearest, bilinear, trilinear or the N64's own 3-point
@@ -282,8 +283,8 @@ multiplayer map and in 4P on Temple.
 
 **Known issues:** see the **[known-issues table](docs/ROADMAP.md#known-issues)**
 (what you'll notice, impact, workarounds). The short version: NTSC-U ROMs
-only in the release packages, and no macOS download (Apple Silicon macOS is
-experimental and builds from source). On the Steam Deck at 90 fps, Bunker 1/2
+only in the release packages, and the Apple Silicon macOS download is
+experimental and not notarized. On the Steam Deck at 90 fps, Bunker 1/2
 centre firefights can drop several fps and Jungle can feel slightly less smooth
 than other levels.
 
@@ -445,8 +446,8 @@ place: [`docs/ROADMAP.md`](docs/ROADMAP.md). In brief:
 - **PAL and JP ROM support** in the release packages
   ([#85](https://github.com/jkdansereau/goldeneye-pc-port/issues/85)). Both
   regions already convert, build and boot from source.
-- **A macOS download and ARM builds.** Apple Silicon macOS is experimental in
-  v0.6.0 and builds from source.
+- **A notarized macOS build, Intel Macs and ARM Linux.** Apple Silicon macOS is
+  an experimental, unsigned download in v0.6.0.
 - The remaining small accuracy differences, each checked against the N64
   game in an emulator.
 - **1.0 sign-off**: a full campaign playthrough at more than one difficulty
@@ -541,7 +542,25 @@ repo root, put your ROM in it as in [What's a ROM?](#whats-a-rom), and run
 
 ### macOS (Apple Silicon, experimental)
 
-No download is released for macOS in v0.6.0; build from source. Use Homebrew's
+**Download:** `goldeneye-pc-port-<version>-macos-arm64.tar.gz` from the release
+page, for Apple Silicon (M1 or later), macOS 14 or newer. It bundles SDL2 and the
+C++ runtime, so Homebrew is not needed. The app is experimental and **not
+signed with an Apple Developer ID or notarized**, so Gatekeeper blocks it when
+it comes from a download. Unpack it, then run `xattr -dr com.apple.quarantine <folder>` in Terminal once, before the first launch:
+
+```sh
+xattr -dr com.apple.quarantine goldeneye-pc-port-<version>-macos-arm64
+```
+
+Then set up `data/` with your ROM as in the package README and run
+`./ge007.aarch64` from that folder in Terminal. If you launch it first, the process
+stalls before the window appears (it never reached `main` in my test; that is
+most likely Gatekeeper, and clearing the flag afterwards did not unstick that
+copy), so re-extract the archive and clear the flag before launching. I have run
+the package on one M3 Mac only, so test reports (what Mac, what macOS, what
+happened) are very welcome.
+
+**Build from source:** use Homebrew's
 GNU `gcc` (Apple's Clang can't compile the decomp), then the same
 asset-extraction and `./build-pc.sh ntsc-final` steps as above. Details are in
 [`docs/building.md`](docs/building.md).

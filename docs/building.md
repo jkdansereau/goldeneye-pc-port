@@ -29,8 +29,11 @@ for accepted versions and hashes.
 
 > **The Windows (MSYS2 MINGW64) path is the primary one.** Linux is compiled
 > by CI and ships in the release bundle. **macOS on Apple Silicon is
-> experimental as of v0.6.0** and is built from source only: no macOS download
-> is released. On an arm64 Mac the build moves the N64 address window to a
+> experimental as of v0.6.0**: the release has a `macos-arm64` download
+> (`scripts/package-macos.sh` makes it on a Mac; CI runs it) that is not
+> notarized, so clear the quarantine flag once before the first launch with
+> `xattr -dr com.apple.quarantine <folder>`. This guide covers building it from
+> source. On an arm64 Mac the build moves the N64 address window to a
 > high host base (`PORT_ADDR_BASE`, set automatically); Windows and Linux builds
 > are unaffected. The x86_64 macOS path (Julio C. Rocha, #88) is still in the
 > tree but was never verified on Intel hardware.

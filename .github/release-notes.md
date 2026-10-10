@@ -5,9 +5,9 @@
   <img src="https://github.com/jkdansereau/goldeneye-pc-port/raw/v<version>/docs/img/shots/feature-options.jpg" width="340" alt="The PC options menu: custom crosshair colour sliders">
 </p>
 
-Platforms: **Windows x86-64** and **Linux x86-64 (including Steam Deck)**.
-**macOS on Apple Silicon is experimental and builds from source only; there is
-no macOS download.** Region: **NTSC-U (US) only**. See [Known issues](#known-issues).
+Platforms: **Windows x86-64** and **Linux x86-64 (including Steam Deck)**, plus
+an **experimental macOS Apple Silicon** download (not notarized; see
+[Running it](#running-it)). Region: **NTSC-U (US) only**. See [Known issues](#known-issues).
 
 ## Highlights
 
@@ -21,10 +21,12 @@ and a batch of fixes.
   the game still simulates at its original rate. It costs one game tick of
   extra latency, does nothing on a 60 Hz display, and the *Original N64*
   display mode caps at 60. This is my rework of f1zz1ec0ke's #137.
-- **macOS on Apple Silicon (experimental).** Build it from source; see
-  `docs/building.md`. Based on danturn's #95. A 21-level campaign sweep and
-  live sessions ran without crashes, but it has not had the wider testing the
-  Windows and Linux builds have.
+- **macOS on Apple Silicon (experimental).** There is now a
+  `macos-arm64` download (or build from source; see `docs/building.md`). Based
+  on danturn's #95. A 21-level campaign sweep and live sessions ran without
+  crashes on one M3 Mac, but it has not had the wider testing the Windows and
+  Linux builds have, and the download is not notarized. Test reports are very
+  welcome.
 - **Fixes you can see:** geometry vanishing when you stand against a wall
   (#150), the Cradle catwalk shadow flicker, stale pixels beside the
   native-widescreen picture on front-end screens, and the first launch opening
@@ -85,12 +87,14 @@ at 90 fps.
 |---|---|
 | `goldeneye-pc-port-<version>-win64.zip` | Windows x86-64 |
 | `goldeneye-pc-port-<version>-linux-x86_64.tar.gz` | Linux x86-64 (incl. Steam Deck) |
+| `goldeneye-pc-port-<version>-macos-arm64.tar.gz` | macOS Apple Silicon, experimental |
 
 Each contains the engine executable, a README, license texts, and the
 one-time asset tool. **No ROM, no game assets.** The Windows bundle carries
 its runtime DLLs and the Linux bundle carries SDL2, so nothing needs to be
 installed first. The Linux bundle runs on glibc 2.31 or newer (Ubuntu 20.04+,
-Debian 11+, SteamOS).
+Debian 11+, SteamOS). The macOS bundle carries SDL2 and the C++ runtime and
+needs an M1 or later Mac on macOS 14 or newer.
 
 ### Running it
 
@@ -107,6 +111,18 @@ ROM, `ge007.eep` (your progress) and `ge007.ini` (your settings) into its
 `data/` folder. Don't copy the old `pcmodels-*` / `pccg-*` folders: the new
 version makes its own.
 
+**macOS (experimental):** the app is not signed with a Developer ID or
+notarized, so Gatekeeper blocks a downloaded copy. After unpacking and before the
+first launch, run this once in Terminal, then start `./ge007.aarch64` from
+the folder:
+
+```
+xattr -dr com.apple.quarantine goldeneye-pc-port-<version>-macos-arm64
+```
+
+I have only run it on one M3 Mac, so please report what Mac and macOS you
+tried and what happened.
+
 **Steam Deck:** do the steps above on the Deck, then add the executable as a
 non-Steam game. The options overlay opens with **Select** and is fully
 controller-driven.
@@ -122,7 +138,7 @@ Full steps, controls and troubleshooting are in the bundled `README.md`.
 | On the Steam Deck at 90 fps, firefights in the centre of Bunker 1 and 2 can drop several fps | Performance, Deck only | Set the frame cap to 60 for those levels |
 | Jungle can feel slightly less smooth at 90 fps than other levels | Feel | Frame cap 60 |
 | Cradle's turret explosions may draw wrongly | Cosmetic; reported, not yet investigated | None |
-| macOS (Apple Silicon) is experimental and has no download | Platform | Build from source |
+| macOS (Apple Silicon) is experimental, tested on one Mac, and not notarized | Platform | Run `xattr -dr com.apple.quarantine <folder>` before the first launch; reports welcome |
 | PAL and JP ROMs aren't supported in release packages | NTSC-U only | Use an NTSC-U ROM. Both regions convert, build and boot from source; packaging is still open |
 | Changing aspect ratio inside a level can briefly glitch the gun/hand model, rarely | Cosmetic, one-off | Change the ratio from the front-end PC Options, or accept it |
 | Saves from v0.4.0 and earlier can hold fake unlocks from `All unlocked` | Save data | Not repaired automatically. Since v0.5.0 the option never writes the save; keep a backup of `data/ge007.eep` from before you used it |
@@ -174,6 +190,7 @@ credits on the issue numbers named above.
 ```
 sha256sum -c goldeneye-pc-port-<version>-win64.zip.sha256
 sha256sum -c goldeneye-pc-port-<version>-linux-x86_64.tar.gz.sha256
+shasum -a 256 -c goldeneye-pc-port-<version>-macos-arm64.tar.gz.sha256   # macOS
 ```
 
 ## Source & docs
