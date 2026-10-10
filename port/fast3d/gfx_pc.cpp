@@ -1426,14 +1426,21 @@ static void import_texture(int i, int tile, bool importReplacement) {
      * the pack's image if the pack ships one. The cache key is tagged with
      * the number so a pack upload never collides with a vanilla key. */
     const uint8_t* texpack_px = nullptr;
-    int texpack_w = 0, texpack_h = 0;
+    int texpack_w = 0, texpack_h = 0, texpack_opaque = 0, texpack_tn = -1;
     {
         const int tn = texpackCurrentTexNum();   /* set by texpackBeginImport above */
         if (tn >= 0) {
-            const uint8_t* px = texpackReplacement(tn, &texpack_w, &texpack_h);
+            uint32_t src_tag = 0;
+            const uint8_t* px = texpackReplacement(tn, &texpack_w, &texpack_h,
+                                                   &texpack_opaque, &src_tag);
             if (px) {
                 texpack_px = px;
+                texpack_tn = tn;
                 key.palette_hash = 0x5EA70000u | (uint32_t)tn;
+                /* Fix 2: a per-level override folds its source (stage+1)
+                 * into the key so a level change never reuses it. */
+                if (src_tag)
+                    key.palette_hash ^= src_tag * 0x9E3779B1u;
             }
         }
     }
@@ -1453,6 +1460,61 @@ static void import_texture(int i, int tile, bool importReplacement) {
      * dropped to the vanilla texture; the downscale output always fits the
      * upload buffer by construction, so the only vanilla fallback is an
      * OOM'd work buffer or a degenerate GL max (logged once each). */
+    /* Fix 1 (D615 addendum): keep the original's transparency. A pack PNG
+     * that is fully opaque (alpha 255 everywhere) replacing a texture whose
+     * format derives alpha from its texels would turn glass solid.
+     *  - I (and CI with TLUT off, which the importer treats as I): the N64
+     *    alpha IS the intensity -> rebuild alpha = luminance of the
+     *    replacement pixel.
+     *  - IA: has its own alpha channel; the best available is the same
+     *    luminance rule (a flat opaque RGB image carries no alpha info).
+     *  - CI with transparent palette entries, RGBA16 with any alpha bit 0,
+     *    RGBA32 with any alpha < 255: no faithful rebuild exists -> keep the
+     *    vanilla texture for this texnum (logged once per texnum).
+     * Runs on a texture-cache miss only (the decision is baked into the
+     * cached GL texture); the opaque flag itself was computed once at decode. */
+    bool texpack_lum_alpha = false;
+    if (texpack_px && texpack_opaque) {
+        uint8_t feff = fmt;
+        if (fmt == G_IM_FMT_CI && rdp.palette_fmt == G_TT_NONE)
+            feff = G_IM_FMT_I;
+        bool use_vanilla = false;
+        if (feff == G_IM_FMT_I || feff == G_IM_FMT_IA) {
+            texpack_lum_alpha = true;
+        } else if (feff == G_IM_FMT_CI) {
+            uint16_t pal[256];
+            const uint32_t n = (siz == G_IM_SIZ_4b) ? 16u : 256u;
+            const uint16_t* pb = (siz == G_IM_SIZ_4b) ? (const uint16_t*)(rdp.palette + (palette_index & 15) * 16)
+                                                      : (const uint16_t*)rdp.palette;
+            memcpy(pal, pb, n * sizeof(uint16_t));
+            for (uint32_t k = 0; k < n && !use_vanilla; k++) {
+                uint8_t px4[4];
+                palette_to_rgba32(pal[k], px4);
+                use_vanilla = px4[3] != 255;
+            }
+        } else if (feff == G_IM_FMT_RGBA) {
+            const uint8_t* src = gfx_tex_normalize_source(orig_addr, loaded_texture.size_bytes);
+            if (siz == G_IM_SIZ_16b) {
+                for (uint32_t k = 0; k + 1 < loaded_texture.size_bytes && !use_vanilla; k += 2)
+                    use_vanilla = !(src[k + 1] & 1);
+            } else if (siz == G_IM_SIZ_32b) {
+                for (uint32_t k = 0; k + 3 < loaded_texture.size_bytes && !use_vanilla; k += 4) {
+                    uint32_t v;
+                    memcpy(&v, src + k, 4);
+                    use_vanilla = ((PD_BE32(v) >> 24) & 0xff) != 255;
+                }
+            }
+        }
+        if (use_vanilla) {
+            static int texpack_vlog = 0;
+            if (texpack_vlog++ < 32)
+                sysLogPrintf(LOG_INFO, "D615: texpack texture %d is opaque but the original has transparency (fmt %u siz %u); vanilla kept",
+                             texpack_tn, (unsigned)fmt, (unsigned)siz);
+            texpackMarkVanilla(texpack_tn);
+            texpack_px = nullptr;
+        }
+    }
+
     if (texpack_px) {
         int up_w = texpack_w, up_h = texpack_h;
         const uint8_t* up_px = texpack_px;
@@ -1493,6 +1555,12 @@ static void import_texture(int i, int tile, bool importReplacement) {
             const size_t up_need = (size_t)up_w * (size_t)up_h * 4;
             if (up_px != tex_upload_buffer)
                 memcpy(tex_upload_buffer, up_px, up_need);
+            if (texpack_lum_alpha) {
+                /* Fix 1: alpha = luminance (Rec.601, integer) */
+                uint8_t* q = tex_upload_buffer;
+                for (size_t k = 0; k < (size_t)up_w * (size_t)up_h; k++, q += 4)
+                    q[3] = (uint8_t)((77u * q[0] + 150u * q[1] + 29u * q[2]) >> 8);
+            }
             /* D615: a pack replacement is uploaded with a generated mip
              * chain unconditionally -- pack content is Nx larger than
              * the N64 original and minified Nx harder on screen, so

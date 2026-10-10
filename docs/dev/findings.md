@@ -21002,6 +21002,35 @@ listed texnums get a procedurally *authored* 1024x1024 texture —
 seams/rivets/grain/AO/scratches composited over the smooth upscale —
 as a stand-in for hand-drawn HD art).
 
+
+**Addendum 2026-10-10 (alpha preservation + per-level overrides; port layer
+only, `port/src/texpack.c`, `port/fast3d/gfx_pc.cpp`):**
+
+*Fix 1 -- keep the original's transparency.* Glass (texture 654, an I-format
+texture whose N64 alpha is its intensity) turned solid because the pack PNG
+is fully opaque. "Fully opaque" is computed once per PNG at decode and
+cached with it. On a texture-cache miss, when the replacement is opaque:
+I (and CI drawn with the TLUT off, which the importer already treats as I)
+and IA get alpha = Rec.601 luminance of each replacement pixel (exact N64
+semantics for I; for IA a flat RGB image carries no alpha, so luminance is
+the best available). CI with any transparent entry in the used palette bank,
+RGBA16 with any alpha bit clear, or RGBA32 with any alpha < 255 cannot be
+rebuilt faithfully: the texnum falls back to the vanilla texture (logged
+once, first 32), remembered in a per-texnum mark cleared on level change.
+Caveat: the CI check looks at the palette at first use; a texnum reused with
+a different palette keeps its first decision until the next level. A PNG
+that already has alpha is used as-is.
+
+*Fix 2 -- per-level overrides.* `data/texpacks/<pack>/<SS>/<texnum>.png`
+(SS = stage number, 1-3 digits, e.g. `33` = Dam) overrides the flat
+`<texnum>.png` while that stage is loaded. The key is
+`lvlGetCurrentStageToLoad()` (what the D416 log prints as `stage=`), read
+port-side only when the pack ships at least one override directory.
+Directories are scanned at pack-select time; the decode cache and the GL
+texture-cache key include the source (stage+1 xor-folded into the 0x5EA7xxxx
+tag), so a level change never reuses another level's override. With no pack
+selected nothing changes (texpackReplacement returns NULL on the first test).
+
 ## D616: Rice texture packs (GLideN64/RT64 "rice"-CRC-named PNGs) map onto the port's `NNNN.png` texpack format via a ROM-side dumper + pack importer — ROADMAP #100, rice-pack stage
 
 **Status:** TOOLING LANDED 2026-10-06 (`tools_pc/texpack/rice_dumper.py` + `tools_pc/texpack/rice_pack_import.py`; feature/texpack worktree). No port C changes. Validated against the `GoldenEye-007-HD` pack (RT64/`ge007.tdb` ecosystem, `rt64.json` + 2046 `GOLDENEYE#…#…png`).
@@ -21479,6 +21508,20 @@ The **structural scorer wins decisively** and the result is interpretable: the p
 **Tooling notes.** Vanilla renders: the B3/D616 decode path (zlib-CI + non-CI, N64 alt-row swap for lod>0, 5551 palette) verified against the pack's own CRC-joined PNGs (e.g. texnum 294). Caches: `scratch/clip_{tex,pack}_cache.npz` (CLIP, optional) and `scratch/ncc_van_cache.pkl` (vanilla NCC vectors, ~0.3 s to load; a full `rank` pass is ~90 s, ~20 s/variant of GT tuning with cached decodes). One bug caught in testing: the struct `rank` writer initially unpacked `(texnum, score)` pairs as `(score, texnum)` — every `margin` came out as a texnum-difference (~−425), silently zeroing the margin auto-tier (a wrong "960 auto" count); caught because the CSV columns were eyeballed against a known row before verdicts ran.
 
 **Status: B4 BUILT + TUNED, stop point reached.** The human queue exists (1341 contact sheets + template); judging the 1341 vision-pending sheets (agent or maintainer, batchable) and running `apply` to finalise `queue.csv` is the next step, then B5 review / Phase C (out of scope here, per the drop-in prompt). No port C, no game-code changes.
+
+
+**Addendum 2026-10-10 (auto-accept hygiene, `content_scorer.py verdicts`):**
+a row is never auto-accepted when (a) its folder starts with `Hacks/` or
+contains `Fan Translations` (now `out-of-scope`), (b) the pack image's
+class disagrees with the top candidate's live GBI format class (`ciByRGBA`
+-> CI only, `_all` -> non-CI only; unknown candidate -> disagree), (c) the
+top-two margin is below the threshold (the old "<= 3 candidates" shortcut
+now applies only to a single candidate), or (d) the same texnum would be
+auto-assigned to more than one pack image in the same folder (all such rows
+demote to `vision-pending`). Pure helpers (`auto_eligible`,
+`demote_duplicates`, `class_agrees`) checked offline on a synthetic list;
+the `apply` subcommand and scratch data were not touched. The 189-auto
+figure above predates these rules and will drop on the next `verdicts` run.
 
 ## D625: texpack A5 — downscale-to-GL-max (separable LANCZOS3) instead of the D615 vanilla fallback, plus first-use decode-stall metering — a pack's 4K art now renders on low-end GPUs instead of silently dropping to the vanilla texture; worst-frame decode stall is attributable per frame
 

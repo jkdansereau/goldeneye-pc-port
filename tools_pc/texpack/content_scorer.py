@@ -602,6 +602,67 @@ def _sheet(out, rel, pw, ph, cells):
     sheet.save(out)
 
 
+def out_of_scope_folder(folder):
+    """Fix 3 (D624 addendum): Hacks/ packs and Fan Translations are never
+    auto-accepted -- they are not vanilla texture content (modded art /
+    translated text), so a structural match is meaningless."""
+    f = folder.replace("\\", "/")
+    return f.startswith("Hacks/") or f == "Hacks" or "Fan Translations" in f
+
+
+def class_agrees(pack_class, cand_class):
+    """Fix 3: a `ciByRGBA` pack image is CI content and may only join a CI
+    candidate; any other pack class (`_all`) only a non-CI candidate.
+    cand_class is "ci" / "nonci" / None (unknown -> disagree, i.e. never
+    auto-accepted)."""
+    if cand_class is None:
+        return False
+    return (pack_class == "ciByRGBA") == (cand_class == "ci")
+
+
+def cand_class_of(rom, rows, tn):
+    """"ci" if the candidate's live GBI format is CI, else "nonci"
+    (None when the texnum is outside the image list)."""
+    if tn < 0 or tn >= len(rows):
+        return None
+    off, size = rows[tn]
+    if size < 5:
+        return None
+    d = texheader.parse(rom[off:off + 5])
+    return "ci" if d["gbi_fmt"] == 2 else "nonci"
+
+
+def auto_eligible(row, rk, threshold, cand_class_fn):
+    """Fix 3 per-row auto-accept test (the folder-level duplicate check is
+    applied afterwards by demote_duplicates). row: dict with folder, class,
+    cands; rk: ranked row or None."""
+    if out_of_scope_folder(row["folder"]) or rk is None or not rk["top5"]:
+        return False
+    top1 = int(rk["top5"].split(";")[0])
+    if not class_agrees(row["class"], cand_class_fn(top1)):
+        return False
+    # Exactly one candidate has no runner-up; otherwise the top-2 margin must
+    # clear the threshold -- a tie (or near tie) within it is never auto,
+    # including the old "<= 3 candidates" shortcut.
+    if len(row["cands"]) > 1 and float(rk["margin"]) < threshold:
+        return False
+    return True
+
+
+def demote_duplicates(auto_rows):
+    """Fix 3: auto_rows = [(folder, rel, texnum)]. Returns the set of rels
+    whose (folder, texnum) is claimed by more than one pack image."""
+    from collections import defaultdict
+    by = defaultdict(list)
+    for folder, rel, tn in auto_rows:
+        by[(folder, tn)].append(rel)
+    bad = set()
+    for rels in by.values():
+        if len(rels) > 1:
+            bad.update(rels)
+    return bad
+
+
 def cmd_verdicts(args):
     amb = load_ambiguity(args.cands)
     ranked = {}
@@ -610,29 +671,37 @@ def cmd_verdicts(args):
             ranked[r["pack_relpath"]] = r
     rows_out = []
     pending = []
+    rom, trows = texheader.load(args.region)
+    cand_class_fn = lambda tn: cand_class_of(rom, trows, tn)
+    decided = []   # (r, rk, method)
     for r in sorted(amb, key=lambda r: r["pack_relpath"]):
-        rel = r["pack_relpath"]
-        if not r["cands"]:
-            rows_out.append([rel, r["folder"], r["class"], 0, "out-of-scope",
-                             "", 0.0, ""])
-            continue
-        rk = ranked.get(rel)
-        if rk is None or not rk["top5"]:
-            rows_out.append([rel, r["folder"], r["class"], len(r["cands"]),
-                             "vision-pending", "", 0.0, ""])
-            pending.append((r, None))
-            continue
-        margin = float(rk["margin"])
-        top5 = rk["top5"]
-        if len(r["cands"]) <= 3 or margin >= args.threshold:
-            method = "auto"
-            rows_out.append([rel, r["folder"], r["class"], len(r["cands"]),
-                             method, top5.split(";")[0], margin, rk["top5"]])
+        rk = ranked.get(r["pack_relpath"])
+        if not r["cands"] or out_of_scope_folder(r["folder"]):
+            decided.append((r, None, "out-of-scope"))
+        elif auto_eligible(r, rk, args.threshold, cand_class_fn):
+            decided.append((r, rk, "auto"))
         else:
+            decided.append((r, rk, "vision-pending"))
+    dup = demote_duplicates([
+        (r["folder"], r["pack_relpath"], int(rk["top5"].split(";")[0]))
+        for r, rk, m in decided if m == "auto"])
+    for r, rk, method in decided:
+        rel = r["pack_relpath"]
+        if method == "auto" and rel in dup:
             method = "vision-pending"
+        if method == "out-of-scope":
             rows_out.append([rel, r["folder"], r["class"], len(r["cands"]),
-                             method, top5.split(";")[0], margin, rk["top5"]])
-            pending.append((r, rk))
+                             method, "", 0.0, ""])
+        elif rk is None or not rk["top5"]:
+            rows_out.append([rel, r["folder"], r["class"], len(r["cands"]),
+                             method, "", 0.0, ""])
+            pending.append((r, None))
+        else:
+            rows_out.append([rel, r["folder"], r["class"], len(r["cands"]),
+                             method, rk["top5"].split(";")[0],
+                             float(rk["margin"]), rk["top5"]])
+            if method == "vision-pending":
+                pending.append((r, rk))
     def resolve_out(p):
         return p if os.path.isabs(p) else os.path.join(ROOT, p.lstrip("/"))
 

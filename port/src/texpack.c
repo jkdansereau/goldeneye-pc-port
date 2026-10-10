@@ -25,6 +25,14 @@
 #include "texpack.h"
 #include "pngread.h"
 
+/* The N64 include/stdlib.h shadows the host one in this TU and leaks no
+ * CRT prototypes here (cf. port/shim/stdlib.h D324): an implicit
+ * `int realloc()` would truncate the pointer on LP64/Win64. Full prototypes
+ * (matching the C standard) keep argument type checking. */
+extern void *realloc(void *ptr, size_t size);
+extern void free(void *ptr);
+extern void qsort(void *base, size_t n, size_t size, int (*cmp)(const void *, const void *));
+
 /* --- registry ------------------------------------------------------------
  * Open-addressing, insert/update only (no deletes): the texture pool is a
  * ring, so a stale address gets RE-REGISTERED with the new texture number
@@ -151,29 +159,45 @@ int texpackCurrentTexNum(void)
 
 /* --- pack directory + decode cache --------------------------------------- */
 
-#define TEXPACK_MAX_FILES  4096         /* texnum is 12-bit */
+#define TEXPACK_MAX_TEXNUM 4096         /* texnum is 12-bit */
 #define TEXPACK_CACHE_MAX  128
 #define TEXPACK_CACHE_BYTES ((size_t)512 * 1024 * 1024)
 
+/* Fix 2 (D615 addendum): a file is either flat (stage = -1:
+ * <pack>/<texnum>.png) or a per-level override (stage >= 0:
+ * <pack>/<SS>/<texnum>.png, SS = the stage number as digits, e.g. 33 =
+ * Dam). Sorted by (stage, texnum). */
 struct texpack_file {
+    int         stage;
     int         texnum;
     char        path[512];
 };
 
 struct texpack_cache {
     int         texnum;
+    int         stage;      /* source: -1 flat, else the override stage */
     int         w, h;
+    int         opaque;     /* Fix 1: every pixel alpha == 255 (computed once at decode) */
     uint8_t    *px;
     size_t      bytes;
 };
 
-static struct texpack_file  g_files[TEXPACK_MAX_FILES];
+static struct texpack_file *g_files;
 static int                  g_nfiles;
+static int                  g_noverrides;   /* count of stage >= 0 entries */
 
 static struct texpack_cache g_cache[TEXPACK_CACHE_MAX];
 static int                  g_cache_head;   /* next slot to (re)use */
 static int                  g_cache_count;
 static size_t               g_cache_bytes;
+
+/* Fix 1: per-texnum "use the vanilla texture" marks (the original has real
+ * transparency the opaque replacement would destroy). Cleared on a level
+ * change (the replacement source may differ per level). */
+static uint8_t              g_vanilla[TEXPACK_MAX_TEXNUM];
+static int                  g_cur_stage = -2;
+
+extern s32 lvlGetCurrentStageToLoad(void);   /* src/game/lv.c, declared ad hoc like src/fr.c does */
 
 /* A5 (D625): first-use stall metering. The PNG decode is synchronous on
  * the render thread (under g_lock, see the file header), so what a frame
@@ -187,14 +211,18 @@ static double   g_stat_worst_frame_ms;/* largest per-frame accumulation     */
 static unsigned g_stat_n_decode;
 static unsigned g_stat_n_evict;
 
-static int texpackFindFile(int texnum)
+static int texpackFindFile(int stage, int texnum)
 {
     int lo = 0, hi = g_nfiles - 1;
     while (lo <= hi) {
         int mid = (lo + hi) / 2;
-        if (g_files[mid].texnum == texnum)
+        const struct texpack_file *f = &g_files[mid];
+        int c = (f->stage > stage) - (f->stage < stage);
+        if (c == 0)
+            c = (f->texnum > texnum) - (f->texnum < texnum);
+        if (c == 0)
             return mid;
-        if (g_files[mid].texnum < texnum)
+        if (c < 0)
             lo = mid + 1;
         else
             hi = mid - 1;
@@ -204,9 +232,14 @@ static int texpackFindFile(int texnum)
 
 static int cmpFiles(const void *pa, const void *pb)
 {
-    int a = ((const struct texpack_file *)pa)->texnum;
-    int b = ((const struct texpack_file *)pb)->texnum;
-    return (a > b) - (a < b);
+    const struct texpack_file *fa = (const struct texpack_file *)pa;
+    const struct texpack_file *fb = (const struct texpack_file *)pb;
+    int c = (fa->stage > fb->stage) - (fa->stage < fb->stage);
+    if (c == 0)
+        c = (fa->texnum > fb->texnum) - (fa->texnum < fb->texnum);
+    if (c == 0)   /* stable: readdir order, first wins (dup handling) */
+        c = (pa > pb) - (pa < pb);
+    return c;
 }
 
 static void texpackCacheEvictOne(void)
@@ -242,7 +275,15 @@ static const uint8_t *texpackDecodeLocked(const struct texpack_file *f)
            g_cache_bytes + (size_t)w * (size_t)h * 4 > TEXPACK_CACHE_BYTES)
         texpackCacheEvictOne();
 
+    {   /* Fix 1: once per decode, never per frame */
+        const size_t npx = (size_t)w * (size_t)h;
+        size_t k = 0;
+        while (k < npx && px[4 * k + 3] == 255)
+            k++;
+        g_cache[g_cache_head].opaque = (k == npx);
+    }
     g_cache[g_cache_head].texnum = f->texnum;
+    g_cache[g_cache_head].stage = f->stage;
     g_cache[g_cache_head].w = w;
     g_cache[g_cache_head].h = h;
     g_cache[g_cache_head].px = px;
@@ -285,50 +326,120 @@ void texpackFrameStart(void)
     g_stat_frame_ms = 0.0;
 }
 
-const uint8_t *texpackReplacement(int texnum, int *outWidth, int *outHeight)
+void texpackMarkVanilla(int texnum)
 {
-    int i;
+    if (texnum >= 0 && texnum < TEXPACK_MAX_TEXNUM)
+        g_vanilla[texnum] = 1;   /* render thread only (also the only reader) */
+}
+
+const uint8_t *texpackReplacement(int texnum, int *outWidth, int *outHeight,
+                                  int *outOpaque, uint32_t *outSrcTag)
+{
+    int i, stage, fi = -1;
 
     if (!g_enabled)
         return NULL;
 
     *outWidth = *outHeight = 0;
+    *outOpaque = 0;
+    *outSrcTag = 0;
+
+    if (texnum < 0 || texnum >= TEXPACK_MAX_TEXNUM)
+        return NULL;
+
+    /* Fix 2: the level key is the stage the game is loading/running
+     * (lvlGetCurrentStageToLoad, the value the D416 log prints as stage=).
+     * Only consulted when the pack ships any override directory. */
+    stage = g_noverrides ? (int)lvlGetCurrentStageToLoad() : -1;
+    if (stage != g_cur_stage) {
+        g_cur_stage = stage;
+        memset(g_vanilla, 0, sizeof(g_vanilla));
+    }
+    if (g_vanilla[texnum])
+        return NULL;
 
     pthread_mutex_lock(&g_lock);
 
-    for (i = 0; i < TEXPACK_CACHE_MAX; i++) {
-        if (g_cache[i].texnum == texnum && g_cache[i].px) {
-            *outWidth = g_cache[i].w;
-            *outHeight = g_cache[i].h;
-            pthread_mutex_unlock(&g_lock);
-            return g_cache[i].px;
-        }
-    }
+    if (stage >= 0)
+        fi = texpackFindFile(stage, texnum);
+    if (fi < 0)
+        fi = texpackFindFile(-1, texnum);
+    if (fi < 0)
+        goto done;
 
     {
-        int fi = texpackFindFile(texnum);
-        if (fi < 0)
-            goto done;
+        const int src = g_files[fi].stage;
 
+        for (i = 0; i < TEXPACK_CACHE_MAX; i++) {
+            if (g_cache[i].texnum == texnum && g_cache[i].stage == src && g_cache[i].px)
+                goto hit;
+        }
         if (texpackDecodeLocked(&g_files[fi]) == NULL)
             goto done;
-
-        /* The decode pushed a fresh entry; re-locate it by texnum. */
+        /* The decode pushed a fresh entry; re-locate it. */
         for (i = 0; i < TEXPACK_CACHE_MAX; i++) {
-            if (g_cache[i].texnum == texnum && g_cache[i].px)
-                break;
+            if (g_cache[i].texnum == texnum && g_cache[i].stage == src && g_cache[i].px)
+                goto hit;
         }
-        if (i >= TEXPACK_CACHE_MAX)
-            goto done;
-        *outWidth = g_cache[i].w;
-        *outHeight = g_cache[i].h;
-        pthread_mutex_unlock(&g_lock);
-        return g_cache[i].px;
+        goto done;
     }
+
+hit:
+    *outWidth = g_cache[i].w;
+    *outHeight = g_cache[i].h;
+    *outOpaque = g_cache[i].opaque;
+    *outSrcTag = (uint32_t)(g_cache[i].stage + 1);
+    pthread_mutex_unlock(&g_lock);
+    return g_cache[i].px;
 
 done:
     pthread_mutex_unlock(&g_lock);
     return NULL;
+}
+
+/* Append every <digits>.png in sd (already opened) to g_files as stage
+ * `stage`. Returns the new total count. */
+static int texpackScanDirInto(DIR *sd, const char *dirpath, int stage, int n, int *cap)
+{
+    struct dirent *de;
+
+    while ((de = readdir(sd)) != NULL) {
+        const char *fn = de->d_name;
+        const char *dot = strchr(fn, '.');
+        char *end;
+        long tn;
+
+        /* <digits>.png (case-insensitive suffix) within the 12-bit
+         * texture-number space. */
+        if (!dot || dot == fn)
+            continue;
+        if (!((dot[1] == 'p' || dot[1] == 'P') &&
+              (dot[2] == 'n' || dot[2] == 'N') &&
+              (dot[3] == 'g' || dot[3] == 'G') && !dot[4]))
+            continue;
+        tn = strtol(fn, &end, 10);
+        if (end != dot || tn < 0 || tn >= TEXPACK_MAX_TEXNUM)
+            continue;
+
+        if (n >= *cap) {
+            int ncap = *cap ? *cap * 2 : 1024;
+            struct texpack_file *bigger = (struct texpack_file *)realloc(g_files, (size_t)ncap * sizeof(*g_files));
+            if (!bigger)
+                break;
+            g_files = bigger;
+            *cap = ncap;
+        }
+        g_files[n].stage = stage;
+        g_files[n].texnum = (int)tn;
+        snprintf(g_files[n].path, sizeof(g_files[n].path), "%s/%s", dirpath, fn);
+        n++;
+    }
+    return n;
+}
+
+static int texpackScanDir(DIR *d, const char *dirpath, int stage, int *cap)
+{
+    return texpackScanDirInto(d, dirpath, stage, 0, cap);
 }
 
 /* --- init ---------------------------------------------------------------- */
@@ -339,7 +450,7 @@ void texpackInit(const char *packName)
     size_t len;
     DIR *d;
     struct dirent *de;
-    int n = 0, warned_dup = 0;
+    int n = 0, cap = 0;
     char dirpath[600];
 
     g_enabled = 0;
@@ -375,41 +486,66 @@ void texpackInit(const char *packName)
     }
 
     g_nfiles = 0;
-    while ((de = readdir(d)) != NULL && n < TEXPACK_MAX_FILES) {
-        const char *fn = de->d_name;
-        const char *dot = strchr(fn, '.');
-        char *end;
-        long tn;
-
-        /* <digits>.png (case-insensitive suffix) within the 12-bit
-         * texture-number space. */
-        if (!dot || dot == fn)
-            continue;
-        if (!((dot[1] == 'p' || dot[1] == 'P') &&
-              (dot[2] == 'n' || dot[2] == 'N') &&
-              (dot[3] == 'g' || dot[3] == 'G') && !dot[4]))
-            continue;
-        tn = strtol(fn, &end, 10);
-        if (end != dot || tn < 0 || tn >= TEXPACK_MAX_FILES)
-            continue;
-
-        if (texpackFindFile((int)tn) >= 0) {
-            if (warned_dup++ < 8)
-                sysLogPrintf(LOG_WARNING, "texpack: duplicate file for texture %ld in '%s'; first wins", tn, dirpath);
-            continue;
-        }
-
-        g_files[n].texnum = (int)tn;
-        snprintf(g_files[n].path, sizeof(g_files[n].path), "%s/%s", dirpath, fn);
-        n++;
-    }
+    g_noverrides = 0;
+    free(g_files);
+    g_files = NULL;
+    cap = 0;
+    n = texpackScanDir(d, dirpath, -1, &cap);
     closedir(d);
+
+    /* Fix 2: optional per-level override sub-directories <SS>/ (SS = the
+     * stage number, 1-3 digits), scanned now like the flat files. */
+    d = opendir(dirpath);
+    if (d) {
+        while ((de = readdir(d)) != NULL) {
+            const char *fn = de->d_name;
+            char sub[700];
+            DIR *sd;
+            char *end;
+            long st;
+            int before;
+
+            if (!fn[0] || strlen(fn) > 3)
+                continue;
+            st = strtol(fn, &end, 10);
+            if (*end || st < 0 || st > 255)
+                continue;
+            snprintf(sub, sizeof(sub), "%s/%s", dirpath, fn);
+            sd = opendir(sub);
+            if (!sd)
+                continue;
+            before = n;
+            n = texpackScanDirInto(sd, sub, (int)st, n, &cap);
+            closedir(sd);
+            g_noverrides += n - before;
+        }
+        closedir(d);
+    }
     if (n == 0) {
         sysLogPrintf(LOG_WARNING, "texpack: pack '%s' has no <texture-number>.png files; no replacements", dirpath);
         return;
     }
     qsort(g_files, n, sizeof(g_files[0]), cmpFiles);
+    /* drop duplicates (same stage+texnum): first in readdir order wins */
+    {
+        int w = 0, warned_dup = 0;
+        for (int r = 0; r < n; r++) {
+            if (w > 0 && g_files[w - 1].stage == g_files[r].stage &&
+                g_files[w - 1].texnum == g_files[r].texnum) {
+                if (g_files[r].stage >= 0)
+                    g_noverrides--;
+                if (warned_dup++ < 8)
+                    sysLogPrintf(LOG_WARNING, "texpack: duplicate file for texture %d (stage %d) in '%s'; first wins",
+                                 g_files[r].texnum, g_files[r].stage, dirpath);
+                continue;
+            }
+            g_files[w++] = g_files[r];
+        }
+        n = w;
+    }
     g_nfiles = n;
+    g_cur_stage = -2;
+    memset(g_vanilla, 0, sizeof(g_vanilla));
 
     g_cache_count = 0;
     g_cache_bytes = 0;
@@ -419,6 +555,6 @@ void texpackInit(const char *packName)
         g_cache[i].texnum = -1;
 
     g_enabled = 1;
-    sysLogPrintf(LOG_INFO, "texpack: pack '%s' selected (%d replacement%s under %s)",
-                 packName, n, n == 1 ? "" : "s", dirpath);
+    sysLogPrintf(LOG_INFO, "texpack: pack '%s' selected (%d replacement%s under %s, %d per-level override%s)",
+                 packName, n, n == 1 ? "" : "s", dirpath, g_noverrides, g_noverrides == 1 ? "" : "s");
 }
