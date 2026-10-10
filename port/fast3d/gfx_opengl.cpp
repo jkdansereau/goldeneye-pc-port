@@ -776,16 +776,12 @@ static void gfx_opengl_upload_texture(const uint8_t* rgba32_buf, uint32_t width,
                     /* D615: PPM carries no alpha -- pack-authoring needs the
                      * full RGBA (vanilla 32-bit textures have real alpha
                      * cutouts; a PPM-only pack would flatten them to opaque).
-                     * Raw RGBA32 sidecar: "GE1
-W H
-" + w*h*4 bytes. */
+                     * Raw RGBA32 sidecar: "GE1\nW H\n" + w*h*4 bytes. */
                     char nm2[132];
                     snprintf(nm2, sizeof nm2, "%s.rgba", base);
                     FILE* f2 = fopen(nm2, "wb");
                     if (f2) {
-                        fprintf(f2, "GE1
-%u %u
-", width, height);
+                        fprintf(f2, "GE1\n%u %u\n", width, height);
                         fwrite(rgba32_buf, 1, (size_t)width * height * 4, f2);
                         fclose(f2);
                     }
