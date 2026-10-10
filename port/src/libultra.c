@@ -1386,7 +1386,7 @@ static int portInterpSwapDriven(void)
 static int portInterpLog(void)
 {
     static int v = -1;   /* GE_INTERPLOG: pacing trace (first ~2000 lines) */
-    if (v < 0) v = getenv("GE_INTERPLOG") != NULL ? 2000 : 0;
+    if (v < 0) { const char *e = getenv("GE_INTERPLOG"); v = e ? (atoi(e) > 1 ? atoi(e) : 2000) : 0; }   /* =<n>: line cap */
     return v > 0 ? v-- : 0;
 }
 
@@ -1907,7 +1907,14 @@ static void *portRenderWorker(void *arg)
         const int hz = videoInterpHz();
         if (hz > 0 && viUs != 0) {
             portInterpPresentBeforeDraw(viUs);
+            const int64_t d0 = (int64_t)sysGetMicroseconds();
+            const int q0 = s_qLen;
             portRenderGfxTaskInterp(dl, viUs, hz);
+            if (portInterpLog())   /* D583: line late presents up against the draw they fell in */
+                sysLogPrintf(LOG_NOTE, "IPLOG draw at=%lld dur=%lld vi+%lld q %d->%d next_due=%lld",
+                             (long long)d0, (long long)((int64_t)sysGetMicroseconds() - d0),
+                             (long long)(d0 - (int64_t)viUs), q0, s_qLen,
+                             (long long)(s_qLen > 0 ? s_ipTimes[s_qHead] - d0 : -1));
         } else {
             if (s_ipWasOn) {
                 s_ipWasOn = 0;

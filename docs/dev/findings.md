@@ -19177,6 +19177,18 @@ artifact, not pacing) — separate D578 item.
 - **Landed: late-soften budget gate** (`gfx_interp_tick`, `nobudget` = old behaviour). A softened restart redraws every pass; when the pass just drawn says n+1 passes exceed 3/4 of a tick, the restart is skipped (that frame's in-between image keeps a little more turn blend). Bunker fight: 3-pass frames 28 of ~290 slow frames (was most of them), 17-35 restarts skipped per 10 s, goldens unaffected (60 fps path untouched). Drops remain: 2-pass frames still reach ~13 ms. Note: unlike the removed "tight budget" mode (item 6 above), this never forces exact frames.
 - **Leads for the next session:** (1) spike frames with 150-180 texture MISSES costing 10-18 ms in `import_texture` (~70 us per miss): likely cache churn with many guards on screen (`TEXTURE_CACHE_MAX_SIZE` 1024, CI textures keyed on palette content) or first-use decode; (2) per-batch cost ~6 us: fewer state changes / persistent VBO streaming / batching across texture changes are the structural options; (3) the last windows of the final run showed split present gaps (7-9.5 ms: 444-565, 12-20 ms: 236-292 per 10 s) with no softening activity: unexplained, read with the game state in mind.
 
+### Addendum 2026-10-10 (late): Bunker fight drops are present scheduling, not draw cost
+
+Measured with the new Deck harness (`tools_pc/levelbench.sh` + `deckrunner.sh`, Game Mode, a recorded Bunker 1 fight replayed with `--replay`; replays drift a little with emergent AI but reproduce the same activity).
+
+- **Symptom:** in the fight, presents stay at ~90/s (0-16 dropped per 10 s) but split into ~8 ms / ~14 ms gap pairs (up to 50-65% of a window's gaps; maintainer saw ~80 fps). Game side idle (~0.15 ms per tick).
+- **Not CPU-bound:** `perf` over 20 s of fight: the render worker is on-CPU ~30% of one core, ~40% of that is its own pacing spin (`clock_gettime`, `sysCpuRelax`); Mesa's `gl0` / `gdrv0` threads ~6% each.
+- **Not the GPU clock:** the governor holds 200 MHz for most of the fight (`pp_dpm_sclk`, 40-86% busy), but with Manual GPU Clock 1600 (QAM) the fight is unchanged (8.3% uneven, fight-frame draw ~10.5 ms).
+- **Not the vertex upload:** a streaming ring VBO (glBufferSubData at stride-aligned offsets instead of a glBufferData per batch) measured 4.3% / 3.1% uneven vs 8.6% / 4.0% for two runs of the old build: inside replay noise. Dropped.
+- **Cause (IPLOG, new `IPLOG draw` line + `GE_INTERPLOG=<n>` line cap):** of 793 present gaps >= 12 ms, 567 (72%) are a present that fell due while the single render worker was drawing the next frame; it goes out when the draw ends, median 6.8 ms late (draw median 8.8 ms in those frames). 556 of 618 overdue cases are an EARLIER frame's slot waiting behind the new draw; only 62 are the frame's own slot.
+- **Tried: present a due slot between passes** (hook after `gfx_opengl_interp_store`, never waits, only while swaps are cheap): fired 41 times in 100 s; 5.8% -> 4.7% uneven, within noise. The due point usually falls in the last pass or a single long pass. Reverted.
+- **Next (maintainer chose this before the v0.5.1 gates):** decouple present from draw: a present thread with a shared GL context that blits finished slot textures and swaps at their times while the worker draws. Mind D583's lesson that a refresh-blocking swap must never sit ahead of SP/DP done (under gamescope VSync is now off and swaps are ~0.3 ms).
+
 ## D584: Cradle catwalk shadow flicker at every frame rate (regression from D579) — FIXED 2026-10-10 (port only)
 
 **Symptom:** on Cradle, shadow-like flicker over the whole level wherever the translucent 2D catwalk half-walls are, at 30/60/90 fps on the Deck. Not in v0.5.0.
