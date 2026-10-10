@@ -30,6 +30,7 @@
 
 #include "platform.h"
 #include "portaddr.h"   /* Stage B: arena windows + #95 address model */
+#include "texpack.h"    /* D615: HD texture packs */
 #include "envflag.h"
 #include "interpportal.h"   /* D578: portal-scissor replay */
 
@@ -117,6 +118,10 @@ static std::map<ColorCombinerKey, struct ColorCombiner> color_combiner_pool;
 static std::map<ColorCombinerKey, struct ColorCombiner>::iterator prev_combiner = color_combiner_pool.end();
 
 static uint8_t* tex_upload_buffer = nullptr;
+static size_t tex_upload_buffer_size = 0;   /* D615: texpack size guard */
+static int max_tex_size_cached = 0;         /* D615: GL max texture size (capped) */
+static uint8_t* texpack_ds_scratch = nullptr;    /* D625: downscale-to-GL-max work buffer */
+static size_t texpack_ds_scratch_size = 0;
 
 static struct RSP {
     float modelview_matrix_stack[11][4][4];
@@ -783,6 +788,7 @@ static bool gfx_texture_cache_lookup(int i, const TextureCacheKey& key) {
     it = gfx_texture_cache.map.insert(std::make_pair(key, TextureCacheValue())).first;
     TextureCacheNode* node = &*it;
     node->second.texture_id = texture_id;
+    node->second.sampler_mips = rdp.tex_lod;   /* D615: pack branch may override to true */
     node->second.lru_location = gfx_texture_cache.lru.insert(gfx_texture_cache.lru.end(), { it });
 
     gfx_rapi->select_texture(i, texture_id, false);
@@ -1189,6 +1195,89 @@ static bool gfx_tex_pitch_fix(void) {
     return cached != 0;
 }
 
+/* D625 (texpack A5): LANCZOS3 downscale-to-GL-max. A pack image bigger than
+ * the GL max used to fall back to the vanilla texture (D615 guard); on a
+ * low-end GPU that silently drops the HD look for the pack's 4K art, which
+ * is the norm for the community pack (a5 size census: 12 of 256 files are
+ * 2048/3072/4096 on the long side). Instead: the PNG is already decoded
+ * RGBA, so one separable LANCZOS3 resize into a lazy work buffer keeps the
+ * pack art at the largest size the GPU can hold. One-time per file (the
+ * result goes through the same texture cache); vanilla path untouched. */
+static double texpackLanczos3(double x) {
+    if (x == 0.0) return 1.0;
+    if (x < -3.0 || x > 3.0) return 0.0;
+    const double px = 3.14159265358979323846 * x;
+    return (3.0 * std::sin(px) * std::sin(px / 3.0)) / (px * px);
+}
+
+static void texpackDownscale(const uint8_t* src, int sw, int sh,
+                             uint8_t* dst, int dw, int dh) {
+    const double sx = (double)sw / (double)dw;   /* src px per dst px */
+    const double sy = (double)sh / (double)dh;
+    const double rx = 3.0 * sx;                  /* kernel radius, src units */
+    const double ry = 3.0 * sy;
+    uint8_t* mid = texpack_ds_scratch;           /* dw x sh RGBA32 */
+
+    /* Pass 1: horizontal. Row y of src -> row y of mid (dw wide). */
+    for (int y = 0; y < sh; y++) {
+        const uint8_t* srow = src + (size_t)y * sw * 4;
+        uint8_t* mrow = mid + (size_t)y * dw * 4;
+        for (int x = 0; x < dw; x++) {
+            const double cx = (x + 0.5) * sx - 0.5;
+            const int x0 = (int)std::floor(cx - rx) + 1;
+            const int x1 = (int)std::ceil(cx + rx) - 1;
+            double wsum = 0.0, acc[4] = {0, 0, 0, 0};
+            for (int xx = x0; xx <= x1; xx++) {
+                if (xx < 0 || xx >= sw) continue;
+                const double wgt = texpackLanczos3((cx - xx) / sx);
+                for (int c = 0; c < 4; c++)
+                    acc[c] += (double)srow[xx * 4 + c] * wgt;
+                wsum += wgt;
+            }
+            for (int c = 0; c < 4; c++) {
+                double v = wsum > 0.0 ? acc[c] / wsum : 0.0;
+                if (v < 0.0) v = 0.0; else if (v > 255.0) v = 255.0;
+                mrow[x * 4 + c] = (uint8_t)(v + 0.5);
+            }
+        }
+    }
+
+    /* Pass 2: vertical. mid (dw x sh) -> dst (dw x dh), column-wise. */
+    for (int y = 0; y < dh; y++) {
+        const double cy = (y + 0.5) * sy - 0.5;
+        const int y0 = (int)std::floor(cy - ry) + 1;
+        const int y1 = (int)std::ceil(cy + ry) - 1;
+        for (int x = 0; x < dw; x++) {
+            double wsum = 0.0, acc[4] = {0, 0, 0, 0};
+            for (int yy = y0; yy <= y1; yy++) {
+                if (yy < 0 || yy >= sh) continue;
+                const double wgt = texpackLanczos3((cy - yy) / sy);
+                const uint8_t* mrow = mid + ((size_t)yy * dw + x) * 4;
+                for (int c = 0; c < 4; c++)
+                    acc[c] += (double)mrow[c] * wgt;
+                wsum += wgt;
+            }
+            for (int c = 0; c < 4; c++) {
+                double v = wsum > 0.0 ? acc[c] / wsum : 0.0;
+                if (v < 0.0) v = 0.0; else if (v > 255.0) v = 255.0;
+                dst[((size_t)y * dw + x) * 4 + c] = (uint8_t)(v + 0.5);
+            }
+        }
+    }
+}
+
+/* Lazily grow the downscale work buffer (dw x sh RGBA32) for the pair. */
+static bool texpackEnsureScratch(size_t need) {
+    if (need <= texpack_ds_scratch_size)
+        return true;
+    uint8_t* bigger = (uint8_t*)realloc(texpack_ds_scratch, need);
+    if (!bigger)
+        return false;
+    texpack_ds_scratch = bigger;
+    texpack_ds_scratch_size = need;
+    return true;
+}
+
 static void import_texture(int i, int tile, bool importReplacement) {
     s_tick_texloads++;   /* D583 SLOW line */
     TickTexTimer tick_tex_timer;
@@ -1270,6 +1359,7 @@ static void import_texture(int i, int tile, bool importReplacement) {
     const RawTexMetadata* metadata = &loaded_texture.raw_tex_metadata;
     const uint8_t* orig_addr = loaded_texture.addr;
     SUPPORT_CHECK(orig_addr);
+    texpackBeginImport(orig_addr);   /* D615: GE_TEXDUMP texnum naming (gfx_opengl.cpp) */
 
     TextureCacheKey key;
     if (fmt == G_IM_FMT_CI) {
@@ -1330,10 +1420,100 @@ static void import_texture(int i, int tile, bool importReplacement) {
         }
     }
 
+    /* D615 (texture packs, port/src/texpack.c): resolve the texture number
+     * the game registered for this pool allocation (texpackRegister in
+     * src/game/image.c texLoad; inert unless a pack is selected) and fetch
+     * the pack's image if the pack ships one. The cache key is tagged with
+     * the number so a pack upload never collides with a vanilla key. */
+    const uint8_t* texpack_px = nullptr;
+    int texpack_w = 0, texpack_h = 0;
+    {
+        const int tn = texpackCurrentTexNum();   /* set by texpackBeginImport above */
+        if (tn >= 0) {
+            const uint8_t* px = texpackReplacement(tn, &texpack_w, &texpack_h);
+            if (px) {
+                texpack_px = px;
+                key.palette_hash = 0x5EA70000u | (uint32_t)tn;
+            }
+        }
+    }
+
     if (gfx_texture_cache_lookup(i, key)) {
         return;
     }
     s_tick_texmiss++;
+
+    /* D615 (texture packs, port/src/texpack.c): a pack image, if one exists
+     * for this texture number, takes over the upload -- host-order RGBA32
+     * straight into the shared buffer, bypassing the N64 pixel-format
+     * dispatch below. The key carries the texture number (0x5EA7xxxx tag,
+     * disjoint from the D75/Intro-blood content hashes), so a pack upload
+     * never aliases a vanilla key. D625: an image over the GL max is
+     * downscaled to it (separable LANCZOS3, one-time per file) rather than
+     * dropped to the vanilla texture; the downscale output always fits the
+     * upload buffer by construction, so the only vanilla fallback is an
+     * OOM'd work buffer or a degenerate GL max (logged once each). */
+    if (texpack_px) {
+        int up_w = texpack_w, up_h = texpack_h;
+        const uint8_t* up_px = texpack_px;
+        /* D625: downscale-to-GL-max. A dimension over the GL max is sampled
+         * (separable LANCZOS3, one-time per file) into the shared upload
+         * buffer at the max size. The result is at most max^2 x 4 =
+         * tex_upload_buffer_size, so it always fits by construction; a
+         * non-downscaled image (w/h <= max) also fits (w*h*4 <= max^2*4).
+         * The only vanilla fallback is an OOM'd work buffer or a degenerate
+         * (GL max < 2) target. The work buffer (dw x sh) is a lazy scratch,
+         * kept across files. */
+        if ((up_w > max_tex_size_cached || up_h > max_tex_size_cached) &&
+            max_tex_size_cached >= 2) {
+            const double s = (double)max_tex_size_cached /
+                             (double)((up_w > up_h) ? up_w : up_h);
+            int nw = (int)(up_w * s + 0.5);
+            int nh = (int)(up_h * s + 0.5);
+            if (nw < 2) nw = 2;
+            if (nh < 2) nh = 2;
+            if (nw > max_tex_size_cached) nw = max_tex_size_cached;
+            if (nh > max_tex_size_cached) nh = max_tex_size_cached;
+            if (texpackEnsureScratch((size_t)nw * (size_t)up_h * 4)) {
+                texpackDownscale(texpack_px, up_w, up_h,
+                                 tex_upload_buffer, nw, nh);
+                up_px = tex_upload_buffer;
+                up_w = nw;
+                up_h = nh;
+                static int texpack_dslog = 0;
+                if (texpack_dslog++ < 8)
+                    sysLogPrintf(LOG_INFO,
+                                 "D625: texpack image %dx%d exceeds the GL max (%d); downscaled to %dx%d",
+                                 texpack_w, texpack_h, max_tex_size_cached, nw, nh);
+            } else {
+                up_px = nullptr;   /* OOM on the work buffer -> vanilla */
+            }
+        }
+        if (up_px) {
+            const size_t up_need = (size_t)up_w * (size_t)up_h * 4;
+            if (up_px != tex_upload_buffer)
+                memcpy(tex_upload_buffer, up_px, up_need);
+            /* D615: a pack replacement is uploaded with a generated mip
+             * chain unconditionally -- pack content is Nx larger than
+             * the N64 original and minified Nx harder on screen, so
+             * base-level-only GL_LINEAR (the in-level tex_lod=0 default)
+             * aliases into regular banding ("line artifacts"). Mips are
+             * a port-layer/sampler decision only: vanilla nodes and the
+             * vanilla upload path are untouched. */
+            gfx_rapi->upload_texture(tex_upload_buffer, up_w, up_h, true);
+            if (rendering_state.textures[i]) {
+                rendering_state.textures[i]->second.sampler_mips = true;
+                /* the cache-miss path above bound the sampler with the
+                 * tex_lod (false) value; re-set it for the mip chain */
+                gfx_rapi->set_sampler_parameters(i, false, 0, 0, true);
+            }
+            return;
+        }
+        static int texpack_toobig = 0;
+        if (texpack_toobig++ < 8)
+            sysLogPrintf(LOG_WARNING, "D615: texpack image %dx%d could not be prepared (downscale OOM / GL max %d); vanilla texture kept",
+                         texpack_w, texpack_h, max_tex_size_cached);
+    }
 
     // D71: importers read raw N64 byte streams; normalize C-array sources.
     const uint8_t* saved_addr = loaded_texture.addr;
@@ -3559,13 +3739,20 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
 
             if (rendering_state.textures[i]) {
                 bool linear_filter = (rdp.other_mode_h & (3U << G_MDSFT_TEXTFILT)) != G_TF_POINT;
+                /* D615: pack replacement textures sample through their
+                 * generated mip chain (sampler_mips), even in-level where
+                 * tex_lod is 0; the mip state is compared so a bind swap
+                 * between pack and vanilla nodes re-sets the min filter. */
+                bool sampler_mips = rdp.tex_lod || rendering_state.textures[i]->second.sampler_mips;
                 if (linear_filter != rendering_state.textures[i]->second.linear_filter ||
-                    cms != rendering_state.textures[i]->second.cms || cmt != rendering_state.textures[i]->second.cmt) {
+                    cms != rendering_state.textures[i]->second.cms || cmt != rendering_state.textures[i]->second.cmt ||
+                    sampler_mips != rendering_state.textures[i]->second.sampler_mips) {
                     gfx_flush();
-                    gfx_rapi->set_sampler_parameters(i, linear_filter, cms, cmt, rdp.tex_lod);
+                    gfx_rapi->set_sampler_parameters(i, linear_filter, cms, cmt, sampler_mips);
                     rendering_state.textures[i]->second.linear_filter = linear_filter;
                     rendering_state.textures[i]->second.cms = cms;
                     rendering_state.textures[i]->second.cmt = cmt;
+                    rendering_state.textures[i]->second.sampler_mips = sampler_mips;
                 }
             }
 
@@ -5546,7 +5733,27 @@ extern "C" void gfx_init(const GfxInitSettings *settings) {
     if (tex_upload_buffer == nullptr) {
         // We cap texture max to 8k, because why would you need more?
         int max_tex_size = std::min(8192, gfx_rapi->get_max_texture_size());
+        /* D625 test hook (inert by default): GE_FAKEMAXTEX=<n> caps the
+         * effective texpack ceiling so the low-end downscale path can be
+         * exercised on a high-GL-max machine. Vanilla upload is unaffected
+         * (N64 textures are far smaller than any sensible cap). */
+        const char* fake_max = getenv("GE_FAKEMAXTEX");
+        if (fake_max) {
+            const int f = atoi(fake_max);
+            if (f >= 2 && f < max_tex_size) {
+                max_tex_size = f;
+                sysLogPrintf(LOG_INFO, "D625: GE_FAKEMAXTEX=%d — texpack ceiling forced to %d",
+                             f, f);
+            }
+        }
         tex_upload_buffer = (uint8_t*)malloc(max_tex_size * max_tex_size * 4);
+        tex_upload_buffer_size = (size_t)max_tex_size * (size_t)max_tex_size * 4;   /* D615 */
+        max_tex_size_cached = max_tex_size;                                          /* D615 */
+        /* D625: record the effective texpack ceiling (GL max, 8K-capped) so
+         * a run log shows which side of the size guard a pack's 4K art lands
+         * on. */
+        sysLogPrintf(LOG_INFO, "F3D: GL max texture size %d (texpack upload buffer %zu MiB)",
+                     max_tex_size, tex_upload_buffer_size / (1024 * 1024));
     }
 
     /* D72: N64 boots with RSP memory zeroed — no lookat until gSPLookAt. */
@@ -5565,6 +5772,9 @@ extern "C" struct GfxRenderingAPI* gfx_get_current_rendering_api(void) {
 }
 
 extern "C" void gfx_start_frame(void) {
+    /* A5 (D625): attribute first-use decode stalls to the frame that paid
+     * them (render thread; inert unless a pack is selected). */
+    texpackFrameStart();
     gfx_wapi->handle_events();
     gfx_wapi->get_dimensions(&gfx_current_window_dimensions.width, &gfx_current_window_dimensions.height,
                              &gfx_current_window_position_x, &gfx_current_window_position_y);

@@ -847,6 +847,8 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D533 | **The probe-doc drift that would have failed CI, plus three tracked-file accuracy/hygiene fixes (release-sweep spot-check)** — release gate (P12 U2/U6/U7 spot-checks); full `## D533` entry at file tail | FIXED 2026-10-05 (`GE-ENV-PROBES.md` missing the `GE_D526` family → `gen_env_probes.py --check` rc 1 = a CI-failing step; `build-pc.sh` local MSYS2 root in two messages; `docs/fidelity.md` og line; release-notes gate paragraph quoted a pre-D531 spread) |
 | D534 | **Pre-release review of the 2026-10-05 local batch — Ctrl-C in the golden gate could leave the user's save replaced, plus doc accuracy fixes** — release gate; full `## D534` entry at file tail | FIXED 2026-10-05 (`verify.sh`/`capture_p7.sh` INT/TERM trap; release-notes linux-gate wording; dead `security-and-fidelity-status.md` links; future-dated `2026-10-07` labels normalised; D526 probe dangling-else; verify.sh usage range) |
 | D540 | **Fog rework (Deck playtest): ground fog chunked (D503 snap) and cycled light/dark at Bond's feet (behind-camera vertex fog), sky horizon fade squeezed (perspective shade), fog tied to Draw distance** — full `## D540` entry at file tail | FIXED 2026-10-05 (port: exact per-pixel fog, snap off, noperspective shade, new `Video.FogDistance` default 1.0x = N64 (far clip = min(Fog, Draw) x authored), Draw/Fog distance live; maintainer A/B vs 1964 OK; goldens re-based win/linux/deck); Deck re-check owed |
+| D615 | **HD texture packs (first stage) — `Video.TexturePack` selects a `<texnum>.png` directory; the renderer substitutes pack images at texture import, keyed on the texture number the game knows** — ROADMAP #100 first stage (feature/texpack worktree); 1-line `#ifdef PORT` texLoad hook (rule 2, sign-off requested) + port-only registry/PNG-decoder/import substitution | IMPLEMENTED 2026-10-06 (`port/src/texpack.c`, `port/src/pngread.c`, `gfx_pc.cpp` import, `Video.TexturePack` option; A/B-verified on -level_09; default inert; stage limitations listed in the entry). Session 2 (2026-10-06): texnum dumper (GE_TEXNUMDUMP + texnum-named PPM/RGBA dumps), always-on registry, pack mipmaps ("line artifact" fix), Lanczos authoring tools |
+| D616 | **Rice texture packs (GLideN64/RT64 "rice"-CRC-named PNGs) map onto the port's `NNNN.png` texpack format via a ROM-side dumper + pack importer** — ROADMAP #100 rice-pack stage (feature/texpack worktree); tooling only, no port C changes; full `## D616` entry at file tail | TOOLING LANDED 2026-10-06 (`tools_pc/texpack/rice_dumper.py` + `rice_pack_import.py`; the pack CRC is the GlideHQ/PD **big-endian-word** RiceCRC32 — the GLideN64/RT64 LE variant is a 0-hit trap — over 8-aligned, N64-swapped (lod>0) pool bytes; 3-field key `crc#2#siz` is an unambiguous join; GoldenEye-007-HD: 251/555 CI textures joined; in-engine A/B verified on -level_09 (pack decodes fire, HD detail in framebuffer vs flat vanilla); 304 recompile-side + non-CI stages owed) |
 | D407 | **Tanks cannot be boarded/exited on PC — the v0.4.0 use/reload split (D378/D393) removed the B-button tap the engine's tank handlers in `bondview2.c` consume (user report 2026-09-28, Runway/Streets)** — full `## D407` entry at file tail | PARTIAL (fix landed in v0.4.0, port-only): present `GE_CONT_B` on the use (E / pad A) rising edge only while `g_PlayerIsInTank == 1` or `g_BondCanEnterTank != 0`; E keeps its D378 no-reload-fallback semantics elsewhere, N64 layout unaffected. D407(b) same cycle: front PC Options page-edge highlight clamp + mouse-wheel / W-S paging (wheel queue consumed on the menu, D223); its wheel mapping shipped inverted and was fixed to match W/S (wheel up = step up). D407(c): board-animation lockout, menu-accept B gate in tank states, in-tank aim routed through the legacy velocity stick + `Input.TankAimScale` knob. RESOLVED 2026-09-28: all port-only (src/game zero-diff), 10 TANKDBG probes stripped, release binary verified clean, user live tank drive signed off (board + exit OK, aim feel good). |
 | D408 | **`Game.SkipIntro` skips the post-mission failure dossier: with it on, entering a level then aborting (watch Z+A) or dying (KIA) returns straight to the menus — no REPORT / "Mission status: KILLED IN ACTION / ABORTED" screen** (user report 2026-09-28; save/AllUnlocked ruled out) — full `## D408` entry at file tail | OPEN (cosmetic, not root-caused past the handoff site). v0.4.0 decision: SkipIntro stays EXPERIMENTAL / not recommended for regular users — F10 row relabelled "Skip intro (EXPERIMENTAL)". |
 | D409 | **Mod-loader M1: PERMANENT memory bank must grow for a drop-in mod's language/text banks** (`rommodPermanentExtra`, fixed 64 KiB; measured GF64 delta for the seven startup language files) — full `## D409` entry at file tail | RESOLVED (M1, port-only) |
@@ -857,7 +859,15 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D414 | **fast3d blended combiner alpha on render modes without FORCE_BL: GF64 room walls/ceiling (RM `c8102078`, cycle-2 alpha = 0) drew fully transparent (black)** — GL blend now gated on `FORCE_BL | CVG_X_ALPHA`; full `## D414` entry | FIXED (M1, port-layer only; vanilla golden gate 3/3) |
 | D450 | **Unplugging and replugging a controller was not picked up (user, GameSir-G7 Pro; 2026-09-29).** — full `## D450` entry at file tail | FIXED — port-only: the render thread's `gfx_sdl_handle_events` drains the same SDL queue as video.c's host pump but had no case for `SDL_CONTROLLERDEVICEADDED/REMOVED`, so it usually swallowed them and `inputRescanPads` never ran. Both pumps now post a request; the rescan runs at the top of `inputUpdate`, on the thread that reads the pads. |
 | D436 | **Persistent (hipfire) crosshair, opt-in: `Video.CrosshairPersistent` / F10 > Gameplay > HUD > "Crosshair when not aiming" draws the native sight at `crosshair_angle` outside aim mode (2026-09-29).** — full `## D436` entry at file tail | FIXED (shipped 2026-09-29; rule-2 sign-off: user direction; presentation-only masked condition in `gunDrawSight` + `port/src/video.c`). Default off byte-identical; aim mode unchanged; netplay SH identical mixed off/on. |
-
+| D617 | **The HD pack's `ge007.tdb` is the emulator's full per-draw key list, not the pack's PNG list — non-CI rice keys are per draw tile, so the join needs display-list tile parameters** — ROADMAP #100 rice-pack stage (tooling); full `## D617` entry at file tail | OPEN — plan written (`docs/dev/TEXPACK-RICE-DRAW-PLAN.md`); whole-texture recipe confirmed correct by 9 tdb hits with exact `;WxH` agreement; PNG-filename and brute-force param searches are dead ends |
+| D618 | **The community HD pack's non-CI keys are per-draw rects partly unreachable from N64 tile state (`440x1` strips), and a rect key cannot land in the whole-texture pack format — the rice-pack route stops here** — ROADMAP #100 rice-pack stage; full `## D618` entry at file tail | STOPPED 2026-10-06 — tdb `;WxH` are per-draw rects (440x1 ×301 over tmem's 128-byte pitch = recompile-side); ~100 byte-domain variants score 0 hits; content-join does not discriminate; rect-keyed replacement would be a format extension. HD/custom texture support ships on the texnum path |
+| D619 | **The community HD pack's remaining 1790 PNGs are blocked by four independent causes (recompile-side rect keys, wrong hash domain, rect-vs-whole-texture format, content outside the identity space) — #100 status written up** — ROADMAP #100; full `## D619` entry at file tail, current status in `docs/dev/TEXPACK-STATUS.md` | WRITTEN UP 2026-10-06 — brute-force rect join 14.6M positions / 0 hits (three stride models); pack taxonomy puts 822 PNGs in UI/Hacks classes the engine never registers; ceiling ~1200 of 2046 via an unmeasured level-scoped content join; 256 import today |
+| D620 | **The HD pack's non-CI keys hash the pack's own re-encoded content — no vanilla/recompile byte domain produces them; the join must come from external signals (level folder + tile geometry)** — ROADMAP #100 rice-pack stage; full `## D620` entry at file tail | MEASURED 2026-10-07 — xdelta "plus" ROMs unusable (32 MB, 98 % diff, unparseable at imagelist offsets; prior recomp probes void); vanilla 953 non-CI keys → 0 tdb hits, pack 1491 `_all` keys → 0 vanilla hits, 541 pack palcrcs → 3 vanilla matches (HD palettes regenerated); joined-pair scale factors 4×–128× (dims join dead) but folder→level mapping holds (257 pairs / 21 folders); B2 rewritten, B4 narrowed (sprite-bank UI/Effects art is registered via texLoad) |
+| D621 | **The PD dabs-mod texture-pack notes mine: the HD route stays texnum-keyed — the PD port's key layer transfers nothing (its keys hash ROM bytes we hold; this pack's hash 1964tech's build, D620), but its format layer is a ready fix list; end-to-end plan lands** — ROADMAP #100; full `## D621` entry at file tail, plan in `docs/dev/TEXPACK-PLAN.md` | PLAN LANDED 2026-10-07 — Phase A (pad contract / alpha repair / F10 row / stall / manifest / merge), Phase B (B0 sprite-bank GE_TEXNUMDUMP confirmation → B1 folder→level → B2 per-level GDL census → B3 ambiguity gate → B4 content scorer → B5 review viewer), Phase C (join output as NNNN.png + per-level A/B); next task B0 |
+| D622 | **B0 sprite-bank confirmation — the `Effects`/`UI` sprite-bank texnums register and draw (explosion/smoke banks 2081–2196, crosshair 2236, front-end art 2194–2628), so those PNGs stay in the join scope; the unregistered residue is exactly the known in-exe art (font glyphs + fire particles); Phase B continues to B1–B3** — ROADMAP #100 Phase B0 (`docs/dev/TEXPACK-PLAN.md`); full `## D622` entry at file tail | PASS 2026-10-07 — two human-driven `GE_TEXNUMDUMP`+`GE_TEXDUMP` runs (front end 377 unique texnums / 521 dumps, `-level_09` combat 321 / 316; evidence `scratch/b0/`): Effects/Explosion+Smoke banks and UI/Crosshair registered at `texLoad` and drawn; `UI/Gunbarrel` PNGs are gun model textures (not a sprite bank), `UI/Letters`+`UI/Ammo` = in-exe fonts (out of plan); `GE_TEXNUMDUMP` log now flushes per line (was lost on force-kill); next: B1–B3 |
+| D623 | **Phase B1–B3 measured: the folder→level mapping holds (241/244 Areas containment with the model pool) and model DLs carry the G_NOOP texnum convention, but the B3 ambiguity gate fails — median 104 candidates/PNG, so the geometric tier is B5 human-in-loop** — ROADMAP #100 Phase B1–B3 (`docs/dev/TEXPACK-PLAN.md`); tooling `tools_pc/texpack/{level,model}_census.py` + `ambiguity_report.py`; full `## D623` entry at file tail | MEASURED 2026-10-07 — B1: 15 pack Areas folders mapped via kSoloLevels/bg.c (+2 mission offset from Statue; Bunker→09+27, Surface→36+43); bg-only containment 173/257, +model pool (new: model segs carry G_NOOP texnums, 510 models / 1462 texnums) → 241/244 Areas. B3 (pow2 scale set learned from the 251 joined pairs; 32×/64× dominate): ex-Hacks 1781 PNGs → 515 zero-cand (29 %, mostly `UI` 454 = the known in-exe fonts), 44 in 1–3, 60 in 4–20, 1162 >20 (65 %); median 104 → gate = B5 for the geometric tier; decision owed: B4 scorer budget (1162 × ~100 cands) vs B5 tail vs both |
+| D624 | **B4 content scorer built + tuned: the structural RGB-NCC scorer (dither-blurred, palette-invariant) beats CLIP on this pack — rank-1 56 % vs 33 % on the 257 ground-truth pairs; auto-accept tier at margin ≥ 0.10 is 100 % precise on GT; pipeline produces the human queue (189 auto / 1341 vision-pending / 515 out-of-scope)** — ROADMAP #100 Phase B4 (`docs/dev/TEXPACK-PLAN.md`); tool `tools_pc/texpack/content_scorer.py` (rank/tune/verdicts/apply); full `## D624` entry at file tail | BUILT 2026-10-07 — 5-stage pipeline (geometric prefilter → content rank → GT-tuned auto-accept → vision judge → human queue) per the 2026-10-07 decision (commits 512e6d57, 95d38637). Scorers measured on 255 in-scope GT pairs: CLIP ViT-B/32 33 % rank-1 (ViT-L/14 no better); structural 3-channel NCC + 1/2× LANCZOS dither-blur 56 % rank-1 / 67 % rank-≤5 → adopted (CLIP kept as `--scorer clip` A/B). Margin-vs-precision on GT: 100 % down to t≈0.05 (97/255 @ 0.10, 61/255 @ 0.20); recommended t=0.10. Verdicts @ 0.10: 189 auto (47 geometric n≤3 + 142 margin), 1341 vision-pending (contact sheets + answers.csv template under `scratch/join_review/`), 515 out-of-scope; `apply` merges vision answers → `queue.csv` + `queue/` sheets (verified). Stop point honoured: queue produced, Phase C not started. Evidence: `scratch/join_ranked.csv`, `scratch/join_verdicts.csv`, `scratch/join_review/`, caches `scratch/{clip_tex,clip_pack}_cache.npz` + `scratch/ncc_van_cache.pkl` |
+| D625 | **texpack A5: downscale-to-GL-max instead of the D615 vanilla fallback, plus first-use decode-stall metering** — a pack image over the GL max (12 of 256 community files are 2048/3072/4096) used to drop to the vanilla texture, silently killing the HD look on low-end GPUs; now one separable LANCZOS3 resize (radius 3, weight-renormalised at edges) into a lazily-grown dw×sh work buffer yields the largest size the GPU holds, one-time per file through the existing cache; the only fallback left is OOM/degenerate GL max < 2 (logged ≤8 lines). Stall meters (render-thread only): total/worst-file decode ms, per-frame accumulation committed at a new `gfx_start_frame` hook (`texpackFrameStart`, inert without a pack), evictions; summary every 16th decode and every decode > 5 ms, `fflush`'d (D622-class). `GE_FAKEMAXTEX=<n>` test hook registered in `docs/dev/GE-ENV-PROBES.md`. Port-only: `port/fast3d/gfx_pc.cpp`, `port/src/texpack.c`, `port/include/texpack.h`; full `## D625` entry at file tail | BUILT 2026-10-10, not yet A/B-verified — downscale path needs a `GE_FAKEMAXTEX` pack run + low-end pass; stall meters need one pack run for the first-use spike shape. **Label note: D621–D625 on `feature/texpack` collide with the mainline allocation; renumbered to the next free numbers at land time** |
 
 Phase 2 replaced the Phase-1 demo loop with the real `mainproc()` on real OS
 threads, compiled GE's real `src/sched.c`, and brought in PD's fast3d software
@@ -20851,6 +20861,635 @@ the disassembly (64-bit load) plus the maintainer's live 2P retest (die, press E
 **Conclusion.** The thrash is real waste but not the cause of the Deck fight drops; D583's present-scheduling finding (a due present stuck behind the single worker's draw) remains the lead, with the parked present thread (D585) as the structural fix. If the thrash is revisited: key CI8 on the loaded extent only when the texture's max index is known to be inside it (e.g. memoise the max index per address+size with invalidation on tex-pool reuse), and give `Hasher` the full key so variants spread across buckets.
 
 **Ops note.** Two `deckrunner.sh` instances (one from an earlier Game Mode launch) raced for the same job files: one claimed a job and the other ran it with empty arguments, clobbering results and running levels concurrently. Check `pgrep -af deckrunner.sh` before queueing.
+
+## D615: HD texture packs (first stage) — `Video.TexturePack` selects a `<texnum>.png` directory; the renderer substitutes pack images at texture import, keyed on the texture number the game knows (ROADMAP #100)
+
+**Scope:** the first stage of ROADMAP #100 (HD texture packs, post-1.0
+batch; this landed early in the `feature/texpack` worktree off
+`release/v0.4.1`). A texture pack is a sub-directory of `data/texpacks/`
+holding PNGs named `<texture-number>.png` (the 12-bit `texturenum` the
+game assigns each texture, zero-padded decimal). The new ini option
+`Video.TexturePack` (sub-directory name; empty = off) selects one; the
+port substitutes the pack's image for the ROM's decompressed texture
+wherever that number is imported.
+
+**Why the hook is in `texLoad` (the only game-code touch):** the N64
+pipeline never makes the texture number visible to the RSP — GBI carries
+pool addresses only. The game side knows the number (`tex->texturenum`,
+written at `src/game/image.c` texLoad) and the renderer sees the address
+(`import_texture`'s `orig_addr`), so one line bridges the two:
+`#ifdef PORT texpackRegister(tex->data, (s32)tex->texturenum)` after the
+pool allocation. **AGENTS rule 2:** this is a behavioral addition
+(opt-in visual replacement, not an ABI/layout edit), so it was
+implemented under the requested sign-off, behind `#ifdef PORT`, with the
+default (empty option) fully inert — the un-patched build path is
+untouched and byte-identical.
+
+**Mechanism (all in `port/`):**
+- `port/src/texpack.c` — address→texnum registry (open-addressing,
+  insert/update only: the texture pool is a ring, so recycled addresses
+  get re-registered; the D75 content hash still protects the GL cache
+  independently). K0/V1 normalised direction-independently
+  (`GE_HIGHARENA_BASE` inverts the numeric order). One mutex: the game
+  thread registers, the render thread resolves; PNG decodes under the
+  lock (each file decodes once; FIFO cache, 128 entries / 512 MB cap).
+- `port/src/pngread.c` — self-contained PNG→RGBA32 decoder (zlib, which
+  is already linked; no new dependency), adapted from the Perfect Dark
+  PC port's (MIT; NOTICE). Handles the pack-relevant subset: 8/16-bit
+  RGB(A)/palette/gray, plain + Adam7.
+- `port/fast3d/gfx_pc.cpp` `import_texture` — when the pack has a file
+  for the resolved texnum, the decoded RGBA32 takes over the upload
+  (shared `tex_upload_buffer` → `upload_texture`, mip generation per
+  `rdp.tex_lod`), bypassing the N64 pixel-format dispatch; the cache key
+  is tagged `0x5EA7xxxx | texnum` so a pack upload never aliases a
+  vanilla key. Images larger than the upload buffer / GL max fall back
+  to the vanilla import (logged once).
+- `port/src/video.c` — `Video.TexturePack` string option +
+  `videoTexPackInit()` called from `main.c` right after `configLoad()`
+  (same ordering as the Steam Deck preset).
+
+**Verification:** `-level_09` A/B with a 512-file test pack
+(`tools_pc/texpack_make_test_pack.py`, solid-colour PNGs covering
+texnums 0–511): baseline vs packed frames — the level's 10 active
+texnums (7, 257, 259, 295, 296, 315, 468, …) visibly substitute
+(walls/floor/ceiling turn solid red), every un-replaced element
+(doors, arrows, lights, the CCTV window) renders unchanged; decode log
+clean, no errors, 32-frame runs stable. Default (empty option) run:
+`texpack: no pack selected`, frame-identical scene.
+
+**Known limitations (documented for the stage):** pack files replace
+the *base image* — the N64 wrap period (the RC3/D167 mask period) is
+unchanged, so a pack image larger than the tile's authored period will
+repeat at the authored period; in-exe-image (C-array) assets are not
+registered (only the ROM-serialised `texLoad` path), so title/HUD 2D
+art is out of scope this stage; decode is synchronous on the render
+thread (first-use stall per file, ~1–3 ms); no F10 options row yet
+(string options have no options-overlay row — follow-up); rice-pack
+(rice→texnum) support is the next stage, per the dabs reference.
+
+---
+
+### Session 2 (2026-10-06): pack-authoring dumper, alpha-true dumps, and the "line artifact" fix
+
+**Texnum dumper (ROADMAP #100's dumper half).** The registry is now
+always-on (`texpackRegister`/`texpackTexNumFor` no longer gated on a
+selected pack — one hash probe + mutex per texLoad; only the pixel
+swap in `texpackReplacement` stays gated), and two things were added:
+
+- `GE_TEXNUMDUMP=1` appends every `(address, texnum)` pair to
+  `texdump/texnumd.log` at registration — the offline map that turns a
+  `GE_TEXDUMP` run into a pack-authoring job list.
+- `texpackBeginImport(addr)` / `texpackCurrentTexNum()` (import context
+  on the render thread, strictly synchronous, zero locking): 
+  `import_texture` records the address it is about to import, and the
+  GL upload layer (`gfx_opengl.cpp`) names its `GE_TEXDUMP` PPMs
+  `texdump/NNNN.ppm` (texnum) for registered pool textures instead of
+  the `tNNN_WxH_mipN` sequence name; unregistered/C-array textures and
+  the fire-shape branch keep the old names.
+
+**Alpha-true dump sidecar.** The PPM writer has no alpha channel, and
+the pack-authoring tool initially flattened every pixel to A=255 —
+which silently destroyed vanilla 32-bit cutout alpha (arrow HUD quads,
+cactus leaves). The texnum-named dump now also writes a raw RGBA32
+sidecar `texdump/NNNN.rgba` (`GE1\nW H\n` + w*h*4 bytes); the
+authoring tool prefers it and falls back to the PPM (A=255
+interleaved) only when the sidecar is absent.
+
+**The "line artifacts" (4x pack looked wrong) — root cause + fix.**
+Three separate bugs, in order of discovery:
+
+1. *UV scale bug (introduced, then reverted):* a per-tile float UV
+   multiplier (`tpack_su/sv = pack_dim / orig_dim`, applied to the
+   vertex-pass UVs) assumed the GL image size had to be folded into
+   the UV range. It did not — the vertex pass normalises by the N64
+   texel count (`tex_width` from the tile line-size), and a wrapping
+   tile's GL repeat period grows with the uploaded image size,
+   cancelling the texel growth exactly. The multiplier therefore
+   made every replaced surface Nx denser (the "line artifacts" of
+   the first 4x test). Reverted at all four sites; the pack branch
+   comment records why. (The 1x A/B: with UV scaling off and an
+   alpha-true pack, 0 texnums differ at the dump level and the
+   frame diff drops to a sub-2-level cactus-region remnant.)
+2. *Nearest-neighbour upscale grid:* N64 textures are 16–64 px and
+   most surfaces are **magnified** on screen. GL_LINEAR interpolates
+   the small originals smoothly; a 4x NN pack turns each texel into a
+   hard 4-px block, so the wall (a 32x32 original) showed a ~9-px
+   square grid at mid-range. Fix: the authoring tool's default
+   upscale is now **Lanczos-3** (separable 2x steps, pure stdlib;
+   `--nn` keeps the blocky look).
+3. *Minification aliasing:* in-level `tex_lod` is 0, so the vanilla
+   sampler is base-level-only GL_LINEAR; a 4x pack image minifies
+   4x harder and aliases into regular banding even with smooth
+   content. Fix (port-only, pack-only): pack replacements always
+   upload with a generated mip chain (`upload_texture(..., true)`) and
+   the cache node's new `sampler_mips` flag forces the MIPMAP min
+   filter (compared in the vertex pass so a pack/vanilla bind swap
+   re-sets it). Vanilla nodes and the vanilla upload path are
+   untouched (vanilla `sampler_mips` = `rdp.tex_lod` as before).
+
+**Result:** 4x Lanczos pack on `-level_09` frame 100 vs vanilla:
+mean abs diff 1.31/channel (the banded 4x NN build was ~11); no
+visible artifacts at the cactus/wall/panel regions. A
+procedurally-authored 1024x1024 demo pack (`testhd`, walls 0295/0259
+with seams/rivets/grain/scratches) shows the authored-detail
+"HD pack" look in-engine — the port needed nothing further for it.
+
+**Pack-authoring tools (`tools_pc/`, stdlib-only):**
+`texpack_from_dumps.py` (texdump dir -> pack dir; `.rgba` sidecars
+preferred, PPM fallback; Lanczos-3 default, `--nn` option; scale must
+be a power of two) and `texpack_demo_hd.py` (same pipeline, but the
+listed texnums get a procedurally *authored* 1024x1024 texture —
+seams/rivets/grain/AO/scratches composited over the smooth upscale —
+as a stand-in for hand-drawn HD art).
+
+## D616: Rice texture packs (GLideN64/RT64 "rice"-CRC-named PNGs) map onto the port's `NNNN.png` texpack format via a ROM-side dumper + pack importer — ROADMAP #100, rice-pack stage
+
+**Status:** TOOLING LANDED 2026-10-06 (`tools_pc/texpack/rice_dumper.py` + `tools_pc/texpack/rice_pack_import.py`; feature/texpack worktree). No port C changes. Validated against the `GoldenEye-007-HD` pack (RT64/`ge007.tdb` ecosystem, `rt64.json` + 2046 `GOLDENEYE#…#…png`).
+
+**The problem.** Rice packs ship one PNG per N64 texture named
+`GOLDENEYE#<crc>#<fmt>#<siz>[#<palcrc>]{_ciByRGBA,_all}.png` where `<crc>`
+is a "RiceCRC32" of the texture's base image **as it sits in RDRAM**. The
+pack targets the 1964tech recompile, so its tdb/offset identifiers are
+recompile-side and not portable to the vanilla texnums. The only portable
+join key is the rice CRC itself — so the port side must be able to *produce*
+the same identifiers from the vanilla ROM.
+
+**Domain solved (after a long 0-hit phase — the LE variant is the trap):**
+
+- The pack's CRCs are **NOT** the `RiceCRC32` you get by porting
+  GLideN64's `TxUtil.cpp` or RT64's `texture_hasher.cpp` as-is: those
+  read `*(uint32*)(src+x)` (little-endian on x86), and that variant
+  produces **0 hits** against the pack on every byte-domain combination
+  (swapped/raw × LE/BE × stride/bpl, 1744 zlib-CI textures).
+- The matching variant is the **GlideHQ / PD-dabs-mod convention**
+  (see `ge-port-reference/perfect-dark-dabs-mod/port/src/texpack.c`):
+  4-bit rotate-carry CRC, **big-endian** 32-bit reads, and a per-row
+  `wordHash` that carries into the row-end XOR
+  (`wordHash = pos ^ BE32(row+pos); crc = wordHash + rol4(crc); …
+  crc += wordHash ^ counter`).
+- Hashed bytes = the base image exactly as RDRAM holds it:
+  1. zlib-CI decode (`texInflateZlib`): ctrl/format/nc-1/nc×2-byte
+     big-endian palette, then `w`,`h`, then rarezip (`11 72` header +
+     **raw** deflate, `wbits=-15`).
+  2. `texAlignIndices` layout: rows of `ceil(nper)` bytes padded to an
+     **8-byte-aligned stride** (nper = w for 8-bit idx, `(w+1)/2` for
+     4-bit).
+  3. `texSwapAltRowBytes` **iff `ctrl & 0x3F` (lod) > 0** (odd rows,
+     32-bit word pairs; row advance `alignedwidth*4` bytes = the pool
+     stride). The recompile's copy has **no `#ifdef PORT` guard** — it
+     swaps on PC too — and the pack was dumped from the recompile, so
+     the swapped domain is the right one for lod>0 textures.
+- The hash's `rowStride` = the **pool stride (8-aligned)**, not the
+  RDP-tile `bpl` formula.
+- ID fields: `fmt` = 2 for all colour-index textures; `siz` = 1 for
+  8-bit indices (RGBA16_CI8/IA16_CI8, image formats 9/11), 0 for 4-bit
+  (10/12). The 4th field (`palcrc`) is the same hash over the first
+  `cimax+1` big-endian 16-bit palette entries — but it is **not needed
+  for the join**: no two pack textures share an image CRC (verified
+  against all 532 CI entries), so the 3-field key `crc#2#siz` is
+  unambiguous.
+- Odd-width CI4 (8 of 1744): `texAlignIndices` writes `ceil(w/ipb)`
+  bytes per row (the C loop `for(x=0;x<width;x+=ipb)`), i.e. a
+  partial last byte, not `w//2`.
+
+**Result on `GoldenEye-007-HD`:** dumper emits 1744 vanilla zlib-CI
+identifiers; importer joins 555 CI pack PNGs → **251 unique keys / 256
+files** written (fan-out to identical-content texnums, e.g. 299/300).
+The 304 unmatched pack CI textures have no vanilla-ROM texnum
+(recompile-side additions); the extension path is joining the pack's
+`ge007.tdb` offsets to the recompile's `imagelist.u.csv`
+(`GoldenEye-007-Plus/imagelist.u.csv`) — out of stage-1 scope.
+Spot checks: tex 4's image CRC **and** palcrc (`5f045394`) both equal
+the pack's own PNG name; written files are valid PNGs (e.g. 0004.png
+320×320).
+
+**Non-CI pack textures** (fmt 0/3/4: IA/RGBA/VP, 4597 entries) are not
+covered: their rice IDs come from a different byte domain (RDP-tile
+bpl, paletteless formats) and from recompile assets — stage 2, with the
+tdb/imagelist join. Model packs: separate stage (ROADMAP #100).
+
+**Tools** (stdlib-only, no machine paths):
+- `tools_pc/texpack/rice_dumper.py <rom> <imagelist.u.csv> <out.csv>` —
+  per-texnum `texnum,crc,fmt,siz,palcrc,w,h`.
+- `tools_pc/texpack/rice_pack_import.py <rice_index.csv> <packdir>
+  <outdir> [packname]` — lays out `<outdir>/<texnum:04d>.png` for
+  `port/src/texpack.c` (D615) to consume.
+
+**In-engine A/B (2026-10-06, feature worktree):** the `GoldenEye-007-HD`
+pack was imported through the D616 pipeline (256 files under
+`data/texpacks/GoldenEye-007-HD/`; `data/` gitignored — pack PNGs are
+game content and stay out of the tree), `Video.TexturePack` set in
+`ge007.ini`, `-level_09` runs with `GE_QUITFRAME`: the log shows the
+substitution firing for real (13 decodes: 0315/1024 at 2048×2048,
+0893/0901/0915 at 1024², …) with a clean exit. `GE_PCDUMP` A/B
+captures at the same frame stem (vanilla vs packed): identical
+camera/HUD; the packed run shows the HD grain/detail on the
+corridor's wall and floor surfaces, the vanilla run flat. (Launch
+gotchas on a fresh worktree: `data/` needs the `pcmodels-`/`pccg-`
+asset sidecars and `C:\msys64\mingw64\bin` on PATH for SDL2.dll —
+known launch requirements, not pack issues.)
+
+## D617: The HD pack's `ge007.tdb` is the emulator's full per-draw key list — non-CI rice keys are per draw tile, so the join needs display-list tile parameters (ROADMAP #100, rice-pack stage)
+
+**Status:** OPEN 2026-10-06 — investigation landed, plan written
+(`docs/dev/TEXPACK-RICE-DRAW-PLAN.md`); no code change yet. Tooling-only,
+`feature/texpack` worktree.
+
+**What this corrects in D616.** D616 assumed the pack targets a recompile
+whose texnums are unreachable, and treated the pack's PNG filenames as the
+join target. The pack page says otherwise: it is a **GLideN64 HTS pack for
+emulators** (Project64 + mupen64plus; "HTS file goes to:
+Project64/Plugin/GFX/cache"), and `ge007.tdb` is the **emulator-side
+registry of every texture key**, 35517 lines, of which the 2046 pack PNGs
+are a small subset.
+
+**Findings.**
+
+1. **Join against the tdb, not the PNGs.** Parsing the tdb's 2567
+   non-CI keys (`GOLDENEYE#<crc>#<fmt>#<siz>_all;WxH`, hex upper-case,
+   `_all` suffix must be stripped before splitting on `#`) and hashing the
+   whole stored texture with the D616 recipe (`rice_hq` BE variant over
+   pool bytes at decode dims and pool stride) yields **9 hits** where the
+   PNG-filename join yielded **0**. The 1491 non-CI PNGs are mostly added
+   HD content (Effects/Explosion ×325, Smoke ×312, Gunbarrel ×299, UI
+   letters, character hacks) — they are not vanilla replacements, which is
+   why the PNG join is empty.
+2. **The recipe is confirmed correct**, not merely close: for the 9 hits
+   the tdb's `;WxH` equals the decode dims exactly, and the fmt/siz map
+   (`TEX_GBI_FMT`/`TEX_GBI_SIZ`) and the pool-stride formula agree with
+   `texGetLineSizeInBytes(tex,0)*8` in `src/game/tex.c` (the emulator's
+   `line<<3`).
+3. **Why 9/953 and not ~953**: the tdb carries ~2.7 keys per vanilla
+   texture. GLideN64 hashes **per draw tile** —
+   `src = RDRAM + tileAddr + ul_t*bpl + ((ul_s<<siz)+1)>>1`,
+   `RiceCRC32(src, tile.width, tile.height, fmt<<8|siz, bpl)`,
+   `bpl = tile.width<<siz>>1`, `rowStride = tile.line<<3` — and most GE
+   draws set a display-list `G_SETTILE` whose width/height/`ul_s`/`ul_t`
+   differ from the stored texture (sub-rectangles, tiled draws, repeats).
+   `bpl` (the inner word-walk extent) and `rowStride` (the row advance)
+   are different values for those draws.
+4. **Brute force is not the answer.** Exhaustive `(w,h,stride,offset)` and
+   BE/LE/swizzle/nibble-swap/decoded-pixel sweeps over the strongest
+   content pairing (texnum 2214, I4 128×48, key `1478129A`) score 0 — the
+   tile parameters must be read from the display lists, not searched for.
+   The C oracle for the ROM-side decode is also not the unblocking step:
+   the pool bytes are already content-verified against the pack PNG.
+
+**Next step** is the display-list walk in the plan doc (reuse
+`tools_pc/d43_gdldump.py` / `tools_pc/bg_gdl_census.py` framing); the tdb is
+the oracle for validating the resulting key set before touching the pack.
+
+## D618: The community HD pack's non-CI keys are per-draw rects that are partly unreachable from N64 tile state (440x1 strips), and a rect key cannot land in the texnum-keyed pack format — the rice-pack route stops here (ROADMAP #100, rice-pack stage)
+
+**Status: STOPPED (design decision, 2026-10-06) — the display-list walk in
+`docs/dev/TEXPACK-RICE-DRAW-PLAN.md` is not worth running.** Measured, not
+assumed; all numbers below are from `scratch/rice_domain_probe*.py`,
+`scratch/content_join_probe.py`, `scratch/ci_faithfulness_probe.py` (local
+analysis, not committed).
+
+**Setup.** Re-tested D617's diagnosis on the GoldenEye-007-HD pack
+(`ge007.tdb`, 35517 lines) before spending the plan's work.
+
+**Findings.**
+
+1. **The tdb's `;WxH` field is a per-draw rect, and some rects cannot be
+   N64 tile state at all.** Non-CI key dims: `64x64` ×623, `16x16` ×429,
+   `440x1` ×301, `64x32` ×187, `95x32` ×148, `65x65` ×84, `54x54` ×81,
+   `32x32` ×79, `128x47` ×56, `8x8` ×49, `32x64` ×48, `96x80` ×40. None of
+   440/95/128x47/96x80 exist in `imagelist.u.csv`. A `440x1` I8 rect is
+   440 bytes/row, over tmem's 128-byte pitch — so those 301 keys are
+   **recompile-side (RT64) textures, not loadable tile state**; no display-
+   list walk over the vanilla ROM can produce them. ~1/8 of the non-CI key
+   set is unreachable by construction, and the rest is per-draw tiling.
+2. **The byte domain is not recoverable by search.** ~100 domain variants
+   (pool / pool+N64 alt-row swap / decoded RGBA32 / decoded RGBA16, BE and
+   LE word reads, aligned / packed / `w*4` strides, RGBA/ABGR/ARGB/BGRA
+   orders, alpha = source/opaque/zero) over the 604 dim-matching candidates:
+   **0 hits**. The 9 whole-texture hits from D617 are coincidences (texnums
+   2085–2100, 2 distinct CRCs).
+3. **Content-join is not a workaround.** Downsampling pack PNGs to vanilla
+   dims and scoring mean-abs-diff over RGBA gives best scores 8–20 with
+   margins <3 against 200+ same-(fmt,siz) candidates — the pack's HD art is
+   a rework, not a faithful upscale, so it does not discriminate. (The
+   near-zero diffs seen earlier were a channel-count artifact of a raw-
+   length probe, not a match.)
+4. **The 256 entries we do emit are semantically sound.** `rt64.json`:
+   `defaultOperation: "stream"`, `operationFilters: []`, two `shiftFilters`
+   (`UI\Checkmark\*`, `UI\Crosshair\*` → `half`) — entries are straight
+   replacements, not masks. Of the 256 emitted: 199 color+opaque, 35
+   color+alpha, 22 grayscale (legitimate I/IA sources). Pack PNG dims are
+   exact integer multiples of the tdb rect (64x/32x/16x/8x).
+
+**The architectural blocker (why the walk would not finish the feature).**
+Even with correct per-draw keys, a rect key names a **sub-rectangle of a
+texture, drawn tiled per draw**. Our pack format (`data/texpacks/<name>/<texnum>.png`,
+D615) replaces a **whole texture**. Dropping a `95x32` tile's HD art at the
+parent texnum changes every draw that uses that texture, not just the one
+tile. Consuming this pack needs a format extension (rect-keyed entries:
+texnum + `ul_s,ul_t,w,h`, per-draw selection) — a second feature, not a
+missing step.
+
+**Decision / what ships instead.** HD + custom texture support is the
+verified texnum path: dumper → authoring (upscale or user art) →
+`data/texpacks/<name>/NNNN.png` → D615 A/B. Community HTS packs stay
+unsupported for non-CI content; the CI half (251) already imports. Optional
+later nicety, not content: the PD dabs-mod runtime rice index
+(`texpackBuildRiceIndex`/`texpackRiceLookup`) so whole-texture rice packs
+load with no offline step — it scores the same 251+9 on this pack, so it is
+architecture, not coverage.
+
+## D619: The community HD pack's remaining 1790 PNGs are blocked by four independent causes (recompile-side keys, wrong hash domain, rect-vs-whole-texture format, content outside the identity space) — feature status written up (ROADMAP #100)
+
+**Status: WRITTEN UP 2026-10-06 — `docs/dev/TEXPACK-STATUS.md` is the
+current-status read for #100; this entry is the evidence for the blocker
+list.** Extends D618 (which stopped the rice route) with the brute-force
+negative and the pack's own content taxonomy.
+
+**Setup.** Question: can a *full* HD import be launched from the GoldenEye-007-HD
+pack (2046 PNGs)? Measured, not assumed.
+
+**Findings.**
+
+1. **Brute-force rect join closes the non-CI route without a display-list
+   walk.** The tdb gives each key's rect dims, so enumerate every
+   sub-rectangle of every vanilla non-CI texture at those dims and hash the
+   pool bytes with the GLideN64 recipe (`bpl` from the rect width, row
+   advance = the source pool pitch, word-offset term rect-relative). Result:
+   **14.6M positions, 0 hits**, and 0 for the two other plausible models
+   (row advance = `bpl` contiguous-tile copy; absolute word-offset term).
+   Combined with D618's ~100 whole-texture domain variants (0 hits), the
+   non-CI keys are not derivable from vanilla-ROM bytes by any model tried.
+2. **The pack's own folder taxonomy says the rest is not texture-replacement
+   content at all:** `Effects` 734 (Explosion 339, Smoke 326, Death 40, …),
+   `UI` 558 (Gunbarrel 299, Letters 208, Crosshair 27, Ammo 19), `Areas/<Mission
+   NN - Name>` 481, `Hacks/<Mario Characters v3.17>` 264, `Objects/Weapons` 9.
+   `UI` is in-exe C-array art the registry never sees (D615 limitation); `Hacks`
+   are character-model swaps = model packs, the other half of #100. So the
+   ceiling on this pack is ~1200 of 2046, and only through a level-scoped
+   content join (per-level `GE_TEXNUMDUMP` active-texnum sets ∩ the tdb's
+   `(fmt,siz,WxH)`, then content-match with a margin threshold) — not yet
+   measured for discriminative power.
+3. **Four independent blockers, in severity order** (full detail in
+   `docs/dev/TEXPACK-STATUS.md`): **B1** keys name draw rects, not textures
+   (`440x1` ×301 exceeds tmem's 128-byte pitch → recompile-side, unreachable
+   by construction); **B2** the non-CI hash domain is the recompile's
+   converted bytes, not the ROM's pool bytes; **B3** a rect key cannot be
+   applied by the whole-texture `NNNN.png` format (needs a rect-keyed format
+   extension + per-draw selection); **B4** most entries are outside the
+   engine's identity space (HUD in-exe art, model swaps).
+
+**Landed/verified for the record:** 256 of 2046 import (251 zlib-CI joined
+by rice CRC + 9 coincidental non-CI); the texnum path itself (D615) is
+A/B-verified. Owed on that path (shippable checklist): branch merge, F10
+overlay row for `Video.TexturePack`, in-exe image registration, wrap period,
+upload-buffer size ceiling, first-use stall, pack manifest, region-tagged
+packs, user-facing authoring walkthrough.
+
+## D620: the HD pack's non-CI keys hash the *pack's own* re-encoded content — no vanilla/recompile byte domain produces them; the pack→texnum join must come from external signals (level folder + tile geometry). The recompile-side domain B2 named is actually measurable, and B2/B4 are refined, not overturned (ROADMAP #100, rice-pack stage)
+
+**Setup.** D619 left B2 ("the non-CI hash domain is the recompile's bytes")
+on an *unmeasured* recompile side. This session had the whole recompile
+side local: the `GoldenEye-007-Plus` source tree (its `imagelist.u.csv`,
+2698 rows, offset-aligned with vanilla), its image build docs
+(`scripts/IMAGE_BUILD_SYSTEM.md`), the 1964 GEPD bundle ROMs, and the two
+xdelta patches. Measure every remaining byte domain before accepting B2.
+
+**Findings.**
+
+1. **The xdelta "plus" ROMs are not usable as a measurement domain.**
+   `xdelta3 -d` (v4 *decode* — the patches carry no xdelta3-applyable
+   stream; only the output length is honoured) of
+   `goldeneye_007_plus(.xdelta|_v2)` onto the 12 MB vanilla base yields a
+   **32 MB** ROM differing from the base in 98 % of its first 12 MB —
+   another layout/endian than any of the GEPD bundle's 12 MB ROMs
+   (`007 - GoldenEye (USA).n64`, sha1 `7dd376e9…`, 95 % different from
+   vanilla, same size). Image bytes at the (shared) `imagelist.u.csv`
+   offsets in **all three** ROMs parse as no GE bitstream under any
+   ctrl-offset × bit-order × zlib/non-zlib interpretation (brute-forced
+   header scan: 0 valid fmt/nc/w/h). Every earlier "recomp byte" probe ran
+   on the corrupt xdelta output — its "2283 undecodable" is void. The
+   *correct* recompile-side byte set is inside the recompile tree:
+   `assets/images/combined/combined.bin` / `assets/images/split/*.bin`
+   (per its `IMAGE_BUILD_SYSTEM.md`, byte-perfect against the vanilla
+   region: sha1 `044fca472bf6…`), i.e. for untouched images, identical to
+   the vanilla ROM region — a domain D619 already measured (0 hits).
+2. **The pack's keys hash pack content; no byte domain on our side can
+   produce them.** Vanilla non-CI keys (953, from the verified
+   `rice_nonci.py` pipeline — decoded pool bytes, n64-swapped when
+   lod>0, rice_HQ CRC, `scratch/van_nonci_keys.csv`) hit **0** of the
+   tdb's 2567 non-CI keys. The pack's own 1491 `_all` keys
+   (I8×573 / IA8×389 / RGBA16×343 / I4×136 / RGBA32×41 / IA4×9) hit 0 of
+   the 953. The 553 `ciByRGBA` entries carry palcrcs (541 non-`$`) that
+   match a vanilla palCrc in only **3** cases → the pack **regenerates
+   palettes**, so even the CI-side palette channel of its keys is
+   pack-side. Non-CI/CI-by-RGBA keys are hashes of 1964tech's
+   re-encoding of HD art; a join has to come from signals *outside* the
+   pack: (a) level folder ↔ the level that draws the texnum, (b) tile
+   geometry, (c) elimination among a level's texnums after the CI-joined
+   siblings are removed.
+3. **The scale factor is wild, so a dimension bijection is dead.** Over
+   the 257 confirmed CI-joined pairs (251 keys, fan-out included) the
+   pack/vanilla dim ratio is 4×–128×: 32× ×135, 64× ×83, 16× ×31, 128×
+   ×6, 8× ×1, 4× ×1. But every joined pair sits in its *correct* level
+   folder (257 across 21 folders, e.g. texnums 423/240/1193/1258 in
+   `Areas/Mission 01 - Dam`) — the folder→level mapping is a working
+   signal, and D619's "unmeasured level-scoped join" should be formulated
+   as *folder → level's drawn-texnum set (per-level GDL census) +
+   elimination + tile-geometry scoring*, not a dims match.
+4. **B4 narrowed.** Image-ID sprite art (explosion/smoke/gunbarrel-style
+   banks) loads through `texLoad`/`texLoadFromTextureNum`
+   (`front.c:4964`, `image_bank.c:327`) → **already inside the registered
+   texnum path** (D615). D619's "822 PNGs in UI/Hacks are outside the
+   identity space" therefore applies only to (i) in-exe C-array art
+   (rareware logo, font echardata) and (ii) `Hacks` (character-model
+   swaps = model packs). Owed: one `GE_TEXNUMDUMP` pass over the
+   title/menu + an effects-heavy level to confirm the sprite/UI texnums
+   appear (cheap, closes (i) vs (ii) empirically).
+
+**Decision.** B2 is rewritten: "pack keys hash pack content; an
+external-signal join is required" (not "hash-domain mismatch to fix").
+B4 narrowed per 4. Next experiments, in order: (1) `GE_TEXNUMDUMP` on
+title/menu + effects-heavy level → registered-texnum confirmation;
+(2) folder→level bijection from the 257 joined pairs + a per-level GDL
+texnum census → measure the elimination ambiguity for the 481 `Areas` +
+734 `Effects` PNGs before committing to the content-join machinery.
+
+## D621: the PD dabs-mod texture-pack notes mine — the HD-pack route stays texnum-keyed; the PD port's *key* layer transfers nothing (its keys hash ROM bytes we hold; this pack's keys hash 1964tech's build, D620), but its *format* layer is a ready fix list; plan lands
+
+**Setup.** "How did the PD PC port get HD texture support, and why can't we
+adapt that?" — answered by reading the dabs-mod tree's
+`CLAUDE-notes/texture-packs.md` in full (the PD PC port fork that ships
+the PD Plus HD packs, 3395 images).
+
+**Findings.**
+
+1. **The PD port's HD support is the *same architecture* we have.**
+   `texpack.c` indexes `texture-packs/<name>/NNNN.png` by the port's own
+   texture number, substitutes at `import_texture()`, decodes off the
+   render thread, authors from an in-game F7 dump. The PD Plus HD pack
+   was authored **natively** that way — no key join exists to solve.
+   Our D615 system is this system.
+2. **The PD port's *emulator-pack* layer is a key-domain trick, and it
+   transfers nothing to our pack.** For Rice/GLideN64/1964tech
+   artifacts it **recomputes the Rice checksums itself, over the ROM
+   bytes it holds** (glyphs: 32 rows × 16 bytes at the 8-byte stride,
+   "exactly one variant matched"), then matches pack records
+   (`texpackIndexHtc`, `.htc`/`.dat` ingest). That works because PD's
+   asset pipeline reads the stock ROM at startup — the pack's key domain
+   *is* the ROM's domain. This HD pack's keys hash 1964tech's
+   re-encoded build (D620): there is no byte stream of ours to
+   recompute from. Same texnum architecture, different key domain —
+   the plan keeps the texnum route and drops the key route.
+3. **The *format* layer is a ready-made fix list for our importer**
+   (adopted as Phase A of `docs/dev/TEXPACK-PLAN.md`): `gfx_pad_replacement()`
+   (pack image = tile, not the padded 8-byte row — 278/3395 of the PD
+   pack were "stretched" by exactly this); `bottomup.txt`/`ext_tex`
+   row-order markers (rice packs are N64-row-order, must not flip);
+   `gfx_replacement_alpha()` (opaque replacement standing in for an
+   alpha texture gets repaired alpha — the PD notes describe our exact
+   I8 failure: light beams "a solid grey sheet, every smoke puff a
+   square"); F8/F9/F10 pack keys; worker-thread decode + kept store.
+   Our decision: bake pad/alpha into the **authoring tools**
+   (`rice_pack_import.py` emits padded, right-way-up, alpha-repaired
+   `NNNN.png`) so the port stays format-agnostic; keep the
+   in-port fallback for hand-made packs.
+
+**Decision.** Plan: `docs/dev/TEXPACK-PLAN.md` — Phase A (make the
+texnum path correct/shippable: pad contract, alpha repair, F10 row,
+stall, manifest, merge), Phase B (measure the geometric join: B0
+sprite-bank `GE_TEXNUMDUMP` confirmation, B1 folder→level table, B2
+per-level GDL census, B3 ambiguity gate, B4 content scorer, B5 review
+viewer), Phase C (land the join as `NNNN.png` + per-level A/B). Next
+task: B0.
+
+## D622: B0 sprite-bank confirmation — the `Effects`/`UI` sprite-bank texnums register and draw, so those PNGs stay in the join scope; the unregistered residue is exactly the known in-exe art; Phase B continues to B1–B3
+
+**Setup.** Phase-B step B0 of `docs/dev/TEXPACK-PLAN.md` (ROADMAP
+#100, plan D621): confirm the HD pack's `Effects/`
+(Explosion/Smoke/Death) and `UI/` (Gunbarrel/Crosshair/Ammo)
+sprite-bank texnums register through the texnum hook and draw, so the
+external-signal join (D620) can reach them — otherwise those ~1290 PNGs
+move out of scope and the ceiling drops. Two `GE_TEXNUMDUMP=1
+GE_TEXDUMP=1` runs, human-driven (the `GE_INPUTSCRIPT` headless attempt
+burned most of its level time in the intro cutscene — scripted combat is
+not reliable yet, human played the runs): (a) no level flag — front-end
+menus (title → mode select → 0100 → 0200, then the Dam level loaded);
+(b) `-level_09` with combat (firing + kills). Evidence in
+`scratch/b0/` (gitignored, regenerable): `texnumd_frontend.log`
+(445 lines / 377 unique texnums, 521 texture dumps),
+`texnumd_level09.log` (335 lines / 321 unique, 316 dumps), the PPM/RGBA
+dump sets, labeled contact sheets (`fe_*.png`, `lvl09_*.png`) and zoom
+sheets.
+
+**Findings.**
+
+1. **The `Effects` sprite-bank texnums register and draw.** The
+   explosion/smoke sprite banks on `-level_09` are texnums
+   2081–2196: grey smoke puffs (2086–2098), white flash discs / smoke
+   billows (2108–2112, 2176–2196), yellow/orange spark and flash
+   sprites (2119, 2128, 2157–2160), white crescents/dots (2171,
+   2177–2180). Every one of these appears in
+   `scratch/b0/texnumd_level09.log` (registered at `texLoad`) and was
+   drawn during the combat run (texnum-named dumps exist).
+2. **The `UI` crosshair is a registered texnum.** 2236 = the red
+   targeting reticle — registered and drawn on `-level_09`.
+3. **Front-end art is registered.** Mode-select icons 2194–2196,
+   mission-select photos 2552–2553 (128x64) and 2578–2598 (68x44),
+   agent portraits 2504–2508 (32x64 CI8), the "CLASSIFIED /
+   CONFIDENTIAL / EYES ONLY" roll 2618–2628 (95x32 CI8 — the pack tdb's
+   `95x32` rect keys now read as this game image geometry, D618),
+   waveform/cube/arrow sprites 2214–2225, 2188–2193.
+4. **The unregistered residue is exactly the in-exe C-array art
+   already out-of-plan (D619):** the echardata font glyphs (unnamed
+   `tNNN_8x7`–`tNNN_8x12` dumps, a–z/digits) and the 15 fire-particle
+   DL images (`fireNN_16x14`, D219). Nothing else unregistered was
+   observed.
+5. **`UI/Gunbarrel` is not a sprite-bank class.** GE renders
+   first-person weapons as textured 3D models, so the pack's 299
+   `Gunbarrel` PNGs are gun *model* textures — ordinary registered
+   texnums scoped to the level(s) that equip the weapon, joinable by
+   the same level-scoped route as `Areas`/`Objects`. Same for the
+   in-HUD art: `UI/Letters` (208) and `UI/Ammo` (19) are the in-exe
+   font/glyph art (finding 4) and stay out of plan. The
+   `Effects/Death` sub-class (40) was not visually isolated but is the
+   same sprite-bank mechanism (chrobj effect banks load via `texLoad`).
+
+**Verdict — B0 PASS.** The `Effects`/`UI` classes stay in the join
+scope; the ~1200 ceiling stands until B3 measures it. Along the way:
+the first dump run produced a 0-byte `texnumd.log` — the log's `FILE*`
+was buffered and the force-killed dump run lost it on exit;
+`port/src/texpack.c` now flushes after every line (port-layer fix, no
+game-code touch).
+
+**Next.** Phase B1 (folder→level table), B2 (per-level GDL texnum
+census), B3 (candidates-per-PNG ambiguity report + gate), per the plan.
+
+## D623: Phase B1–B3 measured — the folder→level mapping holds (241/244 Areas with the model pool), model DLs carry G_NOOP texnums, and the B3 ambiguity gate fails: median 104 candidates/PNG → B5 human-in-loop for the geometric tier
+
+ROADMAP #100, `docs/dev/TEXPACK-PLAN.md` Phase B (B1 folder→level, B2 per-level GDL census, B3 candidates-per-PNG ambiguity report + gate). Tooling only: `tools_pc/texpack/level_census.py`, `model_census.py`, `ambiguity_report.py` (+ `scratch` CSVs). No port C, no game code.
+
+**B1 — folder→level verified.** The 21 pinned folders (D620's 257 CI-joined pairs) extend to the pack's 15 `Areas/Mission NN` folders via `kSoloLevels` (`port/src/main.c`) + the `bg.c` levelinfotable: Dam 33, Facility 34, Runway 35, Surface 36 (+Surface2 43), Bunker 09 (+Bunker2 27), Silo 20, Frigate 26, then a constant +2 mission offset (Statue 22, Archives 24, Streets 29, Depot 30, Train 25, Jungle 37, Caverns 39, Aztec 28). Re-derived the 257-pair join with folder attribution (still 21 folders / 257 pairs — D620 stable). Against the bg-only census, 173/257 texnums (67 %) appear in their mapped level's bg DLs; the misses are model/prop/weapon textures (e.g. KF7 870/887, Mines 778–942, Dam 685–688) — adding the model pool (below) lifts containment to 241/244 (98.8 %); the 3 residual misses (279, 2473, 316 — one each in Facility/Surface/Bunker) are zlib-CI images that no static G_NOOP pool draws (shared-pool or cutscene art — still joinable, just not statically verifiable).
+
+**B2 — census, extended to model segs.** `level_census.py` walks the 17 bg segments (15 missions + Bunker2 + Surface2) and extracts texnums from G_NOOP words (`w1 & 0xFFF` = LOD texnum, `(w1>>12) & 0xFFF` = DETAIL second texnum, `tex.c:919`) → `scratch/level_texnum_census.csv` (1442 rows / 930 unique texnums; 412 without vanilla dims). New fact: **model display lists carry the same G_NOOP texnum convention** — `GproximitymineZ` → 944/945, `PlandmineZ` → 2469/2470, and 944/945 are inside the pack's `Objects/Weapons/Mines` joined range. `model_census.py` scans all 510 model segs (raw-deflate behind the 0x1172 header) → `scratch/model_texnum_census.csv` (3389 rows / 1462 texnums; 3314 in the image list). Model texnums are global (a model segs into every level that instantiates it), so the candidate pool for a level-scoped PNG is *that level's bg set* ∪ *model pool* ∪ *sprite bank* (B0 dumps), minus the 256 already-joined.
+
+**B3 — the gate fails (geometric-only).** `ambiguity_report.py` scores every in-scope pack PNG (2045) against its pool with class match (`ciByRGBA` ↔ rice-CI texnum) and the D620-learned scale set — the 251 joined pairs use power-of-two upscale factors (32×/64× dominate; 4/8/16/128 occur), so a candidate must be an *exact* pow2 multiple in both axes. Result (ex-Hacks 1781 PNGs; the 264 `Hacks/Mario` are pack-original fan content — out of join scope by design, though their dims do match character model textures):
+
+| tier | ex-Hacks count | share |
+|---|---|---|
+| 0 candidates | 515 | 29 % |
+| 1–3 (auto) | 44 | 2 % |
+| 4–20 (scorer-friendly) | 60 | 3 % |
+| >20 | 1162 | 65 % |
+
+Median **104** candidates/PNG → the plan's gate (`≤~3` auto / `≤~10` scorer / else human) lands on **B5 human-in-loop** for the geometric tier. The zero tier splits as predicted by D622: `UI` 454/558 zero (Letters+Ammo are the in-exe echardata fonts, never registered — exactly out of plan), `Effects` 40, `Areas` 21 (model textures without vanilla dims in the 405-dim non-CI fill), `Objects` 9. The >20 tier is dominated by the 32×32 CI class (1007 rice texnums) matching any 1024×1024 PNG at 32×. The `joined` set is derived from pack keys (RiceCRC32 ∩ rice census = 256 texnums, D616/D620-stable); the first report build wrongly subtracted the whole 1744-row rice census (100 % zeros for the CI class) — fixed before these numbers.
+
+**Verdict.** The external-signal join is *verifiable* (folder→level + model pool = 98.8 % containment of the 257 known pairs) but **not discriminative geometric-only**: 65 % of in-scope PNGs have >20 geometric candidates and 29 % have none. Per the gate, Phase B proceeds to **B4 (content scorer)** for the >20 tier and **B5 (human review)** for the 0/low tiers — or the ceiling is reset to the 104 auto/scorer-friendly PNGs (44+60). Decision owed: scorer budget (1162 PNGs × ~100 candidates each) vs. human tail vs. both. Evidence: `scratch/join_ambiguity.csv` (per-PNG candidates), `scratch/level_texnum_census.csv`, `scratch/model_texnum_census.csv`, `scratch/b0/folder_texnums.json`.
+
+## D624: B4 content scorer built + tuned — the structural RGB-NCC scorer (dither-blurred, palette-invariant) beats CLIP on this pack: rank-1 56 % vs 33 % on the 257 ground-truth pairs; the GT-tuned auto-accept tier (margin ≥ 0.10) is 100 % precise on GT; the pipeline produces the human queue (189 auto / 1341 vision-pending / 515 out-of-scope)
+
+ROADMAP #100 Phase B4 (`docs/dev/TEXPACK-PLAN.md`), the decision committed 2026-10-07 (512e6d57 + 95d38637): replace the B3 geometric-only gate with a 5-stage AI-scorer pipeline — geometric prefilter (D623's `join_ambiguity.csv`) → content rank → GT-tuned auto-accept → vision judge (agent contact sheets) → human queue for disagreements. Tool: `tools_pc/texpack/content_scorer.py` (subcommands `rank` / `tune` / `verdicts` / `apply`). Stop point honoured: the human-queue artifacts are produced; Phase C was not started.
+
+**Scorer A/B (measured on the 255 ground-truth pairs in candidate scope — 256 known pairs, D620; 1 pair's true texnum has no geometric candidates).** The GT set is the right tuning instrument: these are *known-correct* pack-PNG → vanilla-texnum pairs, so rank-precision and the auto-accept margin are measurable without a human.
+
+| scorer | rank-1 / 255 | rank-≤5 / 255 |
+|---|---|---|
+| CLIP ViT-B/32 (native pack scale) | 70 (27 %) | 136 (53 %) |
+| CLIP ViT-B/32 (pack → vanilla-dims LANCZOS) | 85 (33 %) | 153 (60 %) |
+| CLIP ViT-L/14 (scale-matched) | 84 (33 %) | 141 (55%) |
+| grey NCC, dither-blurred | 138 (54 %) | 171 (67 %) |
+| **RGB 3-ch NCC, dither-blurred (adopted)** | **143 (56 %)** | **170 (67 %)** |
+
+The **structural scorer wins decisively** and the result is interpretable: the pack is HD *redrawn* art with regenerated palettes, while the vanilla side is 15-colour dithered N64 art — a large perceptual domain gap that hurts a learned semantic embedding (CLIP), whereas a downscale-to-vanilla-dims + mean-centred per-channel normalised cross-correlation with a 1/2× LANCZOS dither-blur on both sides is invariant to palette regeneration (the D620 hue problem) and only needs matching *structure*. CLIP is retained as `--scorer clip` for A/B, not deleted. Both sides' dither-blur is the load-bearing step (grey NCC without blur: 51 % rank-1; with blur: 54–56 %).
+
+**Auto-accept margin (tuned on the same 255 GT pairs, structural scorer).** margin = score(true) − score(runner-up):
+
+| threshold | auto tier | precision on GT |
+|---|---|---|
+| 0.00 | 163 | 89.0 % |
+| 0.02 | 132 | 100 % |
+| 0.10 | 97 | 100 % |
+| 0.20 | 61 | 100 % |
+| 0.30 | 40 | 100 % |
+| 0.40 | 23 | 100 % |
+
+(margin percentiles: p10 −0.335, p50 0.053, p90 0.369). The 100 %-precision region extends down to t≈0.02, so a 0.20 threshold (24 % of GT) is over-conservative. **Recommended t = 0.10** — 100 % GT precise, 38 % GT coverage; rows above it auto-accept, the rest route to the vision judge. Note the precision numbers are *on the 255 GT pairs* (the known-correct set); the GT pairs skew toward "easy" matches (they were CRC-joined), so the non-GT tail will be noisier — the vision-judge stage exists exactly for that, and a vision "none" on an auto row is the escape hatch (the auto tier is a *routing* decision, not a proof).
+
+**Pipeline output (`verdicts --threshold 0.10 --vision`), 2045 pack PNGs:** 189 auto (47 geometric n_cand≤3 + 142 margin≥0.10), **1341 vision-pending** (one contact sheet each — pack + top-5 structural candidates, labelled with NCC sims — under `scratch/join_review/`, plus the `answers.csv` template), 515 out-of-scope (the D623 zero-candidate tier, dominated by the in-exe `UI` fonts). 1341 splits as 17 n_cand≤15 (top-5 ≈ the whole candidate set, most vision-resolvable) vs 527 with >40 candidates (top-5 is a weak hint there; most will answer "none" and land in the human queue). `apply` merges filled answers: an on-top-5 pick = vision verdict; a "none"/off-list pick = **human queue** (`scratch/join_review/queue.csv` + `queue/` sheets for the maintainer) — verified end-to-end on a 3-row sample.
+
+**Tooling notes.** Vanilla renders: the B3/D616 decode path (zlib-CI + non-CI, N64 alt-row swap for lod>0, 5551 palette) verified against the pack's own CRC-joined PNGs (e.g. texnum 294). Caches: `scratch/clip_{tex,pack}_cache.npz` (CLIP, optional) and `scratch/ncc_van_cache.pkl` (vanilla NCC vectors, ~0.3 s to load; a full `rank` pass is ~90 s, ~20 s/variant of GT tuning with cached decodes). One bug caught in testing: the struct `rank` writer initially unpacked `(texnum, score)` pairs as `(score, texnum)` — every `margin` came out as a texnum-difference (~−425), silently zeroing the margin auto-tier (a wrong "960 auto" count); caught because the CSV columns were eyeballed against a known row before verdicts ran.
+
+**Status: B4 BUILT + TUNED, stop point reached.** The human queue exists (1341 contact sheets + template); judging the 1341 vision-pending sheets (agent or maintainer, batchable) and running `apply` to finalise `queue.csv` is the next step, then B5 review / Phase C (out of scope here, per the drop-in prompt). No port C, no game-code changes.
+
+## D625: texpack A5 — downscale-to-GL-max (separable LANCZOS3) instead of the D615 vanilla fallback, plus first-use decode-stall metering — a pack's 4K art now renders on low-end GPUs instead of silently dropping to the vanilla texture; worst-frame decode stall is attributable per frame
+
+ROADMAP #100 Phase A5 (`docs/dev/TEXPACK-PLAN.md`). Two changes, port-only (`port/fast3d/gfx_pc.cpp`, `port/src/texpack.c`, `port/include/texpack.h`):
+
+**Downscale-to-GL-max.** A5 size census: 12 of 256 community-pack files are 2048/3072/4096 on the long side — over the GL max of low-end GPUs (and over the 8K-capped upload buffer on nothing). Before D625, the D615 guard dropped such files to the vanilla texture, which on a low-end GPU silently kills the HD look for exactly the pack's hero art. Now: the PNG is already decoded RGBA, so one separable LANCZOS3 resize (radius 3, scale-normalised, weight-renormalised at edges) into a lazily-grown `dw x sh` work buffer yields the largest size the GPU can hold; the result goes through the existing texture cache (one-time per file). The downscale output is `<= max^2 x 4 = tex_upload_buffer_size` by construction, so the only vanilla fallback left is an OOM'd work buffer or a degenerate GL max < 2 (both logged, at most 8 lines each). Non-downscaled images still `memcpy` straight into the upload buffer (the D615 path, unchanged). `max_tex_size_cached` is used only by the texpack path, so vanilla uploads are unaffected. `GE_FAKEMAXTEX=<n>` (registered in `docs/dev/GE-ENV-PROBES.md`) caps the effective ceiling so the low-end path is testable on a high-GL-max machine.
+
+**First-use stall metering.** The PNG decode is synchronous on the render thread (under `g_lock`), so a first-use import's cost is exactly the time in `texpackDecode`. New counters (render-thread owned, no extra lock): total/worst-file decode ms, per-frame accumulation committed at a `gfx_start_frame` hook (`texpackFrameStart`, inert unless a pack is selected), evictions (FIFO pressure). Summary line every 16th decode and every decode over 5 ms, `fflush`'d (D622-class force-killed runs must not lose it to stdio buffering).
+
+**Status: BUILT, not yet A/B-verified** — the downscale path needs a `GE_FAKEMAXTEX` run on a real pack + a low-end (or emulated) GPU pass; the stall meters need one pack run to read the first-use spike shape. **Label note: D621–D625 on `feature/texpack` collide with the mainline allocation (main's D621–D625 are the Deck double-advance / stray-polygon / Surface-2 / cursor / rocket findings); the branch keeps its local labels and they are renumbered to the next free numbers at land time (the branch forked before mainline claimed that range).**
+
 ## D605: #145 "Invert look" inert under the game's own original styles (v0.6.0) -- FIXED 2026-10-09 (port-only; live pad pass owed)
 
 **Status: FIXED 2026-10-09 (v0.6.0 line, branch `fix/v060-pad-look-invert`).
@@ -20944,3 +21583,4 @@ not wall time); the crop confirms placement and the green readout
 style. Build green. **Owed:** a live multi-minute level pass (the H:MM:SS
 format at 60+ minutes, and any overlap with other top-right content on
 a small window) -- cheap for the maintainer to eyeball.
+

@@ -347,6 +347,7 @@ VSync = 1
 FpsCap = -1
 MSAA = 2
 TextureFilter = 1
+TexturePack =
 NativeWidescreen = 1
 FovScale = 100
 DrawDistance = 200
@@ -360,7 +361,11 @@ up to 144), 0 is uncapped, otherwise a fps cap (30, 60, or 90/120/144 for frame
 interpolation on a faster display; an existing ini keeps its value); `TextureFilter` is 0 nearest,
 1 bilinear, 2 the N64 3-point filter, 3 trilinear; `FovScale` and `DrawDistance` are
 percentages of the original (the options overlay shows the field of view in
-degrees). On Atom/Celeron-class GPUs the first launch writes lighter values
+degrees). `TexturePack` (D615, empty by default) names a directory under
+`data/texpacks/` of HD replacement textures, one `<texture-number>.png`
+per texture; with it set, those images substitute for the ROM's wherever
+the number is used (level surfaces; 2D title/HUD art is not covered yet).
+On Atom/Celeron-class GPUs the first launch writes lighter values
 for draw distance, LOD distance and `MSAA`. Edit the file with the game
 closed: it is rewritten on a clean exit, and comments are dropped.
 

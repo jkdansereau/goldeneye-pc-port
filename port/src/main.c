@@ -180,6 +180,7 @@ int main(int argc, char **argv)
     configLoad();
     videoApplySteamDeckPreset();
     updateCheckStart();   /* opt-in (Game.CheckUpdates, default off); no-op otherwise */
+    videoTexPackInit();   /* D615: HD texture packs (data/texpacks/<Video.TexturePack>/) */
     atexit(portAtExit);   /* persist config + window geometry on clean exit */
 
     /* 1a. D257: Game.AllUnlocked (default OFF; F10 'All unlocked' enables)

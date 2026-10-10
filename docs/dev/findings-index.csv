@@ -439,6 +439,8 @@ D532,FIXED,The three P12 U5 should-fixes applied —,FIXED 2026-10-05 (tooling-o
 D533,FIXED,"The probe-doc drift that would have failed CI, plus three tracked-file accuracy/hygiene fixes (release-sweep spot-check) —",FIXED 2026-10-05 (GE-ENV-PROBES.md missing the GE_D526 family → gen_env_probes.py --check rc 1 = a CI-failing step; build-pc.sh local MSYS2 root in two messages; docs/fidelity.md og line; release-not…
 D534,FIXED,Pre-release review of the 2026-10-05 local batch —,FIXED 2026-10-05 (verify.sh/capture_p7.sh INT/TERM trap; release-notes linux-gate wording; dead security-and-fidelity-status.md links; future-dated 2026-10-07 labels normalised; D526 probe dangling-e…
 D540,FIXED,Fog rework (Deck playtest):,FIXED 2026-10-05 (port:
+D615,?,HD texture packs (first stage) —,"IMPLEMENTED 2026-10-06 (port/src/texpack.c, port/src/pngread.c, gfx_pc.cpp import, Video.TexturePack option; A/B-verified on -level_09; default inert; stage limitations listed in the entry)."
+D616,PARTIAL,"Rice texture packs (GLideN64/RT64 ""rice""-CRC-named PNGs) map onto the port's NNNN.png texpack format via a ROM-side dumper + pack importer —",TOOLING LANDED 2026-10-06 (tools_pc/texpack/rice_dumper.py + rice_pack_import.py; the pack CRC is the GlideHQ/PD big-endian-word RiceCRC32 —
 D409,RESOLVED,"Mod-loader M1: PERMANENT memory bank must grow for a drop-in mod's language/text banks (rommodPermanentExtra, fixed 64 KiB; measured GF64 delta for the seven s…","RESOLVED (M1, port-only)"
 D410,RESOLVED,"Mod-loader M1: ROM file-table identity is by NAME, not position —","RESOLVED (M1, port-only)"
 D411,RESOLVED,"Mod-loader M1: out-of-range texture numbers in a mod's display lists → zero-filled placeholder instead of FATAL (piServiceDma guard, mod-active only; supersede…",RESOLVED (M1 limitation documented)
@@ -447,6 +449,15 @@ D413,RESOLVED,Mod-loader M1 capacity-class edits in src/game (vanilla-identical)
 D414,FIXED,fast3d blended combiner alpha on render modes without FORCE_BL:,"FIXED (M1, port-layer only; vanilla golden gate 3/3)"
 D450,FIXED,"Unplugging and replugging a controller was not picked up (user, GameSir-G7 Pro; 2026-09-29).","FIXED — port-only: the render thread's gfx_sdl_handle_events drains the same SDL queue as video.c's host pump but had no case for SDL_CONTROLLERDEVICEADDED/REMOVED, so it usually swallowed them and i…"
 D436,FIXED,"Persistent (hipfire) crosshair, opt-in:",FIXED (shipped 2026-09-29; rule-2 sign-off:
+D617,OPEN,"The HD pack's ge007.tdb is the emulator's full per-draw key list, not the pack's PNG list —",OPEN — plan written (docs/dev/TEXPACK-RICE-DRAW-PLAN.md); whole-texture recipe confirmed correct by 9 tdb hits with exact ;WxH agreement; PNG-filename and brute-force param searches are dead ends
+D618,?,"The community HD pack's non-CI keys are per-draw rects partly unreachable from N64 tile state (440x1 strips), and a rect key cannot land in the whole-texture p…",STOPPED 2026-10-06 — tdb ;WxH are per-draw rects (440x1 ×301 over tmem's 128-byte pitch = recompile-side); ~100 byte-domain variants score 0 hits; content-join does not discriminate; rect-keyed repla…
+D619,?,"The community HD pack's remaining 1790 PNGs are blocked by four independent causes (recompile-side rect keys, wrong hash domain, rect-vs-whole-texture format,…",WRITTEN UP 2026-10-06 —
+D620,OPEN,The HD pack's non-CI keys hash the pack's own re-encoded content —,MEASURED 2026-10-07 —
+D621,PARTIAL,The PD dabs-mod texture-pack notes mine:,PLAN LANDED 2026-10-07 —
+D622,?,B0 sprite-bank confirmation —,"PASS 2026-10-07 — two human-driven GE_TEXNUMDUMP+GE_TEXDUMP runs (front end 377 unique texnums / 521 dumps, -level_09 combat 321 / 316; evidence scratch/b0/):"
+D623,OPEN,Phase B1–B3 measured:,MEASURED 2026-10-07 —
+D624,OPEN,B4 content scorer built + tuned:,"BUILT 2026-10-07 — 5-stage pipeline (geometric prefilter → content rank → GT-tuned auto-accept → vision judge → human queue) per the 2026-10-07 decision (commits 512e6d57, 95d38637)."
+D625,?,"texpack A5: downscale-to-GL-max instead of the D615 vanilla fallback, plus first-use decode-stall metering —","BUILT 2026-10-10, not yet A/B-verified —"
 D607,OPEN,Address model unified into one header:,DONE 2026-10-07 (macos branch; Windows identity gate:
 D608,FIXED,D34 ANIM_DATA_x re-basing guard in assets/animationtable_data.h was __x86_64__-only:,"FIXED 2026-10-07 (macos branch; mechanical guard widening, arm64 link clean)"
 D609,FIXED,macOS arm64 SIGKILL at exec:,"FIXED 2026-10-07 (macos branch; probe-confirmed; arm64 keeps the 4 GiB pagezero, floor 11.0)"
