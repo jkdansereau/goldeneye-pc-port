@@ -1718,12 +1718,12 @@ static uintptr_t s_interp_corr_key = 0;   /* geo key the corr was measured on (0
  * f32 == float. */
 extern "C" void viGetZRange(float* zrange);
 
-/* Cached float env-var, one-shot per call site (same pattern as GE_ENVFLAG in
- * envflag.h, which only covers booleans). NULL/empty -> the default. */
 extern "C" u32 videoGetFrameCount(void);   /* port/src/video.c */
 extern "C" float portNativeAspect(void);    /* port/src/video.c (D334) */
 extern "C" int current_menu;               /* game front-end state */
 #define GE_MENU_RUN_STAGE 11
+/* Cached float env-var, one-shot per call site (same pattern as GE_ENVFLAG in
+ * envflag.h, which only covers booleans). NULL/empty -> the default. */
 #define GE_ENVF(name, def) __extension__({ \
     static float _ge_envf_v = 0.0f; \
     static int _ge_envf_init = 0; \
@@ -2093,6 +2093,7 @@ static int s_interp_cut = 0, s_interp_proj_ok = 0;
  * the factor applied at the start of this frame (1 = none). */
 static float s_interp_pre_req = 1.0f, s_interp_next_req = 1.0f, s_interp_turn_max = 0.0f;
 static unsigned s_interp_cnt_pre_soft = 0;
+static unsigned s_interp_cnt_soft_skipped = 0;   /* D585: late softens skipped by the budget gate */
 static unsigned s_interp_cnt_ip_exact = 0, s_interp_cnt_ip_soft = 0, s_interp_cnt_late_exact = 0,
                 s_interp_cnt_late_soft = 0;
 static unsigned s_interp_hid_entering = 0;
@@ -4782,7 +4783,7 @@ static XYWidthHeight gfx_scissor_raw(uint32_t ulx, uint32_t uly, uint32_t lrx, u
      * portals and full-view HUD scissors are non-degenerate, so this only
      * fires on the garbage near-plane case. */
     const bool degenerate = (width <= 0.0f) || (height <= 0.0f);
-    if (degenerate && !interp_live("nodegen")) {   /* nodegen: Cradle flicker A/B (2026-10-10) */
+    if (degenerate) {
         x = 0.0f;
         y = (float)SCREEN_HEIGHT;
         width = (float)SCREEN_WIDTH;
@@ -6107,9 +6108,6 @@ static void gfx_frame_body(Gfx* commands, bool emit_overlay, Gfx** overlay_io, u
             }
         }
     }
-    if (interp_live("clearcol")) {
-        gfx_rapi->clear_framebuffer(true, false);   /* pre-D579 per-frame colour clear: Cradle flicker A/B (2026-10-10) */
-    }
     rdp.viewport_or_scissor_changed = true;
     rendering_state.viewport = {};
     rendering_state.scissor = {};
@@ -6337,6 +6335,8 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n, int ba
         a[i] = alphas[i];
     }
     interp_live_refresh();
+    /* D585: wall clock of this tick's first pass (late-soften budget gate). */
+    const auto tick_t0 = std::chrono::steady_clock::now();
     const bool dclamp_live = interp_live("dclamp");     /* D578: from the d578_live file, re-read every ~20 game frames */
     const bool projset_live = interp_live("projset");
     const bool exactproj_live = interp_live("exactproj");   /* D578 experiments, see gfx_interp_clipfix_eval */
@@ -6658,6 +6658,22 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n, int ba
                 }
             }
         }
+        /* D585 (Deck Bunker fights): a softened restart redraws every pass. When
+         * the pass just drawn says n+1 passes will not fit in 3/4 of a tick
+         * (~4.5 ms passes in a 90 Hz fight: 3 passes = 13-17 ms, a late present),
+         * keep it: one in-between image with a little more turn blend beats a
+         * missed slot. Cheap frames (Dam, 1.5-3 ms) restart as before.
+         * "nobudget" in d578_live = always restart. */
+        if (!s_interp_fast && s_interp_clamp_req > 0.0f && !s_interp_clamp_active && a[i] < 1.0f &&
+            !interp_live("nobudget")) {
+            const double passUs =
+                (double)std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - tick_t0).count() /
+                (double)(i + 1);
+            if (passUs * (double)(n + 1) > 0.75 * 16667.0) {
+                s_interp_clamp_req = 0.0f;
+                s_interp_cnt_soft_skipped++;
+            }
+        }
         if (!s_interp_fast && s_interp_clamp_req > 0.0f && !s_interp_clamp_active && a[i] < 1.0f) {
             /* Moderate turn: start over with the alphas pulled toward 1. */
             for (int k = 0; k < n; k++) {
@@ -6744,9 +6760,11 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n, int ba
         const auto now = std::chrono::steady_clock::now();
         if (now - s_dg_t0 >= std::chrono::seconds(10)) {
             s_dg_t0 = now;
-            sysLogPrintf(LOG_NOTE, "D583 decisions: pre-softened %u, in-place exact %u, in-place softened %u, late exact %u, late softened (redrawn) %u",
-                         s_interp_cnt_pre_soft, s_interp_cnt_ip_exact, s_interp_cnt_ip_soft, s_interp_cnt_late_exact, s_interp_cnt_late_soft);
+            sysLogPrintf(LOG_NOTE, "D583 decisions: pre-softened %u, in-place exact %u, in-place softened %u, late exact %u, late softened (redrawn) %u, late soften skipped (over budget) %u",
+                         s_interp_cnt_pre_soft, s_interp_cnt_ip_exact, s_interp_cnt_ip_soft, s_interp_cnt_late_exact, s_interp_cnt_late_soft,
+                         s_interp_cnt_soft_skipped);
             s_interp_cnt_pre_soft = 0;
+            s_interp_cnt_soft_skipped = 0;
             sysLogPrintf(LOG_NOTE, "D583 projection memo: %u repeat loads, %u where the pairing gave a different camera",
                          s_interp_pmemo_hit, s_interp_pmemo_diff);
             s_interp_pmemo_hit = s_interp_pmemo_diff = 0;
