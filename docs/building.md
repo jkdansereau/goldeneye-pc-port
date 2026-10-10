@@ -28,8 +28,12 @@ for accepted versions and hashes.
 ### Port build
 
 > **The Windows (MSYS2 MINGW64) path is the primary one.** Linux is compiled
-> by CI and ships in the release bundle. Native Intel macOS builds are also
-> supported; Apple Silicon remains untested.
+> by CI and ships in the release bundle. **macOS on Apple Silicon is
+> experimental as of v0.6.0** and is built from source only: no macOS download
+> is released. On an arm64 Mac the build moves the N64 address window to a
+> high host base (`PORT_ADDR_BASE`, set automatically); Windows and Linux builds
+> are unaffected. The x86_64 macOS path (Julio C. Rocha, #88) is still in the
+> tree but was never verified on Intel hardware.
 
 | Need | Windows (MSYS2 MINGW64) | Debian/Ubuntu | macOS (Homebrew) |
 |------|------------------------|---------------|------------------|

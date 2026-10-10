@@ -1811,7 +1811,7 @@ extern "C" int current_menu;               /* game front-end state */
 
 /* D578 depth-clip widening (all three paths below): OFF by default since
  * 2026-10-10 -- equivalent to the old "noclip" state the maintainer verified
- * on the Deck. GE_INTERPCLIP_ON=1 opts back in. (dev switches removed for v0.5.1; see D578) */
+ * on the Deck. GE_INTERPCLIP_ON=1 opts back in. (dev switches removed for v0.6.0; see D578) */
 static bool interp_clip_off(void) {
     return !GE_ENVFLAG("GE_INTERPCLIP_ON") || GE_ENVFLAG("GE_INTERPCLIP_OFF");
 }
@@ -6138,7 +6138,7 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n, int ba
             }
         }
         /* D583: a real cut (the camera jumped) shows exact. (The matrix-counting
-         * set-change check was removed for v0.5.1; see D578.) */
+         * set-change check was removed for v0.6.0; see D578.) */
         if (s_interp_cut > 0 && s_interp_cut >= s_interp_proj_ok && s_interp_mode == INTERP_BLEND && a[i] < 1.0f &&
             !s_interp_fast) {
             s_interp_fast = true;
