@@ -728,6 +728,10 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D575 | **Update check (D551) gave no result on Linux/macOS when `/releases/latest` exceeded 64 KB (curl SIGPIPE); parse helpers moved to a header with an offline test** — full `## D575` entry at file tail | FIXED 2026-10-07 (harness 19/19; live Linux/Deck matrix owed) |
 | D576 | **`ge007.log` written next to the ini (previous run kept as `ge007.prev.log`, 8 MiB cap)** — full `## D576` entry at file tail | FIXED 2026-10-07 (Windows runtime check) |
 | D577 | **F10 slider labels ended in ".." at HUD 150: the slider bar and value column now shrink when the page's widest slider label does not fit** — full `## D577` entry at file tail | FIXED 2026-10-07 (captures HUD 100 unchanged / HUD 150 whole) |
+| D578 | **Frame interpolation above 60 fps (`Video.FpsCap` 90/120/144): extra matrix-blended frames between game frames, paced by the D481 render worker (rework of PR #137 by f1zz1ec0ke)** — full `## D578` entry at file tail | BUILT 2026-10-07 (Windows: identity gates; live 120 Hz pacing exact at 90/120; by-eye high-refresh + Deck 90 Hz check owed) |
+| D579 | **Issue #150: hugging a wall makes geometry vanish (N64 native widescreen does not). Root cause: a v0.5.0 regression from D543, the CPU near clip cutting at the near plane while GL runs with GL_DEPTH_CLAMP; the cull/scissor/ucode theories were all dead ends.** Fix: clip at the camera plane (w = 0.01), with fog for clip-created vertices at max(z/w, -1); D579 diagnostics removed (last bg.c probe 2026-10-10); its mixed-w no-cull caused the Cradle flicker (D584). | FIXED 2026-10-09 (maintainer-verified, Dam gate 16:9; golden sweep owed) |
+| D583 | **120 fps + VSync on G-Sync/VRR: fullscreen black frames + OLED VRR flicker from the interpolation present scheduler.** Black frames fixed (VSync presents wait for their slot time; slot grid uses the reported refresh, not the measured swap gap). The OLED flicker was the present cadence (8% of ticks got 1 slot, early/late gap pairs, dropped slots); fixed by one continuous present grid snapped to tick/N, an 8-slot present ring (no drops), a capped draw-time peak for the ready time, and showing a waiting present before the next frame's draw. 120.0 presents/s, 99%+ of gaps in 7-9.5 ms. | FIXED on PC 2026-10-09 (G-Sync OLED, maintainer by eye); Deck 90 good on most levels (per-level pass 2026-10-10); open: Bunker fight draw cost, Jungle feel (see 2026-10-10 addendum) |
+| D584 | **Cradle catwalk shadow flicker at every frame rate (regression from D579).** D579 stopped cull-testing triangles with a vertex behind the camera; Cradle's translucent two-faced catwalk walls then drew both faces. Fix: mixed-w triangles get the homogeneous facing test det[x y w] (no division by w), identical in sign to the pre-D579 XOR flip but well-conditioned. #150 stays fixed (its real fix was the D543 camera-plane clip). | FIXED 2026-10-10 (maintainer Deck: Cradle clean, Dam wall-hug clean) |
 | D407 | **Tanks cannot be boarded/exited on PC — the v0.4.0 use/reload split (D378/D393) removed the B-button tap the engine's tank handlers in `bondview2.c` consume (user report 2026-09-28, Runway/Streets)** — full `## D407` entry at file tail | **CLOSED (2026-09-28 bookkeeping: tank board/exit accepted by the user; shipped in v0.4.0).** Earlier: PARTIAL (fix landed in v0.4.0, port-only): present `GE_CONT_B` on the use (E / pad A) rising edge only while `g_PlayerIsInTank == 1` or `g_BondCanEnterTank != 0`; E keeps its D378 no-reload-fallback semantics elsewhere, N64 layout unaffected. D407(b) same cycle: front PC Options page-edge highlight clamp + mouse-wheel / W-S paging (wheel queue consumed on the menu, D223); its wheel mapping shipped inverted and was fixed to match W/S (wheel up = step up). D407(c): board-animation lockout, menu-accept B gate in tank states, in-tank aim routed through the legacy velocity stick + `Input.TankAimScale` knob. RESOLVED 2026-09-28: all port-only (src/game zero-diff), 10 TANKDBG probes stripped, release binary verified clean, user live tank drive signed off (board + exit OK, aim feel good). |
 | D408 | **`Game.SkipIntro` skips the post-mission failure dossier: with it on, entering a level then aborting (watch Z+A) or dying (KIA) returns straight to the menus — no REPORT / "Mission status: KILLED IN ACTION / ABORTED" screen** (user report 2026-09-28; save/AllUnlocked ruled out) — full `## D408` entry at file tail | FIXED 2026-09-30 (SkipIntro hook gated to first boot; live dossier check owed). |
 | D415 | **Shooting a light fixture does not "kill" its flickering light (Bunker, Caverns): the fixture takes the hit but the flicker keeps going (community report, issue #87 comment by the reporter, 2026-09-28, 00 Agent playthrough of v0.4.0).** — full `## D415` entry at file tail | FIXED (2026-09-29 bookkeeping: root-caused and fixed as D430 + D431, user-verified vs GEPD/1964 on Caverns 2026-09-29; #119). Earlier: ROOT-CAUSED as D430 (see there); fix in tree, live check owed. |
@@ -18534,3 +18538,666 @@ exactly as before. Drag hit-testing and the label limits read the same layout.
 `GE_OPTIONSOVERLAY_SECTION=__HdrVideo`: HUD 150 labels whole (before/after
 pair); HUD 100 bar, value and label positions match the unfixed build.
 **Owed (maintainer):** by-eye pass of the other slider pages at HUD 150.
+
+## D578: frame interpolation above 60 fps (rework of PR #137) — BUILT 2026-10-07
+
+**Credit.** Design and first implementation by f1zz1ec0ke (#137, their D409):
+blend every `G_MTX` between the previous and current game frame, match
+matrices across frames by the geometry they transform plus an occurrence
+count, reject implausible pairs, port-only, inert at 60. Reworked here onto
+v0.5.0's D481 render worker and generalised from a fixed 2x to any present
+rate, so the Steam Deck OLED's 90 Hz works.
+
+**Why a rework.** #137 rendered a 50/50 pass plus the real pass on the
+scheduler thread and deferred the real swap into `osRecvMesg`. On v0.5.0 the
+GL context belongs to the render worker (D481), so that swap would come from
+the wrong thread, unlocked against `gfx_run`. A fixed 50/50 split also cannot
+do 90 Hz (1.5 presents per game frame).
+
+**Design (port-only, no game state touched).**
+- *When:* `Video.FpsCap` above the VI rate (menu 90/120/144) and a display
+  faster than the VI rate. The present rate is `min(cap, display refresh)`.
+  Presents cannot outrun the display: VSync, or the compositor, holds the swap
+  (measured ~8 ms per swap on a 60 Hz Windows panel with VSync off). So on a
+  60 Hz display interpolation stays off and the log says so. Refresh is polled
+  on the host thread (`gfx_sdl_poll_refresh_rate`). Off under GE_DETERM and
+  GE_RENDERINLINE (no worker).
+- *Timeline:* every game frame is stamped with the scheduled time S of the
+  retrace it was submitted after (`g_lastViUs`, a regular grid). A present at
+  wall time t shows sim time t - L, with L = one tick + the smoothed submit
+  delay: alpha = (t - L - S_prev) / (S - S_prev). Any present rate lands each
+  refresh at its true place between two game frames. A 2-tick game frame is
+  handled, and a stall (> 4 ticks) resets. The cost is one tick of extra
+  latency.
+- *Rendering:* all passes for a game frame are drawn when its DL arrives,
+  BEFORE SP/DP done is posted. The game double-buffers its DL/vtx pools
+  (`dyn.c`), but textures and CPU-written data may change once it moves on.
+  Each pass is copied to one of 4 present slots (`gfx_opengl_interp_store`,
+  window-size RGBA8 FBOs, nearest blit). The worker then swaps the slots on
+  its present clock, sleeping on the mailbox condition so a new frame always
+  wins. A new frame drops unshown slots of the previous one, except that a
+  frame never shown at all gets its first slot first. The first slot of a
+  frame is never scheduled later than half a tick. If presents block, the
+  clock re-locks just before the next refresh.
+- *Pass identity:* the RSP/RDP emulation state, segment table and safe-area
+  viewport cache are snapshotted at the start of a game frame and restored
+  before each further pass. The GL backend's noise seed (`frame_count`)
+  advances once per game frame. The port overlay is emitted once and
+  replayed. D509 aspect settle and shader prewarm happen once per frame.
+  `rendering_state` is not restored, because it mirrors the live GL bindings.
+- *Blend:* plain lerp for projections. For modelviews (GE keeps the camera
+  there), each basis row is blended and then rescaled to the blended length,
+  which fixes #137's cos(theta/2) shrink on fast turns. alpha = 1 leaves the
+  matrix untouched.
+- *Cost guard:* the passes per frame are limited so they take at most 60% of
+  a tick (EMA of the per-pass CPU cost). On a slow box this falls back to one
+  pass.
+- Original N64 preset: drops an interpolated cap back to 60 (not a bundle key,
+  so picking 120 does not flip Display mode). F10 tip added.
+- Dev switches: `GE_INTERP_ALPHA1` (every pass exact), `GE_INTERP_SELFCHECK`
+  (pass 0 vs last pass pixel diff), `GE_INTERPLOG` (pacing trace),
+  `GE_INTERP_FORCE` (ignore the refresh guard), `GE_PCDUMP_PRESENTS` (one
+  capture per present). `verify.sh` gains `VERIFY_INI_EXTRA`.
+
+**Verified (Windows, RTX-class GPU, 60 Hz panel, so `GE_INTERP_FORCE` and
+VSync off were needed to run it).**
+- Default 60: `verify.sh` facility/egypt PASS (one earlier egypt frame-900
+  flake, then PASS x2).
+- Identity: with every pass exact at 120, Facility 900/1200/1500 differ from
+  the golden by the same gun-model region and amount as a 60 fps capture of
+  the same build (3-5k px each, both). SELFCHECK: pass 0 vs pass 1 are
+  identical except on ~1% of frames, by 1-4 px (known residue: a DL's first
+  draws can use the GL texture bound at the end of the previous frame, and a
+  later pass inherits pass 0's last binding; forcing a re-bind measured
+  worse). The noise-seed fix took the early-level frames from thousands of
+  differing px to 0.
+- Pacing trace at 120: two slots per game frame, alpha exactly 0.5 apart,
+  2-tick game frames handled. On the 60 Hz panel the second present rarely
+  fits (the swap blocks ~8 ms), which is why the refresh guard exists.
+- Live pacing on a 120 Hz Windows display (VSync on, `GE_INTERPLOG`, 500
+  presents): 120 cap -> interval 8.333 ms avg (max 8.44), 90 cap -> 11.110 ms
+  (max 11.64), no present > 2 ms late, sim 300/300 ticks at full rate. Two
+  fixes got there: the first slot is scheduled no earlier than arrival + the
+  expected draw time, and waits no longer use an absolute CLOCK_REALTIME
+  `pthread_cond_timedwait` (MinGW: coarse, overshot 5-10 ms and dropped half
+  the second presents); while a present is pending the worker sleeps 1 ms
+  at a time, then spins the last 2 ms, polling the mailbox.
+- Maintainer live test (120 Hz display): smoother at 120, but the F10
+  overlay doubled/flickered above 60. Cause: emitting the overlay sets its
+  scale (D510 `gfx_set_overlay_scale`) as a side effect; the replay in pass
+  1 ran with the reset 1.0, so every other present showed a smaller panel.
+  Fixed (the emitted scale is reused). A few px of text still differed
+  between passes in a level, so while F10 is open the worker draws one
+  pass per game frame (it is a menu; the timeline continues). Regression
+  set after the fix: F10 front end + in level 0 px between passes, 2P
+  split-screen 2 frames x 1 px, pacing at 120 exact, default-60 goldens
+  facility/bunker1 PASS. The F10 frame-cap dropdown also listed only
+  30/60 (count hard-coded to 2); fixed.
+- Second maintainer pass (120 Hz): flicker on the Facility bathroom stall
+  doors, ghost pieces of sinks. Identical models share their geometry key
+  and the game reorders them between frames; matching by draw order paired
+  a door with its neighbour. Now each matrix takes the nearest unused
+  previous matrix of its group (position + rotation scaled by distance).
+  Also: the fixed one-tick lag gave alpha ~0 / 0.5, so blended matrices
+  trailed everything not blended (sky, effects) by 0.5-1 tick. The lag now
+  follows each frame's last present, which shows the frame exactly
+  (measured 0.500 / 1.000 at 120; 0.333 / 1.000, 0.683 at 90), with half
+  the latency. With VSync the worker now waits for the swap to complete
+  (glFinish): drivers queue VSync swaps and return at once, so the present
+  clock ran on its own 120.000 Hz timer against the real panel rate (a
+  dropped/repeated frame every few seconds). Swap-completion pacing at 120:
+  8.334 ms avg, sd 0.23 ms, no gap > 1.5x; cost ~0.5 ms per present. The
+  FPS counter now shows presents (it counted overlay emits, so read 60).
+  Regression set unchanged (F10 0 px, 2P <= 4 px on 2 frames, goldens PASS).
+- Third maintainer pass (120 Hz, Dam tunnel, F12 shots): rectangular holes
+  showing the blue fog colour in walls/side openings while turning. GE clips
+  each room seen through a portal to the portal's screen rectangle
+  (`bg.c bgScissorCurrentPlayerView`), computed for the current camera; the
+  in-between pass draws the room at the blended camera and the stale
+  rectangle cut it. In passes with alpha < 1, while a perspective projection
+  is loaded, a scissor inside the 3D viewport is widened to the viewport
+  (the room set stays the game's; depth still occludes). Also: a modelview
+  LOAD with no previous match (a room just come into view) now gets the
+  camera correction measured on the last matched LOAD of the pass
+  (inverse(cur) * blended, the same for every static object), so it moves
+  with its neighbours. Regression set green (2P residue 6 frames <= 12 px
+  that run; alpha-1 runs cannot reach either change).
+- Fourth pass: (a) everything flickered while walking forward. The widened
+  scissor let rooms drawn WITHOUT depth test (`bg.c` render modes
+  G_RM_AA_OPA_SURF2 / OPA_TERR2 rely on the portal clip and draw order)
+  paint over nearer ones in every in-between pass. Widening removed; the
+  portal rectangle is now MOVED instead (`gfx_interp_scissor`): its corners
+  as view directions are rotated by the drawing room's camera correction
+  and re-projected, in N64 units, then window-mapped. (b) Holes remained
+  on very fast flicks: the game culls rooms for the current camera only,
+  so an in-between view can look at rooms that are not in the DL at all.
+  A frame whose camera turns > 6 deg per tick (measured on the first 8
+  modelview LOADs) is re-drawn with every present exact.
+- Dumps: every game frame is captured once (fixed two ways in which a slow
+  present could skip a frame entirely). Clean `GE_QUITFRAME` exits.
+
+**Owed (maintainer).**
+- A 120/144 Hz display: fast mouse flicks at high sensitivity, camera cuts
+  (Dam bungee, intros), 2P split-screen, Facility explosions.
+- The Steam Deck OLED at 90 Hz (Linux build).
+- The X220: the cost guard should keep it at one pass.
+
+**Not verified.** PAL (50 Hz sim). Split-screen matching across viewports
+(the plausibility check should catch mismatches).
+
+### D578 addendum (2026-10-07): exact-frame fallback + far-clip widening
+
+**Tunnel/room holes on turns.** Cause: in-between passes blend the list the
+game culled for camera N with the camera at N+alpha, so rooms newly entering
+view during a turn are missing. GE folds the lookat into the *projection*
+(room modelviews are scale*translation only), so the committed 6 deg
+modelview gate could never see a turn.
+
+**Fix (port-only, `gfx_pc.cpp`).** `gfx_interp_cam_offset_deg()` measures the
+view angle between the raw and blended folded projections; divided by
+(1-alpha) it is a pacing-independent per-tick turn. Above 1.5 deg/tick the
+frame is presented exact (the gate's restart machinery); hysteresis releases
+only below 0.5 deg/tick so a turn stays exact end-to-end. Default ON;
+`GE_INTERPFALLBACK_OFF=1` disables, `GE_INTERPFALLBACK_DEG` tunes. The
+`GE_INTERPCLIP_*` far-clip widening is kept: removal (cap-fb3) brought back
+the far-clip corner-cut vanish of ridgelines on blended frames.
+
+**Evidence.** Detector: OFF segment worst 276 px, 17 confirmed-hole frames;
+ON segment (non-normalised, jittery alpha) worst 1777 px. Alpha-normalised
+build (cap-fb2): maintainer "mostly worked", holes gone. Slim far-clip +
+hysteresis (cap-fb4): "not all fixed yet", residual artifact not identified.
+
+**Known limitation.** An unidentified residual artifact remains in cap-fb4
+(candidates: distant flicker at the widened-band pop, post-turn settle, or
+holes on gentle turns below 1.5 deg/tick). Default-60 goldens unaffected
+(PASS). Owed: live 120 Hz Windows, Deck OLED 90 Hz, X220 checks.
+
+**Far-clip tuning (Dam playtest, same day).** Widening 1.5x: distant NPCs flicker
+through solid walls; 1.25x: partial NPC flicker, tunnel phasing unchanged; off:
+distant geometry flicker returns. Default is now 1.1x
+(`GE_INTERPCLIP_FAR`; `GE_INTERPCLIP_OFF=1` disables). Remaining limitation:
+upper tunnel / outside rooms phase in and out on blended frames when they sit at
+the game's per-tick visibility edge (not in that tick's display list; no blend
+can draw them). Portal scissors (`GE_INTERPSCIS_OFF`) not conclusively ruled out.
+
+**Set-change fallback + pacing (same day).** A frame whose set of matched
+matrices changed since the last tick (new/vanished rooms or objects) is now
+presented exact (`GE_INTERPSET_OFF=1` disables; Dam playtest: "pretty good").
+Cost on a Steam Deck OLED at 90 Hz: ~0.5 ms per in-between pass, no
+measurable effect on present rate (set check / fallback / clip / scissors
+A/B all within noise). Pacing: game-frame arrival jitters by up to 7 ms, so
+an early frame dropped a still-pending second slot (~10% of slots; 79 of 90
+presents/s on the Deck). The worker now presents a pending slot that is due
+within one present period before drawing the new frame
+(`GE_INTERP_NOFLUSH=1` restores dropping): Deck 90 Hz median 78-79 -> 82-83
+presents/s. A first slot that falls before the frame is drawn is shifted
+alone instead of shifting the whole grid. Remaining ~8% shortfall at 90 Hz is
+unexplained (present gaps of 13-20 ms on the Wayland compositor path).
+`GE_PERFSTAT=1` now also prints the per-second present rate. X220 (60 Hz
+panel, `GE_INTERP_FORCE=1` 120 stress): 116-120 presents/s, no crashes in
+six levels; Deck six-level sweep: no crashes.
+
+### D578 addendum: swap-driven present pacing (2026-10-07)
+
+Symptom: uneven presents at 90/120 and Steam Deck Game Mode could not hold 90 fps at 15-25% load. Cause: the render worker made a blocking vsync swap (the "never shown" present and the flush present) BEFORE drawing the next game frame, and the game waits for SP/DP done, which is posted only after the draw; under gamescope a swap blocks a full refresh, so game frames were missed. Slot times were also a free-running timer grid while the image appeared at whatever vblank the swap landed on.
+
+Fix (port/src/libultra.c, VSync on only): (1) no swap before SP/DP done. The finished passes already live in the present-slot FBOs (gfx_opengl_interp_store), so gfx_pc retains everything needed and nothing in the game's buffers is read after the draw; leftover slots of the previous frame are simply dropped. (2) Presents run back-to-back, each blocking swap = one refresh; slot times (hence alphas) are predicted vblanks from an EMA of swap-return gaps (s_vbLast/s_vbP), first slot = first vblank after the passes are drawn. A min-gap guard (0.7 of the target period) covers a swap that does not actually block. Passes are still all drawn up front (gfx_interp_tick is not lazy), only the times are vblank-aligned. (3) The flush workaround and GE_INTERP_NOFLUSH were removed. VSync off keeps the old timer grid and pre-draw never-shown present (swap does not block there). (4) Always-on 10 s line "D578 interp: ... presents/s, target, refresh, swap interval, vblank period, % exact" plus a start line (libultra.c; helpers videoInterpVSync/videoInterpInfo in video.c, gfx_interp_last_exact in gfx_pc.cpp).
+
+Smoke (Windows, 120 Hz, FpsCap 120, GE_INTERP_FORCE, level default): 115-119 presents/s. Deck Game Mode unverified. Confidence medium: the remaining risk is a swap held by gamescope for more than one refresh delaying the worker's pickup of the next game frame (at most one refresh, no longer two).
+
+D578 addendum (swap-driven vblank period): s_vbP is now seeded from the real refresh (videoInterpInfo) and its gap filter is relative to the s_vbP estimate (0.75..1.3x), with a median re-seed after 16 consecutive off-period gaps; minGap is 0.7*s_vbP; s_vbLast/s_vbP/s_ipLastN reset on the interp-off transition. Fixes target != refresh (120 on 90 Hz Deck, gamescope caps). Build-verified only; confidence medium until Deck-checked.
+
+D578 addendum (turn fallback softened; Deck 90 Hz: 9-64% exact frames): the exact fallback fired on ordinary stick turns because the projection-offset trigger engaged at 1.5 deg/tick (alpha-normalised) with hysteresis release at 0.5, i.e. any turn above ~1.5 deg/tick stayed exact for its whole duration. Now two-level (gfx_pc.cpp, gfx_interp_load_matrix projection branch + gfx_interp_tick): perTick in (GE_INTERPFALLBACK_DEG=1.5, GE_INTERPFALLBACK_HARD=8 default] re-runs the frame once with its alphas pulled toward 1 by softDeg/perTick (a' = 1-(1-a)*s), so the blended offset from camera N equals the threshold-level offset that showed no portal holes, yet the view still advances smoothly; only perTick > 8 (hysteresis release at 70%) or the existing 6 deg modelview gate or a set change goes fully exact. The 10 s log gains "D578 interp triggers: N turn-exact, N turn-softened, N set-change-exact". Set-change (GE_INTERPSET_MAX=0, any unmatched matrix) is untouched; the counters will show whether it is the remaining source. Risk: the Dam tunnel holes were seen at ~2.5 deg/tick with the old exact fallback OFF; the softened offset is bounded to the 1.5 deg/tick-equivalent level but that is not playtested. Build-verified only; confidence medium-low until Deck-checked (tune GE_INTERPFALLBACK_HARD down if holes return).
+
+D578 addendum (task 2, draw-on-swap with VSync, NOT done, blocker): gfx_interp_tick walks the game's live display list directly (vtx, matrix, texture/palette pointers, segment tables point into game memory; nothing is converted into a persistent per-frame form), and the game starts building the next frame into reused DL/vertex/matrix buffers as soon as SP/DP done is posted. Drawing later passes after posting SP/DP done would therefore read data the game is rewriting. Retaining it would need either a full copy of every referenced buffer per frame or a persistent converted command stream (a new renderer layer), both out of budget. The current design (all passes drawn into present-slot FBOs before SP/DP done, presented afterwards) is the safe form; the residual cost is a frame arriving while a swap blocks the worker waits at most one refresh. Confidence high on the blocker.
+
+### D578 addendum (Deck Cradle evidence: 69-100% exact frames)
+Build-verified only, not run (confidence medium). (a) The modelview 6 deg/tick gate in gfx_interp_matrix was the real turn-exact trigger (cliff); now graded like the projection check (soft from 1.5, exact above max(fast-turn gate, GE_INTERPFALLBACK_HARD=8)). (b) Set-change exact now needs changed > max(GE_INTERPSET_MAX, GE_INTERPSET_MIN=4) and > GE_INTERPSET_PCT=20% of the previous matrix set; unmatched matrices already draw exact with the camera correction. (c) s_ipPassEma divides by passes actually drawn (gfx_interp_body_runs), clamps a sample to 1.5x EMA, and the pass budget is 0.8*tick (was 0.6). Dam tunnel scissor/clip protection untouched.
+
+### D578 addendum (Auto frame-rate cap, gamescope VSync default)
+Build-verified only, not run (confidence medium). `Video.FpsCap = -1` is the new Auto value and the fresh-install default (was 60; registered range now -1..1000; 0 stays "uncapped", so existing inis keep their meaning). Auto resolves each frame in `videoApplyFpsCap` via `videoAutoFpsCap()`: the measured display refresh (`gfx_sdl_get_refresh_rate`), clamped to 144, and the VI rate (60 NTSC / 50 PAL) when the refresh is unknown or <= VI+5 -- so a 60 Hz panel takes the same non-interpolated path as the old default 60. F10 row: "Auto (N FPS)" first in `kFpsCapSeq`; reset default -1; the N64 preset also maps Auto to 60. Gamescope: `videoInit` defaults `Video.VSync` to 0 when `GAMESCOPE_WAYLAND_DISPLAY` is set or `SteamDeck=1` AND the ini had no `Video.VSync` key (new `configIntKeyWasLoaded`, since configLoad had already written VSync=1); logged once at LOG_NOTE and the ini re-saved so the choice persists. An ini that has the key is never touched. Risks: old builds clamp -1 to 0 (uncapped) if an ini is shared downgrade-wise; Auto on a 75 Hz desktop panel now interpolates to 75 by default; an ini that predates `Video.VSync` counts as fresh under gamescope.
+
+### D578 addendum: room-change-exact + room-scissor recompute scoping (2026-10-08)
+
+**Task 1 (implemented, build-verified only; Deck/Dam runtime check owed).** bg.c emits every room as `gSPSegment(SPSEGMENT_BG_VTX = 14, room vertices)` + `gSPDisplayList` (`bgRenderRoomPrimary/Secondary`, bg.c ~2932/2967), each inside a per-room `gDPSetScissor` from `bgScissorCurrentPlayerViewF(room bbox)`. The segment-14 base is unique per room, so `gfx_sp_moveword` (G_MW_SEGMENT) records it per pass in `s_interp_rooms_pass` (gfx_pc.cpp); after each pass the list is sorted/uniqued and compared with the previous game frame's list. A difference on a blended pass sets `s_interp_fast` with `s_interp_why = 3`, so the whole frame is re-run exact; counted as `room-change-exact` in the 10 s "D578 interp triggers" log line (libultra.c) plus a capped `D578 ROOMCHANGE` stderr line. `GE_INTERPROOM_OFF=1` disables. The object set-change 20% gate is untouched. Exact (alpha 1) frames are not affected (the check runs only when alpha < 1). Confidence: medium-high that the detection is right; unknown how often it fires on Dam (watch the counter; if it fires on most turning frames the exact fraction rises and a hysteresis/min-size rule may be wanted).
+
+**Task 2 (not implemented; scoping).** A room scissor is NOT a single portal's projection. `sub_GAME_7F0B7F84` (portal descent, bg.c ~4100, depth <= 16) recurses room->portal->room carrying `parentbox`; each portal's screen box comes from `sub_GAME_7F0B5864` (projects the portal polygon points via `sub_GAME_7F0B5528` with the CURRENT camera, cached per frame in `table_for_portals`) and is intersected with the parent box. `sub_GAME_7F0B39BC` stores the resulting box per drawn room in `dword_CODE_bss_8007FFA0[i].bbox` (+roomid, unk1 = draw order); `bgScissorCurrentPlayerViewF` clamps it to the player view. A port-side recompute needs: (1) the portal graph (room -> portals -> other room, polygon vertices in world space; `table_for_portals` / portal data in `ptr_bg_data`), (2) the descent path that reached each drawn room (not stored; only the final intersected bbox is kept), (3) the same near-plane clipping as `sub_GAME_7F0B5528`. Mapping scissor -> room is available (the segment-14 id seen before the scissor-using DL, or roomid via the bbox list), but path-dependent intersection means a recompute must replay the descent per pass with the interpolated view-projection. Feasible only with a read-only accessor that exports the per-room path (list of portal ids) captured in `sub_GAME_7F0B39BC`; the existing matrix-delta correction in `gfx_interp_scissor` remains the fallback.
+
+### D578 addendum: port-side portal-scissor replay (2026-10-08)
+
+**Implemented (build-verified; replay validated at alpha = 1 on Dam; interpolated look not seen by eye).** Task 2 of the previous addendum, done without touching `src/game`. `port/src/interpportal.c` (+ `port/include/interpportal.h`) transcribes bg.c's visibility traversal (`bgDetermineVisibleRoomsImpl` final pass: the global vis command list `parse_global_vis_command_list`, the portal queue/descent `sub_GAME_7F0B7F84` with the per-room visit cap and depth caps, `sub_GAME_7F0B5864` portal projection cache + D106/D271 guard, `sub_GAME_7F0B5528` near-plane clipping, `bgIsRoomOnScreen`, `sub_GAME_7F0B39BC` room list/union) against a private copy of all mutable state; portal polygons and the vis list are read in place, portal metrics via the pure `sub_GAME_7F0B96CC`. Scissor output goes through the same `bgScissorCurrentPlayerViewF` clamp/ceil.
+
+- **Threading (the surprise).** The render worker (D481) draws frame N while the game thread is already building N+1, so live game state (`dword_CODE_bss_8007FFA0`, `g_BgNumberOfRoomsDrawn`, the player's matrices) is not frame N's. The first check run showed it directly (`extra`/`game=` counts changing mid-compare). So `interpPortalOnSend` (called from the `osSendMesg` shim, i.e. on the game thread inside `rspGfxTaskStart`, recognised as `mq == sched_cmdQ && msg == g_gfxTaskSettingsList`) snapshots everything the replay needs (camera `field_10CC`/`projmatrixf`, player scale/view params, screensize, zrange, level scalars, per-room bounds, portal control bytes/connections, the vis stack, and the game's own per-room boxes) into a 4-slot ring keyed by the display-list pointer; `gfx_frame_body` selects it with `interpPortalPassBegin(commands)`. This also means any other render-side read of live bg state (e.g. `viGetZRange` in the clip widening) is one frame ahead; harmless there, noted for later.
+- **Camera for a blended pass.** GE loads the room projection `field_10E0 = lookat(room-scaled pos) * persp` (row vectors; `matrix_4x4_multiply(a,b,r)` is `r = b * a`). With `persp = projmatrixf`, `L = P * persp^-1` for the raw and the blended (pre-clip-widening) projection gives both rotations and camera positions in the room-scaled space; `dcam = (spos_blend - spos_raw) / D_800364CC` is applied to the world camera recovered from `field_10CC`, the blended rotation is renormalised (undo the lerp shrink), and Bond's position moves by `dcam`. Exact passes use `field_10CC` itself. A projection pair is accepted as the room projection only if the derived raw rotation matches `field_10CC` (max 0.05): the pure-persp, HUD and menu loads fail that and are ignored (the replay stays cached per pass, so a persp load between room draws cannot flip a room back to the old correction).
+- **Mapping and fallback.** `gfx_interp_scissor` (blend passes only) asks `interpPortalScissor(seg14, game scissor)`. seg14 (`gfx_sp_moveword`) identifies the room by `OS_K0_TO_PHYSICAL(g_BgRoomInfo[r].vertices)`; the replacement is used only if the game's own scissor for that room (from the snapshot) equals the scissor being applied (1 px tolerance), and the room was reached by the replay. Otherwise (full-view HUD scissors, props drawn between rooms, split-screen players, unreached rooms) the old matrix correction runs unchanged. Replacement is the faithful replayed box (no union with the game's box; `GE_INTERPPORTAL_UNION=1` adds the union).
+- **Switches.** Default ON. `GE_INTERPPORTAL_OFF=1` (also keeps the snapshot off) restores the previous behaviour; `GE_INTERPPORTAL_CHECK=1` logs `D578 PORTALCHECK` lines: on every exact (alpha = 1) pass the replay with the unmodified camera is diffed against the game's per-room boxes (works without interpolation; log shows `miss/extra/bad`, camera `rotdiff`/`scalediff`), and on blended passes a sanity line (`maxshift` px, `dcam`). Exact frames are byte-identical to before (no scissor touched).
+- **Validation (Windows, Dam `-level_33`, 120 Hz interpolation on this PC, `GE_QUITFRAME`).** 1200 alpha-1 passes checked: 0 frames with any missing/extra/different room box (maxdiff 0.0000 px), camera derivation `rotdiff` 1e-5, `scalediff` 0.003 (scaled units), i.e. the transcription is bit-exact for the covered views (Dam spawn/intro, 5-8 rooms). Covered camera motion was small, so deeper chains (the tunnel) are not exercised; run the check while walking the tunnel on the Deck/PC and expect `bad=0` throughout. Counters in the 4000-replacement stats line: `fullview` (non-room scissors left alone), `gatefail` (sub-rect scissors not matching their room), `noroom`, `unreached`.
+- **Confidence / risks.** Medium-high that the replay equals the game's traversal (0 mismatches, same code path); medium that the blended camera derivation is right for large turns (rotation lerp, linear in the projection; the existing turn/set-change fallbacks still gate those). Untested by eye: whether the replayed boxes remove the tunnel pop at 90 fps (maintainer check on the Deck). Known gaps: split-screen (replay skipped via the rotation check/gate), `VISOP_PRELOAD_*` skipped (no effect on boxes), the vis command `Unk80081600` function-static is replicated, not read. If the faithful box shows seams, try `GE_INTERPPORTAL_UNION=1` before reverting to the old correction with `GE_INTERPPORTAL_OFF=1`.
+
+### D578 addendum (2026-10-08, uncommitted): undrawn-room fallback for the Dam tunnel holes
+
+**Claim (confidence MEDIUM, unverified on the Deck):** tunnel holes come from rooms that the in-between camera can see but the game's display list never drew. The list is built for the current frame's camera; the existing room-set-change gate only compares the previous and current frame's lists, so a room absent from both but reachable mid-way is missed.
+
+**Evidence for it:** (a) `allexact` removed almost all flicker on the Deck, so it is in the in-between passes; (b) the 10-07 diagnosis note shows holes absent in both exact neighbours; (c) rect size is not the cause: widening the replay rect to the union with the game's rect changed nothing on the Deck (reverted); (d) the replay's `extra` rooms exist as a signal (`rp_check` already counted them).
+
+**Change:** `interpportal.c` `rp_replay_now` counts rooms the replay reaches at the interpolated camera with no game-drawn room and a rect of at least 3x3 px; `gfx_interp_tick` forces exact presents for that game frame (same class as a room change, trigger counter shared with `room-change-exact`). Switches: `GE_INTERPREACH_OFF=1` or `noreach` in `d578_live`. Log: `D578 REACH` lines and an "undrawn-room replays" counter on the 10 s portal line.
+
+**Verified:** builds on Windows; 1500-frame headless Dam run at 120 is crash-free and the fallback fired on 5 of 2557 replays (the route did not reach the tunnels). **Not verified:** that it removes the tunnel flicker. Maintainer test: Dam tunnels at 90/120, then flip `noreach` in `d578_live` and compare.
+
+**Deck result (2026-10-08, same day): NOT the main cause.** With the fallback on (e2b988f0) the flicker remained; the fallback fired on only 11-13 of ~11k replays. Live A/B: `noportal` = no change; `noportal nosciss noclip noreach` = slightly MORE frequent, so the extras help a little but the base cause is elsewhere. The maintainer notes it mostly appears when SPRINTING toward the tunnel (large per-tick translation, so the in-between camera is far from the list-owning camera). A 900-present quarter-size burst taken inside the tunnel found no wall-hole outliers (temporal-outlier detector, tracers masked); the only one-present anomalies were bullet tracers. Detector or capture may have missed a thin or distant artifact: describe the exact visual first. Tooling kept (dev only): `burst` word in `d578_live` + `touch d578_burst` saves 900 quarter-size presents to `ppm/` (Deck has no keyboard, so ssh-triggered; delete them after pulling).
+
+**If it does not fix it:** the next causes in order are (1) rooms drawn without depth test (OPA_SURF2/TERR2) reordering under the interpolated camera, (2) a replay that stops early (`unreached` counter), (3) hole-fill in the present path (last resort: needs a sky mask and both neighbour frames, fragile).
+
+### D578 addendum (2026-10-08, uncommitted): Dam in-between flicker -- diagnostics, `dclamp` and `projset` A/B switches
+
+**Status: built, NOT runtime-verified (confidence LOW that either switch fixes the flicker; HIGH on the code-reading facts below).** Defaults are unchanged: with `d578_live` empty the output is identical to the previous build, except for the added `D578 PROJDIAG` stderr line.
+
+**Code facts that differ from the review's premises:**
+1. `GL_DEPTH_CLAMP` is already enabled at GL init (`gfx_opengl.cpp`, whenever `GLAD_GL_ARB_depth_clamp`, which is forced true on GL >= 3.2). So `dclamp` alone cannot add a clamp; the A/B therefore *disables* the clamp for the exact pass and relies on it for in-between passes.
+2. The software RSP rejects whole triangles on the CPU when all three vertices have `z > w` (`CLIP_FAR`, `gfx_sp_vertex` and the float-vertex path). GL depth clamp cannot rescue those, and the lerped far plane sits closer than both source planes, so triangles between the lerped and the real plane were dropped before GL ever saw them. `dclamp` therefore also drops the CLIP_FAR bit on in-between passes.
+3. The room projection is `lookat * persp` (row vectors; `bondview2.c` `matrix_4x4_multiply(projmtx, &spC4, &sp60)` means `sp60 = spC4 * proj`, D32). The lookat is built from `scaledpos = (cam - current_model_pos) * D_800364CC`, so its translation T is nonzero. Hence `M[i][2] = A*L[i][2]` (i < 3) and `M[3][2] = A*T.z + B`, with `A = (n+f)/(n-f)`, `B = 2nf/(n-f)`. `P[3][0..2]` is the lookat translation row times the perspective diagonal, not `k*L[2]`. The knorm test in `gfx_interp_conservative_clip` passes only because `M[3][2]` is dominated by B while the camera is near the model origin; when T grows it can flap, switching the widening on and off between ticks. `l22 = M[3][2]/k` is about 1, not `L[2][2]`, so the live code adds `dA*l22` to `M[2][2]` (should be `dA*L[2][2]`) and never scales `M[0][2]`/`M[1][2]`: a heading-dependent tilt. The review's corrected formula (`M[i][2] *= A2/A` for i < 3; `M[3][2] = (M[3][2]-B)*A2/A + B2`) matches this derivation. It is in the tree as `gfx_interp_conservative_clip_fixed`, UNUSED.
+4. Matches the review: all projection LOADs share match key 0, so several per frame are paired by distance only. `PROJDIAG` counts how often the matched index differs from load order.
+
+**Switches (`d578_live`, sampled once per game frame):** `dclamp` -- in-between passes: GL clamp on, CLIP_FAR reject off, `gfx_interp_conservative_clip` skipped; exact pass: clamp off; clamp restored to the default after the frame; silently ignored (logged once) without GL support. `projset` -- each tick records, on pass 0, one signature byte per projection LOAD (1 = `|P[3][0..2]|` within 5% of `|k|` from the live n,f); a count or signature change vs the previous tick forces exact presents (`why = 4`, counted in `PROJDIAG projset-exact`).
+
+**Log:** every ~10 s while interpolating, `D578 PROJDIAG passes=.. loads/pass min/avg/max | clip applied/disabled/badnf/knorm-skip/dclamp | knorm/|k| range, l22 range | pairs N order-mismatch M | projset-exact=.. [dclamp=0|1 projset=0|1]`, then one `last pass proj[i]: knorm |k| l22 code paired-with` line per projection of the most recent in-between pass (`code` 0 applied, 1 disabled, 2 bad n/f, 3 knorm mismatch, 4 dclamp; `paired-with` -1 = no match, -2 = not paired). The classification mirrors the live early-outs; a pair rejected by `gfx_interp_plausible` still shows its pre-clip code.
+
+**Maintainer test (Deck, Dam, 90 Hz):** sprint toward the tunnel with `d578_live` empty, then `dclamp`, then `dclamp projset`; report flicker yes/no for each and send the PROJDIAG lines.
+
+**Deck results (2026-10-08, Dam tunnel sprint, 90 Hz, Game Mode) -- NONE of the five variants removed the flicker:** empty, `dclamp`, `dclamp projset`, `exactproj` (in-between passes keep the exact room projection, modelview blend kept), `clipfix` (both source projections widened before the lerp). Ruled out as the prime cause: far-plane clip range or asymmetry, the CPU far reject, the projection-LOAD set changing between ticks (`projset-exact=0` in the baseline), the projection lerp itself (second order, and `exactproj` removes it), and matrix pairing by shared key 0 (order-mismatch 0.2-1% of pairs).
+
+**New facts from `PROJDIAG`:** (1) The live `knorm ~ |k|` gate skips every folded room projection (knorm 26-290 vs |k| = 10.00): ~1,100-1,900 skips per 10 s, `applied` counts only pure-perspective loads. The widening therefore never touched room geometry at Dam. (2) The structural gate `M[i][2] + A*M[i][3] = 0` (rows 0-2), `M[3][2] + A*M[3][3] = B` holds for the room loads to ~1e-5 (r0 max 1.5e-5, r1 -1.5e-5..2.8e-5; 100% pass in clean windows) and failed 7 loads in the load-screen window (r1 to -50: the menu/watch projections it is meant to reject). `gfx_interp_clipfix_widen` uses it and is the correct widening if the clip is ever wanted; it is behind the `clipfix` live word, off by default. (3) 29-227 projection LOADs per pass.
+
+**Still open:** `allexact` removes the flicker, so it lives in the blended (alpha < 1) passes, in something other than the projection. Remaining suspects: per-object modelview pairing/ghosting, rooms drawn without depth test reordering under the interpolated camera (OPA_SURF2/TERR2), the deep tunnel portal chain, and a hole-fill in the present path. Next step is a pixel-level look at what actually changes between presents (burst capture), not another switch.
+
+### D578 addendum (2026-10-08, later): Dam flicker narrowed to per-pixel content of the blended passes; stage-elimination + hole-capture tooling
+
+**Status: NOT FIXED. Everything below is measured on the Deck (Game Mode, Dam, 90 Hz) unless stated. Symptom (maintainer, repeated): geometry (walls/terrain) drops out and the skybox shows through; worst at the END of the first tunnel / the gap before the second, while moving FORWARD (turns are already covered by the exact-frame fallback). `allexact` removes it, so it lives in the alpha < 1 passes. The truck passing through the tunnel eases it briefly (consistent with the set-change exact fallback firing on its matrices, not a truck-specific mechanism).**
+
+**Measured (`tristat` word, per-room triangle fate, in-between vs the exact pass of the same game frame, ~1,950 passes):** `seen` is identical in every room (the DL is the same), `eye`-plane crossings identical, net emitted-triangle difference is ~0 on average (+79, +147, -66, -175, +38 ... per 10 s) and only 1 of ~1,950 passes emitted < 97% of the exact pass. The four loss events logged first (frames 1769/2161: backface-cull +82/+93 in room 5d1f0; 5371/5375/6038: top/left trivial reject) were selected by logging only losses; they do not show a systematic loss. **The CPU never drops materially more triangles in blended passes. The dropout is not a count of missing triangles.**
+
+**Eliminated by Deck A/B (each flickered the same):** empty switch; `dclamp` (GL clamp on in-between, CPU CLIP_FAR reject off); `dclamp projset`; `exactproj` (exact room projection, modelview blend kept); `clipfix` (both source projections widened before the lerp, structural gate); `nodepth` (no depth test on in-between passes); `nocull` (no backface cull); `fullsciss` (room scissors = whole viewport). Earlier, from the 10-08 morning: `noportal`, `nosciss`, `noclip`, `noreach` (no change). So far-plane clipping, depth testing, backface culling, scissors, portal replay, projection lerp, projection count, matrix pairing (order-mismatch 0.2-1%) and the visible-set gates are all NOT the cause.
+
+**What is left:** triangles that exist, are emitted, are not depth/cull/scissor-rejected, yet the pixels are sky/background: (a) vertices transformed to the wrong place (modelview or projection for a subset of loads: not tested directly -- `exactproj` fixed only the projection side, and 29-227 projection loads per pass are paired by distance so a wrong pairing for a few would not show in the order-mismatch count if the matrices are near-identical); (b) fog turning distant geometry into sky colour in the blended pass; (c) colour-combiner / blend / texture state differing between passes (rendering_state is NOT restored between passes and mirrors live GL bindings; the "known residue" note in gfx_interp_tick); (d) draw order (sky drawn after rooms in a blended pass); (e) GL state the interp store/restore leaves behind. Do not guess among these: capture the failing frame (below).
+
+**Tooling added (all behind `d578_live` words, off by default):** `PROJDIAG` (10 s line: projection-load counts, structural-gate pass/fail and residuals, widening skips), `tristat`, `exactproj`, `clipfix`, `dclamp`, `projset`, `nodepth`, `nocull`, `fullsciss`, `holecap`. All diagnostic lines also go to `ge007.log` (Game Mode swallows stderr). **`holecap` is the next instrument and has not yet been run in the tunnel:** every game frame it compares the first in-between slot with the exact slot at 1/4 resolution, and with the PREVIOUS exact frame; a pixel that differs from BOTH exact neighbours cannot be explained by motion (an interpolated image only contains what the two neighbouring exact frames contain), so 16x16 blocks that are >= 14/16 unexplained are a hole. On a hit it saves `holecap_<frame>_{ib,ex,prev}.ppm` (ib/ex full resolution, prev at 1/4) in the game's working directory, up to 8, and logs `D578 HOLECAP`. A first version (blocks that merely differ between ib and ex) false-triggered on turning frames at level start and burned its cap; the both-neighbours rule fixes that. `<repo>/scratch` is not needed: pull the PPMs, convert with a PNG writer, view `ib | ex | diff` side by side; delete the Deck files afterwards.
+
+**Structural clip gate (kept, correct, unused by default):** the room projection is `lookat * persp` (row vectors), so `M[i][2] + A*M[i][3] = 0` (rows 0-2) and `M[3][2] + A*M[3][3] = B`, with `A = (n+f)/(n-f)`, `B = 2nf/(n-f)`. Verified on the Deck: 100% pass on room loads, residuals ~1e-5; rejects menu/watch projections. The old `|P[3][0..2]| ~ |k|` gate skipped every folded room projection (knorm 26-290 vs |k| = 10) so the far-clip widening never touched room geometry at Dam.
+
+### Addendum 2026-10-09: Dam tunnel flicker fixed (two causes), shadow-flicker trade-off
+
+**Cause 1 (portal replay):** the port-side portal-chain replay (`interpPortalScissor`) sometimes returned a near-full-view rect for a far room (seen: room 131, 128..1164 x 33..600 slot px, against a small portal opening). That room draws without depth, so it painted over the nearer tunnel (holecap frame 4745, Deck). **Fix:** the replayed rect is clamped to the union of the room's game rects in the previous and current exact frames, padded by 8 px (`port/src/interpportal.c`).
+
+**Cause 2 (modelview pairing), the main flicker:** in-between passes paired each modelview with a previous-frame matrix by nearest transform, then blended. Room and prop matrices were matched to the wrong instance and drawn between two places, so geometry phased in and out while the camera moved. Live Deck A/B (the `d578_live` words): `mvexact` was clean and survived a level restart; `nocorr` alone still flickered. Excluding only unkeyed or ambiguous pairs was not enough. **Fix:** in-between passes draw modelviews exactly as the game loaded them, and only the projection (which carries the camera) is blended. The `mvblend` word restores the old blend for development.
+
+**Found by:** an inventory of every in-between-versus-exact difference (dev-process §8 "Regression triage first", applied to a new feature), then one live switch per uncovered difference, flipped over ssh in a single session. **Verified:** maintainer, Dam on Deck at 90 Hz and on PC at 120 Hz. Accuracy at 240 fps (PC, forced): the 21-level golden sweep matches the 60 fps goldens on 20/21; Streets is the D579 near-clip re-base, and the 4 sweep misses passed when run singly. Engine headroom is about 0.5 ms per in-between pass, so 240 fps on this PC is limited by the display.
+
+**Known trade-offs (open):** (1) moving models update at the game-tick cadence in in-between passes; (2) decal shadows flicker at high FPS (Dam, Cradle catwalks; `mvblend` stops it), likely because the shadow's exact modelview disagrees with the blended surface under it. (3) The holecap trigger now needs 30 or more blocks, so one-frame tracers and sparks no longer use up the capture cap. (4) Harness: `verify.sh` pins `Video.DeckPresetApplied = 1`; Deck captures with interpolation on still come out at 1280x800 against 640x480 goldens (open tooling item).
+
+### Addendum 2026-10-09 (late): exact-frame regression + VSync 60 lock fixed; black-frame flicker open
+
+**Regression from the morning fix (17ec86c4), now fixed:** the early return that draws modelviews exact skipped the pairing, so no previous-frame modelview was marked taken. The set-change detector counted them all as changed and made ~96-100% of frames exact, so 120 fps showed duplicated exact frames and looked like 60. The pairing now runs for bookkeeping and the modelview is still drawn exact. Log after the fix: 0-6% exact at ~120 presents/s. The earlier "Dam clean" verdict was taken while most frames were exact, so the tunnel and gap need a re-check with real in-between frames.
+
+**VSync held at 60, fixed (`port/src/libultra.c`):** (1) swap-driven pacing keyed off the VSync setting, not the live swap interval, so a driver that forces VSync off produced non-blocking swaps that were measured as the display period; it now reads the live interval (~1/s). (2) The display-period estimator could re-seed to ~16.7 ms after a run of slow swaps, and the 0.7-period gate then held presents at 60 on a 120 Hz panel; the estimate is now capped at the real refresh period +10%. Verified: 120.0 presents/s, swap interval 1, period 8.33 ms, 2-6% exact.
+
+**Black frames at 120 with VSync on:** moved to D583 (present scheduler under G-Sync/VRR; the back-buffer hypothesis was refuted there).
+
+### Addendum 2026-10-10: in-between depth-clip widening now default OFF
+
+**Symptom (maintainer, Deck 90, per-level pass):** above 60 fps only, at one long range: a Frigate computer terminal's shadow visible through a wall from outside; Statue's Valentin visible through the shipping crate he spawns in until approached. Clean at 60.
+
+**Cause:** `gfx_interp_conservative_clip` (the far-clip widening on in-between projection loads, FAR 1.1). Its own comments already recorded that 1.25-1.5 "made distant NPCs flicker through walls" and that the live formula adds a heading-dependent tilt (`gfx_interp_conservative_clip_fixed` is the unused corrected form). Live `noclip` on the running Deck game removed the Frigate glitch immediately.
+
+**Fix:** `interp_clip_off()` gates all three widening paths (`gfx_interp_conservative_clip`, `gfx_interp_clipfix_widen`, the PROJDIAG gate) and is ON by default; `GE_INTERPCLIP_ON=1` or `clipon` in d578_live opts back in (`GE_INTERPCLIP_OFF` / `noclip` still force it off). Commit ce809cd4. **Owed:** the Dam distant-ridgeline check without it (the reason it was added, cap-fb3 2026-10-07); if the ridgelines vanish again, try the `_fixed` form instead of the old one.
+
+## D579: Issue #150 "geometry disappears when too close" -- FIXED: the D543 CPU near clip cut at the near plane under GL_DEPTH_CLAMP; now cuts at the camera plane (2026-10-08, fixed 2026-10-09)
+
+**Status: FIXED 2026-10-09 (maintainer-verified at the Dam gate in 16:9, floor haze intact; golden sweep owed). Root cause and fix: see "Resolution" at the end of this entry. Everything between here and there is the superseded investigation record (the cull was never the cause).**
+
+**Bug (GitHub #150, reporter Tasosgemah):** hugging a wall/surface makes the geometry in front of you vanish; the view becomes a dark, low-contrast smear. N64 native widescreen does NOT do this. Two symptoms were chased in one tree: (a) the disappearance itself ("black wedge + peephole" in early captures), and (b) a file-select regression where the 16:9 pillarbox bars showed stale game pixels instead of black.
+
+**Theory refuted (this is why the working tree looks the way it does):** the leading theory for (a) was "a near-plane-straddling portal produces a degenerate room-scissor box that is not drawn". run5 (`scratch/d150/run5.log`, `GE_DSCI=1 GE_D150=1`) refuted it: the portal probe (now `GE_D579` -- the probe was mislabelled D150, already taken, hence the re-label) shows finite, reasonable portal boxes, and the `GE_DSCI` diagnostic found **zero** degenerate scissor boxes (the `gfx_scissor_raw` full-view fallback never fired). The room scissor is not dropping the geometry here.
+
+**Landed half (keep): the N64 clear model.** The N64 RSP never clears color (gmain.s clears depth only; VI never writes VRAM), so undrawn regions keep the previous frame's pixels. The port's per-frame black clear turned those into black (the dramatic wedge) and leaked stale pixels into the 16:9 bars. `gfx_frame_body` now does **no canvas color clear** (persistent VRAM, N64-faithful) and clears only the 4 letterbox/pillarbox bars via the new `gfx_rapi->clear_region` (gfx_opengl.cpp); `gfx_init` clears the FBO attachments once at creation. This fixed the file-select stale bars. **Still open: a 1px seam on the left bar** (boundary between the cleared `[0,ox)` and the canvas at `ox` -- suspect `gfx_adjust_viewport_or_scissor` rounding; try a `+1px` left bar and check where the canvas actually starts).
+
+**The cull-sign lead (superseded by Update 2 below): the backface-cull sign at w~0.** The full-res run4 captures show the smear is a **textured wall panel at extreme close range, dark and blurred, occluding the room** (right side of frame: normal sharp scene -- floor, hazard stripes; left/center: the giant panel). Reading: the camera has penetrated (or is on) the near face of a wall, and the face that the RSP would cull is being drawn. The port's cull test in `gfx_sp_tri1` computes the signed screen area as an **NDC cross with per-vertex `x/w` division** plus an XOR "one-behind negates" fixup. That disagrees with the RSP, which culls on **w-scaled clip-space coordinates (no per-vertex division)** -- GE's ucode (`gmain.s`) runs its cull determinant on w-scaled coords, and the PD port's copy has the same NDC form, which GE's wall-hugging case exposes: when a vertex straddles w=0 (or the per-vertex w's differ a lot, a big close triangle), the `x/w` terms blow up to +-huge and the sign of the cross becomes dominated by the w~0 vertex's coordinate sign -- arbitrary. Consequence: the back face of the near wall passes the cull and is drawn as the giant dark panel (its texture at ~1000x magnification = the blur; the outward face of the wall is the dark side = the darkness). The N64 never shows it because its cull sign there is well-defined.
+
+**Fix tried and REFUTED (maintainer A/B at the wall spot, 2026-10-08; the CULLCLIP variant -- the CULLV2 variant and its aftermath are in Update 2 below):** compute the cull cross on w-scaled clip-space coordinates (raw `x`, `y`), dropping the per-vertex division and the XOR fixup (clip-space coords are bounded; a straddling triangle's cross is well-defined without one). **Both `GE_CULLNDC=1` (old NDC) and the default (clip-space) still show the smear, and the clip-space variant looked WORSE** (it also moved ~4% of pixels on the surface1 golden frame 900 -- expected, it was never golden-captured). The cull sign is NOT the #150 cause. The tree now ships the old NDC cull as the default; the clip-space variant stays opt-in behind `GE_CULLCLIP=1` for post-mortem only.
+
+**Update 2 (2026-10-08 late -- the rest of the cull series; all variants refuted, #150 narrowed):**
+
+- **`GE_D579T` per-triangle telemetry built** (any vertex w < 50, capped 64 lines/frame; gates `R0` = D233 trivial-reject, `C` = cull, `N` = D543 all-behind, `E` = emitted; `T` rows = triangles, `R` = rects; C rows carry x, y, w, z/w, cross, mode) + standalone **`GE_X_NOCULL`** knob (independent of the D578 `s_x_nocull` stage word). Logs: `scratch/d150/d579t-{1,nocull,v2,v2b,mixw}.err.txt`.
+- **NOCULL run confirms the cull is the leak cause:** zero C rejects; the wall shows at the spot (a small sliver remains -- the D543 clip-created-vertex lerp blemish, invisible at 320x240, not the main bug). `N` all-behind discards continue and are RDP-equivalent (correct).
+- **CULLV2 refuted and DELETED (was opt-in `GE_CULLV2=1`):** clip-space determinant in the ucode's winding (v2-v1, v3-v1) with a sign flip intended to "restore the shipped NDC decision". The equivalence claim was **wrong**: the NDC signed area and the clip-space signed area disagree on **disparate-w** triangles (one near vertex + two far vertices -- the norm for near-camera geometry), so CULLV2 flipped cull decisions on normal near geometry (maintainer: "completely broken"). NOTE for the record: the CULLV2 build's in-front decision was actually the CULLCLIP decision (the two flips cancel), so the "worse" vs "completely broken" delta between the two A/Bs was the **D543 u/v "fix" riding in the CULLV2 build, not the cull** -- no clean cull-sign A/B ever ran.
+- **The D543 u/v "fix" was a non-bug and is REVERTED.** It stored w-scaled (u*w)/w at near-clip vertices; the GLSL contract (gfx_opengl.cpp: attributes carry q*w, the shader divides by w itself; the UV attribute is raw u) means the original linear clip-space u/v lerp was correct. The "fix" made every near-clip vertex (floor/wall within a few units of the camera -- i.e. always) sample the wrong texture region = the "terrible warping" scene. The tree has the original lerp.
+- **The any_w_neg guard -- built, maintainer A/B, REFUTED:** cull only all-in-front triangles (all w > 0) with the shipped NDC cross VERBATIM (golden-safe by construction); mixed-w triangles skip the cull and fall through to the D543 near clip (mirroring the RDP: all-behind -> discarded, straddling -> clipped + emitted; the ucode has no CPU near clip, established from gmain.s). Result: **"still happens."**
+- **Why it still happens -- the third mechanism (isolated from `d579t-mixw.err.txt`, no new runs):** the residual `C` rejects at the spot are on **all-in-front faces with NDC cross ~ +0.0** (near z/w, on-screen x/w; e.g. frames 3437-3439, mode B, cross +0.0/+0.1). When the camera hugs the wall, the wall faces are **near-degenerate in NDC** (edge-on: x/w ~ constant across the face), so the per-vertex 1/w cross sign is numerically meaningless (float-noise +-0.0) while the RSP's bounded w-scaled determinant is well-conditioned. The leak is on faces where the NDC cull is **ill-conditioned**, not only where it is undefined (w < 0).
+- **Offline determinant pass (C rows carry x, y, w -- no build needed):** the ucode-winding candidate det_B = (v2-v1)x(v3-v1) in clip space is **decisively negative** (-1..-8) on the near-culled mode-B faces, so a naive det_B cull (BACK: cull det <= 0) culls them too -- det_B alone does NOT keep the wall faces. The data gap is closed: **`E` rows now carry the same (x, y) coordinates, w (the base row) and the NDC cross** (extension built 2026-10-09; C and E rows are directly pairable). Pair faces by (x, y, w) between the E set (nocull) and the C set (default) and evaluate candidate rules (NDC, det_B, det_A, the fast3d clamped fixed-point form) for one that keeps every wall-visible face while agreeing with NDC on decisive faces (golden safety). The gmain.s cull-block disassembly is scrambled (reordered instructions + register aliasing) and its sign convention cannot be read reliably; the PD reference port (pd_port/port/fast3d/gfx_pc.cpp) uses the same NDC+XOR form -- there is no alternative to copy.
+- **1964 SETTLED (the old decisive A/B is no longer owed):** 1964 KEEPS the wall at the spot; the port leaks the skybox through. Real content divergence, not a D526-class sharp-display reveal. The MSAA-off A/B is likewise void (it served the reveal hypothesis).
+
+**Owed (in order; supersedes the earlier list):**
+1. **DONE 2026-10-09:** `GE_D579T` E rows log x, y (same coordinates as C rows), the cull bits and the NDC cross (na when mixed-w); build green.
+2. Two ~10 s walks at the spot: default build, then `GE_X_NOCULL=1`, both `GE_D579T=1`; save stderr to `scratch/d150/`.
+3. Offline pairing: match E faces (nocull, wall-visible) against C faces (default, culled) by (x, y, w); find the decision rule that keeps all wall-visible faces and matches NDC on decisive in-front faces. If no determinant rule works: an ill-conditioning suppression -- skip the cull when |cross| * face-extent < eps (emitted faces; the RDP-mirroring near clip handles them; decisive faces unchanged -> goldens safe).
+4. If a fix lands: maintainer validation at the spot + a normal-room sanity pass -> 21-level golden sweep (the NDC-default build is the baseline; do NOT re-base off any clip-space build) -> the #150 work is already committed separately from the D578 remainder (2026-10-09, `feat/interp-fps`) -> strip the probes (`GE_D579T`, `GE_X_NOCULL`, `GE_D579`, `GE_DSCI`) per the strip-when-landed rule.
+5. Separate cosmetic: the 1px left-bar seam (suspects above).
+
+### Resolution (2026-10-09)
+
+**Root cause: a v0.5.0 regression from D543**, not the cull. D543's CPU near clip (`gfx_sp_tri1`, `port/fast3d/gfx_pc.cpp`) cut triangles at the near plane (`d = z + w`). GL runs with `GL_DEPTH_CLAMP` (`gfx_opengl.cpp`, enabled whenever `ARB_depth_clamp` exists), so the GPU never near-clips: geometry between the eye and the near plane is meant to reach the rasterizer, as on the N64 (1964 keeps the wall). When the player hugs a wall, its faces sit in that band, and D543 cut them away or dropped them whole, so the sky showed through. 16:9 makes it easier to hit because more of the wall is that close at the screen edges.
+
+**How it was found:** the maintainer placed the first sighting at v0.4.1/v0.5.0. `git tag --contains` put D540/D543/D553 (`4b710728`) first in v0.5.0. One run with `GE_NEARCLIP=0` showed no see-through. The `GE_D579T` camera-to-wall probe (eye-to-face-plane distance) had already shown every culled face with the eye on the consistent side (+16.95 units; 15,673 faces), so the cull was behaving correctly. The earlier cull, gmain.s and guard-band work below was a dead end. Process lesson: `docs/dev-process.md` §8 "Regression triage first"; bug class: `docs/porting-notes.md` D35.
+
+**Fix (port layer only):** the clip now cuts at the camera plane, `d = w - 0.01`, which is all D543's purpose needs (no attribute extrapolation across w = 0). A clip-created vertex now sits on the camera plane, where z/w can be below -1, so its fog is evaluated at `max(z/w, -1)` (the near-plane value), keeping D553's static haze at the player's feet unchanged. The `any_w_neg` cull guard stays. The D579 dev diagnostics (`GE_D579T`, `GE_D579K`, `GE_X_NOCULL`, `GE_DSCI`) are removed.
+
+**Verified:** maintainer, Dam gate wall-hug in 16:9, no see-through and no floor smear. **Owed:** 21-level golden sweep.
+
+### Addendum 2026-10-10: follow-ups (stale watch pixels, Cradle regression, probe strip)
+
+- **Native widescreen stale watch pixels** (ac50865d, maintainer Deck OK): the no-colour-clear model left the canvas strips outside a 4:3 front-end screen undrawn. `gfx_frame_body` now clears those strips (like the letterbox bars) when `current_menu != RUN_STAGE` and `portNativeAspect() > 4/3`; in-stage frames keep the N64 no-clear.
+- **Cradle catwalk flicker was a D579 regression** (the mixed-w no-cull): fixed in D584 with the homogeneous facing test. The no-colour-clear and the degenerate-scissor full-view fallback were A/B'd on the Deck and are NOT involved.
+- **Probe strip:** the last D579 probe, the `GE_D579` block in `src/game/bg.c` (sub_GAME_7F0B5864), is removed (bg.c restored to its v0.5.0 bytes). No `GE_D579*` / `GE_DSCI` / `GE_X_NOCULL` remain. Still owed: the 21-level golden sweep.
+
+## D580: #153 hatCreate -> setupFindObjForReuse crash (propDef type read via `(u8)cmd[0]`) — FIXED 2026-10-09 (ABI/endianness, Rule-2 exception; unverified at runtime)
+
+- Symptom (issue #153, v0.5.0 Windows): access violation in `setupFindObjForReuse` (loadobjectmodel.c) from `hatCreate` <- `hatCreateForChr` <- AI `TRYGiveMeHat`; RAX 0x0000001600000015 (two adjacent 32-bit words read as a pointer), fault = RAX+0x30 (`obj->prop->parent`).
+- Root cause: the propDefs walk tested the record type with `(u8)cmd[0]` (`cmd` is `u32 *`). On N64 (big-endian) the low byte of the header word `[u16 extrascale][u8 state][u8 type]` is the type; on little-endian PC it is the low byte of `extrascale`. So records were matched as PROPDEF_HAT by extrascale (0x11) instead of type, and non-object records (words 0x15, 0x16 ...) were cast to ObjectRecord and `obj->prop` read from garbage. The walk could also end early/late on `PROPDEF_END`. Same defect class as D139 (`cleanup_objects.c` CLEANUP_PDTYPE), which fixed that sibling but missed this one. Stride (`sizepropdef`) was verified consistent with `PROPDEF_PC_BYTES`.
+- Fix: `#ifdef PORT` macro `REUSE_PDTYPE` reads `PropDefHeaderRecord::type`. No logic change.
+- Siblings: grepped `src/game` for `(u8)x[0]` type reads; only cleanup_objects.c (already fixed, D139) and this function.
+- Confidence: high on cause (matches RAX/fault signature); runtime verification owed (hat-spawning guard AI).
+
+## D581: First launch opened on the leftmost monitor, not the primary — FIXED 2026-10-09 (port only, #151)
+
+Cause: with no saved Window.X/Y, `gfx_sdl2.cpp` centred the window using display 0 mode size as absolute coordinates (and sized it from display 0). SDL display 0 is not the OS primary on multi-monitor X11/Xwayland, and the coordinates ignored the display desktop offset, so the window landed on the left monitor. Fix: `primary_display_index()` picks the display whose bounds contain desktop origin (0,0), falling back to 0; auto size and centring use it, centring in global coordinates. Saved positions (Window.X/Y >= 0) untouched. Build verified; runtime check needs a dual-monitor desktop with non-leftmost primary. Confidence: medium-high (native Wayland may ignore requested positions).
+
+## D582: #152 v0.5.0 Linux crash in the ending credits (Cuba), textMeasure reading a garbage string pointer — ANALYSIS ONLY 2026-10-09
+
+**Report:** issue #152 (Debian 13.7, v0.5.0 / 5c43e69, ntsc-final). SIGSEGV a few
+seconds into the ending cutscene after left-clicking; not reproducible on a second
+completion. FAULT ADDR = Rdx = 0xe236b67a, PC 0x200d53b9.
+
+**Symbolization (high confidence).** The *actual* released tarball
+(`gh release download v0.5.0`, CI gcc-14/sniper build, debug line info present)
+was addr2line'd directly, not a rebuild (a local WSL gcc-13 rebuild put different
+functions at every address and was discarded):
+`textMeasure` textrelated.c:750 (`while (*text != '\0')`, first deref of `text`)
+<- `bondviewRenderCredits` bondview2.c:9134/9136 <- `lvlRender` lv.c:931 <-
+`bossMainloop` boss.c:710 <- `bossEntry` <- `portThreadWrapper`. Disassembly
+(0x20013463..0x200134d6) shows `call langGet; mov %rax,%r15; mov %r15,%rdx;
+call textMeasure`: the full 64-bit return value of `langGet(credits_pointer[i].TextId1)`
+reaches textMeasure unmodified, so the caller/prototype are NOT truncating
+(langGet is declared `u8 *langGet(s32)`; CreditsEntry is 12 bytes, u16 fields,
+no widened member). The value 0xe236b67a is what langGet *returned*.
+
+**Mechanism.** langGet returns `(u8*)g_LangBanks[bank] + textbank[slot]`. The bank
+pointer passed D129's plausibility check (non-NULL, <16 GiB) but the slot offset
+read from it is garbage, i.e. `g_LangBanks[bank]` points at memory that no longer
+holds a (fixed-up) language bank. This is a stale-bank read, not an A1
+pointer-width truncation. Credits only render on `LEVELID_CUBA` (`credits_state==1`).
+Candidate for the stale pointer: `lvlUnloadStageTextData` (lv.c:1695) only calls
+`langClearBank` when `g_CurrentStageToLoad != LEVELID_TITLE`, so when the ending
+transitions out (click = skip/advance) the Cuba bank in the MEMPOOL_STAGE arena is
+freed/reused while `g_LangBanks[]` keeps the pointer, and any credits frame still
+rendered reads reused memory. N64 does not fault (KSEG0 address masking); the PC
+build segfaults. Timing-dependent -> matches "did not reproduce". This ordering is
+unverified (no runtime available).
+
+**Not fixed.** Not an ABI/layout defect, so outside the AGENTS.md rule-2 exception;
+no src/game edit made. Options for the maintainer: (a) port-layer guard in
+`langGet` (`#ifdef PORT`, D129 precedent): reject `textslot_offset >= 0x10000`
+(banks are < 64 KB per romdataFixupLangBank) and/or clear `g_LangBanks[]` on
+stage-pool release in port code; (b) verify the ordering with a GE_PCDUMP/credits
+click-skip run on Cuba. Confidence in symbolization: high; in the stale-bank
+mechanism: medium-low.
+
+## D583: 120 fps + VSync on G-Sync/VRR — black frames (fullscreen) and OLED VRR flicker from the interpolation present scheduler — FIXED on PC 2026-10-09; Deck 90 fixed 2026-10-09 (PC 120 re-check owed)
+
+**Report (maintainer, 2026-10-09):** at FpsCap 120 + VSync, whole-screen black
+frames for a refresh, occasionally (1-2 per Dam walk, also in the attract/cutscenes);
+absent at 60. Separately, a whole-screen brightness flicker on an LG OLED with
+G-Sync (enabled for windowed + fullscreen) that other games and the PD port do not
+show. NVIDIA "Vulkan/OpenGL present method" = Prefer layered on DXGI swapchain
+(driver default).
+
+**Bisection (one variable per run, maintainer by-eye + log):**
+- `blackcap` probe (3x3 near-black readback of each stored slot and of the back
+  buffer after show, before swap): 0 black stores / 0 black presents during the
+  walk (only boot/fade frames). The black happens **after** our back buffer, so the
+  third-party review's suspects (empty-pass replay, undefined back buffer,
+  cfgVSync vs live interval) are all refuted for this symptom.
+- Maximized window: clean. Exclusive and borderless fullscreen: flicker.
+- NVIDIA present method = Prefer native: borderless clean (exclusive then picks a
+  wrong resolution — separate, see ROADMAP). So the layered-DXGI fullscreen path
+  is the place the black is produced.
+- Period floor (clamp measured vblank period >= 0.95 x refresh) alone: still black,
+  presents dropped to 81-101/s. Refuted, reverted.
+- Post-swap `glFinish` removed (`nosync`): black gone but presents 91-100/s
+  (the swap-return clock lost its anchor). Not the fix; kept as a dev word only.
+
+**Root cause (high confidence for the mechanism, by construction + logs):** the
+VSync ("swap-driven") present path assumed a **fixed refresh**:
+1. Slots were presented **back-to-back**, relying on each blocking swap to space
+   them one refresh apart (libultra.c render-worker loop). Under VRR a swap does
+   not wait for a beat: slots went out bunched and ~2.5 ms early.
+2. The slot grid's period was the **measured swap-return gap**. Under VRR that is
+   our own cadence fed back: it drifted to 6.6-7.7 ms at 120 Hz, slots outran the
+   panel and swaps stalled 15-40 ms. Those stalls are what the layered-DXGI
+   fullscreen path turned into black frames.
+
+**Landed (uncommitted, feat/interp-fps):**
+- VSync presents wait for each slot's scheduled time minus a 1 ms lead (`nodue`
+  d578_live restores back-to-back). On a fixed refresh the swap still lands on the
+  same vblank.
+- Slot times + the 0.7-period double-present gate use the display's reported
+  refresh (1e6/Hz), not the measured gap (the measured value remains for the stats
+  line and as the unknown-refresh fallback).
+- Result (maintainer, 120 + VSync, layered, G-Sync): **no black frames**; slow
+  swaps 8 -> 1 per run. Whole-screen shimmer reduced but **OLED VRR flicker still
+  bad**.
+
+**Remaining cause — cadence (measured, `D578 cadence` stats line, 3 x 10 s, Dam):**
+game tick a steady 16 667 us; **8% of ticks get 1 slot instead of 2** (34-50 per
+10 s) -> 66-83 gaps of 12-20 ms per 10 s; **~20% of gaps off-grid in early/late
+pairs** (<7 ms: 53-136, 9.5-12 ms: 43-119); 5-18 slots dropped unshown; 111-115
+presents/s instead of 120. A VRR OLED shifts brightness with frame-time changes,
+so this cadence *is* the flicker. Causes in the scheduler
+(`portRenderGfxTaskInterp`):
+- A tick's slots must lie in `[first vblank after ready, A + tick)`: the grid
+  phase vs the tick's arrival A + its render time decides whether one or two grid
+  points fit.
+- The grid is re-anchored every tick to `s_vbLast` (last swap return), which under
+  VRR is our own present time + jitter: the grid wobbles tick to tick.
+- A new tick drops the previous tick's unshown slots.
+PD and other games present each rendered frame once at a steady cadence; nothing
+can fit a variable number of presents per tick.
+
+**Proposed rework (next session):**
+1. **One continuous present grid** at the display period (1e6/refresh), anchored
+   once; re-anchored only after a real stall (a swap > ~2 periods late) or a
+   refresh/interval change. Never rebuilt per tick.
+2. **Fixed slots per tick** = round(refresh / 60) (2 at 120, 3 at 180, 4 at 240;
+   fractional refresh such as 90/144 keeps the current variable count but drawn
+   from the continuous grid): the next N grid points after the passes are ready,
+   even if the last one falls past A + tick. The existing lag/alpha logic (`want =
+   last slot time - S`) already follows when slots are shown.
+3. **No drop of pending slots on a new tick**: the present slots become a ring;
+   the next tick writes the slots not pending. `GFX_INTERP_SLOTS` / `IP_SLOTS` = 4
+   holds only two ticks at 120 Hz — raise to 8 (two ticks at 240) or cap N at
+   slots/2. Slot indices are passed through `gfx_interp_tick` ->
+   `gfx_opengl_interp_store` and `videoInterpPresent`; `gfx_opengl_interp_*`
+   resize/holecap/selfcheck use slot 0..n-1 and need the base offset.
+4. Keep the post-swap `glFinish` (swap-return timing) and the due-time lead.
+5. Verify with the `D578 cadence` line: target 120.0 presents/s, >= 98% of gaps in
+   7-9.5 ms, 0 dropped, slots/tick all 2; then the maintainer's OLED by eye; then
+   fixed-refresh (VSync without G-Sync) + Deck 90 Hz regression; no golden
+   impact expected (timing only).
+
+**Rework landed (2026-10-09, `port/src/libultra.c` render worker; slot ring in
+`gfx_pc.cpp` / `gfx_opengl.cpp`):**
+1. **Continuous grid** (`s_gNext`): each game frame takes the next round(dS /
+   period) grid points, fraction carried (90 Hz: 2, 1, 2, 1). Period = reported
+   refresh with VSync, target rate without; **snapped to exactly tick/k when
+   within 1%**, so a 60 Hz game on 120 Hz is exactly 2 presents per tick with no
+   beat between the clocks (and an integer-reported 119 for 119.88 Hz lands on
+   the right grid). Re-anchored only when a frame is ready after its first grid
+   point (stall) or the period changes; a once-a-second trim (<= 1/4 period)
+   takes back spare latency, and a 10-frame trim drops > 1 period of excess at
+   once (after a load), discarding the waiting presents it overtakes.
+2. **Slot ring**: `GFX_INTERP_SLOTS` 4 -> 8, `gfx_interp_tick(..., base)` stores
+   pass i in slot (base + i) mod 8; slot FBO storage is allocated per slot on
+   first use (120 Hz still uses 4). A new frame never drops waiting presents; a
+   present whose successor is already due is skipped instead.
+3. **Ready time from the real draw time**: a decaying peak of the whole frame's
+   draw (turn-softened / exact restarts redraw the passes), capped at 0.4 tick
+   so a shader-prewarm or load frame (50-100 ms) is not learned (it held ~40 ms
+   of latency for seconds in the first build).
+4. **Present before draw**: a waiting present that falls due while the next
+   frame draws (it went out late by the draw time, then the next on time: an
+   early/late pair) is shown first, but only when wait + present + draw stays
+   under 60% of a tick (never on a compositor whose swap blocks a refresh).
+5. Kept: post-swap `glFinish`, the 1 ms due lead, the 0.7-period double-present
+   gate.
+
+**Verified (windowed Dam, 120 + VSync, G-Sync, 10 s windows):** 120.0
+presents/s; gaps in 7-9.5 ms 98.8 / 99.7 / 99.2% (the window holding the level
+load: 97.7%); 0 dropped; slots/tick all 2. Timer pacing (VSync off, FpsCap 144,
+2.4 per tick): 144.2 presents/s, slots 2/3 at 3:2. Maintainer, fullscreen OLED by
+eye: flicker gone ("seems great"). Owed: fixed-refresh (G-Sync off) regression check.
+
+**Deck 90 follow-up (2026-10-09, OPEN):** present timing on the Deck is even
+(90.0/s, gaps 9.5-12 ms) and the maintainer called it "way better than before",
+but it is not smooth: drops at spawn-in, and on the Dam wall (past the 2nd guard
+tower) hitching that lasts until the level ends. Measured causes: (1) on the Dam
+wall the REACH test fired every frame (7-25 rooms the replay reaches that the
+game culled by distance), so 90-100% of frames were exact = 60 fps motion on 90
+Hz; (2) ROOMCHANGE made every ~5th frame exact as distant rooms entered and left
+the set; (3) draws of 8-10 ms (3-4 passes of 2.5-3 ms, turn-softened restarts
+double them) hold queued presents; (4) game-side stalls (missed ticks). An
+experiment series is parked on branch `wip/d583-deck-pacing` (5b66e012, not for
+merge): REACH on display-list truth helped (10-21% exact on the wall), dropping
+ROOMCHANGE brought guard-tower flicker back (entering rooms drawn with the
+current camera's scissor), and presents between passes made it worse (the game
+lost ticks: a swap that blocks under gamescope sat ahead of SP/DP done). Next
+step: a holistic review (local HANDOFF), not more point fixes.
+
+**Deck 90 fixed (2026-10-09, branch `feat/d583-deck90`, maintainer Deck by eye:
+"looks really good and feels pretty good").** The review found that presents
+were already even; the cost was redraws and the in-between images. Changes
+(`gfx_pc.cpp` interpolation, `interpportal.c`, `libultra.c` stats):
+1. **False turn detection (the main cost).** The turn gate measured the camera
+   offset on the projection *after* the far-clip widening, which alone reads as
+   ~0.16 deg, and divided it by (1 - alpha) floored at 0.05: a pass with alpha
+   just under 1 (the lag falls slowly) read as ~3 deg/tick and every such frame
+   was "softened" and redrawn from scratch (100-230 per 10 s). Now measured on
+   the blended projection before widening, and only where (1 - alpha) > 0.1 or
+   the offset is > 0.25 deg (float rounding in the angle is ~0.05 deg).
+2. **No full redraws.** An exact fallback draws the exact image once and stores
+   it in every slot (it drew n identical passes). A turn that needs softening is
+   applied at the frame's start from the previous frame's measured turn (a turn
+   is smooth); a frame is redrawn only when its own turn needs > 25% more. The
+   turn is often first seen on a later projection load (GE loads one per room),
+   so switching alpha in place mid-pass would tear between rooms; an in-place
+   switch is kept for the first load only (`noinplace` in d578_live = off).
+3. **Room scissor = union of the replayed box and the game's box.** The replay
+   alone clipped distant Dam guard towers on in-between presents (flicker that
+   depended on distance; `nounion` = replay box only). Rooms that enter the drawn
+   set and that the replay does not reach are hidden on in-between passes
+   (`nohide`); REACH holes are judged on display-list truth (a hole only if the
+   previous DL drew the room and this one does not); ROOMCHANGE only when the
+   replay did not run (from the parked WIP branch).
+4. **Projection pairing.** All projection loads shared one pairing bucket with
+   one-to-one claims; when the count changed (outside rooms seen from a guard
+   tower window coming and going) a load ran out of partners or paired with a
+   different kind of projection and its object was drawn at the wrong camera or
+   depth for one in-between present (the tower's wall alarm vanished; burst
+   capture, present 639). A projection now pairs with the nearest previous one
+   even if claimed, and a per-pass memo gives identical source projections the
+   identical blend (235-776 corrections per 10 s logged); `nomemo` = old.
+   Shared partners leave previous projections unclaimed, so projections are
+   left out of the set-change count (first PC 120 re-check: 23 "vanished"
+   projections per frame made 71-100% of Dam frames exact; after: 1%).
+5. **Present cost under gamescope.** The game itself needs ~0.15 ms per frame
+   on the Deck and is almost never waiting on us (new `D583 game side` line:
+   game work after its retrace / blocked by our previous frame / worker
+   pickup). The real cost was the post-swap `glFinish`: 3.3 ms per present (up
+   to 14) on the thread that also draws, so the worker picked up new frames
+   3.5-6 ms late and dropped up to 40 presents per 10 s in NPC-heavy areas.
+   Skipped under gamescope (`GAMESCOPE_WAYLAND_DISPLAY` / `SteamDeck`): 0.3 ms
+   per present, pickup < 1 ms, 0 drops (maintainer: "definitely an
+   improvement"). Kept on PC (the VRR fix relied on it); `finish` / `nofinish`
+   in d578_live force it. Side effect: swap-return gaps no longer measure the
+   real flip there (gamescope's stats pipe would).
+6. **Cut detection replaces the set-change check** while modelviews are drawn as
+   loaded (only the camera blends): an unmatched object costs nothing visually,
+   and counted on matrices a crowd of animating guards made 30-50% of Deck
+   frames exact (hold, jump; still 14% at a 60% limit). A frame is now exact
+   when most of its projection loads have no plausible previous partner (the
+   camera jumped). A first version that fired on any odd projection hit 8
+   consecutive frames; it now needs a majority. The matrix set-change check
+   runs only with `mvblend` or an explicit GE_INTERPSET_PCT (default 60% then).
+   Maintainer, Deck crowd fight: "good now".
+   A tried "tight budget" mode (<= 2 passes, no softened redraws while frames
+   ran late) made heavy areas worse (32-35% exact) and was removed.
+7. **Instruments:** cadence line + motion histogram and present cost; `D583
+   decisions` (pre-softened / in-place / late redraws); `D583 projection memo`;
+   `D583 ROOMSET` (room-set changes with hidden rooms, capped); `D583 SHRINK`
+   (replayed box < half the game's); `D583 SLOW`; all to ge007.log.
+
+**Deck result (Dam, 90 Hz, VSync):** draw peak 8-10 ms -> 3-5 ms; 88-90
+presents/s with 0-3% exact frames on the wall walk; motion histogram mostly
+`ok`. Remaining non-pacing items seen during the checks, present with every
+present exact (so not interpolation): the outside seen through a guard tower's
+window/doorway changes as its rooms leave/re-enter the drawn set, and on the
+Dam wall the grate decals vanish behind a sliding edge and the wall lighting
+shifts with view (ROADMAP). Both are faithful: also in v0.5.0, and the
+maintainer saw the exact same behaviour on 1964 (GEPD). Also seen: a game-side delay of ~14 ms on every
+other frame in some stretches (submit delay; present cost now logged to tell a
+blocking swap from game CPU time). PC 120 + VSync re-check (2026-10-09,
+windowed Dam, G-Sync): 120.0 presents/s, 99% of gaps 7-9.5 ms, 1% exact,
+motion `ok`. Seen after the cut-detection build (maintainer, Deck): the Dam truck
+can flicker briefly; Aztec M16 viewmodel flicker in some spots; rare dead-body
+flicker before fade-out (all unexplained, need captures). Owed: a per-level Deck pass and a 90 fps
+performance validation across levels (only Dam was exercised).
+
+**Dev words removed at close-out:** `blackcap`, `blackpix`, `nosync`, `nodue`
+(and `gfx_opengl_interp_black`). The `D578 cadence` stats line stays, now with
+grid period, re-anchors, trims and draw peak.
+
+**Also seen:** brief haziness in some spots / on guards at 120 (D578 interp
+artifact, not pacing) — separate D578 item.
+
+### Addendum 2026-10-10: Deck per-level pass, hold causes, Bunker draw cost
+
+**Per-level pass (maintainer, Deck 90, all levels briefly):** "overall very strong". Fixed from it: props/shadows through walls at range (D578 addendum, widening off), Cradle catwalk flicker (D584). Turn-softening re-tune closed as not needed (Dam: 98-99.7% of gaps 9.5-12 ms, 0-5 dropped per 10 s, maintainer saw no tunnel holes). Open: Bunker 1/2 fight drops, Jungle feel, Cradle turret explosions (noted only).
+
+**Hold causes (cadence line, 6d7aa851):** `motion hold:N (exact, a=0, late, other)`. Jungle: every hold is an exact fallback (1-7 per 10 s), almost all REACH (a room the previous display list drew and this one dropped; the trigger's log lines are capped, the count is in `room-change-exact`). `noreach` removed them with no visible holes in Jungle, but the maintainer felt no real difference ("not significantly"; Egyptian and others feel better). So the Jungle feel is not holes/holds and does not show in the pacing stats. Untested lead: content refreshed at the game tick inside a blended 90 Hz view (the sky is always this frame's; objects not paired).
+
+**Bunker draw cost (SLOW line now carries batches, tris, texture lookups / misses / dyn-hash bytes / time in `import_texture`, 51f2282d):** fight frames draw 9-17 ms. Per pass ~550-800 batches, ~3,500-4,700 tris, ~4-5 ms on the Deck: ~6 us per batch. Texture lookups = about 1.2 per batch, 3-55 real misses, no dynamic-texture hashing; ~1 us per lookup (2.4-4.9 ms of a frame), mostly the GL bind and flush that come with each batch.
+- **Refuted:** "the same texture is re-imported back to back". A skip-if-already-bound build (no flush/lookup/bind when the unit holds the same key) left batches per frame unchanged: consecutive batches really use different textures. Reverted; not worth its risk.
+- **Landed: late-soften budget gate** (`gfx_interp_tick`, `nobudget` = old behaviour). A softened restart redraws every pass; when the pass just drawn says n+1 passes exceed 3/4 of a tick, the restart is skipped (that frame's in-between image keeps a little more turn blend). Bunker fight: 3-pass frames 28 of ~290 slow frames (was most of them), 17-35 restarts skipped per 10 s, goldens unaffected (60 fps path untouched). Drops remain: 2-pass frames still reach ~13 ms. Note: unlike the removed "tight budget" mode (item 6 above), this never forces exact frames.
+- **Leads for the next session:** (1) spike frames with 150-180 texture MISSES costing 10-18 ms in `import_texture` (~70 us per miss): likely cache churn with many guards on screen (`TEXTURE_CACHE_MAX_SIZE` 1024, CI textures keyed on palette content) or first-use decode; (2) per-batch cost ~6 us: fewer state changes / persistent VBO streaming / batching across texture changes are the structural options; (3) the last windows of the final run showed split present gaps (7-9.5 ms: 444-565, 12-20 ms: 236-292 per 10 s) with no softening activity: unexplained, read with the game state in mind.
+
+### Addendum 2026-10-10 (late): Bunker fight drops are present scheduling, not draw cost
+
+Measured with the new Deck harness (`tools_pc/levelbench.sh` + `deckrunner.sh`, Game Mode, a recorded Bunker 1 fight replayed with `--replay`; replays drift a little with emergent AI but reproduce the same activity).
+
+- **Symptom:** in the fight, presents stay at ~90/s (0-16 dropped per 10 s) but split into ~8 ms / ~14 ms gap pairs (up to 50-65% of a window's gaps; maintainer saw ~80 fps). Game side idle (~0.15 ms per tick).
+- **Not CPU-bound:** `perf` over 20 s of fight: the render worker is on-CPU ~30% of one core, ~40% of that is its own pacing spin (`clock_gettime`, `sysCpuRelax`); Mesa's `gl0` / `gdrv0` threads ~6% each.
+- **Not the GPU clock:** the governor holds 200 MHz for most of the fight (`pp_dpm_sclk`, 40-86% busy), but with Manual GPU Clock 1600 (QAM) the fight is unchanged (8.3% uneven, fight-frame draw ~10.5 ms).
+- **Not the vertex upload:** a streaming ring VBO (glBufferSubData at stride-aligned offsets instead of a glBufferData per batch) measured 4.3% / 3.1% uneven vs 8.6% / 4.0% for two runs of the old build: inside replay noise. Dropped.
+- **Cause (IPLOG, new `IPLOG draw` line + `GE_INTERPLOG=<n>` line cap):** of 793 present gaps >= 12 ms, 567 (72%) are a present that fell due while the single render worker was drawing the next frame; it goes out when the draw ends, median 6.8 ms late (draw median 8.8 ms in those frames). 556 of 618 overdue cases are an EARLIER frame's slot waiting behind the new draw; only 62 are the frame's own slot.
+- **Tried: present a due slot between passes** (hook after `gfx_opengl_interp_store`, never waits, only while swaps are cheap): fired 41 times in 100 s; 5.8% -> 4.7% uneven, within noise. The due point usually falls in the last pass or a single long pass. Reverted.
+- **Next (maintainer chose this before the v0.5.1 gates):** decouple present from draw: a present thread with a shared GL context that blits finished slot textures and swaps at their times while the worker draws. Mind D583's lesson that a refresh-blocking swap must never sit ahead of SP/DP done (under gamescope VSync is now off and swaps are ~0.3 ms).
+
+## D584: Cradle catwalk shadow flicker at every frame rate (regression from D579) — FIXED 2026-10-10 (port only)
+
+**Symptom:** on Cradle, shadow-like flicker over the whole level wherever the translucent 2D catwalk half-walls are, at 30/60/90 fps on the Deck. Not in v0.5.0.
+
+**Bisect (Deck builds from known commits, maintainer by eye):** v0.5.0 clean; 2573f437 clean; 0886f413 (D579 diagnostics + no-colour-clear model) flickers. Note: the Deck backup named `bak-pre464f722b` was clean but was NOT built from 3c3191c0 (464f722b itself flickers and is diagnostics only), so backup names are not provenance; bisect only with builds made from a known commit. Live A/B on the current build: `nodegen` (D579 degenerate-scissor full-view fallback off) and `clearcol` (pre-D579 per-frame colour clear) did not help; `oldcull` (pre-D579 XOR behind-eye cull for mixed-w triangles) fixed it.
+
+**Cause:** D579 made triangles with any vertex at w < 0 skip the face-orientation cull ("undefined across w = 0"). Cradle's catwalk walls are translucent and two-faced, large enough to straddle the camera plane; without the cull both faces drew, doubling the translucency and flickering as vertices crossed w = 0.
+
+**Fix (`gfx_sp_tri1`):** mixed-w triangles are cull-tested with the homogeneous determinant det[x y w] (cross = -det). For all w > 0 its sign equals the shipped NDC cross (10,000/10,000 random triangles), so the all-in-front path is unchanged and still uses the NDC form verbatim; for mixed w it equals the old XOR flip exactly (17,561/17,561), without the x/w blow-up near w = 0. #150 stays fixed: its real fix was the D543 clip at the camera plane (3c3191c0); maintainer re-checked the Dam gate wall hug. `nohcull` in d578_live restores the D579 no-cull for A/B.
+
+**Seen during the A/B, not chased:** a very brief Bond viewmodel glitch twice on the `oldcull` build only (not seen on the final build); Cradle turrets' explosions may draw wrongly (ROADMAP note, not investigated).
+

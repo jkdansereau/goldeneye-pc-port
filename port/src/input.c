@@ -1491,6 +1491,75 @@ static void scriptRefreshHolds(int slot)
     }
 }
 
+/* Input record/replay (test harness, port-only). GE_INPUTRECORD=<file>
+ * appends controller 0's final button mask + stick per controller read;
+ * GE_INPUTREPLAY=<file> feeds the same stream back read for read (then
+ * neutral). Reads are tick-driven, so with -level_XX and a pinned GE_RSEED a
+ * replay re-plays a human run (tools_pc/levelbench.sh --replay). Pad only:
+ * mouse aim is not captured; D404 centred right-stick look is (fields 4-6). */
+static int s_replayActive;                          /* GE_INPUTREPLAY stream open */
+static int s_recPadDX, s_recPadDY, s_recPadDirect;  /* this poll's D404 pad-direct look */
+static int padDirectCompute(int dx, int dy);
+
+static FILE *s_rec, *s_rep;
+static int s_rrInit, s_repFetched;
+static struct { unsigned b; int x, y, pdx, pdy, pd, use, reload; } s_repCur;
+static int s_recUse, s_recReload;   /* this poll's dedicated use/reload (D378) */
+
+static void inputRecordReplayInit(void)
+{
+    if (s_rrInit) return;
+    s_rrInit = 1;
+    const char *r = getenv("GE_INPUTRECORD");
+    const char *p = getenv("GE_INPUTREPLAY");
+    if (p && *p) {
+        s_rep = fopen(p, "r");
+        s_replayActive = s_rep != NULL;
+        sysLogPrintf(LOG_NOTE, "GE_INPUTREPLAY %s: %s", p, s_rep ? "playing" : "cannot open");
+    }
+    if (r && *r) {
+        s_rec = fopen(r, "w");
+        if (s_rec) setvbuf(s_rec, NULL, _IOLBF, 0);   /* survive a crash/kill */
+        sysLogPrintf(LOG_NOTE, "GE_INPUTRECORD %s: %s", r, s_rec ? "recording" : "cannot open");
+    }
+}
+
+/* Read this poll's replay line (once per controller-0 poll). */
+static void replayFetch(void)
+{
+    inputRecordReplayInit();
+    if (!s_rep || s_repFetched) return;
+    s_repFetched = 1;
+    char line[128];
+    memset(&s_repCur, 0, sizeof s_repCur);
+    if (!fgets(line, sizeof line, s_rep) ||
+        sscanf(line, "%x %d %d %d %d %d %d %d", &s_repCur.b, &s_repCur.x, &s_repCur.y,
+               &s_repCur.pdx, &s_repCur.pdy, &s_repCur.pd, &s_repCur.use, &s_repCur.reload) < 3) {
+        sysLogPrintf(LOG_NOTE, "GE_INPUTREPLAY: end of stream");
+        fclose(s_rep);
+        s_rep = NULL;
+        s_replayActive = 0;
+        memset(&s_repCur, 0, sizeof s_repCur);
+    }
+}
+
+static void inputRecordReplay(unsigned *button, int *sx, int *sy)
+{
+    replayFetch();
+    if (s_replayActive || s_repFetched) {
+        *button = s_repCur.b; *sx = s_repCur.x; *sy = s_repCur.y;
+        /* D404 centred pad aim turns the camera directly, not via the
+         * stick channel: re-apply the recorded deflection, same poll. */
+        if (s_repCur.pd) padDirectCompute(s_repCur.pdx, s_repCur.pdy);
+    }
+    s_repFetched = 0;
+    if (s_rec) {
+        fprintf(s_rec, "%x %d %d %d %d %d %d %d\n", *button, *sx, *sy,
+                s_recPadDX, s_recPadDY, s_recPadDirect, s_recUse, s_recReload);
+    }
+    s_recPadDX = s_recPadDY = s_recPadDirect = s_recUse = s_recReload = 0;
+}
+
 static unsigned scriptApply(int slot, unsigned button)
 {
     struct scriptSlot *st = &scriptSlots[slot];
@@ -2370,6 +2439,9 @@ static unsigned inputComputePadSlot(int idx, signed char *stick_x, signed char *
         int padReload = (slot0Held & (1u << PA_RELOAD)) != 0;
         int useNow = scriptIsActive(0) ? scriptSlots[0].use : (actHeld(ks, IA_CANCEL) || padUse);
         int reloadNow = scriptIsActive(0) ? scriptSlots[0].reload : (actHeld(ks, IA_RELOAD) || padReload);
+        replayFetch();
+        if (s_replayActive) { useNow = s_repCur.use; reloadNow = s_repCur.reload; }
+        s_recUse = useNow; s_recReload = reloadNow;
         int playable = inputCanUseGameplayActions(menuMode);
         /* D407: on the N64 the B bit also drives bondview2.c's tank
          * handlers (board when g_BondCanEnterTank, exit while
@@ -2795,7 +2867,10 @@ static unsigned inputComputePadSlot(int idx, signed char *stick_x, signed char *
                 rys = (int)lround(padSmSY[idx]);
             }
             if (padLookInvertY) rys = -rys;
-            if (aimModeGet() == AIMMODE_CENTRED && padDirectCompute(rxs, rys)) {
+            if (idx == 0) { s_recPadDX = rxs; s_recPadDY = rys; s_recPadDirect = 0; }
+            if (aimModeGet() == AIMMODE_CENTRED && !(idx == 0 && s_replayActive) &&
+                padDirectCompute(rxs, rys)) {
+                if (idx == 0) s_recPadDirect = 1;
                 /* D404 (resolved by implementation, 2026-09-28): pad CENTRED
                  * aim -- the stick drives the camera directly (crosshair
                  * pinned at centre), the pad-side twin of the mouse CENTRED
@@ -2953,6 +3028,10 @@ static unsigned inputComputePadSlot(int idx, signed char *stick_x, signed char *
     if (sx < -STICK_MAX) sx = -STICK_MAX;
     if (sy > STICK_MAX)  sy = STICK_MAX;
     if (sy < -STICK_MAX) sy = -STICK_MAX;
+
+    if (idx == 0) {
+        inputRecordReplay(&button, &sx, &sy);
+    }
 
     if (stick_x) *stick_x = (signed char)sx;
     if (stick_y) *stick_y = (signed char)sy;
