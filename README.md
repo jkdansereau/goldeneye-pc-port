@@ -401,7 +401,7 @@ Saves from N64 emulators (1964, Project64, …) load directly: with the game
 closed, just copy your `.eep` to `data/ge007.eep`. On first launch the game
 detects the emulator byte order and converts it in place, keeping a backup of
 the original file next to it as `ge007.eep.emulator.bak` (never overwriting an
-existing one). Any slot that is corrupt in both formats is left alone and gets
+existing one). A DexDrive / GameFAQs `.n64` Controller Pak dump (file starts `123-456-STD`) works the same way: the GoldenEye note is extracted automatically (original kept as `ge007.eep.dexdrive.bak`). Any slot that is corrupt in both formats is left alone and gets
 reset by the game, exactly as before. An existing port save is untouched.
 
 To take a save back into an emulator, use the small converter that ships in
