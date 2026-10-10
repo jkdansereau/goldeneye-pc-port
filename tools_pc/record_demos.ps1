@@ -27,7 +27,7 @@ $md5 = (Get-FileHash -Algorithm MD5 $exe).Hash.ToLower().Substring(0, 8)
 if ($Only.Count -eq 1 -and $Only[0] -like '*,*') { $Only = $Only[0].Split(',') }
 
 $list = @(
-    @('dam',      33, 'Run down the dam road through the first guards and into the tunnel; fight at the gate.'),
+    @('dam',      33, 'Fight along the dam road and the first guard towers; do NOT go through the gate (a missed gate soft-locks replays).'),
     @('facility', 34, 'Vent drop, toilets, then fight down the first corridors (lots of guards, doors).'),
     @('archives', 24, 'Get akimbo / rockets if you can and fire rockets near your feet and at walls (D545 re-check).'),
     @('statue',   22, 'Head out across the park toward the statue; shoot guards at distance (far textures, fog).'),
@@ -62,7 +62,10 @@ foreach ($e in $list) {
     $name, $lvl, $what = $e
     if ($Only.Count -gt 0 -and $Only -notcontains $name) { continue }
     $demo = Join-Path $demos "$name.demo"
-    if ((Test-Path $demo) -and (Get-Item $demo).Length -gt 0 -and -not $Force) {
+    # A demo counts as recorded only if it has its .meta and at least 80% of
+    # the expected reads (~60 per second); shorter ones were cut off.
+    $reads = 0; if (Test-Path $demo) { $reads = @(Get-Content $demo).Count }
+    if ((Test-Path "$demo.meta") -and $reads -ge $Secs * 48 -and -not $Force) {
         Write-Host "`n== ${name}: already recorded (use -Force to redo), skipping"; continue
     }
     while ($true) {

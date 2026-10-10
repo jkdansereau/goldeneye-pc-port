@@ -31,7 +31,7 @@ mkdir -p "$DIR/demos"
 
 # name | level | what to do
 LIST=(
-"dam|dam|Run down the dam road through the first guards and into the tunnel; fight at the gate."
+"dam|dam|Fight along the dam road and the first guard towers; do NOT go through the gate (a missed gate soft-locks replays)."
 "facility|facility|Vent drop, toilets, then fight down the first corridors (lots of guards, doors)."
 "archives|archives|Get akimbo / rockets if you can and fire rockets near your feet and at walls (D545 re-check)."
 "statue|statue|Head out across the park toward the statue; shoot guards at distance (far textures, fog)."
@@ -45,7 +45,10 @@ for e in "${LIST[@]}"; do
     IFS='|' read -r name lvl what <<< "$e"
     if [ -n "$ONLY" ]; then case ",$ONLY," in *",$name,"*) ;; *) continue;; esac; fi
     demo="demos/$name.demo"
-    if [ -s "$DIR/$demo" ] && [ "$FORCE" = 0 ]; then
+    # Recorded = has its .meta and >= 80% of the expected reads (~60/s);
+    # shorter ones were cut off and get re-recorded.
+    reads=$(wc -l < "$DIR/$demo" 2>/dev/null || echo 0)
+    if [ -f "$DIR/$demo.meta" ] && [ "$reads" -ge $((SECS * 48)) ] && [ "$FORCE" = 0 ]; then
         echo; echo "== $name: already recorded (use --force to redo), skipping"; continue
     fi
     while :; do
