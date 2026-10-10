@@ -1322,6 +1322,7 @@ static int s_ipWasOn;
  * ~8% of 120 Hz ticks with one present and a 16 ms hole: VRR flicker). */
 static int64_t s_ipTimes[IP_SLOTS];   /* due time per ring slot */
 static uint8_t s_ipIdx[IP_SLOTS];     /* position within its game frame */
+static uint8_t s_ipWhy[IP_SLOTS];      /* D583 hold causes: 0 blended, 1 exact fallback, 2 alpha clamped to 0, 3 clamped to 1 (late/stale) */
 static double s_ipSim[IP_SLOTS];      /* D583: sim time each slot shows (prevS + alpha * dS), us */
 static int s_qHead, s_qLen;
 /* D583: one continuous present grid. s_gNext = the next grid point no frame
@@ -1352,6 +1353,7 @@ static unsigned s_stGap[5], s_stDrop, s_stSlotsN[4], s_stAnchor, s_stPull;
  * present timing can still show uneven motion (a frame forced exact shows the
  * same image twice: a hold, then a jump). */
 static unsigned s_stMot[5];
+static unsigned s_stHoldWhy[4];   /* D583: holds by the cause of the second present (s_ipWhy) */
 /* D583: present cost (show + swap + finish): longest, and how many took over
  * half a refresh (a swap that blocks holds the worker: the next game frame
  * starts its draw late). */
@@ -1559,9 +1561,12 @@ static void portRenderGfxTaskInterp(Gfx *dl, uint64_t viUs, int hz)
         if (stale || wantLag > s_ipLag) s_ipLag = wantLag;
         else s_ipLag += 0.05 * (wantLag - s_ipLag);
     }
+    uint8_t why[IP_SLOTS];
     for (int i = 0; i < n; i++) {
         double a = ((double)times[i] - s_ipLag - (double)s_ipPrevS) / (double)(S - s_ipPrevS);
-        if (a < 0.0) a = 0.0;
+        why[i] = 0;
+        if (a < 0.0) { a = 0.0; why[i] = 2; }
+        if (a > 1.0 + 1e-6 || stale) why[i] = 3;
         if (a > 1.0 || stale || portInterpAlpha1()) a = 1.0;
         alphas[i] = (float)a;
     }
@@ -1591,6 +1596,7 @@ static void portRenderGfxTaskInterp(Gfx *dl, uint64_t viUs, int hz)
         /* An exact fallback inside gfx_interp_tick drew every pass at alpha 1. */
         const double aj = gfx_interp_last_exact() ? 1.0 : (double)alphas[j];
         s_ipSim[slot] = (double)s_ipPrevS + aj * (double)(S - s_ipPrevS);
+        s_ipWhy[slot] = gfx_interp_last_exact() ? 1 : why[j];
     }
     s_qLen += filled;
     if (filled > 0) {
@@ -1664,11 +1670,11 @@ static void portRenderGfxTaskInterp(Gfx *dl, uint64_t viUs, int hz)
             sysLogPrintf(LOG_NOTE,
                          "D578 cadence: gaps <7:%u 7-9.5:%u 9.5-12:%u 12-20:%u >20:%u ms | dropped %u | "
                          "slots/tick 1:%u 2:%u 3:%u 4+:%u | tick %.0f us | grid %.1f us, re-anchors %u, trims %u, draw peak %.0f us | "
-                         "motion hold:%u short:%u ok:%u long:%u jump:%u | present avg %.0f max %.0f us, %u over half a refresh",
+                         "motion hold:%u (exact %u, a=0 %u, late %u, other %u) short:%u ok:%u long:%u jump:%u | present avg %.0f max %.0f us, %u over half a refresh",
                          s_stGap[0], s_stGap[1], s_stGap[2], s_stGap[3], s_stGap[4], s_stDrop,
                          s_stSlotsN[0], s_stSlotsN[1], s_stSlotsN[2], s_stSlotsN[3],
                          s_stFrames ? secs * 1e6 / (double)s_stFrames : 0.0, s_gPeriod, s_stAnchor, s_stPull, s_ipDrawPk,
-                         s_stMot[0], s_stMot[1], s_stMot[2], s_stMot[3], s_stMot[4], s_ipSwapEma, s_stSwapMax, s_stSwapLong);
+                         s_stMot[0], s_stHoldWhy[1], s_stHoldWhy[2], s_stHoldWhy[3], s_stHoldWhy[0], s_stMot[1], s_stMot[2], s_stMot[3], s_stMot[4], s_ipSwapEma, s_stSwapMax, s_stSwapLong);
             s_stSwapMax = 0.0;
             s_stSwapLong = 0;
             if (s_stFrames > 0) {
@@ -1681,6 +1687,7 @@ static void portRenderGfxTaskInterp(Gfx *dl, uint64_t viUs, int hz)
             s_stGameLong = s_stBlocked = 0;
             s_stAnchor = s_stPull = 0;
             memset(s_stMot, 0, sizeof(s_stMot));
+            memset(s_stHoldWhy, 0, sizeof(s_stHoldWhy));
             memset(s_stGap, 0, sizeof(s_stGap));
             memset(s_stSlotsN, 0, sizeof(s_stSlotsN));
             s_stDrop = 0;
@@ -1743,7 +1750,10 @@ static void portInterpPresentNext(void)
     if (s_gPeriod > 0.0) {
         const double st = (s_ipSim[k] - s_stLastSim) / s_gPeriod;
         if (s_stLastSim != 0.0 && st > -1.0 && st < 8.0)
+        {
             s_stMot[st < 0.25 ? 0 : st < 0.75 ? 1 : st < 1.25 ? 2 : st < 1.75 ? 3 : 4]++;
+            if (st < 0.25) s_stHoldWhy[s_ipWhy[k] & 3]++;
+        }
         s_stLastSim = s_ipSim[k];
     }
     if (portInterpSwapDriven()) {
