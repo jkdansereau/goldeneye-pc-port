@@ -12,6 +12,20 @@ D615 (mechanism), D616 (rice join, CI half), D617 (tdb diagnosis), D618
 read; the findings are the evidence. Not a backlog file, and not a
 site page.
 
+## Pack layout: flat files + per-level overrides (D615 addendum, 2026-10-10)
+
+```
+data/texpacks/<pack>/<texnum>.png        applies to every level
+data/texpacks/<pack>/<SS>/<texnum>.png   overrides the flat file while stage SS is loaded
+```
+
+`SS` is the stage number (1-3 digits; `33` = Dam, the `stage=` value the D416
+log prints, from `lvlGetCurrentStageToLoad()`). Overrides are scanned at
+pack-select time; a level change never leaks the previous level's overrides
+(the cache key carries the source). Opaque PNGs replacing a texture whose
+format carries alpha get alpha rebuilt from luminance (I/IA) or fall back to
+the vanilla texture (CI/RGBA with transparency); see D615 addendum.
+
 ## Phase B1–B3 result (D623, 2026-10-07) — the join is verifiable but not geometric-only
 
 - **B1 folder→level holds.** The 15 pack `Areas/Mission NN` folders map

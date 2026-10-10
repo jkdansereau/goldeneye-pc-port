@@ -44,7 +44,20 @@ int texpackTexNumFor(const void *addr);
  * first, *outWidth x *outHeight pixels. NULL when packs are off, the pack
  * has no file for the number, or the file failed to decode. The pointer is
  * owned by the decode cache and valid until the next texpack* call. */
-const uint8_t *texpackReplacement(int texnum, int *outWidth, int *outHeight);
+const uint8_t *texpackReplacement(int texnum, int *outWidth, int *outHeight,
+                                  int *outOpaque, uint32_t *outSrcTag);
+
+/* Fix 1 (D615 addendum): *outOpaque = 1 when every pixel of the image has
+ * alpha 255 (computed once at decode). *outSrcTag = 0 for the flat
+ * <texnum>.png, stage+1 for a per-level override <SS>/<texnum>.png (Fix 2;
+ * the level key is lvlGetCurrentStageToLoad()); the renderer folds it into
+ * its texture-cache key so a level change never reuses another level's
+ * override. */
+
+/* Fix 1: the original texture has real transparency that an opaque
+ * replacement would destroy -- use the vanilla texture for this texnum
+ * (until the next level change). Render thread only. */
+void texpackMarkVanilla(int texnum);
 
 /* A5 (D625): frame-boundary hook for first-use stall metering -- called
  * once per rendered frame from gfx_start_frame (gfx_pc.cpp). Inert unless
