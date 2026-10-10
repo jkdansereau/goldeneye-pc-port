@@ -16,6 +16,9 @@ Safety:
   * Hacks/ pack images are never emitted (a model-pack domain, not vanilla
     texnums).
   * A join row whose source PNG is missing from the pack is skipped + listed.
+  * D630: images over --maxdim (default 2048; 0 = copy as-is) are halved to
+    fit on copy (pack_cap.py) -- the port's first-use decode cost is the PNG
+    inflate, and its loader would halve a 4096^2 image to 2048 anyway.
 
 The GoldenEye-007-HD pack is third-party (intermissionfb, fonts by
 GhostlyDark) and is only ever copied into a local data/ dir — it is never
@@ -23,13 +26,16 @@ committed to the repo tree.
 
 Usage:
     python gehd_build.py --game <gamedir> [--packroot <packdir>]
-                         [--join <join.csv>] [--force] [--dry-run]
+                         [--join <join.csv>] [--maxdim N] [--force] [--dry-run]
     <gamedir>   a built game dir (data/ under it), e.g. .../build-pc
     <packdir>   the unpacked GoldenEye-007-HD pack root (the dir holding
                 Areas/ Effects/ Objects/ UI/); or set GE_TEXPACK_SRC
     <join.csv>  defaults to <repo>/tools_pc/texpack/gehd_join.csv
 """
-import os, sys, csv, argparse, shutil, collections
+import os, sys, csv, argparse, collections
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from pack_cap import cap_file, DEFAULT_MAXDIM  # noqa: E402
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 # No machine-specific default: the pack lives outside the repo (it is
@@ -48,6 +54,8 @@ def main():
     ap.add_argument("--force", action="store_true",
                     help="proceed even if the pack folder already exists")
     ap.add_argument("--dry-run", action="store_true", help="report, copy nothing")
+    ap.add_argument("--maxdim", type=int, default=DEFAULT_MAXDIM,
+                    help="halve images larger than this on copy (0 = no cap; D630)")
     a = ap.parse_args()
     if not a.packroot:
         ap.error("--packroot (or GE_TEXPACK_SRC) is required: the pack root "
@@ -116,16 +124,17 @@ def main():
         return 0
 
     # --- write
-    written, skipped_existing = 0, []
+    written, capped, skipped_existing = 0, 0, []
     for src, dst, tn, stage, method in flat + override:
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         if os.path.isfile(dst):
             if not a.force:
                 skipped_existing.append(dst)
                 continue
-        shutil.copyfile(src, dst)
+        src_wh, dst_wh = cap_file(src, dst, a.maxdim)
+        capped += src_wh != dst_wh
         written += 1
-    print("wrote %d PNGs into %s" % (written, dest_root))
+    print("wrote %d PNGs into %s (%d capped at %d)" % (written, dest_root, capped, a.maxdim))
     if skipped_existing:
         print("left %d existing files untouched (re-run --force to replace):"
               % len(skipped_existing))

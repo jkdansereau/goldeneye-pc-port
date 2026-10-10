@@ -1422,26 +1422,26 @@ static void import_texture(int i, int tile, bool importReplacement) {
 
     /* D615 (texture packs, port/src/texpack.c): resolve the texture number
      * the game registered for this pool allocation (texpackRegister in
-     * src/game/image.c texLoad; inert unless a pack is selected) and fetch
-     * the pack's image if the pack ships one. The cache key is tagged with
-     * the number so a pack upload never collides with a vanilla key. */
+     * src/game/image.c texLoad; inert unless a pack is selected). If the
+     * pack ships an image for it, the cache key is tagged with the number
+     * so a pack upload never collides with a vanilla key.
+     * D630: only the key is decided here -- the PNG is fetched (and, if not
+     * resident, decoded) after a cache MISS. Fetching it before the lookup
+     * made every import of a pack texture whose decoded copy had been
+     * evicted re-decode it although the GL texture was still cached (Dam:
+     * 130 decodes of ~47 files, worst frame 3.5 s). */
     const uint8_t* texpack_px = nullptr;
     int texpack_w = 0, texpack_h = 0, texpack_opaque = 0, texpack_tn = -1;
     {
         const int tn = texpackCurrentTexNum();   /* set by texpackBeginImport above */
-        if (tn >= 0) {
-            uint32_t src_tag = 0;
-            const uint8_t* px = texpackReplacement(tn, &texpack_w, &texpack_h,
-                                                   &texpack_opaque, &src_tag);
-            if (px) {
-                texpack_px = px;
-                texpack_tn = tn;
-                key.palette_hash = 0x5EA70000u | (uint32_t)tn;
-                /* Fix 2: a per-level override folds its source (stage+1)
-                 * into the key so a level change never reuses it. */
-                if (src_tag)
-                    key.palette_hash ^= src_tag * 0x9E3779B1u;
-            }
+        uint32_t src_tag = 0;
+        if (tn >= 0 && texpackLookup(tn, &src_tag)) {
+            texpack_tn = tn;
+            key.palette_hash = 0x5EA70000u | (uint32_t)tn;
+            /* Fix 2: a per-level override folds its source (stage+1)
+             * into the key so a level change never reuses it. */
+            if (src_tag)
+                key.palette_hash ^= src_tag * 0x9E3779B1u;
         }
     }
 
@@ -1449,6 +1449,15 @@ static void import_texture(int i, int tile, bool importReplacement) {
         return;
     }
     s_tick_texmiss++;
+
+    /* D630: cache miss -- now fetch the pixels. A file that fails to decode
+     * falls through to the vanilla upload under the pack key, so a broken
+     * PNG is tried once per upload, not once per import. */
+    if (texpack_tn >= 0) {
+        uint32_t src_tag = 0;
+        texpack_px = texpackReplacement(texpack_tn, &texpack_w, &texpack_h,
+                                        &texpack_opaque, &src_tag);
+    }
 
     /* D615 (texture packs, port/src/texpack.c): a pack image, if one exists
      * for this texture number, takes over the upload -- host-order RGBA32
@@ -1487,7 +1496,24 @@ static void import_texture(int i, int tile, bool importReplacement) {
             const uint16_t* pb = (siz == G_IM_SIZ_4b) ? (const uint16_t*)(rdp.palette + (palette_index & 15) * 16)
                                                       : (const uint16_t*)rdp.palette;
             memcpy(pal, pb, n * sizeof(uint16_t));
+            /* D630: only the entries the texels actually index. Unused
+             * palette slots are routinely 0x0000 (alpha bit 0), and testing
+             * the whole palette sent fully opaque textures to vanilla - on
+             * Dam 11 of them, incl. the spawn gate (PdamgatedoorZ, 1167)
+             * and bg texnum 240, none with a single transparent texel. */
+            bool used[256] = {};
+            const uint8_t* src = gfx_tex_normalize_source(orig_addr, loaded_texture.size_bytes);
+            for (uint32_t k = 0; k < loaded_texture.size_bytes; k++) {
+                if (siz == G_IM_SIZ_4b) {
+                    used[src[k] >> 4] = true;
+                    used[src[k] & 15] = true;
+                } else {
+                    used[src[k]] = true;
+                }
+            }
             for (uint32_t k = 0; k < n && !use_vanilla; k++) {
+                if (!used[k])
+                    continue;
                 uint8_t px4[4];
                 palette_to_rgba32(pal[k], px4);
                 use_vanilla = px4[3] != 255;

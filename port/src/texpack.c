@@ -8,10 +8,10 @@
  *
  * Concurrency: texpackRegister runs on the game thread,
  * texpackTexNumFor/texpackReplacement on the render thread. One mutex guards
- * everything; a PNG decode happens under the lock (a few ms), so a register
- * call may briefly wait mid-decode. That is deliberate: the decode cache
- * means each file decodes once per pack, and holding the lock keeps the
- * cache FIFO simple. */
+ * everything; a PNG decode happens under the lock, so a register call may
+ * briefly wait mid-decode. That is deliberate: the renderer asks for pixels
+ * only on a GL texture-cache miss (D630, texpackLookup first), so a file
+ * decodes once per upload, and holding the lock keeps the LRU simple. */
 
 #include <stdint.h>
 #include <stdio.h>
@@ -31,6 +31,9 @@
  * (matching the C standard) keep argument type checking. */
 extern void *realloc(void *ptr, size_t size);
 extern void free(void *ptr);
+extern void *malloc(size_t size);
+extern char *getenv(const char *name);
+extern int atoi(const char *s);
 extern void qsort(void *base, size_t n, size_t size, int (*cmp)(const void *, const void *));
 
 /* --- registry ------------------------------------------------------------
@@ -160,36 +163,36 @@ int texpackCurrentTexNum(void)
 /* --- pack directory + decode cache --------------------------------------- */
 
 #define TEXPACK_MAX_TEXNUM 4096         /* texnum is 12-bit */
-#define TEXPACK_CACHE_MAX  128
 #define TEXPACK_CACHE_BYTES ((size_t)512 * 1024 * 1024)
+#define TEXPACK_MAXDIM_DEFAULT 2048
 
 /* Fix 2 (D615 addendum): a file is either flat (stage = -1:
  * <pack>/<texnum>.png) or a per-level override (stage >= 0:
  * <pack>/<SS>/<texnum>.png, SS = the stage number as digits, e.g. 33 =
- * Dam). Sorted by (stage, texnum). */
+ * Dam). Sorted by (stage, texnum).
+ *
+ * D630: the decoded image lives on its file record (binary-search lookup,
+ * no slot scan) and is evicted least-recently-used, only when the byte
+ * budget is exceeded. The old 128-slot FIFO dropped a level's hot textures
+ * in arrival order. */
 struct texpack_file {
     int         stage;
     int         texnum;
     char        path[512];
-};
-
-struct texpack_cache {
-    int         texnum;
-    int         stage;      /* source: -1 flat, else the override stage */
+    uint8_t    *px;         /* decoded RGBA32, NULL = not resident */
     int         w, h;
     int         opaque;     /* Fix 1: every pixel alpha == 255 (computed once at decode) */
-    uint8_t    *px;
     size_t      bytes;
+    uint64_t    used;       /* D630 LRU stamp (g_use_clock) */
 };
 
 static struct texpack_file *g_files;
 static int                  g_nfiles;
 static int                  g_noverrides;   /* count of stage >= 0 entries */
 
-static struct texpack_cache g_cache[TEXPACK_CACHE_MAX];
-static int                  g_cache_head;   /* next slot to (re)use */
-static int                  g_cache_count;
 static size_t               g_cache_bytes;
+static uint64_t             g_use_clock;
+static int                  g_maxdim;       /* D630 decode-side cap; 0 = off */
 
 /* Fix 1: per-texnum "use the vanilla texture" marks (the original has real
  * transparency the opaque replacement would destroy). Cleared on a level
@@ -242,55 +245,119 @@ static int cmpFiles(const void *pa, const void *pb)
     return c;
 }
 
-static void texpackCacheEvictOne(void)
+/* Caller holds g_lock. D630: drops the least-recently-used resident image
+ * other than `keep`; 0 when nothing else is resident. The O(files) scan
+ * only runs on eviction, which a level's working set should not reach. */
+static int texpackCacheEvictOne(const struct texpack_file *keep)
 {
-    /* g_cache[g_cache_head] is the oldest un-evicted entry. */
-    struct texpack_cache *e = &g_cache[g_cache_head];
-    if (e->px) {
-        free(e->px);
-        g_cache_bytes -= e->bytes;
-        e->px = NULL;
-        e->texnum = -1;
-        g_cache_count--;
-        g_stat_n_evict++;   /* A5 (D625): FIFO pressure */
+    struct texpack_file *lru = NULL;
+    for (int i = 0; i < g_nfiles; i++) {
+        struct texpack_file *f = &g_files[i];
+        if (f->px && f != keep && (!lru || f->used < lru->used))
+            lru = f;
     }
-    g_cache_head = (g_cache_head + 1) & (TEXPACK_CACHE_MAX - 1);
+    if (!lru)
+        return 0;
+    free(lru->px);
+    lru->px = NULL;
+    g_cache_bytes -= lru->bytes;
+    lru->bytes = 0;
+    g_stat_n_evict++;   /* A5 (D625): cache pressure */
+    return 1;
 }
 
-/* Caller holds g_lock. */
-static const uint8_t *texpackDecodeLocked(const struct texpack_file *f)
+/* D630: halve an RGBA32 image with a 2x2 alpha-weighted box filter -- the
+ * same reduction a mip level is, so it is exact for the pack's power-of-two
+ * art. Alpha-weighted so a cutout's transparent texels (often black RGB)
+ * don't darken the edge. Odd sizes clamp the last row/column. Returns a new
+ * buffer and frees src; NULL on OOM (src kept). */
+static uint8_t *texpackHalve(uint8_t *src, int w, int h, int *ow, int *oh)
+{
+    const int dw = w > 1 ? w / 2 : 1;
+    const int dh = h > 1 ? h / 2 : 1;
+    uint8_t *dst = (uint8_t *)malloc((size_t)dw * (size_t)dh * 4);
+    if (!dst)
+        return NULL;
+    for (int y = 0; y < dh; y++) {
+        const int y0 = y * 2 < h ? y * 2 : h - 1;
+        const int y1 = y * 2 + 1 < h ? y * 2 + 1 : h - 1;
+        for (int x = 0; x < dw; x++) {
+            const int x0 = x * 2 < w ? x * 2 : w - 1;
+            const int x1 = x * 2 + 1 < w ? x * 2 + 1 : w - 1;
+            const uint8_t *p0 = src + ((size_t)y0 * w + x0) * 4;
+            const uint8_t *p1 = src + ((size_t)y0 * w + x1) * 4;
+            const uint8_t *p2 = src + ((size_t)y1 * w + x0) * 4;
+            const uint8_t *p3 = src + ((size_t)y1 * w + x1) * 4;
+            const unsigned asum = p0[3] + p1[3] + p2[3] + p3[3];
+            uint8_t *o = dst + ((size_t)y * dw + x) * 4;
+            for (int c = 0; c < 3; c++) {
+                if (asum)
+                    o[c] = (uint8_t)((p0[c] * p0[3] + p1[c] * p1[3] +
+                                      p2[c] * p2[3] + p3[c] * p3[3] + asum / 2) / asum);
+                else
+                    o[c] = (uint8_t)((p0[c] + p1[c] + p2[c] + p3[c] + 2) / 4);
+            }
+            o[3] = (uint8_t)((asum + 2) / 4);
+        }
+    }
+    free(src);
+    *ow = dw;
+    *oh = dh;
+    return dst;
+}
+
+/* Caller holds g_lock. Decodes f into its record (f->px) and returns it. */
+static const uint8_t *texpackDecodeLocked(struct texpack_file *f)
 {
     s32 w, h;
+    int sw, sh;
     uint8_t *px;
+    size_t bytes;
 
     /* A5 (D625): time the synchronous decode -- this is the frame stall. */
     const uint64_t t0 = sysGetMicroseconds();
     px = pngRead(f->path, &w, &h);
     if (!px)
         return NULL;
-    const double ms = (double)(sysGetMicroseconds() - t0) / 1000.0;
+    sw = w;
+    sh = h;
 
-    /* Make room (oldest first; TEXPACK_CACHE_MAX slots is also the cap). */
-    while (g_cache_count >= TEXPACK_CACHE_MAX ||
-           g_cache_bytes + (size_t)w * (size_t)h * 4 > TEXPACK_CACHE_BYTES)
-        texpackCacheEvictOne();
+    /* D630: decode-side dimension cap. The community pack ships 4096^2 art
+     * for N64 textures of 32..64 texels; capping at 2048 (still a 32-64x
+     * linear upscale) quarters the resident size, so a level's working set
+     * fits the byte budget, and the GPU upload + mip build shrink with it.
+     * Once per decode, before caching -- not per import. */
+    while (g_maxdim > 0 && (w > g_maxdim || h > g_maxdim)) {
+        int nw, nh;
+        uint8_t *half = texpackHalve(px, w, h, &nw, &nh);
+        if (!half)
+            break;      /* OOM: keep the larger image */
+        px = half;
+        w = nw;
+        h = nh;
+    }
 
     {   /* Fix 1: once per decode, never per frame */
         const size_t npx = (size_t)w * (size_t)h;
         size_t k = 0;
         while (k < npx && px[4 * k + 3] == 255)
             k++;
-        g_cache[g_cache_head].opaque = (k == npx);
+        f->opaque = (k == npx);
     }
-    g_cache[g_cache_head].texnum = f->texnum;
-    g_cache[g_cache_head].stage = f->stage;
-    g_cache[g_cache_head].w = w;
-    g_cache[g_cache_head].h = h;
-    g_cache[g_cache_head].px = px;
-    g_cache[g_cache_head].bytes = (size_t)w * (size_t)h * 4;
-    g_cache_bytes += g_cache[g_cache_head].bytes;
-    g_cache_count++;
-    g_cache_head = (g_cache_head + 1) & (TEXPACK_CACHE_MAX - 1);
+    const double ms = (double)(sysGetMicroseconds() - t0) / 1000.0;
+
+    /* Make room, least-recently-used first. A single image over the whole
+     * budget is still kept (alone) rather than refused. */
+    bytes = (size_t)w * (size_t)h * 4;
+    while (g_cache_bytes + bytes > TEXPACK_CACHE_BYTES && texpackCacheEvictOne(f))
+        ;
+
+    f->px = px;
+    f->w = w;
+    f->h = h;
+    f->bytes = bytes;
+    f->used = ++g_use_clock;
+    g_cache_bytes += bytes;
 
     /* A5 (D625): stall counters + a flushed summary line (force-killed
      * measurement runs must not lose it to stdio buffering, D622 class).
@@ -305,9 +372,10 @@ static const uint8_t *texpackDecodeLocked(const struct texpack_file *f)
     if (g_stat_frame_ms > g_stat_worst_frame_ms)
         g_stat_worst_frame_ms = g_stat_frame_ms;
     if (g_stat_n_decode % 16 == 1 || ms >= 5.0) {
-        sysLogPrintf(LOG_INFO, "texpack: decoded %s (%dx%d) in %.1f ms; %u decodes, %.1f ms total, worst file %.1f ms, worst frame %.1f ms, %u evictions",
-                     f->path, w, h, ms, g_stat_n_decode, g_stat_total_ms,
-                     g_stat_worst_file_ms, g_stat_worst_frame_ms, g_stat_n_evict);
+        sysLogPrintf(LOG_INFO, "texpack: decoded %s (%dx%d -> %dx%d) in %.1f ms; %u decodes, %.1f ms total, worst file %.1f ms, worst frame %.1f ms, %u evictions, %.0f MiB resident",
+                     f->path, sw, sh, w, h, ms, g_stat_n_decode, g_stat_total_ms,
+                     g_stat_worst_file_ms, g_stat_worst_frame_ms, g_stat_n_evict,
+                     (double)g_cache_bytes / (1024.0 * 1024.0));
         fflush(NULL);
     }
     return px;
@@ -332,20 +400,16 @@ void texpackMarkVanilla(int texnum)
         g_vanilla[texnum] = 1;   /* render thread only (also the only reader) */
 }
 
-const uint8_t *texpackReplacement(int texnum, int *outWidth, int *outHeight,
-                                  int *outOpaque, uint32_t *outSrcTag)
+/* Render thread only (g_vanilla / g_cur_stage are render-thread-owned; the
+ * file table is immutable after texpackInit). The file that serves texnum
+ * right now -- the current level's override, else the flat file -- or -1
+ * (no file, packs off, or marked vanilla). */
+static int texpackResolve(int texnum)
 {
-    int i, stage, fi = -1;
+    int stage, fi = -1;
 
-    if (!g_enabled)
-        return NULL;
-
-    *outWidth = *outHeight = 0;
-    *outOpaque = 0;
-    *outSrcTag = 0;
-
-    if (texnum < 0 || texnum >= TEXPACK_MAX_TEXNUM)
-        return NULL;
+    if (!g_enabled || texnum < 0 || texnum >= TEXPACK_MAX_TEXNUM)
+        return -1;
 
     /* Fix 2: the level key is the stage the game is loading/running
      * (lvlGetCurrentStageToLoad, the value the D416 log prints as stage=).
@@ -356,45 +420,56 @@ const uint8_t *texpackReplacement(int texnum, int *outWidth, int *outHeight,
         memset(g_vanilla, 0, sizeof(g_vanilla));
     }
     if (g_vanilla[texnum])
-        return NULL;
-
-    pthread_mutex_lock(&g_lock);
+        return -1;
 
     if (stage >= 0)
         fi = texpackFindFile(stage, texnum);
     if (fi < 0)
         fi = texpackFindFile(-1, texnum);
+    return fi;
+}
+
+int texpackLookup(int texnum, uint32_t *outSrcTag)
+{
+    const int fi = texpackResolve(texnum);
+
+    *outSrcTag = 0;
     if (fi < 0)
-        goto done;
+        return 0;
+    *outSrcTag = (uint32_t)(g_files[fi].stage + 1);
+    return 1;
+}
 
-    {
-        const int src = g_files[fi].stage;
+const uint8_t *texpackReplacement(int texnum, int *outWidth, int *outHeight,
+                                  int *outOpaque, uint32_t *outSrcTag)
+{
+    const uint8_t *px;
+    struct texpack_file *f;
+    const int fi = texpackResolve(texnum);
 
-        for (i = 0; i < TEXPACK_CACHE_MAX; i++) {
-            if (g_cache[i].texnum == texnum && g_cache[i].stage == src && g_cache[i].px)
-                goto hit;
-        }
-        if (texpackDecodeLocked(&g_files[fi]) == NULL)
-            goto done;
-        /* The decode pushed a fresh entry; re-locate it. */
-        for (i = 0; i < TEXPACK_CACHE_MAX; i++) {
-            if (g_cache[i].texnum == texnum && g_cache[i].stage == src && g_cache[i].px)
-                goto hit;
-        }
-        goto done;
+    *outWidth = *outHeight = 0;
+    *outOpaque = 0;
+    *outSrcTag = 0;
+
+    if (fi < 0)
+        return NULL;
+    f = &g_files[fi];
+
+    pthread_mutex_lock(&g_lock);
+    if (f->px) {
+        f->used = ++g_use_clock;
+        px = f->px;
+    } else {
+        px = texpackDecodeLocked(f);
     }
-
-hit:
-    *outWidth = g_cache[i].w;
-    *outHeight = g_cache[i].h;
-    *outOpaque = g_cache[i].opaque;
-    *outSrcTag = (uint32_t)(g_cache[i].stage + 1);
+    if (px) {
+        *outWidth = f->w;
+        *outHeight = f->h;
+        *outOpaque = f->opaque;
+        *outSrcTag = (uint32_t)(f->stage + 1);
+    }
     pthread_mutex_unlock(&g_lock);
-    return g_cache[i].px;
-
-done:
-    pthread_mutex_unlock(&g_lock);
-    return NULL;
+    return px;
 }
 
 /* Append every <digits>.png in sd (already opened) to g_files as stage
@@ -429,6 +504,7 @@ static int texpackScanDirInto(DIR *sd, const char *dirpath, int stage, int n, in
             g_files = bigger;
             *cap = ncap;
         }
+        memset(&g_files[n], 0, sizeof(g_files[n]));
         g_files[n].stage = stage;
         g_files[n].texnum = (int)tn;
         snprintf(g_files[n].path, sizeof(g_files[n].path), "%s/%s", dirpath, fn);
@@ -547,14 +623,19 @@ void texpackInit(const char *packName)
     g_cur_stage = -2;
     memset(g_vanilla, 0, sizeof(g_vanilla));
 
-    g_cache_count = 0;
     g_cache_bytes = 0;
-    g_cache_head = 0;
-    memset(g_cache, 0, sizeof(g_cache));
-    for (int i = 0; i < TEXPACK_CACHE_MAX; i++)
-        g_cache[i].texnum = -1;
+    g_use_clock = 0;
+
+    /* D630: GE_TEXPACK_MAXDIM=<n> overrides the decode-side cap (0 = off:
+     * full-size art, still downscaled to the GL max at upload, D625). */
+    {
+        const char *e = getenv("GE_TEXPACK_MAXDIM");
+        g_maxdim = e ? atoi(e) : TEXPACK_MAXDIM_DEFAULT;
+        if (g_maxdim < 0)
+            g_maxdim = 0;
+    }
 
     g_enabled = 1;
-    sysLogPrintf(LOG_INFO, "texpack: pack '%s' selected (%d replacement%s under %s, %d per-level override%s)",
-                 packName, n, n == 1 ? "" : "s", dirpath, g_noverrides, g_noverrides == 1 ? "" : "s");
+    sysLogPrintf(LOG_INFO, "texpack: pack '%s' selected (%d replacement%s under %s, %d per-level override%s, decode cap %d)",
+                 packName, n, n == 1 ? "" : "s", dirpath, g_noverrides, g_noverrides == 1 ? "" : "s", g_maxdim);
 }

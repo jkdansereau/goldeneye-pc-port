@@ -89,17 +89,29 @@ LABEL = 22          # label strip height
 
 # --- vanilla texture rendering ---------------------------------------------
 
-def _ci_image(palette, img, w, h, depth, stride):
-    """CI indices + 16-bit palette (N64 5551: r<<11|g<<6|b<<1|a, the RSP's
-    CI16 layout, same as RGBA16) -> RGBA8 (opaque)."""
+def _ci_image(palette, img, w, h, depth, stride, pal_ia16=False):
+    """CI indices + 16-bit palette -> RGBA8.
+
+    Two palette layouts (from the texture format byte, image.h):
+    * RGBA16_CI* (fmt 0x09/0x0A): 5551 colour  (r<<11|g<<6|b<<1|a) -- RSP's
+      CI16 layout, 5-bit channels expanded to 8.
+    * IA16_CI*  (fmt 0x0B/0x0C): 88 greyscale+alpha (i<<8|a) -- the high
+      byte is an 8-bit intensity driving R=G=B, the low byte the alpha.
+    The old code always assumed 5551, which inflated G/B on the IA16 (gray)
+    textures -- the decode-oracle 'different-content' fault in the CI
+    population."""
     lut = np.zeros((256, 4), np.uint8)
+    s5 = 255 // 31
     for i, v in enumerate(palette[:256]):
-        lut = np.zeros((256, 4), np.uint8)
-    for i, v in enumerate(palette[:256]):
-        lut[i] = [((v >> 11) & 0x1F) * 255 // 31,
-                  ((v >> 6) & 0x1F) * 255 // 31,
-                  ((v >> 1) & 0x1F) * 255 // 31,
-                  (v & 1) * 255]
+        if pal_ia16:
+            I = v >> 8        # 8-bit intensity
+            A = v & 0xFF      # 8-bit alpha
+            lut[i] = [I, I, I, A]
+        else:
+            lut[i] = [((v >> 11) & 0x1F) * s5,
+                      ((v >> 6) & 0x1F) * s5,
+                      ((v >> 1) & 0x1F) * s5,
+                      (v & 1) * 255]
     px = np.empty((h, w, 4), np.uint8)
     for y in range(h):
         row = img[y * stride:y * stride + (w if depth == 1 else (w + 1) // 2)]
@@ -145,7 +157,12 @@ def _nonci_image(fmt, pool, w, h):
             base = y * aw * 2
             for x in range(w):
                 v = int.from_bytes(pool[base + 2 * x:base + 2 * x + 2], "little")
-                i, a = (v >> 8) * 255, v & 0xFF
+                # IA16: 8-bit intensity (v>>8) + 8-bit alpha (v&0xFF). The
+                # intensity is ALREADY 8-bit, so use it directly -- a *255
+                # here overflows to 0..65025 and truncates mod 256 into an
+                # inverted intensity (the decode-oracle 'different-content'
+                # fault in fmt4/IA16).
+                i, a = v >> 8, v & 0xFF
                 px[y, x] = [i, i, i, a]
     elif fmt == 5:  # IA8: i<<4 | a
         aw = (w + 7) & ~7
@@ -162,24 +179,35 @@ def _nonci_image(fmt, pool, w, h):
             for x in range(w):
                 v = pool[base + x]
                 px[y, x] = [v, v, v, 255]
-    elif fmt == 6:  # IA4: (i0<<5|a0<<4|i1<<1|a1)
+    elif fmt == 6:  # GE IA4: 4 bits/pixel = [I1 I0 | A1 A0] (2-bit intensity
+        # + 2-bit alpha), 2 pixels/byte, the EVEN pixel in the HIGH nibble.
+        # NOT the N64 standard IA4 layout (i0<<5|a0<<4|i1<<1|a1, 4-bit
+        # intensity) -- that assumption was the decode-oracle
+        # 'different-content' fault in these textures. Each 2-bit field is
+        # scaled to 8-bit by *85 (255//3): 0,85,170,255. Verified against
+        # the engine GE_TEXDUMP .rgba (20 distinct pool bytes).
+        s2 = 255 // 3
         aw = ((w + 15) & ~15) >> 1
         for y in range(h):
             base = y * aw
             for x in range(w):
                 v = pool[base + x // 2]
-                if x & 1:
-                    i, a = (v >> 1) & 0xF, (v & 1) * 255
-                else:
-                    i, a = (v >> 5) & 0xF, ((v >> 4) & 0xF) * s4
-                px[y, x] = [i * s4, i * s4, i * s4, a]
-    elif fmt == 8:  # I4: high nibble first
+                v = (v & 0xF) if x & 1 else (v >> 4)
+                i = ((v >> 2) & 0x3) * s2
+                a = (v & 0x3) * s2
+                px[y, x] = [i, i, i, a]
+    elif fmt == 8:  # I4: 2 samples/byte; the POOL packs the EVEN sample into
+        # the HIGH nibble (tex_channels_to_pixels: scratch[pos]<<4 | scratch[pos+1],
+        # matching C's dst8[x>>1] = src[pos]<<4 | src[pos+1]). So the even
+        # pixel reads the high nibble and the odd pixel the low nibble. (The
+        # old read had them swapped -- the decode-oracle 'same-pixel-multiset'
+        # fault in I4.)
         aw = ((w + 15) & ~15) >> 1
         for y in range(h):
             base = y * aw
             for x in range(w):
                 v = pool[base + x // 2]
-                i = (v >> 4) if x & 1 else v & 0xF
+                i = (v & 0xF) if x & 1 else (v >> 4)
                 px[y, x] = [i * s4, i * s4, i * s4, 255]
     else:
         raise ValueError("bad ROM texture format %d" % fmt)
@@ -196,20 +224,25 @@ def render_texnum(rom, rows, tn):
         d = decode_zlib_ci(rom, off, size)
         if d is None:
             return None
-        depth, w, h, nc, palette, img, lod = d
-        # explicit LODs: the RDRAM image is alt-row-swapped (texSwapAltRow
-        # Bytes) -- the unswapped layout is the pre-swap decode order
-        if lod > 0:
-            img = n64swap(img, w, h, depth)
+        depth, w, h, nc, palette, img, lod, pal_ia16 = d
+        # The GE_TEXDUMP .rgba oracle is the *logical* image in natural row
+        # order. The engine's texSwapAltRowBytes (image.c texInflateZlib)
+        # always alt-row-swaps the base image in RDRAM -- that is an RSP
+        # tile-layout detail applied to the uploaded pool and is NOT what the
+        # .rgba dump captures. The renderer must emit the unswapped layout;
+        # applying n64swap here permutes the rows (the decode-oracle
+        # 'same-pixel-multiset' fault). rice_dumper keeps its own swap because
+        # the pack's RiceCRC32 join key is computed on the swapped layout --
+        # a separate concern from rendering pixels.
         nper = w if depth == 1 else (w + 1) // 2
         stride = (nper + 7) & ~7
-        return _ci_image(palette, img, w, h, depth, stride)
+        return _ci_image(palette, img, w, h, depth, stride, pal_ia16)
     d = decode_nonci_image(rom[off + 1:off + size], ctrl)
     if d is None:
         return None
     fmt, w, h, _cm, pool = d
-    if (ctrl & 0x3F) > 0:
-        pool = n64swap_nonci(pool, w, h, fmt)
+    # Same reasoning as the zlib-CI path: the .rgba oracle is the unswapped
+    # logical image, so do not apply the RSP alt-row swap here.
     return _nonci_image(fmt, pool, w, h)
 
 

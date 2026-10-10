@@ -871,6 +871,9 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D626 | **Windows DPI awareness was never declared: the hint sat behind PD's `PLATFORM_WIN32`, never defined here, so scaled displays got a stretched logical-size surface** (3072x1728 on a 125 % 4K panel) | FIXED 2026-10-10 (`gfx_sdl2.cpp`: `_WIN32` guard, `permonitorv2` always); fullscreen now native 3840x2160, Facility golden PASS; maintainer by-eye owed |
 | D627 | **DexDrive / GameFAQs `.n64` saves import directly: the GE note (game code `3BADD1E5`) is pulled from the Controller Pak dump, zero-padded to 2048 B and handed to the D514 emulator-save importer** | FIXED 2026-10-10 (`eepimport.c` + `eep_convert.py dexdrive-to-pc`); byte-identical to the reference extraction, malformed inputs rejected untouched; by-eye mission select owed |
 | D628 | **The exact-CRC CI half of the GoldenEye-007-HD join is sound (256 texnums, independently re-verified), but its structural half was scored against `GE_TEXDUMP` captures taken *with a pack selected* — the dump is the pack image, so the hold-out was circular and the "same-size replacement" premise it produced is false (packs are 4x-128x upscales, D620)** — ROADMAP #100; join table `tools_pc/texpack/gehd_join.csv`, tooling `tools_pc/texpack/gehd_{join,build}.py`; full `## D628` entry at file tail | CI HALF ACCEPTED 2026-10-10 (256/256 `(crc,fmt,siz)` agreement with the rice census, 256 distinct texnums, palette-variant collision resolved by ROM palcrc, builder resolves all 256 sources); structural half VOID (same-size gate admitted only the 52 contaminated dumps, so "0 matches" was unmatchable rather than rejected; gate rebuilt aspect-ratio/integer-scale aware); no per-level dump runs needed - the non-CI route is D624 python-decoded vanilla renders + its existing human/vision queue |
+| D630 | **HD-pack stutter in Dam: `import_texture` fetched (and, if evicted, re-decoded) the pack PNG *before* the GL texture-cache lookup, so a texture still resident on the GPU was re-decoded on every import after its CPU copy was evicted - 130 decodes of ~47 files, 82 evictions, worst frame 3.5 s** - ROADMAP #100; `port/src/texpack.c`, `port/include/texpack.h`, `port/fast3d/gfx_pc.cpp`; full `## D630` entry at file tail | FIXED 2026-10-10 (`feat/texpack-perf`): key-only `texpackLookup` before the cache lookup, pixels fetched on a miss; per-file LRU over the 512 MiB budget replaces the 128-slot FIFO; decode-side cap `GE_TEXPACK_MAXDIM` (default 2048, 2x2 alpha-weighted box halving). plus a quadratic IDAT realloc in `pngread.c`, an offline cap (`tools_pc/texpack/pack_cap.py`, `gehd_build.py --maxdim`), and the D615 Fix-1 CI check testing only palette entries the texels use (11 opaque Dam textures incl. the spawn gate had fallen back to vanilla). Dam spawn, 900 frames: 37 decodes, 0 evictions, 0 vanilla fallbacks, worst file 97 ms, worst frame 0.6 s (was 860 ms / 3.5 s). Async/pre-warm decode only if play still hitches |
+| D631 | **HD-pack picture join: the pack art is a repaint at a shifted tile phase (and often featureless grunge), so pixel-aligned NCC finds the exact-CRC answer only 42 % of the time; circular-shift NCC on grey + gradients plus colour statistics reaches 62 % over all ROM textures, 68-79 % level-scoped, and a calibrated pre-select tier is ~97 % right** - ROADMAP #100; `tools_pc/texpack/pack_match.py` (run / apply / calibrate); full `## D631` entry at file tail | BUILT 2026-10-10 (`feat/texpack-perf`): per-level questionnaire with confident matches pre-selected, answer code -> join rows + capped pack PNGs + labels file, `calibrate` refits on all labels. Whole pack: 195 cards (23 pre-selected) in 51 s. Tooling merged from the stale `feature/texpack` worktree (decode-fixed renderer, 125/125 renders pixel-identical) |
+| D635 | **The HD pack's font art IS keyed by the original glyph fingerprint: all 188 Latin glyphs match the pack's UI/Letters filenames (big-endian RiceCRC32_hq, D616) once each row is hashed at the RDP load width `(width+7)&~7`, not the glyph width** - also reopens the D540/D620 "pack hashes its own art" reading for non-CI textures; full `## D635` entry at file tail | MEASURED 2026-10-10 (offline; local-model probe + correction). No port change: fingerprint keying is a v0.7.0 ROADMAP item |
 
 Phase 2 replaced the Phase-1 demo loop with the real `mainproc()` on real OS
 threads, compiled GE's real `src/sched.c`, and brought in PD's fast3d software
@@ -21730,3 +21733,200 @@ against a pool from which their own texnum was removed as already-assigned -
 so all 63 name a wrong texnum. Harmless as long as exact-CRC wins the merge
 (it does in `assemble`), but they must be dropped before any `apply`, and
 they are not evidence against D624's GT precision.
+
+## D630: HD-pack stutter in Dam was a fetch-before-lookup re-decode loop plus a quadratic PNG chunk gather; an over-broad transparency check sent opaque textures to vanilla (ROADMAP #100)
+
+**Status:** FIXED 2026-10-10 on `feat/texpack-perf` (off `release/v0.7.0`);
+port + tools only (`port/src/texpack.c`, `port/include/texpack.h`,
+`port/src/pngread.c`, `port/fast3d/gfx_pc.cpp`,
+`tools_pc/texpack/pack_cap.py`, `tools_pc/texpack/gehd_build.py`), inert with
+`Video.TexturePack` unset. Live in-level feel owed (maintainer).
+
+**Symptom.** With the 323-texture GoldenEye-007-HD pack, Dam (`-level_33`) is
+an unplayable stutter. Decode log of the interactive run: 130 decodes,
+11.4 s total, worst file 860 ms, worst frame 3472 ms, 82 evictions. The same
+files recur up to 6x (`0218`, `1127` x6; `0949`, `0286` x5).
+
+**Root cause.** `import_texture` called `texpackReplacement` - which decodes
+the PNG when its CPU copy is not resident - *before* `gfx_texture_cache_lookup`.
+The GL texture cache (1024-entry LRU, cleared only on a level change or
+`G_INVALTEXCACHE_EXT`) already held the uploaded texture, but the CPU decode
+cache did not: Dam's distinct HD working set (~47 files, ~525 MiB decoded,
+eight of them 4096^2 = 64 MiB each) exceeds the 512 MiB
+`TEXPACK_CACHE_BYTES` budget, so the FIFO evicted entries, and the next
+*import* of an evicted texture re-decoded it only to hit the GL cache and
+throw the pixels away. Raising the 128-slot cap alone would have changed
+nothing - the byte budget, not the slot count, drove the evictions.
+
+**Fix.**
+1. *Key before pixels.* New `texpackLookup(texnum, &srcTag)` resolves the
+   serving file (level override / flat / vanilla-marked) without decoding;
+   `import_texture` tags the cache key from it, and calls
+   `texpackReplacement` only after a cache miss. A file that fails to decode
+   uploads the vanilla texels under the pack key, so a broken PNG is tried
+   once per upload, not once per import.
+2. *Per-file LRU.* The decoded image lives on its `texpack_file` record
+   (binary-search lookup; the O(128) slot scan is gone), evicted
+   least-recently-used and only when over the byte budget. One image larger
+   than the whole budget is kept alone rather than refused.
+3. *Decode-side cap.* `GE_TEXPACK_MAXDIM` (default 2048; 0 = off) halves an
+   over-cap image with a 2x2 alpha-weighted box filter once per decode,
+   before caching (the D625 LANCZOS3 downscale-to-GL-max still runs at upload
+   for anything over the GL max). 2048 is still a 32-64x linear upscale of
+   the 32-64-texel N64 sources. Alpha weighting keeps a cutout's transparent
+   (often black) texels from darkening its edge. The Fix-1 opaque scan now
+   runs on the capped image (a quarter of the pixels).
+
+**Measured** (new exe, Dam spawn, `GE_QUITFRAME=900`, no movement):
+47 decodes - every file exactly once - 0 evictions, 289 MiB resident at
+exit, 3.98 s total decode. Not a like-for-like A/B against the 130-decode
+baseline (that was an interactive run that moved around), but the
+mechanism is the point: re-decodes are now impossible while the GL cache
+holds the texture, and the capped working set fits the budget.
+
+**Follow-up 1 - the PNG reader was quadratic in the chunk count.** With the
+loop gone, the slowest decodes did not track image size: `0949` (2048^2,
+6.8 MiB) took 460 ms where `1125` (7.2 MiB) took 151 ms. The community pack
+writes 8 KB IDAT chunks (865 in `0949`, 116 in `1125`), and
+`pngGatherChunks` did a `realloc` + copy of everything so far on each one.
+It now allocates once at the file size (a safe bound: every chunk length is
+already checked against what is left of the file). `0949` 460 -> 86 ms. The
+same TU had no CRT prototypes (the N64 `stdlib.h` shadow, D324 class -
+`malloc` called through a prototype-less builtin with a `u32` argument);
+it now declares them like `texpack.c` does.
+
+**Follow-up 2 - cap the files, not just the decode.** `pack_cap.py
+<packdir> [--maxdim 2048]` halves any pack PNG over the cap in place
+(LANCZOS, alpha premultiplied); `gehd_build.py --maxdim` (default 2048) does
+the same on copy. On the local 323-file pack it touched 19 files (every
+4096 one; whole-pack decoded footprint 3151 -> 2533 MiB): `1125` 920 ->
+151 ms (-> 98 ms with follow-up 1). The pack is local data rebuilt from the
+third-party pack root, so the scratch emitter must be followed by
+`pack_cap.py` if it is re-run.
+
+**Follow-up 3 - opaque textures sent to vanilla (the spawn gate).** The
+D615 Fix-1 check keeps the vanilla texture when an opaque pack image
+replaces an original with transparency. For CI it tested *every* palette
+entry, and unused slots are routinely `0x0000` (alpha bit 0), so 11 Dam
+textures were refused (1127, 1203, 452, 240, 1167, 1368, 1369, 1447, 1384,
+1446, 1441) - each with **zero** transparent texels in the vanilla decode.
+1167 is `PdamgatedoorZ`, the gate at the Dam spawn the maintainer reported
+as still low-res; 240 is Dam's 5th most-drawn bg texture. The check now
+marks the palette indices the loaded texels reference (CI4 nibbles / CI8
+bytes) and tests only those. Dam spawn: 0 vanilla fallbacks.
+
+**Measured, all of the above** (Dam spawn, `GE_QUITFRAME=900`): 37 decodes,
+0 evictions, 258 MiB resident, 1.04 s total decode, worst file 97 ms, worst
+frame 0.6 s (the level-start burst). Baseline: worst file 860 ms, worst
+frame 3.5 s, 82 evictions. Async or level-load pre-warm decode stays owed
+only if live play still hitches.
+
+**Pack coverage, not loader coverage.** The full-range diagnostic pack
+(every texnum a solid colour) proved every texture is replaceable, so a
+surface still low-res with this pack is a join gap. Dam's I4 bg textures
+287/289/291/948 had no HD file while 286/288/292/949 did. Of the 8 Dam I4
+pack images the vision pass judged `none`, one is an unambiguous match on
+side-by-side inspection - `62141CE6` = 287 (block wall, every joint
+aligned) - and was added to the local answers/pack. `18D8D64B` vs 1126 is
+featureless dark noise (unconfirmable); `F90EB875` vs 289/2474 is weak;
+`38C2DA20` vs 948 does not match. Those stay `none` pending a maintainer
+look. Texnum 441 (Dam's 2nd most-drawn bg texture) is one of the 9
+held-back differing-art conflicts and needs a pick.
+
+**Not verified here:** the no-pack path is unchanged by construction
+(`texpackLookup` returns 0 when no pack is selected, so the key and the
+upload path are the vanilla ones); no golden re-run.
+
+## D631: a calibrated per-level picture matcher for the HD pack, driven by maintainer answers (ROADMAP #100)
+
+**Status:** BUILT 2026-10-10 on `feat/texpack-perf`; tools only
+(`tools_pc/texpack/pack_match.py`, plus the stale-worktree tooling merged in -
+see below). Pack art, labels and questionnaires stay local (third-party art).
+
+**Why a picture match.** The non-exact-CRC part of the join has no key: the
+pack names files by a hash of its own re-encoded art (D540/D620/D628). The
+earlier vision pass only covered bg textures (prop textures in the level
+folders were out of scope - the Dam metal crates, D630), and its struct
+scorer was weak.
+
+**What the scorer was getting wrong.** Measured against the 255 exact-CRC
+joins (each a known answer) over all 2,666 renderable ROM textures,
+pixel-aligned grey NCC ranks the true texture first 42 % of the time. The
+misses are not bad renders (the decode-fixed renderer reproduces the
+existing renders pixel for pixel, 125/125): the HD art is a *repaint*,
+usually cropped at a different phase of the tile (brick courses and bolt
+positions shifted), or plain grunge where only colour separates candidates
+(blue vs red brick, grey vs beige concrete).
+
+**Features** (at the ROM texture's size): max over circular shifts of grey
+and gradient-magnitude NCC (FFT cross-correlation - textures tile, so a phase
+shift is free), the unshifted NCCs, and distances of alpha-weighted mean
+colour and colour spread; score = w . features, weights grid-fitted.
+Candidates: same aspect, ROM size <= pack size, texnum not yet in the pack,
+and - for a level folder - the level's bg census plus the model pool.
+
+**Measured.** Fitted on the exact joins: 62 % rank-1 over all ROM textures,
+held-out maintainer picks 67 %. Under deployment conditions (level scoping +
+pack exclusion): 72 % / 79 % rank-1, 85 % / 83 % top-5. Auto-accepting is not
+safe - ~5 % of high-margin accepts are wrong (mostly same-layout,
+different-colour variants) - so the tool *pre-selects* instead: score >= 0.65
+and margin >= 0.30 (refitted by `calibrate`, <= 3 % wrong allowed) put 110
+of 330 labelled matches on the page already picked, 3 of them wrong.
+
+**Workflow.** `run --level NAME|--all` writes a local `picks.html` (confident
+cards pre-selected, the rest with the top 5 candidates + "none") and a
+manifest; the maintainer answers and pastes the answer code; `apply` writes
+the join rows, copies the picked PNGs through `pack_cap` (2048 cap, D630),
+and appends every answer to a labels file; `calibrate` refits weights and
+thresholds on the exact joins plus all labels. A "none" answer only rules out
+the candidates that were shown. Whole pack (51 folders, `Hacks/` excluded):
+195 cards (23 pre-selected), 51 s; 674 images are duplicate art of joined
+ones, 535 have no size-compatible candidate scoring >= 0.2.
+
+**Tooling merge.** The vanilla renderer with the nine format-decode fixes
+(oracle 252/252) existed only as uncommitted edits in the stale
+`feature/texpack` worktree; `content_scorer.py`, `rice_nonci.py` and
+`rice_dumper.py` were three-way merged into the v0.7.0 copies (base = that
+branch's HEAD; no conflicts), and `queue_prioritise.py` / `vision_sheets.py`
+copied over. The v0.7.0 `gehd_join.py` / `gehd_build.py` (D628-verified) were
+kept.
+
+## D635: the pack's font art is fingerprint-keyed to the original glyphs - 188/188 at the load width (ROADMAP #100)
+
+**Status:** MEASURED 2026-10-10, offline, no game run, no port change.
+
+**Question.** The menu/HUD font is not in the texture table (it has no
+texture number), so texnum keying can never replace it. Can it be keyed the
+way emulators key packs - by a fingerprint of the texels as the RDP loads
+them?
+
+**Data.** Latin glyphs are I8, loaded by `textRenderGlyph`
+(`src/game/textrelated.c`) with `gDPLoadTextureBlock(..., G_IM_FMT_I,
+G_IM_SIZ_8b, (width+7)&0xF8, height, ...)`. Tables and pixel blocks are the
+two ROM font segments (`_fontbankgothicSegment`, `_fontzurichboldSegment`,
+`port/src/romassets_u.s`): rows stored at stride `(width+7)&~7` plus an
+8-byte trailer the RDP never loads; RDRAM bytes == ROM bytes.
+
+**Result.** With the D616 variant (GlideHQ/RT64 `riceCRC32_hq`, big-endian
+words) over `stride x height` and the row width **= stride** (the width the
+load uses): **188/188** glyphs match a CRC in the pack's `UI/Letters`
+filenames (208 pack CRCs; the remainder are presumably translation/variant
+glyphs). The local model's first probe hashed each row over the glyph's own
+width and got 23/208 - exactly the 23 glyphs whose width is already a
+multiple of 8 - and read the rest as "redrawn art keyed on the pack's own
+bytes". That reading is wrong on its face: an emulator looks a replacement up
+by the *original* texture's fingerprint, so a file named after its own bytes
+would never load anywhere.
+
+**Consequence for D540/D620.** Their 0/1488 for non-CI texture-table
+textures was explained the same way ("the pack hashes its own re-encoded
+art"). Given this result, a load-parameter mismatch (load width/stride, TMEM
+line padding, LOD/tile choice, alt-row swap) is the more likely cause there
+too, so emulator-style fingerprint keying in `import_texture` could cover
+both the font and texture-table art the texnum join cannot. Not yet tested
+for non-CI textures.
+
+**Next (ROADMAP v0.7.0 row "Emulator-style fingerprint keying"):** re-run the
+non-CI census with the loaded tile's width/stride, then decide whether the
+port adds a fingerprint fallback (for textures without a texnum, or without a
+texnum match).

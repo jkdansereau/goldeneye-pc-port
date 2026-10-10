@@ -19,6 +19,14 @@
 #include "system.h"
 #include "pngread.h"
 
+/* The N64 include/stdlib.h shadows the host one in this TU and declares the
+ * allocators without a prototype (cf. texpack.c, port/shim/stdlib.h D324):
+ * full prototypes keep the size argument a size_t on LP64/Win64. */
+extern void *malloc(size_t size);
+extern void *realloc(void *ptr, size_t size);
+extern void free(void *ptr);
+extern int abs(int x);
+
 #define PNG_COLOUR_GREY       0
 #define PNG_COLOUR_RGB        2
 #define PNG_COLOUR_PALETTE    3
@@ -256,15 +264,22 @@ static u8 *pngGatherChunks(struct pngstate *st, const char *path, u32 *outSize)
 				}
 			}
 		} else if (!memcmp(type, "IDAT", 4)) {
-			u8 *grown = realloc(idat, idatSize + len);
+			// D630: one allocation for the whole stream. The IDAT payload
+			// can never exceed the file (the length check above bounds
+			// every chunk by what is left of it), so the file size is a
+			// safe capacity. A realloc per chunk copied everything so far
+			// on each one: quadratic in the chunk count, and the community
+			// pack writes 8 KB chunks (865 in a 2048^2 image, ~0.3 s of
+			// copying on top of the inflate).
+			if (!idat) {
+				idat = malloc(st->fileSize);
 
-			if (!grown) {
-				sysLogPrintf(LOG_ERROR, "png: could not alloc %u bytes for %s", idatSize + len, path);
-				free(idat);
-				return NULL;
+				if (!idat) {
+					sysLogPrintf(LOG_ERROR, "png: could not alloc %u bytes for %s", st->fileSize, path);
+					return NULL;
+				}
 			}
 
-			idat = grown;
 			memcpy(idat + idatSize, data, len);
 			idatSize += len;
 		} else if (!memcmp(type, "IEND", 4)) {
