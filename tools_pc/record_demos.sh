@@ -6,7 +6,7 @@
 #
 #   record_demos.sh --dir <game dir> [--secs N] [--only dam,statue] [--force]
 #     --dir GAMEDIR  game dir holding the exe and data/ (required)
-#     --secs N       length of each recording (default 90; the game quits itself)
+#     --secs N       length of each recording (default 30; the game quits itself)
 #     --only a,b     record just these entries (names from the list below)
 #     --force        re-record entries that already have a demo
 #
@@ -15,7 +15,7 @@
 # unless --force, so an interrupted session can simply be re-run.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
-DIR=; SECS=90; ONLY=; FORCE=0
+DIR=; SECS=30; ONLY=; FORCE=0
 while [ $# -gt 0 ]; do
     case $1 in
         --dir) DIR=$2; shift 2;;
@@ -31,12 +31,12 @@ mkdir -p "$DIR/demos"
 
 # name | level | what to do
 LIST=(
-"dam|dam|Fight along the dam road and the first guard towers; do NOT go through the gate (a missed gate soft-locks replays)."
-"facility|facility|Vent drop, toilets, then fight down the first corridors (lots of guards, doors)."
-"archives|archives|Get akimbo / rockets if you can and fire rockets near your feet and at walls (D545 re-check)."
-"statue|statue|Head out across the park toward the statue; shoot guards at distance (far textures, fog)."
-"jungle|jungle|Move along the jungle path; turn and strafe a lot (outdoor motion, interpolation feel)."
-"cradle|cradle|Cross the catwalks, fight on them; look down/around the platforms."
+"dam|dam|Fight the first guards along the dam road; stay before the gate (a missed gate soft-locks replays)."
+"facility|facility|Vent drop into the toilets and fight the guards there."
+"archives|archives|Fire whatever you start with at nearby walls and floor and fight the first guards."
+"statue|statue|Head out toward the statue and shoot guards at distance (far textures, fog)."
+"jungle|jungle|Move along the jungle path, turning and strafing a lot."
+"cradle|cradle|Get onto the first catwalk and look down and around the platforms."
 )
 
 echo "Guided demo recording: ${#LIST[@]} levels, ${SECS}s each, into $DIR/demos"
