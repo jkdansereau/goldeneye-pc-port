@@ -110,7 +110,7 @@ int texpackTexNumFor(const void *addr)
         return -1;
 
     raw = (uintptr_t)addr;
-    a = regNormalise(raw);
+    a = regNormalise(addr);
     i = regHash(a) & TEXPACK_SLOTMASK;
     pthread_mutex_lock(&g_lock);
     while (g_reg[i].key != NULL) {
