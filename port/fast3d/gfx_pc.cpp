@@ -2027,6 +2027,38 @@ static float s_interp_clamp_req = 0.0f;
 static bool s_interp_clamp_active = false;
 static unsigned s_interp_cnt_turn = 0, s_interp_cnt_clamp = 0, s_interp_cnt_set = 0;
 static unsigned s_interp_cnt_room = 0;
+/* D583 (Deck 90): decide a frame's turn handling at its first blended
+ * projection load, not after the whole pass is drawn. The turn is measured on
+ * the projection (the camera), and nothing drawn before it depends on alpha
+ * (modelviews are drawn as loaded, the sky is always this frame's), so the
+ * pass can switch to its softened alpha, or to exact, right there instead of
+ * being finished and redrawn. Restarting drew 3-5 passes for a 2-present frame
+ * (8-10 ms on the Deck's Dam wall, against an 11.1 ms refresh).
+ * s_interp_inplace_ok: set by gfx_interp_tick for the frame's first pass only;
+ * s_interp_inplace_exact / _req: what that pass switched to. "noinplace" in
+ * d578_live restores the restarts. */
+static bool s_interp_inplace_ok = false;
+static bool s_interp_inplace_exact = false;
+static float s_interp_inplace_req = 0.0f;
+static int s_interp_proj_blends = 0;   /* blended projection loads this pass */
+/* D583: projection loads this pass whose nearest previous one is / is not a
+ * plausible one-tick move. A cut moves every projection; one odd projection
+ * (a view with no partner last frame) is not a cut (first build fired on 8
+ * consecutive Deck frames, 23-33 per 10 s). */
+static int s_interp_cut = 0, s_interp_proj_ok = 0;
+/* D583: the turn is first measured on whichever projection load shows it,
+ * often not the pass's first (GE loads one per room), and switching alpha
+ * there would tear between rooms already drawn; so a frame is pre-softened at
+ * its start from the previous frame's turn (a camera turn is smooth) and only
+ * redrawn when its own turn needs > 25% more softening. s_interp_pre_req =
+ * the factor applied at the start of this frame (1 = none). */
+static float s_interp_pre_req = 1.0f, s_interp_next_req = 1.0f, s_interp_turn_max = 0.0f;
+static unsigned s_interp_cnt_pre_soft = 0;
+static unsigned s_interp_cnt_ip_exact = 0, s_interp_cnt_ip_soft = 0, s_interp_cnt_late_exact = 0,
+                s_interp_cnt_late_soft = 0;
+static unsigned s_interp_hid_entering = 0;
+static uint32_t s_interp_hid_ids[8];   /* D583: rooms hidden this frame (ROOMSET log) */
+static int s_interp_hid_n = 0;   /* D583: entering rooms hidden in in-between passes */
 /* D578 (room-change-exact): bg.c draws every room as gSPSegment(14 =
  * SPSEGMENT_BG_VTX, room vertices) + gSPDisplayList, inside a per-room portal
  * scissor. The visible room set and its scissors are computed for the CURRENT
@@ -2271,14 +2303,69 @@ static void gfx_interp_tristat_report(void) {
     }
 }
 
+/* D583: the last projection pair given to the portal replay (pre-widening). */
+static float s_interp_note_bl[4][4];
+static void gfx_interp_note_proj(const float raw[4][4], const float bl[4][4]) {
+    memcpy(s_interp_note_bl, bl, sizeof(s_interp_note_bl));
+    interpPortalNoteProj(raw, bl);
+}
+
+/* D583: per-pass memo of blended projections. GE loads the same camera
+ * projection ~60 times a pass (per room / object); each load was paired
+ * greedily with the nearest unclaimed one of the previous frame, so when the
+ * count changed (a room or object came or went) one load found no partner and
+ * that object was drawn at the CURRENT camera while the rest used the blended
+ * one: on an in-between present it jumped (Deck: door / wall alarm in a Dam
+ * guard tower flickered; gone with every present exact). An identical source
+ * projection now always gets the identical blended result within a pass. The
+ * pairing still runs (set-change bookkeeping). "nomemo" in d578_live = old. */
+struct InterpProjMemo {
+    float raw[4][4], out[4][4], note[4][4];
+};
+static InterpProjMemo s_interp_pmemo[16];
+static int s_interp_pmemo_n = 0;
+static unsigned s_interp_pmemo_hit = 0, s_interp_pmemo_diff = 0;
+
+static void gfx_interp_matrix_body(float matrix[4][4], bool proj, bool load);
 static void gfx_interp_matrix(float matrix[4][4], bool proj, bool load) {
+    if (!proj || !load || s_interp_mode != INTERP_BLEND || s_interp_alpha >= 1.0f || interp_live("nomemo")) {
+        gfx_interp_matrix_body(matrix, proj, load);
+        return;
+    }
+    float raw[4][4];
+    memcpy(raw, matrix, sizeof(raw));
+    int hit = -1;
+    for (int k = 0; k < s_interp_pmemo_n; k++) {
+        if (!memcmp(s_interp_pmemo[k].raw, raw, sizeof(raw))) {
+            hit = k;
+            break;
+        }
+    }
+    gfx_interp_matrix_body(matrix, proj, load);
+    if (hit >= 0) {
+        const InterpProjMemo& m = s_interp_pmemo[hit];
+        s_interp_pmemo_hit++;
+        if (memcmp(m.out, matrix, sizeof(m.out)) != 0) {
+            s_interp_pmemo_diff++;
+            memcpy(matrix, m.out, sizeof(m.out));
+            gfx_interp_note_proj(raw, m.note);
+        }
+    } else if (s_interp_pmemo_n < 16) {
+        InterpProjMemo& m = s_interp_pmemo[s_interp_pmemo_n++];
+        memcpy(m.raw, raw, sizeof(raw));
+        memcpy(m.out, matrix, sizeof(m.out));
+        memcpy(m.note, s_interp_note_bl, sizeof(m.note));
+    }
+}
+
+static void gfx_interp_matrix_body(float matrix[4][4], bool proj, bool load) {
     const uint64_t key = gfx_interp_key(proj ? 0 : s_interp_next_geo, proj);
     int pidx = -1;   /* D578 diag: ordinal of this projection LOAD within the pass */
     if (proj && load) {
         /* Raw matrix as the game loaded it, before this pass blends it. */
         memcpy(s_interp_proj_raw, matrix, sizeof(s_interp_proj_raw));
         s_interp_have_proj_raw = true;
-        interpPortalNoteProj(matrix, matrix);   /* D578: blended == raw unless the blend below says otherwise */
+        gfx_interp_note_proj(matrix, matrix);   /* D578: blended == raw unless the blend below says otherwise */
         pidx = s_dg_pidx++;
         if (pidx < PD_MAXP) {
             InterpProjDiag& dg = s_dg_pass[pidx];
@@ -2314,8 +2401,15 @@ static void gfx_interp_matrix(float matrix[4][4], bool proj, bool load) {
     taken.resize(cand.size(), 0);
     int best = -1;
     float bestd = 0;
+    const bool shareProj = proj && !interp_live("nomemo");
     for (size_t j = 0; j < cand.size(); j++) {
-        if (taken[j]) {
+        /* D583: a projection is a camera that many loads share; it pairs with
+         * the nearest previous one even if another load claimed it. One-to-one
+         * pairing ran out of partners when the count changed (the outside
+         * rooms seen from a Dam guard tower window coming and going) and paired
+         * a load with another kind of projection: the wall alarm vanished for
+         * one in-between present. "nomemo" in d578_live = the old pairing. */
+        if (taken[j] && !shareProj) {
             continue;
         }
         const float d = gfx_interp_dist(cand[j].m, matrix);
@@ -2352,7 +2446,13 @@ static void gfx_interp_matrix(float matrix[4][4], bool proj, bool load) {
         return;   /* D578 exactproj: pairing claimed above (set-change accounting), projection stays exact */
     }
     if (!gfx_interp_plausible(cand[best].m, matrix, proj)) {
+        if (proj && load) {
+            s_interp_cut++;   /* D583: camera jump, see the cut check in gfx_interp_tick */
+        }
         return;
+    }
+    if (proj && load) {
+        s_interp_proj_ok++;
     }
     const float t = s_interp_alpha;
     const float (*a)[4] = cand[best].m;
@@ -2433,7 +2533,14 @@ static void gfx_interp_matrix(float matrix[4][4], bool proj, bool load) {
         }
     }
     if (proj && load) {
-        interpPortalNoteProj(raw, matrix);   /* D578: blended projection, before the far-clip widening */
+        gfx_interp_note_proj(raw, matrix);   /* D578: blended projection, before the far-clip widening */
+        /* D583: the turn below is measured on this, not on the widened matrix:
+         * the widening alone reads as a ~0.16 deg camera offset, and divided by
+         * (1 - alpha) on a pass whose alpha is just under 1 (the lag falls
+         * slowly) it became 3 deg/tick: a "softened" restart of the whole frame
+         * that changed nothing (100-230 per 10 s on the Deck). */
+        float blended[4][4];
+        memcpy(blended, matrix, sizeof(blended));
         if (s_interp_dclamp_active) {
             if (pidx >= 0 && pidx < PD_MAXP) {
                 s_dg_pass[pidx].code = PD_DCLAMP;
@@ -2443,6 +2550,12 @@ static void gfx_interp_matrix(float matrix[4][4], bool proj, bool load) {
                 gfx_interp_conservative_clip(matrix);
             }
         }
+        /* D583: only on a pass well away from exact. Near alpha 1 the offset is
+         * float rounding in the angle (~0.05 deg), and divided by (1 - alpha)
+         * (floor 0.05) it read as a 1.5+ deg/tick turn: still 20-160 "softened"
+         * whole-frame redraws per 10 s on the Deck after the clip fix. A pass
+         * that close to exact cannot need softening; the frame's earlier pass
+         * (alpha ~0.3-0.5) measures the turn. */
         if (interp_fallback_on()) {
             /* D578 (tunnel holes, step d): total blended-vs-exact offset on
              * the projection (the camera turn the modelview gate cannot see).
@@ -2456,8 +2569,16 @@ static void gfx_interp_matrix(float matrix[4][4], bool proj, bool load) {
              * on the blended frames a turn's dips would otherwise produce
              * (the vanish of cap-fb3). Above the threshold: exact frames
              * for every present of this frame. */
-            const float off = gfx_interp_cam_offset_deg(raw, matrix);
-            const float perTick = off / fmaxf(1.0f - s_interp_alpha, 0.05f);
+            const float off = gfx_interp_cam_offset_deg(raw, blended);
+            /* D583: near alpha 1 the offset is float rounding in the angle
+             * (~0.05 deg); divided by (1 - alpha) it read as a 1.5+ deg/tick
+             * turn (20-160 needless redraws per 10 s on the Deck). Measured only
+             * where it means something. */
+            const bool meas = (1.0f - s_interp_alpha) > 0.1f || off > 0.25f;
+            const float perTick = meas ? off / fmaxf(1.0f - s_interp_alpha, 0.05f) : 0.0f;
+            if (perTick > s_interp_turn_max) {
+                s_interp_turn_max = perTick;
+            }
             /* Two-level (D578 follow-up, Deck 90 Hz: 9-64% of frames went
              * exact on ordinary stick turns): between GE_INTERPFALLBACK_DEG
              * (1.5) and GE_INTERPFALLBACK_HARD (default 8 deg/tick, a genuine
@@ -2470,14 +2591,46 @@ static void gfx_interp_matrix(float matrix[4][4], bool proj, bool load) {
             static bool s_fb_engaged = false;
             if (perTick > hardDeg) {
                 s_fb_engaged = true;
-            } else if (perTick < hardDeg * 0.7f) {
+            } else if (meas && perTick < hardDeg * 0.7f) {
                 s_fb_engaged = false;
             }
-            if (!s_fb_engaged && !s_interp_clamp_active && perTick > softDeg &&
+            /* D583: first blended projection of the frame's first pass, nothing
+             * alpha-dependent drawn yet: switch this pass in place (see
+             * s_interp_inplace_ok). */
+            const bool inplace = s_interp_inplace_ok && s_interp_proj_blends == 0 && !s_interp_have_corr &&
+                                 !s_interp_clipfix_active && !s_interp_exactproj_active;
+            /* Softening still needed beyond what the frame start applied. */
+            const float addReq = perTick > softDeg ? (softDeg / perTick) / s_interp_pre_req : 1.0f;
+            if (!s_fb_engaged && !s_interp_clamp_active && addReq < (s_interp_pre_req < 1.0f ? 0.8f : 1.0f) &&
                 s_interp_clamp_req == 0.0f) {
-                s_interp_clamp_req = softDeg / perTick;
+                if (inplace) {
+                    const float req = addReq;
+                    const float t2 = 1.0f - (1.0f - t) * req;
+                    for (int i = 0; i < 4; i++) {
+                        for (int j = 0; j < 4; j++) {
+                            matrix[i][j] = a[i][j] + (raw[i][j] - a[i][j]) * t2;
+                        }
+                    }
+                    gfx_interp_note_proj(raw, matrix);
+                    if (!s_interp_dclamp_active) {
+                        gfx_interp_conservative_clip(matrix);
+                    }
+                    s_interp_alpha = t2;
+                    s_interp_inplace_req = req;
+                    s_interp_clamp_active = true;
+                } else {
+                    s_interp_clamp_req = addReq;
+                }
             }
-            if (s_fb_engaged) {
+            if (s_fb_engaged && inplace) {
+                memcpy(matrix, raw, sizeof(raw));   /* this pass becomes the frame's exact image */
+                gfx_interp_note_proj(raw, raw);
+                s_interp_alpha = 1.0f;
+                s_interp_inplace_exact = true;
+                if (!s_interp_why) {
+                    s_interp_why = 1;
+                }
+            } else if (s_fb_engaged) {
                 s_interp_fast = true;
                 if (!s_interp_why) {
                     s_interp_why = 1;
@@ -2490,6 +2643,7 @@ static void gfx_interp_matrix(float matrix[4][4], bool proj, bool load) {
                 }
             }
         }
+        s_interp_proj_blends++;
     }
 }
 
@@ -4287,8 +4441,24 @@ static void gfx_interp_scissor(XYWidthHeight* sc) {
         if (replace || GE_ENVFLAG("GE_INTERPPORTAL_CHECK")) {
             const XYWidthHeight r0 = s_interp_sc_raw;
             int pl = 0, pt = 0, pr = 0, pb = 0;
-            if (interpPortalScissor(s_interp_seg14, (float)r0.x, (float)r0.y - (float)r0.height,
-                                    (float)r0.x + (float)r0.width, (float)r0.y, replace ? 1 : 0, &pl, &pt, &pr, &pb)) {
+            const int ps = interpPortalScissor(s_interp_seg14, (float)r0.x, (float)r0.y - (float)r0.height,
+                                               (float)r0.x + (float)r0.width, (float)r0.y, replace ? 1 : 0, &pl, &pt, &pr, &pb);
+            if (ps == 2 && s_interp_rooms_prev_valid && !interp_live("nohide") &&
+                !std::binary_search(s_interp_rooms_prev.begin(), s_interp_rooms_prev.end(), (uintptr_t)s_interp_seg14)) {
+                /* D583: a room that entered the drawn set this frame and that this
+                 * pass's (earlier) camera does not see: draw nothing, so it appears
+                 * on the exact present as at 60 fps. With the current camera's
+                 * rectangle it was drawn clipped at the wrong place (the Dam
+                 * guard towers flickered as they came into view). */
+                sc->width = 0;
+                sc->height = 0;
+                s_interp_hid_entering++;
+                if (s_interp_hid_n < (int)(sizeof(s_interp_hid_ids) / sizeof(s_interp_hid_ids[0]))) {
+                    s_interp_hid_ids[s_interp_hid_n++] = s_interp_seg14;
+                }
+                return;
+            }
+            if (ps == 1) {
                 XYWidthHeight pout = gfx_scissor_raw((uint32_t)pl << 2, (uint32_t)pt << 2, (uint32_t)pr << 2, (uint32_t)pb << 2);
                 gfx_adjust_viewport_or_scissor(&pout, rsp.aspect_mode != 0);
                 *sc = pout;
@@ -6114,7 +6284,21 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n, int ba
     s_interp_why = 0;
     s_interp_clamp_active = false;
     s_interp_clamp_req = 0.0f;
+    /* D583: pre-soften from the previous frame's turn (see s_interp_pre_req). */
+    s_interp_pre_req = (s_interp_have_prev && s_interp_next_req < 1.0f && !interp_live("noinplace")) ? s_interp_next_req : 1.0f;
+    if (s_interp_pre_req < 1.0f) {
+        for (int k = 0; k < n; k++) {
+            if (a[k] < 1.0f) {
+                a[k] = 1.0f - (1.0f - a[k]) * s_interp_pre_req;
+            }
+        }
+        s_interp_cnt_pre_soft++;
+    }
+    s_interp_turn_max = 0.0f;
     int passes = 0;
+    bool record = true;        /* D583: record this pass's raw matrices (the first drawn) */
+    bool exact_all = false;    /* D583: this pass is the frame's exact image: store it in every slot */
+    const bool inplace_live = !interp_live("noinplace");
     for (int i = 0; i < n; i++, passes++) {
         if (passes > 0) {
             memcpy(&rsp, &s_interp_rsp_snap, sizeof(rsp));
@@ -6127,7 +6311,14 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n, int ba
         }
         s_interp_mode = s_interp_have_prev ? INTERP_BLEND : INTERP_RECORD;
         s_interp_alpha = a[i];
-        s_interp_record = (i == 0);
+        s_interp_record = record;
+        s_interp_inplace_ok = passes == 0 && inplace_live;
+        s_interp_inplace_exact = false;
+        s_interp_inplace_req = 0.0f;
+        s_interp_proj_blends = 0;
+        s_interp_pmemo_n = 0;
+        s_interp_cut = 0;
+        s_interp_proj_ok = 0;
         s_interp_taken.clear();
         s_interp_have_corr = false;
         s_interp_loads_seen = 0;
@@ -6136,7 +6327,7 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n, int ba
         s_interp_rooms_pass.clear();
         s_dg_pidx = 0;
         s_dg_pass_n = 0;
-        if (i == 0) {
+        if (record) {
             s_dg_sig_cur.clear();
         }
         /* D578 dclamp: in-between passes clamp depth in GL, the exact pass
@@ -6168,6 +6359,28 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n, int ba
         }
         gfx_frame_body(commands, passes == 0, &overlay, 0, &unused0, &unused1);
         s_interp_body_runs++;
+        record = false;
+        s_interp_inplace_ok = false;
+        if (s_interp_inplace_exact) {
+            /* D583: the turn made this pass exact at its first projection: it
+             * is the frame's image for every present, nothing is redrawn. */
+            for (int k = 0; k < n; k++) {
+                a[k] = 1.0f;
+            }
+            s_interp_last_exact = true;
+            s_interp_cnt_turn++;
+            s_interp_cnt_ip_exact++;
+            exact_all = true;
+        } else if (s_interp_inplace_req > 0.0f) {
+            /* D583: softened in place; the frame's later passes follow. */
+            for (int k = 0; k < n; k++) {
+                if (a[k] < 1.0f) {
+                    a[k] = 1.0f - (1.0f - a[k]) * s_interp_inplace_req;
+                }
+            }
+            s_interp_cnt_clamp++;
+            s_interp_cnt_ip_soft++;
+        }
         if (s_ts_on) {
             s_ts_passes.push_back(TriPass{ a[i], s_ts_room });
         }
@@ -6217,16 +6430,38 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n, int ba
         std::sort(s_interp_rooms_pass.begin(), s_interp_rooms_pass.end());
         s_interp_rooms_pass.erase(std::unique(s_interp_rooms_pass.begin(), s_interp_rooms_pass.end()),
                                   s_interp_rooms_pass.end());
+        /* D583: only when the portal replay did not run for this pass. When it
+         * did, the REACH test below asks the real question (does this camera
+         * see a room the previous frame drew and this one dropped?) and it
+         * found none in a whole Dam run, while this set comparison turned every
+         * ~5th frame on the open Dam wall exact as distant rooms entered and
+         * left the drawn set (a hold, then a jump: visible hitching). A room
+         * that entered is drawn by this pass anyway. */
         if (s_interp_mode == INTERP_BLEND && a[i] < 1.0f && s_interp_rooms_prev_valid &&
-            s_interp_rooms_pass != s_interp_rooms_prev && !GE_ENVFLAG("GE_INTERPROOM_OFF")) {
+            s_interp_rooms_pass != s_interp_rooms_prev && !GE_ENVFLAG("GE_INTERPROOM_OFF") &&
+            !interpPortalReplayedThisPass()) {
             s_interp_fast = true;
             if (!s_interp_why) {
                 s_interp_why = 3;
             }
             static int roomlog = 0;
             if (roomlog++ < 12 || roomlog % 120 == 0) {
-                fprintf(stderr, "D578 ROOMCHANGE frame %u: room set %zu -> %zu -> exact presents\n",
-                        (unsigned)videoGetFrameCount(), s_interp_rooms_prev.size(), s_interp_rooms_pass.size());
+                /* D583: to the log (Game Mode drops stderr), with the rooms that differ. */
+                char d[160];
+                int o = 0;
+                for (uintptr_t r : s_interp_rooms_pass) {
+                    if (o < 120 && !std::binary_search(s_interp_rooms_prev.begin(), s_interp_rooms_prev.end(), r)) {
+                        o += snprintf(d + o, sizeof(d) - o, " +%08x", (unsigned)r);
+                    }
+                }
+                for (uintptr_t r : s_interp_rooms_prev) {
+                    if (o < 120 && !std::binary_search(s_interp_rooms_pass.begin(), s_interp_rooms_pass.end(), r)) {
+                        o += snprintf(d + o, sizeof(d) - o, " -%08x", (unsigned)r);
+                    }
+                }
+                d[o] = 0;
+                sysLogPrintf(LOG_NOTE, "D578 ROOMCHANGE frame %u (#%d): room set %zu -> %zu:%s -> exact presents",
+                             (unsigned)videoGetFrameCount(), roomlog, s_interp_rooms_prev.size(), s_interp_rooms_pass.size(), d);
             }
         }
         /* D578 (tunnel holes): the portal replay at this pass's interpolated camera
@@ -6235,7 +6470,43 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n, int ba
          * (same class as a room-set change). GE_INTERPREACH_OFF=1 / "noreach" in
          * d578_live disables it. */
         {
-            const int extra = interpPortalTakeExtraRooms();
+            uint32_t xv[IP_MAXEXTRA];
+            int xp[IP_MAXEXTRA];
+            const int nx = interpPortalTakeExtraRooms(xv, xp, IP_MAXEXTRA);
+            /* D583: a hole only where the PREVIOUS frame's display list drew the
+             * room and this one does not (the camera leaving it: the Dam tunnel).
+             * A room drawn in neither list is the game's own cull (distance /
+             * fog on the open Dam wall: 7-25 of them every frame turned every
+             * frame exact = 60 fps motion on a 90 Hz Deck); one this list does
+             * draw is not missing. Ground truth = the SPSEGMENT_BG_VTX bases the
+             * passes actually emitted, not the game's drawn-room table. */
+            int extra = 0, inCur = 0, neither = 0, prevTab = 0;
+            for (int k = 0; k < nx && k < IP_MAXEXTRA; k++) {
+                const uintptr_t v = (uintptr_t)xv[k];
+                const bool cur = std::binary_search(s_interp_rooms_pass.begin(), s_interp_rooms_pass.end(), v);
+                const bool prev = s_interp_rooms_prev_valid &&
+                                  std::binary_search(s_interp_rooms_prev.begin(), s_interp_rooms_prev.end(), v);
+                if (xp[k] == 1) {
+                    prevTab++;
+                }
+                if (cur) {
+                    inCur++;
+                } else if (prev || !s_interp_rooms_prev_valid) {
+                    extra++;
+                } else {
+                    neither++;
+                }
+            }
+            if (nx > IP_MAXEXTRA) {
+                extra += nx - IP_MAXEXTRA;   /* unseen: count as before */
+            }
+            if (nx > 0 && extra == 0) {
+                static int skiplog = 0;
+                if (skiplog++ < 12 || skiplog % 600 == 0) {
+                    sysLogPrintf(LOG_NOTE, "D583 REACH skipped frame %u (#%d): %d reached, %d in this DL, %d in neither DL (%d in prev room table)",
+                                 (unsigned)videoGetFrameCount(), skiplog, nx, inCur, neither, prevTab);
+                }
+            }
             if (extra > 0 && s_interp_mode == INTERP_BLEND && a[i] < 1.0f && !s_interp_fast &&
                 !GE_ENVFLAG("GE_INTERPREACH_OFF") && !interp_live("noreach")) {
                 s_interp_fast = true;
@@ -6244,14 +6515,39 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n, int ba
                 }
                 static int reachlog = 0;
                 if (reachlog++ < 12 || reachlog % 120 == 0) {
-                    fprintf(stderr, "D578 REACH frame %u: replay reaches %d undrawn room(s) at alpha %.2f -> exact presents\n",
-                            (unsigned)videoGetFrameCount(), extra, a[i]);
+                    sysLogPrintf(LOG_NOTE, "D578 REACH frame %u (#%d): replay reaches %d undrawn room(s) (%d left since the last frame, %d in this DL, %d in neither) at alpha %.2f -> exact presents",
+                                 (unsigned)videoGetFrameCount(), reachlog, nx, extra, inCur, neither, a[i]);
                 }
             }
         }
-        if (s_interp_mode == INTERP_BLEND && a[i] < 1.0f && !GE_ENVFLAG("GE_INTERPSET_OFF")) {
+        /* D583: a real cut (the camera jumped) shows exact. With modelviews
+         * drawn as loaded this is all the set-change check below was for; it
+         * runs only with mvblend (or an explicit GE_INTERPSET_PCT): counted on
+         * matrices, a crowd of animating guards still made 14% of Deck fight
+         * frames exact at a 60% limit. */
+        if (s_interp_cut > 0 && s_interp_cut >= s_interp_proj_ok && s_interp_mode == INTERP_BLEND && a[i] < 1.0f &&
+            !s_interp_fast) {
+            s_interp_fast = true;
+            if (!s_interp_why) {
+                s_interp_why = 2;
+            }
+            static int cutlog = 0;
+            if (cutlog++ < 12 || cutlog % 120 == 0) {
+                sysLogPrintf(LOG_NOTE, "D583 CUT frame %u (#%d): %d of %d projections jumped -> exact presents",
+                             (unsigned)videoGetFrameCount(), cutlog, s_interp_cut, s_interp_cut + s_interp_proj_ok);
+            }
+        }
+        if (s_interp_mode == INTERP_BLEND && a[i] < 1.0f && !GE_ENVFLAG("GE_INTERPSET_OFF") &&
+            (s_x_mvblend || GE_ENVSTR("GE_INTERPSET_PCT") != nullptr)) {
             int changed = s_interp_unmatched;
+            const bool shareProj = !interp_live("nomemo");
             for (auto& kv : s_interp_prev) {
+                /* D583: projections pair by nearest and may share a partner, so
+                 * unclaimed previous projections are not "vanished" geometry
+                 * (counting them made 71-100% of PC Dam frames exact). */
+                if (shareProj && (kv.first & 0x8000000000000000ULL)) {
+                    continue;
+                }
                 const std::vector<uint8_t>& tk = s_interp_taken[kv.first];
                 for (size_t j = 0; j < kv.second.size(); j++) {
                     if (j >= tk.size() || !tk[j]) {
@@ -6266,10 +6562,19 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n, int ba
              * whole frame exact. */
             int prevTotal = 0;
             for (auto& kv : s_interp_prev) {
+                if (shareProj && (kv.first & 0x8000000000000000ULL)) {
+                    continue;
+                }
                 prevTotal += (int)kv.second.size();
             }
             const int setMin = (int)fmaxf(GE_ENVF("GE_INTERPSET_MAX", 0.0f), GE_ENVF("GE_INTERPSET_MIN", 4.0f));
-            if (changed > setMin && changed * 100 > prevTotal * (int)GE_ENVF("GE_INTERPSET_PCT", 20.0f)) {
+            /* D583: with modelviews drawn as loaded (only the camera blends,
+             * mvblend off), an unmatched object costs nothing visually: this
+             * check is only for a real cut, which changes nearly everything (a
+             * cut also trips the projection turn gate). At 20% a crowd of
+             * animating guards made 30-50% of Deck frames exact (hold, jump). */
+            const float setPct = GE_ENVF("GE_INTERPSET_PCT", s_x_mvblend ? 20.0f : 60.0f);
+            if (changed > setMin && changed * 100 > prevTotal * (int)setPct) {
                 s_interp_fast = true;
                 if (!s_interp_why) {
                     s_interp_why = 2;
@@ -6290,7 +6595,9 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n, int ba
             }
             s_interp_clamp_active = true;
             s_interp_cnt_clamp++;
+            s_interp_cnt_late_soft++;
             s_interp_cur.clear();
+            record = true;
             s_ts_passes.clear();
             i = -1;
             continue;
@@ -6305,16 +6612,27 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n, int ba
             } else {
                 s_interp_cnt_turn++;
             }
-            /* Fast turn: start over with every present exact (see above). */
+            /* Every present exact (see above). D583: draw the exact image
+             * once (the last pass) and store it in every slot; redrawing all
+             * passes at alpha 1 drew the same image n times. This frame's
+             * matrices are already recorded (same display list). */
             for (int k = 0; k < n; k++) {
                 a[k] = 1.0f;
             }
-            s_interp_cur.clear();
             s_interp_fast = false;
             s_interp_last_exact = true;
+            s_interp_cnt_late_exact++;
             s_ts_passes.clear();
-            i = -1;
+            exact_all = true;
+            i = n - 2;   /* the loop's i++ makes it the last pass */
             continue;
+        }
+        if (exact_all) {
+            for (int k = 0; k < n; k++) {
+                gfx_opengl_interp_store((base + k) % GFX_INTERP_SLOTS, gfx_current_window_dimensions.width,
+                                        gfx_current_window_dimensions.height);
+            }
+            break;
         }
         const int slot = (base + i) % GFX_INTERP_SLOTS;
         gfx_opengl_interp_store(slot, gfx_current_window_dimensions.width, gfx_current_window_dimensions.height);
@@ -6354,6 +6672,17 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n, int ba
         const auto now = std::chrono::steady_clock::now();
         if (now - s_dg_t0 >= std::chrono::seconds(10)) {
             s_dg_t0 = now;
+            sysLogPrintf(LOG_NOTE, "D583 decisions: pre-softened %u, in-place exact %u, in-place softened %u, late exact %u, late softened (redrawn) %u",
+                         s_interp_cnt_pre_soft, s_interp_cnt_ip_exact, s_interp_cnt_ip_soft, s_interp_cnt_late_exact, s_interp_cnt_late_soft);
+            s_interp_cnt_pre_soft = 0;
+            sysLogPrintf(LOG_NOTE, "D583 projection memo: %u repeat loads, %u where the pairing gave a different camera",
+                         s_interp_pmemo_hit, s_interp_pmemo_diff);
+            s_interp_pmemo_hit = s_interp_pmemo_diff = 0;
+            s_interp_cnt_ip_exact = s_interp_cnt_ip_soft = s_interp_cnt_late_exact = s_interp_cnt_late_soft = 0;
+            if (s_interp_hid_entering > 0) {
+                sysLogPrintf(LOG_NOTE, "D583 entering rooms hidden in in-between passes: %u", s_interp_hid_entering);
+                s_interp_hid_entering = 0;
+            }
             if (s_ts_agg_n > 0) {
                 dg_log("D578 TRISTAT agg: %u in-between passes, emit<97%%: %u, emit>103%%: %u, net emit (ib-ex) %ld, net rej %ld, net cull %ld, net fog240 %ld, net fogfull %ld",
                        s_ts_agg_n, s_ts_agg_loss, s_ts_agg_gain, s_ts_agg_net, s_ts_agg_rej_net, s_ts_agg_cull_net,
@@ -6392,6 +6721,40 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n, int ba
     s_interp_record = false;
     s_interp_prev.swap(s_interp_cur);
     s_interp_have_prev = true;
+    if (s_interp_rooms_prev_valid && s_interp_rooms_pass != s_interp_rooms_prev) {
+        /* D583: every change of the drawn room set, with the rooms hidden in
+         * this frame's in-between passes (a room at the game's distance cull
+         * that leaves and re-enters the set would flicker). */
+        static int s_rs_log = 0;
+        if (s_rs_log++ < 800) {
+            char d[200];
+            int o = 0;
+            for (uintptr_t r : s_interp_rooms_pass) {
+                if (o < 150 && !std::binary_search(s_interp_rooms_prev.begin(), s_interp_rooms_prev.end(), r)) {
+                    o += snprintf(d + o, sizeof(d) - o, " +%05x", (unsigned)(r & 0xfffff));
+                }
+            }
+            for (uintptr_t r : s_interp_rooms_prev) {
+                if (o < 150 && !std::binary_search(s_interp_rooms_pass.begin(), s_interp_rooms_pass.end(), r)) {
+                    o += snprintf(d + o, sizeof(d) - o, " -%05x", (unsigned)(r & 0xfffff));
+                }
+            }
+            if (s_interp_hid_n > 0 && o < 160) {
+                o += snprintf(d + o, sizeof(d) - o, " | hidden");
+                for (int k = 0; k < s_interp_hid_n && o < 190; k++) {
+                    o += snprintf(d + o, sizeof(d) - o, " %05x", (unsigned)(s_interp_hid_ids[k] & 0xfffff));
+                }
+            }
+            d[o < (int)sizeof(d) ? o : (int)sizeof(d) - 1] = 0;
+            sysLogPrintf(LOG_NOTE, "D583 ROOMSET frame %u: %zu -> %zu:%s", (unsigned)videoGetFrameCount(),
+                         s_interp_rooms_prev.size(), s_interp_rooms_pass.size(), d);
+        }
+    }
+    {
+        const float softDeg = GE_ENVF("GE_INTERPFALLBACK_DEG", 1.5f);
+        s_interp_next_req = s_interp_turn_max > softDeg ? softDeg / s_interp_turn_max : 1.0f;
+    }
+    s_interp_hid_n = 0;
     s_interp_rooms_prev = s_interp_rooms_pass;
     s_interp_rooms_prev_valid = true;
     return n;
@@ -6407,7 +6770,18 @@ extern "C" void gfx_interp_present(int slot, int vsync) {
     gfx_wapi->swap_buffers_begin();
     gfx_rapi->finish_render();
     gfx_wapi->swap_buffers_end();
-    if (vsync) {
+    /* D583: under gamescope (Steam Deck) the post-swap glFinish made a
+     * present cost 3.3 ms (up to 14) on the thread that also draws: the worker
+     * picked up new frames 3.5-6 ms late and dropped presents. Without it 0.3
+     * ms and no drops (Deck A/B). The present grid runs from the reported
+     * refresh, so it no longer needs the swap-return clock. Kept elsewhere (the
+     * PC VRR fix relied on it). d578_live: "nofinish" / "finish" force it. */
+    static int s_gamescope = -1;
+    if (s_gamescope < 0) {
+        s_gamescope = getenv("GAMESCOPE_WAYLAND_DISPLAY") != NULL || getenv("SteamDeck") != NULL;
+    }
+    const bool skipFinish = interp_live("nofinish") || (s_gamescope && !interp_live("finish"));
+    if (vsync && !skipFinish) {
         gfx_opengl_interp_sync();
     }
 }

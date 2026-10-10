@@ -1292,6 +1292,10 @@ static pthread_mutex_t s_rwLock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t s_rwCond = PTHREAD_COND_INITIALIZER;
 static Gfx *s_rwTask = NULL;   /* submitted display list; NULL = worker idle */
 static uint64_t s_rwTaskViUs;  /* D578: g_lastViUs when it was submitted */
+/* D583: when the game submitted the task, and when the worker last posted
+ * SP/DP done: split a late frame into the game's own work, time the game was
+ * still waiting for our previous frame, and the worker's pickup delay. */
+static int64_t s_rwTaskSubmitUs, s_rwLastDoneUs;
 static int s_rwMode = 0;       /* 0 = undecided, 1 = worker, -1 = inline */
 
 /* D578: frame interpolation pacing (worker thread only; fast3d does the
@@ -1318,6 +1322,7 @@ static int s_ipWasOn;
  * ~8% of 120 Hz ticks with one present and a 16 ms hole: VRR flicker). */
 static int64_t s_ipTimes[IP_SLOTS];   /* due time per ring slot */
 static uint8_t s_ipIdx[IP_SLOTS];     /* position within its game frame */
+static double s_ipSim[IP_SLOTS];      /* D583: sim time each slot shows (prevS + alpha * dS), us */
 static int s_qHead, s_qLen;
 /* D583: one continuous present grid. s_gNext = the next grid point no frame
  * has taken yet; each game frame takes the next round(dS / period) points
@@ -1342,6 +1347,21 @@ static unsigned s_stFrames, s_stExactFrames, s_stPresents;
 /* D578 VRR cadence: present-gap histogram (<7, 7-9.5, 9.5-12, 12-20, >20 ms),
  * slots dropped unshown, ticks by slot count (1, 2, 3, 4+). */
 static unsigned s_stGap[5], s_stDrop, s_stSlotsN[4], s_stAnchor, s_stPull;
+/* D583 motion: sim-time step between consecutive presents, in grid periods:
+ * hold (< 0.25), short (< 0.75), ok (< 1.25), long (< 1.75), jump. Even
+ * present timing can still show uneven motion (a frame forced exact shows the
+ * same image twice: a hold, then a jump). */
+static unsigned s_stMot[5];
+/* D583: present cost (show + swap + finish): longest, and how many took over
+ * half a refresh (a swap that blocks holds the worker: the next game frame
+ * starts its draw late). */
+static double s_stSwapMax;
+static unsigned s_stSwapLong;
+/* D583: game-side split (see s_rwTaskSubmitUs): game work after its retrace /
+ * our previous done, time it was blocked by our previous frame, our pickup. */
+static double s_stGameSum, s_stGameMax, s_stBlockSum, s_stBlockMax, s_stPickSum, s_stPickMax;
+static unsigned s_stGameLong, s_stBlocked;
+static double s_stLastSim;
 static int64_t s_stLastPres;
 
 static int portInterpSwapDriven(void)
@@ -1382,6 +1402,17 @@ static void portRenderGfxTaskInterp(Gfx *dl, uint64_t viUs, int hz)
     const int64_t S = (int64_t)viUs;
     float alphas[IP_SLOTS];
     int n = 0;
+    /* D583: game-side split of this frame's submit delay (A - S). */
+    const int64_t subU = s_rwTaskSubmitUs, doneU = s_rwLastDoneUs;
+    const int64_t gStart = (doneU > S) ? doneU : S;
+    const int64_t gameUs = subU > gStart ? subU - gStart : 0;
+    const int64_t blockUs = doneU > S ? doneU - S : 0;
+    const int64_t pickUs = A > subU ? A - subU : 0;
+    s_stGameSum += (double)gameUs; if ((double)gameUs > s_stGameMax) s_stGameMax = (double)gameUs;
+    s_stBlockSum += (double)blockUs; if ((double)blockUs > s_stBlockMax) s_stBlockMax = (double)blockUs;
+    s_stPickSum += (double)pickUs; if ((double)pickUs > s_stPickMax) s_stPickMax = (double)pickUs;
+    if (gameUs > (tick * 3) / 4) s_stGameLong++;
+    if (blockUs > 0) s_stBlocked++;
 
     const int stale = !s_ipWasOn || s_ipCurS == 0 || S <= s_ipCurS || S - s_ipCurS > 4 * tick;
     if (stale) {
@@ -1438,6 +1469,13 @@ static void portRenderGfxTaskInterp(Gfx *dl, uint64_t viUs, int hz)
     if (s_gAcc < -1.0 || s_gAcc > 1.0) s_gAcc = 0.0;
     if (want > IP_SLOTS / 2) want = IP_SLOTS / 2;   /* a long hitch; the grid re-anchors below */
     n = want < maxN ? want : maxN;
+    /* D583: a frame that arrives a tick late (a stall on the game side) gets
+     * more grid points (3 at 90 Hz), and with a restart that was 6 passes and a
+     * 16 ms draw on top of the stall. Two passes keep it short. */
+    /* D583: a frame that arrives a tick late (a stall on the game side) gets
+     * more grid points (3 at 90 Hz), and with a restart that was 6 passes and a
+     * 16 ms draw on top of the stall. Two passes keep it short. */
+    if ((S - s_ipPrevS) > tick + tick / 2 && n > 2) n = 2;
     /* Nothing can be shown before this frame's passes are drawn. D583: a
      * frame's real draw time, not passes x pass cost: a turn-softened or
      * exact restart redraws its passes (about twice the estimate), and the
@@ -1550,12 +1588,24 @@ static void portRenderGfxTaskInterp(Gfx *dl, uint64_t viUs, int hz)
         const int slot = (base + j) % IP_SLOTS;
         s_ipTimes[slot] = times[j];
         s_ipIdx[slot] = (uint8_t)j;
+        /* An exact fallback inside gfx_interp_tick drew every pass at alpha 1. */
+        const double aj = gfx_interp_last_exact() ? 1.0 : (double)alphas[j];
+        s_ipSim[slot] = (double)s_ipPrevS + aj * (double)(S - s_ipPrevS);
     }
     s_qLen += filled;
     if (filled > 0) {
         /* Capped: a shader prewarm or level-load frame (50-100 ms) is not a
          * draw time, and learning it held ~40 ms of latency for seconds. */
         double drew = (double)(sysGetMicroseconds() - t0);
+        if ((S - s_ipPrevS) > tick + tick / 2 || (A - S) > (tick * 5) / 6 || drew > 0.5 * (double)tick) {
+            /* D583: a slow game frame (spawn-in drops): late from the game
+             * (dS > 1 tick, a large submit delay) or slow to draw here. */
+            static int s_slowLog = 0;
+            if (s_slowLog++ < 300)
+                sysLogPrintf(LOG_NOTE, "D583 SLOW frame %d: dS %lld us, submit delay %lld us (game %lld, blocked by us %lld, pickup %lld), draw %.0f us (%d passes)",
+                             g_framesRendered + 1, (long long)(S - s_ipPrevS), (long long)(A - S), (long long)gameUs,
+                             (long long)blockUs, (long long)pickUs, drew, gfx_interp_body_runs());
+        }
         if (drew > 0.4 * (double)tick) drew = 0.4 * (double)tick;
         s_ipDrawPk = drew > s_ipDrawPk ? drew : s_ipDrawPk - 0.05 * (s_ipDrawPk - drew);
         /* D578 (c): divide by the passes actually drawn (an exact restart
@@ -1613,11 +1663,24 @@ static void portRenderGfxTaskInterp(Gfx *dl, uint64_t viUs, int hz)
                          s_stFrames ? 100.0 * (double)s_stExactFrames / (double)s_stFrames : 0.0);
             sysLogPrintf(LOG_NOTE,
                          "D578 cadence: gaps <7:%u 7-9.5:%u 9.5-12:%u 12-20:%u >20:%u ms | dropped %u | "
-                         "slots/tick 1:%u 2:%u 3:%u 4+:%u | tick %.0f us | grid %.1f us, re-anchors %u, trims %u, draw peak %.0f us",
+                         "slots/tick 1:%u 2:%u 3:%u 4+:%u | tick %.0f us | grid %.1f us, re-anchors %u, trims %u, draw peak %.0f us | "
+                         "motion hold:%u short:%u ok:%u long:%u jump:%u | present avg %.0f max %.0f us, %u over half a refresh",
                          s_stGap[0], s_stGap[1], s_stGap[2], s_stGap[3], s_stGap[4], s_stDrop,
                          s_stSlotsN[0], s_stSlotsN[1], s_stSlotsN[2], s_stSlotsN[3],
-                         s_stFrames ? secs * 1e6 / (double)s_stFrames : 0.0, s_gPeriod, s_stAnchor, s_stPull, s_ipDrawPk);
+                         s_stFrames ? secs * 1e6 / (double)s_stFrames : 0.0, s_gPeriod, s_stAnchor, s_stPull, s_ipDrawPk,
+                         s_stMot[0], s_stMot[1], s_stMot[2], s_stMot[3], s_stMot[4], s_ipSwapEma, s_stSwapMax, s_stSwapLong);
+            s_stSwapMax = 0.0;
+            s_stSwapLong = 0;
+            if (s_stFrames > 0) {
+                sysLogPrintf(LOG_NOTE,
+                             "D583 game side: work avg %.0f max %.0f us (%u over 3/4 tick) | blocked by our previous frame: %u frames, avg %.0f max %.0f us | pickup avg %.0f max %.0f us",
+                             s_stGameSum / s_stFrames, s_stGameMax, s_stGameLong, s_stBlocked, s_stBlockSum / s_stFrames,
+                             s_stBlockMax, s_stPickSum / s_stFrames, s_stPickMax);
+            }
+            s_stGameSum = s_stGameMax = s_stBlockSum = s_stBlockMax = s_stPickSum = s_stPickMax = 0.0;
+            s_stGameLong = s_stBlocked = 0;
             s_stAnchor = s_stPull = 0;
+            memset(s_stMot, 0, sizeof(s_stMot));
             memset(s_stGap, 0, sizeof(s_stGap));
             memset(s_stSlotsN, 0, sizeof(s_stSlotsN));
             s_stDrop = 0;
@@ -1670,11 +1733,19 @@ static void portInterpPresentNext(void)
     const int64_t P = 1000000 / (hz > 0 ? hz : 60);
     s_stPresents++;
     s_ipSwapEma = s_ipSwapEma > 0.0 ? 0.95 * s_ipSwapEma + 0.05 * (double)(r - t0) : (double)(r - t0);
+    if ((double)(r - t0) > s_stSwapMax) s_stSwapMax = (double)(r - t0);
+    if ((r - t0) > P / 2) s_stSwapLong++;
     if (s_stLastPres != 0) {
         const int64_t g = r - s_stLastPres;
         s_stGap[g < 7000 ? 0 : g < 9500 ? 1 : g < 12000 ? 2 : g < 20000 ? 3 : 4]++;
     }
     s_stLastPres = r;
+    if (s_gPeriod > 0.0) {
+        const double st = (s_ipSim[k] - s_stLastSim) / s_gPeriod;
+        if (s_stLastSim != 0.0 && st > -1.0 && st < 8.0)
+            s_stMot[st < 0.25 ? 0 : st < 0.75 ? 1 : st < 1.25 ? 2 : st < 1.75 ? 3 : 4]++;
+        s_stLastSim = s_ipSim[k];
+    }
     if (portInterpSwapDriven()) {
         /* The swap returned at a vblank: that is the display clock. Track the
          * refresh period from gaps near one period (a missed vblank or an idle
@@ -1836,6 +1907,7 @@ static void *portRenderWorker(void *arg)
 
         pthread_mutex_lock(&s_rwLock);
         s_rwTask = NULL;
+        s_rwLastDoneUs = (int64_t)sysGetMicroseconds();   /* D583 */
         pthread_cond_broadcast(&s_rwCond);
         pthread_mutex_unlock(&s_rwLock);
         portPostEventForce(OS_EVENT_SP);   /* D134: must not be dropped */
@@ -1903,6 +1975,7 @@ void osSpTaskStartGo(OSTask *t)
         }
         s_rwTask = (Gfx *)t->t.data_ptr;
         s_rwTaskViUs = __atomic_load_n(&g_lastViUs, __ATOMIC_ACQUIRE);   /* D578 */
+        s_rwTaskSubmitUs = (int64_t)sysGetMicroseconds();   /* D583 */
         pthread_cond_broadcast(&s_rwCond);
         pthread_mutex_unlock(&s_rwLock);
         return;

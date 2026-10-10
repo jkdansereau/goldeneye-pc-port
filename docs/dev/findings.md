@@ -18935,7 +18935,7 @@ stage-pool release in port code; (b) verify the ordering with a GE_PCDUMP/credit
 click-skip run on Cuba. Confidence in symbolization: high; in the stale-bank
 mechanism: medium-low.
 
-## D583: 120 fps + VSync on G-Sync/VRR — black frames (fullscreen) and OLED VRR flicker from the interpolation present scheduler — FIXED on PC 2026-10-09; Deck 90 open
+## D583: 120 fps + VSync on G-Sync/VRR — black frames (fullscreen) and OLED VRR flicker from the interpolation present scheduler — FIXED on PC 2026-10-09; Deck 90 fixed 2026-10-09 (PC 120 re-check owed)
 
 **Report (maintainer, 2026-10-09):** at FpsCap 120 + VSync, whole-screen black
 frames for a refresh, occasionally (1-2 per Dam walk, also in the attract/cutscenes);
@@ -19064,6 +19064,85 @@ ROOMCHANGE brought guard-tower flicker back (entering rooms drawn with the
 current camera's scissor), and presents between passes made it worse (the game
 lost ticks: a swap that blocks under gamescope sat ahead of SP/DP done). Next
 step: a holistic review (local HANDOFF), not more point fixes.
+
+**Deck 90 fixed (2026-10-09, branch `feat/d583-deck90`, maintainer Deck by eye:
+"looks really good and feels pretty good").** The review found that presents
+were already even; the cost was redraws and the in-between images. Changes
+(`gfx_pc.cpp` interpolation, `interpportal.c`, `libultra.c` stats):
+1. **False turn detection (the main cost).** The turn gate measured the camera
+   offset on the projection *after* the far-clip widening, which alone reads as
+   ~0.16 deg, and divided it by (1 - alpha) floored at 0.05: a pass with alpha
+   just under 1 (the lag falls slowly) read as ~3 deg/tick and every such frame
+   was "softened" and redrawn from scratch (100-230 per 10 s). Now measured on
+   the blended projection before widening, and only where (1 - alpha) > 0.1 or
+   the offset is > 0.25 deg (float rounding in the angle is ~0.05 deg).
+2. **No full redraws.** An exact fallback draws the exact image once and stores
+   it in every slot (it drew n identical passes). A turn that needs softening is
+   applied at the frame's start from the previous frame's measured turn (a turn
+   is smooth); a frame is redrawn only when its own turn needs > 25% more. The
+   turn is often first seen on a later projection load (GE loads one per room),
+   so switching alpha in place mid-pass would tear between rooms; an in-place
+   switch is kept for the first load only (`noinplace` in d578_live = off).
+3. **Room scissor = union of the replayed box and the game's box.** The replay
+   alone clipped distant Dam guard towers on in-between presents (flicker that
+   depended on distance; `nounion` = replay box only). Rooms that enter the drawn
+   set and that the replay does not reach are hidden on in-between passes
+   (`nohide`); REACH holes are judged on display-list truth (a hole only if the
+   previous DL drew the room and this one does not); ROOMCHANGE only when the
+   replay did not run (from the parked WIP branch).
+4. **Projection pairing.** All projection loads shared one pairing bucket with
+   one-to-one claims; when the count changed (outside rooms seen from a guard
+   tower window coming and going) a load ran out of partners or paired with a
+   different kind of projection and its object was drawn at the wrong camera or
+   depth for one in-between present (the tower's wall alarm vanished; burst
+   capture, present 639). A projection now pairs with the nearest previous one
+   even if claimed, and a per-pass memo gives identical source projections the
+   identical blend (235-776 corrections per 10 s logged); `nomemo` = old.
+   Shared partners leave previous projections unclaimed, so projections are
+   left out of the set-change count (first PC 120 re-check: 23 "vanished"
+   projections per frame made 71-100% of Dam frames exact; after: 1%).
+5. **Present cost under gamescope.** The game itself needs ~0.15 ms per frame
+   on the Deck and is almost never waiting on us (new `D583 game side` line:
+   game work after its retrace / blocked by our previous frame / worker
+   pickup). The real cost was the post-swap `glFinish`: 3.3 ms per present (up
+   to 14) on the thread that also draws, so the worker picked up new frames
+   3.5-6 ms late and dropped up to 40 presents per 10 s in NPC-heavy areas.
+   Skipped under gamescope (`GAMESCOPE_WAYLAND_DISPLAY` / `SteamDeck`): 0.3 ms
+   per present, pickup < 1 ms, 0 drops (maintainer: "definitely an
+   improvement"). Kept on PC (the VRR fix relied on it); `finish` / `nofinish`
+   in d578_live force it. Side effect: swap-return gaps no longer measure the
+   real flip there (gamescope's stats pipe would).
+6. **Cut detection replaces the set-change check** while modelviews are drawn as
+   loaded (only the camera blends): an unmatched object costs nothing visually,
+   and counted on matrices a crowd of animating guards made 30-50% of Deck
+   frames exact (hold, jump; still 14% at a 60% limit). A frame is now exact
+   when most of its projection loads have no plausible previous partner (the
+   camera jumped). A first version that fired on any odd projection hit 8
+   consecutive frames; it now needs a majority. The matrix set-change check
+   runs only with `mvblend` or an explicit GE_INTERPSET_PCT (default 60% then).
+   Maintainer, Deck crowd fight: "good now".
+   A tried "tight budget" mode (<= 2 passes, no softened redraws while frames
+   ran late) made heavy areas worse (32-35% exact) and was removed.
+7. **Instruments:** cadence line + motion histogram and present cost; `D583
+   decisions` (pre-softened / in-place / late redraws); `D583 projection memo`;
+   `D583 ROOMSET` (room-set changes with hidden rooms, capped); `D583 SHRINK`
+   (replayed box < half the game's); `D583 SLOW`; all to ge007.log.
+
+**Deck result (Dam, 90 Hz, VSync):** draw peak 8-10 ms -> 3-5 ms; 88-90
+presents/s with 0-3% exact frames on the wall walk; motion histogram mostly
+`ok`. Remaining non-pacing items seen during the checks, present with every
+present exact (so not interpolation): the outside seen through a guard tower's
+window/doorway changes as its rooms leave/re-enter the drawn set, and on the
+Dam wall the grate decals vanish behind a sliding edge and the wall lighting
+shifts with view (ROADMAP). Both are faithful: also in v0.5.0, and the
+maintainer saw the exact same behaviour on 1964 (GEPD). Also seen: a game-side delay of ~14 ms on every
+other frame in some stretches (submit delay; present cost now logged to tell a
+blocking swap from game CPU time). PC 120 + VSync re-check (2026-10-09,
+windowed Dam, G-Sync): 120.0 presents/s, 99% of gaps 7-9.5 ms, 1% exact,
+motion `ok`. Seen after the cut-detection build (maintainer, Deck): the Dam truck
+can flicker briefly; Aztec M16 viewmodel flicker in some spots; rare dead-body
+flicker before fade-out (all unexplained, need captures). Owed: a per-level Deck pass and a 90 fps
+performance validation across levels (only Dam was exercised).
 
 **Dev words removed at close-out:** `blackcap`, `blackpix`, `nosync`, `nodue`
 (and `gfx_opengl_interp_black`). The `D578 cadence` stats line stays, now with

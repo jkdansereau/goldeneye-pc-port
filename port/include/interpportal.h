@@ -36,7 +36,9 @@ void interpPortalNoteProj(const float raw[4][4], const float blended[4][4]);
  * vertices base), (rl,rt,rr,rb) = the game's scissor in N64 pixels. When it
  * returns 1, *ol..*ob is the replacement (N64 pixels, left/top/right/bottom,
  * same clamping as bgScissorCurrentPlayerView). 0 = leave the scissor alone
- * (not a room scissor, no replay available, or replace == 0). In check mode it
+ * (not a room scissor, no replay available, or replace == 0). D583: 2 = a room
+ * scissor whose room the replay at this camera does not reach (the caller
+ * hides a room that just entered the drawn set). In check mode it
  * also runs the alpha = 1 comparison once per pass. */
 int interpPortalScissor(uint32_t seg14, float rl, float rt, float rr, float rb,
                         int replace, int *ol, int *ot, int *or_, int *ob);
@@ -47,7 +49,15 @@ void interpPortalCounts(unsigned out[8]);
 /* D578: rooms the replay reached at the interpolated camera that the game did
  * not draw (a hole risk); read-and-clear after a pass. interpPortalExtraCount
  * = replays that found any. */
-int interpPortalTakeExtraRooms(void);
+/* D583: rooms the last replay reached that the game did not draw for the
+ * current camera: returns the count; fills up to `max` vertex bases
+ * (SPSEGMENT_BG_VTX values) and whether the previous snapshot drew each
+ * (1 / 0 / -1 unknown). */
+#define IP_MAXEXTRA 64
+int interpPortalTakeExtraRooms(uint32_t *vphys, int *prevdrew, int max);
+/* D583: 1 when this pass ran the portal replay at a blended camera (then the
+ * REACH test above decides holes geometrically). */
+int interpPortalReplayedThisPass(void);
 unsigned interpPortalExtraCount(void);
 
 /* D578 L3 (holecap classifier): the replayed room scissors of the latest

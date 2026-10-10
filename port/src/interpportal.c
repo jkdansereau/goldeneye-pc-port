@@ -51,6 +51,7 @@
 #include "bg.h"
 #include "bondview.h"
 #include "port_math.h"
+#include "system.h"   /* D583: sysLogPrintf (Game Mode drops stderr) */
 #include "math_ceil.h"
 #include "interpportal.h"
 
@@ -1034,8 +1035,10 @@ static int s_world_have;
 static float s_non_raw[4][4], s_non_bl[4][4];       /* last pair that was not the room projection */
 static int s_non_have;
 static int s_replay_valid;
+static int s_replay_blend_pass;   /* D583: a replay at a blended camera ran in this pass */
 static RpCam s_cam;
 
+static unsigned s_cnt_shrink;   /* D583: replayed box < half the game's */
 static unsigned s_cnt_replace, s_cnt_gatefail, s_cnt_fullview, s_cnt_noroom, s_cnt_unreached, s_cnt_nocam, s_cnt_replays, s_cnt_nosnap;
 static unsigned s_chk_blend;
 static unsigned s_chk_frames, s_chk_bad, s_chk_lines;
@@ -1050,6 +1053,7 @@ void interpPortalPassBegin(const void *dl)
     s_world_have = 0;
     s_non_have = 0;
     s_replay_valid = 0;
+    s_replay_blend_pass = 0;
     s_note_have = 0;
     s_note_dirty = 0;
 }
@@ -1103,6 +1107,22 @@ static int rp_prev_game_rect(s32 room, bbox2d *out)
         return 0;
     }
     return 0;
+}
+
+/* D583: 1 = the snapshot one game frame before S drew `room`, 0 = it did
+ * not, -1 = that frame is not in the ring (or another level). */
+static int rp_prev_game_drew(s32 room)
+{
+    int i, j;
+    for (i = 0; i < RP_SLOTS; i++) {
+        const IpSnap *p = &s_ring[i];
+        if (!p->valid || p == S || p->frame + 1 != S->frame || p->portals != S->portals) { continue; }
+        for (j = 0; j < p->ndrawn; j++) {
+            if (p->d_room[j] == room) { return 1; }
+        }
+        return 0;
+    }
+    return -1;
 }
 
 static int rp_replay_index(s32 room)
@@ -1209,6 +1229,8 @@ static void rp_check_blend(const RpCam *cam)
  * the exact frame has wall. Counted per replay, taken by the pass loop. */
 static int s_extra_rooms;
 static unsigned s_cnt_extra;
+static u32 s_extra_vphys[IP_MAXEXTRA];   /* D583: vertex base of each extra room */
+static int s_extra_prev[IP_MAXEXTRA];    /* D583: previous snapshot drew it: 1 / 0 / -1 unknown */
 
 /* D578 L3 (holecap): (room, replayed scissor rect) of every room whose scissor
  * a blended pass actually replaced, grouped per replay (rp_replay_now bumps
@@ -1242,20 +1264,39 @@ static void rp_replay_now(void)
     s_cnt_replays++;
     if (++s_rec_id == 0) { s_rec_id = 1; s_nscis = 0; }   /* new replay: new record group */
     if (!s_cam.exact && S != NULL) {
+        s_replay_blend_pass = 1;
         for (i = 0; i < rp.nrooms; i++) {
             int l, t, r, b;
             if (rp_game_index(rp.rooms[i].roomid) >= 0 || !rp_box_ok(&rp.rooms[i].bbox)) { continue; }
             rp_rect(&rp.rooms[i].bbox, &l, &t, &r, &b);
-            if (r - l >= 3 && b - t >= 3) { extra++; }   /* ignore sub-3px slivers */
+            if (r - l >= 3 && b - t >= 3) {   /* ignore sub-3px slivers */
+                /* D583: the caller decides from the display lists whether it is
+                 * a hole (vertex base = the room's SPSEGMENT_BG_VTX value). */
+                if (extra < IP_MAXEXTRA) {
+                    const s32 room = rp.rooms[i].roomid;
+                    s_extra_vphys[extra] = (room >= 0 && room < MAXROOMCOUNT) ? S->vphys[room] : 0;
+                    s_extra_prev[extra] = rp_prev_game_drew(room);
+                }
+                extra++;
+            }
         }
     }
     s_extra_rooms = extra;
     if (extra) { s_cnt_extra++; }
 }
 
-int interpPortalTakeExtraRooms(void)
+int interpPortalReplayedThisPass(void)
 {
-    int n = s_extra_rooms;
+    return s_replay_blend_pass;
+}
+
+int interpPortalTakeExtraRooms(uint32_t *vphys, int *prevdrew, int max)
+{
+    int i, n = s_extra_rooms;
+    for (i = 0; i < n && i < max && i < IP_MAXEXTRA; i++) {
+        vphys[i] = s_extra_vphys[i];
+        prevdrew[i] = s_extra_prev[i];
+    }
     s_extra_rooms = 0;
     return n;
 }
@@ -1363,8 +1404,33 @@ int interpPortalScissor(uint32_t seg14, float rl, float rt, float rr, float rb,
         return 0;
     }
     ri = rp_replay_index(room);
-    if (ri < 0 || !rp_box_ok(&rp.rooms[ri].bbox)) { s_cnt_unreached++; return 0; }
+    if (ri < 0 || !rp_box_ok(&rp.rooms[ri].bbox)) { s_cnt_unreached++; return 2; }   /* D583: caller decides */
     rb2 = rp.rooms[ri].bbox;
+    {
+        /* D583: replayed box much smaller than the game's (a room the replay
+         * clips that the exact frame shows whole: suspected Dam tower flicker). */
+        extern int gfx_interp_live_has(const char *w);
+        const bbox2d *g = &S->d_bbox[gi];
+        const float ga = (g->max.x - g->min.x) * (g->max.y - g->min.y);
+        const float ra = (rb2.max.x - rb2.min.x) * (rb2.max.y - rb2.min.y);
+        if (ga > 64.0f && ra < 0.5f * ga) {
+            static int slog;
+            s_cnt_shrink++;
+            if (slog++ < 40 || (slog % 500) == 0) {
+                sysLogPrintf(LOG_NOTE, "D583 SHRINK frame %u room %d: replay %.0fx%.0f at (%.0f,%.0f), game %.0fx%.0f at (%.0f,%.0f)",
+                             videoGetFrameCount(), room, rb2.max.x - rb2.min.x, rb2.max.y - rb2.min.y, rb2.min.x, rb2.min.y,
+                             g->max.x - g->min.x, g->max.y - g->min.y, g->min.x, g->min.y);
+            }
+        }
+        /* D583: never tighter than the exact frame's box. The replay alone
+         * clipped distant Dam guard towers on in-between presents (they
+         * flickered with distance; maintainer Deck A/B: gone with the union, no
+         * overdraw seen). The lim clamp below still bounds it. "nounion" in
+         * d578_live = replay box only. */
+        if (!gfx_interp_live_has("nounion")) {
+            rp_rect_union(&rb2, g);
+        }
+    }
     if (rp_env("GE_INTERPPORTAL_UNION", &env_union)) {
         rp_rect_union(&rb2, &S->d_bbox[gi]);
     }
@@ -1384,10 +1450,10 @@ int interpPortalScissor(uint32_t seg14, float rl, float rt, float rr, float rb,
         if (rb2.min.y < lim.min.y) { rb2.min.y = lim.min.y; }
         if (rb2.max.x > lim.max.x) { rb2.max.x = lim.max.x; }
         if (rb2.max.y > lim.max.y) { rb2.max.y = lim.max.y; }
-        if (rb2.max.x <= rb2.min.x || rb2.max.y <= rb2.min.y) { s_cnt_unreached++; return 0; }
+        if (rb2.max.x <= rb2.min.x || rb2.max.y <= rb2.min.y) { s_cnt_unreached++; return 2; }
     }
     rp_rect(&rb2, ol, ot, or_, ob);
-    if (*or_ <= *ol || *ob <= *ot) { s_cnt_unreached++; return 0; }
+    if (*or_ <= *ol || *ob <= *ot) { s_cnt_unreached++; return 2; }
     s_cnt_replace++;
     rp_scis_record(room, *ol, *ot, *or_, *ob);   /* D578 L3: for the holecap classifier */
     if ((s_cnt_replace % 4000) == 1) {
