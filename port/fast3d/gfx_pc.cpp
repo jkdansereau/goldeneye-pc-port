@@ -1698,6 +1698,9 @@ extern "C" void viGetZRange(float* zrange);
 /* Cached float env-var, one-shot per call site (same pattern as GE_ENVFLAG in
  * envflag.h, which only covers booleans). NULL/empty -> the default. */
 extern "C" u32 videoGetFrameCount(void);   /* port/src/video.c */
+extern "C" float portNativeAspect(void);    /* port/src/video.c (D334) */
+extern "C" int current_menu;               /* game front-end state */
+#define GE_MENU_RUN_STAGE 11
 #define GE_ENVF(name, def) __extension__({ \
     static float _ge_envf_v = 0.0f; \
     static int _ge_envf_init = 0; \
@@ -6037,6 +6040,21 @@ static void gfx_frame_body(Gfx* commands, bool emit_overlay, Gfx** overlay_io, u
         gfx_rapi->clear_region(true, false, ox + cw, 0, tw - ox - cw, th);             /* right  */
         gfx_rapi->clear_region(true, false, ox, th - oy, cw, oy);                     /* top    */
         gfx_rapi->clear_region(true, false, ox, 0, cw, th - oy - ch);                 /* bottom */
+        /* Native widescreen: the canvas is the full window aspect, but the
+         * front-end screens (mission folder, file select, main menu) draw only
+         * their 4:3 core, so the canvas sides are never drawn and kept the
+         * previous screen (stale watch pixels). Outside a running stage those
+         * sides are TV-side area like the bars above: clear them. In a stage
+         * the 3D view covers the full canvas, so the no-clear stands. */
+        if (current_menu != GE_MENU_RUN_STAGE && portNativeAspect() > 4.0f / 3.0f + 0.01f) {
+            const int32_t core = (int32_t)lroundf(ch * (4.0f / 3.0f));
+            const int32_t side = (cw - core) / 2;
+            if (side > 0) {
+                const int32_t gy = th - oy - ch;
+                gfx_rapi->clear_region(true, false, ox, gy, side, ch);                /* canvas left  */
+                gfx_rapi->clear_region(true, false, ox + cw - side, gy, side, ch);    /* canvas right */
+            }
+        }
     }
     rdp.viewport_or_scissor_changed = true;
     rendering_state.viewport = {};
