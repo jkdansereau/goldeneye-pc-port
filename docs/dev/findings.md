@@ -16098,7 +16098,7 @@ Under PORT `struct image_entry` puts `dataoffset:24` in bits 0-23 (D67), so byte
 
 **NOT done (owed):** the full ~396-site census with per-site provenance classification (H real hazard / R ROM-address 32-bit / I integer-only / ?), the audit table `docs/dev/ABI-PTRCAST-AUDIT.md` (the agent that started it died before writing it), the `GE_HIGHARENA` high-address test mode, and review of #107/#108 (still the #108 range-check concern in ROADMAP §2). 185 pointer-cast warning sites remain in the touched files; many are intentional (`(s32)&ANIM_DATA_*` offsets, D34). Nothing was tested with an arena above 4 GB.
 
-**Status:** PARTIAL (part 1 landed; census and high-arena test build done 2026-10-03; full-game tier-1 sweep and the above-4-GiB tier owed).
+**Status:** PARTIAL (part 1 landed; census + tier-1 high-arena build done 2026-10-03; tier-1 all-level sweep 21/21 PASS 2026-10-05; **macOS campaign sweep 21/21 PASS 2026-10-08** — the above-4-GiB tier-2 hazards were *live-exercised* on Apple Silicon and did not fire; the u32-slot / `mema.c` / `initanitable.c` widenings remain owed as structural fixes).
 
 **2026-10-03: complete census + high-arena test build (batches 1-5).** Lead-planned, the mechanical edits applied by the local Qwen worker one prompt at a time, each lead-verified (diff, rebuild, runs).
 - **Census:** one machine-readable list replacing parts 1/2: 424 compiler sites (`-Wpointer-to-int-cast` 276, `-Wint-conversion` 102, `-Wint-to-pointer-cast` 46; prior tags carried forward for 385) plus 460 raw grep hits for the classes no compiler flags (sizeof copies, raw-offset aliases, address conversions, bit-31 tests, negated indexes, stride allocs, s32 sentinels, raw struct I/O). Local artefacts: `scratch/d441/` (sites_tagged.csv, invisible_hits.csv).
@@ -16136,6 +16136,8 @@ Under PORT `struct image_entry` puts `dataoffset:24` in bits 0-23 (D67), so byte
 **2026-10-01: #107 folded in.** The two sites from outside PR #107 (italoarruda), both confirmed by the census as REAL hazards for an arena at or above 2 GiB, are fixed with the PR's own `uintptr_t` arithmetic under `#ifdef PORT` (`#else` arms unchanged): `lightfixture.c` `lightFindVertexBaseForTri` (segment-14 vertex base `(s32)vertices + offset` re-cast to `Vtx*`) and `bg.c` `bgRoomCalcBB` (loop bound `(Vtx*)((s32)vertices + usize)` compared with a full-width pointer; above 2 GiB the loop never runs and the room keeps an inverted bounding box). Identical values with today's low arena; `-level_09` load smoke clean (rc=0, 0 red-zone hits). Read-side census (part 2, 403 `-Wint-conversion`/`-Wint-to-pointer-cast` warnings) is in the local note `docs/dev/notes/ABI-CENSUS-D441-PART2.md`; its model.c rows predate D457(c)(d) and need a re-run. **Also 2026-10-01:** `options.c` `draw_watch_controller` second-controller opaque path passed `(s32)(&table2)` (a stack address) into a `WatchContButtonPositions *`, the missed sibling of the D290 fix 60 lines above (census TOP-10 item 8); now `&table2` under `#ifdef PORT`. Read-side census re-run after D457(c)(d): 403 -> 320 warnings (model.c 65 -> 12, bondview2.c 27 -> 14; chr.c 190 = 31 distinct D34 initialiser lines). Same pass: `boss.c` main loop sent the stack-local `localGfxDoneMsg` address to `rspGfxTaskStart` through the `s32 rspReplyMsg` every frame (census TOP-10 item 8); now `(OSMesg)&localGfxDoneMsg` under `#ifdef PORT` (menu + `-level_09` smoke clean).
 
 **2026-10-05: tier-1 all-level sweep (P6, maintainer time slot).** The tier-1 build (`-DPORT_DRAM_V1_BASE=0x90000000`) ran against the default build on all 21 solo levels, including the Cuba ending cutscene. Gate = the tools_pc/golden recipe per level (seed `0x0123456789abcdef`, `20:START` intro skip, `GE_PCDUMP 900-1500:300`; Cuba = no input, `300-900:300`), ini pinned 640x480, then `tools_pc/framediff.py` with the per-level run-to-run limits verify.sh uses (1 % tol-2; Jungle/Surface 2 3 %; Cuba structural only). Driver: `scratch/d441/sweep2.py` (worktree), levels in parallel in isolated instance dirs (copied `data/`, pinned ini, `MasterVolume = 0`); ~5 min wall at 4-way. **Result: 21/21 PASS, 0 crashes; worst over-tol 2.38 % (Jungle) and 1.38 % (Surface 2), both under their 3 % limit; every 1 %-limit level <= 0.24 % (worst Silo 0.238 %, Egypt 0.173 %) = residual self-noise.** No fix batch was needed, so the abi ratchet stays at 389.
+
+**2026-10-08: macOS (Apple Silicon) full-campaign sweep — the tier-2 detector run.** With D594/D595 cleared the input + AI-anim blockers on the maintainer's M3 Mac (arm64, `PORT_ADDR_BASE` = 16 TiB: the *only* view available there, so every above-4-GiB tier-2 hazard is live on every allocation — the D595 class), all 21 solo levels (incl. the Cuba ending cutscene) were driven end-to-end over SSH. Gate per level = no `ge007.crash.log` + a full `GE_PCDUMP=900-1500:300` frame set (3/3), `GE_QUITFRAME=1502`, `GE_INPUTSCRIPT=20:START`, seed `0x123456789abcdef`, `GE_FAKE_DECK=0`, remote-side `perl alarm` watchdog (no coreutils `timeout` on macOS), one ssh session per level; one retry allowed on a D117 flake. Driver: `scratch/d441/macsweep.sh` (main checkout). **Result: 21/21 PASS, 0 crash logs, 0 flakes. Two runs: (a) the 9-level AI-dense/ending subset (Dam, Facility, Runway, Bunker1, Silo, Frigate, Bunker2, Aztec, Cuba), (b) the remaining 12 (Surface1, Surface2, Statue, Archives, Streets, Depot, Train, Jungle, Control, Caverns, Cradle, Egypt).** This is a crash/corruption *detector* for the tier-2 hazard class, not a pixel gate (no Mac goldens exist; the D441 framediff recipe is win/linux-only). A clean sweep means the hazards *did not fire during campaign play*, not that they are eliminated: the u32-slot stores, the `mema.c` widening (D453) and the `initanitable.c` heap slots are still owed structurally (a level that never grows the relevant allocation high won't trip them), and the `store-to-u32 vs arithmetic-only` per-site tag + `#108` range check stand. **D594 no-regression check (Windows, the `macos` tip):** the `actHeld` in-stage = RUN_STAGE-or-INVALID relaxation is un-gated (it also fixes forced `-level_NN` starts on base-0 platforms) — forced `-level_09`: 3/3 PCDUMP frames, 100 % non-clear, no crash, clean `GE_QUITFRAME` exit; menu start: frames render, rc=0, no crash. It is a no-op for normal menu play (`current_menu == RUN_STAGE`); Linux is the same code path and falls to the #131 CI sweep.
 
 **Measurement caveats (for future sweeps, all measured 2026-10-05):** (1) the 60-480 window the P6 prompt suggested is invalid — D117 intro-camera nondeterminism gives ~74 % px divergence between two seeded same-build runs there; the seeded golden window (900-1500) is the gate (self-noise in the golden window is well under the per-level limits; e.g. dam build-vs-build 0.01-0.04 % at tol 2). (2) The 60 Hz vsync-on pace is part of the recipe: uncap the frame rate (VSync=0/FpsCap=0) and the wall-clock 100 ms timers' tick alignment shifts, self-noise ~5 % px (tol 0). (3) `GE_DETERM=1` is NOT usable for this gate when uncapped: its pacemaker branch still services wall-clock timers, so self-noise is 33-35 % px at 900-1500 — D117 follow-up: virtualise the timers in determinism mode before trusting it for frame gates. Status: tier-1 sweep owed item CLOSED; remaining owed = the above-4-GiB tier (u32 slots widened / `portHostToN64`), `mema.c` widening (D453), `initanitable.c` heap slots, the remaining `-Wint-conversion`/`-Wpointer-to-int-cast` rows.
 ## D442 — Game.AllUnlocked reworked to a pure RAM override; save patch + D387 merge removed (2026-09-30)
@@ -19200,4 +19202,1586 @@ Measured with the new Deck harness (`tools_pc/levelbench.sh` + `deckrunner.sh`, 
 **Fix (`gfx_sp_tri1`):** mixed-w triangles are cull-tested with the homogeneous determinant det[x y w] (cross = -det). For all w > 0 its sign equals the shipped NDC cross (10,000/10,000 random triangles), so the all-in-front path is unchanged and still uses the NDC form verbatim; for mixed w it equals the old XOR flip exactly (17,561/17,561), without the x/w blow-up near w = 0. #150 stays fixed: its real fix was the D543 clip at the camera plane (3c3191c0); maintainer re-checked the Dam gate wall hug. `nohcull` in d578_live restores the D579 no-cull for A/B.
 
 **Seen during the A/B, not chased:** a very brief Bond viewmodel glitch twice on the `oldcull` build only (not seen on the final build); Cradle turrets' explosions may draw wrongly (ROADMAP note, not investigated).
+
+## D579: Address model unified into one header (D441 `portaddr.h` + the #95 `port_addr.h`) — DONE 2026-10-07 (macos branch)
+
+The macOS arm64 window model from #95 (danturn) and the D441/D573 DRAM-arena
+macros were two headers describing the same address space in different
+dialects (`PORT_ADDR_BASE` + image-relative `portN64ToHost` vs
+`PORT_DRAM_V1_BASE` + `portAddrIsMapped`). They are now ONE header,
+`port/include/portaddr.h` (the D441 name; #95's `port_addr.h` is
+superseded — re-applying #95 is a mechanical `#include` rename plus
+folding its two `portAddrIsInWindow` guard sites into `portAddrIsMapped`,
+which is the same check with the same call sites, src/snd.c +
+src/game/language.c):
+
+- `PORT_ADDR_BASE`: 0 on Windows/Linux/x86_64 macOS, `0x100000000000`
+  (16 TiB) on `__APPLE__ && __aarch64__` (native preprocessor macros,
+  mirroring platform.h's PLATFORM_MACOS/PLATFORM_ARM; the header stays
+  self-contained — no platform.h include, so it survives the asm
+  prepass and C++ TUs alike). `#ifndef`-guarded, overridable by -D
+  (the D441 high-arena flavour, ASan LowMem bases, the #95
+  `PORT_ADDR_BASE` cache var).
+- `PORT_DRAM_V1_BASE`/`PORT_DRAM_K0_BASE` are now `PORT_ADDR_BASE +
+  0x70000000UL` / `+ 0x80000000UL` (still `-D`-overridable): bit-identical
+  to the pre-unification literals on x86_64 (base 0), and one-line shifts
+  for arm64.
+- `portN64ToHost`/`portHostToN64` + `PORT_N64PTR` (from #95) declared
+  here; their `port_addr.c` implementation and `g_portImageBase` /
+  `g_portUseImageRel` / `portAddrInit` land with the #95
+  re-application. Identity at base 0: the image-relative path
+  round-trips the exact truncation D131 fixed.
+- CMake (Apple branch): the `dram_syms.S` prepass now needs NO
+  `-DPORT_DRAM_V1_BASE` default (the header self-detects; only the
+  GE_HIGHARENA_BASE flavour passes an override). `gen_macho_syms.py`
+  also strips C-style integer suffixes (`UL`, `ULL`, ...) from `.set`
+  expressions, so Apple's `as` never parses them.
+
+**Identity gate (Windows, x86_64, base 0):** build 218/218 rc 0;
+`tools_pc/verify.sh dam` PASS (worst_cell 1.15 < 3.0). Full 21-level
+sweep + 60-second level_09 run + Linux X220 build: owed with Task 4.
+**Mac gate:** `gcc -E -D__APPLE__=1 -D__aarch64__=1` on `dram_syms.S`
+emits `(0x100000000000 + 0x70000000)` `.set` lines that
+`gen_macho_syms.py` normalises to clean Mach-O; the real Apple `as`
+build on the <lan-address> Mac is the outstanding proof.
+| D579 | **Address model unified into one header: D441's `portaddr.h` arena macros + #95's `port_addr.h` window model (`PORT_ADDR_BASE`, `portN64ToHost`, image-relative encoding), with #95's `portAddrIsInWindow` folded into D573's `portAddrIsMapped`** — full `## D579` entry at file tail | DONE 2026-10-07 (macos branch; Windows identity gate: build + dam golden PASS; Mac `as` build owed) |
+
+## D580: D34 `ANIM_DATA_x` re-basing guard was `__x86_64__`-only — arm64 macOS link failed with hundreds of undefined `_ANIM_DATA_*` — FIXED 2026-10-07 (macos branch)
+
+`assets/animationtable_data.h` redefines the `ANIM_DATA_x` symbols as lvalues
+into `g_pc_animdata_base` (D34: the N64 `animationtable_data.c` segment links
+at VMA 0, so `&ANIM_DATA_x` is a segment offset and game code re-bases it;
+the PC form points at the loaded image base instead, and the N64 array
+definitions are not compiled on PC). The guard was `#if defined(__x86_64__)`,
+so the first Apple-silicon link fell through to the N64 `extern s32
+_ANIM_DATA_*` declarations and failed with hundreds of undefined symbols.
+Widened to `__x86_64__ || (__aarch64__ && __APPLE__)`: the arm64 image is
+loaded at the 16 TiB `PORT_ADDR_BASE` window, which is the same re-basing
+class, and `port/src/romdata.c` already sets `g_pc_animdata_base`
+unconditionally. Mechanical guard widening — no logic change, no N64-side
+change (rule 2's ABI/layout class).
+
+## D581: macOS arm64 SIGKILL at exec — the `-pagezero_size` link flag is x86_64-only (and the deployment-target floor probe is blind on macOS) — FIXED 2026-10-07 (macos branch)
+
+The first arm64 Mac binary was killed ~0.3 s after launch with no output and
+no port-side crash log: `rc=137` (SIGKILL) from the shell, before `main`
+rans. Cause: the CMake APPLE branch applied `-Wl,-pagezero_size,0x10000`
+unconditionally (inherited from #88, whose rationale is explicitly *x86_64*
+macOS — the 4 GiB `__PAGEZERO` default wastes virtual address space for the
+low-arena model). On Apple Silicon the kernel enforces a **4 GiB minimum**
+`__PAGEZERO` (the SVE ABI constraint); a smaller value makes `execve` fail
+outright, so nothing runs — not dyld, not the port's `crashHandler`, hence
+no log line. Reproduced in isolation: a six-line `printf` program linked
+with `-Wl,-pagezero_size,0x10000` exits 137 on the Mac, and the same
+program with the default pagezero runs. Fix: gate the flag to non-arm64
+Apple (`TARGET_ARCH` match `^aarch64$` keeps the default 4 GiB), which is
+also what the low-arena-vs-`PORT_ADDR_BASE` decision in D579 already keys
+on.
+
+Same block, second macOS-only trap: the deployment-target floor was chosen
+from `CMAKE_OSX_ARCHITECTURES`, which is **empty** in this build (the build
+targets the host arch), so an arm64 Mac took the 10.13 (Intel) floor and
+`ld` warned that the brew-gcc aarch64 runtime objects and the generated
+`.s` objects carry a newer floor than the linked one. CMake's own
+`CMAKE_HOST_SYSTEM_PROCESSOR` is *also* empty on macOS — its `uname -p`
+probe returns `unknown` there, the same class of blind arch probe as D515's
+stripped-env `PROCESSOR_ARCHITECTURE` — so the block now asks `uname -m`
+directly (bare name: there is no `/bin/uname` on macOS, and
+`execute_process` looks the name up in PATH) and takes the 11.0 (Big Sur,
+first arm64 release) floor on `aarch64`. Cosmetic (warnings only), but it
+keeps the floor honest for the shipped Mac bundle.
+
+## D582: `GE_MEMPOOL_CEILING` in `port/src/n64stubs.c` assumed the D441 base-0 arena — now keyed on `PORT_ADDR_BASE` — FIXED 2026-10-07 (macos branch)
+
+`port/src/n64stubs.c` caps the `-m` mempool size at
+`GE_MEMPOOL_CEILING = 0x70000000u + 0x700000`, i.e. "the top of the 8 MB
+V1 view minus a page", which is only meaningful when the arena sits at
+0x70000000 (D441's base-0 model). With `PORT_ADDR_BASE != 0` (arm64 macOS,
+D579/D581) the arena is at `PORT_ADDR_BASE + 0x70000000` and the ceiling
+must move with it, so the define is now `#if PORT_ADDR_BASE != 0`-guarded:
+base-0 platforms keep the literal `0x700000` offset byte-identically (the
+D441 comment stays true there), arm64 gets `+0x7FF000` — the top of the
+8 MB V1 mapping less 0x1000, consistent with `port/src/dram_syms.S`, which
+parks `animations_frame_buffer` at `PORT_DRAM_V1_BASE + 0x7FFD30`.
+
+## D583: mempool arena start is carried in 32-bit types end to end — arm64 macOS SIGSEGVs inside `inflate` at the arena-relative address (blocker for the #95 model re-application) — DIAGNOSED 2026-10-07, arena-start leg FIXED (see D584)
+
+With D581/D582 in, the Mac binary boots (video/audio/input init, ROM mapped)
+and then SIGSEGVs at fault addr `0x707FE8E2` — an *arena-relative* address:
+the live pointer would be `PORT_ADDR_BASE + 0x707FE8E2`. Backtrace
+(`ge007.crash.log`, port crash handler): `portThreadWrapper -> bossEntry ->
+bossInitMainthreadData -> langInit -> fileIndexLoadToBank -> load_resource ->
+decompressdata -> inflate (system zlib)`. The chain that loses the base:
+
+1. `port/src/dram_syms.S` — `_bssSegmentEnd = PORT_DRAM_V1_BASE + 0x50000`,
+   a full 64-bit committed address on arm64 (correct, mapped).
+2. `src/boss.c:264` — `start = PHYS_TO_K0(osVirtualToPhysical(&_bssSegmentEnd))`:
+   `osVirtualToPhysical` (`port/src/libultra.c:1425`) returns `u32`, and
+   `PHYS_TO_K0` (`port/shim/PR/R4300.h:25`) is `((u32)(x))` — two truncations
+   in the port layer.
+3. `src/boss.c:168` — `u32 start;` — the game-side carrier (the third
+   truncation). `src/memp.c` was already widened for its half of this
+   (D453: "arena start is a host pointer; carry it in `uintptr_t`, not
+   `s32`" — `mempCheckMemflagTokens(uintptr_t, s32)`), but the caller's
+   local never was, so every bank start handed back by
+   `mempSetBankStarts`/`mempAllocBytesInBank` is the relative
+   `0x7005xxxx`, unmapped on arm64 (the 4 GiB `__PAGEZERO` forbids the
+   base-0 view there — D581).
+
+This is the same class as D453 and D131 (pointer-width-driven truncation),
+but it is *not* a one-line widening: three carriers, one of them a game-file
+local, and the identical pattern recurs at the ~46 sites #95 carries
+`PORT_N64PTR`/`portN64ToHost` for. Fixing it belongs to the #95 address-model
+re-application (Task 4 of the macOS plan), not to a local patch — the
+`port_addr.c` implementation (`portN64ToHost`/`portHostToN64`,
+`g_portImageBase`, `g_portUseImageRel`, `portAddrInit`) is still not in this
+branch's tree (D579 declares the API in `portaddr.h`; the implementation
+lands with the re-application).
+
+**Gate record for the D580-D582 work (Windows identity leg):** build 250/250
+rc 0; `tools_pc/verify.sh dam` reports REGRESSION `worst_cell=3.106875`
+(2.4 % of pixels over tol, `maxchan=150`). The identical number reproduces
+from the main checkout's tip against the same `tools_pc/golden/dam/win` set,
+whose last regeneration is commit 4b710728 (the v0.5.0 fold-in) — the D565
+fog-distance floor and the D569/D570 crosshair changes postdate it. Stale
+goldens, not a D580-D582 regression; regenerating the win golden set is the
+prerequisite for a meaningful dam gate, and is owed with Task 4.
+| D580 | **D34 `ANIM_DATA_x` re-basing guard in `assets/animationtable_data.h` was `__x86_64__`-only: the first arm64 macOS link failed with hundreds of undefined `_ANIM_DATA_*`** — full `## D580` entry at file tail | FIXED 2026-10-07 (macos branch; mechanical guard widening, arm64 link clean) |
+| D581 | **macOS arm64 SIGKILL at exec: `-Wl,-pagezero_size,0x10000` (#88, x86_64 rationale) violates the kernel's 4 GiB minimum `__PAGEZERO` on Apple Silicon; plus the deployment-target floor probe is blind on macOS (`CMAKE_HOST_SYSTEM_PROCESSOR` empty there)** — full `## D581` entry at file tail | FIXED 2026-10-07 (macos branch; probe-confirmed; arm64 keeps the 4 GiB pagezero, floor 11.0) |
+| D582 | **`GE_MEMPOOL_CEILING` (`port/src/n64stubs.c`) hard-coded the D441 base-0 arena top; now `#if PORT_ADDR_BASE != 0`-keyed so arm64 gets the arena-relative ceiling and base-0 platforms keep the literal** — full `## D582` entry at file tail | FIXED 2026-10-07 (macos branch; base-0 identity by construction) |
+| D583 | **Mempool arena start is truncated to 32 bits at three carriers (`osVirtualToPhysical`, `PHYS_TO_K0`, `src/boss.c:168 u32 start`) so arm64 macOS banks live at arena-relative addresses -> SIGSEGV in `inflate`; blocker for the #95 address-model re-application** — full `## D583` entry at file tail | DIAGNOSED 2026-10-07 (macos branch; arena-start leg fixed as D584, rest owed with the #95 re-application) |
+| D584 | **Arena-start leg fixed (`src/boss.c`: PORT-only `uintptr_t start` + the direct committed address, D453 class); the next arm64 family is the D441 s32-held DRAM pointer slots (`initanitable.c` `expand_ani_table_entries`), whose `(uintptr_t)(u32)` zero-extend is base-0-only and needs `portN64ToHost`** — full `## D584` entry at file tail | PARTIAL 2026-10-07 (macos branch: Mac boot advanced `langInit` -> `alloc_load_expand_ani_table`; remaining sites owed with the #95 re-application) |
+| D585 | **PR #95 (macos branch) re-applied onto `release/v0.5.1` — the stale-base merge the macos track carried as a behind-`origin/macos` pull; 3-way over the v0.5.1 tree, resolved by signature (keep ours unless the D441 `(uintptr_t)(u32)` truncation needs theirs' `PORT_N64PTR` rebase; memp always theirs; D573 guards supersede theirs)** — full `## D585` entry at file tail | FIXED 2026-10-07 (macos branch) |
+| D586 | **Apple `gen_macho_syms.py --base` parse was dead code (undefined `args`), the shifted literals emitted bare (assembler "expected newline"), and the generated `.s` dir missing on a fresh macOS build dir — arm64 macOS build now completes and boots (self-test ALL PASS, 600+ frames, no SIGSEGV)** — full `## D586` entry at file tail | FIXED 2026-10-07 (macos branch) |
+| D587 | **macos sweep: 9 of the first 13 levels SIGSEGV at one site — `if_actor_able_set_on_path` derefs the raw N64 patrol-path address in the s32 `pathid` slot (ours' D441 zero-extend is base-0-only); adopted theirs' `PORT_N64PTR` rebase** — full `## D587` entry at file tail | FIXED 2026-10-07 (macos branch) |
+| D588 | **Windows x86_64 SIGSEGV (deterministic 3/3) in `texReadBits` under `lvlStageLoad`: the #95 `texSetBitstring` re-base maps the native worker-thread stack (low-32 in the D131 image-rel range `[0x40M,0x70M)`) onto the PE image; fix = full pointer-width arg (`u8 *`) + widen `rzipGetSomething()` to `u8 *` on the PORT build (N64-identity, Mac-neutral)** — full `## D588` entry at file tail | FIXED 2026-10-07 (macos branch) |
+| D589 | **macOS arm64: wide-pixel (32-bit RGBA / 16-bit) textures render as colourful static / confetti (the Surface 1/2 billboard trees) while x86_64 renders them correctly. The "pool holds the rev32" line is SUPERSEDED: the decode-time pool is 134/134 byte-identical Mac/Win (the writer side is clean); the rev32 happens at the *import* — fast3d's `gfx_tex_source_is_c_array` mis-classifies every DRAM/cart source as a C-compiled array on arm64 macOS (host/raw address-space mixup) and `gfx_tex_normalize_source` bswaps it. See D591 for the root-cause line + fix (`9c59cbe7`), now **Mac A/B verified** (carray=0, decoded texels no longer reversed). The frame still diverged (the "rock striping") from a SECOND cause, **D592** (initially framed as a GL-layer / NPOT `glGenerateMipmap` divergence, later CLOSED as a **non-issue** — a VHF-metric false-positive on natural rock grain; the sampler state + NPOT mip levels are byte-identical Win/Mac and the maintainer's live Mac look is clean). D589 is RESOLVED (both causes closed: D591 fixed, D592 non-issue).** — full `## D589` entry at file tail | RESOLVED 2026-10-08 (macos branch; byte order fixed+verified = D591; the SECOND CAUSE D592 is CLOSED as a non-issue — VHF-metric false-positive, sampler+mips byte-identical Win/Mac, maintainer live-look clean; NPOT guard + 82dbea9c reverted b80dcd08) |
+| D590 | **Windows x86_64 deterministic SIGSEGV in `load_bg_file` (bg-load worker thread, 4/4 incl. a plain run) — the D588 bug class at a different site: `load_bg_file` reads the stack `header` array (full-width host `bg_addr_t` on PORT) through `PORT_N64PTR`, which truncates to 32 bits and re-maps the worker-stack address onto the PE image (`fault = imagebase + (low32 − 0x40000000)`); fix = drop `PORT_N64PTR` for the full-width operands (`ptr_bg_data`/`ptr_bgdata_offsets`/`gptr_stan`) — plain casts, N64-identity; 5/5 Dam runs exit 0; `PORT_ADDR_STRICT` Dam run clean (path-coverage caveat)** — full `## D590` entry at file tail | FIXED 2026-10-08 (macos branch) |
+| D591 | **arm64 macOS fast3d mis-classifies every DRAM/cart texture source as a “C-compiled array” and byte-swaps it — the rev32 behind the D589 confetti. `gfx_tex_source_is_c_array` (`port/fast3d/gfx_pc.cpp`) stripped `PORT_ADDR_BASE` before comparing to host-space `PORT_DRAM_V1/K0_BASE` bounds; at `PORT_ADDR_BASE==0` the two spaces coincide (accidentally correct) but at 16 TiB (arm64 macOS) every in-window source falls through to the C-array default and `gfx_tex_normalize_source` bswaps it. Decode-time pool is 134/134 byte-identical Mac/Win; the reversal is import-time only. Fix = compare the host pointer directly (drop the subtraction), port-layer only, no-op at base 0. Win verified byte-identical (400/400 r-bins + PPM unchanged); **Mac A/B now verified** (carray=0, raw8 matches Win, rev32 gone).** — full `## D591` entry at file tail | FIXED + Mac A/B VERIFIED 2026-10-08 (macos branch; `9c59cbe7`) — byte order confirmed gone on the Mac; the remaining D589 scatter is the second cause D592 |
+| D592 | **arm64 macOS — the "rock striping" (the remaining cross-platform frame diff after the D591 byte-order fix) is a VHF-metric FALSE-POSITIVE, not a GL-layer defect. The CPU texel bytes, the GL sampler state, and the NPOT mip level counts are all byte-identical Win/Mac (the `GE_TEXSTATE` probe: the Metal backend builds the full NPOT mip chain, the aniso extension is present on both, and the NPOT rock texture gets min=trilinear/mag=linear/aniso=4 on both sides); a 0-pink scan confirmed D591 held; and the maintainer's live Mac look showed the Dam rendering clean (no visible striping, ammo counter not pink, F10 menu fine). The "most-striped" cell was smooth-shaded rock grain, not a periodic row-stripe. The NPOT `glGenerateMipmap` guard + companion single-level sampler fix (`9bed5904` / `82dbea9c`) were reverted as dead weight (`b80dcd08`, which also strips the `GE_TEXSTATE` probe).** — full `## D592` entry at file tail | CLOSED (non-issue) 2026-10-08 (macos branch; VHF-metric false-positive — sampler state + NPOT mip levels byte-identical Win/Mac, maintainer live Mac look clean, 0 pink; NPOT guard `9bed5904` + companion `82dbea9c` reverted `b80dcd08`; `GE_TEXSTATE` stripped; the genuine symptom was D591, fixed. The D592 live look was mouse-look-only due to D594) |
+| D593 | **Windows x86_64 — an occasional render-thread stall fired the kernel's "no frame rendered for N ms" watchdog (observed once, 8001 ms, on an NVIDIA RTX 5090 during a `GE_TEXDUMP`/`GE_TEXRAW` heavy-I/O debug run; pre-existing, NOT the D591 x86_64 no-op). Tracked, not yet root-caused (probe I/O load vs a genuine render-thread hang).** — full `## D593` entry at file tail | OPEN 2026-10-08 (Windows; single observation; repro + root-cause owed) |
+| D594 | **arm64 macOS — partial input: mouse-look (relative motion) + F10 work, but the mouse *buttons* (fire / aim) do not, and the cursor "exits" the window. `GE_KEYLOG` **disproved** the cross-thread-poll prime suspect (WASD + LMB reach both the main-thread pump and the scheduler-thread poll); the real gap was the `actHeld` mouse gate on `current_menu == RUN_STAGE` (a forced `-level_NN` start leaves `current_menu == INVALID (-1)`, so the mouse was never read) + the macOS `reconcileGrab` `windowFocused` gate. Fixed by matching PD's input model (in-stage = RUN_STAGE *or* INVALID; macOS grab = PD's MLOCK_ON, no focus gate).** — full `## D594` entry at file tail | **FIXED 2026-10-08** (macos branch; `actHeld` menu gate + macOS `reconcileGrab` focus gate → PD MLOCK_ON; LMB fire verified on the Mac; unblocked D595) |
+| D595 | **arm64 macOS — deterministic SIGSEGV in `modelSetAnimFrame` when an AI plays a hit/stagger/death animation (fire → `triggered_on_shot_hit` → `modelSetAnimation2`); the anim-table resolver `initResolveAnimTable` read the live `ptr_animation_table` host pointer as a truncated `(s32)`, dropping the 16 TiB `PORT_ADDR_BASE` on arm64 macOS → every `struck_anim` resolved to bogus low memory. §A1 live-host-pointer-truncation class (D588/D590/D591).** — full `## D595` entry at file tail | **FIXED 2026-10-08** (macos branch; read the base at full pointer width — identity on x86_64; verified no crash on the Mac) |
+| D596 | **the `win/` golden set predates D565/D569/D570, so `verify.sh` on the `macos` branch (and the main tip) reported a `REGRESSION worst_cell=3.106875` that is a stale reference, not a branch regression — the branch's Windows identity gate was unmeasurable. Recipe-side fix: regenerate the `win/` set from `e0a2d4b9` (pre-D581 tree; `scratch/wt-goldens`), `capture_p7.sh -p win` with LOWERCASE level names (the `golden_dump_for` case table is lowercase — `Dam` silently falls to the default window); `verify.sh sweep` 21/21 PASS.** — full `## D596` entry at file tail | **FIXED 2026-10-08** (macos branch; win goldens regenerated from `e0a2d4b9`, 21/21 PASS; recipe-side only, no game-code change; the linux/deck sets need their own re-capture round before any new cross-platform number is read) |
+| D597 | **GE_INPUTSCRIPT gains `MLB<n>`/`MRB<n>` (sustained mouse-button tokens, slot 0): the D337 harness could script mouse motion (MDX/MDY) but no mouse *button*, so the D595-class "fire at an AI" regression had no headless recipe and the D594 unblock (LMB reaches `IA_FIRE` in a forced-level start) was unverifiable headlessly. Port-only: the bit ORs into the polled `SDL_GetMouseState` mask in `inputComputePadSlot`'s harness block; the game's own mouse bindings drive it; no change when the env is unset; the `GE_KEYLOG` probe now logs the effective mask.** — full `## D597` entry at file tail | **FIXED 2026-10-08** (macos branch; Windows menu + forced-level keylog checks; Mac sweep-fire no-crash run + no-env no-op run; the live E1 LMB fire is the struck-animation ground truth; cmd-wrapper gotcha: direct PE launch from this MSYS shell drops `GE_*` env vars — wrap in `cmd.exe //c`) |
+| D598 | **arm64 macOS gameplay is "a bit choppy" on heavy levels (Cradle-class) — unmeasured (maintainer live observation, 2026-10-08). First clue: the port's per-300-frame blocks complete in 6–17 ms on the M3, so the CPU side is far faster than the frame budget — the chop is more likely display/swap pacing (Metal-backend swap interval / vsync / the scheduler's 60 Hz pacing assumption) than software-RSP throughput; a measurement plan (reproduce → block-time A/B vs Win → display-path bisect) is in the entry.** — full `## D598` entry at file tail | **RESOLVED 2026-10-08 by D600** (display-locked retrace tick; live playtest confirmation owed) |
+| D599 | **arm64 macOS: SIGBUS (signal 10) the moment a game controller is connected — `padTabPub` was declared `SDL_atomic_t` (4 bytes) but accessed through `SDL_AtomicGetPtr/SetPtr((void **)&padTabPub)` (8-byte atomic pointer ops). On arm64 the 4-byte-aligned object faults in the 8-byte atomic; on x86 it silently overlaps the adjacent `padTabSig`. Port-layer fix: declare it `void *`.** — full `## D599` entry at file tail | **FIXED 2026-10-08** (macos branch; Mac M3 re-run with a connected Xbox pad: menu + Dam clean, pad table rebuilds; Windows/Linux builds not re-run) |
+| D600 | **VSync-on frame pacing: the 60 Hz VI retrace tick is a free-running wall-clock pacemaker (16666 us, ~40 ppm fast) not locked to the display vblank, so its phase slides against the blocking swap (~7 min beat on a 60.000 Hz panel); when it lands in the render+swap window every frame is late, the tick gate skips, and fps stays at 40-50 until the phase slides back. Random start phase per launch = a restart re-rolls it. Port-layer fix: first-order phase lock of the tick to the swap-return time.** — full `## D600` entry at file tail | **FIXED + LIVE-CONFIRMED 2026-10-08** (macos branch; Mac M3: 11000-frame Cradle run flat 16.67 ms / swap-pace flat 13.6 ms, no creep; Windows: guard self-disables where the swap does not block, baseline unchanged; maintainer live play: the chop is gone, full campaign + 52k-frame session clean; resolves D598) |
+| D601 | **Long-session hang at stage load (macOS playtest, Archives): the active sound-state list (`D_800243E4.node`) became cyclic, so `sndSetSfxSlotVolume`'s walk in `lvlStageLoad` never ends (game thread live-spins, audio thread contends, watchdog fires, black screen). Cause: unsynchronised list mutation between the game thread and amMain — `sndSetupSound` read the free-list head BEFORE taking the interrupt section, and `sndUnlinkClearSound` mutated both lists with NO section.** — full `## D601` entry at file tail | **FIXED + LIVE-CONFIRMED 2026-10-08** (macos branch; `#ifdef PORT` guard, D152/D285 class; evidence = live lldb read of the hung process; maintainer full-campaign completion incl. Archives, no hang) |
+| D602 | **macOS end-credits SIGBUS: `bondviewRenderCredits` -> `textMeasure` faulted on `langGet()` result = bank + 0x721E08F2 (garbage slot offset in a loaded text bank), at the START of the credits in a ~1 h natural session; the same Cuba stage booted fresh (`-level_54`) renders the whole cast roll correctly on the Mac. ROOT CAUSE NOT FOUND — mitigated with an impossible-offset guard + one-shot diagnostic.** — full `## D602` entry at file tail | **MITIGATED 2026-10-08, OPEN** (macos branch; `langGet` returns NULL for offset > 1 MiB and logs the bank state once as `D602:`; needs one natural-flow re-trigger to diagnose) |
+| D603 | **arm64 macOS multiplayer (2P, stage 38) SIGSEGV in `modelSetAnimFrame` via `playerTick`: the player body-model animation pointer `anim` (an `s32` holding an N64-form address) was zero-extended `(uintptr_t)(u32)(anim)` — D441's base-0 tier — instead of re-based with `PORT_N64PTR`, so `modelSetAnimation` got the bare `0x707b2658`. §A1 s32-slot class, D587/D595 sibling.** — full `## D603` entry at file tail | **FIXED 2026-10-08, live confirmation owed** (macos branch; identity at PORT_ADDR_BASE==0; headless 2/3/4P + solo smoke clean but the death/firing-animation path is not reachable headlessly) |
+| D604 | **arm64 macOS multiplayer respawn SIGSEGV: `mp_respawn_handler` kept the spawn pad's `stan` in a `StandTile *` local (PORT) but three D441 casts `(uintptr_t)(u32)(start_stan)` truncated that 64-bit pointer to 32 bits, dropping the window base; `bondviewYPositionRelated` then dereferenced bare `0x7016ff30`. (My D603 audit had wrongly called these casts a no-op.)** — full `## D604` entry at file tail | **FIXED + LIVE-CONFIRMED 2026-10-08** (macos branch; maintainer 2P respawn OK; identity at PORT_ADDR_BASE==0) |
+
+## D584: arena-start leg fixed; next arm64 truncation family is the D441 s32-held DRAM pointer slots — PARTIAL 2026-10-07 (macos branch)
+
+The D583 chain is fixed at its game-side carrier instead of at the two port-side
+ones: `src/boss.c` now declares `start` as `uintptr_t` under `#ifdef PORT`
+(the N64 `u32` branch untouched) and takes the committed address directly,
+`start = (uintptr_t)&_bssSegmentEnd`, instead of the N64 round-trip through
+`osVirtualToPhysical` (returns `u32`) and `PHYS_TO_K0` (`((u32)(x))`).
+Identity at `PORT_ADDR_BASE == 0`: both expressions yield `0x70050000` for
+any address below 4 GiB, and the only other use of `start` is the `(u32)`-cast
+size operand, which truncates identically either way — so the Windows/Linux
+extent `(block - start)` is base-invariant and unchanged. This is the D453
+pattern ("arena start is a host pointer; carry it in `uintptr_t`, not `s32`")
+applied to the caller that D453 left behind; rule-2 class §A1 (pointer-width
+carrier), no behaviour change, no N64-side change.
+
+**Effect on the Mac:** the mempool banks are now committed addresses
+(`PORT_DRAM_V1_BASE + 0x50000` .. `+0x7FF000`, inside the 8 MB V1 mapping),
+`langInit` completes, and the run advances to the next family: SIGSEGV at
+`0x707B50E4` inside `alloc_load_expand_ani_table` (src/game/initanitable.c).
+
+**That family, named:** `expand_ani_table_entries` stores DRAM pointers in
+**s32 slots** (`animation_table_ptrs1/2`, `*var_v0`) and D441 fixed the
+dereference with `(struct anim_entry *)(uintptr_t)(u32)(*var_v0)` — a
+**zero-extend of the arena-relative value**, which is only correct while the
+arena sits below 4 GiB (D441's base-0 tier). On arm64 the slot must be
+converted with `portN64ToHost` (add `PORT_ADDR_BASE`), i.e. exactly the
+`PORT_N64PTR` territory of #95 — and the same shape recurs at the other
+tier-2 sites the D441 census logged as owed (`initanitable.c` heap slots,
+`mema.c`, the `struct player`/`struct hand` raw offsets in porting-notes §A1).
+The `port_addr.c` implementation is still not in this branch's tree, so those
+stay with the #95 re-application rather than being patched one cast at a
+time under a locally invented name.
+
+## D585: PR #95 (macos branch) re-applied onto release/v0.5.1 — the stale-base merge the macos track had been carrying as a 5-commit-behind origin/macos — FIXED 2026-10-07 (macos branch)
+
+The macos track's #95 (danturn's macos-branch model work: `port_addr.c`
+implementation, the D441 `PORT_N64PTR` rebase sites, the mema/front/etc.
+arm64 fixes) sat on a stale base (5 commits behind at the pull, 45 ahead /
+5 behind overall). Re-applied as a 3-way (`git apply -3`) over
+`release/v0.5.1 @ 72c4f4c0`: 23 files clean, 37 conflicted (~110 markers),
+resolved by signature: keep ours (v0.5.1) unless ours truncates an arena
+address through the D441 `(uintptr_t)(u32)(slot)` pattern — then adopt
+theirs' `PORT_N64PTR` rebase. Full-width base+offset carriers (ours' D457/D456)
+are Mac-safe and kept. memp.c always theirs (pool start/end need
+`portN64ToHost`; `poolAreaStart` is an N64 address carried from boss.c).
+The FlyingParticles buffer stays ours (static C array → real host pointer;
+rebasing a .bss address would truncate it). D573's `portAddrIsMapped`
+supersedes theirs' `portAddrIsInWindow` guards; theirs' TEMP D65
+`GE_D63` probe block dropped (v0.5.1 removed it). Header unified to the
+D579 one-header model (`portaddr.h`, not `port_addr.h`). Post-resolver
+mechanical fixes: boss.c include block + unclosed `#ifdef PORT` at the
+rspGfxTaskStart block, image.c duplicate dst16/dst8 arms (theirs'
+MACOS-TEXALIGN block declares all three at full width), mpmenu.c comma-
+expression `#ifdef` arms restored, model.c PROMOTE N64 arm restored
+(theirs' `portN64ToHost` landed in the wrong branch; PROMOTE is Mac-safe
+as-is: the zero-extension cancels through `diff`). Windows build verified
+clean (252 steps, fresh exe) before landing. Rule-2 class §A1 throughout
+(pointer-width carriers, address-carry fixes at the game-side carrier per
+D584's reasoning); no logic/behaviour change.
+
+## D586: Apple `gen_macho_syms.py --base` parse was dead code (referenced an undefined `args`) and the generated `.s` dir is missing on a fresh macOS build dir — FIXED 2026-10-07 (macos branch)
+
+Three build-layer fixes for the Apple path: (a) the `--base` branch in
+`scripts/gen_macho_syms.py` referenced `args` — the script has no argparse;
+replaced with a manual `sys.argv` parse (`base = int(argv[1], 0)`); (b) the
+`--base`-shifted literals were emitted bare (`10001049A390` — the assembler
+reads it as invalid, "expected newline"); now `0x`-prefixed; (c) the
+`cc -E -o` custom commands for `romassets_*_macho.s` / `dram_syms` fail on a
+fresh macOS build dir because `build-pc/port/src` doesn't exist yet — added
+`file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/port/src")` before the Apple
+custom commands. `dram_syms` is NOT `--base`d (it includes `portaddr.h` and
+uses `PORT_DRAM_V1_BASE + offset`, preprocessed); `romassets_u.s`'s 1762 raw
+cart-address `.set` lines are. Result: the arm64 macOS build completes and
+boots — self-test ALL PASS, ROM mapped, 600+ frames rendered, no SIGSEGV
+(the D584 ladder's endpoint cleared by D585's re-application).
+
+## D587: macos sweep — 9 of the first 13 levels SIGSEGV at the same site: `if_actor_able_set_on_path` derefs the raw N64 patrol-path address held in the s32 `pathid` slot — FIXED 2026-10-07 (macos branch)
+
+The arm64 sweep's first crash family is uniform: fault addrs `0x701b…`–`0x7021…`
+(N64 DRAM, unmapped on the Mac window) at `if_actor_able_set_on_path + 64`
+under `ai` → `chrlvActionTick` → `chrTick` → `propsTick` → `lvlRender`.
+`src/game/chraction.c` carried ours' D441 zero-extend `(struct patrol_path
+*)(uintptr_t)(u32)(pathid)` — base-0-only (the resolver kept ours because ours
+does not *truncate*, it zero-extends, which is only correct with
+`PORT_ADDR_BASE == 0`). Adopted theirs' rebase: `PORT_N64PTR(struct patrol_path,
+pathid)` (identity at base 0; `portN64ToHost` maps the DRAM slot into the
+window on the Mac; `pathid == 0` yields NULL, same as the old cast). Rule-2
+class §A1 (address-carry at the game-side carrier, per D584's reasoning).
+Windows build re-verified clean. Remaining `(uintptr_t)(u32)` D441 sites stay
+under the task-6 audit until the sweep reaches them.
+
+## D588: Windows x86_64 SIGSEGV in `texReadBits` (deterministic 3/3) — the #95 `texSetBitstring` re-base mis-maps the native worker-thread stack into the D131 image-rel range — FIXED 2026-10-07 (macos branch)
+
+Symptom: the worktree `ge007.x86_64.exe` (head c675ee99, post-#95 re-apply
+D585) SIGSEGVs deterministically (3/3) in a worker thread at
+`texReadBits` (`src/game/image_bank.c`) under `texInflateNonZlib` →
+`texLoad` → `texLoadFromDisplayList` → `lvlStageLoad`. Fault addrs are of the
+form `imagebase + (native_stack_low32 − 0x40000000)` — e.g. `0x161ccebc1`
+= `0x140000000 + (0x61ccebc1 − 0x40000000)` — i.e. inside the PE image but
+past its end (unmapped).
+
+Root cause: the #95 re-apply (D585) changed the `PORT` body of
+`texSetBitstring` from the D441 base-0 zero-extend `(u8 *)(uintptr_t)(u32)pos`
+to `portN64ToHost((u32)pos)`. The callers pass a **live host pointer** —
+texLoad's stack `compbuffer`, or the DRAM mempool cursor returned by
+`rzipGetSomething()` (itself `(s32)(uintptr_t)s_rz_nextin`, truncated to 32
+bits). On Windows the libwinpthread game/render thread's native 8 MB stack
+lives at `0x618d…`–`0x620d…`, whose low 32 bits fall **inside the D131
+image-relative encoding range `[0x40000000, 0x70000000)`**. `portN64ToHost`
+therefore re-maps that low-32 onto the PE image (`imagebase + (low32 − 0x40M)`),
+landing past the image's end → `texReadBits` dereferences an unmapped page
+and faults. The M2 re-base was correct for in-window (macOS) pointers, whose
+low 32 bits are genuine N64 offsets; it is wrong for a **native** (out-of-
+window) pointer that merely *collides* with the image-rel range.
+
+Fix (rule-2 §A1 pointer-width; N64-identity): take the argument at **full
+pointer width** on the PORT build and drop the truncate-then-re-base.
+`src/game/image_bank.{c,h}`: `void texSetBitstring(u8 *pos)` under
+`#ifdef PORT` (N64 keeps `s32 pos`; on MIPS pointer == s32 width), body
+`img_curpos = pos;`. `port/src/rzdecomp.c` + `src/game/decompress.h`:
+widen `rzipGetSomething()` to return `u8 *` (the live `s_rz_nextin` cursor)
+under `#ifdef PORT` so the cursor is not truncated to s32 before reaching
+`texSetBitstring` (N64 build keeps the s32 form in `src/game/decompress.c`,
+which is EXCLUDED from the PC build). Full width is identity at base 0
+(Windows/Linux) and, for an in-window pointer, identical to the old re-based
+value on macOS — so this is Mac-neutral and strictly correct on all three
+platforms.
+
+Also audited every other `portN64ToHost((u32) …)` M2 re-base in the tree: all
+the remaining ones (`memp.c`, `mema.c`, `model.c`, `chr.c`, `bondview*.c`,
+`chraction.c`, `initactorpropstuff.c`, `title.c`, `othermodemicrocode.c`,
+`language.c`) operate on *stored N64 u32 fields / DRAM addresses*, which is the
+correct M2 usage. `texSetBitstring` (and its `rzipGetSomething` feeder) were
+the only two that re-based a **live** host pointer.
+
+Verification: Windows build 251/251 clean; the previously-3/3-crashing
+`-level_33` (dam) run now passes `lvlStageLoad`, renders 300 frames, and exits
+0 on `GE_QUITFRAME` with no fault/backtrace. Mac build unaffected (in-window
+stack ⇒ D588 changes no Mac behaviour here). Cross-tag D131 (image-rel
+range), D441 (base-0 zero-extend), D585 (#95 re-apply that introduced the
+re-base).
+
+---
+
+## D589: macOS arm64 wide-pixel textures render as colourful static (Surface 1/2 billboard trees) — PARTIAL 2026-10-08 (macos branch; the rev32 / byte-order half is root-caused + FIXED + Mac-verified as D591; a SECOND cause — a GL-layer divergence (GL texture-object / mipmap / sampling, downstream of byte-identical fast3d texels; D592) — keeps D589 open, the rock striping remaining; the decode/normalize/D75-swap path and the glTexImage2D input are proven byte-identical Mac/Win)
+
+### Symptom
+
+Live user report on the macOS (arm64) build: the **Surface 1 / Surface 2
+billboard trees** (and, on the Dam, the rock-face textures) render as
+**colourful static / confetti** (green/purple/pink dithered noise, no tree
+structure) instead of the correct snow pines. Sky, ground, weapon and
+single-byte-format (CI4/CI8/I4/I8/IA8) textures render correctly on the Mac;
+only the **wide-pixel** (32-bit RGBA / 16-bit) textures garble. The x86_64
+(Windows) build renders the same scenes correctly.
+
+This is a *content* (byte-order) defect in the texels, **not** a geometry /
+billboard defect — the quads sit at the right place and size on both platforms
+(cf. D236, the closed billboard *wall/sheet* issue, which was a tiling /
+geometry problem, a different bug). It is also *Mac-only*: x86_64 is fine.
+
+### Evidence (all same-seed, same-level A/B; the Mac is at `c675ee99`, the
+Windows at `8bfc5a1b` — D588 is Mac-neutral so the texture code is identical)
+
+1. **Captures.** `mac-surface1-f900` = confetti trees; `win-surface1-f900`
+   = structured snow pines, same frame / camera / seed.
+2. **The TLUT is NOT the bug.** Aligning the two `GE_TEXI` import logs by
+   normalised N64 address (Mac addr = 16 TiB window base + off; Windows
+   base-0), every import with a real palette (`palfmt != 0`) carries the
+   **identical** `pal[0..3]` on both platforms. The palettes load correctly on
+   the Mac, so the garble is in the texel bytes, not the palette.
+3. **The texel bytes are byte-reversed on the Mac — proved on the first
+   import (r000), a clean per-32-bit-word reversal, not noise.** A fresh
+   single-frame Dam A/B (`-level_33`, `GE_RSEED=0x0123456789abcdef`,
+   `GE_INPUTSCRIPT=20:START`, `GE_TEXDUMP=1 GE_TEXRAW=1`) aligned by **import
+   sequence** (same seed + level ⇒ the common prefix of the two import lists
+   is 1:1). The very first 32-bit RGBA import — `r000_f3_s1_64x64`, N64 addr
+   `0x701994f8`, imported identically (same address, same format, same first
+   import) in both runs — is a **perfect 4096-byte per-32-bit-word reversal**
+   of x86_64's `texdump/r000`: mac `98 87 98 76 | bb a9 98 98 | dd cc bb ba
+   | ee dd cc bb | ed ff ff fe | …` vs win `76 98 87 98 | 98 98 a9 bb | ba
+   bb cc dd | cc cb dc ee | fe ff ff ed | …` (every one of the 1024 words
+   matches `mac[k:k+4] == reverse(win[k:k+4])`). These are *structured*
+   ramp/gradient texels, so this is real content, exactly byte-reversed —
+   not noise. Nine more aligned imports are clean `rev32` the same way (all
+   32-bit and 16-bit families).
+   **Caveat on the "other" bucket:** of the 99-tuple common prefix, **68 are
+   re-imports** (the same `(addr,fmt,siz)` appears >1× in the log) and are
+   imported at slightly different frames in the two runs, so their content
+   legitimately differs — they match under *no* transform and are **not**
+   evidence for or against a byte-order difference. The 10 clean-`rev32`
+   samples (incl. r000) are the single-import, same-moment subset and are the
+   meaningful signal.
+
+### Why this garbles (the D219 contract)
+
+`src/game/image.c` (D219 / M-113 / M-115): the runtime-decoded wide-pixel
+families have opposite byte-order contracts, keyed on GBI size:
+
+- **16-bit** (`import_texture_rgba16` / `import_texture_ia16`): read the pool
+  as *manually big-endian* bytes → the store must `bswap16` (`PORT_PIXEL16`).
+- **32-bit** (`import_texture_rgba32`, `port/fast3d/gfx_pc.cpp:896`): does
+  `PD_BE32()` on a **native** u32 load — it expects the pool to hold **native
+  host-order words** (`PORT_PIXEL32` = identity).
+
+On x86_64 (little-endian) the pool holds native-LE words, `import_texture_rgba32`
+applies `PD_BE32`, and the GPU gets the correct texels. The A/B shows the
+**arm64 pool holds the reversed (big-endian) order**, so after `PD_BE32` the
+arm64 GPU samples byte-swapped texels (R↔A, G↔B) → the colourful static.
+
+### Root cause (two candidates; the writing line is not yet pinned)
+
+`import_texture_rgba32` and `texReadUncompressed` (the `TEXFORMAT_RGBA32` /
+`RGB24` `dst32[x] = PORT_PIXEL32(px)` store) are *shared* code and run
+identically on both platforms, so the reversed pool must originate upstream:
+
+1. **(a) a big-endian write into the 32-bit pool on arm64.** Something in the
+   sidecar / asset pipeline lays the 32-bit texels down byte-reversed on the
+   16 TiB base. The sidecar load (`port/src/pccg.c:119 pccgLoadSidecars`) is a
+   byte-exact `fsRead`, so if it is the source it must be a mis-addressed read
+   (candidate 2).
+2. **(b) the source region is mis-addressed on the 16 TiB image-rel** (D131
+   class, the same family as D588): either the pccg sidecar is read from the
+   wrong in-window address, or the runtime bitstream (`texReadBits`,
+   `img_curpos`) points at a shifted region, so the decoder reconstructs
+   byte-reversed texels.
+
+### Next (concrete, owed)
+
+- Instrument the write: dump the *source* region bytes (before `import_*`)
+  for one 32-bit RGBA texture on **both** platforms — `GE_TEXDUMP_ADDR=<host
+  addr>` (host addr differs per platform: 16 TiB window on arm64, base-0 on
+  x86_64; take it from each run's own `GE_TEXI` log) — and compare. If the
+  source is already `rev32` → mechanism (b) (mis-addressed / byte-reversed
+  source); if the source is native-LE on both but the pool is `rev32` on the
+  Mac → mechanism (a) (a Mac-specific store) and the defect is the `dst32` /
+  sidecar write.
+
+- **BLOCKED (2026-10-08) — UNBLOCKED by D590 (2026-10-08):** the D589 A/B needs a working Windows `build-pc/` to
+  produce the Win-side rNNN pool dumps, but the Windows build now hits a
+  **new deterministic `load_bg_file` SIGSEGV** (`src/game/bg.c:897`,
+  `exe+0x729b`, bg-load worker thread, 4/4 incl. a plain run with no probe env
+  vars — so it is NOT the `GE_ZLIBDUMP`/`GE_D589POOL` probes and NOT a
+  `bg.c` change; the tree is clean at `eed6b774`). Two open hypotheses: a
+  build/reconfigure delta from the full 251-object rebuild (CMakeCache
+  regenerated) vs. the new `image_rel=1` path in `load_bg_file` (D579/D585
+  unification). Full state + investigation order:
+  `docs/dev/notes/HANDOFF-WIN-LOADBG-CRASH.md`. The Mac is also unreachable
+  (`ssh james@<lan-address>` timed out ×3).
+- Note: the arm64 **single-frame** run (`GE_PCDUMP=900:900 GE_QUITFRAME=901`)
+  crashes with a null-PC (`PC=0x0` SIGSEGV) on Surface 1/Dam at the
+  early-quit path — a *separate* defect to file (the full-sweep / full-boot
+  runs are unaffected); do not let it mask the texture diagnosis.
+
+**Offline L1/L2 leads (2026-10-08, `scratch/d589-dam/` dumps; the Mac is
+unreachable — no new A/B):**
+
+- **L1 (find the ASCII writer) — the ASCII tell is a false positive.** The
+  "ASCII runs" in the Mac r000 bin are the normal shape of 4-bit CI packed
+  pixel data: every byte holds two 4-bit palette indices, so most bytes are
+  printable ASCII, and adjacent pixels frequently share an index (repeating
+  byte pairs like `76 98 98 87 98 98 …`). The **Windows** r000 bin shows the
+  same character exactly. r000 is *not* being clobbered by non-texture
+  data; there is no second writer at this bin. The ASCII-run reasoning in
+  the D589 review is retired.
+- **Pairing check (before trusting any Mac-vs-Win bin comparison): the
+  import sequences have diverged.** Of 800 dump names per side, **464 do not
+  match** (the `WxH` suffix disagrees at the same rNNN index — e.g. r036 is
+  `48x32` on Mac vs `32x32` on Win), and of the 336 names that *do* match,
+  334 differ in content. Pairing by tdc index is invalid until the import
+  lists are aligned; any byte-level "rev32" comparison made on mis-paired
+  bins proves nothing.
+- **L2 (pool-cursor state) — 2026-10-08, both legs run: the pool state
+  MATCHES THROUGH LOAD 8; the allocator half is NOT yet retired.** A `GE_TEXP`-gated probe in `texLoad`
+  (image.c, after the pool write) dumps the pool cursors + the just-
+  written tex header for the first 8 loads, plus a `GE_SIZEOF` startup
+  line (`port/src/main.c`: struct tex/texpool + native scalar widths).
+  One-pass Mac script `scratch/mac_d589_onecmd.sh` (sync to `65d2eb5a`,
+  clean build, seeded Dam run `GE_TEXP=1 GE_SIZEOF=1 GE_RSEED=0x0123456789abcdef
+  GE_QUITFRAME=1500 GE_INPUTSCRIPT=20:START`, 640x480 ini; game exit 0,
+  no crash log — the D590 fix landed in the sync, so the Mac did NOT hit
+  the bg-load crash) vs the identical Windows run. **Every field of all
+  8 loads matches**: same texnum order (2106, 2084, 2085, 2088, 2089,
+  2098, 2099, 2100), same `bytesout` (3136/448), same `leftpos-start`
+  deltas (+3144…+17088, i.e. `bytesout+8` per load), same `end-rightpos`
+  deltas (−24…−192, 24 = PC `sizeof(struct tex)` per load, N64 16),
+  same fmt/maxlod/w/h per tex; `start/end` sit at identical offsets
+  (0x112050/0x1ae450) in each platform's DRAM view. **`sizeof` also
+  matches where it matters**: `struct tex`=24, `struct texpool`=32 on
+  both (the D457 widening); the only ABI-width difference is `long`
+  (8 arm64 / 4 x86_64), which neither struct contains. Artifacts:
+  `scratch/d589-dam/{mac-texp,win-texp1500}/`.
+  **Consequence: the pool/allocator state MATCHES THROUGH LOAD 8 — the
+  divergence is later in the sequence / at import-time reads. Not
+  retired, only not-yet-reached: the earlier 224/400 texdump-bin
+  `size_bytes` divergence happens later, so a full-sequence cursor sweep
+  (the raised `GE_TEXP` cap, self-determinism first — the loads run on
+  the bg-load worker thread, so a platform that differs from its *own*
+  second run makes every cross-platform diff meaningless) is owed
+  before L3 or any texdump A/B. If the first diverging load is found,
+  also check its decode for uninitialised-byte consumption (the 1×1
+  texnum=1608 zlib scratch showed stale stack garbage in bytes 1–31 —
+  a classic cross-platform difference source), before L3 (K0/V1).
+
+### D591 A/B result (2026-10-08) — the byte order is fixed; a SECOND cause (D592) keeps D589 open
+
+The D591 fix (`9c59cbe7`) was A/B'd on the arm64 Mac (back online at
+HEAD `25f92e09`). **The rev32 / byte-order defect is gone:** `GE_TEXN
+carray=0` on every probe line (was `1`), the Mac `raw8` bytes equal the
+Win baseline, and the decoded wide-pixel texels are no longer byte-reversed.
+So the *mechanism this entry was chasing* ("the pool holds the rev32",
+root-caused as the `gfx_tex_source_is_c_array` host/raw mixup in D591) is
+closed.
+
+**But D589 as a whole is NOT closed.** After the fix the Dam frame still
+diverges from Windows at **~31.8% of pixels** (was ~96% pre-fix), and the
+divergence is spread across the **whole 3D scene** (per-80px-cell 0–73%,
+worst in the sky-adjacent top-right), **not** localized to one texture or
+the HUD — and there are **no pink/magenta pixels on either side** in the
+HUD region, so the D219/M-114 "ammo HUD pink" class is not present. That
+broad-scatter signature (structurally-aligned geometry + HUD, wrong
+*content* scattered everywhere) points at a **second, distinct cause,
+filed as D592**: the two platforms import the same *set* of textures
+(decoded-shape multiset matches 1166/1167; the Mac has 10 fewer 16-bit/f2
+textures) but in a **different order** — the import streams are identical
+through r000–r098, then scramble. The rNNN texdump index is a per-run
+*positional* counter, so once the order diverges the rNNN-suffixed bins are
+not cross-platform-alignable and (if texture→object binding keys on import
+position) individually-correct textures land on different regions.
+Maintainer visual-sanity package: `scratch/d589-dam/ab3-mac/`.
+
+Cross-tag D219 (the wide-pixel byte-order contract), D159 (the sibling
+odd-row pre-swap class, `#ifdef PORT` no-op in `image.c`), D131 (image-rel
+range), D441 (the address model), D236 (the closed billboard *wall*, a
+different geometry bug), **D591 (the byte-order root-cause, now
+verified-fixed), D592 (the second cause — a GL-layer divergence, downstream of byte-identical fast3d texels; the initial import-order theory was a camera-dependent red herring, DISPROVEN — D589 stays open on this)**. The D589 "pairing check" above
+(464/800 name mismatch) is the same camera-dependent import-order effect, now retired as a red herring (see D592);
+
+## D590: Windows x86_64 deterministic SIGSEGV in `load_bg_file` (bg-load worker thread) — the bg-load path re-based a full-width host `bg_addr_t` through `PORT_N64PTR`, mapping the worker-thread stack header array onto the PE image — FIXED 2026-10-08 (macos branch)
+
+Symptom: the `macos` branch Windows build (tree clean at `eed6b774`, after a
+full 251-object reconfigure) SIGSEGVd **deterministically (4/4, incl. a
+plain run with no probe env vars)** in `load_bg_file`
+(`src/game/bg.c:897`, `exe+0x729b`, `mov 0x4(%rdx),%edx`), on the **bg-load
+worker thread** (`portThreadWrapper` → `bossEntry` → `bossMainloop` →
+`lvlStageLoad` → `load_bg_file`). Fault addr `0x0000000161ecfb74`; thread
+stack `0x614d0000..0x61cd0000`, `RSP=0x61ccbab8`. The last *working* run
+(`dam_win2.log`, exe built at `08c7246a`) predated the full rebuild; the
+crash blocked the D589 Mac-vs-Win texture A/B (it needs the Win-side rNNN
+pool dumps). Full state at the time: `docs/dev/notes/HANDOFF-WIN-LOADBG-CRASH.md`.
+
+Root cause: **the D588 bug class, at a different site.** `load_bg_file`
+holds the stage header in a local stack array (`s32 header[0x10]`) and
+publishes it as `ptr_bg_data = (bg_addr_t)header` — on the PORT build
+`bg_addr_t` is a **full-width `u8 *`** (D457). Line 897 then read the header
+through `((s32 *)PORT_N64PTR(void, ptr_bg_data))[1]`; under PORT
+`PORT_N64PTR` expands to `portN64ToHost((uint32_t)(expr))` — i.e. it
+**dropped the top 32 bits of a live host pointer and re-based the
+remainder**. The arithmetic is exact: the `GE_D590HDR` probe (below) shows
+`header = 0x61ecfb70` on the bg-load worker stack; low 32 bits
+`0x61ecfb70` fall inside the D131 image-rel window
+`[0x40000000, 0x70000000)`, so `portN64ToHost` remaps it to
+`imagebase + (0x61ecfb70 − 0x40000000)` = **`0x161ecfb70`** — the fault
+address `0x161ecfb74` is that value + 4, i.e. exactly the faulting load
+(`word[1]` of the header). The layout-shift of the full rebuild put the
+worker stack deterministically in the colliding range (D588 already
+recorded Windows worker stacks at `0x618d…`–`0x620d…`); the earlier
+working run sat outside it. The handoff's "disassembly puzzle" (faulting
+PC on the `image_rel==0` branch with `R8=1`) is immaterial — the fault
+address pins the cause; a tail-merged / mis-attributed PC is the likely
+explanation.
+
+Fix (rule-2 §A1 pointer-width exception, N64-identity): in
+`src/game/bg.c` `load_bg_file`, drop `PORT_N64PTR` wherever the operand is
+already a full-width host pointer and use the plain cast (a no-op under
+N64, where the macro is the identity and `bg_addr_t` is `s32`):
+- line 897: `((s32 *)ptr_bg_data)[1]` (`ptr_bg_data` = the stack `header`);
+- line 906-907: `(struct StanPrefixRecord *)gptr_stan` / `(u8 *)gptr_stan`
+  (`gptr_stan` is a host pointer per D457);
+- line 919: `data = (s32 *)ptr_bg_data` (reassigned from
+  `mempAllocBytesInBank`);
+- lines 939-957: `((s32 *)ptr_bgdata_offsets)[2..4]` (the same stack
+  `header`).
+Left in place (legitimate 32-bit N64 operands): line 3096
+(`SEGMENT_OFFSET(gdl[...].dma.addr) + (u32)vertices`) and every other
+`PORT_N64PTR` use whose operand is a stored N64 u32 field / DRAM address.
+Mechanism check (kept, `GE_D590HDR`-gated, one line): log
+`(uintptr_t)header` and its low32 at the `ptr_bg_data = (bg_addr_t)header`
+site; a correct run prints `low32=0x61ecfb70 in-window=1` on the Dam
+repro. If `in-window=0` ever appears while the pre-fix build still
+crashed, the D588-class diagnosis would be wrong.
+
+Verification (Windows, `scratch/wt-macos/build-pc`, `-level_33` (Dam),
+`GE_QUITFRAME=300 GE_RSEED=0x0123456789abcdef GE_INPUTSCRIPT=20:START`):
+- pre-fix: 4/4 SIGSEGV (`ge007.crash.log`, fault `0x161ecfb74` /
+  `0x161ccebc1` across runs);
+- post-fix normal build: **5/5 exit 0**, 300 frames rendered, orderly
+  `GE_QUITFRAME` quit, no FATAL/backtrace, `D590HDR header=…61ecfb70
+  in-window=1` confirming the collision mechanism;
+- `PORT_ADDR_STRICT` build (`build-pc-strict`): Dam run exit 0 with **zero
+  strict reports** besides the injected `GE_ADDRSTRICT_SELFTEST` negative
+  (proving the detector is live). Caveat: strict validates that a re-based
+  u32 maps to a *known N64 region*; a truncated live pointer whose low32
+  lands in-window (this bug class) passes it, so a clean strict run is
+  path-coverage evidence (Dam, 300 frames), not a proof that no other
+  full-pointer-through-`PORT_N64PTR` sites exist. The wide audit (all
+  `PORT_N64PTR` uses on full-width pointers) remains owed (D588 rule: only
+  stored N64 u32 fields / DRAM addresses may feed the re-base).
+- Platform scope: same defect class on the macOS build (an out-of-window
+  stack pointer there is benign because the window base is 0 and the low32
+  is the genuine N64 offset), but the plain cast is identity-correct on all
+  three platforms.
+
+Also fixed in the same commit: `port/src/port_addr.c` `PORT_ADDR_STRICT`
+build on Windows — the unconditional `#include <execinfo.h>` (POSIX-only)
+broke the mingw build; the include now matches the existing
+macOS/Linux guard on the backtrace block (Windows strict runs still log
+the bad address, without a native backtrace).
+
+Cross-tag D588 (the same bug class, `texSetBitstring`/`rzipGetSomething`
+sites — the canonical §A1 cross-tag for this defect), D457 (the
+full-width `bg_addr_t`/`gptr_stan` retype that made the operand
+full-width), D131 (the image-rel window), D441 (the address model), D589
+(the texture A/B this crash was blocking). §A1 cross-tag added to
+`docs/porting-notes.md` (incl. the fault-addr diagnostic tell:
+**fault addr == imagebase + (low32 − 0x40000000)** ⇒ a live host pointer
+was truncated and re-based).
+
+## D591: arm64 macOS fast3d mis-classifies every DRAM/cart texture source as a "C-compiled array" and byte-swaps it — the rev32 that makes the D589 pool render as static — FIXED + Mac A/B VERIFIED 2026-10-08 (macos branch; fix `9c59cbe7`; byte order confirmed gone on the Mac, but D589 stays open on the second cause, D592)
+
+### Symptom
+
+The D589 symptom (Surface 1/2 billboard trees + Dam rock faces render as
+colourful confetti/static on the macOS arm64 build, while sky/ground/CI
+textures and the *entire Windows* image are correct) was, by the time of
+this finding, **localized to a single line but the mechanism was still
+labelled "the pool holds the rev32" (unproven)**. A full-sequence A/B
+settled the mechanism:
+
+- **Decode-time pool is byte-identical.** `GE_TEXDUMP`+`GE_TEXRAW` on both
+  platforms: 400 import-time `r*.bin` dumps each. The 134 `d_nz_*.bin`
+  decode-time pool dumps are **134/134 byte-identical** Mac vs Win — the
+  writer/`rle_expand`/pool-store side is clean (the D589 "pool holds the
+  rev32" theory is wrong: the pool is correct).
+- **Import-time sources are a clean rev32 on the Mac only.** The
+  import-time `r*.bin` bins differ 347/350 on the common names, and the
+  wide-pixel classes are an *exact* 32-bit byte reversal: r000 (f3 64x64)
+  and r003 (f2 1x1) are **100% rev32** (Mac bin == `byteswap32` of the Win
+  bin, byte 0 onward); the 8-bit CI classes show the ~50% coincidence rate
+  you'd expect from single-byte texels. The GE_TEXN discriminator probe
+  (added in the same work, `port/fast3d/gfx_pc.cpp`, `GE_TEXDUMP`-gated)
+  shows the whole story on one line each side:
+
+  ```
+  Win: GE_TEXN[0] carray=0 raw8= 76 98 87 98 98 98 a9 bb ...  norm8==raw8
+  Mac: GE_TEXN[0] carray=1 raw8= 76 98 87 98 98 98 a9 bb ...  norm8=rev32(raw8)
+  ```
+
+  Same `raw8` (the pool bytes are identical), **different `carray` verdict**
+  → on the Mac `gfx_tex_normalize_source` bswaps every pool source; on
+  Windows it passes the raw pointer through.
+
+### Root cause
+
+`gfx_tex_source_is_c_array` (`port/fast3d/gfx_pc.cpp:834`) mixes two
+address spaces in one test. It stripped the window base first, putting
+`a` in **N64 raw space** (a pool pointer `0x1000701994f8` → `a =
+0x701994f8`), but the range bounds it compared against are
+**host-space** — `PORT_DRAM_V1_BASE`/`PORT_DRAM_K0_BASE` are defined as
+`PORT_ADDR_BASE + 0x70000000`/`+0x80000000` (`port/include/portaddr.h:86,89`).
+At `PORT_ADDR_BASE == 0` (x86_64/Windows/Linux) the two spaces coincide so
+the test is accidentally correct. At `PORT_ADDR_BASE == 0x100000000000`
+(arm64 macOS) they diverge by 16 TiB: `a = 0x701994f8` is **above** the
+cart window in raw space (`0x701994f8 > 0x20000000`, so the cart check
+fails) and far **below** the host-space `PORT_DRAM_V1_BASE =
+0x100070000000` (so both DRAM checks fail), so all three range checks miss
+and the function falls through to `return true` ("C-compiled array") for
+every DRAM and cart texture source. `gfx_tex_normalize_source` then
+builds a stable `PD_BE32`-swapped copy of each such source, and fast3d
+consumes the swapped copy — a clean rev32 of the whole wide-pixel texture
+pool. That is the D589 confetti (and the D219/M-114 "ammo HUD pink"
+symptom class).
+
+The K0→V1 mirror normalisation at `gfx_pc.cpp:1285` does it right (compares
+the host pointer against the host-space `PORT_DRAM_K0_BASE` directly, no
+subtraction); the C-array test was the one site that stripped the base.
+
+### Fix
+
+`port/fast3d/gfx_pc.cpp` `gfx_tex_source_is_c_array`: compare the **host
+pointer** directly against the host-space bounds (drop the
+`− PORT_ADDR_BASE`), and express the cart range as
+`PORT_ADDR_BASE + 0x10000000 … PORT_ADDR_BASE + 0x20000000`. Port-layer
+only (no `src/game` change); a plain no-op on the N64 build and on
+`PORT_ADDR_BASE==0`. Commit `9c59cbe7`.
+
+### Verification state (at commit time)
+
+- **Windows: no-op confirmed.** Rebuilt `build-pc` (x86_64, `ntsc-final`),
+  ran the seeded Dam with `GE_TEXDUMP=1 GE_TEXRAW=1 GE_PCDUMP=150
+  GE_RSEED=0x0123456789abcdef GE_QUITFRAME=1500 GE_INPUTSCRIPT=20:START`:
+  `GE_TEXN[0] carray=0` (unchanged), and all **400/400** import-time
+  `r*.bin` are **byte-identical** to the pre-fix capture (and PPM
+  `frame_000150` regenerated at the same size). Windows behaviour is
+  unchanged by the fix, as the `PORT_ADDR_BASE==0` no-op requires.
+- **Mac A/B — VERIFIED 2026-10-08 (Mac back online).** Clean arm64 build
+  at HEAD `25f92e09`, seeded Dam run (`GE_TEXDUMP=1 GE_TEXRAW=1
+  GE_PCDUMP=150 GE_RSEED=0x0123456789abcdef GE_QUITFRAME=1500
+  GE_INPUTSCRIPT=20:START`): **`GE_TEXN carray=0` on all 6 probe lines**
+  (was `carray=1` pre-fix) and the Mac `raw8` bytes now equal the Win
+  baseline byte-for-byte. The rev32 is gone. **But the D589 symptom is not
+  fully closed** — a *second, distinct* cause surfaced (a GL-layer divergence — GL texture-object / mipmap / sampling, downstream of byte-identical fast3d texels; **D592**; the initial "import-order" framing was a camera-dependent red herring, later DISPROVEN): the frame still diverges at
+  the pixel level (the rock striping; the exact `glTexImage2D` input is byte-identical Mac/Win; no pink/magenta on
+  either side in the HUD region — the D219/M-114 "ammo HUD pink" class is
+  *not* present; the HUD is clean). So **D591 (byte order) is
+  verified-fixed; D589 stays open on D592.** Maintainer visual-sanity
+  package: `scratch/d589-dam/ab3-mac/{d591_sbs_win_mac.png,
+  d591_diffmap.png, D591-AB-SUMMARY.txt}`. (The earlier "400/400 bins
+  byte-identical" was a *filename-based* match on the rNNN index; see D592
+  for why that comparison is unreliable once the import order diverges.)
+
+### Cross-tag
+
+D589 (the symptom this root-causes; its "pool holds the rev32" line is
+superseded by this entry), D219/M-114 (the "ammo HUD pink" symptom class
+— same rev32 mechanism), D441 (the host-address model / above-4-GiB tier
+whose D441 note sits on the very range this function tests), D457 / D131
+(the address-space model). §A1 cross-tag added to
+`docs/porting-notes.md` (diagnostic tell: a platform where
+`PORT_ADDR_BASE != 0` and a range test strips the base *before* comparing
+to host-space `PORT_DRAM_*` bounds ⇒ every in-window source falls through
+to the C-array default and gets bswapped).
+
+## D592: arm64 macOS — the "rock striping" (the remaining cross-platform frame diff after the D591 byte-order fix) — **CLOSED as a NON-ISSUE (VHF-metric false-positive), 2026-10-08.** The "stripes" were natural rock grain flagged by a crude high-frequency metric, *not* a GL-layer artifact: the CPU texel bytes, the GL sampler state, and the NPOT mip level counts are all **byte-identical Win/Mac**, and the **maintainer's live Mac look shows the Dam rendering clean** (no visible striping; ammo counter not pink; F10 menu fine). The NPOT `glGenerateMipmap` guard + companion single-level sampler fix (`9bed5904` / `82dbea9c`) were **reverted as dead weight** (`b80dcd08`); the genuine cross-platform symptom (pink HUD) was **D591 (fixed)**. 2026-10-08 (macos branch; the "second cause" that kept D589 open is resolved — see Close-out below)
+
+### Symptom
+
+After the D591 byte-order fix is verified on the arm64 Mac (D589 confetti
+rev32 gone; `GE_TEXN carray=0`; decoded texels no longer reversed), the
+same seeded Dam A/B still diverges from Windows at **~31.8% of pixels
+at frame 150** (down from ~96% pre-fix, but far from clean). The
+divergence is spread across the **whole 3D scene** (per-80px-cell 0–73%;
+worst in the sky-adjacent top-right), **not** localized to one texture or
+the HUD, and there are **no pink/magenta pixels on either side** in the
+HUD region (the D219/M-114 "ammo HUD pink" class is not present — the HUD
+is clean). Geometry + HUD are structurally aligned on both sides; what
+differs is the *texture content* scattered across regions.
+
+### Evidence (byte-level, 2026-10-08; keyed by the stable RAW source address, not rNNN)
+
+The rNNN "import-order" line above was a **red herring**: frame 150's
+camera pose already differs between the two runs (truck / hut / horizon /
+clouds all shifted), so the *visible* texture set — and hence the import
+*order* — differs for a benign reason. `tdc` is positional by construction,
+so rNNN is not a cross-platform key. The decisive test is the **decoded
+bytes, keyed by the stable RAW-space source address** (`orig_addr -
+PORT_ADDR_BASE`, the low-32 address the game uses), via two new
+`GE_`-gated probes (`GE_TEXN` now logs the `d75` verdict + `dxt0` +
+`rawaddr`; `GE_TEXDUMPROW=1` dumps the FINAL post-transform source bytes
+to `texdump/row_<rawaddr>_f<fmt>_s<siz>.bin`):
+
+- **The D75 odd-row swap never fires on either platform.** Every one of
+  the ~1170 imports is `carray=0` (a DRAM pool source, raw `0x70xxxxxx`)
+  and `d75=0`. D591 fixed `gfx_tex_source_is_c_array`, so the `d75_swap`
+  gate (which re-uses that classifier, `gfx_pc.cpp:1275`) is now 0
+  everywhere. The "alt-row / odd-row swizzle" hypothesis is therefore
+  **disproven** — there is no swizzle being applied or skipped.
+- **The decoded source is byte-identical cross-platform.** Of 141 unique
+  `rawaddr` row-bins per side, 112 share an address and are **100%
+  byte-identical (0 differ)**; the 29 Win-only + 29 Mac-only are the
+  *same content at different pool addresses* (the pool allocator placed
+  the 16-bit/`f2` textures differently) — by content hash the two
+  platforms have **exactly the same 128 unique texture blobs, 0 differ**.
+  The decode / `gfx_tex_normalize_source` / destride path is clean.
+- **The exact `glTexImage2D` input is byte-identical cross-platform.** The
+  `GE_TEXDUMP` GL-level PPMs (`gfx_opengl_upload_texture`, `tNNN_WxH_mipM`
+  = the post-expansion RGBA32 buffer handed to the driver, 400 per side)
+  match as a **multiset of (W,H,content): 400/400, 0 differ**.
+- **Conclusion:** fast3d produces byte-identical texels down to the
+  driver hand-off, yet the Mac renders the rock striped (maintainer
+  eyeball). The divergence is **downstream of the CPU texel data** — in
+  the GL texture-object build, `glGenerateMipmap`, or sampling (the
+  GL-driver / GPU path) — not in the decode/normalize/swap or
+  import-order logic.
+
+### Root cause — PINNED (HIGH confidence): Metal `glGenerateMipmap` on NPOT textures, trilinear-sampled
+
+The CPU-side input to `glTexImage2D` is proven byte-identical (below), so
+the striping is introduced by the GL backend. The backend is now identified
+and the responsible path narrowed by a 5-run ini A/B (2026-10-08):
+
+- **Backend.** `--debug-gl`: Mac = **Apple M3, GL 4.1 (Metal), vendor
+  Apple, GLSL 4.10** (Apple's deprecated GL core, Metal-backed); Win =
+  **NVIDIA GeForce RTX 5090, GL 4.6, GLSL 4.60**. The Metal path is the
+  divergent layer. (The earlier "ANGLE→Metal or Mesa" guess is corrected:
+  the Mac runs Apple's native GL 4.1 / Metal, **not ANGLE**.)
+- **Q1 (byte-exact upload, incl. alpha).** A `.rgba32` sibling dump of the
+  `glTexImage2D` buffer (added this turn, `GE_TEXDUMP`) shows **116/116
+  unique content blobs byte-identical Mac/Win, 0 platform-exclusive —
+  *including alpha*** (the RGB-only PPM check was a lossy proxy: 66% of
+  the sampled texels are non-opaque, so the alpha is real and it matches).
+  The upload is airtight.
+- **A/B (ini-only, 5 runs, one clean build).** Per-80px-cell *change* vs
+  the R0 baseline (TF=1 AN=4 FM=1 MSAA=2):
+  - **R4 MSAA-off (MSAA=1): 6.1%** and **R1 aniso-off (AN=1): 5.1%** →
+    MSAA and anisotropy are **exonerated** (near no-ops on the frame).
+  - **R2 nearest (TF=0): 9.1%** → the linear-filter path matters.
+  - **R3 all-off (TF=0 AN=1 FM=0 MSAA=1): 26.4%** → the **mipmap /
+    linear-filter sampling path is the dominant lever**, concentrated in the
+    same scene cells that differ from Win. No toggle *converges* the frame
+    toward Win (R3 is 34.6% vs Win, *worse* than R0's 28.4%) — expected,
+    since Win renders with filtering ON and the frame-150 camera also
+    differs (the P0 camera pin is owed for a clean pixel test). The A/B
+    localizes the *lever*, not a "fix" setting.
+- **NPOT (Q2).** The upload shapes include **6 NPOT sizes, 114/400
+  uploads, dominated by 32x48 (×61)** (plus 48x32, 32x33, 16x3, 64x17,
+  56x54). `glGenerateMipmap` on an NPOT texture is **undefined behaviour
+  in the GL 1.x contract (mips only on power-of-two)**; the Metal backend
+  evidently generates (or leaves) a bad chain and trilinear
+  (`GL_LINEAR_MIPMAP_LINEAR`) sampling of it reads as the row-shifted /
+  interleaved striping. The rock is almost certainly the 32x48 NPOT family.
+
+**Confidence: HIGH** that the striping is the Metal `glGenerateMipmap`-on-
+NPOT / trilinear-sampling path (byte-identical upload + the A/B exonerating
+MSAA/aniso + the dominant NPOT shape). **MEDIUM** that the *exact*
+mechanism is row-shifted generated mips (inferred from the interleaved
+visual + NPOT + A/B, not directly dumped — a per-mip `glGetTexImage` would
+close this).
+
+**What is not the cause** (ruled out by the byte comparison + A/B): the
+decode path, `gfx_tex_source_is_c_array` / `gfx_tex_normalize_source`
+(D591, fixed), the D75 odd-row swap (0 on both), destride, import ordering
+(benign camera effect), MSAA (6.1%), aniso (5.1%). Keep D589 open on this
+until the fix lands.
+
+**Base-space audit (2026-10-08, the "any other classifier?" sweep).**
+`grep` of `port/` for a strip-`PORT_ADDR_BASE`-then-compare-host-bounds
+pattern and for any other swap-gate: the *only* address-space classifier is
+`gfx_tex_source_is_c_array` (line 834) — the one D591 fixed — and the
+*only* alt-row/odd-row swap decision is `d75_swap` (line 1275), which
+re-uses that same (now-correct) classifier, so it is 0 for every DRAM/cart
+source. No other code path classifies a texture source by address space or
+gates an odd-row/alt-row swap. The `PORT_ADDR_BASE` uses in
+`port/src/{libultra,n64stubs,romdata}.c` are host-space *mappings* (add the
+base), not strip-then-compare. So the "alt-row swizzle" theory is dead not
+just because `d75=0`, but because there is a single swap gate and it is
+off; the striping has no fast3d-side origin — it is the Metal GL layer.
+
+### Next (concrete, owed)
+
+- **Fix (port layer, `gfx_opengl.cpp`) — IMPLEMENTED 2026-10-08 (`9bed5904`):**
+  a `GE_NPOT_NOGENMIP` guard skips `glGenerateMipmap` for non-POT textures,
+  so the sampler uses a single level (N64-faithful — the RDP only mip-mapped
+  POT). `GE_`-gated and **default-OFF**, so x86_64/Win (which tolerates NPOT
+  mips) is untouched by default. **Win A/B:** guard ON vs OFF changes 5.2%
+  of pixels, localized to the NPOT scene/rock cells (NVIDIA's NPOT mips were
+  only the grazing-angle shimmer the guard removes); the unset path is
+  code-identical to before.
+- **Companion sampler fix (`82dbea9c`):** the skip-only guard left the sampler
+  on a mipmap-aware min filter, so on Metal the (now-absent) mip levels read as
+  **black** — a Mac R0-off vs R1-on A/B showed a +5.5 % black-pixel regression
+  over the NPOT rock region (a cell went to solid 0,0,0). `set_sampler`
+  now, under `GE_NPOT_NOGENMIP`, queries the bound texture for a mip level 1
+  and forces the single-level (`MIPMAP_DISABLED`) min filter when it is absent.
+  POT textures (level 1 present) and the default-off path are untouched.
+- **Mac A/B NEGATIVE RESULT (2026-10-08, guard + companion):** rebuilt the
+  arm64 binary and A/B'd `GE_NPOT_NOGENMIP` off (R0) vs on (R1) on Dam
+  (`-level_33`, PCDUMP=150, pinned seed/input). The black regression is gone
+  (R1 black 3.63 % vs R0 3.65 %), **but the "rock-band" vertical high-freq
+  energy is UNCHANGED (11.16 → 11.17) — the guard does NOT clear the
+  striping.** Worse, the "most-striped" cell (per-cell vertical variance ×
+  sign-changes) has a **smooth** per-row-mean profile (40→…→90→back, R0≈R1),
+  i.e. a smoothly-shaded rock, *not* a periodic row-stripe. So (a) the
+  NPOT-mipmap → trilinear pin is **not supported** (removing the mip chain
+  changes nothing), and (b) this Dam frame-150 repro may not even show the
+  user's actual symptom (fine-grained noise on walls/snow, the D219/M-114
+  pink-HUD class). **The pin stands down; D592 re-pinning is owed via the P0
+  camera-pinned pixel test on a symptom-matching repro (snow walls / ammo
+  counter), not on Dam.** Visual package: `scratch/d589-dam/ab3-mac/npot_guard/`
+- **Confirm.** A camera-pinned frame (P0, owed) for a clean pixel test — now
+  the **critical** next step, since the guard A/B came back negative (the
+  mip chain is not the cause). If a per-mip `glGetTexImage` / `glGetTexLevel`
+  dump is wanted it should target the *actual* symptom repro (snow walls /
+  ammo counter), not Dam. A known Metal texture quirk would be reported
+  (report, not fix) if the cause is confirmed to be driver-side.
+- **Self-determinism** (worker-thread loads): still a good hygiene step,
+  but it is no longer on D592's critical path (the byte-level diff is
+  already pinned to the GL layer).
+- Do **not** fold this into D591 (byte order) — it is a distinct,
+  later-in-the-pipeline defect. Keep D589 open on this until the GL-layer
+  cause is pinned and the scene matches.
+
+Cross-tag D589 (the symptom this second cause keeps open), D591 (the
+byte-order fix that closed the rev32 half — it also closed the D75 gate,
+disproving the swizzle theory), D219/M-114 (the HUD-pink class, *not*
+present here). The rNNN "import-order" theory is retired as a red herring
+(camera-dependent), kept only as the tooling note in the evidence above.
+
+### Close-out (2026-10-08) — CLOSED as a non-issue; NPOT guard + companion reverted
+
+Three new data points (all 2026-10-08) close D592 as a **metric false-
+positive, not a GL-layer defect**:
+
+- **`GE_TEXSTATE` GL-state probe (added `de5a0fea`, stripped `b80dcd08`).**
+  The effective sampler state the port sets is **byte-identical Win/Mac**:
+  the NPOT rock texture gets `min=0x2703` (GL_LINEAR_MIPMAP_LINEAR =
+  trilinear), `mag=0x2601` (linear), **aniso=4**, `mmode=MIPMAP_LINEAR`, and
+  the aniso extension is present on **both** platforms. The **NPOT mip level
+  counts are also identical** (32×48→6, 48×32→6, 32×33→6, 56×54→6, 16×3→5,
+  64×17→7): the Apple M3 (Metal) backend **does build the full NPOT mip
+  chain** — it does not silently drop the mips. So neither the sampler
+  *state* nor the mip *chain* differs between platforms; there is no
+  GL-layer divergence to fix.
+- **Pink/magenta scan of frame-150 (both sides): 0 pink pixels on Win, 0 on
+  Mac** → the D219/M-114 "ammo HUD pink" class is not present; **D591
+  (the byte-order fix) held** — the genuine cross-platform symptom is gone.
+- **The maintainer's live Mac look (mouse-look across the Dam): "stuff looks
+  fine, ammo counter is fine, F10 menu is fine, what I can see is fine."**
+  No visible striping. The "most-striped" cell had already shown a *smooth*
+  per-row profile (rock grain, not a periodic row-stripe), so the VHF metric
+  was counting natural rock grain as "stripes."
+
+**Disposition.** D592 is closed as a **non-issue**: the "rock striping" was a
+false positive of the crude vertical-high-frequency metric on naturally-
+shaded rock, and every byte-level layer (CPU texels, GL sampler state, NPOT
+mip level counts) is byte-identical Win/Mac. **The `GE_NPOT_NOGENMIP` guard +
+companion single-level sampler fix (`9bed5904` / `82dbea9c`) are reverted
+(`b80dcd08`) as dead weight** — their motivation (a bad NPOT mip chain) is
+disproven and the guard A/B showed no effect on the rock region. The
+`GE_TEXSTATE` D592 probe is stripped in the same commit. The second cause that
+kept **D589** open is thereby resolved (its remaining diff was D592, now
+closed).
+
+**Caveat (honest scope):** the maintainer's look was **mouse-look only**
+(camera turn, no free walking) because of **D594** (a macOS partial-input bug
+— see below), so it is a *limited-vantage* confirmation, not a full-scene
+sweep. It agrees, however, with every byte-level test and with the smooth-
+per-row cell analysis, so the close stands. A full-scene headless camera
+sweep would be a nice-to-have, not owed.
+
+Cross-tag **D594** (the macOS partial-input bug that forced the mouse-look-
+only look), D591 (the byte-order fix that removed the real symptom), D589
+(closed on this), D219/M-114 (the HUD-pink class, confirmed absent).
+
+## D593: Windows x86_64 — an occasional render-thread stall fired the kernel's "no frame rendered for N ms" watchdog (observed 8001 ms) — OPEN 2026-10-08 (Windows; tracked from a single observation during the D591 verification; pre-existing, root-cause owed)
+
+### Observation
+During the D591 Windows verification (an `ntsc-final` build on an NVIDIA
+GeForce RTX 5090, GL 4.6), one run with the heavy-I/O debug probes enabled
+(`GE_TEXDUMP=1 GE_TEXRAW=1`, which `fopen`/`fwrite` hundreds of
+`texdump/*.bin` / `.ppm` / `.rgba32` files) **stalled the render thread for
+8001 ms** and the kernel's render-park watchdog logged **"no frame rendered
+for 8001 ms"** before the run recovered / was cut. The same run family
+otherwise exits 0 and N-1 of the batch were clean, so this is a flake, not a
+deterministic hang.
+
+### Context
+- **Pre-existing / not D591.** The D591 fix (`gfx_tex_source_is_c_array`) is
+  a no-op at `PORT_ADDR_BASE==0` (x86_64) — it cannot stall the render
+  thread. The stall was observed while D591 code was present, but the
+  mechanism is unrelated.
+- **Suspected trigger: the probe I/O load.** The `GE_TEXDUMP` /
+  `GE_TEXRAW` / `GE_TEXDUMPROW` family writes a large number of small files
+  on the render thread; a page-fault / disk-flush burst on a fast-GPU host
+  can exceed the watchdog threshold. If so, the stall is **probe-induced**
+  (a debugging-tool cost), not a real game defect — normal play (no `GE_`
+  probes) is unaffected.
+- **Alternative: a genuine one-off render-thread / GPU-driver stall** (a
+  D344-class `exit()`-during-GL-render interaction, or an NVIDIA driver
+  hiccup). This would be the more important case.
+
+### Next (owed)
+- **Reproduce in isolation:** a plain (no-`GE_`-probe) Win loop vs a
+  probe-heavy loop; record whether the "no frame rendered" watchdog only
+  fires with the heavy I/O. That separates probe-induced cost from a real
+  hang.
+- If probe-induced: document it as a known cost of the `GE_` dump family
+  (and, if cheap, batch the file writes or move them off the render thread).
+  If a genuine hang: root-cause the render-thread stall (D344 / driver) and
+  fix in the port layer.
+
+### Cross-tag
+D591 (observed during its Win verification; the fix is a confirmed x86_64
+no-op), D344 (the `exit()`-during-GL-render memory class the render-park
+watchdog guards). Not on the D589/D592 critical path (a Windows reliability
+flake, independent of the arm64 GL-layer work).
+
+## D594: arm64 macOS — partial input: mouse-look (relative motion) and F10 work, but mouse *buttons* (fire / aim) do not; the cursor "exits" the window — FIXED 2026-10-08 (macos branch; observed during the D592 live-look; root-caused + fixed via the `GE_KEYLOG` probe; unblocked D595)
+
+### Symptom
+While doing the D592 live Mac look (a **native** macOS Terminal.app launch of
+`ge007.aarch64 -level_33`), the Dam scene renders correctly, but the game is
+**look-only**:
+- **Mouse-look (relative motion) WORKS** — the camera turns with mouse
+  movement.
+- **F10 WORKS** — the F10 menu (pause/options) responds.
+- **WASD / arrow-key movement does NOT work** — the player cannot move.
+- **Mouse buttons (left/right click) do NOT work** — no fire / no aim-activate.
+- The cursor appears to **"exit" the window** (a relative-mouse-mode capture
+  issue).
+
+### Known (2026-10-08)
+- **Not an ssh-launch artifact:** it reproduces from a *native* macOS
+  Terminal.app launch (a proper GUI session), so it is not the
+  "ssh-launched window has no key focus" case.
+- The input code (`port/src/input.c`) is **standard SDL2** (keyboard + mouse +
+  gamecontroller via `SDL_INIT_GAMECONTROLLER`); the only `PLATFORM_MACOS`
+  code in `port/src/{input,system,video}.c` is image-base / exe-dir / time —
+  **nothing input-specific.**
+- Likely suspects (root-cause owed): (a) the SDL **relative-mouse-mode**
+  interaction on macOS — `input.c:1589-1590` explicitly sets
+  `SDL_HINT_MOUSE_RELATIVE_MODE_WARP=0` + `RELATIVE_SYSTEM_SCALE=0`, so the
+  cursor is not warped back to centre and drifts out ("exits"); (b) whether
+  SDL **keyboard** events are delivered at all (F10 works but WASD doesn't is
+  odd for a plain KEYDOWN stream — suggests either a per-key binding/mapping
+  gap or a focus subtlety); (c) mouse-*button* events being suppressed in
+  relative mode.
+
+### Root-cause candidate (structural, 2026-10-08)
+The game's keyboard/mouse **poll** (`SDL_GetKeyboardState` / `SDL_GetMouseState`
+in `inputComputePadSlot`, `input.c`) runs on the **scheduler thread**
+(`osContStartReadData → inputComputePad`, `input.c:767`). On macOS the
+render-thread SDL pump is **disabled** (`gfx_sdl2.cpp`: AppKit requires polling
+on the main thread, so `gfx_sdl_handle_events` returns immediately) and all
+SDL event delivery is **main-thread-only** — the main-thread pump
+(`videoPumpEvents`, `video.c`) handles the *events* (F10, ESC, window, mouse-
+button for click-to-lock) but **not** the held-key poll. So the scheduler-
+thread `SDL_GetKeyboardState`/`SDL_GetMouseState` may read stale/zero state
+that the main-thread pump is the only thing updating — which would explain why
+**F10 (an event on the main thread) works but WASD / mouse buttons (a poll on
+the scheduler thread) do not**, while relative mouse-look (a different, shared
+mechanism) still works. Prime suspect; `GE_KEYLOG` (below) confirms.
+
+### Root-cause (CONFIRMED 2026-10-08) — the cross-thread poll suspect is DISPROVEN; it was a menu-state gate
+
+The `GE_KEYLOG` probe (two Mac runs, `GE_KEYLOG=1 … -level_33`) **disproved** the
+structural cross-thread-poll suspect: WASD `SDL_KEYDOWN` **and** LMB
+`MOUSEBUTTONDOWN` both reach **both** the main-thread pump (`E main …`) and the
+scheduler-thread poll (`P sched A/W/S/D/LMB …`). So the poll *does* see the
+state. The "WASD does not work" line of the D592 live-look **did not
+reproduce** — the WASD poll reads fine on macOS.
+
+The reproducible defect is the **mouse *button*** actions (fire, aim). Root
+cause: `actHeld()` (`port/src/input.c`) gates the mouse-button read on
+`current_menu == GE_MENU_RUN_STAGE` (**11**). But a forced-level start
+(`-level_NN`, the standard capture/test path) leaves `current_menu` at
+`MENU_INVALID` (**-1**) and never transitions it to `MENU_RUN_STAGE` — so the
+gate was false and `SDL_GetMouseState` was never consulted, silently disabling
+every mouse-driven action. PD has **no such gate** (it reads the fire/aim
+buttons directly), which is why PD fires fine on the same trackpad. A second,
+secondary macOS gap: `reconcileGrab()` gated the cursor capture on
+`windowFocused`, but `FOCUS_GAINED`/`FOCUS_LOST` are unreliable on macOS
+(AppKit key-window; absent over ssh), so the click-to-lock could stay
+un-armed and the relative-look/grab would release (the "cursor exits" symptom).
+
+### Fix (2026-10-08, macos branch) — match PD's input model
+1. **`actHeld()`**: the in-stage test now matches the file-wide `menuMode`
+   semantics — `current_menu == RUN_STAGE || current_menu == INVALID` (not a
+   strict `== RUN_STAGE`). A real front-end menu is a specific `MENU_` id
+   (`menuMode` 1) and still stays a UI control; only the in-stage states
+   (RUN_STAGE or the forced-start INVALID) treat the mouse as a gameplay
+   button. This is exactly the PD model.
+2. **macOS grab = PD's MLOCK_ON**: on `PLATFORM_MACOS`, `captureArmed` defaults
+   to 1 (armed by default) and `reconcileGrab()` drops the `windowFocused`
+   gate (wants the grab whenever in-stage and no menu/aim-hold). The mouse is
+   locked in-stage like PD's `MLOCK_ON`; menus and aim-holds still free the
+   cursor. Non-macOS platforms keep the original click-to-lock unchanged.
+
+**Consequence:** once fire worked, it immediately exposed a *separate* arm64-only
+crash in the weapon-fire → AI hit-reaction animation path — filed as **D595**.
+
+### Probe (`GE_KEYLOG`) — IMPLEMENTED 2026-10-08 (port layer, two sites)
+Two env-gated, default-off loggers write to `./ge_keylog.txt` (validated on
+Windows): `geKeyLogEvent` in `video.c` logs each `SDL_KEYDOWN`/`KEYUP`/
+`SDL_MOUSEBUTTONDOWN`/`UP` on the **main thread** (`E main …`); `geKeyLogPoll`
+in `input.c` logs the scheduler-thread **poll**'s A/W/S/D + LMB/RMB on change
+(`P sched …`). Run it natively on the Mac (`GE_KEYLOG=1 ./build-mac/ge007.aarch64
+-level_33`), press WASD + click, then read the log:
+- `E main KEYDOWN` for W/A/S/D **present** but `P sched A/W/S/D` stays 0 → the
+cross-thread poll is the bug (scheduler thread never sees the main-thread
+  keyboard/mouse state). Fix: read the poll on the main thread (or pass the
+  state across), port-layer only.
+- No `E main KEYDOWN` for W/A/S/D (but F10's arrives) → a per-key
+delivery/focus issue (the window isn't the AppKit key window for regular keys).
+- `P sched` shows the keys but nothing moves → the keys→stick mapping is the gap.
+- `GE_KEYLOG` is registered in [`GE-PROBE-CATALOG.md`](GE-PROBE-CATALOG.md) as
+  **STRIP before main** (a one-off D594 diagnostic, no shipping value).
+- Cross-tag D592 (the D592 live look was mouse-look-only *because of* D594;
+  D592 is still closed on its own byte-level evidence).
+
+### Status
+**FIXED 2026-10-08 (macos branch).** Root-caused via `GE_KEYLOG` (cross-thread
+poll disproven; the real gap was the `actHeld` `current_menu` menu gate + the
+macOS `reconcileGrab` focus gate) and fixed by matching PD's input model
+(see Fix above). Verified on the Mac: LMB fire now reaches the input layer
+(`GE_CONT_G` set), relative-look + F10 unchanged, no crash; and the
+maintainer's **2026-10-08 live pass (Launch E)** confirmed mouse, keyboard
+and pad all work as expected on the Mac, matching Win/Linux. Unblocked **D595**
+(the arm64 AI-anim crash that firing then exposed — also fixed). Not blocking
+D592 (closed) or the D591 byte-order fix (verified).
+
+## D595: arm64 macOS — deterministic SIGSEGV in `modelSetAnimFrame` when an AI plays a hit/stagger/death animation — the anim-table resolver truncated the live `ptr_animation_table` host pointer to `(s32)`, dropping the 16 TiB base — FIXED 2026-10-08 (macos branch; §A1 cross-tag; unblocked by D594)
+
+### Symptom
+Once mouse fire worked (**D594** fixed), the first time a shot hit a guard and
+the guard played a hit / stagger / death-reaction animation, the game SIGSEGV'd:
+```
+#02 modelSetAnimFrame + 164
+#03 modelSetAnimation2 + 168
+#04 triggered_on_shot_hit + 1172
+#07 chraiDefaultWeaponFireHandler
+```
+arm64 macOS only — the identical fire → AI-anim path is clean on Windows and
+Linux (x86_64).
+
+### Root-cause
+`initResolveAnimTable()` (`src/game/initactorpropstuff.c`) resolves the
+`ModelAnimation *struck_anim` pointers of the `StruckAnim` reaction tables
+(`death_stagger`, and the `g_HitReactionTable[*].deathAnims / flinchAnims` via
+`initWeaponAnimGroups`). Each entry holds a small N64 ROM offset
+(`PTR_ANIM_*`, e.g. `0x1C`); the resolver adds it to the base of the loaded
+anim table, `ptr_animation_table` (`mempAllocBytesInBank(…, MEMPOOL_PERMANENT)`
+— a **live host pointer**).
+
+The PORT path read that base **as a truncated `(s32)`**:
+```c
+entry[-1].struck_anim = (ModelAnimation *)(uintptr_t)(u32)((*((s32 *)entries)) + (0, address));
+```
+On every `PORT_ADDR_BASE == 0` platform (Windows / Linux x86_64) the PERMANENT
+bank is s32-low (`0x70xxxxxx`), so the `(s32)` read is identity. On **arm64
+macOS** (`PORT_ADDR_BASE = 16 TiB`), `ptr_animation_table` is `0x10007xxxxxx`;
+reading it as `(s32)` keeps only the low 32 bits, so every resolved
+`struck_anim` landed in bogus low memory (`0x00007xxxxxx`). The first time
+`modelSetAnimation2` handed that garbage `ModelAnimation` to
+`modelSetAnimFrame` → `modelConstrainOrWrapAnimFrame` dereferenced
+`anim->unk07`/`anim->unk04` → SIGSEGV.
+
+This is the **§A1 live-host-pointer-truncation** class (D588 / D590 / D591):
+a stored/live host pointer fed through a `(s32)` (truncating) rebase. The other
+anim-resolution sites (`bondhead.c`, `bondview2.c`) already use a full-width
+`(uintptr_t)&ptr_animation_table->data` base; `initResolveAnimTable` was the
+one site still on the `(s32)` form.
+
+### Fix (2026-10-08, macos branch) — §A1 narrow exception (pointer-width misread; no logic/behavior change)
+Read the base at full pointer width and add the small N64 ROM offset as `u32`
+(the offset is never widened, per the §A1 rule):
+```c
+entry[-1].struck_anim =
+    (ModelAnimation *)((uintptr_t)(*entries).struck_anim + (u32)address);
+```
+`(*entries).struck_anim` reads the 8-byte `ptr_animation_table` value at
+full width. **Identity on every `PORT_ADDR_BASE == 0` platform** (the value is
+s32-low there, so the 8-byte read == the old 4-byte read); correct on arm64
+macOS.
+
+### Verification (2026-10-08, Mac)
+Rebuilt; `-level_33` at the Dam; LMB fire (now that D594 works) into a guard →
+the guard plays its hit/death animation, **no SIGSEGV**, no `ge007.crash.log`,
+frames advance. (Win/Linux unaffected by the change — identity read.)
+Plus the **maintainer's live pass (Launch E, 2026-10-08)**: real LMB fire at
+Dam guards (the E1 ground-truth hit-anim check) with **no crash and no
+`ge007.crash.log`** for the whole session; the `GE_KEYLOG` log shows the
+real `MOUSEBT-DOWN button=1` events on the main-thread side *and* `LMB=1`
+on the scheduler-poll side — the struck-animation path was exercised by hand,
+not just by the D597 scripted sweep-fire.
+
+### Status
+**FIXED 2026-10-08 (macos branch).** §A1 cross-tag: see the `porting-notes.md`
+§A1 catalogue (D595 entry — the `initResolveAnimTable` site of the
+`ptr_animation_table`-truncation class). Unblocked by D594 (mouse fire); this
+was the last input-blocker to a playable arm64 macOS build.
+
+## D596: the `win/` golden set predates D565/D569/D570 — the `macos` branch's Windows identity gate was unmeasurable; regenerated from `e0a2d4b9` (pre-D581 tree), 21/21 PASS — FIXED 2026-10-08 (macos branch; recipe-side only, no game-code change)
+
+**Symptom.** `tools_pc/golden/<level>/win` was last regenerated at `4b710728`
+(the v0.5.0 fold-in), i.e. before the D565 fog-distance floor and the
+D569/D570 crosshair changes. `verify.sh` against the stale set reports
+`REGRESSION worst_cell=3.106875` (limit 3.0) **from both the `macos` branch
+and the main checkout's tip** — a stale reference, not a branch regression
+(HANDOFF-MAC-TRACK-C §4). The consequence: the `macos` branch (whose
+D579-D584 edits are all identity at `PORT_ADDR_BASE == 0`) had *no working
+Windows pixel gate* — a Windows-side regression on that branch would be
+invisible.
+
+**Fix (recipe-side only):** regenerate the `win/` set from `e0a2d4b9` (the
+D580 commit — the top of the chain *before* the branch's own Apple/guard
+edits D581/D582/D584; D579/D580 are identity on Windows at base 0, so the
+reference keeps the current release-line look — D565/D569/D570 included —
+while staying independent of the branch's edits). Worktree `scratch/wt-goldens`
+(`git worktree add` at `e0a2d4b9`, `data/` junction to the main checkout),
+`./build-pc.sh ntsc-final`, then `tools_pc/capture_p7.sh -b build-pc -p win
+-j 2` with **lowercase level names**. 63 frames, every level rc=0
+(dam 1500-1700:100, frigate/surface2/streets/depot/cradle 1000-1400:200,
+cuba 300-900:300 `SNONE`, the rest 900-1500:300 — per `golden_dump_for`).
+
+**Gotcha (cost one re-capture):** `capture_p7.sh`'s windows come out of
+`verify.sh`'s `golden_dump_for`, whose case table is **lowercase**
+(`dam`, `frigate|...`, `cuba`). Passing `Dam:33` / `Cradle:41` ... silently
+fell through to the default `900-1500:300` window for every level — the
+capture log's per-level `window=` line is the only tell. Lowercase names
+are also what the golden folder names are.
+
+**Verification (2026-10-08, Windows, `macos` tip `43542455`):**
+`./tools_pc/verify.sh sweep -j 2` over all 21 levels: **21/21 PASS** —
+worst structural cell 8.44 (streets, cell-mean units; every per-pixel tier
+within its per-level limit; run-to-run residual). The gate is measurable
+again on the branch.
+
+**Caveat (cross-platform spread):** the `linux/` and `deck/` sets (captured
+2026-10-05 from a pre-D565/D569 tree) now differ from the new `win/` set by
+exactly that visual delta. Per the D521 rule the cross-platform spread is
+informational only (never a parity gate; each platform's gate is its own
+captures against its own goldens) — but a *fresh* linux/deck capture round
+on those boxes is owed before reading any new cross-platform number.
+
+**Status: FIXED 2026-10-08 (macos branch; win goldens regenerated from
+`e0a2d4b9`, 21/21 PASS, recipe-side only).**
+
+## D597: GE_INPUTSCRIPT gains `MLB<n>`/`MRB<n>` (sustained mouse-button tokens, slot 0) — headless scripted fire; automates the D595-class regression — port-only test-harness addition, 2026-10-08
+
+**Motivation.** D595 (the arm64 SIGSEGV on an AI's struck animation) was
+reproduced only with a *human* at the mouse (aim + LMB on a guard). The
+`GE_INPUTSCRIPT` harness could script mouse *motion* (MDX/MDY, D337) and
+pad/keyboard buttons, but no mouse *button* — so the D595-class crash (and
+any future "fire at an AI" check) had no headless recipe. It is also what
+makes the D594 unblock *verifiable* headlessly (LMB now reaches the game's
+`IA_FIRE` binding in a forced-level start).
+
+**Fix (port-only, test harness):** two sustained tokens, slot 0 only
+(slots 1-3 have no mouse path — ignored with the existing one-per-script
+warning, like MDX/MDY):
+
+- `MLB<n>` / `MRB<n>` — sustain LMB/RMB: `n=1` press, `0` release; latest
+  entry wins (same "latest entry" semantics as MDX/MDY).
+- Injection: OR'd into the polled `SDL_GetMouseState` mask in
+  `inputComputePadSlot`'s D337 harness block (a headless window has no real
+  mouse state), so the game's own mouse-button bindings (LMB = `IA_FIRE` in
+  the mouse scheme) drive it exactly like a real press. No game-code change;
+  no change when `GE_INPUTSCRIPT` is unset (the OR sits inside the
+  `scriptIsActive(0)` block; the `D594` `GE_KEYLOG` probe now logs the
+  *effective* mask, scripted bits included).
+
+**Headless D595-regression recipe (Mac, `macos` tip):**
+`GE_INPUTSCRIPT="<intro>:START;<aim-frame>:MDX<n>,MLB1;<release>:MLB0"`
+aimed at a Dam guard — pre-D595 the same script SIGSEGVs (D595 repro);
+post-D595 the guard plays its struck animation and the run completes clean.
+Also usable as a runtime smoke check in #131's self-hosted sweep.
+
+**Verification (2026-10-08, Windows, `macos` tip + this change):**
+- Menu path: `GE_INPUTSCRIPT="200:MLB1;600:MLB0,MRB1;900:MRB0" GE_KEYLOG=1`
+  — `ge_keylog.txt` shows the poll log stepping `LMB=1` (200–600),
+  `RMB=1` (600–900), both 0 after; `GE_INPUTSCRIPT: 2 entries parsed` in
+  the run log.
+- In-level path (the D594 unblock): same-recipe forced `-level_09` run —
+  script parsed, `LMB=1` in the poll log for the scripted window, frames
+  advance, no crash.
+- **Mac D595-regression run (2026-10-08, `macos` tip + this change, M3
+  Mac):** `GE_INPUTSCRIPT="400:MDX60,MLB1;1000:MDX-60;1600:MDX0,MLB0"`
+  (sweep right then left *while* firing) on Dam 33, `GE_PCDUMP=900-1800:300`,
+  `GE_QUITFRAME=1802` — rc=0 clean `GE_QUITFRAME` exit, **no
+  `ge007.crash.log`**, 4/4 frames (each a full 921 615-byte P6), and
+  `ge_keylog.txt` shows `LMB=1` for the scripted window then 0 — the
+  D597 injection reaches the Mac scheduler poll. A no-env
+  `GE_PCDUMP=900-1500:300` run alongside: 3/3 frames, clean, no keylog
+  file (the env-unset path is a no-op, as required). *Nuance:* the headless
+  log cannot confirm the crosshair actually hit a guard, so the
+  struck-animation ground truth is the maintainer's live LMB fire (the
+  checklist's E1); the sweep-fire run is the standing automatable
+  no-crash-while-firing gate (and the #131 runtime smoke check).
+
+**Gotcha (cost two runs + two probe rebuilds):** this MSYS2 shell drops
+*custom* `GE_*` env vars on a **direct PE launch** (`GE_...=1 ./build-pc/
+ge007.x86_64.exe` — the native child sees a stripped env; `getenv`
+returns null; same class as the documented TMP/TEMP drop, but it hit
+`GE_INPUTSCRIPT`/`GE_KEYLOG` too, which looked like the script harness
+wasn't polling at all). **Wrap the game in `cmd.exe //c "timeout 90
+.<exe> ..."`** and every env var passes intact (verified:
+`FOO=1 cmd.exe //c "if defined FOO (echo SEEN)"` → SEEN). The Mac (zsh)
+and Deck launches are unaffected — native shells pass env natively.
+
+**Status: FIXED 2026-10-08 (macos branch; Windows + Mac verified; no
+game-code change, no behavior change when the env is unset; the live
+E1 LMB-fire is the struck-animation ground truth).**
+
+## D598: arm64 macOS — gameplay is "a bit choppy" on heavy levels (Cradle-class); unmeasured — OPEN 2026-10-08 (macos branch; maintainer live observation)
+
+**Symptom.** During the 2026-10-08 maintainer live pass (Launch E,
+`MENU-LIVE-CHECKLIST.md`), input/menus all behaved as on Win/Linux, but
+gameplay is "a bit choppy on levels such as Cradle" (maintainer's words —
+Cradle 41 is an AI-dense level; "levels such as" implies a load pattern,
+not one level). Menus and lighter scenes read fine.
+
+**First clue (not a diagnosis).** The live run's console log shows the
+port's per-300-frame blocks completing in **6–17 ms** on the M3
+(`frame N rendered in X us`) — i.e. the scheduler-thread work (software
+RSP + game logic) is far faster than the 5 s a 300-frame block represents
+at 60 Hz. If the CPU side is that idle, the choppiness is more likely in
+the *display/swap pacing* layer (GL swap interval on the Metal backend,
+vsync, or the scheduler's 60 Hz frame-timing/pacing assumption running
+against a VSync-ed display) than in software-RSP throughput. This is a
+hypothesis to test, not a conclusion — a heavy Cradle frame may still
+spike the block time.
+
+**Owed (measurement, before the merge is "final"):**
+1. Reproduce: Cradle 41 live on the Mac; note the chop pattern
+   (constant vs frame-aligned spikes; menu/Dam comparison).
+2. Instrument: the port already logs per-300-frame block time (`NOTE
+   frame N rendered in X us`) — run Cradle on Mac + Win with the same
+   `GE_RSEED` and compare block times at matching frames (is the CPU side
+   fast on both, or spiky only on Mac?).
+3. If block times are fine on Mac, bisect the display path: GL swap
+   interval / vsync state on the Metal backend, `SDL` window flags, and
+   whether the scheduler's 60 Hz pacing loop assumes an *un*-VSynced
+   swap (a VSync-ed swap adds display-timing coupling the N64/Win
+   pacing logic never had).
+4. Record the fix (or the "display-backend limitation" call, if that's
+   what it is) with before/after block-time numbers.
+
+**Cross-refs.** The D441 Mac sweep is a crash/corruption detector, not a
+performance gate (frame counts, not pacing) — a clean sweep says nothing
+about D598. `ge_keylog.txt` / the run log from the live pass are in
+`~/ge007/cap33/` on the Mac (local note, not in the tree).
+
+**Measurement 1 (2026-10-08, M3, scripted Cradle `-level_41`, `GE_PERFSTAT=1`,
+2400 frames, same ini as the live pass, no crash log).** Frame interval is a
+flat 16.66-16.67 ms (60.0 fps) in every 300-frame window; 0 frames >20 ms
+after the 2-frame startup spike (78 ms at frame 2); max steady-state spike
+17.6 ms; game-thread busy 0.02-0.03 ms/msg; `run` 10-11 ms of which GPU
+1.4-1.6 ms; swap/pace 8-9 ms (idle headroom). So in-process pacing and CPU/GPU
+cost are NOT the problem on the scripted spawn scene (tris ~2000). Caveat: the
+scene is light (no firefight); a live heavy moment, or a display-side effect
+(compositor, fullscreen mode; the M3 MacBook Air panel is fixed 60 Hz, not ProMotion) that
+the in-process interval cannot see, is not excluded. Next: a `GE_PERFSTAT=1`
+log captured during an actual chop; and compare the display refresh rate.
+
+**Measurement 2 (2026-10-08, M3 MacBook Air, automated battery
+`scratch/mac_preplay.sh` + A/B `mac_pace_ab.sh`/`mac_pace_rep.sh`, isolated run dir).**
+Windowed 1280x720 vsync, 3000 frames: statue/train/runway/surface2 hold 60.0 fps;
+facility/streets/control/archives/cradle ran 40-51 fps (interval 18-25 ms, mix of
+16.7 and 33 ms frames) although dl 0.2-0.9 ms and GPU 0.7-1.3 ms, with swap/pace
+14-15 ms. The slow mode is a per-RUN bimodal state, not a level property: facility
+repeated 4x at cap60 = 60.0 x4; at FpsCap=0 = 60,60,43.1,60; an earlier identical
+facility config ran 41.5. It does not follow vsync on/off, windowed vs fullscreen, or
+FpsCap alone (all four vsync/fullscreen combos read 60.0 once). Cradle's slow run
+recovered over time (46->51 fps as swap/pace fell). Reads as intermittent
+vsync/compositor phase lock or CPU-core placement (fanless Air, uptime 31 d; idle CPU, no thermal flags, but memory pressure: 15 GB used / 0.4 GB free), not
+render cost. Not a crash/correctness issue. Next: repeat n>=10 per config with
+`taskpolicy`/QoS and `powermetrics` core residency to separate the two.
+
+**Measurement 3 (2026-10-08).** 10 back-to-back facility launches (windowed
+1280x720, vsync, FpsCap 60) with memory pressure sampled per run: 10/10 at 59.9-60.0
+fps, system memory free 89-92 %, 0 swapouts. So memory pressure is not the cause and
+the slow mode did not reproduce in a quiet 10-run series. The slow runs occurred
+inside long back-to-back batteries launched over ssh (unfocused/occluded window,
+possible App Nap / core demotion, or sustained-load heat soak on the fanless Air);
+the maintainer's foreground fullscreen Cradle run was a flat 60.0. Working
+conclusion (LOW confidence): harness artifact, not a port defect. Reopen only if the
+maintainer sees sustained sub-60 in foreground live play; then capture `GE_PERFSTAT=1`.
+
+**Measurement 4 (2026-10-08, maintainer live playtest with GE_PERFSTAT; SUPERSEDES the
+"harness artifact" conclusion of measurement 3).** The maintainer reproduced it live:
+random, session-wide, fps does not recover, sometimes survives one restart, gone after
+two. The live log shows, within ONE process, `swap/pace` creeping 10.7 -> 15.1 ms over
+~8700 frames (~0.5 us/frame) while real work (`dl`, `run - swap`) stays flat, and the
+interval flipping 16.7 -> 22-25 ms once the wait passes ~14 ms; the next process
+started at swap/pace 14.9 and hit the cliff within ~2700 frames. Nothing performance
+related is cached across launches (ge007.ini holds settings only, ge007.shaders is a
+shader-name list unchanged since 10-07). **Diagnosis (strong fit, not yet A/B'd):** the
+VI retrace is posted by a free-running wall-clock pacemaker thread
+(`portTickThread`, `g_tickIntervalUs = 1000000 / 60` = 16666 us, integer-truncated, i.e.
+~40 ppm FAST vs 16666.67 us) that is NOT locked to the display's vsync. Pacemaker phase
+slides ~0.67 us/frame against the swap, a ~7 min beat; when the tick lands within the
+render+swap window every frame is late and the tick gate skips (33 ms frames). Each
+launch starts at a random phase, so a restart re-rolls it (explains bimodal per-run
+results, "two restarts fixes it", and Cradle's slow recovery). The same architecture
+exists on every platform with vsync (D475 "frame limiter skipping a retrace", parked
+Statue/Cradle hitching) — macOS just shows it with a slow, visible beat.
+Next (after the maintainer's session): decisive A/B with a temporary `GE_TICKUS` override
+(16666 vs 16667 vs 16670: drift sign/rate must change as predicted), then a
+display-locked pacemaker (re-anchor `g_nextTickUs` to the swap-return time when
+VSync=1) — port layer, determinism path untouched.
+
+**Status: RESOLVED 2026-10-08 by D600 (display-locked retrace tick; live playtest confirmation owed). Measurements 1-4 above are the evidence trail; measurement 3's "harness artifact" conclusion was wrong.**
+
+## D599: arm64 macOS SIGBUS on controller connect — `padTabPub` type/size mismatch with SDL_Atomic{Get,Set}Ptr — FIXED 2026-10-08 (macos branch)
+
+**Symptom.** Maintainer connected an Xbox Series X controller during a live
+macOS playtest (menu): immediate `ge007.crash.log`, SIGNAL 10 (SIGBUS),
+backtrace `padTabGet+140 <- inputComputePad <- contSnapshotFromKeyboard <-
+osContStartReadData <- joyPoll`, fault address = `&padTabPub`.
+
+**Root cause.** `port/src/input.c`: `static SDL_atomic_t padTabPub;` is a 4-byte
+`int` struct, but `padTabGet` publishes/reads a `PadTable *` through
+`SDL_AtomicSetPtr/GetPtr((void **)&padTabPub)`, i.e. 8-byte atomic accesses.
+The object sits at a 4-aligned (not 8-aligned) address (`...e2c`), and the
+arm64 8-byte atomic load faults (SIGBUS). `padTabGet` is only reached when a
+pad is present (`pads[idx] ? padActHeld(&padTabGet()->...)`), which is why the
+earlier no-pad sweeps and live passes never hit it (Launch E's pad item E3 was
+conditional on a pad being attached). On x86_64 the same code does not fault but
+overlaps the next object (`padTabSig`) with the pointer's upper half: a latent
+memory-overlap bug on Windows/Linux too, benign only by layout luck.
+
+**Fix.** `static void *padTabPub;` (pointer-sized and aligned). Call sites
+unchanged. Port layer only; no game code. Behaviour change on x86: `padTabSig`
+is no longer clobbered by the published-pointer store.
+
+**Verification (Mac M3, Xbox Series X pad connected).** Menu 1200 frames and
+Dam 1500 frames: rc 0, no crash log, `input: pad table rebuilt` logged.
+Windows/Linux not rebuilt for this one-line change; build + a pad run owed there.
+Also found while looking: the other `SDL_atomic_t` objects in port/ are all
+int-style accesses (audio.c, input.c, optionsoverlay.c) — no further pointer misuse.
+
+**Status: FIXED 2026-10-08 (macos branch).**
+
+## D600: display-locked retrace tick (fixes the D598 macOS "choppy / fps never recovers / restart re-rolls it") — FIXED 2026-10-08 (macos branch)
+
+**Symptom.** Maintainer live playtest on the M3 MacBook Air: random, session-wide
+slowdown (40-50 fps) that does not recover, sometimes survives one restart and is gone
+after two; VSync off stops it. Not CPU/GPU load, memory pressure or thermals (D598
+measurements 1-3).
+
+**Mechanism.** `portTickThread` (libultra.c) posts the VI retrace on a free-running
+wall clock: `g_tickIntervalUs = 1000000 / 60` = 16666 us (truncated; true 16666.67,
+i.e. ~40 ppm fast). With VSync on, the render worker's swap blocks on the display
+vblank. The tick phase therefore slides against the vblank by ~0.67 us/frame (live
+log: `swap/pace` creeping 10.7 -> 15.1 ms over ~8700 frames = ~0.5 us/frame, ~7 min
+per full beat). While the tick is inside the render+swap window every frame is late
+and boss.c's tick gate skips (frame intervals 22-33 ms) until the phase slides back
+out. Each launch starts at a random phase, so a restart re-rolls it. Nothing is
+cached across launches. The same architecture exists on every VSync platform
+(D475 "frame limiter skipping a retrace", parked Statue/Cradle hitching); macOS shows
+it because its swap blocks and the beat is slow and visible.
+
+**Fix (port layer only).** `portNoteSwapReturn()` in `port/src/libultra.c`, called
+after `videoEndFrame()` in `portRenderGfxTask`: a first-order phase lock. Phase =
+(next tick - swap-return time) mod period; error vs a 1500 us target; the next tick
+is nudged by err/8, clamped to +-100 us/frame, consumed by the pacemaker via an
+atomic exchange. Engages only when `videoVSyncOn()` (new accessor, video.c/h) and
+consecutive swap returns are within 10 % of one game frame; otherwise the pacemaker
+free-runs exactly as before. Runaway guard: >400 consecutive saturated nudges disables
+it (a driver that does not block on vblank would make the swap return track the
+render). `GE_NOTICKLOCK=1` disables it (A/B), `GE_DETERM` keeps it off. Log line
+`D600: tick lock phase=... err=... nudge=...` every 300 locked frames.
+
+**Verification.** Mac M3, windowed 1280x720 VSync 1 FpsCap 60, Cradle 11000 frames:
+phase converged from 7685 us off-target to ~1.1-2.3 ms band within the first window and
+held; `interval` 16.66-16.67 ms in every 300-frame block; `swap/pace` flat 13.5-13.65 ms
+(previously creeping ~0.5 ms/1000 frames); no crash log. Windows x86_64: the swap
+returns in <1 ms (does not block on vblank), the guard disabled the lock after the
+initial slew as designed, steady 16.72 ms identical to the `GE_NOTICKLOCK=1` baseline.
+**Not covered:** an unlocked-vs-locked same-session A/B over a full ~7 min beat (the
+unlocked behaviour is from the maintainer's live log), real gameplay load, the
+interp (D578) branch interaction (its swap-driven presents sit on top of the same
+pacemaker; recheck when merging), Linux/Deck. Maintainer live playtest owed.
+
+**Status: FIXED 2026-10-08 (macos branch; LIVE-CONFIRMED 2026-10-08 (maintainer, macOS M3: the chop is gone in live play — Cradle-class levels and the full campaign; the 52k-frame session ended at a clean `video: quit requested` exit, and `ge007.log` shows the D600 tick-lock lines active with flat 14-15 ms render/swap)).**
+
+## D601: cyclic sound-state list at stage load (unsynchronised sndSetupSound / sndUnlinkClearSound) — FIXED 2026-10-08 (macos branch; live confirmation owed)
+
+**Symptom.** Maintainer's ~1 h macOS playtest (225,697 rendered frames, flat 60 fps on
+D600): loading Archives gave a permanent black screen. Log: `D152: osSetIntMask lock
+stuck >2s -- stealing from owner=<mainThread> depth=3`, then `kernel heartbeat: no frame
+rendered for 8002/13018/18035 ms` (frames frozen at 225697), `D204 audio queue full`.
+
+**Evidence (live process, lldb via Terminal + `sample`).** The game thread was inside
+`lvlStageLoad -> sndSetScalerApplyVolumeAllSfxSlot -> sndSetSfxSlotVolume` (snd.c walk),
+spinning on `alEvtqPostEvent`; amMain contended in `sndPlayerVoiceHandler ->
+alEvtqNextEvent`. Reading the list from the hung process (`scratch/ldb_hang.py`):
+`g_sndAllocatedVoicesCount = 3`, but the active list `D_800243E4.node.next` is a 4-node
+**cycle** (the tail's `next` points back at the first node instead of NULL), so
+`while (item != NULL)` never terminates. `s_imHeld/Owner/Depth` = 0/0/0 at capture (the
+2 s steal had already reshuffled ownership: consequence, not cause).
+
+**Cause.** The port runs the N64 audio manager (amMain) as a real preemptible thread; the
+N64 relied on interrupt masking, emulated by the global recursive `osSetIntMask(OS_IM_NONE)`
+section. Two list mutators were not covered by it:
+1. `sndSetupSound` (game thread via `sndPlaySfx`) read the free-list head
+   `g_sndPlayerSoundStatePtr` BEFORE taking the section, so a concurrent free (below) made
+   it pop a stale node and relink one state into the active list twice -> cycle.
+2. `sndUnlinkClearSound` (amMain, via `sndDisposeSound`) unlinked from the active list and
+   pushed onto the free list with NO section at all; the game thread's guarded code
+   therefore had nothing to exclude. (Same one-sided-exclusion class as D152
+   `sndSetSfxSlotVolume` and D285 the preempt scan.)
+Rare (needs a play-SFX on the game thread to land inside a dispose on amMain), hence ~1 h.
+
+**Fix.** `src/snd.c`, both under `#ifdef PORT`, concurrency-correctness only (N64 build
+byte-identical): `sndSetupSound` takes the section before reading the free-list head and
+releases it before returning; `sndUnlinkClearSound` runs its whole body inside the section
+(recursive, so nested callers are unaffected). **Rule-2 bucket call (flag for the
+maintainer):** treated as the D152/D285 precedent class (add the missing OS_IM_NONE guard
+that the port's preemptive audio thread needs; no logic change), not a bucket-(c) behaviour
+change, so no sign-off was requested; veto = revert the two guards.
+
+**Verification.** Windows build clean. Mac M3 (rebuilt with the guards): scripted Dam fire 6000 frames,
+Archives 3500 and Cradle 3500 frames all rc 0, no crash log, 0 `D152` lines, 0 watchdog
+heartbeats (smoke only; the race is rare). A deterministic repro does not exist; the confirm is
+the next long playtest (no `D152 ... stealing` line, no heartbeat). Stage-load robustness
+alternative not taken: a bounded walk / cycle guard in `sndSetSfxSlotVolume` would hide any
+future corruption rather than prevent it.
+
+**Status: FIXED 2026-10-08 (macos branch; LIVE-CONFIRMED 2026-10-08 (maintainer completed the full campaign on Agent, Archives among the levels — the stage-load hang never recurred; no `ge007.crash.log` in the session)).**
+
+## D602: end-credits crash on bad language-bank slot offset (macOS natural session) — MITIGATED, root cause OPEN (2026-10-08, macos branch)
+
+**Symptom.** Maintainer's ~1 h natural macOS session (206,700 rendered frames), cleared the
+campaign through Cradle, then SIGBUS at the start of the end credits, before the cast roll.
+`ge007.crash.log`: SIGNAL 10, fault addr `0x1000e236b67a` (= window base + 0xE236B67A), leaf
+callee of `bondviewRenderCredits.part.0+444` (the `textMeasure` read of the `langGet()` result).
+Registers show a valid bank pointer (`0x10007018ad88`); the string pointer is bank +
+`0x721E08F2`, i.e. the slot-table entry read from the loaded bank is not a plausible offset.
+
+**What is known.**
+- `langGet(slot)` = bank pointer + `table[slot & 0x3FF]`. The bank is mapped (it passes the D129 /
+  D573 `portAddrIsMapped` check); the table entry is garbage. Real text banks are a few KiB.
+- Bank 20 = `Llen` (the Cuba bank); the credits entries use text ids in that range. Table entries
+  are byte-swapped in place after load by `romdataFixupLangBank`, which STOPS at the first entry
+  that looks invalid (`v != 0 && (v <= i*4 || v >= blobSize)`) and trusts
+  `resource_lookup_data_array[idx].poolRemaining` as the blob size — a partial fixup (or a
+  slot id past the table, or a stale/overwritten bank) would give exactly this garbage.
+- A fresh `-level_54` boot on the Mac (and Windows, 20000 frames) is clean: the Mac cast roll
+  ("Starring 007 James Bond", "Guest Star Oddjob", "Also Featuring General Arkady Ourumov")
+  renders with correct text, so the bank/fixup work on a cold start. The failing state is
+  specific to a long session / the natural level flow (earlier stage banks loaded and freed in the
+  same process).
+- Not yet known: whether it is Mac-only, and which of the three mechanisms above it is.
+
+**Mitigation (src/game/language.c, `#ifdef PORT`, same file/precedent as D129, D456, D573).**
+`langGet` returns NULL (a missing string, which callers already handle) when the table entry
+exceeds 1 MiB, instead of handing `textMeasure` a wild pointer; and it logs ONCE, as
+`D602: langGet(0x...) bank N (name) slot S offset 0x... is impossible; bank=... poolRemaining=...
+tbl[0..3]=... tbl[slot-1..slot+1]=...`. Valid lookups are unchanged (verified: bare Cuba cast roll
+frames, no `D602` line). Worst case the affected credit lines are blank instead of a crash.
+
+**Owed.** Re-trigger via the natural flow (finish a level, then the credits; or in a long session
+pick Cuba from the unlocked mission list) and read the `D602:` line: `poolRemaining`
+and `tbl[...]` say whether the fixup stopped early, the slot is past the table, or the bank was
+overwritten. Then fix the real cause (and decide whether the guard stays).
+
+**Follow-up (2026-10-08, maintainer, guarded build, ~16k-frame session):** the end credits
+roll normally where the 1 h session crashed. The log has NO `D602:` line and no crash log, so
+the guard was not exercised: the original fault did not recur on this shorter flow. This
+neither confirms the guard nor explains the crash; the failing bank state still needs a
+long-session / natural-flow repro. The guard stays as a safety net.
+
+**Status: MITIGATED 2026-10-08, OPEN (root cause owed).**
+
+## D603: macOS multiplayer crash — `playerTick` zero-extends an N64-form animation address — FIXED 2026-10-08 (macos branch; live confirmation owed)
+
+**Symptom.** Maintainer, live, 2-player split-screen (`D416 split=1 players=2 stage=38`): SIGSEGV
+(SIGNAL 11), fault addr `0x707b2658`, backtrace `modelSetAnimFrame + 164 <-
+modelSetAnimation2 + 168 <- playerTick + 2192 <- propsTick <- lvlRender`. The fault address is a
+bare N64-form DRAM address (`0x70xxxxxx`) with no window base — the D587/D595 signature.
+
+**Cause.** `src/game/bondview2.c` `playerTick`: `s32 anim` is computed as
+`g_bondviewBondDeathAnimations[..] + (s32)ptr_animation_table` (death anims) or
+`fa->anim + (s32)ptr_animation_table` (firing groups), i.e. an N64-form address (the low 32 bits
+of the live host pointer = the arena-relative value), or a firing-table word. The PORT call
+converted it with D441's zero-extend, `(ModelAnimation *)(uintptr_t)(u32)(anim)`, which is only
+correct where the window base is 0 (Windows/Linux). On arm64 macOS (base 16 TiB) the base is
+missing, so `modelSetAnimation` -> `modelSetAnimFrame` dereferences the bare address.
+
+**Fix (src/game/bondview2.c, `#ifdef PORT`, §A1 narrow exception: s32-slot pointer-width, no
+logic/behaviour change).** `PORT_N64PTR(ModelAnimation, (u32)(anim))` — identity at
+`PORT_ADDR_BASE == 0`. `players_cur_animation` and the s32 compares stay in N64 form.
+
+**Verification.** Windows build clean. Mac M3 headless (GE_STARTMP/GE_MPVIRT, stage 38, both seats
+scripted to move/fire): 2P, 3P and 4P 2000 frames rc 0, no crash log; solo Dam/Archives stress
+clean. **Not reproduced pre-fix headlessly**: the faulting branch (a body-model animation change
+for a real player, e.g. death/firing group) is not reached by idle or fire-only seats, so the live
+re-test (including dying) is the confirmation.
+
+**Audit of the remaining D441 `(uintptr_t)(u32)` sites (not changed).** `bondview2.c:8920/8939/8951`
+were judged "a `StandTile *` local, no-op" — **WRONG, see D604**: `(u32)` of a pointer truncates. `model.c:6322` verified Mac-safe (D587 audit);
+`objecthandler_2.c` (GDL diff arithmetic), `rsp.c` (output buffer), `mema.c:582` and
+`model.c:6028` run on every solo level on the Mac. **`chrprop.c:1311`** (`shotdata->hits[i].unk44`,
+a ModelNode pointer stored in an s32) and `front.c:8620` (menu video buffer) were not proven reached
+and are the next suspects if a similar bare-`0x70xxxxxx` fault appears.
+
+**Status: FIXED 2026-10-08 (macos branch). The same maintainer 2P session (after D604) ran through spawn/respawn with no crash; the death-animation branch itself is still only indirectly exercised.**
+
+## D604: macOS multiplayer (re)spawn crash — `(u32)` cast truncates a pointer-typed `start_stan` — FIXED 2026-10-08 (macos branch; live confirmation owed)
+
+**Symptom.** Maintainer, live 2P (`D416 split=1 players=2 stage=38`, P1 keyboard/mouse + 1
+controller): SIGSEGV (11) on pressing Enter as P1, fault addr `0x7016ff36` (x0 = `0x7016ff30`, a
+bare N64-form address), backtrace `mp_respawn_handler + 200 <- maybe_mp_interface <- lvlRender`.
+(Entered after D603 fixed the preceding `modelSetAnimFrame` crash in `playerTick`.)
+
+**Cause.** `src/game/bondview2.c` `mp_respawn_handler` declares, under PORT, `StandTile *start_stan`
+(correct: `PadRecord.stan` is a host pointer at pad+0x30). Three consumers still carried the D441
+casts written for an `s32` local — `(StandTile *)(uintptr_t)(u32)(start_stan)`. Applied to a
+**pointer**, `(u32)` TRUNCATES to the low 32 bits, then zero-extends: the arm64 window base
+(16 TiB) is lost and `bondviewYPositionRelated` / `change_player_pos_to_target` /
+`prop->stan` receive a bare `0x70xxxxxx`. Disassembly of the crashing build shows it:
+`ldr w21, [x0, #0x30]` (32-bit load of the pointer). Identity on Windows/Linux (base 0) so it never
+showed there. The solo twin in `bondview_r.c` has no such casts, which is why only multiplayer
+respawn hit it.
+
+**Fix.** Use `start_stan` directly at all three sites (`#ifdef PORT` branches only). Rebuilt
+disassembly: `ldr x21, [x0, #0x30]`. **Lesson / audit rule:** a D441 `(uintptr_t)(u32)(x)` cast is only
+correct when `x` is an `s32`/`u32` slot (zero-extend, base-0 tier). On a pointer-typed operand it is a
+truncation. The D603 audit (and the D587 handoff list) classed these by "s32-held" without checking
+the operand type; the other sites were re-checked by type: `chrprop.c:1311` (`s32 unk44` param ->
+ModelNode*, N64-form: needs `PORT_N64PTR` if ever dereferenced on the Mac; not reached yet),
+`front.c:8620` (`s32` menu video buffer, not read by the GL port), `rsp.c:251/256` (`s32` output
+buffer bounds, unused by the software RSP), `mema.c:582` and `model.c:6028` (`s32` slots, run
+every level). No other pointer-typed operand under a `(u32)` cast was found.
+
+**Verification.** Windows build clean; Mac rebuilt: 2P and 4P headless 2000 frames rc 0, no crash.
+**The faulting path is a respawn (press Enter after dying in MP) and is not reachable headlessly**;
+the disassembly (64-bit load) plus the maintainer's live 2P retest (die, press Enter) is the proof.
+
+**Status: FIXED + LIVE-CONFIRMED 2026-10-08 (maintainer, macOS 2P: Enter/start/respawn with keyboard+mouse P1 and 1 controller works).**
 

@@ -29,7 +29,7 @@
 #include "gbiex.h" /* GE's G_TRI4 + PD extension opcodes (see header) */
 
 #include "platform.h"
-#include "portaddr.h"   /* Stage B: arena windows */
+#include "portaddr.h"   /* Stage B: arena windows + #95 address model */
 #include "envflag.h"
 #include "interpportal.h"   /* D578: portal-scissor replay */
 
@@ -854,8 +854,20 @@ void gfx_texture_cache_delete_range(const uint8_t* start, const uint8_t* end) {
 // texels (0xED0F...) decode from the swapped pairs (0x4FCC/0xCC4F) as bright
 // green/pink — the garbled Rareware-logo pixels.
 static bool gfx_tex_source_is_c_array(const uint8_t* addr) {
+    // All boundaries are HOST-space (PORT_DRAM_V1_BASE / PORT_DRAM_K0_BASE
+    // already include PORT_ADDR_BASE, see port/include/portaddr.h), so
+    // compare the host pointer directly. D591 (docs/dev/findings.md):
+    // this used to strip PORT_ADDR_BASE first, putting `a` in N64 raw
+    // space (0x70xxxxxx) and comparing it against host-space bounds
+    // (0x100070000000 on arm64 macOS). Invisible at PORT_ADDR_BASE==0
+    // (x86_64, the two spaces coincide); on arm64 macOS every DRAM / cart
+    // source then failed all three range checks and fell through to
+    // `return true`, so fast3d bswapped (PD_BE32 copy) every texture
+    // source -- a clean rev32 of the whole texture pool (garbled walls,
+    // pink ammo HUD; the D219/M-114 symptom class).
     const uintptr_t a = (uintptr_t)addr;
-    if (a >= 0x10000000u && a < 0x20000000u) return false; // cart map + sidecar
+    if (a >= (uintptr_t)PORT_ADDR_BASE + 0x10000000 &&
+        a < (uintptr_t)PORT_ADDR_BASE + 0x20000000) return false; // cart map + sidecar
     // V1 dram + KSEG0 mirror: the two mapped views (port/src/dram.c). D441:
     // was `a >= V1 && a < 0x90000000`, which went empty with the arena at
     // 0x90000000 and bswapped every DRAM texture (mirrored texel pairs).
@@ -1427,6 +1439,54 @@ static void import_texture(int i, int tile, bool importReplacement) {
             ((rdp.texture_tile[tile].lrs - rdp.texture_tile[tile].uls) >> 2) + 1,
             ((rdp.texture_tile[tile].lrt - rdp.texture_tile[tile].ult) >> 2) + 1,
             pal[0], pal[1], pal[2], pal[3]);
+        /* D589: raw-vs-normalized source discriminator (diagnostic-only, in
+         * the GE_TEXDUMP log family; the rNNN bins dump the NORMALIZED
+         * pointer, so a pool-region import classified as a C array dumps a
+         * bswapped copy and reads as a clean rev32 against the raw pool even
+         * when the pool itself is byte-identical cross-platform). carray is
+         * the gfx_tex_source_is_c_array verdict on orig_addr; raw8/norm8 are
+         * the first 8 bytes of each view. */
+        {
+            char hex[64];
+            int hi = 0;
+            for (int k = 0; k < 8 && k < (int)loaded_texture.size_bytes; k++)
+                hi += sprintf(hex + hi, " %02x", ((const uint8_t*)orig_addr)[k]);
+            for (int k = 0; k < 8 && k < (int)loaded_texture.size_bytes; k++)
+                hi += sprintf(hex + hi, "n %02x", loaded_texture.addr[k]);
+            /* D592: log the D75 odd-row-swap verdict (d75) + dxt0 + the
+             * RAW-space source address (host ptr - PORT_ADDR_BASE; the low-32
+             * address the game uses, a stable cross-platform key for DRAM/cart
+             * sources) so a specific texture's import can be aligned across
+             * platforms and the d75_swap / classifier divergence localised
+             * from the log line alone. The rNNN index (tdc) is positional
+             * (camera-dependent import order) and is NOT a stable key. */
+            const uint64_t rawaddr =
+                (uint64_t)((uintptr_t)orig_addr - (uintptr_t)PORT_ADDR_BASE);
+            sysLogPrintf(LOG_NOTE,
+                "GE_TEXN[%d] carray=%d dxt0=%d d75=%d rawaddr=%llX line=%u size=%u raw8=%s norm8=%s",
+                tdc - 1, gfx_tex_source_is_c_array(orig_addr) ? 1 : 0,
+                (int)loaded_texture.dxt0, (int)d75_swap, rawaddr,
+                (unsigned)rdp.texture_tile[tile].line_size_bytes,
+                (unsigned)loaded_texture.size_bytes, hex, hex);
+        }
+        /* D592: GE_TEXDUMPROW=1 additionally dumps the FINAL (post-bswap +
+         * post-D75-swap + post-destride) source bytes keyed by the stable RAW
+         * source address (reusing the texdump/ dir the rNNN dumps use), so a
+         * specific texture can be byte-compared across platforms WITHOUT the
+         * positional rNNN index. Last import of a given rawaddr wins (the
+         * source + transforms are identical per import, so order-independent).
+         * Diagnostic-only, no behavior change. */
+        static int ge_texdump_row = -1;
+        if (ge_texdump_row < 0) ge_texdump_row = getenv("GE_TEXDUMPROW") != NULL;
+        if (ge_texdump_row) {
+            const uint64_t rawaddr2 =
+                (uint64_t)((uintptr_t)orig_addr - (uintptr_t)PORT_ADDR_BASE);
+            char nm2[180];
+            snprintf(nm2, sizeof nm2, "texdump/row_%llX_f%u_s%u.bin", rawaddr2,
+                     (unsigned)fmt, (unsigned)siz);
+            FILE* bfr = fopen(nm2, "wb");
+            if (bfr) { fwrite(loaded_texture.addr, 1, loaded_texture.size_bytes, bfr); fclose(bfr); }
+        }
         /* GE_TEXRAW=1 additionally writes the raw source bytes handed to the
          * importer (texdump/rNNN_f<fmt>_s<siz>_<w>x<h>.bin) -- lets a decode
          * bug be told apart from a source-data bug offline (D183). */
@@ -1519,6 +1579,21 @@ static void import_texture(int i, int tile, bool importReplacement) {
 #endif
         fmt_eff = G_IM_FMT_CI;
         siz_eff = G_IM_SIZ_8b;
+    }
+
+    /* D589 pin probe: log the import routing decision (does the D229
+     * CI-source -> ci8 route fire?) for the first imports, so a same-seed
+     * A/B shows whether the two platforms pick the same importer for the
+     * same tile. Diagnostic-only, inert unless GE_TEXIMP2 is set. */
+    if (getenv("GE_TEXIMP2"))
+    {
+        static int n_teximp2 = 0;
+        if (n_teximp2++ < 64)
+            sysLogPrintf(LOG_NOTE,
+                "TEXIMP2[%d] tile=%d fmt=%u siz=%u eff=(%u,%u) src_fmt=%u addr=%p size=%u\n",
+                n_teximp2 - 1, tile, fmt, siz, fmt_eff, siz_eff,
+                loaded_texture.src_fmt, (void *)orig_addr,
+                loaded_texture.size_bytes);
     }
 
     if (fmt_eff == G_IM_FMT_RGBA) {
@@ -4740,10 +4815,18 @@ static void gfx_sp_moveword(uint8_t index, uint16_t offset, uintptr_t data) {
             rsp.fog_mul = (int16_t)(data >> 16);
             rsp.fog_offset = (int16_t)data;
             break;
-        case G_MW_SEGMENT:
+        case G_MW_SEGMENT: {
             // GE registers segment bases as OS_K0_TO_PHYSICAL(ptr); store the
             // live host pointer so seg_addr() resolves seg+offset correctly.
-            segmentPointers[(offset >> 2) & 0xff] = (data < PORT_DRAM_SIZE) ? (data + PORT_DRAM_K0_BASE) : data;
+            // Values that fit in 32 bits are N64-space (a small physical
+            // offset, or a V1 address); full 64-bit values are already host
+            // pointers. Identity at PORT_ADDR_BASE==0.
+            uintptr_t v = (uintptr_t)data;
+            if (v < 0x100000000ULL) {
+                if (v < 0x800000) v += 0x80000000u;
+                v = (uintptr_t)portN64ToHost((u32)v);
+            }
+            segmentPointers[(offset >> 2) & 0xff] = v;
             if (((offset >> 2) & 0xff) == 14) {
                 s_interp_seg14 = (uint32_t)data;
                 if (s_interp_mode != INTERP_OFF) {
@@ -4751,6 +4834,7 @@ static void gfx_sp_moveword(uint8_t index, uint16_t offset, uintptr_t data) {
                 }
             }
             break;
+        }
     }
 }
 
@@ -5465,6 +5549,12 @@ static void gfx_sp_vertex_float(size_t n_vertices, size_t dest_index, const Port
 }
 
 static inline void *seg_addr(uintptr_t w1) {
+    // A full 64-bit host pointer (the gSP* macros pack full pointers into w1;
+    // the window base makes every real host pointer >= 4 GiB) passes through
+    // untouched. Only values that fit in 32 bits are N64-space addresses.
+    if (w1 >= 0x100000000ULL) {
+        return (void *)w1;
+    }
     // GE model files reference GDLs (gSPDisplayList) and vertex arrays by raw
     // VMA 0x05xxxxxx WITHOUT the LSB set; segment 5 is set per-render to the
     // live host file base by the game's gSPSegment. Resolve it explicitly
@@ -5494,30 +5584,25 @@ static inline void *seg_addr(uintptr_t w1) {
             return (void *)(segmentPointers[seg] + (w1 & 0x00FFFFFF));
         }
     }
-    // GE passes OS_K0_TO_PHYSICAL(ptr) == ptr - 0x80000000 for RAM that lives
-    // in the reserved N64-DRAM region (port/src/dram.c); map it back. The
-    // region is 8 MB, so any offset below 0x800000 came from there.
-    if (w1 < PORT_DRAM_SIZE) {
-        return (void *)(w1 + PORT_DRAM_K0_BASE);
+    // D131 (folded into the #95 model): a GBI DL built by game code can
+    // reference a COMPILED symbol via osVirtualToPhysical() (a u32-returning
+    // shim), which truncates the module's high word -> w1 == 0x40xxxxxx. The
+    // image-relative path in portN64ToHost() restores it (on Windows the
+    // image base is 0x140000000, so this reproduces the old mod_hi|w1 exactly).
+    // GE passes OS_K0_TO_PHYSICAL(ptr) == ptr - V1 base for RAM that lives in
+    // the reserved N64-DRAM region (port/src/dram.c); map it back into the V2
+    // view. The region is 8 MB, so any offset below 0x800000 came from there.
+    if (w1 < 0x800000) {
+        return portN64ToHost((u32)(w1 + 0x80000000));
     }
-    // D131: a GBI DL built by game code can reference a COMPILED symbol via
-    // osVirtualToPhysical() (a u32-returning shim), which truncates the
-    // module's 0x1_00000000 high word. Seen in explosionRenderPropSmoke:
-    // gSPMatrix(gdl++, osVirtualToPhysical((void*)&dword_CODE_bss_8007A100),
-    // ..MODELVIEW) -> w1 == 0x40xxxxxx -> wild deref in gfx_sp_matrix. The
-    // module is based at 0x140000000 (fixed, no ASLR), and nothing legit
-    // reaches this fallthrough with a value in [0x40000000, DRAM_V1): DRAM
-    // (>=0x70000000), KSEG0 (>=0x80000000), segmented addrs and sub-0x800000
-    // physical offsets are all handled above. Restore the high word from
-    // this TU's own load address.
-    {
-        static const uintptr_t mod_hi =
-            ((uintptr_t)(void *)&segmentPointers[0]) & 0xffffffff00000000ULL;
-        if (mod_hi && w1 >= 0x40000000 && w1 < PORT_DRAM_V1_BASE) {   /* below the arena (portaddr.h) */
-            return (void *)(mod_hi | w1);
-        }
-    }
-    return (void *)w1;
+    // Everything else is a 32-bit N64-space address: DRAM V1 (0x70xxxxxx),
+    // KSEG0 (0x80xxxxxx), cart (0x10xxxxxx), or the image-relative encoding
+    // 0x40000000 + (ptr - image base) produced by osVirtualToPhysical() on a
+    // pointer into the executable (D131). portN64ToHost applies the window
+    // base and, for the image-relative range, the image base. On Windows the
+    // image base is 0x140000000, so this reproduces the old mod_hi|w1 exactly;
+    // at PORT_ADDR_BASE==0 the whole thing is the identity it was before.
+    return portN64ToHost((u32)w1);
 }
 
 uintptr_t clearMtx;

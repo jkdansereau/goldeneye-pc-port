@@ -45,6 +45,7 @@
 
 #include "platform.h"
 #include "system.h"
+#include "portaddr.h"
 #include "crash.h"   /* D38: crashDumpThreads() */
 #include "video.h"
 #include "audio.h"
@@ -213,6 +214,26 @@ static uint64_t g_nextTickUs = 0;
 static uint64_t g_lastViUs = 0;
 static uint32_t g_tickIntervalUs = 1000000 / 60; /* NTSC frame rate */
 
+/* D600: display-locked retrace. The pacemaker below is a free-running wall
+ * clock (16666 us: 1e6/60 truncated, ~40 ppm fast) while the swap blocks on
+ * the display's vblank, so with VSync on the tick's phase slides against the
+ * vblank (~7 min beat on a 60.000 Hz panel). Once the tick lands inside the
+ * render+swap window every frame is late and boss.c's tick gate skips
+ * (22-33 ms frames) until the phase slides back out; every launch starts at a
+ * random phase, so a restart "re-rolls" it. Fix: a first-order phase lock.
+ * After each swap return (= a vblank) the render side nudges the NEXT tick so
+ * it fires D600_TARGET_US after the vblank, leaving the rest of the period
+ * for game logic + render. Only engaged when VSync is on and consecutive swap
+ * returns are one game frame apart (a 60 Hz-class display); otherwise the
+ * pacemaker free-runs exactly as before. GE_NOTICKLOCK=1 disables it (A/B). */
+#define D600_TARGET_US    1500
+#define D600_MAX_NUDGE_US 100
+static int64_t  g_tickNudgeUs = 0;        /* written by the render side, consumed by the pacemaker */
+static uint64_t g_vbLastUs = 0;
+static int      g_tickLockMode = 0;       /* 0 undecided, 1 on, -1 off (env / runaway guard) */
+static int      g_tickLockSame = 0;       /* consecutive saturated nudges, runaway guard */
+static int      g_tickLockLogN = 0;
+
 static PortThread *portFind(OSThread *t)
 {
     for (int i = 0; i < PORT_MAX_THREADS; ++i) {
@@ -325,7 +346,7 @@ static void *portTickThread(void *arg)
         now = sysGetMicroseconds();
         if (now >= g_nextTickUs) {
             __atomic_store_n(&g_lastViUs, g_nextTickUs, __ATOMIC_RELEASE);   /* D578 */
-            g_nextTickUs += g_tickIntervalUs;
+            g_nextTickUs += (int64_t)g_tickIntervalUs + __atomic_exchange_n(&g_tickNudgeUs, 0, __ATOMIC_RELAXED);   /* D600 */
             if (g_nextTickUs <= now) g_nextTickUs = now + g_tickIntervalUs;
             portPostVIEvent();
         }
@@ -435,13 +456,40 @@ void osCreateThread(OSThread *t, OSId id, void (*entry)(void *), void *arg,
 #if !defined(_WIN32)
 #include <sys/mman.h>
 /* The decomp aligns/compares stack-buffer pointers by truncating to u32
- * (e.g. `(u32)compbuffer` in image.c texLoad) — an N64 assumption. glibc
- * puts pthread stacks above 4 GiB, so those truncations corrupt. Force each
- * game-thread stack into the low 2 GiB with MAP_32BIT so every such idiom
- * works exactly as on the console. Windows pthread stacks are already low. */
+ * (e.g. `(u32)compbuffer` in image.c texLoad) — an N64 assumption. Windows
+ * pthread stacks are already low, so every such idiom works there.
+ *
+ * On macOS the whole N64 window is reserved PROT_NONE by portAddrInit, so each
+ * game-thread stack is carved from the window's stack region
+ * [PORT_ADDR_BASE + 0xA0000000, + 0xC0000000), leaving a PROT_NONE guard page
+ * below it; the stack's host address then truncates to its N64 address exactly
+ * as on Windows.
+ *
+ * On Linux (PORT_ADDR_BASE == 0) the window is not reserved, so keep the
+ * original MAP_32BIT allocation: addresses below 2 GiB truncate identically. */
+#define PORT_STACK_REGION_OFF  0xA0000000ULL
+#define PORT_STACK_REGION_SIZE (512ULL << 20)
+#define PORT_STACK_GUARD       0x4000ULL
+
+static uintptr_t s_stackNext = 0;
+
 static void *portAllocLowStack(size_t sz)
 {
-#if defined(MAP_32BIT)
+#if PORT_ADDR_BASE != 0
+    const uintptr_t region = (uintptr_t)PORT_ADDR_BASE + PORT_STACK_REGION_OFF;
+    if (s_stackNext == 0)
+        s_stackNext = region;
+    const uintptr_t base = s_stackNext + PORT_STACK_GUARD;
+    const uintptr_t end = base + sz;
+    if (end > region + PORT_STACK_REGION_SIZE)
+        return NULL;
+    void *p = mmap((void *)base, sz, PROT_READ | PROT_WRITE,
+                   MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
+    if (p != (void *)base)
+        return NULL;
+    s_stackNext = end;
+    return p;
+#elif defined(MAP_32BIT)
     void *p = mmap(NULL, sz, PROT_READ | PROT_WRITE,
                    MAP_PRIVATE | MAP_ANONYMOUS | MAP_32BIT
 #if defined(MAP_STACK)
@@ -450,8 +498,11 @@ static void *portAllocLowStack(size_t sz)
                    , -1, 0);
     if (p != MAP_FAILED)
         return p;
-#endif
     return NULL;
+#else
+    (void)sz;
+    return NULL;
+#endif
 }
 #endif
 
@@ -953,7 +1004,7 @@ static void piServiceDma(s32 direction, u32 srcPA, void *dstVA, u32 size)
             sysFatalError("D60: ROM-read target %p + 0x%X not host-mapped "
                           "(src=0x%08X)", dstVA, size, srcPA);
         }
-        memcpy(dstVA, (const void *)(uintptr_t)srcPA, size);
+        memcpy(dstVA, portN64ToHost(srcPA), size);
     } else {
         /* OS_WRITE: the game never writes the cart (saves go to EEPROM via
          * osEeprom*, shimmed separately). Log and drop. */
@@ -1262,6 +1313,47 @@ s32 osMotorStop(OSPfs *pfs)
 
 void osSpTaskLoad(OSTask *t) { (void)t; /* nothing to load on the host */ }
 
+/* D600: called by the render side right after videoEndFrame() returns, i.e.
+ * just after the blocking swap returned at a vblank. */
+static void portNoteSwapReturn(void)
+{
+    if (g_tickLockMode == 0) {
+        g_tickLockMode = (g_determEnabled || getenv("GE_NOTICKLOCK") != NULL) ? -1 : 1;
+        if (g_tickLockMode < 0) sysLogPrintf(LOG_NOTE, "D600: display-locked tick disabled");
+    }
+    if (g_tickLockMode < 0) return;
+    uint64_t t = sysGetMicroseconds();
+    uint64_t last = g_vbLastUs;
+    g_vbLastUs = t;
+    if (!videoVSyncOn() || last == 0) return;
+    const int64_t P = (int64_t)g_tickIntervalUs;
+    const int64_t gap = (int64_t)(t - last);
+    if (gap < P * 9 / 10 || gap > P * 11 / 10) return;   /* not one vblank per game frame: leave it free-running */
+    int64_t next = (int64_t)__atomic_load_n(&g_nextTickUs, __ATOMIC_RELAXED);
+    int64_t phase = (next - (int64_t)t) % P;
+    if (phase < 0) phase += P;
+    int64_t err = phase - D600_TARGET_US;               /* >0: tick is later than target */
+    if (err >= P / 2) err -= P; else if (err < -P / 2) err += P;
+    int64_t nudge = -err / 8;
+    if (nudge > D600_MAX_NUDGE_US) nudge = D600_MAX_NUDGE_US;
+    if (nudge < -D600_MAX_NUDGE_US) nudge = -D600_MAX_NUDGE_US;
+    /* Runaway guard (a driver that ignores vsync makes the swap return track
+     * the render, and the loop would chase it): a lock that stays saturated
+     * far longer than a full-period slew needs is not converging. */
+    if (nudge == D600_MAX_NUDGE_US || nudge == -D600_MAX_NUDGE_US) {
+        if (++g_tickLockSame > 400) {
+            g_tickLockMode = -1;
+            sysLogPrintf(LOG_WARNING, "D600: display-locked tick not converging; disabled (swap may not block on vblank)");
+            return;
+        }
+    } else {
+        g_tickLockSame = 0;
+    }
+    __atomic_store_n(&g_tickNudgeUs, nudge, __ATOMIC_RELAXED);
+    if ((++g_tickLockLogN % 300) == 1)
+        sysLogPrintf(LOG_NOTE, "D600: tick lock phase=%lld us err=%lld us nudge=%lld us", (long long)phase, (long long)err, (long long)nudge);
+}
+
 static void portRenderGfxTask(Gfx *dl)
 {
     uint64_t t0 = sysGetMicroseconds();
@@ -1269,6 +1361,7 @@ static void portRenderGfxTask(Gfx *dl)
     videoSyncSplitScreen();
     gfx_run(dl);
     videoEndFrame();
+    portNoteSwapReturn();   /* D600 */
     g_lastFrameUs = sysGetMicroseconds();
     if (++g_framesRendered <= 5 || (g_framesRendered % 300) == 0)
         sysLogPrintf(LOG_NOTE, "frame %d rendered in %llu us",
@@ -2045,8 +2138,8 @@ void osWritebackDCache(void *addr, int size)      { (void)addr; (void)size; }
 void osWritebackDCacheAll(void)                    { }
 void osInvalICache(void *addr, int size)           { (void)addr; (void)size; }
 void osInvalDCache(void *addr, int size)           { (void)addr; (void)size; }
-u32   osVirtualToPhysical(void *va)                { return (u32)(uintptr_t)va; }
-void *osPhysicalToVirtual(u32 pa)                  { return (void *)(uintptr_t)pa; }
+u32   osVirtualToPhysical(void *va)                { return portHostToN64(va); }
+void *osPhysicalToVirtual(u32 pa)                  { return portN64ToHost(pa); }
 
 /* ------------------------------------------------------------------------ */
 /* Misc                                                                      */
