@@ -108,11 +108,15 @@ static void gfx_sdl_init(const struct GfxWindowInitSettings *set) {
     if (!set->allow_hidpi) {
         // HiDPI control, if available
         SDL_SetHint(SDL_HINT_VIDEO_HIGHDPI_DISABLED, "1");
-#if defined(PLATFORM_WIN32) && defined(SDL_HINT_WINDOWS_DPI_AWARENESS)
-        // if HiDPI is disabled, declare ourselves DPI aware to get 1:1 window size on Windows
-        SDL_SetHint(SDL_HINT_WINDOWS_DPI_AWARENESS, "permonitor");
-#endif
     }
+#endif
+#if defined(_WIN32) && defined(SDL_HINT_WINDOWS_DPI_AWARENESS)   /* PD used PLATFORM_WIN32, never defined here */
+    // Always declare per-monitor DPI awareness on Windows so the window and
+    // fullscreen surfaces are 1:1 with physical pixels. Without it, a scaled
+    // display (e.g. 3840x2160 at 125%) hands the game a 3072x1728 surface and
+    // stretches it (soft picture) -- this used to be set only when HiDPI was
+    // disabled. Width/Height in the ini are physical pixels either way.
+    SDL_SetHint(SDL_HINT_WINDOWS_DPI_AWARENESS, "permonitorv2");
 #endif
 
     // D566: the port never takes text input, so never ask for an on-screen

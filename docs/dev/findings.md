@@ -21533,6 +21533,19 @@ ROADMAP #100 Phase A5 (`docs/dev/TEXPACK-PLAN.md`). Two changes, port-only (`por
 
 **Status: BUILT, not yet A/B-verified** — the downscale path needs a `GE_FAKEMAXTEX` run on a real pack + a low-end (or emulated) GPU pass; the stall meters need one pack run to read the first-use spike shape. **Label note: D621–D625 on `feature/texpack` collide with the mainline allocation (main's D621–D625 are the Deck double-advance / stray-polygon / Surface-2 / cursor / rocket findings); the branch keeps its local labels and they are renumbered to the next free numbers at land time (the branch forked before mainline claimed that range).**
 
+
+## D626: Windows DPI awareness was never declared — the hint sat behind PD's `PLATFORM_WIN32`, which this port never defines, so scaled displays got a stretched logical-size surface
+
+**Status:** FIXED 2026-10-10 (`port/fast3d/gfx_sdl2.cpp`), ROADMAP §4 "Windows display scaling" row.
+
+**Symptom.** On a 3840x2160 display at 125 % Windows scaling, fullscreen rendered a 3072x1728 surface that Windows stretched (soft picture); the maintainer's v0.5.0 4K captures were all 3072x1728. Workaround that worked: `SDL_WINDOWS_DPI_AWARENESS=permonitorv2`.
+
+**Cause.** `gfx_sdl_init` set `SDL_HINT_WINDOWS_DPI_AWARENESS` only under `#if defined(PLATFORM_WIN32)` (inherited from the PD port) and only when HiDPI was disabled. `PLATFORM_WIN32` is defined nowhere here (`port/include/platform.h` defines `PLATFORM_WINDOWS`), so the hint never compiled in on any path.
+
+**Fix.** Guard on `_WIN32` and set `permonitorv2` unconditionally on Windows, before `SDL_Init(SDL_INIT_VIDEO)`. Ini Width/Height are physical pixels (a 1280x720 window is now 1280x720 device pixels, smaller on screen than before at >100 % scaling).
+
+**Verified.** Same machine (125 %): fullscreen frame dump 3072x1728 -> 3840x2160; windowed 1280x720 unchanged in pixels; Facility golden PASS. Audit: no other undefined `PLATFORM_*` guards in `port/` (the rest come from `platform.h`).
+
 ## D605: #145 "Invert look" inert under the game's own original styles (v0.6.0) -- FIXED 2026-10-09 (port-only; live pad pass owed)
 
 **Status: FIXED 2026-10-09 (v0.6.0 line, branch `fix/v060-pad-look-invert`).
