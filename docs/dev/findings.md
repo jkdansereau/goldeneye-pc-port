@@ -19248,7 +19248,7 @@ sweep + 60-second level_09 run + Linux X220 build: owed with Task 4.
 **Mac gate:** `gcc -E -D__APPLE__=1 -D__aarch64__=1` on `dram_syms.S`
 emits `(0x100000000000 + 0x70000000)` `.set` lines that
 `gen_macho_syms.py` normalises to clean Mach-O; the real Apple `as`
-build on the <lan-address> Mac is the outstanding proof.
+build on the maintainer's Mac is the outstanding proof.
 | D607 | **Address model unified into one header: D441's `portaddr.h` arena macros + #95's `port_addr.h` window model (`PORT_ADDR_BASE`, `portN64ToHost`, image-relative encoding), with #95's `portAddrIsInWindow` folded into D573's `portAddrIsMapped`** — full `## D607` entry at file tail | DONE 2026-10-07 (macos branch; Windows identity gate: build + dam golden PASS; Mac `as` build owed) |
 
 ## D608: D34 `ANIM_DATA_x` re-basing guard was `__x86_64__`-only — arm64 macOS link failed with hundreds of undefined `_ANIM_DATA_*` — FIXED 2026-10-07 (macos branch)
@@ -19637,7 +19637,7 @@ identically on both platforms, so the reversed pool must originate upstream:
   regenerated) vs. the new `image_rel=1` path in `load_bg_file` (D607/D613
   unification). Full state + investigation order:
   `docs/dev/notes/HANDOFF-WIN-LOADBG-CRASH.md`. The Mac is also unreachable
-  (`ssh james@<lan-address>` timed out ×3).
+  (ssh to the Mac timed out ×3).
 - Note: the arm64 **single-frame** run (`GE_PCDUMP=900:900 GE_QUITFRAME=901`)
   crashes with a null-PC (`PC=0x0` SIGSEGV) on Surface 1/Dam at the
   early-quit path — a *separate* defect to file (the full-sweep / full-boot
