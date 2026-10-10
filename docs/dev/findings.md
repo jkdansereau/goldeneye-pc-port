@@ -730,6 +730,7 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D577 | **F10 slider labels ended in ".." at HUD 150: the slider bar and value column now shrink when the page's widest slider label does not fit** — full `## D577` entry at file tail | FIXED 2026-10-07 (captures HUD 100 unchanged / HUD 150 whole) |
 | D578 | **Frame interpolation above 60 fps (`Video.FpsCap` 90/120/144): extra matrix-blended frames between game frames, paced by the D481 render worker (rework of PR #137 by f1zz1ec0ke)** — full `## D578` entry at file tail | BUILT 2026-10-07 (Windows: identity gates; live 120 Hz pacing exact at 90/120; by-eye high-refresh + Deck 90 Hz check owed) |
 | D579 | **Issue #150: hugging a wall makes geometry vanish (N64 native widescreen does not). Root cause: a v0.5.0 regression from D543, the CPU near clip cutting at the near plane while GL runs with GL_DEPTH_CLAMP; the cull/scissor/ucode theories were all dead ends.** Fix: clip at the camera plane (w = 0.01), with fog for clip-created vertices at max(z/w, -1); D579 diagnostics removed. | FIXED 2026-10-09 (maintainer-verified, Dam gate 16:9; golden sweep owed) |
+| D583 | **120 fps + VSync on G-Sync/VRR: fullscreen black frames + OLED VRR flicker from the interpolation present scheduler.** Black frames fixed (VSync presents wait for their slot time; slot grid uses the reported refresh, not the measured swap gap). The OLED flicker was the present cadence (8% of ticks got 1 slot, early/late gap pairs, dropped slots); fixed by one continuous present grid snapped to tick/N, an 8-slot present ring (no drops), a capped draw-time peak for the ready time, and showing a waiting present before the next frame's draw. 120.0 presents/s, 99%+ of gaps in 7-9.5 ms. | FIXED on PC 2026-10-09 (G-Sync OLED, maintainer by eye); Deck 90 still not smooth (dam hitching, stalls) -- open, see the Deck follow-up in the entry |
 | D407 | **Tanks cannot be boarded/exited on PC — the v0.4.0 use/reload split (D378/D393) removed the B-button tap the engine's tank handlers in `bondview2.c` consume (user report 2026-09-28, Runway/Streets)** — full `## D407` entry at file tail | **CLOSED (2026-09-28 bookkeeping: tank board/exit accepted by the user; shipped in v0.4.0).** Earlier: PARTIAL (fix landed in v0.4.0, port-only): present `GE_CONT_B` on the use (E / pad A) rising edge only while `g_PlayerIsInTank == 1` or `g_BondCanEnterTank != 0`; E keeps its D378 no-reload-fallback semantics elsewhere, N64 layout unaffected. D407(b) same cycle: front PC Options page-edge highlight clamp + mouse-wheel / W-S paging (wheel queue consumed on the menu, D223); its wheel mapping shipped inverted and was fixed to match W/S (wheel up = step up). D407(c): board-animation lockout, menu-accept B gate in tank states, in-tank aim routed through the legacy velocity stick + `Input.TankAimScale` knob. RESOLVED 2026-09-28: all port-only (src/game zero-diff), 10 TANKDBG probes stripped, release binary verified clean, user live tank drive signed off (board + exit OK, aim feel good). |
 | D408 | **`Game.SkipIntro` skips the post-mission failure dossier: with it on, entering a level then aborting (watch Z+A) or dying (KIA) returns straight to the menus — no REPORT / "Mission status: KILLED IN ACTION / ABORTED" screen** (user report 2026-09-28; save/AllUnlocked ruled out) — full `## D408` entry at file tail | FIXED 2026-09-30 (SkipIntro hook gated to first boot; live dossier check owed). |
 | D415 | **Shooting a light fixture does not "kill" its flickering light (Bunker, Caverns): the fixture takes the hit but the flicker keeps going (community report, issue #87 comment by the reporter, 2026-09-28, 00 Agent playthrough of v0.4.0).** — full `## D415` entry at file tail | FIXED (2026-09-29 bookkeeping: root-caused and fixed as D430 + D431, user-verified vs GEPD/1964 on Caverns 2026-09-29; #119). Earlier: ROOT-CAUSED as D430 (see there); fix in tree, live check owed. |
@@ -18838,7 +18839,7 @@ Build-verified only, not run (confidence medium). `Video.FpsCap = -1` is the new
 
 **VSync held at 60, fixed (`port/src/libultra.c`):** (1) swap-driven pacing keyed off the VSync setting, not the live swap interval, so a driver that forces VSync off produced non-blocking swaps that were measured as the display period; it now reads the live interval (~1/s). (2) The display-period estimator could re-seed to ~16.7 ms after a run of slow swaps, and the 0.7-period gate then held presents at 60 on a 120 Hz panel; the estimate is now capped at the real refresh period +10%. Verified: 120.0 presents/s, swap interval 1, period 8.33 ms, 2-6% exact.
 
-**Open: whole-screen black frames at 120 with VSync on** (a handful of frames, occasional; absent at 60, where there is no interpolation). Leading hypothesis: a slot is stored from, or shown as, an undefined back buffer after a flip-model swap, interacting with the D579 no-colour-clear model. Next session: audit the slot lifecycle.
+**Black frames at 120 with VSync on:** moved to D583 (present scheduler under G-Sync/VRR; the back-buffer hypothesis was refuted there).
 
 ## D579: Issue #150 "geometry disappears when too close" -- FIXED: the D543 CPU near clip cut at the near plane under GL_DEPTH_CLAMP; now cuts at the camera plane (2026-10-08, fixed 2026-10-09)
 
@@ -18933,3 +18934,140 @@ no src/game edit made. Options for the maintainer: (a) port-layer guard in
 stage-pool release in port code; (b) verify the ordering with a GE_PCDUMP/credits
 click-skip run on Cuba. Confidence in symbolization: high; in the stale-bank
 mechanism: medium-low.
+
+## D583: 120 fps + VSync on G-Sync/VRR — black frames (fullscreen) and OLED VRR flicker from the interpolation present scheduler — FIXED on PC 2026-10-09; Deck 90 open
+
+**Report (maintainer, 2026-10-09):** at FpsCap 120 + VSync, whole-screen black
+frames for a refresh, occasionally (1-2 per Dam walk, also in the attract/cutscenes);
+absent at 60. Separately, a whole-screen brightness flicker on an LG OLED with
+G-Sync (enabled for windowed + fullscreen) that other games and the PD port do not
+show. NVIDIA "Vulkan/OpenGL present method" = Prefer layered on DXGI swapchain
+(driver default).
+
+**Bisection (one variable per run, maintainer by-eye + log):**
+- `blackcap` probe (3x3 near-black readback of each stored slot and of the back
+  buffer after show, before swap): 0 black stores / 0 black presents during the
+  walk (only boot/fade frames). The black happens **after** our back buffer, so the
+  third-party review's suspects (empty-pass replay, undefined back buffer,
+  cfgVSync vs live interval) are all refuted for this symptom.
+- Maximized window: clean. Exclusive and borderless fullscreen: flicker.
+- NVIDIA present method = Prefer native: borderless clean (exclusive then picks a
+  wrong resolution — separate, see ROADMAP). So the layered-DXGI fullscreen path
+  is the place the black is produced.
+- Period floor (clamp measured vblank period >= 0.95 x refresh) alone: still black,
+  presents dropped to 81-101/s. Refuted, reverted.
+- Post-swap `glFinish` removed (`nosync`): black gone but presents 91-100/s
+  (the swap-return clock lost its anchor). Not the fix; kept as a dev word only.
+
+**Root cause (high confidence for the mechanism, by construction + logs):** the
+VSync ("swap-driven") present path assumed a **fixed refresh**:
+1. Slots were presented **back-to-back**, relying on each blocking swap to space
+   them one refresh apart (libultra.c render-worker loop). Under VRR a swap does
+   not wait for a beat: slots went out bunched and ~2.5 ms early.
+2. The slot grid's period was the **measured swap-return gap**. Under VRR that is
+   our own cadence fed back: it drifted to 6.6-7.7 ms at 120 Hz, slots outran the
+   panel and swaps stalled 15-40 ms. Those stalls are what the layered-DXGI
+   fullscreen path turned into black frames.
+
+**Landed (uncommitted, feat/interp-fps):**
+- VSync presents wait for each slot's scheduled time minus a 1 ms lead (`nodue`
+  d578_live restores back-to-back). On a fixed refresh the swap still lands on the
+  same vblank.
+- Slot times + the 0.7-period double-present gate use the display's reported
+  refresh (1e6/Hz), not the measured gap (the measured value remains for the stats
+  line and as the unknown-refresh fallback).
+- Result (maintainer, 120 + VSync, layered, G-Sync): **no black frames**; slow
+  swaps 8 -> 1 per run. Whole-screen shimmer reduced but **OLED VRR flicker still
+  bad**.
+
+**Remaining cause — cadence (measured, `D578 cadence` stats line, 3 x 10 s, Dam):**
+game tick a steady 16 667 us; **8% of ticks get 1 slot instead of 2** (34-50 per
+10 s) -> 66-83 gaps of 12-20 ms per 10 s; **~20% of gaps off-grid in early/late
+pairs** (<7 ms: 53-136, 9.5-12 ms: 43-119); 5-18 slots dropped unshown; 111-115
+presents/s instead of 120. A VRR OLED shifts brightness with frame-time changes,
+so this cadence *is* the flicker. Causes in the scheduler
+(`portRenderGfxTaskInterp`):
+- A tick's slots must lie in `[first vblank after ready, A + tick)`: the grid
+  phase vs the tick's arrival A + its render time decides whether one or two grid
+  points fit.
+- The grid is re-anchored every tick to `s_vbLast` (last swap return), which under
+  VRR is our own present time + jitter: the grid wobbles tick to tick.
+- A new tick drops the previous tick's unshown slots.
+PD and other games present each rendered frame once at a steady cadence; nothing
+can fit a variable number of presents per tick.
+
+**Proposed rework (next session):**
+1. **One continuous present grid** at the display period (1e6/refresh), anchored
+   once; re-anchored only after a real stall (a swap > ~2 periods late) or a
+   refresh/interval change. Never rebuilt per tick.
+2. **Fixed slots per tick** = round(refresh / 60) (2 at 120, 3 at 180, 4 at 240;
+   fractional refresh such as 90/144 keeps the current variable count but drawn
+   from the continuous grid): the next N grid points after the passes are ready,
+   even if the last one falls past A + tick. The existing lag/alpha logic (`want =
+   last slot time - S`) already follows when slots are shown.
+3. **No drop of pending slots on a new tick**: the present slots become a ring;
+   the next tick writes the slots not pending. `GFX_INTERP_SLOTS` / `IP_SLOTS` = 4
+   holds only two ticks at 120 Hz — raise to 8 (two ticks at 240) or cap N at
+   slots/2. Slot indices are passed through `gfx_interp_tick` ->
+   `gfx_opengl_interp_store` and `videoInterpPresent`; `gfx_opengl_interp_*`
+   resize/holecap/selfcheck use slot 0..n-1 and need the base offset.
+4. Keep the post-swap `glFinish` (swap-return timing) and the due-time lead.
+5. Verify with the `D578 cadence` line: target 120.0 presents/s, >= 98% of gaps in
+   7-9.5 ms, 0 dropped, slots/tick all 2; then the maintainer's OLED by eye; then
+   fixed-refresh (VSync without G-Sync) + Deck 90 Hz regression; no golden
+   impact expected (timing only).
+
+**Rework landed (2026-10-09, `port/src/libultra.c` render worker; slot ring in
+`gfx_pc.cpp` / `gfx_opengl.cpp`):**
+1. **Continuous grid** (`s_gNext`): each game frame takes the next round(dS /
+   period) grid points, fraction carried (90 Hz: 2, 1, 2, 1). Period = reported
+   refresh with VSync, target rate without; **snapped to exactly tick/k when
+   within 1%**, so a 60 Hz game on 120 Hz is exactly 2 presents per tick with no
+   beat between the clocks (and an integer-reported 119 for 119.88 Hz lands on
+   the right grid). Re-anchored only when a frame is ready after its first grid
+   point (stall) or the period changes; a once-a-second trim (<= 1/4 period)
+   takes back spare latency, and a 10-frame trim drops > 1 period of excess at
+   once (after a load), discarding the waiting presents it overtakes.
+2. **Slot ring**: `GFX_INTERP_SLOTS` 4 -> 8, `gfx_interp_tick(..., base)` stores
+   pass i in slot (base + i) mod 8; slot FBO storage is allocated per slot on
+   first use (120 Hz still uses 4). A new frame never drops waiting presents; a
+   present whose successor is already due is skipped instead.
+3. **Ready time from the real draw time**: a decaying peak of the whole frame's
+   draw (turn-softened / exact restarts redraw the passes), capped at 0.4 tick
+   so a shader-prewarm or load frame (50-100 ms) is not learned (it held ~40 ms
+   of latency for seconds in the first build).
+4. **Present before draw**: a waiting present that falls due while the next
+   frame draws (it went out late by the draw time, then the next on time: an
+   early/late pair) is shown first, but only when wait + present + draw stays
+   under 60% of a tick (never on a compositor whose swap blocks a refresh).
+5. Kept: post-swap `glFinish`, the 1 ms due lead, the 0.7-period double-present
+   gate.
+
+**Verified (windowed Dam, 120 + VSync, G-Sync, 10 s windows):** 120.0
+presents/s; gaps in 7-9.5 ms 98.8 / 99.7 / 99.2% (the window holding the level
+load: 97.7%); 0 dropped; slots/tick all 2. Timer pacing (VSync off, FpsCap 144,
+2.4 per tick): 144.2 presents/s, slots 2/3 at 3:2. Maintainer, fullscreen OLED by
+eye: flicker gone ("seems great"). Owed: fixed-refresh (G-Sync off) regression check.
+
+**Deck 90 follow-up (2026-10-09, OPEN):** present timing on the Deck is even
+(90.0/s, gaps 9.5-12 ms) and the maintainer called it "way better than before",
+but it is not smooth: drops at spawn-in, and on the Dam wall (past the 2nd guard
+tower) hitching that lasts until the level ends. Measured causes: (1) on the Dam
+wall the REACH test fired every frame (7-25 rooms the replay reaches that the
+game culled by distance), so 90-100% of frames were exact = 60 fps motion on 90
+Hz; (2) ROOMCHANGE made every ~5th frame exact as distant rooms entered and left
+the set; (3) draws of 8-10 ms (3-4 passes of 2.5-3 ms, turn-softened restarts
+double them) hold queued presents; (4) game-side stalls (missed ticks). An
+experiment series is parked on branch `wip/d583-deck-pacing` (5b66e012, not for
+merge): REACH on display-list truth helped (10-21% exact on the wall), dropping
+ROOMCHANGE brought guard-tower flicker back (entering rooms drawn with the
+current camera's scissor), and presents between passes made it worse (the game
+lost ticks: a swap that blocks under gamescope sat ahead of SP/DP done). Next
+step: a holistic review (local HANDOFF), not more point fixes.
+
+**Dev words removed at close-out:** `blackcap`, `blackpix`, `nosync`, `nodue`
+(and `gfx_opengl_interp_black`). The `D578 cadence` stats line stays, now with
+grid period, re-anchors, trims and draw peak.
+
+**Also seen:** brief haziness in some spots / on guards at 120 (D578 interp
+artifact, not pacing) — separate D578 item.

@@ -16,8 +16,10 @@ struct GfxClipParameters {
 enum FilteringMode { FILTER_NONE, FILTER_LINEAR, FILTER_THREE_POINT, FILTER_TRILINEAR };
 enum MipmapFilteringMode { MIPMAP_DISABLED, MIPMAP_NEAREST, MIPMAP_LINEAR };
 
-/* D578: frame-interpolation present slots (gfx_opengl.cpp / gfx_pc.cpp). */
-#define GFX_INTERP_SLOTS 4
+/* D578: frame-interpolation present slots (gfx_opengl.cpp / gfx_pc.cpp), a
+ * ring: a game frame's passes go after the slots still waiting to be shown
+ * (D583). 8 = two game frames of 4 presents (240 Hz); allocated on first use. */
+#define GFX_INTERP_SLOTS 8
 
 struct GfxRenderingAPI {
     const char* (*get_name)(void);

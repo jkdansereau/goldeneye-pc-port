@@ -1342,6 +1342,7 @@ static void gfx_opengl_finish_render(void) {
  * an exact copy. Bindings are put back the way copy_framebuffer leaves them. */
 static GLuint s_islot_fbo[GFX_INTERP_SLOTS], s_islot_tex[GFX_INTERP_SLOTS];
 static uint32_t s_islot_w, s_islot_h;
+static uint32_t s_islot_tw[GFX_INTERP_SLOTS], s_islot_th[GFX_INTERP_SLOTS];   /* D583: per-slot storage size */
 
 static void gfx_opengl_interp_restore_binding(void) {
     glBindFramebuffer(GL_FRAMEBUFFER, current_framebuffer == 0 ? 0 : framebuffers[current_framebuffer].fbo);
@@ -1357,21 +1358,23 @@ extern "C" void gfx_opengl_interp_store(int slot, uint32_t width, uint32_t heigh
         glGenFramebuffers(GFX_INTERP_SLOTS, s_islot_fbo);
         glGenTextures(GFX_INTERP_SLOTS, s_islot_tex);
     }
-    if (width != s_islot_w || height != s_islot_h) {
+    if (width != s_islot_tw[slot] || height != s_islot_th[slot]) {
+        /* D583: each slot is sized on its first store at a new window size, so
+         * slots a mode never uses (5-8 below 240 Hz) never take VRAM. */
         GLint prevTex = 0;
         glGetIntegerv(GL_TEXTURE_BINDING_2D, &prevTex);   /* fast3d caches its bindings */
-        for (int i = 0; i < GFX_INTERP_SLOTS; i++) {
-            glBindTexture(GL_TEXTURE_2D, s_islot_tex[i]);
-            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, (GLsizei)width, (GLsizei)height, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-            glBindFramebuffer(GL_FRAMEBUFFER, s_islot_fbo[i]);
-            glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, s_islot_tex[i], 0);
-        }
+        glBindTexture(GL_TEXTURE_2D, s_islot_tex[slot]);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, (GLsizei)width, (GLsizei)height, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glBindFramebuffer(GL_FRAMEBUFFER, s_islot_fbo[slot]);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, s_islot_tex[slot], 0);
         glBindTexture(GL_TEXTURE_2D, (GLuint)prevTex);
-        s_islot_w = width;
-        s_islot_h = height;
+        s_islot_tw[slot] = width;
+        s_islot_th[slot] = height;
     }
+    s_islot_w = width;
+    s_islot_h = height;
     glDisable(GL_SCISSOR_TEST);
     glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
     glReadBuffer(GL_BACK);
@@ -1678,14 +1681,15 @@ extern "C" void gfx_opengl_interp_sync(void) {
 }
 
 extern "C" void gfx_opengl_interp_show(int slot) {
-    if (slot < 0 || slot >= GFX_INTERP_SLOTS || s_islot_fbo[slot] == 0) {
+    if (slot < 0 || slot >= GFX_INTERP_SLOTS || s_islot_fbo[slot] == 0 || s_islot_tw[slot] == 0) {
         return;
     }
     glDisable(GL_SCISSOR_TEST);
     glBindFramebuffer(GL_READ_FRAMEBUFFER, s_islot_fbo[slot]);
     glReadBuffer(GL_COLOR_ATTACHMENT0);
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
-    glBlitFramebuffer(0, 0, (GLint)s_islot_w, (GLint)s_islot_h, 0, 0, (GLint)s_islot_w, (GLint)s_islot_h,
+    /* The slot's own size: one stored before a window resize can still be pending (D583 ring). */
+    glBlitFramebuffer(0, 0, (GLint)s_islot_tw[slot], (GLint)s_islot_th[slot], 0, 0, (GLint)s_islot_tw[slot], (GLint)s_islot_th[slot],
                       GL_COLOR_BUFFER_BIT, GL_NEAREST);
     gfx_opengl_interp_restore_binding();
 }

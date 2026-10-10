@@ -6048,11 +6048,12 @@ extern "C" void gfx_interp_reset(void) {
 }
 
 /* Draw one game frame `n` times; pass i blends its matrices at alphas[i]
- * (>= 1: exactly as built) and is stored in present slot i. Returns the
+ * (>= 1: exactly as built) and is stored in present slot (base + i) mod
+ * GFX_INTERP_SLOTS (D583: the slots form a ring). Returns the
  * number of slots filled, 0 when the frame was dropped (minimised window,
  * D509 aspect settle). Replaces gfx_run for this frame; no swap happens
  * here (gfx_interp_present does it). */
-extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n) {
+extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n, int base) {
     if (n < 1) {
         n = 1;
     }
@@ -6315,15 +6316,16 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n) {
             i = -1;
             continue;
         }
-        gfx_opengl_interp_store(i, gfx_current_window_dimensions.width, gfx_current_window_dimensions.height);
+        const int slot = (base + i) % GFX_INTERP_SLOTS;
+        gfx_opengl_interp_store(slot, gfx_current_window_dimensions.width, gfx_current_window_dimensions.height);
     }
     if (holecap_live && a[n - 1] >= 1.0f) {
         /* D578 holecap: every game frame (the chain needs consecutive exact frames). */
-        gfx_opengl_interp_holecap((n >= 2 && a[0] < 1.0f) ? 0 : -1, n - 1, videoGetFrameCount(), a[0], 48, 30, 16);   /* D578: >= 30 blocks skips one-frame tracers/sparks (19-block tracer burned the cap on the Deck, 2026-10-09) */
+        gfx_opengl_interp_holecap((n >= 2 && a[0] < 1.0f) ? base % GFX_INTERP_SLOTS : -1, (base + n - 1) % GFX_INTERP_SLOTS, videoGetFrameCount(), a[0], 48, 30, 16);   /* D578: >= 30 blocks skips one-frame tracers/sparks (19-block tracer burned the cap on the Deck, 2026-10-09) */
     }
     if (n >= 2 && GE_ENVFLAG("GE_INTERP_SELFCHECK")) {   /* D578 debug */
         static int s_logged = 0;
-        const long d = gfx_opengl_interp_diff(0, n - 1);
+        const long d = gfx_opengl_interp_diff(base % GFX_INTERP_SLOTS, (base + n - 1) % GFX_INTERP_SLOTS);
         if (d != 0 && s_logged < 40) {
             s_logged++;
             fprintf(stderr, "D578 SELFCHECK frame %u: pass 0 vs %d differ in %ld px (alpha %.3f / %.3f)\n",
