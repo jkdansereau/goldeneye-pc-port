@@ -98,6 +98,10 @@ if [ -n "$SPOT" ]; then
     DUMP="$lo-$hi"
     [ "$g" -gt 1 ] && DUMP="$lo-$hi:$g"
 elif [ -n "$FLK" ]; then
+    # Every frame is a whole-window PPM (~16 MB at 3072x1728): keep the window
+    # short, and prefer a small game window (ini Width/Height) for scans.
+    n=$(( ${FLK#*-} - ${FLK%-*} + 1 ))
+    [ "$n" -le 600 ] || { echo "--flicker $FLK is $n frames; max 600 (disk)" >&2; exit 2; }
     DUMP=$FLK
 fi
 
