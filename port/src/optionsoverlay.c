@@ -145,7 +145,11 @@ static const char *const kGameplayView[] = { "Original", "Extended", NULL };   /
  * have it, but it's dropped from the menu: with VSync on (the default) it's
  * indistinguishable from 60, and with VSync off it just burns GPU time
  * re-presenting the same simulated frame -- confusing for no real benefit. */
-static const int         kFpsCapSeq[] = { 30, 60 };
+/* D578: 90/120/144 draw interpolated frames between the 60 Hz game frames
+ * (port/fast3d/gfx_pc.cpp); the sim rate is unchanged. */
+/* -1 = Auto: match the display refresh (60..144; the default). */
+static const int         kFpsCapSeq[] = { -1, 30, 60, 90, 120, 144 };
+#define FPSCAP_N ((int)(sizeof(kFpsCapSeq) / sizeof(kFpsCapSeq[0])))
 
 /* Windowed-mode resolution presets. Filtered at init to those that fit the
  * desktop; the Resolution row cycles the surviving list. */
@@ -825,6 +829,9 @@ static void fpsTick(void)
     uint64_t dtUs = nowUs - winStartUs;
     if (dtUs >= 500000) {
         int fps = (int)((double)frames * 1e6 / (double)dtUs + 0.5);
+        /* D578: with frame interpolation the screen gets more frames than the
+         * overlay is emitted (once per game frame): show what video.c counts. */
+        if (videoInterpHz() > 0) fps = (int)(videoGetFPS() + 0.5f);
         snprintf(s_fpsText, sizeof(s_fpsText), "%d FPS", fps);
         winStartUs = nowUs;
         frames = 0;
@@ -1721,10 +1728,10 @@ static void rowAdjust(struct Row *r, int dir)
     }
     case ROW_FPSCAP: {
         int idx = 0;
-        for (int i = 0; i < 2; i++) {
+        for (int i = 0; i < FPSCAP_N; i++) {
             if (kFpsCapSeq[i] == (int)lround(v)) idx = i;
         }
-        idx = (idx + dir + 2) % 2;
+        idx = (idx + dir + FPSCAP_N) % FPSCAP_N;
         rowSetStepWatch(r, (double)kFpsCapSeq[idx]);
         break;
     }
@@ -1880,12 +1887,13 @@ static void ddBuild(const struct Row *r)
         }
         s_ddN = MSAA_N;
     } else if (r->kind == ROW_FPSCAP) {
-        for (int i = 0; i < 2; i++) {
+        for (int i = 0; i < FPSCAP_N; i++) {
             s_ddVals[i] = kFpsCapSeq[i];
-            snprintf(s_ddLab[i], sizeof(s_ddLab[i]), "%d FPS", kFpsCapSeq[i]);
+            if (kFpsCapSeq[i] < 0) snprintf(s_ddLab[i], sizeof(s_ddLab[i]), "Auto (%d FPS)", videoAutoFpsCap());
+            else snprintf(s_ddLab[i], sizeof(s_ddLab[i]), "%d FPS", kFpsCapSeq[i]);
             if (kFpsCapSeq[i] == cur) s_ddCur = i;
         }
-        s_ddN = 2;
+        s_ddN = FPSCAP_N;
     } else if (r->kind == ROW_RES) {
         for (int k = 0; k < s_resFitN && k < DD_MAX; k++) {
             int i = s_resFit[k];
@@ -2121,7 +2129,7 @@ static const struct { const char *key; double def; } kResetDefaults[] = {
     { "Video.Fullscreen", 0 },   /* = 0 (windowed) */
     { "Video.FullscreenMode", 0 },   /* = 0 (borderless, D511) */
     { "Video.VSync",        1 }, /* = 1 (on) */
-    { "Video.FpsCap",      60 }, /* = 60 */
+    { "Video.FpsCap",      -1 }, /* = -1 (Auto: match display refresh) */
     { "Video.DisplayFPS",   0 }, /* registered 0 */
     /* AUDIO (port/src/audio.c, D470) */
     { "Audio.MasterVolume", 100 }, /* = 100 (bit-identical passthrough) */
@@ -2999,7 +3007,8 @@ static void valueText(int i, char *out, int n)
     }
     if (r->kind == ROW_FPSCAP) {
         int fps = (int)lround(v);
-        if (fps <= 0) snprintf(out, n, "Uncapped");
+        if (fps < 0) snprintf(out, n, "Auto (%d FPS)", videoAutoFpsCap());
+        else if (fps == 0) snprintf(out, n, "Uncapped");
         else          snprintf(out, n, "%d FPS", fps);
         return;
     }
@@ -3833,6 +3842,7 @@ int optionsRowIsShown(int i)
  * resolution, VSync, anti-aliasing, volumes and sensitivities carry no tip). */
 static const struct { const char *key, *help; } kRowHelp[] = {
     { "__DisplayMode", "Modern, original or custom graphics presets." },
+    { "Video.FpsCap", "Auto matches your display. Above 60 adds blended in-between frames. The game still runs at 60." },   /* D578 */
     { "Video.AspectMode", "Fill window fits the picture to the whole window." },   /* D560: shown only while Fill window is selected (optionsRowHelp) */
     { "Video.CrosshairHide", "When off, the crosshair stays hidden, even with Sight on screen." },
     { "Video.CrosshairPersistent", "Shows the crosshair all the time. The N64 shows it only while aiming. Off by default." },
