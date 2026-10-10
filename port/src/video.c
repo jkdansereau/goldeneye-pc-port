@@ -1546,32 +1546,6 @@ static void videoPreSwapCapture(void)
         }
     }
 
-    /* D578 dev: with "burst" in d578_live, touching d578_burst saves the next 600 presents as
-     * ppm/frame_NNNNNN_pK.ppm (K = present slot) for tools d578-tools/skyhole3.py. */
-    {
-        extern int gfx_interp_live_has(const char *w);
-        static int burst = 0;
-        static unsigned poll = 0;
-        if (gfx_interp_live_has("burst") && (poll++ % 30) == 0) {   /* ssh-triggered: touch d578_burst */
-            FILE *bf = fopen("d578_burst", "rb");
-            if (bf) {
-                fclose(bf);
-                remove("d578_burst");
-                burst = 900;
-                GE_MKDIR("ppm");
-            }
-        }
-        if (burst > 0 && s_dumpSlot >= 0) {
-            char bp[128];
-            burst--;
-            static int seq = 0;
-            extern bool gfx_opengl_dump_bound_fbo_small(uint32_t, uint32_t, const char *);
-            snprintf(bp, sizeof(bp), "ppm/b_%05d_f%06d_p%d.ppm", seq++, (int)frames + s_dumpBias, s_dumpSlot);
-            gfx_opengl_dump_bound_fbo_small((uint32_t)gfx_current_window_dimensions.width,
-                                      (uint32_t)gfx_current_window_dimensions.height, bp);
-        }
-    }
-
     if (screenshotReq) {
         screenshotReq = 0;
         static int shotNum = 0;

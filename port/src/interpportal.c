@@ -209,12 +209,12 @@ static void ip_snapshot(IpSnap *s, const void *dl)
 /* osSendMesg hook (game thread). */
 void interpPortalOnSend(void *mq, void *msg)
 {
-    static int env_off = -1, env_chk = -1;
+    static int env_off = -1;
     IpSchedTask *t;
     int i;
 
     if (mq != (void *) sched_cmdQ || msg == NULL || msg != g_gfxTaskSettingsList) { return; }
-    if (rp_env("GE_INTERPPORTAL_OFF", &env_off) && !rp_env("GE_INTERPPORTAL_CHECK", &env_chk)) { return; }
+    if (rp_env("GE_INTERPPORTAL_OFF", &env_off)) { return; }
     t = (IpSchedTask *) msg;
     for (i = 0; i < RP_SLOTS; i++) {          /* same display list again: reuse its slot */
         if (s_ring[i].dl == (const void *) t->list.t.data_ptr) { break; }
@@ -1040,8 +1040,6 @@ static RpCam s_cam;
 
 static unsigned s_cnt_shrink;   /* D583: replayed box < half the game's */
 static unsigned s_cnt_replace, s_cnt_gatefail, s_cnt_fullview, s_cnt_noroom, s_cnt_unreached, s_cnt_nocam, s_cnt_replays, s_cnt_nosnap;
-static unsigned s_chk_blend;
-static unsigned s_chk_frames, s_chk_bad, s_chk_lines;
 
 void interpPortalPassBegin(const void *dl)
 {
@@ -1134,95 +1132,6 @@ static int rp_replay_index(s32 room)
     return -1;
 }
 
-static void rp_check(const RpCam *cam)
-{
-    int i, miss = 0, extra = 0, bad = 0;
-    double maxd = 0.0;
-    unsigned fr = S->frame;
-
-    s_chk_frames++;
-    for (i = 0; i < S->ndrawn; i++) {
-        s32 room = S->d_room[i];
-        int ri = rp_replay_index(room);
-        if (ri < 0) {
-            miss++;
-            if (s_chk_lines < 60) {
-                s_chk_lines++;
-                fprintf(stderr, "D578 PORTALCHECK snap %u: room %d in game (%.1f,%.1f,%.1f,%.1f) missing from replay\n",
-                        fr, (int) room, S->d_bbox[i].min.x, S->d_bbox[i].min.y, S->d_bbox[i].max.x, S->d_bbox[i].max.y);
-            }
-        } else {
-            const bbox2d *g = &S->d_bbox[i];
-            const bbox2d *r = &rp.rooms[ri].bbox;
-            double d0 = fabs((double) g->min.x - r->min.x), d1 = fabs((double) g->min.y - r->min.y);
-            double d2 = fabs((double) g->max.x - r->max.x), d3 = fabs((double) g->max.y - r->max.y);
-            double dm = d0 > d1 ? d0 : d1;
-            if (d2 > dm) { dm = d2; }
-            if (d3 > dm) { dm = d3; }
-            if (dm > maxd) { maxd = dm; }
-            if (dm > 0.01) {
-                bad++;
-                if (s_chk_lines < 60) {
-                    s_chk_lines++;
-                    fprintf(stderr, "D578 PORTALCHECK snap %u: room %d game (%.2f,%.2f,%.2f,%.2f) replay (%.2f,%.2f,%.2f,%.2f)\n",
-                            fr, (int) room, g->min.x, g->min.y, g->max.x, g->max.y, r->min.x, r->min.y, r->max.x, r->max.y);
-                }
-            }
-        }
-    }
-    for (i = 0; i < rp.nrooms; i++) {
-        if (rp_game_index(rp.rooms[i].roomid) < 0) {
-            extra++;
-            if (s_chk_lines < 60) {
-                s_chk_lines++;
-                fprintf(stderr, "D578 PORTALCHECK snap %u: room %d only in replay\n", fr, (int) rp.rooms[i].roomid);
-            }
-        }
-    }
-    if (miss || extra || bad) { s_chk_bad++; }
-    if (s_chk_frames <= 6 || (s_chk_frames % 240) == 0) {
-        fprintf(stderr,
-                "D578 PORTALCHECK snap %u (frame %u): game=%d replay=%d miss=%d extra=%d bad=%d maxdiff=%.4f | camera rotdiff=%.5f scalediff=%.4f | checked=%u badframes=%u\n",
-                fr, (unsigned) videoGetFrameCount(), S->ndrawn, rp.nrooms, miss, extra, bad, maxd,
-                cam->rotdiff, cam->scalediff, s_chk_frames, s_chk_bad);
-    }
-}
-
-/* Check mode, in-between pass: no ground truth exists, so just show that the
- * replay at the interpolated camera is sane (same rooms, boxes moved a bounded
- * amount from the game's current-camera boxes). */
-static void rp_check_blend(const RpCam *cam)
-{
-    int i, miss = 0, extra = 0;
-    double maxshift = 0.0;
-
-    s_chk_blend++;
-    for (i = 0; i < S->ndrawn; i++) {
-        int ri = rp_replay_index(S->d_room[i]);
-        if (ri < 0) {
-            miss++;
-        } else {
-            const bbox2d *g = &S->d_bbox[i];
-            const bbox2d *r = &rp.rooms[ri].bbox;
-            double v[4], m = 0.0;
-            int k;
-            v[0] = fabs((double) g->min.x - r->min.x); v[1] = fabs((double) g->min.y - r->min.y);
-            v[2] = fabs((double) g->max.x - r->max.x); v[3] = fabs((double) g->max.y - r->max.y);
-            for (k = 0; k < 4; k++) { if (v[k] > m) { m = v[k]; } }
-            if (m > maxshift) { maxshift = m; }
-        }
-    }
-    for (i = 0; i < rp.nrooms; i++) {
-        if (rp_game_index(rp.rooms[i].roomid) < 0) { extra++; }
-    }
-    if (s_chk_blend <= 10 || (s_chk_blend % 240) == 0) {
-        fprintf(stderr,
-                "D578 PORTALCHECK blend snap %u: game=%d replay=%d miss=%d extra=%d maxshift=%.2fpx dcam=(%.4f,%.4f,%.4f) | n=%u\n",
-                S->frame, S->ndrawn, rp.nrooms, miss, extra, maxshift,
-                cam->ppos.x - S->ppos.x, cam->ppos.y - S->ppos.y, cam->ppos.z - S->ppos.z, s_chk_blend);
-    }
-}
-
 /* D578 (tunnel holes): rooms the replay reaches at the interpolated camera that
  * the game's list for the CURRENT camera never drew. Such a room is simply
  * absent from the display list, so the in-between pass shows background where
@@ -1232,28 +1141,6 @@ static unsigned s_cnt_extra;
 static u32 s_extra_vphys[IP_MAXEXTRA];   /* D583: vertex base of each extra room */
 static int s_extra_prev[IP_MAXEXTRA];    /* D583: previous snapshot drew it: 1 / 0 / -1 unknown */
 
-/* D578 L3 (holecap): (room, replayed scissor rect) of every room whose scissor
- * a blended pass actually replaced, grouped per replay (rp_replay_now bumps
- * s_rec_id). The getter (below) returns the latest group; a pass that replaced
- * nothing (exact pass, fallback to the matrix correction) adds no records. */
-#define RP_MAXSCIS 128
-typedef struct { int room, l, t, r, b; unsigned id; } RpScisRec;
-static RpScisRec s_scis[RP_MAXSCIS];
-static int s_nscis;
-static unsigned s_rec_id;
-
-static void rp_scis_record(int room, int l, int t, int r, int b)
-{
-    if (s_nscis == 0 || s_scis[s_nscis - 1].id != s_rec_id) { s_nscis = 0; }
-    if (s_nscis < RP_MAXSCIS) {
-        s_scis[s_nscis].room = room;
-        s_scis[s_nscis].l = l; s_scis[s_nscis].t = t;
-        s_scis[s_nscis].r = r; s_scis[s_nscis].b = b;
-        s_scis[s_nscis].id = s_rec_id;
-        s_nscis++;
-    }
-}
-
 static void rp_replay_now(void)
 {
     int i, extra = 0;
@@ -1262,7 +1149,6 @@ static void rp_replay_now(void)
     rp_run();
     s_replay_valid = 1;
     s_cnt_replays++;
-    if (++s_rec_id == 0) { s_rec_id = 1; s_nscis = 0; }   /* new replay: new record group */
     if (!s_cam.exact && S != NULL) {
         s_replay_blend_pass = 1;
         for (i = 0; i < rp.nrooms; i++) {
@@ -1301,24 +1187,6 @@ int interpPortalTakeExtraRooms(uint32_t *vphys, int *prevdrew, int max)
     return n;
 }
 
-int interpPortalScissorRecords(IpScisRec *out, int max)
-{
-    int i, n = 0;
-    unsigned id;
-
-    if (s_nscis == 0 || max <= 0) { return 0; }
-    id = s_scis[s_nscis - 1].id;
-    for (i = s_nscis - 1; i >= 0 && s_scis[i].id == id; i--) {
-        if (n < max) {
-            out[n].room = s_scis[i].room;
-            out[n].x0 = s_scis[i].l; out[n].y0 = s_scis[i].t;
-            out[n].x1 = s_scis[i].r; out[n].y1 = s_scis[i].b;
-        }
-        n++;
-    }
-    return n;
-}
-
 unsigned interpPortalExtraCount(void)
 {
     return s_cnt_extra;
@@ -1333,12 +1201,11 @@ void interpPortalCounts(unsigned out[8])
 int interpPortalScissor(uint32_t seg14, float rl, float rt, float rr, float rb,
                         int replace, int *ol, int *ot, int *or_, int *ob)
 {
-    static int env_check = -1, env_union = -1;
-    int check = rp_env("GE_INTERPPORTAL_CHECK", &env_check);
+    static int env_union = -1;
     int room = -1, i, gi, ri, gl, gt, gr, gb;
     bbox2d rb2;
 
-    if (!replace && !check) { return 0; }
+    if (!replace) { return 0; }
     if (S == NULL) { s_cnt_nosnap++; return 0; }
     if (!s_note_have) { return 0; }
     if (S->portals != g_BgPortals) { return 0; }   /* level changed since the snapshot */
@@ -1360,10 +1227,6 @@ int interpPortalScissor(uint32_t seg14, float rl, float rt, float rr, float rb,
                 s_world_have = 1;
                 s_replay_valid = 0;
             } else {
-                static int nlog;
-                if (check && nlog++ < 12) {
-                    fprintf(stderr, "D578 PORTALCHECK: projection pair not the room projection (rotdiff=%.4f)\n", cam.rotdiff);
-                }
                 memcpy(s_non_raw, s_note_raw, sizeof(s_non_raw));
                 memcpy(s_non_bl, s_note_bl, sizeof(s_non_bl));
                 s_non_have = 1;
@@ -1374,9 +1237,6 @@ int interpPortalScissor(uint32_t seg14, float rl, float rt, float rr, float rb,
 
     if (!s_replay_valid) {
         rp_replay_now();
-        if (check) {
-            if (s_cam.exact) { rp_check(&s_cam); } else { rp_check_blend(&s_cam); }
-        }
     }
 
     if (!replace || s_cam.exact) { return 0; }
@@ -1409,7 +1269,6 @@ int interpPortalScissor(uint32_t seg14, float rl, float rt, float rr, float rb,
     {
         /* D583: replayed box much smaller than the game's (a room the replay
          * clips that the exact frame shows whole: suspected Dam tower flicker). */
-        extern int gfx_interp_live_has(const char *w);
         const bbox2d *g = &S->d_bbox[gi];
         const float ga = (g->max.x - g->min.x) * (g->max.y - g->min.y);
         const float ra = (rb2.max.x - rb2.min.x) * (rb2.max.y - rb2.min.y);
@@ -1425,11 +1284,8 @@ int interpPortalScissor(uint32_t seg14, float rl, float rt, float rr, float rb,
         /* D583: never tighter than the exact frame's box. The replay alone
          * clipped distant Dam guard towers on in-between presents (they
          * flickered with distance; maintainer Deck A/B: gone with the union, no
-         * overdraw seen). The lim clamp below still bounds it. "nounion" in
-         * d578_live = replay box only. */
-        if (!gfx_interp_live_has("nounion")) {
-            rp_rect_union(&rb2, g);
-        }
+         * overdraw seen). The lim clamp below still bounds it. */
+        rp_rect_union(&rb2, g);
     }
     if (rp_env("GE_INTERPPORTAL_UNION", &env_union)) {
         rp_rect_union(&rb2, &S->d_bbox[gi]);
@@ -1455,7 +1311,6 @@ int interpPortalScissor(uint32_t seg14, float rl, float rt, float rr, float rb,
     rp_rect(&rb2, ol, ot, or_, ob);
     if (*or_ <= *ol || *ob <= *ot) { s_cnt_unreached++; return 2; }
     s_cnt_replace++;
-    rp_scis_record(room, *ol, *ot, *or_, *ob);   /* D578 L3: for the holecap classifier */
     if ((s_cnt_replace % 4000) == 1) {
         fprintf(stderr, "D578 PORTAL stats: replaced=%u replays=%u fullview=%u gatefail=%u noroom=%u unreached=%u nocam=%u nosnap=%u\n",
                 s_cnt_replace, s_cnt_replays, s_cnt_fullview, s_cnt_gatefail, s_cnt_noroom, s_cnt_unreached, s_cnt_nocam, s_cnt_nosnap);

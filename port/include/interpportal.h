@@ -10,8 +10,6 @@
  * docs/dev/findings.md D578.
  *
  * Env: GE_INTERPPORTAL_OFF=1    never replace scissors (old matrix correction)
- *      GE_INTERPPORTAL_CHECK=1  at alpha = 1 replay the current camera and log
- *                               any difference from the game's own room boxes
  *      GE_INTERPPORTAL_UNION=1  union the replayed box with the game's box */
 
 #ifdef __cplusplus
@@ -38,8 +36,7 @@ void interpPortalNoteProj(const float raw[4][4], const float blended[4][4]);
  * same clamping as bgScissorCurrentPlayerView). 0 = leave the scissor alone
  * (not a room scissor, no replay available, or replace == 0). D583: 2 = a room
  * scissor whose room the replay at this camera does not reach (the caller
- * hides a room that just entered the drawn set). In check mode it
- * also runs the alpha = 1 comparison once per pass. */
+ * hides a room that just entered the drawn set). */
 int interpPortalScissor(uint32_t seg14, float rl, float rt, float rr, float rb,
                         int replace, int *ol, int *ot, int *or_, int *ob);
 
@@ -59,14 +56,6 @@ int interpPortalTakeExtraRooms(uint32_t *vphys, int *prevdrew, int max);
  * REACH test above decides holes geometrically). */
 int interpPortalReplayedThisPass(void);
 unsigned interpPortalExtraCount(void);
-
-/* D578 L3 (holecap classifier): the replayed room scissors of the latest
- * blended pass: (room id, rect in N64 pixels, top-down, clamped like
- * bgScissorCurrentPlayerView). One entry per room whose scissor the replay
- * actually replaced. Returns the count (capped at `max`); 0 when the latest
- * pass replaced none (or no pass replaced any). Render thread, read-only. */
-typedef struct IpScisRec { int room, x0, y0, x1, y1; } IpScisRec;
-int interpPortalScissorRecords(IpScisRec *out, int max);
 
 #ifdef __cplusplus
 }

@@ -1809,53 +1809,11 @@ extern "C" int current_menu;               /* game front-end state */
     } \
     _ge_envf_v; })
 
-/* D578 dev/test: live feature switches read from a one-line text file
- * (default "d578_live" in the working directory; override GE_INTERPLIVE_FILE),
- * re-read once per game frame by interp_live_refresh(). Words: allexact (every
- * present exact), noclip (no far-clip widening), noportal (no portal replay),
- * nosciss (game scissor on every pass), noreach (no undrawn-room fallback),
- * dclamp (GL depth clamp on in-between passes instead of the far-clip widening),
- * projset (exact frame when the projection-LOAD set changes),
- * exactproj (in-between passes keep the exact room projection), clipfix (widen both source
- * projections before the lerp, structural gate), tristat (per-room triangle fate log),
- * nocull / nodepth / fullsciss (remove one stage on in-between passes),
- * holecap (save in-between vs exact images when solid blocks differ). Absent file = all off. Lets a tester
- * stand at a bug and have each interpolation feature flipped over ssh. */
-static char s_interp_live[128] = "";
-static void interp_live_refresh(void) {
-    static unsigned s_tick = 0;
-    if ((s_tick++ % 20) != 0) {
-        return;   /* ~3 stats per second is plenty */
-    }
-    const char *nm = GE_ENVSTR("GE_INTERPLIVE_FILE");
-    if (!nm || !nm[0]) {
-        nm = "d578_live";
-    }
-    char buf[128] = "";
-    FILE *fp = fopen(nm, "rb");
-    if (fp) {
-        size_t n = fread(buf, 1, sizeof(buf) - 1, fp);
-        buf[n] = 0;
-        fclose(fp);
-    }
-    if (strcmp(buf, s_interp_live) != 0) {
-        fprintf(stderr, "D578 live switches: [%s] at frame %u\n", buf, videoGetFrameCount());
-        sysLogPrintf(LOG_NOTE, "D578 live switches: [%s]", buf);
-        memcpy(s_interp_live, buf, sizeof(buf));
-    }
-}
-static bool interp_live(const char *w) {
-    return strstr(s_interp_live, w) != NULL;
-}
-
-extern "C" int gfx_interp_live_has(const char *w) { return interp_live(w) ? 1 : 0; }   /* D578 dev: video.c F12 burst */
-
 /* D578 depth-clip widening (all three paths below): OFF by default since
  * 2026-10-10 -- equivalent to the old "noclip" state the maintainer verified
- * on the Deck. GE_INTERPCLIP_ON=1 / "clipon" in d578_live opts back in. */
+ * on the Deck. GE_INTERPCLIP_ON=1 opts back in. (dev switches removed for v0.5.1; see D578) */
 static bool interp_clip_off(void) {
-    return !(GE_ENVFLAG("GE_INTERPCLIP_ON") || interp_live("clipon")) ||
-           GE_ENVFLAG("GE_INTERPCLIP_OFF") || interp_live("noclip");
+    return !GE_ENVFLAG("GE_INTERPCLIP_ON") || GE_ENVFLAG("GE_INTERPCLIP_OFF");
 }
 
 /* D578 (tunnel vanish): widen the in-between pass's depth-clip range. A lerp
@@ -1890,8 +1848,8 @@ static void gfx_interp_conservative_clip(float matrix[4][4]) {
     /* 2026-10-10: default OFF. The remap shifts in-between depth by heading
      * (see gfx_interp_conservative_clip_fixed), which drew distant props and
      * shadows through walls (Frigate terminal shadow, Statue Valentin crate;
-     * gone on the Deck with "noclip"). Opt back in with GE_INTERPCLIP_ON=1
-     * or "clipon" in d578_live; Dam ridgeline re-check owed. */
+     * gone on the Deck with "noclip"). Opt back in with GE_INTERPCLIP_ON=1;
+     * Dam ridgeline re-check owed. */
     if (interp_clip_off()) {
         return;
     }
@@ -1947,157 +1905,6 @@ static void __attribute__((unused)) gfx_interp_conservative_clip_fixed(float M[4
     M[3][2] = (M[3][2] - B) * A2 / A + B2;
 }
 
-/* D578 (Dam in-between flicker): diagnostics and the dclamp / projset
- * experiments. dclamp (d578_live word): in-between passes (alpha < 1) rely on
- * GL depth clamp instead of the far-clip widening -- the widening is skipped
- * and the CPU far reject (z > w) is dropped for that pass; the exact pass runs
- * with the clamp OFF. projset (d578_live word): a frame whose projection LOAD
- * count, or which projections are built from the game's current (n,f), differs
- * from the previous tick is presented exact (why = 4). Both off by default. */
-extern "C" long gfx_opengl_interp_holecap(int a, int b, unsigned tag, float alpha, int thresh, int minblocks, int maxsave);
-extern "C" int gfx_opengl_interp_depth_clamp(int on);
-extern "C" void gfx_opengl_interp_depth_clamp_restore(void);
-static bool s_interp_dclamp_active = false;   /* this pass: in-between, dclamp on, GL clamp available */
-
-/* D578 diag: the Deck runs under Game Mode with stderr on a pipe nobody can read,
- * so diagnostic lines also go to the game log (sysLogPrintf). */
-static void dg_log(const char* fmt, ...) {
-    char buf[768];
-    va_list ap;
-    va_start(ap, fmt);
-    vsnprintf(buf, sizeof(buf), fmt, ap);
-    va_end(ap);
-    fputs(buf, stderr);
-    for (size_t n = strlen(buf); n > 0 && (buf[n - 1] == '\n' || buf[n - 1] == '\r'); n--) {
-        buf[n - 1] = 0;
-    }
-    sysLogPrintf(LOG_NOTE, "%s", buf);
-}
-
-struct InterpProjDiag { float knorm, kabs, l22, r0, r1; uint8_t code, gate; int16_t best, idx; };
-enum { PD_APPLIED = 0, PD_DISABLED, PD_BAD_NF, PD_KNORM, PD_DCLAMP, PD_NCODES };
-#define PD_MAXP 8
-static InterpProjDiag s_dg_pass[PD_MAXP], s_dg_last[PD_MAXP];
-static int s_dg_pass_n = 0, s_dg_last_n = 0, s_dg_pidx = 0;
-static unsigned s_dg_passes = 0, s_dg_loads_sum = 0, s_dg_loads_max = 0, s_dg_loads_min = 0xffffffffu;
-static unsigned s_dg_code[PD_NCODES], s_dg_pair_total = 0, s_dg_pair_mis = 0, s_dg_projset_exact = 0;
-static float s_dg_kr_min = 1e9f, s_dg_kr_max = 0.0f, s_dg_l22_min = 1e9f, s_dg_l22_max = -1e9f;
-/* Per-tick projection signature: one byte per projection LOAD, 1 = built from
- * the current (n,f) (|P[3][0..2]| ~ |k|). */
-static std::vector<uint8_t> s_dg_sig_cur, s_dg_sig_prev;
-static bool s_dg_sig_prev_valid = false;
-static unsigned s_dg_gate_pass = 0, s_dg_gate_fail = 0, s_dg_clipfix_applied = 0;
-static float s_dg_r0_max = 0.0f, s_dg_r1_min = 1e9f, s_dg_r1_max = -1e9f;
-static bool s_interp_exactproj_active = false;   /* this pass: room projection drawn exact (exactproj) */
-static bool s_interp_clipfix_active = false;     /* this pass: widen both source projections pre-lerp (clipfix) */
-/* D578 stage-elimination words, in-between passes only: each removes ONE stage so a result is decisive
- * (nocull = no backface cull, nodepth = no depth test, fullsciss = room scissors become the viewport). */
-static bool s_x_nocull = false, s_x_nodepth = false, s_x_fullsciss = false;
-/* D578 mvblend / nocorr (d578_live dev words): in-between passes blend modelviews
- * (off by default, see gfx_interp_matrix), or leave unmatched ones uncorrected. */
-static bool s_x_mvblend = false, s_x_nocorr = false;
-
-/* D578 tristat: where does a triangle go? Per room (gSPSegment 14 base) and per
- * pass: seen, trivially rejected (and by which plane), backface-culled, crossing
- * the eye plane (some but not all w <= 0), and emitted to the GL batch. An
- * in-between pass is compared with the exact pass of the same game frame; a
- * room that loses geometry names the stage that drops it. Live word `tristat`. */
-struct TriStat { uint32_t seen, rej, cull, eye, emit, rb[6]; std::vector<float> cr; /* per tri: signed screen cross / extent^2, NaN = not evaluated */
-               uint32_t fog240, fogfull; /* D578: emitted verts with vertex fog >= 240 / >= 255; net (ib-ex) in the tristat agg line is the empirical test of the Dam flicker fog hypothesis */ };
-static bool s_ts_on = false;
-static uint32_t s_ts_key = 0xffffffffu;
-static TriStat* s_ts_cur = nullptr;
-static std::unordered_map<uint32_t, TriStat> s_ts_room;
-struct TriPass { float alpha; std::unordered_map<uint32_t, TriStat> room; };
-static std::vector<TriPass> s_ts_passes;
-static unsigned s_ts_events = 0;
-static unsigned s_ts_agg_n = 0, s_ts_agg_loss = 0, s_ts_agg_gain = 0;   /* in-between passes: total / emit < 97% / emit > 103% of exact */
-static long s_ts_agg_net = 0;
-static long s_ts_agg_rej_net = 0, s_ts_agg_cull_net = 0;     /* sum of (ib - ex) */
-static long s_ts_agg_fog240_net = 0, s_ts_agg_fogfull_net = 0;   /* D578: sum of (ib - ex) fog-vertex counts */
-
-/* D578 clipfix: structural test + rewrite of a projection LOAD's clip range.
- * The room load is M = lookat * persp (row vectors) with persp[2][2] = A,
- * persp[3][2] = B, persp[2][3] = -1, so for every vertex z' = A*d + B and
- * w' = -d (d = eye-space depth): z' + A*w' = B. Per matrix:
- *   M[i][2] + A*M[i][3] = 0 (rows 0-2),  M[3][2] + A*M[3][3] = B.
- * That holds for any heading and camera position (the old |P[3][0..2]| ~ |k|
- * gate depended on the lookat translation and rejected every folded load at
- * Dam). It also rejects menu/watch projections built from their own (n,f):
- * their row-3 residual is B' - B. Widening to (n2,f2) then needs no lookat:
- *   M[i][2] = -A2*M[i][3] (i < 3),  M[3][2] = -A2*M[3][3] + B2
- * which is gfx_interp_conservative_clip_fixed above, read off the matrix itself.
- * Returns false (matrix untouched) when the structure does not hold. */
-static bool gfx_interp_clipfix_eval(const float M[4][4], float* r0, float* r1) {
-    float zr[2];
-    viGetZRange(zr);
-    const float n = zr[0], f = zr[1];
-    *r0 = 0.0f;
-    *r1 = 0.0f;
-    if (!(n > 1e-3f && f > n * 1.5f)) {
-        return false;
-    }
-    const float A = (n + f) / (n - f), B = 2.0f * n * f / (n - f);
-    for (int i = 0; i < 3; i++) {
-        *r0 = std::max(*r0, fabsf(M[i][2] + A * M[i][3]));
-    }
-    *r1 = M[3][2] + A * M[3][3] - B;
-    return *r0 <= 0.01f && fabsf(*r1) <= 0.05f * fabsf(B);
-}
-
-static bool gfx_interp_clipfix_widen(float M[4][4]) {
-    float r0, r1;
-    if (interp_clip_off()) {
-        return false;   /* same feature, same off-switch */
-    }
-    const float kf = GE_ENVF("GE_INTERPCLIP_FAR", 1.1f);
-    const float kn = GE_ENVF("GE_INTERPCLIP_NEAR", 1.0f);
-    if (kf == 1.0f && kn == 1.0f) {
-        return false;
-    }
-    if (!gfx_interp_clipfix_eval(M, &r0, &r1)) {
-        return false;
-    }
-    float zr[2];
-    viGetZRange(zr);
-    const float n2 = zr[0] * kn, f2 = zr[1] * kf;
-    const float A2 = (n2 + f2) / (n2 - f2), B2 = 2.0f * n2 * f2 / (n2 - f2);
-    for (int i = 0; i < 3; i++) {
-        M[i][2] = -A2 * M[i][3];
-    }
-    M[3][2] = -A2 * M[3][3] + B2;
-    return true;
-}
-
-/* Mirror of gfx_interp_conservative_clip's early-outs (same order), without
- * touching the matrix. Returns a PD_* code; fills the measured values. */
-static int gfx_interp_proj_classify(const float m[4][4], float* knorm, float* kabs, float* l22, bool* nfok) {
-    float zr[2];
-    viGetZRange(zr);
-    const float n = zr[0], f = zr[1];
-    *knorm = sqrtf(m[3][0] * m[3][0] + m[3][1] * m[3][1] + m[3][2] * m[3][2]);
-    *kabs = 0.0f;
-    *l22 = 0.0f;
-    *nfok = false;
-    const bool nfgood = n > 1e-3f && f > n * 1.5f;
-    if (nfgood) {
-        const float k = 2.0f * n * f / (n - f);
-        *kabs = -k;
-        *l22 = m[3][2] / k;
-        *nfok = fabsf(*knorm - (-k)) <= 0.05f * (-k);
-    }
-    if (interp_clip_off()) {
-        return PD_DISABLED;
-    }
-    if (GE_ENVF("GE_INTERPCLIP_FAR", 1.1f) == 1.0f && GE_ENVF("GE_INTERPCLIP_NEAR", 1.0f) == 1.0f) {
-        return PD_DISABLED;
-    }
-    if (!nfgood) {
-        return PD_BAD_NF;
-    }
-    return *nfok ? PD_APPLIED : PD_KNORM;
-}
-
 /* Raw (unblended) projection of the most recent G_MTX_PROJECTION LOAD. GE folds
  * the camera lookat into the projection it loads for room geometry (field_10E0
  * = pure perspective * lookat; the room modelview is scale*translation only),
@@ -2121,15 +1928,14 @@ static struct XYWidthHeight s_interp_sc_raw, s_interp_vp_raw;
  * is measured on the first modelview LOADs of the pass (the rooms come first).
  * D578 (tunnel holes, step b/c): the culling strip appears on the *moderate*
  * turns below the gate too, so the threshold is env-overridable
- * (GE_INTERP_FAST_TURN; degrees/tick, default 6.0) and file-toggleable in
- * one run (interp_fast_turn_deg / GE_INTERPGATE_ABFILE, defined above). */
+ * (GE_INTERP_FAST_TURN; degrees/tick, default 6.0; interp_fast_turn_deg). */
 static int s_interp_loads_seen = 0;
 static bool s_interp_fast = false;
 /* D578: matrices this blend pass could not pair with the previous frame (new
  * rooms/objects), plus previous-frame matrices nobody claimed (vanished ones),
  * counted after the pass. Nonzero means the visible set changed between game
  * ticks: a blend cannot draw what is missing from one list, so the frame is
- * presented exact (GE_INTERPSET_OFF=1 disables; GE_INTERPSET_MAX tolerates N). */
+ * presented exact. */
 static int s_interp_unmatched = 0;
 /* D578: why the current frame fell back / was softened (stats): 1 = turn,
  * 2 = set change. s_interp_clamp_req: a moderate turn asks for the frame's
@@ -2149,8 +1955,7 @@ static unsigned s_interp_cnt_room = 0;
  * being finished and redrawn. Restarting drew 3-5 passes for a 2-present frame
  * (8-10 ms on the Deck's Dam wall, against an 11.1 ms refresh).
  * s_interp_inplace_ok: set by gfx_interp_tick for the frame's first pass only;
- * s_interp_inplace_exact / _req: what that pass switched to. "noinplace" in
- * d578_live restores the restarts. */
+ * s_interp_inplace_exact / _req: what that pass switched to. */
 static bool s_interp_inplace_ok = false;
 static bool s_interp_inplace_exact = false;
 static float s_interp_inplace_req = 0.0f;
@@ -2168,7 +1973,7 @@ static int s_interp_cut = 0, s_interp_proj_ok = 0;
  * the factor applied at the start of this frame (1 = none). */
 static float s_interp_pre_req = 1.0f, s_interp_next_req = 1.0f, s_interp_turn_max = 0.0f;
 static unsigned s_interp_cnt_pre_soft = 0;
-static unsigned s_interp_cnt_soft_skipped = 0;   /* D585: late softens skipped by the budget gate */
+static unsigned s_interp_cnt_soft_skipped = 0;   /* D583: late softens skipped by the budget gate */
 static unsigned s_interp_cnt_ip_exact = 0, s_interp_cnt_ip_soft = 0, s_interp_cnt_late_exact = 0,
                 s_interp_cnt_late_soft = 0;
 static unsigned s_interp_hid_entering = 0;
@@ -2189,34 +1994,8 @@ static uint32_t s_interp_seg14 = 0;
 static std::vector<uintptr_t> s_interp_rooms_prev;
 static bool s_interp_rooms_prev_valid = false;
 
-/* D578 (tunnel holes, step c): the gate threshold is A/B-able in the SAME
- * run as the camera replay, by the same file-toggle pattern (flag file in
- * the working directory, re-stat throttled to one re-read per 60 in-between
- * passes) as the fallback toggle below: file present -> 3 deg (the candidate
- * lower gate), absent -> the GE_INTERP_FAST_TURN env value (default 6). Re-stat
- * every 60 in-between passes (~0.5 s at 120 Hz), same throttle as the clip
- * toggle. The file name is overridable via GE_INTERPGATE_ABFILE (default
- * "d578_gate3"). Dev/test only. */
 static float interp_fast_turn_deg(void) {
-    static long tick = 0;
-    static int g3 = 0;
-    if ((++tick % 60) == 0) {
-        const char *nm = GE_ENVSTR("GE_INTERPGATE_ABFILE");
-        if (!nm || !nm[0]) {
-            nm = "d578_gate3";
-        }
-        FILE *fp = fopen(nm, "rb");
-        int now = (fp != NULL) ? 1 : 0;
-        if (fp) {
-            fclose(fp);
-        }
-        if (now != g3) {
-            fprintf(stderr, "D578 A/B: fast-turn gate %s at frame %u\n",
-                    now ? "3 deg" : "env/default", videoGetFrameCount());
-            g3 = now;
-        }
-    }
-    return g3 ? 3.0f : GE_ENVF("GE_INTERP_FAST_TURN", 6.0f);
+    return GE_ENVF("GE_INTERP_FAST_TURN", 6.0f);
 }
 
 /* D578 (tunnel holes, step d -- the fix): the in-between pass repeats the
@@ -2325,99 +2104,6 @@ static void gfx_interp_apply_corr(float matrix[4][4], bool proj, bool load) {
     }
 }
 
-/* D578 tristat: compare each in-between pass of a game frame with its exact
- * pass, per room; log frames where an in-between pass emits clearly fewer
- * triangles (the geometry that "becomes invisible"). */
-static void gfx_interp_tristat_report(void) {
-    const TriPass* ex = nullptr;
-    for (const TriPass& tp : s_ts_passes) {
-        if (tp.alpha >= 1.0f) {
-            ex = &tp;
-        }
-    }
-    if (!ex) {
-        return;
-    }
-    TriStat exT = {};
-    for (const auto& kv : ex->room) {
-        exT.seen += kv.second.seen; exT.rej += kv.second.rej; exT.cull += kv.second.cull;
-        exT.eye += kv.second.eye; exT.emit += kv.second.emit;
-        exT.fog240 += kv.second.fog240; exT.fogfull += kv.second.fogfull;
-    }
-    for (const TriPass& tp : s_ts_passes) {
-        if (&tp == ex || tp.alpha >= 1.0f) {
-            continue;
-        }
-        TriStat ibT = {};
-        for (const auto& kv : tp.room) {
-            ibT.seen += kv.second.seen; ibT.rej += kv.second.rej; ibT.cull += kv.second.cull;
-            ibT.eye += kv.second.eye; ibT.emit += kv.second.emit;
-            ibT.fog240 += kv.second.fog240; ibT.fogfull += kv.second.fogfull;
-        }
-        /* worst rooms: most emitted triangles lost vs the exact pass */
-        uint32_t worst[3] = { 0, 0, 0 };
-        int lost[3] = { 0, 0, 0 };
-        for (const auto& kv : ex->room) {
-            auto it = tp.room.find(kv.first);
-            const int ib = it == tp.room.end() ? 0 : (int)it->second.emit;
-            const int d = (int)kv.second.emit - ib;
-            for (int k = 0; k < 3; k++) {
-                if (d > lost[k]) {
-                    for (int m = 2; m > k; m--) { lost[m] = lost[m - 1]; worst[m] = worst[m - 1]; }
-                    lost[k] = d; worst[k] = kv.first;
-                    break;
-                }
-            }
-        }
-        const int total = (int)exT.emit - (int)ibT.emit;
-        s_ts_agg_n++;
-        s_ts_agg_net += (long)ibT.emit - (long)exT.emit;
-        s_ts_agg_rej_net += (long)ibT.rej - (long)exT.rej;
-        s_ts_agg_cull_net += (long)ibT.cull - (long)exT.cull;
-        s_ts_agg_fog240_net += (long)ibT.fog240 - (long)exT.fog240;
-        s_ts_agg_fogfull_net += (long)ibT.fogfull - (long)exT.fogfull;
-        if (ibT.emit * 100 < exT.emit * 97) {
-            s_ts_agg_loss++;
-        } else if (ibT.emit * 100 > exT.emit * 103) {
-            s_ts_agg_gain++;
-        }
-        if (!(total > 20 && ibT.emit * 100 < exT.emit * 97) && lost[0] < 40) {
-            continue;
-        }
-        if (s_ts_events++ >= 40 && (s_ts_events % 30) != 0) {
-            continue;
-        }
-        dg_log("D578 TRISTAT frame %u alpha %.2f: emit ib %u / ex %u (lost %d) | seen %u/%u rej %u/%u cull %u/%u eye %u/%u (ib/ex)",
-               (unsigned)videoGetFrameCount(), tp.alpha, ibT.emit, exT.emit, total, ibT.seen, exT.seen, ibT.rej, exT.rej,
-               ibT.cull, exT.cull, ibT.eye, exT.eye);
-        for (int k = 0; k < 3 && lost[k] > 0; k++) {
-            const TriStat z = {};
-            const TriStat& e = ex->room.at(worst[k]);
-            auto it = tp.room.find(worst[k]);
-            const TriStat& b = it == tp.room.end() ? z : it->second;
-            /* Same DL, same order: tri k of this room in both passes is the same triangle. */
-            unsigned flipCull = 0, flipUncull = 0, grazing = 0, big = 0;
-            float maxMag = 0.0f;
-            for (size_t q = 0; q < e.cr.size() && q < b.cr.size(); q++) {
-                const float ce = e.cr[q], cb = b.cr[q];
-                if (std::isnan(ce) || std::isnan(cb) || (ce > 0) == (cb > 0)) {
-                    continue;
-                }
-                if (ce > 0) { flipCull++; } else { flipUncull++; }
-                const float mag = fmaxf(fabsf(ce), fabsf(cb));
-                maxMag = fmaxf(maxMag, mag);
-                if (mag < 0.02f) { grazing++; } else { big++; }
-            }
-            dg_log("D578 TRISTAT   room %05x flips: ex->ib culled %u, unculled %u | grazing(<0.02) %u, large %u, max |cross/ext^2| %.3f",
-                   (unsigned)(worst[k] & 0xfffff), flipCull, flipUncull, grazing, big, (double)maxMag);
-            dg_log("D578 TRISTAT   room %05x lost %d: ib seen %u rej %u (L%u R%u B%u T%u F%u) cull %u eye %u emit %u | "
-                   "ex seen %u rej %u cull %u eye %u emit %u",
-                   (unsigned)(worst[k] & 0xfffff), lost[k], b.seen, b.rej, b.rb[0], b.rb[1], b.rb[2], b.rb[3], b.rb[5],
-                   b.cull, b.eye, b.emit, e.seen, e.rej, e.cull, e.eye, e.emit);
-        }
-    }
-}
-
 /* D583: the last projection pair given to the portal replay (pre-widening). */
 static float s_interp_note_bl[4][4];
 static void gfx_interp_note_proj(const float raw[4][4], const float bl[4][4]) {
@@ -2433,7 +2119,7 @@ static void gfx_interp_note_proj(const float raw[4][4], const float bl[4][4]) {
  * one: on an in-between present it jumped (Deck: door / wall alarm in a Dam
  * guard tower flickered; gone with every present exact). An identical source
  * projection now always gets the identical blended result within a pass. The
- * pairing still runs (set-change bookkeeping). "nomemo" in d578_live = old. */
+ * pairing still runs (set-change bookkeeping). */
 struct InterpProjMemo {
     float raw[4][4], out[4][4], note[4][4];
 };
@@ -2443,7 +2129,7 @@ static unsigned s_interp_pmemo_hit = 0, s_interp_pmemo_diff = 0;
 
 static void gfx_interp_matrix_body(float matrix[4][4], bool proj, bool load);
 static void gfx_interp_matrix(float matrix[4][4], bool proj, bool load) {
-    if (!proj || !load || s_interp_mode != INTERP_BLEND || s_interp_alpha >= 1.0f || interp_live("nomemo")) {
+    if (!proj || !load || s_interp_mode != INTERP_BLEND || s_interp_alpha >= 1.0f) {
         gfx_interp_matrix_body(matrix, proj, load);
         return;
     }
@@ -2475,27 +2161,11 @@ static void gfx_interp_matrix(float matrix[4][4], bool proj, bool load) {
 
 static void gfx_interp_matrix_body(float matrix[4][4], bool proj, bool load) {
     const uint64_t key = gfx_interp_key(proj ? 0 : s_interp_next_geo, proj);
-    int pidx = -1;   /* D578 diag: ordinal of this projection LOAD within the pass */
     if (proj && load) {
         /* Raw matrix as the game loaded it, before this pass blends it. */
         memcpy(s_interp_proj_raw, matrix, sizeof(s_interp_proj_raw));
         s_interp_have_proj_raw = true;
         gfx_interp_note_proj(matrix, matrix);   /* D578: blended == raw unless the blend below says otherwise */
-        pidx = s_dg_pidx++;
-        if (pidx < PD_MAXP) {
-            InterpProjDiag& dg = s_dg_pass[pidx];
-            bool nfok;
-            dg.code = (uint8_t)gfx_interp_proj_classify(matrix, &dg.knorm, &dg.kabs, &dg.l22, &nfok);
-            dg.best = -2;   /* -2 = not paired (exact pass / no previous) */
-            dg.gate = gfx_interp_clipfix_eval(matrix, &dg.r0, &dg.r1) ? 1 : 0;
-            dg.idx = (int16_t)pidx;
-            s_dg_pass_n = pidx + 1;
-            if (s_interp_record) {
-                s_dg_sig_cur.push_back(nfok ? 1 : 0);
-            }
-        } else if (s_interp_record) {
-            s_dg_sig_cur.push_back(2);
-        }
     }
     if (s_interp_record) {
         InterpMtx rec;
@@ -2508,7 +2178,7 @@ static void gfx_interp_matrix_body(float matrix[4][4], bool proj, bool load) {
     auto it = s_interp_prev.find(key);
     if (it == s_interp_prev.end()) {
         s_interp_unmatched++;
-        if (proj || (s_x_mvblend && !s_x_nocorr)) gfx_interp_apply_corr(matrix, proj, load);
+        if (proj) gfx_interp_apply_corr(matrix, proj, load);
         return;
     }
     const std::vector<InterpMtx>& cand = it->second;
@@ -2516,14 +2186,14 @@ static void gfx_interp_matrix_body(float matrix[4][4], bool proj, bool load) {
     taken.resize(cand.size(), 0);
     int best = -1;
     float bestd = 0;
-    const bool shareProj = proj && !interp_live("nomemo");
+    const bool shareProj = proj;
     for (size_t j = 0; j < cand.size(); j++) {
         /* D583: a projection is a camera that many loads share; it pairs with
          * the nearest previous one even if another load claimed it. One-to-one
          * pairing ran out of partners when the count changed (the outside
          * rooms seen from a Dam guard tower window coming and going) and paired
          * a load with another kind of projection: the wall alarm vanished for
-         * one in-between present. "nomemo" in d578_live = the old pairing. */
+         * one in-between present. */
         if (taken[j] && !shareProj) {
             continue;
         }
@@ -2535,11 +2205,11 @@ static void gfx_interp_matrix_body(float matrix[4][4], bool proj, bool load) {
     }
     if (best < 0) {
         s_interp_unmatched++;
-        if (proj || (s_x_mvblend && !s_x_nocorr)) gfx_interp_apply_corr(matrix, proj, load);
+        if (proj) gfx_interp_apply_corr(matrix, proj, load);
         return;
     }
     taken[best] = 1;
-    if (!proj && !s_x_mvblend) {
+    if (!proj) {
         /* D578 (Dam tunnel / gap flicker): in-between passes draw modelviews
          * exactly as the game loaded them; only the projection (which carries
          * the camera) is blended. Nearest-transform blending of modelviews
@@ -2547,18 +2217,8 @@ static void gfx_interp_matrix_body(float matrix[4][4], bool proj, bool load) {
          * 2026-10-09). The pairing above still runs so the set-change
          * detector below counts matched matrices correctly (skipping it made
          * nearly every frame "a cut" and exact, which also dragged VSync
-         * pacing to 60). mvblend (d578_live) restores the old blend. */
+         * pacing to 60). */
         return;
-    }
-    if (pidx >= 0 && pidx < PD_MAXP) {
-        s_dg_pass[pidx].best = (int16_t)best;
-        s_dg_pair_total++;
-        if (best != pidx) {
-            s_dg_pair_mis++;
-        }
-    }
-    if (proj && load && s_interp_exactproj_active) {
-        return;   /* D578 exactproj: pairing claimed above (set-change accounting), projection stays exact */
     }
     if (!gfx_interp_plausible(cand[best].m, matrix, proj)) {
         if (proj && load) {
@@ -2573,20 +2233,6 @@ static void gfx_interp_matrix_body(float matrix[4][4], bool proj, bool load) {
     const float (*a)[4] = cand[best].m;
     float raw[4][4];
     memcpy(raw, matrix, sizeof(raw));
-    float prevw[4][4];
-    if (proj && load && s_interp_clipfix_active) {
-        /* D578 clipfix: widen both sources (each only if it passes the
-         * structural gate), then lerp the widened matrices. */
-        memcpy(prevw, a, sizeof(prevw));
-        const bool wp = gfx_interp_clipfix_widen(prevw);
-        const bool wc = gfx_interp_clipfix_widen(matrix);
-        if (wp) {
-            a = prevw;
-        }
-        if (wp || wc) {
-            s_dg_clipfix_applied++;
-        }
-    }
     for (int i = 0; i < 4; i++) {
         float la = 0, lb = 0, lr = 0;
         for (int j = 0; j < 4; j++) {
@@ -2656,15 +2302,7 @@ static void gfx_interp_matrix_body(float matrix[4][4], bool proj, bool load) {
          * that changed nothing (100-230 per 10 s on the Deck). */
         float blended[4][4];
         memcpy(blended, matrix, sizeof(blended));
-        if (s_interp_dclamp_active) {
-            if (pidx >= 0 && pidx < PD_MAXP) {
-                s_dg_pass[pidx].code = PD_DCLAMP;
-            }
-        } else {
-            if (!s_interp_clipfix_active) {
-                gfx_interp_conservative_clip(matrix);
-            }
-        }
+        gfx_interp_conservative_clip(matrix);
         /* D583: only on a pass well away from exact. Near alpha 1 the offset is
          * float rounding in the angle (~0.05 deg), and divided by (1 - alpha)
          * (floor 0.05) it read as a 1.5+ deg/tick turn: still 20-160 "softened"
@@ -2712,8 +2350,7 @@ static void gfx_interp_matrix_body(float matrix[4][4], bool proj, bool load) {
             /* D583: first blended projection of the frame's first pass, nothing
              * alpha-dependent drawn yet: switch this pass in place (see
              * s_interp_inplace_ok). */
-            const bool inplace = s_interp_inplace_ok && s_interp_proj_blends == 0 && !s_interp_have_corr &&
-                                 !s_interp_clipfix_active && !s_interp_exactproj_active;
+            const bool inplace = s_interp_inplace_ok && s_interp_proj_blends == 0 && !s_interp_have_corr;
             /* Softening still needed beyond what the frame start applied. */
             const float addReq = perTick > softDeg ? (softDeg / perTick) / s_interp_pre_req : 1.0f;
             if (!s_fb_engaged && !s_interp_clamp_active && addReq < (s_interp_pre_req < 1.0f ? 0.8f : 1.0f) &&
@@ -2727,9 +2364,7 @@ static void gfx_interp_matrix_body(float matrix[4][4], bool proj, bool load) {
                         }
                     }
                     gfx_interp_note_proj(raw, matrix);
-                    if (!s_interp_dclamp_active) {
-                        gfx_interp_conservative_clip(matrix);
-                    }
+                    gfx_interp_conservative_clip(matrix);
                     s_interp_alpha = t2;
                     s_interp_inplace_req = req;
                     s_interp_clamp_active = true;
@@ -2797,9 +2432,6 @@ static void gfx_sp_matrix(uint8_t parameters, const int32_t* addr) {
 
     if (s_interp_mode != INTERP_OFF && !addr_bad) {   /* D578 */
         gfx_interp_matrix(matrix, (parameters & G_MTX_PROJECTION) != 0, (parameters & G_MTX_LOAD) != 0);
-    } else if (!addr_bad && (parameters & G_MTX_PROJECTION) && (parameters & G_MTX_LOAD) &&
-               GE_ENVFLAG("GE_INTERPPORTAL_CHECK")) {
-        interpPortalNoteProj(matrix, matrix);   /* D578: the alpha = 1 replay check also runs without interpolation */
     }
 
     if (parameters & G_MTX_PROJECTION) {
@@ -3429,7 +3061,7 @@ static void gfx_sp_vertex(size_t n_vertices, size_t dest_index, const Vtx* verti
             d->clip_rej |= 8; // CLIP_TOP
         }
         // if (z < -w) d->clip_rej |= 16; // CLIP_NEAR
-        if (z > w && !s_interp_dclamp_active) {   /* D578 dclamp: GL clamps depth instead */
+        if (z > w) {
             d->clip_rej |= 32; // CLIP_FAR
         }
 
@@ -3610,20 +3242,6 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
     struct LoadedVertex* v2 = &rsp.loaded_vertices[vtx2_idx];
     struct LoadedVertex* v3 = &rsp.loaded_vertices[vtx3_idx];
     struct LoadedVertex* v_arr[3] = { v1, v2, v3 };
-    TriStat* ts = nullptr;
-    if (s_ts_on) {
-        if (s_ts_cur == nullptr || s_ts_key != s_interp_seg14) {
-            s_ts_key = s_interp_seg14;
-            s_ts_cur = &s_ts_room[s_ts_key];
-        }
-        ts = s_ts_cur;
-        ts->seen++;
-        ts->cr.push_back(NAN);
-        const int nb = (v1->w <= 0) + (v2->w <= 0) + (v3->w <= 0);
-        if (nb > 0 && nb < 3) {
-            ts->eye++;
-        }
-    }
 
     if ((rsp.extra_geometry_mode & G_NO_CLIPPING_EXT) == 0) {
         /* D233: the outcode bits set in gfx_sp_vertex (x<-w / x>w / y<-w /
@@ -3648,18 +3266,11 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
         if (!any_behind_camera && (v1->clip_rej & v2->clip_rej & v3->clip_rej)) {
             // The whole triangle lies outside the visible area
             if (tri_dbg()) d75d_note_rej(videoGetFrameCount(), 0);
-            if (ts) {
-                const uint8_t m = v1->clip_rej & v2->clip_rej & v3->clip_rej;
-                ts->rej++;
-                for (int b = 0; b < 6; b++) {
-                    ts->rb[b] += (m >> b) & 1;
-                }
-            }
             return;
         }
     }
 
-    if ((rsp.geometry_mode & G_CULL_BOTH) != 0 && !s_x_nocull) {
+    if ((rsp.geometry_mode & G_CULL_BOTH) != 0) {
         { /* D579 (#150) fix: the cull test is a 2-D face-orientation
          * check, well-defined only when all three vertices sit in front of
          * the camera (all w > 0). The shipped NDC form (per-vertex x/w) is
@@ -3689,8 +3300,8 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
          * behind-eye flip, but well-conditioned near w = 0 (the x/w blow-up
          * there was the #150 wall-hug leak). Skipping the test entirely drew
          * both faces of Cradle's translucent two-faced catwalk walls (maintainer
-         * Deck A/B: "oldcull" fixed it). "nohcull" in d578_live = D579 no-cull. */
-        bool hcull = any_w_neg && !interp_live("nohcull");
+         * Deck A/B: "oldcull" fixed it). */
+        bool hcull = any_w_neg;
         if (!any_w_neg || hcull) {
             float dx1, dy1, dx2, dy2, cross;
             if (hcull) {
@@ -3704,9 +3315,6 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
             dy2 = v3->y / (v3->w) - v2->y / (v2->w);
             cross = dx1 * dy2 - dy1 * dx2;
             }
-            const float ext = fmaxf(fmaxf(dx1 * dx1 + dy1 * dy1, dx2 * dx2 + dy2 * dy2), 1e-12f);
-            const float cr = cross / ext;
-            if (ts) ts->cr.back() = cr;
 
             // If inverted culling is requested, negate the cross
             // if ((rsp.extra_geometry_mode & G_EX_INVERT_CULLING) == 1) {
@@ -3717,21 +3325,18 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
             case G_CULL_FRONT:
                 if (cross <= 0) {
                     if (tri_dbg()) d75d_note_rej(videoGetFrameCount(), 1);
-                    if (ts) ts->cull++;
                     return;
                 }
                 break;
             case G_CULL_BACK:
                 if (cross >= 0) {
                     if (tri_dbg()) d75d_note_rej(videoGetFrameCount(), 1);
-                    if (ts) ts->cull++;
                     return;
                 }
                 break;
             case G_CULL_BOTH:
                 // Why is this even an option?
                 if (tri_dbg()) d75d_note_rej(videoGetFrameCount(), 1);
-                if (ts) ts->cull++;
                 return;
             }
         }
@@ -3740,13 +3345,8 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
          * clipped + emitted). */
         }
     }
-    if (ts) ts->emit++;
-
     bool depth_test = ((rsp.geometry_mode & G_ZBUFFER) == G_ZBUFFER || (rdp.other_mode_l & G_ZS_PRIM) == G_ZS_PRIM) &&
                       ((rdp.other_mode_h & G_CYC_1CYCLE) == G_CYC_1CYCLE || (rdp.other_mode_h & G_CYC_2CYCLE) == G_CYC_2CYCLE);
-    if (s_x_nodepth) {
-        depth_test = false;   /* D578 stage elimination */
-    }
     bool depth_update = (rdp.other_mode_l & Z_UPD) == Z_UPD;
     bool depth_compare = (rdp.other_mode_l & Z_CMP) == Z_CMP;
     bool depth_source_prim = (rdp.other_mode_l & G_ZS_PRIM) == G_ZS_PRIM /* && gDP.primDepth.z == 1.0f */;
@@ -4234,15 +3834,6 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
         if (clip_parameters.z_is_from_0_to_1) {
             z = (z + w) / 2.0f;
         }
-        if (ts && (rsp.geometry_mode & G_FOG)) {   /* D578: fog census of what actually reaches GL */
-            if (vi->fog >= 240) {
-                ts->fog240++;
-                if (vi->fog >= 255) {
-                    ts->fogfull++;
-                }
-            }
-        }
-
         buf_vbo[buf_vbo_len++] = vi->x;
         buf_vbo[buf_vbo_len++] = clip_parameters.invert_y ? -vi->y : vi->y;
         buf_vbo[buf_vbo_len++] = z;
@@ -4555,25 +4146,20 @@ static void gfx_adjust_viewport_or_scissor(XYWidthHeight* area, bool preserve_as
  * turning, a few px off at the edges for walking). N64 units throughout,
  * then the usual window mapping. Full-view scissors (HUD, menus) are left. */
 static void gfx_interp_scissor(XYWidthHeight* sc) {
-    if (s_x_fullsciss && !g_overlay_window_space && s_interp_seg14 != 0) {
-        *sc = rdp.viewport;   /* D578 stage elimination: a room is never clipped to its portal rectangle */
-        return;
-    }
     /* D578 portal replay (port/src/interpportal.c): in an in-between pass, a room's
      * scissor is recomputed by re-running bg.c's portal traversal for the
      * interpolated camera. Falls through to the matrix correction below when the
      * scissor cannot be mapped to a room. GE_INTERPPORTAL_OFF=1 disables the
-     * replacement; GE_INTERPPORTAL_CHECK=1 also validates the replay at alpha = 1. */
+     * replacement. */
     if (!g_overlay_window_space && s_interp_seg14 != 0) {
         const bool blend_pass = (s_interp_mode == INTERP_BLEND && s_interp_alpha < 1.0f);
-        const bool replace = blend_pass && !GE_ENVFLAG("GE_INTERPPORTAL_OFF") && !GE_ENVFLAG("GE_INTERPSCIS_OFF") &&
-                             !interp_live("noportal") && !interp_live("nosciss");
-        if (replace || GE_ENVFLAG("GE_INTERPPORTAL_CHECK")) {
+        const bool replace = blend_pass && !GE_ENVFLAG("GE_INTERPPORTAL_OFF");
+        if (replace) {
             const XYWidthHeight r0 = s_interp_sc_raw;
             int pl = 0, pt = 0, pr = 0, pb = 0;
             const int ps = interpPortalScissor(s_interp_seg14, (float)r0.x, (float)r0.y - (float)r0.height,
-                                               (float)r0.x + (float)r0.width, (float)r0.y, replace ? 1 : 0, &pl, &pt, &pr, &pb);
-            if (ps == 2 && s_interp_rooms_prev_valid && !interp_live("nohide") &&
+                                               (float)r0.x + (float)r0.width, (float)r0.y, 1, &pl, &pt, &pr, &pb);
+            if (ps == 2 && s_interp_rooms_prev_valid &&
                 !std::binary_search(s_interp_rooms_prev.begin(), s_interp_rooms_prev.end(), (uintptr_t)s_interp_seg14)) {
                 /* D583: a room that entered the drawn set this frame and that this
                  * pass's (earlier) camera does not see: draw nothing, so it appears
@@ -4596,9 +4182,6 @@ static void gfx_interp_scissor(XYWidthHeight* sc) {
             }
         }
     }
-    if (GE_ENVFLAG("GE_INTERPSCIS_OFF") || interp_live("nosciss")) {
-        return;   /* D578 diagnostic: keep the game's rectangle on every pass (pre-D578 behaviour) */
-    }
     if (s_interp_mode != INTERP_BLEND || s_interp_alpha >= 1.0f || !s_interp_have_corr || g_overlay_window_space) {
         return;
     }
@@ -4613,10 +4196,9 @@ static void gfx_interp_scissor(XYWidthHeight* sc) {
      * through the blended P: unproject(P)->project(P) is the identity, so
      * reusing P for both (the old code) cancelled the camera delta and left
      * the rectangle where the game put it while the room geometry sat at the
-     * blended camera -- the straight-edged cuts. (GE_INTERPSCIS_RAW=1 keeps
-     * the old round-trip for comparison. */
+     * blended camera -- the straight-edged cuts. */
     const float (*Pcur)[4] = rsp.P_matrix;
-    if (!GE_ENVFLAG("GE_INTERPSCIS_RAW") && s_interp_have_proj_raw) {
+    if (s_interp_have_proj_raw) {
         Pcur = s_interp_proj_raw;
     }
     if (Pcur[2][3] == 0.0f || Pcur[0][0] == 0.0f || Pcur[1][1] == 0.0f) {
@@ -4676,49 +4258,23 @@ static void gfx_interp_scissor(XYWidthHeight* sc) {
     out.y = maxy;
     out.width = maxx - minx;
     out.height = maxy - miny;
-    if (!GE_ENVFLAG("GE_INTERPSCIS_UNION")) {
-        /* The moved rectangle covers the room geometry at the blended camera;
-         * union it with the game's rectangle (N64 units, same space as r) so
-         * geometry drawn under the current camera -- in particular the
-         * non-depth-tested modes that rely on the portal clip and draw order
-         * (G_RM_AA_OPA_SURF2/OPA_TERR2) -- is not exposed the way the wide
-         * scissor of 9a500ff2's predecessor did. A bounded sliver, not a
-         * whole-viewport box. */
-        const float ux = fminf(out.x, rl);
-        const float ub = fmaxf(out.y, rb);
-        const float ur = fmaxf(out.x + out.width, rr);
-        const float ut = fminf(out.y - out.height, rt);
-        out.x = ux;
-        out.y = ub;
-        out.width = ur - ux;
-        out.height = ub - ut;
-    }
-    if (GE_ENVFLAG("GE_INTERPSCISSOR")) {
-        static int s_sclog_n = 0;
-        if (s_sclog_n++ < 20000) {
-            const float cs = (c[0][0] * c[0][0] + c[1][0] * c[1][0] + c[2][0] * c[2][0] - 1.0f) *
-                             0.5f / fmaxf(k, 1e-6f);
-            fprintf(stderr,
-                    "D578 SCISOR frame %u a=%.3f corr_key=%lx corr_deg=%.2f corr_t=(%.1f,%.1f,%.1f) k=%.2f raw=(%.0f,%.0f,%.0f,%.0f) pre=(%.0f,%.0f,%.0f,%.0f) moved=(%.0f,%.0f,%.0f,%.0f)\n",
-                    (unsigned)videoGetFrameCount(), s_interp_alpha, (unsigned long)s_interp_corr_key,
-                    (cs > 1.0f ? 1.0f : cs < -1.0f ? -1.0f : cs) * 57.29578f,
-                    c[3][0], c[3][1], c[3][2], k,
-                    rl, rt, rr, rb,
-                    minx, miny, maxx, maxy, (float)out.x, (float)(out.y - out.height), (float)(out.x + out.width), (float)out.y);
-        }
-    }
+    /* The moved rectangle covers the room geometry at the blended camera;
+     * union it with the game's rectangle (N64 units, same space as r) so
+     * geometry drawn under the current camera -- in particular the
+     * non-depth-tested modes that rely on the portal clip and draw order
+     * (G_RM_AA_OPA_SURF2/OPA_TERR2) -- is not exposed the way the wide
+     * scissor of 9a500ff2's predecessor did. A bounded sliver, not a
+     * whole-viewport box. */
+    const float ux = fminf(out.x, rl);
+    const float ub = fmaxf(out.y, rb);
+    const float ur = fmaxf(out.x + out.width, rr);
+    const float ut = fminf(out.y - out.height, rt);
+    out.x = ux;
+    out.y = ub;
+    out.width = ur - ux;
+    out.height = ub - ut;
     gfx_adjust_viewport_or_scissor(&out, rsp.aspect_mode != 0);
     *sc = out;
-    if (GE_ENVFLAG("GE_INTERPSCISSOR")) {
-        static int s_sclog_win_n = 0;
-        if (s_sclog_win_n++ < 20000) {
-            fprintf(stderr,
-                    "D578 SCISORWIN frame %u a=%.3f key=%lx win=(%d,%d,%u,%u) n64=(%d,%d,%u,%u)\n",
-                    (unsigned)videoGetFrameCount(), s_interp_alpha, (unsigned long)s_interp_corr_key,
-                    sc->x, sc->y - (int16_t)sc->height, sc->width, sc->height,
-                    out.x, out.y, out.width, out.height);
-        }
-    }
 }
 
 /* D316: the on-window pixel rect the full VI canvas (0,0)-(SCREEN_WIDTH,
@@ -5538,7 +5094,7 @@ static void gfx_sp_vertex_float(size_t n_vertices, size_t dest_index, const Port
         if (x > w) d->clip_rej |= 2;
         if (y < -w) d->clip_rej |= 4;
         if (y > w) d->clip_rej |= 8;
-        if (z > w && !s_interp_dclamp_active) d->clip_rej |= 32;   /* D578 dclamp */
+        if (z > w) d->clip_rej |= 32;
         d->x = x;
         d->y = y;
         d->z = z;
@@ -6330,7 +5886,6 @@ extern "C" void gfx_end_frame(void) {
 
 extern "C" void gfx_opengl_interp_store(int slot, uint32_t width, uint32_t height);
 extern "C" void gfx_opengl_interp_show(int slot);
-extern "C" long gfx_opengl_interp_diff(int a, int b);
 extern "C" void gfx_opengl_frame_count_rewind(void);
 extern "C" void gfx_opengl_interp_sync(void);
 
@@ -6366,7 +5921,6 @@ extern "C" void gfx_interp_trigger_counts(unsigned* turn, unsigned* clamp, unsig
 extern "C" void gfx_interp_reset(void) {
     s_interp_have_prev = false;
     s_interp_rooms_prev_valid = false;
-    s_dg_sig_prev_valid = false;
     s_interp_prev.clear();
     s_interp_cur.clear();
     s_interp_mode = INTERP_OFF;
@@ -6419,22 +5973,8 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n, int ba
     for (int i = 0; i < n; i++) {
         a[i] = alphas[i];
     }
-    interp_live_refresh();
-    /* D585: wall clock of this tick's first pass (late-soften budget gate). */
+    /* D583: wall clock of this tick's first pass (late-soften budget gate). */
     const auto tick_t0 = std::chrono::steady_clock::now();
-    const bool dclamp_live = interp_live("dclamp");     /* D578: from the d578_live file, re-read every ~20 game frames */
-    const bool projset_live = interp_live("projset");
-    const bool exactproj_live = interp_live("exactproj");   /* D578 experiments, see gfx_interp_clipfix_eval */
-    const bool clipfix_live = interp_live("clipfix");
-    s_ts_on = interp_live("tristat");
-    const bool holecap_live = interp_live("holecap");
-    const bool xcull_live = interp_live("nocull"), xdepth_live = interp_live("nodepth"), xsciss_live = interp_live("fullsciss");
-    s_ts_passes.clear();
-    if (interp_live("allexact")) {
-        for (int k = 0; k < n; k++) {
-            a[k] = 1.0f;
-        }
-    }
     s_interp_fast = false;
     s_interp_last_exact = false;
     s_interp_body_runs = 0;
@@ -6442,7 +5982,7 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n, int ba
     s_interp_clamp_active = false;
     s_interp_clamp_req = 0.0f;
     /* D583: pre-soften from the previous frame's turn (see s_interp_pre_req). */
-    s_interp_pre_req = (s_interp_have_prev && s_interp_next_req < 1.0f && !interp_live("noinplace")) ? s_interp_next_req : 1.0f;
+    s_interp_pre_req = (s_interp_have_prev && s_interp_next_req < 1.0f) ? s_interp_next_req : 1.0f;
     if (s_interp_pre_req < 1.0f) {
         for (int k = 0; k < n; k++) {
             if (a[k] < 1.0f) {
@@ -6455,7 +5995,6 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n, int ba
     int passes = 0;
     bool record = true;        /* D583: record this pass's raw matrices (the first drawn) */
     bool exact_all = false;    /* D583: this pass is the frame's exact image: store it in every slot */
-    const bool inplace_live = !interp_live("noinplace");
     for (int i = 0; i < n; i++, passes++) {
         if (passes > 0) {
             memcpy(&rsp, &s_interp_rsp_snap, sizeof(rsp));
@@ -6469,7 +6008,7 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n, int ba
         s_interp_mode = s_interp_have_prev ? INTERP_BLEND : INTERP_RECORD;
         s_interp_alpha = a[i];
         s_interp_record = record;
-        s_interp_inplace_ok = passes == 0 && inplace_live;
+        s_interp_inplace_ok = passes == 0;
         s_interp_inplace_exact = false;
         s_interp_inplace_req = 0.0f;
         s_interp_proj_blends = 0;
@@ -6482,38 +6021,6 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n, int ba
         s_interp_unmatched = 0;
         s_interp_clamp_req = 0.0f;
         s_interp_rooms_pass.clear();
-        s_dg_pidx = 0;
-        s_dg_pass_n = 0;
-        if (record) {
-            s_dg_sig_cur.clear();
-        }
-        /* D578 dclamp: in-between passes clamp depth in GL, the exact pass
-         * does not. The state is restored to the default (clamp on) after the
-         * loop. Absent GL support the switch silently does nothing (logged once). */
-        {
-            const bool ib = s_interp_mode == INTERP_BLEND && a[i] < 1.0f;
-            s_x_nocull = ib && xcull_live;
-            s_x_nodepth = ib && xdepth_live;
-            s_x_fullsciss = ib && xsciss_live;
-            s_x_mvblend = ib && interp_live("mvblend");
-            s_x_nocorr = ib && interp_live("nocorr");
-            if (s_x_fullsciss) {
-                rdp.viewport_or_scissor_changed = true;
-            }
-        }
-        s_ts_room.clear();
-        s_ts_cur = nullptr;
-        s_ts_key = 0xffffffffu;
-        s_interp_exactproj_active = exactproj_live && s_interp_mode == INTERP_BLEND && a[i] < 1.0f;
-        s_interp_clipfix_active = clipfix_live && !exactproj_live && s_interp_mode == INTERP_BLEND && a[i] < 1.0f;
-        s_interp_dclamp_active = false;
-        if (dclamp_live) {
-            const bool inBetween = s_interp_mode == INTERP_BLEND && a[i] < 1.0f;
-            s_interp_dclamp_active = gfx_opengl_interp_depth_clamp(inBetween ? 1 : 0) && inBetween;
-            if (s_interp_dclamp_active) {
-                s_interp_clipfix_active = false;
-            }
-        }
         gfx_frame_body(commands, passes == 0, &overlay, 0, &unused0, &unused1);
         s_interp_body_runs++;
         record = false;
@@ -6537,52 +6044,6 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n, int ba
             }
             s_interp_cnt_clamp++;
             s_interp_cnt_ip_soft++;
-        }
-        if (s_ts_on) {
-            s_ts_passes.push_back(TriPass{ a[i], s_ts_room });
-        }
-        if (s_interp_mode == INTERP_BLEND && a[i] < 1.0f) {
-            /* D578 diag: fold this in-between pass into the 10 s stats. */
-            s_dg_passes++;
-            s_dg_loads_sum += (unsigned)s_dg_pidx;
-            s_dg_loads_max = std::max(s_dg_loads_max, (unsigned)s_dg_pidx);
-            s_dg_loads_min = std::min(s_dg_loads_min, (unsigned)s_dg_pidx);
-            for (int p = 0; p < s_dg_pass_n; p++) {
-                const InterpProjDiag& dg = s_dg_pass[p];
-                s_dg_code[dg.code]++;
-                if (dg.gate) {
-                    s_dg_gate_pass++;
-                } else {
-                    s_dg_gate_fail++;
-                }
-                s_dg_r0_max = std::max(s_dg_r0_max, dg.r0);
-                s_dg_r1_min = std::min(s_dg_r1_min, dg.r1);
-                s_dg_r1_max = std::max(s_dg_r1_max, dg.r1);
-                if (dg.kabs > 0.0f) {
-                    const float r = dg.knorm / dg.kabs;
-                    s_dg_kr_min = std::min(s_dg_kr_min, r);
-                    s_dg_kr_max = std::max(s_dg_kr_max, r);
-                    s_dg_l22_min = std::min(s_dg_l22_min, dg.l22);
-                    s_dg_l22_max = std::max(s_dg_l22_max, dg.l22);
-                }
-            }
-            memcpy(s_dg_last, s_dg_pass, sizeof(s_dg_pass));
-            s_dg_last_n = s_dg_pass_n;
-        }
-        /* D578 projset: the projection LOADs of this tick (recorded on pass 0)
-         * must match the previous tick's (count, and which are built from the
-         * current n,f); otherwise the frame is exact. */
-        if (projset_live && s_interp_mode == INTERP_BLEND && a[i] < 1.0f && s_dg_sig_prev_valid &&
-            s_dg_sig_cur != s_dg_sig_prev) {
-            s_interp_fast = true;
-            if (!s_interp_why) {
-                s_interp_why = 4;
-            }
-            static int pslog = 0;
-            if (pslog++ < 12 || pslog % 120 == 0) {
-                dg_log( "D578 PROJSET frame %u: projection loads %zu -> %zu (or n,f class changed) -> exact presents\n",
-                        (unsigned)videoGetFrameCount(), s_dg_sig_prev.size(), s_dg_sig_cur.size());
-            }
         }
         std::sort(s_interp_rooms_pass.begin(), s_interp_rooms_pass.end());
         s_interp_rooms_pass.erase(std::unique(s_interp_rooms_pass.begin(), s_interp_rooms_pass.end()),
@@ -6624,8 +6085,7 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n, int ba
         /* D578 (tunnel holes): the portal replay at this pass's interpolated camera
          * reached a room the game never drew for the current camera -> that room is
          * absent from the list, so this pass would show a hole. Exact presents
-         * (same class as a room-set change). GE_INTERPREACH_OFF=1 / "noreach" in
-         * d578_live disables it. */
+         * (same class as a room-set change). GE_INTERPREACH_OFF=1 disables it. */
         {
             uint32_t xv[IP_MAXEXTRA];
             int xp[IP_MAXEXTRA];
@@ -6665,7 +6125,7 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n, int ba
                 }
             }
             if (extra > 0 && s_interp_mode == INTERP_BLEND && a[i] < 1.0f && !s_interp_fast &&
-                !GE_ENVFLAG("GE_INTERPREACH_OFF") && !interp_live("noreach")) {
+                !GE_ENVFLAG("GE_INTERPREACH_OFF")) {
                 s_interp_fast = true;
                 if (!s_interp_why) {
                     s_interp_why = 3;
@@ -6677,11 +6137,8 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n, int ba
                 }
             }
         }
-        /* D583: a real cut (the camera jumped) shows exact. With modelviews
-         * drawn as loaded this is all the set-change check below was for; it
-         * runs only with mvblend (or an explicit GE_INTERPSET_PCT): counted on
-         * matrices, a crowd of animating guards still made 14% of Deck fight
-         * frames exact at a 60% limit. */
+        /* D583: a real cut (the camera jumped) shows exact. (The matrix-counting
+         * set-change check was removed for v0.5.1; see D578.) */
         if (s_interp_cut > 0 && s_interp_cut >= s_interp_proj_ok && s_interp_mode == INTERP_BLEND && a[i] < 1.0f &&
             !s_interp_fast) {
             s_interp_fast = true;
@@ -6694,63 +6151,12 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n, int ba
                              (unsigned)videoGetFrameCount(), cutlog, s_interp_cut, s_interp_cut + s_interp_proj_ok);
             }
         }
-        if (s_interp_mode == INTERP_BLEND && a[i] < 1.0f && !GE_ENVFLAG("GE_INTERPSET_OFF") &&
-            (s_x_mvblend || GE_ENVSTR("GE_INTERPSET_PCT") != nullptr)) {
-            int changed = s_interp_unmatched;
-            const bool shareProj = !interp_live("nomemo");
-            for (auto& kv : s_interp_prev) {
-                /* D583: projections pair by nearest and may share a partner, so
-                 * unclaimed previous projections are not "vanished" geometry
-                 * (counting them made 71-100% of PC Dam frames exact). */
-                if (shareProj && (kv.first & 0x8000000000000000ULL)) {
-                    continue;
-                }
-                const std::vector<uint8_t>& tk = s_interp_taken[kv.first];
-                for (size_t j = 0; j < kv.second.size(); j++) {
-                    if (j >= tk.size() || !tk[j]) {
-                        changed++;
-                    }
-                }
-            }
-            /* D578 (b): unmatched matrices already draw at their current
-             * (exact, camera-corrected) transform while matched ones blend, so
-             * only a genuine set change (> GE_INTERPSET_MIN matrices AND
-             * > GE_INTERPSET_PCT percent of the previous set: a cut) makes the
-             * whole frame exact. */
-            int prevTotal = 0;
-            for (auto& kv : s_interp_prev) {
-                if (shareProj && (kv.first & 0x8000000000000000ULL)) {
-                    continue;
-                }
-                prevTotal += (int)kv.second.size();
-            }
-            const int setMin = (int)fmaxf(GE_ENVF("GE_INTERPSET_MAX", 0.0f), GE_ENVF("GE_INTERPSET_MIN", 4.0f));
-            /* D583: with modelviews drawn as loaded (only the camera blends,
-             * mvblend off), an unmatched object costs nothing visually: this
-             * check is only for a real cut, which changes nearly everything (a
-             * cut also trips the projection turn gate). At 20% a crowd of
-             * animating guards made 30-50% of Deck frames exact (hold, jump). */
-            const float setPct = GE_ENVF("GE_INTERPSET_PCT", s_x_mvblend ? 20.0f : 60.0f);
-            if (changed > setMin && changed * 100 > prevTotal * (int)setPct) {
-                s_interp_fast = true;
-                if (!s_interp_why) {
-                    s_interp_why = 2;
-                }
-                static int setlog = 0;
-                if (setlog++ < 12 || setlog % 120 == 0) {
-                    fprintf(stderr, "D578 SETCHANGE frame %u: %d unmatched matrices -> exact presents\n",
-                            (unsigned)videoGetFrameCount(), changed);
-                }
-            }
-        }
-        /* D585 (Deck Bunker fights): a softened restart redraws every pass. When
+        /* D583 (Deck Bunker fights): a softened restart redraws every pass. When
          * the pass just drawn says n+1 passes will not fit in 3/4 of a tick
          * (~4.5 ms passes in a 90 Hz fight: 3 passes = 13-17 ms, a late present),
          * keep it: one in-between image with a little more turn blend beats a
-         * missed slot. Cheap frames (Dam, 1.5-3 ms) restart as before.
-         * "nobudget" in d578_live = always restart. */
-        if (!s_interp_fast && s_interp_clamp_req > 0.0f && !s_interp_clamp_active && a[i] < 1.0f &&
-            !interp_live("nobudget")) {
+         * missed slot. Cheap frames (Dam, 1.5-3 ms) restart as before. */
+        if (!s_interp_fast && s_interp_clamp_req > 0.0f && !s_interp_clamp_active && a[i] < 1.0f) {
             const double passUs =
                 (double)std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - tick_t0).count() /
                 (double)(i + 1);
@@ -6771,14 +6177,11 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n, int ba
             s_interp_cnt_late_soft++;
             s_interp_cur.clear();
             record = true;
-            s_ts_passes.clear();
             i = -1;
             continue;
         }
         if (s_interp_fast && a[i] < 1.0f) {
-            if (s_interp_why == 4) {
-                s_dg_projset_exact++;   /* D578 projset (own counter: the trigger-count ABI is fixed) */
-            } else if (s_interp_why == 3) {
+            if (s_interp_why == 3) {
                 s_interp_cnt_room++;
             } else if (s_interp_why == 2) {
                 s_interp_cnt_set++;
@@ -6795,7 +6198,6 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n, int ba
             s_interp_fast = false;
             s_interp_last_exact = true;
             s_interp_cnt_late_exact++;
-            s_ts_passes.clear();
             exact_all = true;
             i = n - 2;   /* the loop's i++ makes it the last pass */
             continue;
@@ -6810,34 +6212,6 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n, int ba
         const int slot = (base + i) % GFX_INTERP_SLOTS;
         gfx_opengl_interp_store(slot, gfx_current_window_dimensions.width, gfx_current_window_dimensions.height);
     }
-    if (holecap_live && a[n - 1] >= 1.0f) {
-        /* D578 holecap: every game frame (the chain needs consecutive exact frames). */
-        gfx_opengl_interp_holecap((n >= 2 && a[0] < 1.0f) ? base % GFX_INTERP_SLOTS : -1, (base + n - 1) % GFX_INTERP_SLOTS, videoGetFrameCount(), a[0], 48, 30, 16);   /* D578: >= 30 blocks skips one-frame tracers/sparks (19-block tracer burned the cap on the Deck, 2026-10-09) */
-    }
-    if (n >= 2 && GE_ENVFLAG("GE_INTERP_SELFCHECK")) {   /* D578 debug */
-        static int s_logged = 0;
-        const long d = gfx_opengl_interp_diff(base % GFX_INTERP_SLOTS, (base + n - 1) % GFX_INTERP_SLOTS);
-        if (d != 0 && s_logged < 40) {
-            s_logged++;
-            fprintf(stderr, "D578 SELFCHECK frame %u: pass 0 vs %d differ in %ld px (alpha %.3f / %.3f)\n",
-                    (unsigned)num_dls, n - 1, d, alphas[0], alphas[n - 1]);
-        }
-    }
-    if (dclamp_live) {
-        gfx_opengl_interp_depth_clamp_restore();   /* nothing leaks past this game frame */
-    }
-    s_interp_dclamp_active = false;
-    s_interp_exactproj_active = false;
-    s_interp_clipfix_active = false;
-    s_x_nocull = s_x_nodepth = s_x_fullsciss = false;
-    s_x_mvblend = s_x_nocorr = false;
-    if (s_ts_on) {
-        gfx_interp_tristat_report();
-        s_ts_on = false;
-        s_ts_cur = nullptr;
-    }
-    s_dg_sig_prev.swap(s_dg_sig_cur);
-    s_dg_sig_prev_valid = true;
     {
         /* D578 diag: one summary line per ~10 s (own clock: the shared stats
          * line lives in libultra.c, outside this change's files). */
@@ -6858,38 +6232,6 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n, int ba
                 sysLogPrintf(LOG_NOTE, "D583 entering rooms hidden in in-between passes: %u", s_interp_hid_entering);
                 s_interp_hid_entering = 0;
             }
-            if (s_ts_agg_n > 0) {
-                dg_log("D578 TRISTAT agg: %u in-between passes, emit<97%%: %u, emit>103%%: %u, net emit (ib-ex) %ld, net rej %ld, net cull %ld, net fog240 %ld, net fogfull %ld",
-                       s_ts_agg_n, s_ts_agg_loss, s_ts_agg_gain, s_ts_agg_net, s_ts_agg_rej_net, s_ts_agg_cull_net,
-                       s_ts_agg_fog240_net, s_ts_agg_fogfull_net);
-                s_ts_agg_n = s_ts_agg_loss = s_ts_agg_gain = 0;
-                s_ts_agg_net = s_ts_agg_rej_net = s_ts_agg_cull_net = 0;
-                s_ts_agg_fog240_net = s_ts_agg_fogfull_net = 0;
-            }
-            if (s_dg_passes > 0) {
-                dg_log(
-                        "D578 PROJDIAG passes=%u loads/pass min=%u avg=%.2f max=%u | clip applied=%u disabled=%u badnf=%u "
-                        "knorm-skip=%u dclamp=%u | knorm/|k| %.3f..%.3f l22 %.3f..%.3f | pairs %u order-mismatch %u | "
-                        "projset-exact=%u | gate pass=%u fail=%u r0max=%.2g r1 %.3g..%.3g clipfix-applied=%u [dclamp=%d projset=%d exactproj=%d clipfix=%d]\n",
-                        s_dg_passes, s_dg_loads_min, (double)s_dg_loads_sum / s_dg_passes, s_dg_loads_max,
-                        s_dg_code[PD_APPLIED], s_dg_code[PD_DISABLED], s_dg_code[PD_BAD_NF], s_dg_code[PD_KNORM],
-                        s_dg_code[PD_DCLAMP], s_dg_kr_min, s_dg_kr_max, s_dg_l22_min, s_dg_l22_max,
-                        s_dg_pair_total, s_dg_pair_mis, s_dg_projset_exact, s_dg_gate_pass, s_dg_gate_fail,
-                        (double)s_dg_r0_max, (double)s_dg_r1_min, (double)s_dg_r1_max, s_dg_clipfix_applied,
-                        dclamp_live ? 1 : 0, projset_live ? 1 : 0, exactproj_live ? 1 : 0, clipfix_live ? 1 : 0);
-                for (int p = 0; p < s_dg_last_n; p++) {
-                    const InterpProjDiag& dg = s_dg_last[p];
-                    dg_log( "D578 PROJDIAG   last pass proj[%d]: knorm=%.2f |k|=%.2f l22=%.3f code=%u paired-with=%d\n",
-                            p, dg.knorm, dg.kabs, dg.l22, (unsigned)dg.code, (int)dg.best);
-                }
-            }
-            s_dg_passes = s_dg_loads_sum = s_dg_loads_max = 0;
-            s_dg_loads_min = 0xffffffffu;
-            memset(s_dg_code, 0, sizeof(s_dg_code));
-            s_dg_pair_total = s_dg_pair_mis = s_dg_projset_exact = 0;
-            s_dg_gate_pass = s_dg_gate_fail = s_dg_clipfix_applied = 0;
-            s_dg_r0_max = 0.0f; s_dg_r1_min = 1e9f; s_dg_r1_max = -1e9f;
-            s_dg_kr_min = 1e9f; s_dg_kr_max = 0.0f; s_dg_l22_min = 1e9f; s_dg_l22_max = -1e9f;
         }
     }
     s_interp_mode = INTERP_OFF;
@@ -6950,13 +6292,12 @@ extern "C" void gfx_interp_present(int slot, int vsync) {
      * picked up new frames 3.5-6 ms late and dropped presents. Without it 0.3
      * ms and no drops (Deck A/B). The present grid runs from the reported
      * refresh, so it no longer needs the swap-return clock. Kept elsewhere (the
-     * PC VRR fix relied on it). d578_live: "nofinish" / "finish" force it. */
+     * PC VRR fix relied on it). */
     static int s_gamescope = -1;
     if (s_gamescope < 0) {
         s_gamescope = getenv("GAMESCOPE_WAYLAND_DISPLAY") != NULL || getenv("SteamDeck") != NULL;
     }
-    const bool skipFinish = interp_live("nofinish") || (s_gamescope && !interp_live("finish"));
-    if (vsync && !skipFinish) {
+    if (vsync && !s_gamescope) {
         gfx_opengl_interp_sync();
     }
 }
