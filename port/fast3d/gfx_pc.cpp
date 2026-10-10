@@ -3583,13 +3583,28 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
          * normal disparate-w geometry (near + far vertex triangle), not
          * just mixed-w, so they are removed, not tuned. */
         const bool any_w_neg = (v1->w < 0) || (v2->w < 0) || (v3->w < 0);
-        if (!any_w_neg) {
-            float dx1, dy1, dx2, dy2;
+        /* D584 (Cradle catwalk flicker, regression from D579): mixed-w
+         * triangles still get a facing test, computed as the homogeneous
+         * determinant det[x y w] (no division by w). For all w > 0 its sign
+         * equals the NDC cross below; for mixed w it is exactly the old XOR
+         * behind-eye flip, but well-conditioned near w = 0 (the x/w blow-up
+         * there was the #150 wall-hug leak). Skipping the test entirely drew
+         * both faces of Cradle's translucent two-faced catwalk walls (maintainer
+         * Deck A/B: "oldcull" fixed it). "nohcull" in d578_live = D579 no-cull. */
+        bool hcull = any_w_neg && !interp_live("nohcull");
+        if (!any_w_neg || hcull) {
+            float dx1, dy1, dx2, dy2, cross;
+            if (hcull) {
+                dx1 = dy1 = dx2 = dy2 = 0.0f;
+                cross = -(v1->x * (v2->y * v3->w - v2->w * v3->y) - v1->y * (v2->x * v3->w - v2->w * v3->x) +
+                          v1->w * (v2->x * v3->y - v2->y * v3->x));
+            } else {
             dx1 = v1->x / (v1->w) - v2->x / (v2->w);
             dy1 = v1->y / (v1->w) - v2->y / (v2->w);
             dx2 = v3->x / (v3->w) - v2->x / (v2->w);
             dy2 = v3->y / (v3->w) - v2->y / (v2->w);
-            float cross = dx1 * dy2 - dy1 * dx2;
+            cross = dx1 * dy2 - dy1 * dx2;
+            }
             const float ext = fmaxf(fmaxf(dx1 * dx1 + dy1 * dy1, dx2 * dx2 + dy2 * dy2), 1e-12f);
             const float cr = cross / ext;
             if (ts) ts->cr.back() = cr;
@@ -4744,7 +4759,7 @@ static XYWidthHeight gfx_scissor_raw(uint32_t ulx, uint32_t uly, uint32_t lrx, u
      * portals and full-view HUD scissors are non-degenerate, so this only
      * fires on the garbage near-plane case. */
     const bool degenerate = (width <= 0.0f) || (height <= 0.0f);
-    if (degenerate) {
+    if (degenerate && !interp_live("nodegen")) {   /* nodegen: Cradle flicker A/B (2026-10-10) */
         x = 0.0f;
         y = (float)SCREEN_HEIGHT;
         width = (float)SCREEN_WIDTH;
@@ -6068,6 +6083,9 @@ static void gfx_frame_body(Gfx* commands, bool emit_overlay, Gfx** overlay_io, u
                 gfx_rapi->clear_region(true, false, ox + cw - side, gy, side, ch);    /* canvas right */
             }
         }
+    }
+    if (interp_live("clearcol")) {
+        gfx_rapi->clear_framebuffer(true, false);   /* pre-D579 per-frame colour clear: Cradle flicker A/B (2026-10-10) */
     }
     rdp.viewport_or_scissor_changed = true;
     rendering_state.viewport = {};
