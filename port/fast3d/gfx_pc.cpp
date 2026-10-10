@@ -1752,6 +1752,14 @@ static bool interp_live(const char *w) {
 
 extern "C" int gfx_interp_live_has(const char *w) { return interp_live(w) ? 1 : 0; }   /* D578 dev: video.c F12 burst */
 
+/* D578 depth-clip widening (all three paths below): OFF by default since
+ * 2026-10-10 -- equivalent to the old "noclip" state the maintainer verified
+ * on the Deck. GE_INTERPCLIP_ON=1 / "clipon" in d578_live opts back in. */
+static bool interp_clip_off(void) {
+    return !(GE_ENVFLAG("GE_INTERPCLIP_ON") || interp_live("clipon")) ||
+           GE_ENVFLAG("GE_INTERPCLIP_OFF") || interp_live("noclip");
+}
+
 /* D578 (tunnel vanish): widen the in-between pass's depth-clip range. A lerp
  * of the two frames' folded projections (guPerspective * lookat, the matrix
  * GE loads for room geometry) cuts the corner between the two source
@@ -1777,11 +1785,16 @@ extern "C" int gfx_interp_live_has(const char *w) { return interp_live(w) ? 1 : 
  * 1.0). Applied to in-between passes only (this call site), projection
  * LOADs only; 60 fps and the exact 120 fps frames are untouched. */
 static void gfx_interp_conservative_clip(float matrix[4][4]) {
-    /* Default ON at a small margin (FAR 1.1). Maintainer playtest 2026-10-07 on
+    /* Was default ON at FAR 1.1 (now OFF, below). Maintainer playtest 2026-10-07 on
      * Dam: 1.5 made distant NPCs flicker through walls, 1.25 partly did too, 0
      * (off) brings back the distant-geometry flicker; 1.1 is the best compromise.
      * GE_INTERPCLIP_OFF=1 disables it. */
-    if (GE_ENVFLAG("GE_INTERPCLIP_OFF") || interp_live("noclip")) {
+    /* 2026-10-10: default OFF. The remap shifts in-between depth by heading
+     * (see gfx_interp_conservative_clip_fixed), which drew distant props and
+     * shadows through walls (Frigate terminal shadow, Statue Valentin crate;
+     * gone on the Deck with "noclip"). Opt back in with GE_INTERPCLIP_ON=1
+     * or "clipon" in d578_live; Dam ridgeline re-check owed. */
+    if (interp_clip_off()) {
         return;
     }
     const float kf = GE_ENVF("GE_INTERPCLIP_FAR", 1.1f);
@@ -1936,7 +1949,7 @@ static bool gfx_interp_clipfix_eval(const float M[4][4], float* r0, float* r1) {
 
 static bool gfx_interp_clipfix_widen(float M[4][4]) {
     float r0, r1;
-    if (GE_ENVFLAG("GE_INTERPCLIP_OFF") || interp_live("noclip")) {
+    if (interp_clip_off()) {
         return false;   /* same feature, same off-switch */
     }
     const float kf = GE_ENVF("GE_INTERPCLIP_FAR", 1.1f);
@@ -1975,7 +1988,7 @@ static int gfx_interp_proj_classify(const float m[4][4], float* knorm, float* ka
         *l22 = m[3][2] / k;
         *nfok = fabsf(*knorm - (-k)) <= 0.05f * (-k);
     }
-    if (GE_ENVFLAG("GE_INTERPCLIP_OFF") || interp_live("noclip")) {
+    if (interp_clip_off()) {
         return PD_DISABLED;
     }
     if (GE_ENVF("GE_INTERPCLIP_FAR", 1.1f) == 1.0f && GE_ENVF("GE_INTERPCLIP_NEAR", 1.0f) == 1.0f) {
