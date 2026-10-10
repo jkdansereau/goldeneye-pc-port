@@ -31,7 +31,7 @@ extern void exit(int status);
 #include "platform.h"
 #include "system.h"
 #include "config.h"
-#include "texpack.h"   /* D535: HD texture packs */
+#include "texpack.h"   /* D615: HD texture packs */
 #include "video.h"
 #include "input.h"
 #include "optionsoverlay.h"
@@ -64,7 +64,7 @@ static int cfgVSync         = 1;   /* swap interval: 0 = off, 1 = on            
 static int cfgFpsCap        = -1;  /* frame cap in fps; -1 = Auto (match display refresh, 60..144), 0 = uncapped (vsync); menu: Auto/30/60, and 90/120/144 = D578 interpolation */
 static int cfgMSAA          = 2;   /* 1/2/4/8/16 samples; 2x default is lighter on low-end GPUs */
 static int cfgTexFilter     = 1;   /* 0 = nearest, 1 = bilinear (default), 2 = N64 3-point + trilinear, 3 = trilinear (Trilinear option, playtest 2026-10-03) */
-static char cfgTexPack[64]      = {0}; /* D535: sub-directory under data/texpacks/, "" = off */
+static char cfgTexPack[64]      = {0}; /* D615: sub-directory under data/texpacks/, "" = off */
 static int cfgFixMipTex     = 1;   /* RC2: clip mip-contaminated texture uploads to base height */
 static int cfgDetailBaseTile = 1;  /* D236: TEXTURETYPE_DETAIL -> sample the base image, not the detail tile */
 static int cfgWrapFix       = 0;   /* D74 sub-tile UV pre-wrap + RC3/D167 non-PoT mask-period wrap (opt-in; GE_WRAPFIX env overrides) */
@@ -548,7 +548,7 @@ PD_CONSTRUCTOR static void videoConfigInit(void)
     configRegisterInt("Video.FpsCap",        &cfgFpsCap,    -1, 1000);
     configRegisterInt("Video.MSAA",          &cfgMSAA,       1, 16);   /* D443: 16x added */
     configRegisterInt("Video.TextureFilter", &cfgTexFilter,  0, 3);   /* Trilinear option (playtest 2026-10-03) */
-    configRegisterString("Video.TexturePack", cfgTexPack, sizeof(cfgTexPack));   /* D535: pack dir under data/texpacks/, empty = off */
+    configRegisterString("Video.TexturePack", cfgTexPack, sizeof(cfgTexPack));   /* D615: pack dir under data/texpacks/, empty = off */
     configRegisterInt("Video.FixMipTextures", &cfgFixMipTex, 0, 1);
     configRegisterInt("Video.DetailBaseTile", &cfgDetailBaseTile, 0, 1);
     configRegisterInt("Video.WrapFix", &cfgWrapFix, 0, 1);
@@ -666,7 +666,7 @@ void videoApplySteamDeckPreset(void)
     configSave();
 }
 
-/* D535: pick the HD texture pack (Video.TexturePack, a sub-directory of
+/* D615: pick the HD texture pack (Video.TexturePack, a sub-directory of
  * data/texpacks/; empty = off). Runs right after configLoad(), like the
  * Steam Deck preset above. */
 void videoTexPackInit(void)

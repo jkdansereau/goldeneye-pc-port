@@ -17,13 +17,13 @@ all except the two malformed ones) the candidate set is:
     (`scratch/b0/texnumd_frontend.log` + `texnumd_level09.log`; the
     texnums registered via texLoad in the front end + one combat level);
   * CI-joined texnums -- `scratch/rice_ci_fresh.csv` texnums that already
-    have a pack PNG (the 256-imported set, D536).
+    have a pack PNG (the 256-imported set, D616).
 
 A candidate must also pass the two geometric filters of plan B3:
   (a) class match -- a `ciByRGBA` PNG may only join a CI (zlib) texnum,
       an `_all` PNG a non-CI texnum;
   (b) dims envelope -- the PNG is a consistent 2x-128x upscale of the
-      vanilla image in BOTH axes (D540 observed 4x-128x on the joined
+      vanilla image in BOTH axes (D620 observed 4x-128x on the joined
       pairs; 2x is kept as slack, 128x the observed max).
 
 Emit `scratch/join_ambiguity.csv` (one row per PNG: folder, level scope,
@@ -67,7 +67,7 @@ FOLDER_LEVEL = {
 }
 GLOBAL_PREFIXES = ("Effects/", "UI/", "Objects/", "Hacks/")
 
-# D540-learned: the pack's upscale factors are powers of two (32x/64x
+# D620-learned: the pack's upscale factors are powers of two (32x/64x
 # dominate the 257 joined pairs; 4/8/16/128 occur too). A candidate must
 # match EXACTLY at one of these, both axes.
 POW2_SCALES = (4, 8, 16, 32, 64, 128)
@@ -112,7 +112,7 @@ def main():
     from PIL import Image
     level_tn, model_tn, dump_tn, ci, ci_crc = load_pools()
     # joined = texnums that ALREADY HAVE a pack PNG: the pack key's CRC
-    # field is the RiceCRC32 of the vanilla pool bytes (D536's 3-field
+    # field is the RiceCRC32 of the vanilla pool bytes (D616's 3-field
     # crc#lods#siz join; 251/555 CI joined in GoldenEye-007-HD).
     pack_keys = set()
     for _root, _dirs, _files in os.walk(pack):

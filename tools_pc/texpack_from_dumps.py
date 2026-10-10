@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""D535 pack authoring: build a texture pack from a GE_TEXDUMP run.
+"""D615 pack authoring: build a texture pack from a GE_TEXDUMP run.
 
 Usage: python tools_pc/texpack_from_dumps.py <texdump-dir> <pack-dir> [scale] [--nn]
 

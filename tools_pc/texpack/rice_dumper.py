@@ -18,7 +18,7 @@ Output CSV columns:
 The full pack identifier is  crc#fmt#siz  (3 fields) for the image, or
 crc#fmt#siz#palcrc (4 fields) when a palette CRC is included.  Because a
 single image CRC is in practice unique per texture, the 3-field key is a safe
-join key; see D536.
+join key; see D616.
 
 Usage:
     python rice_dumper.py <rom.z64> <imagelist.u.csv> <out.csv>

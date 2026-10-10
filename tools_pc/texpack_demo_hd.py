@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""D535 demo: show what an *authored* HD pack looks like vs the vanilla
+"""D615 demo: show what an *authored* HD pack looks like vs the vanilla
 upscale placeholder.
 
 Usage: python tools_pc/texpack_demo_hd.py <texdump-dir> <pack-dir> <hd-texnums...>

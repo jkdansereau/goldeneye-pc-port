@@ -56,7 +56,7 @@ struct TextureCacheValue {
     uint32_t texture_id;
     uint8_t cms, cmt;
     bool linear_filter;
-    // D535: texture-pack replacement uploads always generate a mip chain,
+    // D615: texture-pack replacement uploads always generate a mip chain,
     // and the sampler must use it (minified 4x+ pack content aliases badly
     // with base-level-only GL_LINEAR -- the "line artifact" banding).
     // Vanilla nodes keep the tex_lod value; the vertex pass compares this

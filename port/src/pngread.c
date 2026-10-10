@@ -1,5 +1,5 @@
 /**
- * PNG decoder (D535, texture packs).
+ * PNG decoder (D615, texture packs).
  *
  * Adapted from the Perfect Dark PC port's pngread.c (MIT; see NOTICE), with
  * the same reasoning: PNG is a zlib stream in chunks and zlib is already

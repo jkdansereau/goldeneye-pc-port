@@ -1,14 +1,14 @@
 # TEXPACK-RICE-DRAW-PLAN — non-CI rice join via per-draw tile parameters
 
-**STATUS 2026-10-06: superseded by D538 — do not run this plan.** The
-measurements in D538 close the route: the tdb's `;WxH` are per-draw rects
+**STATUS 2026-10-06: superseded by D618 — do not run this plan.** The
+measurements in D618 close the route: the tdb's `;WxH` are per-draw rects
 (`440x1` ×301 cannot be N64 tile state — over tmem's 128-byte pitch), ~100
 byte-domain variants score 0 hits, content-join does not discriminate, and a
 rect key cannot be applied by the whole-texture `NNNN.png` format. Kept as
 the design record.
 
 Fresh-session task for ROADMAP #100, rice-pack stage, non-CI half. Companion
-finding: D537 (below, in `findings.md`) — read that first; it carries the
+finding: D617 (below, in `findings.md`) — read that first; it carries the
 solved facts and the dead ends. Work happens in the `feature/texpack`
 worktree (`<repo>` below = that worktree root).
 
@@ -62,7 +62,7 @@ worktree (`<repo>` below = that worktree root).
 
 Produce, per texnum, the set of rice keys the emulator would generate for
 its draws, then join the pack onto that map and emit `data/texpacks/<name>/NNNN.png`
-through the existing D535/D536 importer.
+through the existing D615/D616 importer.
 
 ### Step 1 — enumerate draw tile parameters from the ROM
 
@@ -111,14 +111,14 @@ exactly (they did for the 9 whole-texture hits).
 
 ### Step 4 — emit the pack
 
-Feed the texnum→key map to `tools_pc/texpack/rice_pack_import.py` (D536) so
+Feed the texnum→key map to `tools_pc/texpack/rice_pack_import.py` (D616) so
 the pack's PNGs land as `data/texpacks/GoldenEye-007-HD/NNNN.png` for the
-D535 runtime path. `data/` is gitignored — pack PNGs are game content and
+D615 runtime path. `data/` is gitignored — pack PNGs are game content and
 stay out of the tree.
 
 ### Step 5 — verify in the port
 
-Same ritual as D535: `./build-pc.sh ntsc-final`, then a level run with
+Same ritual as D615: `./build-pc.sh ntsc-final`, then a level run with
 `Video.TexturePack` set and `GE_QUITFRAME` + `GE_PCDUMP` A/B (vanilla vs
 packed) at one frame stem — identical camera/HUD, HD detail on the packed
 side. Record as a new `Dxx` in `findings.md` §F/§H and add the label to the

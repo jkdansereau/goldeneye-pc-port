@@ -1,4 +1,4 @@
-"""D537: non-CI (RGBA/IA/I) rice-key dumper for GoldenEye 007 texture packs.
+"""D617: non-CI (RGBA/IA/I) rice-key dumper for GoldenEye 007 texture packs.
 
 Companion to rice_dumper.py (stage 1 = zlib CI, ROM formats 9-12). GE's
 zlib path is paletted-16-bit only (all 1744 zlib entries in the ROM are

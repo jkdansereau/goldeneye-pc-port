@@ -18,7 +18,7 @@
 
 #include "gfx_cc.h"
 #include "gfx_rendering_api.h"
-#include "texpack.h"   /* D535: GE_TEXDUMP texnum naming */
+#include "texpack.h"   /* D615: GE_TEXDUMP texnum naming */
 #include "gfx_pc.h"
 
 /* D578 L3: the glad (GL 1.0 base) header lacks this token. */
@@ -767,13 +767,13 @@ static void gfx_opengl_upload_texture(const uint8_t* rgba32_buf, uint32_t width,
             if (is_fire_shape) {
                 snprintf(base, sizeof base, "texdump/fire%03d_%ux%u_mip%d", td_fire++, width, height, (int)gen_mipmaps);
             } else {
-                /* D535: registered (texLoad) pool textures dump as <texnum>.ppm
+                /* D615: registered (texLoad) pool textures dump as <texnum>.ppm
                  * -- pack-authoring name (ROADMAP #100 dumper); everything
                  * else (C-array assets, unregistered) keeps the sequence name. */
                 const int tn = texpackCurrentTexNum();
                 if (tn >= 0) {
                     snprintf(base, sizeof base, "texdump/%04d", tn);
-                    /* D535: PPM carries no alpha -- pack-authoring needs the
+                    /* D615: PPM carries no alpha -- pack-authoring needs the
                      * full RGBA (vanilla 32-bit textures have real alpha
                      * cutouts; a PPM-only pack would flatten them to opaque).
                      * Raw RGBA32 sidecar: "GE1

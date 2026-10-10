@@ -14,7 +14,7 @@
 #endif
 
 #ifdef PORT
-/* D535: HD texture packs (port/src/texpack.c) key replacements on the
+/* D615: HD texture packs (port/src/texpack.c) key replacements on the
  * texture number, which only the game side knows; texLoad registers each
  * pool allocation so the port renderer can map an imported tile back to it. */
 #include "texpack.h"
@@ -2770,7 +2770,7 @@ void texLoad(s32 *updateword, struct texpool *pool)
             pool->leftpos += bytesout;
 
 #ifdef PORT
-            /* D535: inert unless Video.TexturePack names a pack
+            /* D615: inert unless Video.TexturePack names a pack
              * (port/src/texpack.c). */
             texpackRegister(tex->data, (s32)tex->texturenum);
 #endif

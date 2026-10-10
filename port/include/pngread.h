@@ -1,7 +1,7 @@
 #ifndef PORT_PNGREAD_H
 #define PORT_PNGREAD_H
 
-/* D535 (texture packs): self-contained PNG -> RGBA32 host-pixel decoder,
+/* D615 (texture packs): self-contained PNG -> RGBA32 host-pixel decoder,
  * adapted from the Perfect Dark PC port's pngread.c (MIT; see NOTICE).
  * Only the subset the texture-pack loader needs (8/16-bit RGB(A),
  * palette, grayscale + interlaced) — no animation, no text chunks. */

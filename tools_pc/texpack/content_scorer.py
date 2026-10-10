@@ -4,7 +4,7 @@ texture-pack join.
 
 The B3 geometric prefilter (ambiguity_report.py, `scratch/join_ambiguity.csv`)
 leaves 65 % of in-scope pack PNGs with >20 candidate texnums. This tool adds
-the *content* signal the plan's B4 stage decided on (2026-10-07, D544):
+the *content* signal the plan's B4 stage decided on (2026-10-07, D624):
 
     1. geometric prefilter   -- the B3 candidate lists (input CSV);
     2. content rank          -- two measured scorers:
@@ -13,11 +13,11 @@ the *content* signal the plan's B4 stage decided on (2026-10-07, D544):
            via mean-centred per-channel normalised cross-correlation
            (RGB, 3ch, both sides dither-blurred with a 1/2x LANCZOS
            round-trip) -- the plan's original downscale-and-compare idea,
-           with the D540 hue-tolerance built in (NCC is invariant to
+           with the D620 hue-tolerance built in (NCC is invariant to
            palette regeneration);
          * clip: open_clip ViT-B-32 embeddings of both sides, cosine
            similarity (kept for A/B; MEASURED WORSE on this pack's
-           257 ground-truth pairs, D544).
+           257 ground-truth pairs, D624).
        Candidates are ranked, top-~5 kept;
     3. auto-accept           -- the top-1 is accepted when its margin over
        the #2 is >= a threshold tuned on the 257 ground-truth pairs;
@@ -405,9 +405,9 @@ def load_ci_crcs(path):
 
 
 def build_gt_pairs(pack_root, ci_csv, folder_json):
-    """Ground-truth (relpath, texnum) pairs: the D540 257 folder-attributed
+    """Ground-truth (relpath, texnum) pairs: the D620 257 folder-attributed
     pairs (scratch/b0/folder_texnums.json) intersected with the pack's
-    pack-key CRCs, plus the raw 256-key CRC join (both routes, D536/D540)."""
+    pack-key CRCs, plus the raw 256-key CRC join (both routes, D616/D620)."""
     ci = load_ci_crcs(ci_csv)
     crc2rel = {}
     for root, _d, files in os.walk(pack_root):

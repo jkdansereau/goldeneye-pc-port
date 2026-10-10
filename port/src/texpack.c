@@ -1,4 +1,4 @@
-/* D535: HD texture packs (first stage: PNG pack, see port/include/texpack.h).
+/* D615: HD texture packs (first stage: PNG pack, see port/include/texpack.h).
  *
  * The registry maps a texture-pool DRAM address (tex->data, registered by
  * src/game/image.c texLoad) to the texture number the game wrote for that
@@ -175,7 +175,7 @@ static int                  g_cache_head;   /* next slot to (re)use */
 static int                  g_cache_count;
 static size_t               g_cache_bytes;
 
-/* A5 (D545): first-use stall metering. The PNG decode is synchronous on
+/* A5 (D625): first-use stall metering. The PNG decode is synchronous on
  * the render thread (under g_lock, see the file header), so what a frame
  * pays for a first-use import is exactly the time spent in texpackDecode.
  * All counters are render-thread only (texpackFrameStart + decode, both on
@@ -219,7 +219,7 @@ static void texpackCacheEvictOne(void)
         e->px = NULL;
         e->texnum = -1;
         g_cache_count--;
-        g_stat_n_evict++;   /* A5 (D545): FIFO pressure */
+        g_stat_n_evict++;   /* A5 (D625): FIFO pressure */
     }
     g_cache_head = (g_cache_head + 1) & (TEXPACK_CACHE_MAX - 1);
 }
@@ -230,7 +230,7 @@ static const uint8_t *texpackDecodeLocked(const struct texpack_file *f)
     s32 w, h;
     uint8_t *px;
 
-    /* A5 (D545): time the synchronous decode -- this is the frame stall. */
+    /* A5 (D625): time the synchronous decode -- this is the frame stall. */
     const uint64_t t0 = sysGetMicroseconds();
     px = pngRead(f->path, &w, &h);
     if (!px)
@@ -251,15 +251,15 @@ static const uint8_t *texpackDecodeLocked(const struct texpack_file *f)
     g_cache_count++;
     g_cache_head = (g_cache_head + 1) & (TEXPACK_CACHE_MAX - 1);
 
-    /* A5 (D545): stall counters + a flushed summary line (force-killed
-     * measurement runs must not lose it to stdio buffering, D542 class).
+    /* A5 (D625): stall counters + a flushed summary line (force-killed
+     * measurement runs must not lose it to stdio buffering, D622 class).
      * Every 16th decode, plus every decode over 5 ms. */
     g_stat_total_ms += ms;
     g_stat_n_decode++;
     g_stat_frame_ms += ms;
     if (ms > g_stat_worst_file_ms)
         g_stat_worst_file_ms = ms;
-    /* D545: also track the worst frame live so a mid-frame log line shows the
+    /* D625: also track the worst frame live so a mid-frame log line shows the
      * current frame's stall (texpackFrameStart re-commits it, harmlessly). */
     if (g_stat_frame_ms > g_stat_worst_frame_ms)
         g_stat_worst_frame_ms = g_stat_frame_ms;
@@ -272,7 +272,7 @@ static const uint8_t *texpackDecodeLocked(const struct texpack_file *f)
     return px;
 }
 
-/* A5 (D545): frame boundary hook, called once per rendered frame from
+/* A5 (D625): frame boundary hook, called once per rendered frame from
  * gfx_start_frame (gfx_pc.cpp) so the worst-frame stall is attributable.
  * Render thread only; the counters are render-thread-owned. Inert (and
  * skipped) when no pack is selected. */

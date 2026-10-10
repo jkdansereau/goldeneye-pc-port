@@ -1,14 +1,18 @@
 # TEXPACK-STATUS — ROADMAP #100 (HD / custom texture packs): what landed, what is blocked, why
 
+> **Label note:** this feature was developed on `feature/texpack` with branch-local
+> labels D535-D545; they collided with different mainline findings, so here they are
+> D615-D625 (D535->D615, D536->D616, ... D545->D625). Old commit messages keep the old labels.
+
 Status snapshot 2026-10-07 (`feature/texpack` worktree, post-B3). Findings:
-D535 (mechanism), D536 (rice join, CI half), D537 (tdb diagnosis), D538
-(rice route stops), D539 (the blocker sweep — this doc's detail), D540
-(key domain dead), D542 (B0 sprite-bank confirmation PASS), D543
+D615 (mechanism), D616 (rice join, CI half), D617 (tdb diagnosis), D618
+(rice route stops), D619 (the blocker sweep — this doc's detail), D620
+(key domain dead), D622 (B0 sprite-bank confirmation PASS), D623
 (B1–B3 measured — B3 gate fails). This doc is the current-status
 read; the findings are the evidence. Not a backlog file, and not a
 site page.
 
-## Phase B1–B3 result (D543, 2026-10-07) — the join is verifiable but not geometric-only
+## Phase B1–B3 result (D623, 2026-10-07) — the join is verifiable but not geometric-only
 
 - **B1 folder→level holds.** The 15 pack `Areas/Mission NN` folders map
   via `kSoloLevels`/`bg.c` (Dam 33 … Frigate 26, then a constant +2
@@ -29,14 +33,14 @@ site page.
   learned from the 251 joined pairs — 32×/64× dominate): ex-Hacks
   1781 in-scope PNGs → **median 104 candidates/PNG**; tiers 515
   zero-cand (29 %) / 44 in 1–3 / 60 in 4–20 / 1162 >20 (65 %). The
-  zero tier is exactly the D542 in-exe prediction (`UI` 454/558 =
+  zero tier is exactly the D622 in-exe prediction (`UI` 454/558 =
   Letters+Ammo fonts). Per the plan's gate: **B4 (content scorer) for
   the >20 tier, B5 (human review) for 0/low** — or the ceiling resets
   to the 104 auto/scorer-friendly PNGs. Decision owed: scorer budget
   (1162 × ~100 candidates) vs human tail vs both. Evidence:
   `scratch/join_ambiguity.csv`.
 
-- **B4 gate met, scorer built + tuned (D544, 2026-10-07).**
+- **B4 gate met, scorer built + tuned (D624, 2026-10-07).**
   `tools_pc/texpack/content_scorer.py` (rank/tune/verdicts/apply):
   the 5-stage pipeline per the 2026-10-07 decision, with the stage-2
   scorer **swapped on measured evidence** — the structural RGB-NCC
@@ -62,7 +66,7 @@ site page.
 | User switch | `port/src/video.c` `Video.TexturePack` | `data/texpacks/<name>/<texnum>.png`, empty = off |
 | Authoring | `tools_pc/texpack_from_dumps.py`, `texpack_demo_hd.py`, `texpack_make_test_pack.py` | `GE_TEXDUMP` + `GE_TEXNUMDUMP` → per-texnum job list → upscale / user art → emit |
 | Rice join (CI) | `tools_pc/texpack/rice_dumper.py`, `rice_pack_import.py`, `rice_nonci.py` | ROM-side rice IDs → join a rice pack → emit `NNNN.png` |
-| A/B ritual | `-level_09` vanilla vs packed frames | used for the 512-file test pack (D535) and the 256-file community pack (D536 addendum) |
+| A/B ritual | `-level_09` vanilla vs packed frames | used for the 512-file test pack (D615) and the 256-file community pack (D616 addendum) |
 
 **Current coverage, GoldenEye-007-HD pack (2046 PNGs):** 256 entries import
 (251 zlib-CI joined by rice CRC + 9 coincidental non-CI). 1790 do not.
@@ -79,19 +83,19 @@ over tmem's 128-byte pitch — those keys cannot be N64 tile state at all.
 construction**, so no display-list walk and no search can recover it.
 
 **B2 — the pack's non-CI keys hash *pack* content, not any byte domain we
-hold** (rewritten by D540, measured 2026-10-07). The pack's 1491 `_all` +
+hold** (rewritten by D620, measured 2026-10-07). The pack's 1491 `_all` +
 541 palcrc'd `ciByRGBA` keys are GlideHQ/RiceCRC32 hashes of 1964tech's
 *re-encoding of regenerated HD art + palettes*: vanilla's 953 non-CI keys
 (verified dumper, n64-swapped pool bytes) hit 0 of the tdb's 2567, the
 pack's 1491 keys hit 0 of vanilla's 953, and the pack's 541 palcrcs match
 a vanilla palCrc in only 3 cases (the HD palettes were regenerated). The
 "recompile-side bytes" guess is dead: the xdelta "plus" ROMs are unusable
-32 MB artifacts (98 % diff, unparseable at imagelist offsets — D540 voids
+32 MB artifacts (98 % diff, unparseable at imagelist offsets — D620 voids
 the earlier 2283-undecodable probe), and the real recompile build's image
 region is byte-perfect against vanilla (its own `IMAGE_BUILD_SYSTEM.md`),
-a domain D539 already measured (0 hits). **No hash-domain fix will work;
+a domain D619 already measured (0 hits). **No hash-domain fix will work;
 the join must use external signals** — pack level folders ↔ the level
-that draws a texnum, tile geometry, elimination (D540).
+that draws a texnum, tile geometry, elimination (D620).
 
 **B3 — a rect key cannot be applied by a whole-texture format.** A rect key
 means "this sub-rectangle, tiled, on this draw". `NNNN.png` means "replace
@@ -107,13 +111,13 @@ By the pack's own folder taxonomy:
 |---|---|---|
 | `Areas/<Mission NN - Name>` | 481 | level-scoped content join is the only remaining route (unmeasured) |
 | `Effects/` (Explosion 339, Smoke 326, Death 40, …) | 734 | same route; sprite/effect texnums |
-| `UI/` (Gunbarrel 299, Letters 208, Crosshair 27, Ammo 19) | 558 | **measured in scope (D542)** — sprite-bank art loads via `texLoad`/`texLoadFromTextureNum` (`front.c:4964`, `image_bank.c:327`): B0 confirmation (2026-10-07) saw the crosshair (2236) and front-end art registered + drawn; `Gunbarrel` PNGs are gun *model* textures (GE's 1P weapons are 3D models) → level-scoped join route. `Letters` + `Ammo` (227) = in-exe C-array font/glyph art (never registered) → out of plan |
+| `UI/` (Gunbarrel 299, Letters 208, Crosshair 27, Ammo 19) | 558 | **measured in scope (D622)** — sprite-bank art loads via `texLoad`/`texLoadFromTextureNum` (`front.c:4964`, `image_bank.c:327`): B0 confirmation (2026-10-07) saw the crosshair (2236) and front-end art registered + drawn; `Gunbarrel` PNGs are gun *model* textures (GE's 1P weapons are 3D models) → level-scoped join route. `Letters` + `Ammo` (227) = in-exe C-array font/glyph art (never registered) → out of plan |
 | `Hacks/<Mario Characters v3.17>` | 264 | **blocked now** — character-model swaps = model packs, the other half of #100 |
 | `Objects/Weapons` | 9 | level-scoped route |
 
 Ceiling on this pack: ~1200 of 2046, and only if the external-signal
 (folder→level + tile geometry + elimination) join proves discriminative
-(D540). Refined by D542 (B0 PASS): the in-exe residue is the font/glyph
+(D620). Refined by D622 (B0 PASS): the in-exe residue is the font/glyph
 art (`UI/Letters` 208, `UI/Ammo` 19) + fire particles + logo; `UI/Gunbarrel`
 (299) and `Effects/` (734) are in the join scope.
 
@@ -134,7 +138,7 @@ art (`UI/Letters` 208, `UI/Ammo` 19) + fire particles + logo; `UI/Gunbarrel`
    differ. Packs are implicitly region-specific and undocumented as such.
 9. User-facing "make a pack" walkthrough (`docs/`).
 
-## Plan (D541)
+## Plan (D621)
 
 The live plan is `docs/dev/TEXPACK-PLAN.md`: **Phase A** makes the
 texnum path correct and shippable (padded-row contract, alpha repair
@@ -144,24 +148,24 @@ scripted steps with an ambiguity gate (B0 sprite-bank
 `GE_TEXNUMDUMP` confirmation, B1 folder→level, B2 per-level GDL census,
 B3 candidates-per-PNG report, B4 content scorer, B5 review viewer);
 **Phase C** lands the join as native `NNNN.png` + per-level A/B. It
-folds in the PD dabs-mod format-layer fixes (D541: `gfx_pad_replacement`
+folds in the PD dabs-mod format-layer fixes (D621: `gfx_pad_replacement`
 / row-order markers / `gfx_replacement_alpha` / F8–F10 keys / worker
 decode) — the PD *key* layer transfers nothing, its keys hash ROM bytes
-the port holds, this pack's keys hash 1964tech's re-encoded build (D540).
+the port holds, this pack's keys hash 1964tech's re-encoded build (D620).
 
 ## Decision
 
 HD / custom texture support ships on the texnum path (items 1–9 above).
 Community HTS packs: CI half imports (251); non-CI half stops at B1–B3
-and, per D540, its keys are unrecoverable from any held byte domain —
+and, per D620, its keys are unrecoverable from any held byte domain —
 reaching the remaining ~1200 goes through Phase B's measured gate, not
-through any key machinery. **2026-10-07 (post-B3, D543): the gate was
+through any key machinery. **2026-10-07 (post-B3, D623): the gate was
 measured and FAILED for the geometric tier (median 104 candidates/PNG),
 so the maintainer decided B4 = an AI-scorer pipeline — CLIP embedding
 rank → auto-accept on a ground-truth-tuned margin → agent-vision judge
 → human queue only for disagreements (est. < 1 h maintainer time) — with
 the Phase A size-ceiling fix in parallel.**
-**2026-10-07 (D544): B4 built + tuned, stop point reached** —
+**2026-10-07 (D624): B4 built + tuned, stop point reached** —
 `tools_pc/texpack/content_scorer.py` (5-stage pipeline; the structural
 RGB-NCC scorer beat CLIP on this pack, 56 % vs 33 % rank-1 on the 255
 in-scope GT pairs, and is the default — CLIP kept as A/B); auto-accept

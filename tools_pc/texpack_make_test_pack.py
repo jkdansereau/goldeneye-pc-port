@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate a minimal-encoder test texture pack (D535 verification).
+"""Generate a minimal-encoder test texture pack (D615 verification).
 Solid-colour RGBA PNGs, named <texnum>.png, into data/texpacks/test/."""
 import struct, zlib, sys, os, colorsys
 

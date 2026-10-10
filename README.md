@@ -361,7 +361,7 @@ up to 144), 0 is uncapped, otherwise a fps cap (30, 60, or 90/120/144 for frame
 interpolation on a faster display; an existing ini keeps its value); `TextureFilter` is 0 nearest,
 1 bilinear, 2 the N64 3-point filter, 3 trilinear; `FovScale` and `DrawDistance` are
 percentages of the original (the options overlay shows the field of view in
-degrees). `TexturePack` (D535, empty by default) names a directory under
+degrees). `TexturePack` (D615, empty by default) names a directory under
 `data/texpacks/` of HD replacement textures, one `<texture-number>.png`
 per texture; with it set, those images substitute for the ROM's wherever
 the number is used (level surfaces; 2D title/HUD art is not covered yet).

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """rice_pack_import.py — build the port's data/texpacks/<name>/ pack from a
-GLideN64/RT64 "rice" texture pack (see D536).
+GLideN64/RT64 "rice" texture pack (see D616).
 
 A rice pack (e.g. GoldenEye-007-HD) ships per-texture PNGs named
     GOLDENEYE#<crc>#<fmt>#<siz>[#<palcrc>]_<suffix>.png
@@ -13,7 +13,7 @@ for port/src/texpack.c to consume.
 
 Stage 1 covers colour-index textures only (pack fmt 2 / dumper siz 0|1):
     3-field key  crc#2#<siz>   (the palette CRC is not needed — no two pack
-                              textures share an image CRC, verified D536)
+                              textures share an image CRC, verified D616)
 
 Usage:
     python rice_pack_import.py <rice_index.csv> <packdir> <outdir> [packname]

@@ -30,7 +30,7 @@
 
 #include "platform.h"
 #include "portaddr.h"   /* Stage B: arena windows + #95 address model */
-#include "texpack.h"    /* D535: HD texture packs */
+#include "texpack.h"    /* D615: HD texture packs */
 #include "envflag.h"
 #include "interpportal.h"   /* D578: portal-scissor replay */
 
@@ -118,9 +118,9 @@ static std::map<ColorCombinerKey, struct ColorCombiner> color_combiner_pool;
 static std::map<ColorCombinerKey, struct ColorCombiner>::iterator prev_combiner = color_combiner_pool.end();
 
 static uint8_t* tex_upload_buffer = nullptr;
-static size_t tex_upload_buffer_size = 0;   /* D535: texpack size guard */
-static int max_tex_size_cached = 0;         /* D535: GL max texture size (capped) */
-static uint8_t* texpack_ds_scratch = nullptr;    /* D545: downscale-to-GL-max work buffer */
+static size_t tex_upload_buffer_size = 0;   /* D615: texpack size guard */
+static int max_tex_size_cached = 0;         /* D615: GL max texture size (capped) */
+static uint8_t* texpack_ds_scratch = nullptr;    /* D625: downscale-to-GL-max work buffer */
 static size_t texpack_ds_scratch_size = 0;
 
 static struct RSP {
@@ -788,7 +788,7 @@ static bool gfx_texture_cache_lookup(int i, const TextureCacheKey& key) {
     it = gfx_texture_cache.map.insert(std::make_pair(key, TextureCacheValue())).first;
     TextureCacheNode* node = &*it;
     node->second.texture_id = texture_id;
-    node->second.sampler_mips = rdp.tex_lod;   /* D535: pack branch may override to true */
+    node->second.sampler_mips = rdp.tex_lod;   /* D615: pack branch may override to true */
     node->second.lru_location = gfx_texture_cache.lru.insert(gfx_texture_cache.lru.end(), { it });
 
     gfx_rapi->select_texture(i, texture_id, false);
@@ -1195,8 +1195,8 @@ static bool gfx_tex_pitch_fix(void) {
     return cached != 0;
 }
 
-/* D545 (texpack A5): LANCZOS3 downscale-to-GL-max. A pack image bigger than
- * the GL max used to fall back to the vanilla texture (D535 guard); on a
+/* D625 (texpack A5): LANCZOS3 downscale-to-GL-max. A pack image bigger than
+ * the GL max used to fall back to the vanilla texture (D615 guard); on a
  * low-end GPU that silently drops the HD look for the pack's 4K art, which
  * is the norm for the community pack (a5 size census: 12 of 256 files are
  * 2048/3072/4096 on the long side). Instead: the PNG is already decoded
@@ -1359,7 +1359,7 @@ static void import_texture(int i, int tile, bool importReplacement) {
     const RawTexMetadata* metadata = &loaded_texture.raw_tex_metadata;
     const uint8_t* orig_addr = loaded_texture.addr;
     SUPPORT_CHECK(orig_addr);
-    texpackBeginImport(orig_addr);   /* D535: GE_TEXDUMP texnum naming (gfx_opengl.cpp) */
+    texpackBeginImport(orig_addr);   /* D615: GE_TEXDUMP texnum naming (gfx_opengl.cpp) */
 
     TextureCacheKey key;
     if (fmt == G_IM_FMT_CI) {
@@ -1420,7 +1420,7 @@ static void import_texture(int i, int tile, bool importReplacement) {
         }
     }
 
-    /* D535 (texture packs, port/src/texpack.c): resolve the texture number
+    /* D615 (texture packs, port/src/texpack.c): resolve the texture number
      * the game registered for this pool allocation (texpackRegister in
      * src/game/image.c texLoad; inert unless a pack is selected) and fetch
      * the pack's image if the pack ships one. The cache key is tagged with
@@ -1443,12 +1443,12 @@ static void import_texture(int i, int tile, bool importReplacement) {
     }
     s_tick_texmiss++;
 
-    /* D535 (texture packs, port/src/texpack.c): a pack image, if one exists
+    /* D615 (texture packs, port/src/texpack.c): a pack image, if one exists
      * for this texture number, takes over the upload -- host-order RGBA32
      * straight into the shared buffer, bypassing the N64 pixel-format
      * dispatch below. The key carries the texture number (0x5EA7xxxx tag,
      * disjoint from the D75/Intro-blood content hashes), so a pack upload
-     * never aliases a vanilla key. D545: an image over the GL max is
+     * never aliases a vanilla key. D625: an image over the GL max is
      * downscaled to it (separable LANCZOS3, one-time per file) rather than
      * dropped to the vanilla texture; the downscale output always fits the
      * upload buffer by construction, so the only vanilla fallback is an
@@ -1456,7 +1456,7 @@ static void import_texture(int i, int tile, bool importReplacement) {
     if (texpack_px) {
         int up_w = texpack_w, up_h = texpack_h;
         const uint8_t* up_px = texpack_px;
-        /* D545: downscale-to-GL-max. A dimension over the GL max is sampled
+        /* D625: downscale-to-GL-max. A dimension over the GL max is sampled
          * (separable LANCZOS3, one-time per file) into the shared upload
          * buffer at the max size. The result is at most max^2 x 4 =
          * tex_upload_buffer_size, so it always fits by construction; a
@@ -1483,7 +1483,7 @@ static void import_texture(int i, int tile, bool importReplacement) {
                 static int texpack_dslog = 0;
                 if (texpack_dslog++ < 8)
                     sysLogPrintf(LOG_INFO,
-                                 "D545: texpack image %dx%d exceeds the GL max (%d); downscaled to %dx%d",
+                                 "D625: texpack image %dx%d exceeds the GL max (%d); downscaled to %dx%d",
                                  texpack_w, texpack_h, max_tex_size_cached, nw, nh);
             } else {
                 up_px = nullptr;   /* OOM on the work buffer -> vanilla */
@@ -1493,7 +1493,7 @@ static void import_texture(int i, int tile, bool importReplacement) {
             const size_t up_need = (size_t)up_w * (size_t)up_h * 4;
             if (up_px != tex_upload_buffer)
                 memcpy(tex_upload_buffer, up_px, up_need);
-            /* D535: a pack replacement is uploaded with a generated mip
+            /* D615: a pack replacement is uploaded with a generated mip
              * chain unconditionally -- pack content is Nx larger than
              * the N64 original and minified Nx harder on screen, so
              * base-level-only GL_LINEAR (the in-level tex_lod=0 default)
@@ -1511,7 +1511,7 @@ static void import_texture(int i, int tile, bool importReplacement) {
         }
         static int texpack_toobig = 0;
         if (texpack_toobig++ < 8)
-            sysLogPrintf(LOG_WARNING, "D535: texpack image %dx%d could not be prepared (downscale OOM / GL max %d); vanilla texture kept",
+            sysLogPrintf(LOG_WARNING, "D615: texpack image %dx%d could not be prepared (downscale OOM / GL max %d); vanilla texture kept",
                          texpack_w, texpack_h, max_tex_size_cached);
     }
 
@@ -3739,7 +3739,7 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
 
             if (rendering_state.textures[i]) {
                 bool linear_filter = (rdp.other_mode_h & (3U << G_MDSFT_TEXTFILT)) != G_TF_POINT;
-                /* D535: pack replacement textures sample through their
+                /* D615: pack replacement textures sample through their
                  * generated mip chain (sampler_mips), even in-level where
                  * tex_lod is 0; the mip state is compared so a bind swap
                  * between pack and vanilla nodes re-sets the min filter. */
@@ -5733,7 +5733,7 @@ extern "C" void gfx_init(const GfxInitSettings *settings) {
     if (tex_upload_buffer == nullptr) {
         // We cap texture max to 8k, because why would you need more?
         int max_tex_size = std::min(8192, gfx_rapi->get_max_texture_size());
-        /* D545 test hook (inert by default): GE_FAKEMAXTEX=<n> caps the
+        /* D625 test hook (inert by default): GE_FAKEMAXTEX=<n> caps the
          * effective texpack ceiling so the low-end downscale path can be
          * exercised on a high-GL-max machine. Vanilla upload is unaffected
          * (N64 textures are far smaller than any sensible cap). */
@@ -5742,14 +5742,14 @@ extern "C" void gfx_init(const GfxInitSettings *settings) {
             const int f = atoi(fake_max);
             if (f >= 2 && f < max_tex_size) {
                 max_tex_size = f;
-                sysLogPrintf(LOG_INFO, "D545: GE_FAKEMAXTEX=%d — texpack ceiling forced to %d",
+                sysLogPrintf(LOG_INFO, "D625: GE_FAKEMAXTEX=%d — texpack ceiling forced to %d",
                              f, f);
             }
         }
         tex_upload_buffer = (uint8_t*)malloc(max_tex_size * max_tex_size * 4);
-        tex_upload_buffer_size = (size_t)max_tex_size * (size_t)max_tex_size * 4;   /* D535 */
-        max_tex_size_cached = max_tex_size;                                          /* D535 */
-        /* D545: record the effective texpack ceiling (GL max, 8K-capped) so
+        tex_upload_buffer_size = (size_t)max_tex_size * (size_t)max_tex_size * 4;   /* D615 */
+        max_tex_size_cached = max_tex_size;                                          /* D615 */
+        /* D625: record the effective texpack ceiling (GL max, 8K-capped) so
          * a run log shows which side of the size guard a pack's 4K art lands
          * on. */
         sysLogPrintf(LOG_INFO, "F3D: GL max texture size %d (texpack upload buffer %zu MiB)",
@@ -5772,7 +5772,7 @@ extern "C" struct GfxRenderingAPI* gfx_get_current_rendering_api(void) {
 }
 
 extern "C" void gfx_start_frame(void) {
-    /* A5 (D545): attribute first-use decode stalls to the frame that paid
+    /* A5 (D625): attribute first-use decode stalls to the frame that paid
      * them (render thread; inert unless a pack is selected). */
     texpackFrameStart();
     gfx_wapi->handle_events();

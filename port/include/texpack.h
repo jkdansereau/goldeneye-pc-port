@@ -1,7 +1,7 @@
 #ifndef PORT_TEXPACK_H
 #define PORT_TEXPACK_H
 
-/* D535: HD texture packs (ROADMAP #100, first stage).
+/* D615: HD texture packs (ROADMAP #100, first stage).
  *
  * A texture pack is a directory of PNG files named <texture-number>.png
  * (e.g. 0234.png), selected by the Video.TexturePack ini option, which is a
@@ -32,7 +32,7 @@ void texpackInit(const char *packName);
 
 /* Register a texture-pool allocation so the renderer can map an imported
  * tile back to its texture number. Called from src/game/image.c texLoad
- * (#ifdef PORT, D535) with (tex->data, tex->texturenum). Inert unless a
+ * (#ifdef PORT, D615) with (tex->data, tex->texturenum). Inert unless a
  * pack is selected. */
 void texpackRegister(const void *data, int texnum);
 
@@ -46,7 +46,7 @@ int texpackTexNumFor(const void *addr);
  * owned by the decode cache and valid until the next texpack* call. */
 const uint8_t *texpackReplacement(int texnum, int *outWidth, int *outHeight);
 
-/* A5 (D545): frame-boundary hook for first-use stall metering -- called
+/* A5 (D625): frame-boundary hook for first-use stall metering -- called
  * once per rendered frame from gfx_start_frame (gfx_pc.cpp). Inert unless
  * a pack is selected. */
 void texpackFrameStart(void);
