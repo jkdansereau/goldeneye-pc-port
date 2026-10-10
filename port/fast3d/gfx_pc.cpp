@@ -357,11 +357,30 @@ static constexpr float clampf(const float x, const float min, const float max) {
 
 /* #92 perf probe (GE_PERFSTAT=1): per-frame counters, see gfx_run. */
 static uint64_t s_perf_batches = 0, s_perf_tris = 0;
+/* D583 SLOW line: per-game-frame draw counters (all passes), read + reset by
+ * gfx_tick_counts() from the render worker. Always on (two increments). */
+static unsigned s_tick_batches = 0, s_tick_tris = 0, s_tick_texloads = 0, s_tick_texmiss = 0, s_tick_dynbytes = 0;
+static uint64_t s_tick_texns = 0;
+extern "C" void gfx_tick_counts(unsigned* batches, unsigned* tris, unsigned* texloads, unsigned* texmiss,
+                                unsigned* dynbytes, unsigned* texus) {
+    *batches = s_tick_batches; *tris = s_tick_tris; *texloads = s_tick_texloads;
+    *texmiss = s_tick_texmiss; *dynbytes = s_tick_dynbytes; *texus = (unsigned)(s_tick_texns / 1000);
+    s_tick_batches = s_tick_tris = s_tick_texloads = s_tick_texmiss = s_tick_dynbytes = 0;
+    s_tick_texns = 0;
+}
+struct TickTexTimer {   /* D583 SLOW line: time inside import_texture (all exits) */
+    std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
+    ~TickTexTimer() {
+        s_tick_texns += (uint64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count();
+    }
+};
 
 static void gfx_flush(void) {
     if (buf_vbo_len > 0) {
         s_perf_batches++;
         s_perf_tris += buf_vbo_num_tris;
+        s_tick_batches++;
+        s_tick_tris += buf_vbo_num_tris;
         gfx_rapi->draw_triangles(buf_vbo, buf_vbo_len, buf_vbo_num_tris);
         buf_vbo_len = 0;
         buf_vbo_num_tris = 0;
@@ -1159,6 +1178,8 @@ static bool gfx_tex_pitch_fix(void) {
 }
 
 static void import_texture(int i, int tile, bool importReplacement) {
+    s_tick_texloads++;   /* D583 SLOW line */
+    TickTexTimer tick_tex_timer;
     LoadedTexture& loaded_texture = rdp.loaded_texture[rdp.texture_tile[tile].tmem];
     const uint8_t fmt = rdp.texture_tile[tile].fmt;
     const uint8_t siz = rdp.texture_tile[tile].siz;
@@ -1289,6 +1310,7 @@ static void import_texture(int i, int tile, bool importReplacement) {
         if (g_VtxBuffers[0] && v1addr >= g_VtxBuffers[0] && v1addr < g_VtxBuffers[2]) {
             uint32_t h = 2166136261u;
             const uint32_t n = loaded_texture.size_bytes;
+            s_tick_dynbytes += n;
             for (uint32_t b = 0; b < n; b++) {
                 h = (h ^ orig_addr[b]) * 16777619u;
             }
@@ -1299,6 +1321,7 @@ static void import_texture(int i, int tile, bool importReplacement) {
     if (gfx_texture_cache_lookup(i, key)) {
         return;
     }
+    s_tick_texmiss++;
 
     // D71: importers read raw N64 byte streams; normalize C-array sources.
     const uint8_t* saved_addr = loaded_texture.addr;

@@ -66,6 +66,7 @@ extern int gfx_interp_last_exact(void);
 extern int gfx_interp_body_runs(void);
 extern void gfx_interp_trigger_counts(unsigned* turn, unsigned* clamp, unsigned* set, unsigned* room);
 extern int gfx_interp_tick(Gfx *commands, const float *alphas, int n, int base);
+extern void gfx_tick_counts(unsigned *batches, unsigned *tris, unsigned *texloads, unsigned *texmiss, unsigned *dynbytes, unsigned *texus);   /* D583 SLOW line */
 extern void videoSyncSplitScreen(void); /* D416 */
 
 /* ------------------------------------------------------------------------ */
@@ -1599,6 +1600,8 @@ static void portRenderGfxTaskInterp(Gfx *dl, uint64_t viUs, int hz)
         s_ipWhy[slot] = gfx_interp_last_exact() ? 1 : why[j];
     }
     s_qLen += filled;
+    unsigned tkB = 0, tkT = 0, tkX = 0, tkM = 0, tkD = 0, tkU = 0;
+    gfx_tick_counts(&tkB, &tkT, &tkX, &tkM, &tkD, &tkU);
     if (filled > 0) {
         /* Capped: a shader prewarm or level-load frame (50-100 ms) is not a
          * draw time, and learning it held ~40 ms of latency for seconds. */
@@ -1608,9 +1611,9 @@ static void portRenderGfxTaskInterp(Gfx *dl, uint64_t viUs, int hz)
              * (dS > 1 tick, a large submit delay) or slow to draw here. */
             static int s_slowLog = 0;
             if (s_slowLog++ < 300)
-                sysLogPrintf(LOG_NOTE, "D583 SLOW frame %d: dS %lld us, submit delay %lld us (game %lld, blocked by us %lld, pickup %lld), draw %.0f us (%d passes)",
+                sysLogPrintf(LOG_NOTE, "D583 SLOW frame %d: dS %lld us, submit delay %lld us (game %lld, blocked by us %lld, pickup %lld), draw %.0f us (%d passes, %u batches, %u tris, %u texture lookups: %u misses, %u dyn-hash bytes, %u us in import)",
                              g_framesRendered + 1, (long long)(S - s_ipPrevS), (long long)(A - S), (long long)gameUs,
-                             (long long)blockUs, (long long)pickUs, drew, gfx_interp_body_runs());
+                             (long long)blockUs, (long long)pickUs, drew, gfx_interp_body_runs(), tkB, tkT, tkX, tkM, tkD, tkU);
         }
         if (drew > 0.4 * (double)tick) drew = 0.4 * (double)tick;
         s_ipDrawPk = drew > s_ipDrawPk ? drew : s_ipDrawPk - 0.05 * (s_ipDrawPk - drew);
