@@ -535,7 +535,7 @@ def n64_filter(g, vtx, pos, grid, thr, keep_below):
     return bytes(out), (kept, len(tris))
 
 
-def emit_room(seg, ri, P, UV, COL, ORD, slot_of_ord, texinfo, gain, flipv, n64prim=None, vbase=b''):
+def emit_room(seg, ri, P, UV, COL, ORD, slot_of_ord, texinfo, gain, flipv, n64prim=None, vbase=b'', clampv=None):
     """Return (vertex_blob_raw, dl_raw, stats) for room ri.  Each XBLA ordinal
     draws through its own slot texnum; alpha-bearing textures form a second
     group with ALPHACMP enabled (the room's own othermode plus the test bit,
@@ -586,7 +586,10 @@ def emit_room(seg, ri, P, UV, COL, ORD, slot_of_ord, texinfo, gain, flipv, n64pr
         for o, sel in tns:
             info = texinfo[o]
             W, H = info['w'], info['h']
-            dl += tw0 + struct.pack('>I', slot_of_ord[info['ord']])
+            # t clamped for a cut-out kept within one repeat (clamp_cutouts):
+            # bits 20-21 of the texture word are t's mode, 1 = clamp (Dab)
+            cw0 = tw0 if o not in (clampv or {}) else struct.pack('>I', struct.unpack('>I', tw0)[0] | 0x00100000)
+            dl += cw0 + struct.pack('>I', slot_of_ord[info['ord']])
             if alpha and not alpha_swapped:
                 # Cutout (G_RM_AA_ZB_TEX_EDGE): the room's render mode plus
                 # CVG_X_ALPHA, so fast3d discards texels with alpha < 0.5; and
@@ -642,7 +645,7 @@ def emit_room(seg, ri, P, UV, COL, ORD, slot_of_ord, texinfo, gain, flipv, n64pr
             boff = None
             for k in sel:
                 own = (np.round((UV[k][:, 0].min() + UV[k][:, 0].max()) / 2),
-                       np.round((UV[k][:, 1].min() + UV[k][:, 1].max()) / 2))
+                       clampv[o] if o in (clampv or {}) else np.round((UV[k][:, 1].min() + UV[k][:, 1].max()) / 2))
                 keys, why = tri_keys(k, *boff) if boff is not None else (None, 'st')
                 if keys is not None and len(set(batch) | set(keys)) > 15:
                     keys = None
@@ -733,6 +736,37 @@ def cmd_analyze(a):
         w.writerow([i, n, len(rooms[i]['T']), ' '.join('%d' % x for x in seg.rooms[i][3]), int(bool(seg.rooms[i][2]))])
 
 
+FADE_ALPHA = 0xF0        # Dab's gebeanstage.c: a vertex alpha below this fades the triangle
+
+
+def clamp_cutouts(UV, COL, ORD, room, texinfo):
+    """Dab's clampCutouts() (gebeanstage.c): a cut-out picture whose triangles
+    keep v within one repeat draws with t clamped, or the filter at its clear
+    edge wraps round to the far edge (a line of opaque texels along the top of
+    a card).  So does a fading picture (any vertex alpha < FADE_ALPHA) whose v
+    starts at a repeat and runs on less than half past it, if the picture's
+    first and last rows differ in mean alpha by 0x80 or more.  -> {ordinal:
+    whole-repeat v shift}.  Not ported: his `blend` (blended-pass material)
+    half of triFades(), which needs the material's render state."""
+    out = {}
+    use = room > 0
+    for o, info in texinfo.items():
+        if not info.get('alpha'):
+            continue
+        m = use & (ORD == o)
+        if not m.any():
+            continue
+        v = UV[m][:, :, 1]
+        vmin, vmax = float(v.min()), float(v.max())
+        k = np.floor(vmin + 1.0 / 2048.0)
+        fades = bool((COL[m][:, :, 3] < FADE_ALPHA).any())
+        first, last = info.get('edge', (255, 255))
+        if vmax <= k + 1.0 + 1.0 / 2048.0 or (fades and vmin <= k + 1.0 / 2048.0 and vmax < k + 1.5
+                                              and abs(first - last) >= 0x80):
+            out[o] = float(k)
+    return out
+
+
 WATER_TEXNUM = 1511      # GoldenEye's Dam/Complex water picture (tex.c animates it)
 WATER_ORD = 200000       # ordinal key space for water pictures (never an XBLA texture ordinal)
 
@@ -783,7 +817,9 @@ def cmd_emit(a):
     rows = [tuple(int(x) for x in l.split(',')[:2]) for l in open(a.imagelist) if l.strip()]
     p2 = lambda v: v >= 16 and v & (v - 1) == 0
     sdim = {t: slot_dims(rom, rows, t) for t in slots}
-    slots = [t for t in slots if p2(sdim[t][0]) and p2(sdim[t][1])]
+    # Dab's stand-ins are all 32x32 (XBLATEX_TILE), s/t = UV * 32 * 32: use
+    # exactly that, not whatever power-of-two size a free slot happens to be
+    slots = [t for t in slots if sdim[t] == (32, 32)]
     room_ords = collections.defaultdict(set)
     for ri, o in zip(room.tolist(), ORD.tolist()):
         if ri > 0 and 0 <= o < 100000:   # water ordinals draw on their own texnum
@@ -829,7 +865,9 @@ def cmd_emit(a):
         if a.flipimg: im = im.transpose(Image.FLIP_TOP_BOTTOM)
         im.save(os.path.join(tdir, '%04d.png' % slot_of_ord[o]))
         sw, sh = sdim[slot_of_ord[o]]
-        texinfo[o] = dict(ord=o, w=sw, h=sh, alpha=alpha)   # w/h: dummy tile, the s/t unit
+        a4 = img[:, :, 3] if img.shape[2] == 4 else np.full(img.shape[:2], 255, np.uint8)
+        texinfo[o] = dict(ord=o, w=sw, h=sh, alpha=alpha,   # w/h: dummy tile, the s/t unit
+                          edge=(int(a4[0].mean()), int(a4[-1].mean())))
         print('ordinal', o, '-> slot', slot_of_ord[o], '%dx%d' % (h['w'], h['h']), 'tile %dx%d' % (sw, sh),
               'alpha' if alpha else 'opaque')
     if water_ord:
@@ -847,6 +885,8 @@ def cmd_emit(a):
         # alpha (~160) is the XBLA shader's blend input, not a cutout
         texinfo[wo] = dict(ord=wo, w=sw, h=sh, alpha=False)
         print('water picture: ordinal', o, '%dx%d' % (h['w'], h['h']), '-> texnum', WATER_TEXNUM, 'tile %dx%d' % (sw, sh))
+    clampv = clamp_cutouts(UV, COL, ORD, room, texinfo)
+    print('t-clamped cut-outs (ordinal: v shift):', clampv)
     if a.rooms == 'all':
         want = [i for i in range(1, len(seg.rooms) - 1) if seg.rooms[i][0]]
     else:
@@ -870,7 +910,7 @@ def cmd_emit(a):
             if se0:
                 fs, ks = n64_filter(inflate(seg.d, se0), v64, pos0, cover, a.n64cover, a.n64keep)
         vbase = v64 if (fp or fs) else b''
-        vtx, dl, st = emit_room(seg, ri, Pk, UVk, Ck, Ok, slot_of_ord, texinfo, gain, a.flipv, fp, vbase)
+        vtx, dl, st = emit_room(seg, ri, Pk, UVk, Ck, Ok, slot_of_ord, texinfo, gain, a.flipv, fp, vbase, clampv)
         st['n64_kept'] = kp[0] + ks[0]; st['n64_kept_sec'] = ks[0]
         if a.maxverts and st['verts'] > a.maxverts:
             # over the runtime room-buffer budget: keep the N64 room rather than overrun it
