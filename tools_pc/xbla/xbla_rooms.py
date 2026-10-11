@@ -123,9 +123,13 @@ def level_uv_scale(c, level):
 
 
 # ------------------------------------------------------------------ XBLA triangles with UVs
-def xbla_mesh(path, draws=None, uvscale=1024):
+def xbla_mesh(path, draws=None, uvscale=1024, water=None):
     """Rendergraph walk (same as xbla_spatial.xbla_triangles) but also returns UV + colour per vertex.
-    Returns P[N,3,3] f64, UV[N,3,2] f64 (units of one texture repeat), COL[N,3,4] u8 (RGBA), ORD[N]."""
+    Returns P[N,3,3] f64, UV[N,3,2] f64 (units of one texture repeat), COL[N,3,4] u8 (RGBA), ORD[N].
+    With a `water` list, stride-36 draws are decoded too (Dab's ge-bean.md: a level's
+    stride 36 is water -- packed word, position +4, normal +16, UV +20 at the level's
+    scale, tangent +24, second pair +28, colour +32; the material's last picture is
+    the colour) and a per-triangle bool mask is appended to `water` per draw."""
     c = Caff(path)
     data, gpu, st = xs._pool(c, '.data'), xs._pool(c, '.gpu'), xs._pool(c, '.stream')
     ntex = sum(1 for _ in x360tex.read_textures(c))
@@ -146,14 +150,16 @@ def xbla_mesh(path, draws=None, uvscale=1024):
         r = None
         if desc + 16 <= len(data):
             stride, off, size = ub(data, desc), ub(data, desc + 8), ub(data, desc + 12)
-            if stride in (24, 32) and off + size <= len(gpu):
+            ok36 = stride == 36 and water is not None
+            if (stride in (24, 32) or ok36) and off + size <= len(gpu):
                 n = size // stride
                 raw = np.frombuffer(gpu, np.uint8, count=n * stride, offset=off).reshape(n, stride)
-                pos = np.frombuffer(raw[:, :12].tobytes(), '>f4').reshape(n, 3).astype(np.float64)
-                uv = np.frombuffer(raw[:, 16:20].tobytes(), '>i2').reshape(n, 2).astype(np.float64) / float(uvscale)
+                p0, u0 = (4, 20) if stride == 36 else (0, 16)
+                pos = np.frombuffer(raw[:, p0:p0 + 12].tobytes(), '>f4').reshape(n, 3).astype(np.float64)
+                uv = np.frombuffer(raw[:, u0:u0 + 4].tobytes(), '>i2').reshape(n, 2).astype(np.float64) / float(uvscale)
                 col = raw[:, stride - 4:]            # last 4 bytes: A R G B (verified on samples: ff + rgb)
                 rgba = np.stack([col[:, 1], col[:, 2], col[:, 3], col[:, 0]], 1)
-                r = (pos, uv, rgba)
+                r = (pos, uv, rgba, stride == 36)
         cache[desc] = r
         return r
 
@@ -191,6 +197,7 @@ def xbla_mesh(path, draws=None, uvscale=1024):
                     outP.append(P[ok]); outU.append(v[1][tri][ok]); outC.append(v[2][tri][ok])
                     outO.append(np.full(int(ok.sum()), tex if 0 <= tex < ntex else -1))
                     if draws is not None: draws.append(np.full(int(ok.sum()), pc))
+                    if water is not None: water.append(np.full(int(ok.sum()), v[3]))
         pc += size
     cat = lambda L, s: np.concatenate(L) if L else np.zeros(s)
     return cat(outP, (0, 3, 3)), cat(outU, (0, 3, 2)), cat(outC, (0, 3, 4)).astype(np.uint8), cat(outO, (0,)).astype(int), c
@@ -726,6 +733,10 @@ def cmd_analyze(a):
         w.writerow([i, n, len(rooms[i]['T']), ' '.join('%d' % x for x in seg.rooms[i][3]), int(bool(seg.rooms[i][2]))])
 
 
+WATER_TEXNUM = 1511      # GoldenEye's Dam/Complex water picture (tex.c animates it)
+WATER_ORD = 200000       # ordinal key space for water pictures (never an XBLA texture ordinal)
+
+
 def cmd_emit(a):
     import PIL.Image as Image
     man, big, seg = common(a)
@@ -733,9 +744,30 @@ def cmd_emit(a):
     path = os.path.join(a.dump, 'new', 'background', a.level, 'default.bin')
     uvs, src, hits = level_uv_scale(Caff(path), a.level)
     print('uv scale 1/%d (%s, literals %s)' % (uvs, src, hits))
-    P, UV, COL, ORD, c = xbla_mesh(path, uvscale=uvs)
+    wl = []
+    P, UV, COL, ORD, c = xbla_mesh(path, uvscale=uvs, water=wl)
+    WAT = np.concatenate(wl) if wl else np.zeros(len(P), bool)
     z = np.load(a.assign)
     room = z['room']
+    # Water (stride 36) is not in the assignment (made without it): place it in
+    # the room(s) that hold the N64 water (texnum 1511, room 35 on Dam), by the
+    # nearest N64 water triangle, and draw it on texnum 1511 itself so tex.c's
+    # 1511 water motion still runs; its picture is served as <stage>/1511.png.
+    water_ord = {}
+    if WAT.any():
+        from scipy.spatial import cKDTree
+        wt = [(ri, t) for ri, r in rooms.items() if len(r['T']) for t in r['T'][r['X'] == WATER_TEXNUM]]
+        if not wt:
+            raise SystemExit('emit: XBLA water present but no N64 room uses texnum %d' % WATER_TEXNUM)
+        _, nn = cKDTree(np.array([t.mean(0) for _, t in wt])).query(P[WAT].mean(1))
+        wroom = np.array([wt[j][0] for j in nn])
+        assert len(room) == (~WAT).sum(), 'assignment does not match the non-water triangle count'
+        full = np.zeros(len(P), int); full[~WAT] = room; full[WAT] = wroom; room = full
+        for o in sorted({int(x) for x in ORD[WAT].tolist()}):
+            water_ord[o] = WATER_ORD + o
+        ORD = ORD.copy(); ORD[WAT] = [water_ord[int(o)] for o in ORD[WAT]]
+        print('water: %d tris -> rooms %s, pictures %s, drawn on texnum %d'
+              % (int(WAT.sum()), dict(collections.Counter(wroom.tolist())), sorted(water_ord), WATER_TEXNUM))
     # XBLA textures actually used by the geometry -> slots (census output).
     # Ordinals that never appear in the same room may share a slot (first-fit
     # graph colouring over the per-room co-occurrence graph); ordinals that
@@ -754,7 +786,7 @@ def cmd_emit(a):
     slots = [t for t in slots if p2(sdim[t][0]) and p2(sdim[t][1])]
     room_ords = collections.defaultdict(set)
     for ri, o in zip(room.tolist(), ORD.tolist()):
-        if ri > 0 and o >= 0:
+        if ri > 0 and 0 <= o < 100000:   # water ordinals draw on their own texnum
             room_ords[ri].add(o)
     adj = {o: set() for o in used_ord}
     for s in room_ords.values():
@@ -800,6 +832,21 @@ def cmd_emit(a):
         texinfo[o] = dict(ord=o, w=sw, h=sh, alpha=alpha)   # w/h: dummy tile, the s/t unit
         print('ordinal', o, '-> slot', slot_of_ord[o], '%dx%d' % (h['w'], h['h']), 'tile %dx%d' % (sw, sh),
               'alpha' if alpha else 'opaque')
+    if water_ord:
+        if len(water_ord) > 1:
+            raise SystemExit('emit: %d water pictures; one texnum (%d) can serve only one' % (len(water_ord), WATER_TEXNUM))
+        (o, wo), = water_ord.items()
+        h = texhdr[o]
+        img = x360tex.decode(h['gpu'], h['fmt'], h['w'], h['h'], h['swap'], h['mips'])
+        im = Image.fromarray(img)
+        if a.flipimg: im = im.transpose(Image.FLIP_TOP_BOTTOM)
+        im.save(os.path.join(tdir, '%04d.png' % WATER_TEXNUM))
+        sw, sh = slot_dims(rom, rows, WATER_TEXNUM)
+        slot_of_ord[wo] = WATER_TEXNUM
+        # drawn with the room's opaque state like the N64 water; the picture's
+        # alpha (~160) is the XBLA shader's blend input, not a cutout
+        texinfo[wo] = dict(ord=wo, w=sw, h=sh, alpha=False)
+        print('water picture: ordinal', o, '%dx%d' % (h['w'], h['h']), '-> texnum', WATER_TEXNUM, 'tile %dx%d' % (sw, sh))
     if a.rooms == 'all':
         want = [i for i in range(1, len(seg.rooms) - 1) if seg.rooms[i][0]]
     else:
