@@ -1313,8 +1313,15 @@ static void videoHostExitIfRequested(void)
         return;
     }
     Uint32 start = SDL_GetTicks();
-    while (!SDL_AtomicGet(&s_parked) && SDL_AtomicGet(&s_inFrame) &&
-           SDL_GetTicks() - start < QUIT_WAIT_MS) {
+    /* D632: wait for the park itself, not just for "outside a frame". A
+     * quit landing between frames (window close, 2026-10-10: "render idle
+     * after 0 ms") used to exit at once, before the render thread had
+     * unbound its context, so the D632 teardown was skipped and the GL
+     * context fell to the kernel's process-exit cleanup -- the bugcheck
+     * path. Once s_quitReq is set the next frame start parks instead of
+     * drawing (see the ordering note above), so this takes about a frame;
+     * QUIT_WAIT_MS stays the bound if the render thread is stuck. */
+    while (!SDL_AtomicGet(&s_parked) && SDL_GetTicks() - start < QUIT_WAIT_MS) {
         SDL_Delay(2);
     }
     sysLogPrintf(LOG_INFO, "video: exiting (render %s after %u ms)",

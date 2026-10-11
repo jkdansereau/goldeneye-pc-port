@@ -21781,3 +21781,13 @@ hardware-accelerated GPU scheduling off.
 **Verification owed (maintainer, when runs resume):** a few normal exits
 (menu Quit, window close, Alt+F4); each log should end with `video: exiting
 (render parked ...)` followed by `video: GL context and window destroyed`.
+
+**Addendum (2026-10-10, first live exits).** Menu Quit: `render parked after
+3 ms` -> `GL context and window destroyed`, no bugcheck. Window close:
+`render idle after 0 ms` -> `render not parked; GL teardown skipped` - the
+host's wait loop (D344) only waited while a frame was in progress, so a quit
+landing between frames exited before the render thread parked and the
+context still fell to the kernel. Fixed: the host waits for the park itself
+(bounded by QUIT_WAIT_MS); the next frame start parks instead of drawing, so
+it costs about one frame. Re-check owed: window close + Alt+F4 should now log
+`render parked` and the teardown line.
