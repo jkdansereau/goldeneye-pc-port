@@ -73,15 +73,27 @@ static Gfx *backdropDraw(Gfx *gdl, const uint8_t *blob, uint32_t size)
      * about the eye moves nothing on screen when nothing is depth tested */
     ks = fminf(1.0f, 30000.0f / maxabs);
     viGetZRange(zr);
-    kv = fminf(1.0f, 0.9f * zr[1] / (maxabs * 1.75f * scale));
+    /* D910: D909 raises the far plane to the XBLA mesh diagonal every tick,
+     * and that push makes kv hit its 1.0 clamp and fling the dome ~9x farther
+     * (into the mountain-room depth band, where it renders over the level's
+     * 3D). Scale the dome against the level's OWN far (pre-D909, captured by
+     * D909's TickFar) so it stays at its rounds-1-2 position: behind the
+     * level's near geometry and clear of the far rooms. Non-XBLA stages and
+     * the pre-raise first frame keep zr[1] (the own far, no change). */
+    f32 domeFar = zr[1];
+    f32 farOwn = portXblaRoomsFarOwn();
+    if (farOwn > 0.0f)
+        domeFar = farOwn;
+    kv = fminf(1.0f, 0.9f * domeFar / (maxabs * 1.75f * scale));
 
-    /* D910 probe (GE_XBDBG): where the dome's farthest vertex lands relative
-     * to the zrange the level's projection is built under (zr[1] here is the
-     * live far, pre-TickFar, i.e. the projection far the level uses). */
+    /* D910 probe (GE_XBDBG): where the dome's farthest vertex lands, and the
+     * far plane it was scaled against (domeFar), vs the live zfar the level's
+     * projection is built under (zr[1], pre-TickFar). */
     if (portXbdbgOn())
-        osSyncPrintf("XBDBG: backdrop znear=%.1f zfar=%.1f kv=%.4f ks=%.4f "
-                     "scale=%.4f maxabs=%.1f dome_far=%.1f dome/zfar=%.3f\n",
-                     zr[0], zr[1], kv, ks, scale, maxabs, maxabs * scale * kv,
+        osSyncPrintf("XBDBG: backdrop znear=%.1f zfar=%.1f plane=%.1f kv=%.4f "
+                     "ks=%.4f scale=%.4f maxabs=%.1f dome_far=%.1f dome/zfar=%.3f\n",
+                     zr[0], zr[1], domeFar, kv, ks, scale, maxabs,
+                     maxabs * scale * kv,
                      (zr[1] > 0.0f) ? (maxabs * scale * kv) / zr[1] : -1.0f);
 
     vtx = dynAllocateVertices(nv);

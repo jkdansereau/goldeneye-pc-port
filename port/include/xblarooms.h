@@ -25,6 +25,7 @@ int   portXblaRoomsActive(void);  /* marker present for the current stage */
 int   portXblaRoomsCount(void);   /* N64 room count from the marker; 0 if absent */
 float portXblaRoomsMeshDiag(void);/* XBLA mesh bbox diagonal, file units; 0 if absent */
 void  portXblaRoomsTickFar(void); /* Dab gebeanStageTickFar(), marker-driven */
+float portXblaRoomsFarOwn(void);   /* D910: level's own far pre-raise; 0 if absent/unraised */
 int   portXbdbgOn(void);          /* D910 GE_XBDBG probe gate; 0 unless set */
 
 #ifdef __cplusplus

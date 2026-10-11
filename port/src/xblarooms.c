@@ -37,6 +37,12 @@ static int            s_active = 0;
 static int            s_roomcount;
 static float          s_meshdiag;
 
+/* D909 TickFar far-plane memoization (file scope so the XBLA backdrop can
+ * read the level's own far via portXblaRoomsFarOwn()). */
+static int  s_farRaised = 0;
+static f32  s_farOwn    = 0.0f;   /* the level's own far, captured pre-raise */
+static f32  s_farSet    = 0.0f;
+
 static uint32_t rd32(const uint8_t *p) { uint32_t v; memcpy(&v, p, 4); return v; }
 
 /* D910 probe gate (GE_XBDBG, tooling - not Rule-2 scope): the XBLA backdrop
@@ -94,6 +100,19 @@ float portXblaRoomsMeshDiag(void)
     return s_meshdiag;
 }
 
+/* D910: the level's own far plane, captured by portXblaRoomsTickFar() just
+ * before it raises the far to the XBLA mesh diagonal.  0 until the first
+ * raise (and for every non-XBLA stage).  The XBLA backdrop scales its dome
+ * against this value, not the raised far, so the dome stays at its
+ * pre-D909 position (rounds 1-2) instead of being flung ~9x farther out when
+ * D909 widens the far plane. */
+float portXblaRoomsFarOwn(void)
+{
+    if (!portXblaRoomsActive())
+        return 0.0f;
+    return s_farOwn;
+}
+
 /*
  * Dab gebeanStageTickFar(): while the stage draws every room, the far plane
  * is at least the stage mesh's bbox diagonal (x1.05, scaled bg->gfx), so the
@@ -104,9 +123,6 @@ float portXblaRoomsMeshDiag(void)
  */
 void portXblaRoomsTickFar(void)
 {
-    static int farRaised = 0;
-    static f32 farOwn = 0.0f;
-    static f32 farSet = 0.0f;
     f32 want, zr[2];
 
     if (portXblaRoomsActive())
@@ -115,17 +131,17 @@ void portXblaRoomsTickFar(void)
         want = 0.0f;
 
     viGetZRange(zr);
-    if (farRaised && (fabsf(zr[1] - farSet) > 1.0f))
-        farRaised = 0;               /* something else moved the plane */
+    if (s_farRaised && (fabsf(zr[1] - s_farSet) > 1.0f))
+        s_farRaised = 0;               /* something else moved the plane */
     if (want > zr[1] + 1.0f) {
-        if (!farRaised)
-            farOwn = zr[1];
-        farRaised = 1;
-        farSet = want;
+        if (!s_farRaised)
+            s_farOwn = zr[1];
+        s_farRaised = 1;
+        s_farSet = want;
         viSetZRange(zr[0], want);
-    } else if (farRaised && want <= 0.0f) {
-        farRaised = 0;
-        viSetZRange(zr[0], farOwn);
+    } else if (s_farRaised && want <= 0.0f) {
+        s_farRaised = 0;
+        viSetZRange(zr[0], s_farOwn);
     }
 
     /* D910 probe: the zrange at level-render start (this tick runs right
