@@ -557,6 +557,13 @@ void bossMainloop(void)
         localSelectedNumPlayers = 0;
         if (g_StageNum != LEVELID_TITLE)
         {
+#ifdef PORT
+            /* D909-2P test harness (GE_FORCE2P): force 2P for this load,
+             * written by the port side (port/src/input.c) before the
+             * player-count read below; env-gated, inert when unset. */
+            extern void inputForceNumPlayers(void);
+            inputForceNumPlayers();
+#endif
             localSelectedNumPlayers = 1;
             if (get_selected_num_players() >= 2)
             {

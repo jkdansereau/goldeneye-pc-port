@@ -1743,6 +1743,67 @@ void inputRequestRescan(void)
     SDL_AtomicSet(&s_rescanReq, 1);
 }
 
+/* ------------------------------------------------------------------------
+ * D909-2P test harness: GE_FORCE2P forces a 2-player stage load.
+ *
+ *   GE_FORCE2P=1        force 2 players for any stage load;
+ *   GE_FORCE2P=<n>      force 2 players only for loads of stage id <n>
+ *                       (33 = Dam; the -level_XX number).
+ *
+ * A stage load's player count is fixed when bossMainloop (src/boss.c) reads
+ * get_selected_num_players() (src/game/front.c:4247), right before
+ * init_player_data_ptrs_construct_viewports(). That getter honours
+ * selected_num_players only while gamemode == GAMEMODE_MULTI, and a bare
+ * -level_XX boot sets gamemode = GAMEMODE_SOLO in the one-shot pre-loop
+ * setup (set_solo_and_ptr_briefing, src/game/file.c:124), so at the read
+ * both globals must hold (2, MULTI). Dam is 1P-only in the MP stage table
+ * (front.c multi_stage_setups), so the menu cannot offer it; this harness
+ * writes the two globals instead.
+ *
+ * The write is made from bossMainloop's one #ifdef PORT call right before
+ * the read (src/boss.c), on the game thread. NOT from this file's
+ * scheduler-thread per-poll path: the pre-loop solo clobber and the read sit
+ * < 1 ms apart on the game thread -- inside one 16.7 ms vsync poll gap --
+ * so a scheduler-side write always loses the race (verified live: the first
+ * poll fired while g_StageNum was still LEVELID_TITLE and the read saw
+ * SOLO). Env-gated: unset => no read, no write (inert). Same class as the
+ * GE_MPVIRT mask override above and the GE_STARTMP harness (src/game/lv.c,
+ * #ifdef PORT). The globals are declared locally, this file's style for
+ * game state, to avoid pulling front.h/lv.h in here; gamemode is the game's
+ * GAMEMODE enum (src/game/bondconstants.h:1523, GAMEMODE_MULTI == 1)
+ * written as an int.
+ * ------------------------------------------------------------------------ */
+extern s32 g_StageNum;            /* src/boss.c:105: the stage the load loop is about to consume */
+extern s32 gamemode;              /* src/game/front.c:291 (GAMEMODE) */
+extern s32 selected_num_players;  /* src/game/front.c:756 */
+
+static int s_force2pOn = -1;      /* -1 unread, 0 off, 1 on */
+static int s_force2pStage = -1;   /* -1 = any stage (the plain "1" form) */
+static int s_force2pLogged;
+
+void inputForceNumPlayers(void)
+{
+    if (s_force2pOn < 0) {
+        const char *v = getenv("GE_FORCE2P");
+        s_force2pOn = (v && *v && strcmp(v, "0") != 0) ? 1 : 0;
+        if (s_force2pOn)
+            s_force2pStage = (strcmp(v, "1") == 0) ? -1 : (int)strtol(v, NULL, 10);
+    }
+    if (!s_force2pOn)
+        return;
+    if (s_force2pStage >= 0 && g_StageNum != s_force2pStage)
+        return;
+    if (selected_num_players == 2 && gamemode == 1 /* GAMEMODE_MULTI */)
+        return;
+    selected_num_players = 2;
+    gamemode = 1;
+    if (!s_force2pLogged) {
+        s_force2pLogged = 1;
+        sysLogPrintf(LOG_NOTE, "GE_FORCE2P: 2 players forced (stage %d)",
+                     s_force2pStage < 0 ? (int)g_StageNum : s_force2pStage);
+    }
+}
+
 void inputUpdate(void)
 {
     if (SDL_AtomicSet(&s_rescanReq, 0)) inputRescanPads();   /* D450 */

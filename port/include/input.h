@@ -28,6 +28,12 @@ void inputRumbleStopAll(void);
  * osContStartReadData / osContRead will return. */
 void inputUpdate(void);
 
+/* D909-2P test harness (GE_FORCE2P): force a 2-player stage load -- writes
+ * the game's selected_num_players/gamemode globals (see port/src/input.c).
+ * Env-gated, no-op unless GE_FORCE2P is set. Called from bossMainloop's one
+ * #ifdef PORT line, right before the per-load player-count read. */
+void inputForceNumPlayers(void);
+
 /* Number of controllers currently "connected" (1..4). */
 int  inputGetNumControllers(void);
 
