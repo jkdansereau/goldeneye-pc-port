@@ -19436,6 +19436,7 @@ prerequisite for a meaningful dam gate, and is owed with Task 4.
 | D602 | **macOS end-credits SIGBUS: `bondviewRenderCredits` -> `textMeasure` faulted on `langGet()` result = bank + 0x721E08F2 (garbage slot offset in a loaded text bank), at the START of the credits in a ~1 h natural session; the same Cuba stage booted fresh (`-level_54`) renders the whole cast roll correctly on the Mac. ROOT CAUSE NOT FOUND — mitigated with an impossible-offset guard + one-shot diagnostic.** — full `## D602` entry at file tail | **MITIGATED 2026-10-08, OPEN** (macos branch; `langGet` returns NULL for offset > 1 MiB and logs the bank state once as `D602:`; needs one natural-flow re-trigger to diagnose) |
 | D603 | **arm64 macOS multiplayer (2P, stage 38) SIGSEGV in `modelSetAnimFrame` via `playerTick`: the player body-model animation pointer `anim` (an `s32` holding an N64-form address) was zero-extended `(uintptr_t)(u32)(anim)` — D441's base-0 tier — instead of re-based with `PORT_N64PTR`, so `modelSetAnimation` got the bare `0x707b2658`. §A1 s32-slot class, D587/D595 sibling.** — full `## D603` entry at file tail | **FIXED 2026-10-08, live confirmation owed** (macos branch; identity at PORT_ADDR_BASE==0; headless 2/3/4P + solo smoke clean but the death/firing-animation path is not reachable headlessly) |
 | D604 | **arm64 macOS multiplayer respawn SIGSEGV: `mp_respawn_handler` kept the spawn pad's `stan` in a `StandTile *` local (PORT) but three D441 casts `(uintptr_t)(u32)(start_stan)` truncated that 64-bit pointer to 32 bits, dropping the window base; `bondviewYPositionRelated` then dereferenced bare `0x7016ff30`. (My D603 audit had wrongly called these casts a no-op.)** — full `## D604` entry at file tail | **FIXED + LIVE-CONFIRMED 2026-10-08** (macos branch; maintainer 2P respawn OK; identity at PORT_ADDR_BASE==0) |
+| D909 | **XBLA every-room gate (XBLA round 1, Rule-2 sign-off): a pccg `xbla-rooms-<stage>` marker (XRM1: stage, room count, mesh bbox diagonal) switches a stage to Dab's XBLA room behaviours — draw every room (no portal walk, budget 200), far plane raised to the mesh diagonal, room-matrix cache sized to the level, room matrices past s16 held as floats (`G_MTX_FLOATS`). Gate off = N64 path untouched.** — full `## D909` entry at file tail | **OPEN** (built 2026-10-11 on `feat/xbla-engine`; headless XBLA Dam + no-XBLA smoke clean, A/B frame `parity.png` — maintainer eyeball owed; X2 AI visibility + per-camera back-face cull out of scope this round) |
 
 ## D612: arena-start leg fixed; next arm64 truncation family is the D441 s32-held DRAM pointer slots — PARTIAL 2026-10-07 (macos branch)
 
@@ -22059,3 +22060,58 @@ guide documents `fp/`.
 
 **Not covered yet:** paletted (CI) textures without a texture number (their
 emulator key also carries a palette CRC).
+
+## D909: the XBLA every-room gate (draw every room, raised far plane, room-cache sizing, float room matrices)
+
+**Status:** BUILT 2026-10-11 on `feat/xbla-engine` (XBLA round 1, Rule-2
+sign-off 2026-10-11 — `docs/dev/notes/XBLA-ROUND1-PROMPTS.md`; label D909
+continues the XBLA round-1 D9xx assignment, this worktree's own log ended
+at D637). Gate-verified: clean build, headless XBLA Dam run clean, no-XBLA
+smoke clean, A/B frame captured (`parity.png`, maintainer eyeball owed). Result doc:
+`docs/dev/notes/XBLA-ENGINE-D909-RESULT.md`.
+
+The gate is **data, not a build flag**: `tools_pc/xbla/xbla_rooms/emit.py`
+appends a `xbla-rooms-<stage>` marker blob to the pccg sidecar
+(`XRM1` | uint32 stage | uint32 room count | float mesh-diagonal, 16
+bytes, little-endian); `port/src/xblarooms.c` finds it with
+`pccgFindBlob` (per-stage memo, magic-checked) and exposes
+`portXblaRoomsActive()` / `portXblaRoomsCount()` /
+`portXblaRoomsMeshDiag()` / `portXblaRoomsTickFar()`. Without the marker
+every behaviour below is a no-op and the N64 path is untouched (hunk
+inertness review in the result doc).
+
+Four behaviours, all gated on the current stage carrying the marker
+(Dam = stage 33, 136 rooms, meshdiag 67329):
+
+1. **Draw every room** (`src/game/bg.c`, Dab `bgTickPortalsEveryRoom` /
+   `bgTickPortalsSpectate`, his bg.c:6843/6629): the portal visibility
+   walk is bypassed — every room `1..g_MaxNumRooms-1` is added to the
+   draw list at camera-distance/100 clamped 255 (HD mesh can stand
+   outside its room box, and the walk cannot see through unlinked
+   geometry), capped at the draw-list size (NTSC 204 / EU 124); the room
+   load budget is set to 200 (Dab's value, his bg.c:2456).
+2. **Raised far plane** (`port/src/xblarooms.c`, Dab
+   `gebeanStageTickFar`, gebeanstage.c:3327): before the portal walk each
+   tick the far is raised to meshdiag x 1.05 x `get_room_data_float2()`
+   (bg->gfx scale), saving the level's own far once, re-raising if the
+   environment moved it, restoring on stage exit.
+3. **Room-matrix cache sized to the level** (`src/game/bgroomtrans.c`,
+   Dab commit 3f725cfff `roomsReset`): the four static `AMT300` cache
+   arrays become pointer aliases with `roomMtxEnsureCap()` (bump-only
+   malloc, live-slot carry-over) called from `initializeRoomData()` with
+   `(getMaxNumRooms()+1) x 2 x players` (2P Dam = 548 > 300). Gate off:
+   static backing, cap 300, no allocation.
+4. **Float room matrices** (`src/game/bgroomtrans.c` +
+   `port/fast3d/gfx_pc.cpp` + `port/shim/PR/gbi.h`, Dab
+   `roomTouchMtx`/`roomApplyMtx`, room.c:156/192): a room translation
+   past s16 (Dam's mountainside) keeps the matrix as `Mtxf` in a
+   parallel float array and emits `G_MTX_FLOATS` (0x80, PORT-only, the
+   N64 header reserves only 0x00-0x04) — the software RSP's
+   `gfx_sp_matrix` copies the `Mtxf` straight in (GE's
+   `matrix_4x4_f32_to_s32` is a pure s15.16 pack, so no gfx-scale
+   correction is needed, unlike Dab's `mtxF2L`).
+
+Out of scope this round (documented, Dab file:line in the result doc):
+the X2 AI side-effect class (`bgRoomIsPortalVisible` / `roomHidden`),
+per-camera back-face cull (his bg.c:3882), M4/M5 blended-section /
+backed / fights passes.
