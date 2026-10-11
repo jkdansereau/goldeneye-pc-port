@@ -17,8 +17,8 @@
  *   0x00000000..0x0fffffff  segmented DL addresses (never host memory)
  *   0x10000000..0x1fffffff  cart image + sidecars (CART_BASE)
  *   0x40000000..0x6fffffff  image-relative encoding (see portN64ToHost)
- *   0x70000000..0x707fffff  DRAM V1 ("virtual", s32-safe; all RAM symbols)
- *   0x80000000..0x807fffff  DRAM V2 (KSEG0 mirror of V1)
+ *   0x70000000..0x70ffffff  DRAM V1 ("virtual", s32-safe; all RAM symbols)
+ *   0x80000000..0x80ffffff  DRAM V2 (KSEG0 mirror of V1)
  *   0xa0000000..0xbfffffff  game-thread stacks
  *
  * On Windows/Linux the window starts at host address 0, so `(u32)ptr ==
@@ -89,8 +89,16 @@
 #define PORT_DRAM_K0_BASE  (PORT_ADDR_BASE + 0x80000000UL)  /* KSEG0 mirror of V1 (same pages) */
 #endif
 #ifndef PORT_DRAM_SIZE
-#define PORT_DRAM_SIZE     0x00800000UL  /* 8 MB, like an 8-MB-RAM N64 */
+#define PORT_DRAM_SIZE     0x01000000UL  /* 16 MB mapped; the N64 layout uses the low 8 MB (below) */
 #endif
+/* The console-faithful layout lives in the low 8 MB exactly as before (heap
+ * end +0x700000, dyn vertex pool +0x700000..+0x7C0000). The top 8 MB is only
+ * used when portBigDram() is on (GE_BIGDRAM=1): the vertex pool moves to
+ * PORT_DRAM_BIG_TOP and the heap end follows it, giving MEMPOOL_STAGE ~8 MB
+ * more (XBLA room sets). animations_frame_buffer sits at the very top in
+ * both modes (dram_syms.S). */
+#define PORT_DRAM_N64_TOP  0x00700000UL  /* heap end / vtx pool base, console layout (D95, D500) */
+#define PORT_DRAM_BIG_TOP  0x00F00000UL  /* same, GE_BIGDRAM layout */
 
 #ifndef __ASSEMBLER__
 #include <stdint.h>
@@ -118,6 +126,9 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+/* 1 when GE_BIGDRAM is set (read once): heap end + vtx pool at PORT_DRAM_BIG_TOP. */
+int portBigDram(void);
 
 extern uintptr_t g_portImageBase;
 extern int g_portUseImageRel;

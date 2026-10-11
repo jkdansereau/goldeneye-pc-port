@@ -928,7 +928,7 @@ static int dramHostAddrValid(uintptr_t addr, u32 size)
 {
     static const uintptr_t bases[2] = { PORT_DRAM_V1_BASE, PORT_DRAM_K0_BASE };   /* portaddr.h */
     for (int i = 0; i < 2; i++) {
-        if (addr >= bases[i] && addr + size <= bases[i] + 0x00800000UL)
+        if (addr >= bases[i] && addr + size <= bases[i] + PORT_DRAM_SIZE)
             return 1;
     }
     /* Any other host-committed region is a legitimate DMA target: .bss/.data

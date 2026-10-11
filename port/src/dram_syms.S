@@ -28,4 +28,4 @@
  * the BSS copy at 0x140xxxxxx truncates to wild 0x40xxxxxx. Parked at the top
  * of DRAM V1 (above the mempool sentinel at +0x2F4400). */
 .global animations_frame_buffer
-.set animations_frame_buffer, PORT_DRAM_V1_BASE + 0x7FFD30
+.set animations_frame_buffer, PORT_DRAM_V1_BASE + 0xFFFD30

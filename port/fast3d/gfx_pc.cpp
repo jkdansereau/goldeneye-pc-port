@@ -5443,7 +5443,7 @@ static inline void *seg_addr(uintptr_t w1) {
     // (seg 4 = runtime vtx buffer, seg 5 = file base), G_SETTIMG w1=0x05xxxxxx
     // (embedded image blob). Convention: segment in bits 24-27, 24-bit offset.
     // Runtime pointers never land here: DRAM lives at >= 0x70000000 and
-    // K0-physical values are < 0x800000 (nibble 24 == 0).
+    // K0-physical values are < PORT_DRAM_SIZE (16 MB; nibble 24 == 0).
     if (w1 < 0x10000000 && ((w1 >> 24) & 0xf)) {
         const uintptr_t seg = (w1 >> 24) & 0xf;
         if (segmentPointers[seg]) {
@@ -5457,8 +5457,9 @@ static inline void *seg_addr(uintptr_t w1) {
     // image base is 0x140000000, so this reproduces the old mod_hi|w1 exactly).
     // GE passes OS_K0_TO_PHYSICAL(ptr) == ptr - V1 base for RAM that lives in
     // the reserved N64-DRAM region (port/src/dram.c); map it back into the V2
-    // view. The region is 8 MB, so any offset below 0x800000 came from there.
-    if (w1 < 0x800000) {
+    // view. The region is PORT_DRAM_SIZE (16 MB: the GE_BIGDRAM vtx pool sits at
+    // +0xF00000), so any offset below it came from there.
+    if (w1 < PORT_DRAM_SIZE) {
         return portN64ToHost((u32)(w1 + 0x80000000));
     }
     // Everything else is a 32-bit N64-space address: DRAM V1 (0x70xxxxxx),

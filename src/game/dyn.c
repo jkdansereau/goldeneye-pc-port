@@ -44,7 +44,7 @@ s32 g_VtxSizesByPlayerCount[] = {0x10000, 0x18000, 0x20000, 0x28000};
  * animations_frame_buffer (+0x7FFD30, dram_syms.S). */
 #include <portaddr.h>
 #define PORT_VTX_HALF 0x60000
-#define PORT_VTX_POOL ((u8 *)(uintptr_t)(PORT_DRAM_V1_BASE + 0x700000UL))
+#define PORT_VTX_POOL ((u8 *)(uintptr_t)(PORT_DRAM_V1_BASE + (portBigDram() ? PORT_DRAM_BIG_TOP : PORT_DRAM_N64_TOP)))
 static s32 s_portVtxN64Budget;
 static s32 s_portVtxWarned;   /* 1 = past the N64 budget logged, 2 = past the port pool logged */
 #endif
