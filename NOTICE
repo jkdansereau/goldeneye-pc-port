@@ -34,6 +34,14 @@ into the PC port; it belongs to the N64 decompilation build):
     are build tooling only: they are never linked into the port, and they are
     not part of any download package.
 
+Format knowledge (no code copied) used by tools_pc/xbla/ (the XBLA texture
+importer; the user supplies their own dump, nothing from it ships):
+
+  * perfect-dark-dabs-mod (Dab), MIT: CAFF bundle layout, rendergraph material
+    records, Xenos texture tiling / pitch / packed-mip-tail rules
+    (CLAUDE-notes/ge-bean.md, xbla.md). Also the public CAFF template by
+    x1nixmzeng. See docs/dev/XBLA-TEXTURES.md.
+
 It does NOT cover:
 
   * src/, include/, assets/, Makefile, tools/, rsp/, ld/, and the other
