@@ -118,6 +118,11 @@ static Gfx *backdropDraw(Gfx *gdl, const uint8_t *blob, uint32_t size)
         for (k = 0; k < n; k++)
             gSP1Triangle(gdl++, k * 3, k * 3 + 1, k * 3 + 2, 0);
     }
+    /* the frame turned the depth test on before the sky and nothing after
+     * turns it back on: put back what was cleared (Dab's pattern) */
+    gSPClearGeometryMode(gdl++, G_FOG | G_TEXTURE_GEN | G_TEXTURE_GEN_LINEAR);
+    gSPSetGeometryMode(gdl++, G_ZBUFFER);
+    gDPPipeSync(gdl++);
     return gdl;
 }
 
