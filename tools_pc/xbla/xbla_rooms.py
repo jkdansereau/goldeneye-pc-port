@@ -87,7 +87,7 @@ def room_n64(seg):
 
 
 # ------------------------------------------------------------------ XBLA triangles with UVs
-def xbla_mesh(path):
+def xbla_mesh(path, draws=None):
     """Rendergraph walk (same as xbla_spatial.xbla_triangles) but also returns UV + colour per vertex.
     Returns P[N,3,3] f64, UV[N,3,2] f64 (units of one texture repeat), COL[N,3,4] u8 (RGBA), ORD[N]."""
     c = Caff(path)
@@ -154,6 +154,7 @@ def xbla_mesh(path):
                     ok = np.isfinite(P).all((1, 2)) & (np.abs(P) < 1e8).all((1, 2))
                     outP.append(P[ok]); outU.append(v[1][tri][ok]); outC.append(v[2][tri][ok])
                     outO.append(np.full(int(ok.sum()), tex if 0 <= tex < ntex else -1))
+                    if draws is not None: draws.append(np.full(int(ok.sum()), pc))
         pc += size
     cat = lambda L, s: np.concatenate(L) if L else np.zeros(s)
     return cat(outP, (0, 3, 3)), cat(outU, (0, 3, 2)), cat(outC, (0, 3, 4)).astype(np.uint8), cat(outO, (0,)).astype(int), c
@@ -175,7 +176,21 @@ def assign(P, rooms, grid, X64, R64):
         h = r[k][r[k] >= 0]
         if len(h):
             room[k] = collections.Counter(R64[h].tolist()).most_common(1)[0][0]; how[k] = 1
-    # method 2: smallest N64-room AABB containing the centroid
+    # method 2: majority room of the nearest N64 surface points (any facing, any
+    # distance). Room AABBs overlap heavily, so containment picks wrong rooms.
+    if (how == 0).any():
+        from scipy.spatial import cKDTree
+        T64 = grid.T
+        pts = np.concatenate([T64.mean(1), T64[:, 0], T64[:, 1], T64[:, 2],
+                              (T64[:, 0] + T64[:, 1]) / 2, (T64[:, 1] + T64[:, 2]) / 2, (T64[:, 2] + T64[:, 0]) / 2])
+        prm = np.tile(R64, 7)
+        tree = cKDTree(pts)
+        k = np.nonzero(how == 0)[0]
+        _, nn = tree.query(S[k].reshape(-1, 3))
+        nn = prm[nn].reshape(len(k), nsamp)
+        for j in range(len(k)):
+            room[k[j]] = collections.Counter(nn[j].tolist()).most_common(1)[0][0]; how[k[j]] = 2
+    # (fallbacks below no longer reached; kept for --legacy comparison)
     boxes = []
     for i, ro in rooms.items():
         if len(ro['T']):
@@ -518,7 +533,7 @@ def cmd_analyze(a):
     print('xbla new triangles', len(P), 'n64 rooms', len(rooms), 'n64 tris', len(T64))
     room, how = assign(P, rooms, grid, X64, R64)
     np.savez_compressed(a.out, room=room, how=how)
-    print('assigned by nearest N64 triangle:', int((how == 1).sum()), ' by room AABB:', int((how == 2).sum()),
+    print('assigned by nearest N64 triangle:', int((how == 1).sum()), ' by nearest N64 surface:', int((how == 2).sum()),
           ' by nearest room box:', int((how == 3).sum()), ' unassigned:', int((how == 0).sum()))
     cnt = collections.Counter(room[room > 0].tolist())
     w = csv.writer(sys.stdout); w.writerow(['room', 'xbla_tris', 'n64_tris', 'pos', 'has_sec'])
