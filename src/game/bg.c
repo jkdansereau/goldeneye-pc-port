@@ -22,6 +22,7 @@
 #include "bgfog.h"
 #ifdef PORT
 #include "drawdistgameplay.h"
+#include "xblarooms.h"
 #endif
 #include "lv.h"
 #include "math_ceil.h"
@@ -1168,6 +1169,13 @@ void bgRoomVisibilityRelated(void)
         break;
     }
 
+#ifdef PORT
+    /* D909 behaviour 1 (Dab bgTickPortalsEveryRoom): an XBLA stage draws
+     * every room, so the load budget is the level's room count (Dab's
+     * value: 200).  No-op without the stage's xbla-rooms marker. */
+    if (portXblaRoomsActive())
+        g_RoomLoadBudget = 200;
+#endif
     room = bondviewGetCurrentPlayersRoom();
     g_BgCurrentRoom = room;
 
@@ -1202,6 +1210,12 @@ void bgRoomVisibilityRelated(void)
     }
 
     g_BgCurrentRoom = room;
+#ifdef PORT
+    /* D909 behaviour 2: raise the XBLA stage's far plane to the level mesh
+     * bbox diagonal (Dab gebeanStageTickFar), every tick before the portal
+     * walk.  No-op without the marker. */
+    portXblaRoomsTickFar();
+#endif
     bgDetermineVisibleRooms();
 }
 
@@ -4809,6 +4823,11 @@ void bgDetermineVisibleRooms(void)
 #endif
     s32 temp_v1;
     s32 i;
+#ifdef PORT
+    /* D909 behaviour 1 */
+    f32 xrmDist;
+    coord3d *xrmCam;
+#endif
 
     bgUpdateCurrentPlayerScreenMinMax();
 #ifdef PORT
@@ -4907,6 +4926,37 @@ void bgDetermineVisibleRooms(void)
         }
 #endif
     }
+
+#ifdef PORT
+    /* D909 behaviour 1 (Dab bgTickPortalsSpectate): add every room of an
+     * XBLA stage to the draw list.  HD meshes can stand outside their room
+     * boxes and the portal walk cannot see through unlinked geometry, so
+     * visibility is not the culling mechanism here.  The draw order is the
+     * camera distance / 100 clamped to 255 (Dab's formula); the opaque pass
+     * walks unk1 ascending and the translucent pass descending, so the
+     * distant (mountain) rooms come first in the secondary pass.  The
+     * player's room was already added with unk1 0 by the walk; the draw
+     * list is capped at its size (NTSC 204 slots; the EU build's 124-slot
+     * list clamps appends at 120 inside sub_GAME_7F0B39BC).  No-op without
+     * the stage's xbla-rooms marker. */
+    if (portXblaRoomsActive())
+    {
+        xrmCam = bondviewGetCurrentPlayersPosition();
+        for (var_s0 = 1; var_s0 < g_MaxNumRooms; var_s0++)
+        {
+            f32 cx = (g_BgRoomInfo[var_s0].minbounds.x + g_BgRoomInfo[var_s0].maxbounds.x) * 0.5f;
+            f32 cy = (g_BgRoomInfo[var_s0].minbounds.y + g_BgRoomInfo[var_s0].maxbounds.y) * 0.5f;
+            f32 cz = (g_BgRoomInfo[var_s0].minbounds.z + g_BgRoomInfo[var_s0].maxbounds.z) * 0.5f;
+
+            if (var_s0 == g_BgCurrentRoom)
+                continue;
+            if (g_BgNumberOfRoomsDrawn >= sizeof(dword_CODE_bss_8007FFA0) / sizeof(dword_CODE_bss_8007FFA0[0]))
+                break;
+            xrmDist = sqrtf((cx - xrmCam->x) * (cx - xrmCam->x) + (cy - xrmCam->y) * (cy - xrmCam->y) + (cz - xrmCam->z) * (cz - xrmCam->z));
+            sub_GAME_7F0B39BC(var_s0, (s32)(xrmDist > 25500.0f ? 255.0f : xrmDist / 100.0f), &g_CurrentPlayer->screensize, 1);
+        }
+    }
+#endif
 
     for (var_s0 = 0; g_BgPortals[var_s0].offset_portal != NULL; var_s0++) 
     {

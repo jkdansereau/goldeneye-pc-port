@@ -8,6 +8,13 @@ file bgroomtrans.c
 #include "bgroomtrans.h"
 #include "matrixmath.h"
 
+#ifdef PORT
+#include <string.h>
+#include "xblarooms.h"
+extern float fabsf(float);
+extern void *malloc(unsigned long long size);
+#endif
+
 #ifdef VERSION_EU
 #define AMT300 100
 #else
@@ -24,6 +31,88 @@ s32 roomIndices[AMT300]; //mtxbufferroom
 s32 roomOwners[AMT300];
 Mtx roomMatrices[AMT300];
 
+#ifdef PORT
+/*
+ * D909 (Rule-2 sign-off, XBLA-ROUND1-PROMPTS.md): the room-matrix cache is
+ * sized to the level's room count, Dab's way (his commit 3f725cfff:
+ * roomsReset() sizes the cache from the stage's room count; his static cache
+ * was 120/200 slots and Dam's 136 rooms overflowed it in 2P).  GE's static
+ * AMT300 (300 NTSC) covers 1P but a two-player stage keeps up to four
+ * overlapping sets (each player's current set + the previous set, which
+ * ages out over two updateRoomStatusFlags ticks), so 2P Dam (4 x 137 = 548)
+ * would silently fall back to slot 0 (findAvailableRoomIndex) and drop the
+ * far rooms.
+ *
+ * The four cache arrays above stay the backing store: the pointers default
+ * to them, and roomMtxEnsureCap() (called from initializeRoomData, the GE
+ * analogue of Dab's roomsReset()) heap-allocates larger arrays - bump only,
+ * never freed - when the gate asks for more.  s_roomMtxCap is the live
+ * bound.  With the XBLA gate off the cap is AMT300, the pointers are the
+ * static arrays, and nothing is ever allocated: the N64 path is unchanged.
+ *
+ * The parallel s_roomMatricesFloat / s_roomMtxIsFloat storage (behaviour 4)
+ * holds room matrices whose translation exceeds s16 (Dam's mountainside is
+ * past 32767) as floats, emitted with G_MTX_FLOATS (see applyRoomMatrixTo
+ * DisplayList and port/fast3d/gfx_pc.cpp gfx_sp_matrix).  Dab's
+ * roomTouchMtx()/roomApplyMtx() pattern; GE's matrix_4x4_f32_to_s32 is a
+ * pure s15.16 pack (no gfx-scale fold-in, unlike Dab's mtxF2L), so no
+ * scale correction is needed on the float path.
+ */
+static u8 *s_roomStatusFlags = roomStatusFlags;
+static s32 *s_roomIndices = roomIndices;
+static s32 *s_roomOwners = roomOwners;
+static Mtx *s_roomMatrices = roomMatrices;
+static Mtxf *s_roomMatricesFloat;
+static u8 *s_roomMtxIsFloat;
+static s32 s_roomMtxCap = AMT300;
+
+#define roomMtxCap() s_roomMtxCap
+
+static void roomMtxEnsureCap(s32 wanted)
+{
+    u8 *st;
+    s32 *ri, *ro;
+    Mtx *m;
+    Mtxf *mf;
+    u8 *fl;
+
+    if (wanted <= s_roomMtxCap)
+        return;
+    st = (u8 *)malloc(wanted);
+    ri = (s32 *)malloc(wanted * sizeof(s32));
+    ro = (s32 *)malloc(wanted * sizeof(s32));
+    m = (Mtx *)malloc(wanted * sizeof(Mtx));
+    mf = (Mtxf *)malloc(wanted * sizeof(Mtxf));
+    fl = (u8 *)malloc(wanted);
+    if (!st || !ri || !ro || !m || !mf || !fl)
+        return;                    /* keep the static AMT300 cache */
+    /* carry over the live slots; the new tail is initialized by the
+     * initializeRoomData reset loop (its bound is roomMtxCap()) */
+    memcpy(st, s_roomStatusFlags, s_roomMtxCap);
+    memcpy(ri, s_roomIndices, s_roomMtxCap * sizeof(s32));
+    memcpy(ro, s_roomOwners, s_roomMtxCap * sizeof(s32));
+    memcpy(m, s_roomMatrices, s_roomMtxCap * sizeof(Mtx));
+    memset(mf, 0, wanted * sizeof(Mtxf));
+    memset(fl, 0, wanted);
+    s_roomStatusFlags = st;
+    s_roomIndices = ri;
+    s_roomOwners = ro;
+    s_roomMatrices = m;
+    s_roomMatricesFloat = mf;
+    s_roomMtxIsFloat = fl;
+    s_roomMtxCap = wanted;
+}
+
+#define roomStatusFlags s_roomStatusFlags
+#define roomIndices s_roomIndices
+#define roomOwners s_roomOwners
+#define roomMatrices s_roomMatrices
+#endif
+
+#ifndef PORT
+#define roomMtxCap() AMT300
+#endif
+
 
 /**
  * Initialize room and player-related data structures.
@@ -35,12 +124,21 @@ void initializeRoomData(void)
 {
     int i;
 
+#ifdef PORT
+    /* D909 behaviour 3: size the cache to the level's room count.  One
+     * player keeps two overlapping sets, two players up to four: see the
+     * block above.  No-op (static cap, no allocation) when the stage has
+     * no xbla-rooms marker. */
+    if (portXblaRoomsActive())
+        roomMtxEnsureCap((getMaxNumRooms() + 1) * 2 * (getPlayerCount() > 1 ? getPlayerCount() : 1));
+#endif
+
     for (i=0; i<getPlayerCount(); i++)
     {
         g_playerPointers[i]->curRoomIndex = -1;
     }
 
-    for (i=0; i<AMT300; i++)
+    for (i=0; i<roomMtxCap(); i++)
     {
       roomIndices[i] = -1;
       roomStatusFlags[i] = 2;
@@ -128,7 +226,7 @@ s32 findAvailableRoomIndex(void)
 {
     s32 i;
 
-    for (i = 0; i<AMT300; i++)
+    for (i = 0; i<roomMtxCap(); i++)
     {
         if (((s32) roomStatusFlags[i] >= 2) && (roomOwners[i] == -1))
         {
@@ -148,7 +246,7 @@ void updateRoomStatusFlags(void)
 {
     s32 i;
 
-    for(i = 0; i<AMT300; ++i)
+    for(i = 0; i<roomMtxCap(); ++i)
     {
         if (roomOwners[i] > -1)
         {
@@ -217,6 +315,25 @@ s32 setupRoomTransformationMatrix(s32 room)
     roomTransformMatrix.m[3][1] = (ptr_bgdata_room_fileposition_list[room].pos.f[1] * room_data_float2) - g_CurrentPlayer->current_model_pos.f[1];
     roomTransformMatrix.m[3][2] = (ptr_bgdata_room_fileposition_list[room].pos.f[2] * room_data_float2) - g_CurrentPlayer->current_model_pos.f[2];
 
+#ifdef PORT
+    /* D909 behaviour 4 (Dab roomTouchMtx): a translation past s16 (Dam's
+     * mountainside) would wrap in the s15.16 pack, so keep the matrix as
+     * floats and flag the slot for G_MTX_FLOATS.  The float storage only
+     * exists after roomMtxEnsureCap allocated it (XBLA stage); on the stock
+     * path s_roomMtxIsFloat is NULL and the s32 pack runs exactly as on the
+     * N64. */
+    if (s_roomMtxIsFloat && portXblaRoomsActive())
+    {
+        s_roomMtxIsFloat[mtx] = (fabsf(roomTransformMatrix.m[3][0]) >= 32767.0f
+            || fabsf(roomTransformMatrix.m[3][1]) >= 32767.0f
+            || fabsf(roomTransformMatrix.m[3][2]) >= 32767.0f);
+        if (s_roomMtxIsFloat[mtx])
+        {
+            s_roomMatricesFloat[mtx] = roomTransformMatrix;
+            return mtx;
+        }
+    }
+#endif
     matrix_4x4_f32_to_s32(&roomTransformMatrix, &roomMatrices[mtx]);
 
     return mtx;
@@ -233,6 +350,18 @@ Gfx * applyRoomMatrixToDisplayList(Gfx *gdl,int roomID)
     s32 roomIndex;
 
     roomIndex = setupRoomTransformationMatrix(roomID);
+#ifdef PORT
+    if (s_roomMtxIsFloat && s_roomMtxIsFloat[roomIndex])
+    {
+        /* D909: room matrix outside s15.16 range — emit the 4x4 float matrix
+           directly (software RSP decodes G_MTX_FLOATS, see port/fast3d).
+           Note the braces: gSPMatrix expands to a braced compound statement
+           (gDma1p), so the if body must be a braced block or the following
+           gSPMatrix detaches from the if. */
+        gSPMatrix(gdl++, &s_roomMatricesFloat[roomIndex], G_MTX_MODELVIEW|G_MTX_LOAD|G_MTX_NOPUSH|G_MTX_FLOATS);
+        return gdl;
+    }
+#endif
     gSPMatrix(gdl++, &roomMatrices[roomIndex], G_MTX_MODELVIEW|G_MTX_LOAD|G_MTX_NOPUSH);
     return gdl;
 }
