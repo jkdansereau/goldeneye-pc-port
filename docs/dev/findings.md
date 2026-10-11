@@ -19437,6 +19437,7 @@ prerequisite for a meaningful dam gate, and is owed with Task 4.
 | D603 | **arm64 macOS multiplayer (2P, stage 38) SIGSEGV in `modelSetAnimFrame` via `playerTick`: the player body-model animation pointer `anim` (an `s32` holding an N64-form address) was zero-extended `(uintptr_t)(u32)(anim)` — D441's base-0 tier — instead of re-based with `PORT_N64PTR`, so `modelSetAnimation` got the bare `0x707b2658`. §A1 s32-slot class, D587/D595 sibling.** — full `## D603` entry at file tail | **FIXED 2026-10-08, live confirmation owed** (macos branch; identity at PORT_ADDR_BASE==0; headless 2/3/4P + solo smoke clean but the death/firing-animation path is not reachable headlessly) |
 | D604 | **arm64 macOS multiplayer respawn SIGSEGV: `mp_respawn_handler` kept the spawn pad's `stan` in a `StandTile *` local (PORT) but three D441 casts `(uintptr_t)(u32)(start_stan)` truncated that 64-bit pointer to 32 bits, dropping the window base; `bondviewYPositionRelated` then dereferenced bare `0x7016ff30`. (My D603 audit had wrongly called these casts a no-op.)** — full `## D604` entry at file tail | **FIXED + LIVE-CONFIRMED 2026-10-08** (macos branch; maintainer 2P respawn OK; identity at PORT_ADDR_BASE==0) |
 | D909 | **XBLA every-room gate (XBLA round 1, Rule-2 sign-off): a pccg `xbla-rooms-<stage>` marker (XRM1: stage, room count, mesh bbox diagonal) switches a stage to Dab's XBLA room behaviours — draw every room (no portal walk, budget 200), far plane raised to the mesh diagonal, room-matrix cache sized to the level, room matrices past s16 held as floats (`G_MTX_FLOATS`). Gate off = N64 path untouched.** — full `## D909` entry at file tail | **OPEN** (built 2026-10-11 on `feat/xbla-engine`; headless XBLA Dam + no-XBLA smoke clean, A/B frame `parity.png` — maintainer eyeball owed; X2 AI visibility + per-camera back-face cull out of scope this round) |
+| D910 | **XBLA backdrop dome flung ~9x farther by D909's far raise (renders over the level's 3D on XBLA Dam): the dome's `kv` is computed from the live far plane (`0.9*zfar/(maxabs*1.75*scale)`, capped so the dome sits at `~0.5143*zfar` until `kv` clamps at 1.0), so D909's `TickFar` raise (15000 → 302584.6 on Dam) clamps `kv` to 1.0 and flings the dome's farthest vertex from 7714 (its pre-D909 position) to 72518, into the level's far-room depth band where the panorama overlaps the level geometry. Fix (port-side): scale the dome against the level's OWN far — the pre-raise value D909's TickFar already memoizes — via `portXblaRoomsFarOwn()`; non-XBLA stages and the pre-raise first frame keep the live far, unchanged.** — full `## D910` entry at file tail | **FIXED 2026-10-11** (on `feat/xbla-engine`; port-side, no `src/game` edit, not Rule-2; `GE_XBDBG` probe: dome_far 7714 (frame 1) → 72518 (D909-raised, pre-fix) → 7714 (post-fix); clean build + XBLA Dam 600f + no-XBLA 60f RC=0; maintainer PPM eyeball owed) |
 
 ## D612: arena-start leg fixed; next arm64 truncation family is the D441 s32-held DRAM pointer slots — PARTIAL 2026-10-07 (macos branch)
 
@@ -22129,3 +22130,62 @@ Out of scope this round (documented, Dab file:line in the result doc):
 the X2 AI side-effect class (`bgRoomIsPortalVisible` / `roomHidden`),
 per-camera back-face cull (his bg.c:3882), M4/M5 blended-section /
 backed / fights passes.
+
+## D910: the XBLA backdrop dome flung ~9x farther by D909's far raise (renders over the level's 3D on Dam)
+
+**Status:** FIXED 2026-10-11 on `feat/xbla-engine` (D910, XBLA round 1).
+Port-side fix + `GE_XBDBG` probe; no `src/game` edit, not Rule-2 scope.
+Visual confirmation (captured PPMs) is the maintainer's eyeball — the
+engineer has no vision, so the numbers below are the evidence and the
+frames are for the maintainer (`docs/dev/notes/xbdbg-fix-{a,b,c}.ppm`,
+1920x1080, gitignored; full-res 3840x2160 in `build-pc/ppm/`).
+
+**Symptom:** on XBLA Dam the XBLA backdrop dome (the `xbla-backdrop-<stage>`
+panorama, drawn by `port/src/xblabackdrop.c` right after the sky, before the
+level, camera-relative, no depth test / no depth write) rendered in front of
+the level's 3D geometry.
+
+**Root cause (traced, not a dome bug per se):** the dome's scale `kv` is
+computed from the *live* far plane (`viGetZRange`): `kv = fminf(1.0, 0.9*
+zfar/(maxabs*1.75*scale))`, so the dome's farthest vertex sits at
+`maxabs*scale*kv ~= 0.5143*zfar` (until `kv` clamps at 1.0, i.e. the dome
+caps at `maxabs*scale`). D909's `portXblaRoomsTickFar()` raises the far
+plane to the XBLA mesh diagonal every tick (Dam: 15000 -> 302584.6), so from
+frame 2 the dome is scaled against the raised far instead of the level's own
+far. `GE_XBDBG` probe (XBLA Dam, `GE_BIGDRAM=1 GE_ROOMPOOL=16 -level_33`,
+300 frames) read:
+
+| when | zfar | kv | dome_far (maxabs*scale*kv) |
+|---|---|---|---|
+| frame 1 (pre-raise) | 15000.0 | 0.1064 | 7714.3 |
+| frame 2+ (D909 raised) | 302584.6 | 1.0000 (clamped) | 72517.7 |
+
+So D909's far raise flings the dome ~9.4x farther (7714 -> 72518), into the
+depth band of the level's far rooms, where the dome's panorama overlaps the
+level's 3D. `maxabs=16943`, `scale=4.2801`, `ks=1.0` throughout; `dome/zfar`
+drops from 0.514 (frame 1) to 0.240 (raised).
+
+**Fix (candidate a, port-side):** scale the dome against the level's *own*
+far — the pre-raise value D909's TickFar already captures and memoizes —
+instead of the raised far. `portXblaRoomsFarOwn()` (new, `port/src/
+xblarooms.c`) returns that memoized own-far when the stage is XBLA-active,
+else 0; `backdropDraw()` uses it as the `kv` denominator when `> 0` and
+falls back to the live `zr[1]` otherwise, so non-XBLA stages and the
+pre-raise first frame are unchanged. D909's TickFar raise/restore is
+behaviorally identical (its statics were promoted to file scope so the
+backdrop can read the own far; same values, same timing). Steady state
+after the fix: `zfar=302584.6 plane=15000.0 kv=0.1064 dome_far=7714.3`
+— the dome back at its pre-D909 position, clear of the level's 3D.
+
+**Gates (all clean):** `./build-pc.sh ntsc-final clean` RC=0; headless XBLA
+Dam 600 frames RC=0 (`GE_BIGDRAM=1 GE_ROOMPOOL=16 GE_XBDBG=1
+GE_PCDUMP=300-600:150`, PPMs `frame_000300/450/600.ppm`); no-XBLA smoke
+60 frames RC=0 (`-level_09`, fix inert: `portXblaRoomsActive()`=0 so
+`portXblaRoomsFarOwn()`=0 and the dome, if drawn, uses `zr[1]`).
+
+**Probe:** `GE_XBDBG=1` (port-side, one commit, follows the D909-2P
+`GE_XRMDEBUG` pattern) prints, at backdrop draw, `znear/zfar/plane/kv/ks/
+scale/maxabs/dome_far/dome/zfar`, and at level-render start (the TickFar
+that runs right before `bgLevelRender`), the live `zfar` + active flag.
+Fully inert when unset (no read, no print, no behavior change).
+

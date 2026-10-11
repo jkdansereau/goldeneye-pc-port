@@ -494,3 +494,4 @@ D602,OPEN,macOS end-credits SIGBUS:,"MITIGATED 2026-10-08, OPEN (macos branch; l
 D603,FIXED,"arm64 macOS multiplayer (2P, stage 38) SIGSEGV in modelSetAnimFrame via playerTick:","FIXED 2026-10-08, live confirmation owed (macos branch; identity at PORT_ADDR_BASE==0; headless 2/3/4P + solo smoke clean but the death/firing-animation path is not reachable headlessly)"
 D604,FIXED,arm64 macOS multiplayer respawn SIGSEGV:,FIXED + LIVE-CONFIRMED 2026-10-08 (macos branch; maintainer 2P respawn OK; identity at PORT_ADDR_BASE==0)
 D909,OPEN,"XBLA every-room gate (XBLA round 1, Rule-2 sign-off):","OPEN (built 2026-10-11 on feat/xbla-engine; headless XBLA Dam + no-XBLA smoke clean, A/B frame parity.png —"
+D910,FIXED,XBLA backdrop dome flung ~9x farther by D909's far raise (renders over the level's 3D on XBLA Dam):,"FIXED 2026-10-11 (on feat/xbla-engine; port-side, no src/game edit, not Rule-2; GE_XBDBG probe:"
