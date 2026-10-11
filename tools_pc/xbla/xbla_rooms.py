@@ -327,6 +327,20 @@ def slot_dummy_ok(rom, row, row_table, t):
     return False
 
 
+def slot_dims(rom, rows, t):
+    """(w, h) of table texture t as the game uploads it -- the tile size the
+    renderer divides s/t by (port/fast3d/gfx_pc.cpp: u / tex_width)."""
+    off, _ = rows[t]
+    b = rom[off:off + 1024]
+    if (b[0] >> 6) & 1:                          # zlib header: dims follow the palette
+        fmt = b[1]; ncol = b[2] + 1; pal = ncol * 2 if fmt >= 9 else 0
+        return b[3 + pal], b[4 + pal]
+    import texdecode
+    _patch_texheader(rom, rows)
+    _, imgs = texdecode.decode(t, 'sidecar', max_lods=1)
+    return len(imgs[0]['rows'][0]), len(imgs[0]['rows'])
+
+
 def cmd_census(a):
     man = read_manifest(os.path.join(a.pccg, 'manifest.csv'))
     big = open(os.path.join(a.pccg, 'pccg.bin'), 'rb').read()
@@ -659,6 +673,16 @@ def cmd_emit(a):
     # do co-occur always get distinct slots.
     used_ord = sorted({int(o) for o in ORD[room > 0].tolist() if 0 <= o < 100000})
     slots = [int(r['slot']) for r in csv.DictReader(open(a.slots)) if r.get('slot')]
+    # The renderer normalises s/t by the slot dummy's tile size, not the pack
+    # image's, so s/t are emitted in dummy texels.  A non-power-of-two dummy
+    # gets the RC3 mask fold (part of every repeat clamped to an edge streak)
+    # and a tiny one (1x1) turns any UV error into a flat colour: use only
+    # power-of-two dummies of at least 16 texels a side.
+    rom = open(a.rom, 'rb').read()
+    rows = [tuple(int(x) for x in l.split(',')[:2]) for l in open(a.imagelist) if l.strip()]
+    p2 = lambda v: v >= 16 and v & (v - 1) == 0
+    sdim = {t: slot_dims(rom, rows, t) for t in slots}
+    slots = [t for t in slots if p2(sdim[t][0]) and p2(sdim[t][1])]
     room_ords = collections.defaultdict(set)
     for ri, o in zip(room.tolist(), ORD.tolist()):
         if ri > 0 and o >= 0:
@@ -696,15 +720,17 @@ def cmd_emit(a):
             continue
         if os.path.exists(os.path.join(tdir, '%04d.png' % slot_of_ord[o])):
             print('ordinal', o, 'shares slot', slot_of_ord[o], 'with an earlier ordinal (draws its picture)')
-            texinfo[o] = dict(ord=o, w=h['w'], h=h['h'], alpha=False)
+            texinfo[o] = dict(ord=o, w=sdim[slot_of_ord[o]][0], h=sdim[slot_of_ord[o]][1], alpha=False)
             continue
         img = x360tex.decode(h['gpu'], h['fmt'], h['w'], h['h'], h['swap'], h['mips'])
         alpha = bool(np.any(img[:, :, 3] < 255)) if img.shape[2] == 4 else False
         im = Image.fromarray(img)
         if a.flipimg: im = im.transpose(Image.FLIP_TOP_BOTTOM)
         im.save(os.path.join(tdir, '%04d.png' % slot_of_ord[o]))
-        texinfo[o] = dict(ord=o, w=h['w'], h=h['h'], alpha=alpha)
-        print('ordinal', o, '-> slot', slot_of_ord[o], '%dx%d' % (h['w'], h['h']), 'alpha' if alpha else 'opaque')
+        sw, sh = sdim[slot_of_ord[o]]
+        texinfo[o] = dict(ord=o, w=sw, h=sh, alpha=alpha)   # w/h: dummy tile, the s/t unit
+        print('ordinal', o, '-> slot', slot_of_ord[o], '%dx%d' % (h['w'], h['h']), 'tile %dx%d' % (sw, sh),
+              'alpha' if alpha else 'opaque')
     if a.rooms == 'all':
         want = [i for i in range(1, len(seg.rooms) - 1) if seg.rooms[i][0]]
     else:
@@ -777,6 +803,8 @@ def main():
     e = sp.choices['emit']
     e.add_argument('--assign', required=True); e.add_argument('--rooms', default='all', help='"all" or comma list')
     e.add_argument('--slots', required=True, help='free-slot csv from census')
+    e.add_argument('--rom', required=True, help='ROM (slot dummy sizes)')
+    e.add_argument('--imagelist', required=True)
     e.add_argument('--stage', type=int, default=33, help='level stage number (pack override dir)')
     e.add_argument('--out', required=True, help='output pccg dir (modified copy)')
     e.add_argument('--pack', required=True, help='texture pack dir (mods/<name>)')
