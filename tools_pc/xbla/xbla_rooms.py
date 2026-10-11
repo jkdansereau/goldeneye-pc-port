@@ -394,6 +394,37 @@ def color_gain(n64c, xlac, lo=0.4, hi=1.8):
     return g
 
 
+def split_fit(P, UV, COL, ORD, texinfo, lim=30000, depth=4):
+    """Split triangles whose texture span cannot be stated in s10.5 texels
+    (|s|,|t| <= 32767 after centring) into four, recursively; a tiled XBLA
+    face on a 1024 texture only fits about two repeats per triangle."""
+    def span_ok(uv, o):
+        info = texinfo.get(int(o))
+        if info is None: return True
+        su = (uv[:, 0].max() - uv[:, 0].min() + 1) * info['w'] * 32
+        sv = (uv[:, 1].max() - uv[:, 1].min() + 1) * info['h'] * 32
+        return su <= 2 * lim and sv <= 2 * lim
+    oP, oU, oC, oO = [], [], [], []
+    stack = [(P[k], UV[k], COL[k].astype(float), ORD[k], 0) for k in range(len(P))]
+    while stack:
+        p, uv, c, o, d = stack.pop()
+        if d == 0 and not span_ok(uv / 16.0, o):
+            oP.append(p); oU.append(uv); oC.append(c); oO.append(o); continue   # hopeless span: leave for the drop path
+        if d >= depth or span_ok(uv, o):
+            oP.append(p); oU.append(uv); oC.append(c); oO.append(o); continue
+        m = lambda a, i, j: (a[i] + a[j]) / 2
+        mp = [m(p, 0, 1), m(p, 1, 2), m(p, 2, 0)]
+        mu = [m(uv, 0, 1), m(uv, 1, 2), m(uv, 2, 0)]
+        mc = [m(c, 0, 1), m(c, 1, 2), m(c, 2, 0)]
+        for tri in ((0, 'a', 'c'), ('a', 1, 'b'), ('c', 'b', 2), ('a', 'b', 'c')):
+            pick = lambda arr, mid, v: arr[v] if isinstance(v, int) else mid['abc'.index(v)]
+            stack.append((np.array([pick(p, mp, v) for v in tri]), np.array([pick(uv, mu, v) for v in tri]),
+                          np.array([pick(c, mc, v) for v in tri]), o, d + 1))
+    if not oP:
+        return P, UV, COL, ORD
+    return np.array(oP), np.array(oU), np.clip(np.array(oC), 0, 255).astype(np.uint8), np.array(oO)
+
+
 def emit_room(seg, ri, P, UV, COL, ORD, slot_of_ord, texinfo, gain, flipv):
     """Return (vertex_blob_raw, dl_raw, stats) for room ri.  Each XBLA ordinal
     draws through its own slot texnum; alpha-bearing textures form a second
@@ -465,7 +496,7 @@ def emit_room(seg, ri, P, UV, COL, ORD, slot_of_ord, texinfo, gain, flipv):
                 nv += n; nt += len(tris)
                 batch.clear(); tris.clear()
             for k in sel:
-                u0 = np.floor(UV[k][:, 0].min()); v0 = np.floor(UV[k][:, 1].min())
+                u0 = np.floor(UV[k][:, 0].mean()); v0 = np.floor(UV[k][:, 1].mean())   # centred: s/t may go negative
                 keys = []
                 bad = False
                 for q in range(3):
@@ -623,6 +654,7 @@ def cmd_emit(a):
         if not len(sel):
             report[ri] = dict(kept='n64'); continue
         Pk, UVk, Ck, Ok = P[sel], UV[sel], COL[sel].copy(), ORD[sel]
+        Pk, UVk, Ck, Ok = split_fit(Pk, UVk, Ck, Ok, texinfo)
         gain = color_gain(rooms[ri]['C'], Ck[:, :, :3].reshape(-1, 3))
         vtx, dl, st = emit_room(seg, ri, Pk, UVk, Ck, Ok, slot_of_ord, texinfo, gain, a.flipv)
         if a.maxverts and st['verts'] > a.maxverts:
