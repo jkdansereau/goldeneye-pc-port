@@ -1,8 +1,7 @@
 # XBLA ("Bean") HD textures: extractor and texnum mapping (phase 1)
 
 Personal-use mod: the user drops their own XBLA files in; the repo ships only code and
-`tools_pc/xbla/xbla_map.csv` (texnum -> asset id, no image data). Phase 2 (runtime loader
-that reads the textures into the `mods/` texture path) is not done.
+`tools_pc/xbla/xbla_map.csv` (texnum -> asset id, no image data). Phase 2 (runtime importer, below) is implemented.
 
 Prior art, credited: Dab's Perfect Dark PC mod (MIT), `CLAUDE-notes/ge-bean.md` and `xbla.md`
 (CAFF layout, rendergraph `0x2d` material records, Xenos tiling, pitch alignment, packed mip
@@ -175,3 +174,26 @@ Review sheets for the 414 remaining spatial/pixel candidates (18 sheets of 24) a
 
 Props / guns / skydome: **skipped.** Voting in model space needs N64 model triangles with texnums (d43 converters) and each XBLA
 model's own scale/frame; not cheap within the budget. Phase-1 bridge stays for those assets.
+
+## Phase 2: runtime importer (`port/src/xbla.c`)
+
+The user drops their own **unpacked** XBLA folder (`Bean/`, with `default.xex` and `files/new`, `files/original`) into
+`added-content/` beside the exe (fallback `data/added-content/` when not writable). `xblaInit()` (one call in `main.c`, after
+`configLoad`, before `texpackInit`) creates the folder with `WHAT GOES HERE.txt` (no source named), looks for the dump up to two
+levels deep, and logs a hint if only archives (.7z/.zip/.rar) are found (not read).
+
+- **Default off.** Nothing is converted unless `Video.TexturePack = xbla` is set and a dump is found; otherwise one log line.
+- **Table.** `tools_pc/xbla/gen_xblamap.py xbla_map.csv port/src/xblamap.h` emits the confirmed `new/` rows (649 texnums over
+  110 CAFF files; candidate/atlas rows skipped): texnum, path, texture ordinal, orient, name hash. Generated, never hand-edited.
+  The importer checks the texture's `_0xHASH` name against the row, so a different dump build skips instead of mis-mapping.
+- **Conversion.** C port of `caff.py` + `x360tex.py` (bounds-checked): DXT1/3/5 and 8888, Xenos tiling, 32/128-texel pitch,
+  packed mip tail, 8-in-16 swap; then `orient`; PNG written with zlib `compress2` (RGB if opaque, else RGBA) to
+  `mods/xbla/textures/<texnum>.png`. The existing loader serves it unchanged.
+- **Cache.** `mods/xbla/textures/.xbla-stamp` holds table hash + FNV of the sizes of the used CAFF files; a match is a cache hit.
+  Delete the stamp (or the folder) to force a rebuild. Only `NNNN.png` files in that folder are cleared on rebuild.
+- **Alpha.** Decoded alpha is kept (DXT1 1-bit, DXT3/5, 8888; 150 of 649 outputs carry alpha). The vanilla alpha is not decoded
+  here: an opaque XBLA replacement for an N64 texture with transparency is already handled by the loader's
+  keep-original-if-replacement-is-opaque rule (`texpackMarkVanilla`).
+- **Gaps / confidence.** Mapping error ~2-3% (phase 1 spot checks); orientation/colour of 12 converted textures checked
+  against the vanilla images (good). No per-level overrides, no atlas splitting, no `original/` rows (HD set only), no
+  mip generation. XBLA-style props/guns/skydome textures are only present where phase 1 mapped them.

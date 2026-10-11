@@ -34,8 +34,8 @@ into the PC port; it belongs to the N64 decompilation build):
     are build tooling only: they are never linked into the port, and they are
     not part of any download package.
 
-Format knowledge (no code copied) used by tools_pc/xbla/ (the XBLA texture
-importer; the user supplies their own dump, nothing from it ships):
+Format knowledge (no code copied) used by tools_pc/xbla/ and port/src/xbla.c
+(the XBLA texture importer, a C port of our own Python tools; the user supplies their own dump, nothing from it ships):
 
   * perfect-dark-dabs-mod (Dab), MIT: CAFF bundle layout, rendergraph material
     records, Xenos texture tiling / pitch / packed-mip-tail rules

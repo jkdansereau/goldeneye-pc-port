@@ -399,6 +399,18 @@ original transparency; upscales must tile):
 Prebuilt packs are hosted outside this repository (see
 [Legal](#texture-packs-and-mods)).
 
+### GoldenEye XBLA textures
+
+For personal use only: if you own the Xbox Live Arcade version of GoldenEye,
+you can use its higher-resolution textures. Unpack your own game folder (the
+one named `Bean`, with `default.xex` and a `files/` folder) into
+`added-content/` beside the game, set `Video.TexturePack=xbla`, and start the
+game. The first start converts the matching textures into
+`mods/xbla/textures/` (a local cache, rebuilt only if the files change).
+Nothing from the XBLA game is shipped or uploaded, and nothing happens unless
+you select the `xbla` pack. `added-content/WHAT GOES HERE.txt` repeats these
+steps; details in [`docs/dev/XBLA-TEXTURES.md`](docs/dev/XBLA-TEXTURES.md).
+
 ## What's a ROM?
 
 A ROM is a copy of the game cartridge's data, made with a cartridge dumper
