@@ -615,7 +615,7 @@ static void clearCache(void)
     closedir(d);
 }
 
-struct XbStats { int converted, nofile, badcaff, noord, badhash, nodata, badfmt, baddim, werr, alpha; };
+struct XbStats { int converted, nofile, badcaff, noord, badhash, nodata, badfmt, baddim, werr, alpha, notlarger; };
 
 static void convertPath(int pi, int r0, int r1, struct XbStats *st)
 {
@@ -657,11 +657,16 @@ static void convertPath(int pi, int r0, int r1, struct XbStats *st)
         int w, hh, fmt, mips, swap, ow, oh, k;
         uint8_t *img, *out;
         const char *nm, *us;
-        char fn[400];
+        char fn[400], anm[24];
         if (row->ord >= ntex) { st->noord++; continue; }
         fi = texFile[row->ord];
         h = caffBlob(&c, fi, &hl);
         nm = caffName(&c, c.files[fi].name);
+        /* nameless pool entries: the tools label them "asset<name index>" (x360tex.read_textures) */
+        if (!nm) {
+            snprintf(anm, sizeof(anm), "asset%u", (unsigned)c.files[fi].name);
+            nm = anm;
+        }
         /* Dump-build guard: most texture names are "_0x<hash>"; the few plain
          * names ("asset4", "texture pairs") are guarded by the CRC32 of the
          * name instead (gen_xblamap.py emits the same value). */
@@ -692,6 +697,8 @@ static void convertPath(int pi, int r0, int r1, struct XbStats *st)
             }
         }
         if (!gpu) { st->nodata++; continue; }
+        /* safety net: only genuine HD replacements (strictly larger than the N64 original) */
+        if ((long)w * hh <= (long)row->n64w * row->n64h) { st->notlarger++; continue; }
         if (w < 1 || hh < 1 || w > XB_MAXDIM || hh > XB_MAXDIM) { st->baddim++; continue; }
         if (fmt != XB_FMT_8888 && fmt != XB_FMT_DXT1 && fmt != XB_FMT_DXT3 && fmt != XB_FMT_DXT5) { st->badfmt++; continue; }
         img = xbDecode(gpu, gl, fmt, w, hh, swap, mips);
@@ -794,9 +801,9 @@ void xblaInit(void)
         sysLogPrintf(LOG_INFO,
                      "xbla: dump at '%s': %d mapped rows, converted %d (%d with alpha), skipped %d "
                      "(no file %d, bad caff %d, no ordinal %d, hash mismatch %d, no texel data %d, "
-                     "format/decode %d, size %d, write %d) in %d ms -> %s",
+                     "format/decode %d, size %d, write %d, not larger %d) in %d ms -> %s",
                      g_files, XBLA_MAP_ROWS, st.converted, st.alpha, XBLA_MAP_ROWS - st.converted,
-                     st.nofile, st.badcaff, st.noord, st.badhash, st.nodata, st.badfmt, st.baddim, st.werr,
+                     st.nofile, st.badcaff, st.noord, st.badhash, st.nodata, st.badfmt, st.baddim, st.werr, st.notlarger,
                      (int)((clock() - t0) * 1000 / CLOCKS_PER_SEC), XB_OUT);
     }
 }
