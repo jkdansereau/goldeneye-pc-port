@@ -973,6 +973,35 @@ def cmd_levels(a):
         w.writerow([lv, n, src, hits[128], hits[256], UV_TABLE.get(lv, 1024), sum(strides.values()), strides.get(36, 0), n0c])
 
 
+def cmd_verify(a):
+    """The gate every emit is checked against (offline, no game window):
+    per-reason drop totals from the emit log, unpacked room-set size vs the
+    budget, and an independent decode of the emitted seg (triangle and
+    per-texnum counts).  Exit 1 on any drop or an over-budget room set."""
+    import ast
+    tot = collections.Counter(); rooms_conv = 0
+    if a.log:
+        for line in open(a.log, encoding='utf-8', errors='replace'):
+            m = re.match(r'room (\d+) (\{.*\})', line)
+            if m:
+                d = ast.literal_eval(m.group(2)); rooms_conv += 1
+                for k in ('dropped', 'drop_st', 'drop_xyz', 'drop_tex', 'verts', 'tris', 'n64_kept'):
+                    tot[k] += d.get(k, 0)
+        print('emit log: %d converted rooms, %s' % (rooms_conv, dict(tot)))
+    man, big, seg = common(a)
+    size = mx = 0
+    for ri, (p, pr, se, pos) in list(enumerate(seg.rooms))[1:-1]:
+        n = sum(len(inflate(seg.d, o)) for o in (p, pr, se) if o)
+        size += n; mx = max(mx, n)
+    rooms = room_n64(seg)
+    X = np.concatenate([r['X'] for r in rooms.values() if len(r['T'])])
+    print('seg: rooms unpacked %.3f MB (budget %.2f MB), largest room %d KB' % (size / 1e6, a.budget, mx // 1024))
+    print('seg decode: %d tris; texnums %s' % (len(X), collections.Counter(X.tolist()).most_common(a.top)))
+    bad = tot['dropped'] > 0 or size / 1e6 > a.budget
+    print('VERIFY', 'FAIL' if bad else 'PASS')
+    sys.exit(1 if bad else 0)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sp = ap.add_subparsers(dest='cmd', required=True)
@@ -1004,8 +1033,14 @@ def main():
     e.add_argument('--n64keep', type=float, default=0.5, help='keep when the covered sample fraction is below this')
     e.add_argument('--flipv', action='store_true'); e.add_argument('--flipimg', action='store_true')
     lv = sp.add_parser('levels'); lv.add_argument('--dump', required=True, help='Bean/files directory')
+    vf = sp.add_parser('verify', help='gate: drops, room-set budget, independent seg decode')
+    vf.add_argument('--pccg', required=True, help='emitted pccg dir (emit --out)')
+    vf.add_argument('--seg', default='bg/bg_dam_all_p.seg')
+    vf.add_argument('--log', help='emit stdout log (per-room stats lines)')
+    vf.add_argument('--budget', type=float, default=4.4, help='MB; 4.4 = -ma275 x 16 (GE_BIGDRAM=1 GE_ROOMPOOL=16)')
+    vf.add_argument('--top', type=int, default=12)
     a = ap.parse_args()
-    {'analyze': cmd_analyze, 'emit': cmd_emit, 'census': cmd_census, 'levels': cmd_levels}[a.cmd](a)
+    {'analyze': cmd_analyze, 'emit': cmd_emit, 'census': cmd_census, 'levels': cmd_levels, 'verify': cmd_verify}[a.cmd](a)
 
 
 if __name__ == '__main__':
