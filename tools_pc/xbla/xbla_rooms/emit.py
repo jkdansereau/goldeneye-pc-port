@@ -7,6 +7,7 @@ import xbla_spatial as xs
 from caff import Caff
 from .assign import assign
 from .census import slot_dims
+from .decals import lift_vec, mark_decals
 from .mesh import split_fit, xbla_mesh
 from .n64_filter import n64_filter
 from .seg import build_grid, common, deflate, inflate, level_uv_scale, room_n64
@@ -27,7 +28,7 @@ def color_gain(n64c, xlac, lo=0.4, hi=1.8):
     return g
 
 
-def emit_room(seg, ri, P, UV, COL, ORD, slot_of_ord, texinfo, gain, flipv, n64prim=None, vbase=b'', clampv=None):
+def emit_room(seg, ri, P, UV, COL, ORD, slot_of_ord, texinfo, gain, flipv, n64prim=None, vbase=b'', clampv=None, decal=None):
     """Return (vertex_blob_raw, dl_raw, stats) for room ri.  Each XBLA ordinal
     draws through its own slot texnum; alpha-bearing textures form a second
     group with ALPHACMP enabled (the room's own othermode plus the test bit,
@@ -73,7 +74,27 @@ def emit_room(seg, ri, P, UV, COL, ORD, slot_of_ord, texinfo, gain, flipv, n64pr
     dl += struct.pack('>II', 0xB6000000, 0x00003000)
     nv = len(vbase) // 16; nt = 0; dropped = 0; drop_tex = drop_st = drop_xyz = 0; alpha_swapped = False
 
-    def group(tns, alpha):
+    DEC = np.zeros(len(ORD), bool) if decal is None else decal
+    LIFT = lift_vec(P) * DEC[:, None]
+    cur = [False, False]    # (alpha cc swapped, decal mode) currently in the DL
+
+    def set_state(alpha, decal):
+        # Decal (Dab gebeanstage.c): the room's render mode with ZMODE_DEC (bits
+        # 10-11) and Z_UPD; the decal mode is drawn after its base, lifted off it
+        nonlocal dl
+        if cur == [alpha, decal]: return
+        if alpha != cur[0]:
+            if alpha:
+                dl += struct.pack('>II', cc_w0 & ~((7 << 12) | (7 << 9)) | (7 << 12) | (7 << 9),
+                                  cc_w1 & ~((7 << 21) | (7 << 18) | (7 << 12) | (7 << 9) | (7 << 3) | 7)
+                                  | (7 << 21) | (7 << 18) | (7 << 12) | (1 << 9) | (7 << 3) | 0)
+            else:
+                dl += struct.pack('>II', cc_w0, cc_w1)
+        mode = rm_l | (0x1000 if alpha else 0) | (0x0C00 | 0x20 if decal else 0)
+        dl += struct.pack('>II', 0xB900031D, mode)
+        cur[:] = [alpha, decal]
+
+    def group(tns, alpha, decal=False):
         nonlocal dl, nv, nt, dropped, alpha_swapped, drop_st, drop_xyz
         for o, sel in tns:
             info = texinfo[o]
@@ -82,18 +103,8 @@ def emit_room(seg, ri, P, UV, COL, ORD, slot_of_ord, texinfo, gain, flipv, n64pr
             # bits 20-21 of the texture word are t's mode, 1 = clamp (Dab)
             cw0 = tw0 if o not in (clampv or {}) else struct.pack('>I', struct.unpack('>I', tw0)[0] | 0x00100000)
             dl += cw0 + struct.pack('>I', slot_of_ord[info['ord']])
-            if alpha and not alpha_swapped:
-                # Cutout (G_RM_AA_ZB_TEX_EDGE): the room's render mode plus
-                # CVG_X_ALPHA, so fast3d discards texels with alpha < 0.5; and
-                # the room's colour combiner with the alpha path replaced by
-                # TEXEL0 (cycle 0) -> COMBINED (cycle 1).  The vanilla rooms'
-                # alpha output is SHADE, which is why the old write (and
-                # G_AC_THRESHOLD alone) showed black backgrounds / no foliage.
-                dl += struct.pack('>II', cc_w0 & ~((7 << 12) | (7 << 9)) | (7 << 12) | (7 << 9),
-                                  cc_w1 & ~((7 << 21) | (7 << 18) | (7 << 12) | (7 << 9) | (7 << 3) | 7)
-                                  | (7 << 21) | (7 << 18) | (7 << 12) | (1 << 9) | (7 << 3) | 0)
-                dl += struct.pack('>II', 0xB900031D, rm_l | 0x1000)
-                alpha_swapped = True
+            set_state(alpha, decal)
+            alpha_swapped = alpha_swapped or alpha
             batch, tris = {}, []
 
             def flush():
@@ -116,7 +127,7 @@ def emit_room(seg, ri, P, UV, COL, ORD, slot_of_ord, texinfo, gain, flipv, n64pr
                 """-> (keys, reason): reason None, 'xyz' or 'st'."""
                 keys = []
                 for q in range(3):
-                    x, y, z = P[k][q] - pos
+                    x, y, z = P[k][q] + LIFT[k] - pos
                     u = UV[k][q, 0] - u0; v = UV[k][q, 1] - v0
                     if flipv: v = -(UV[k][q, 1] - np.floor(UV[k][:, 1].max()))
                     s, t = round(u * W * 32), round(v * H * 32)
@@ -157,18 +168,21 @@ def emit_room(seg, ri, P, UV, COL, ORD, slot_of_ord, texinfo, gain, flipv, n64pr
             flush()
 
     opaque = collections.defaultdict(list); alpha = collections.defaultdict(list)
+    dopaque = collections.defaultdict(list); dalpha = collections.defaultdict(list)
     for k in range(len(ORD)):
         o = int(ORD[k])
         if o < 0 or o not in texinfo:
             dropped += 1; drop_tex += 1; continue
-        (alpha if texinfo[o]['alpha'] else opaque)[o].append(k)
+        d = (dalpha if texinfo[o]['alpha'] else dopaque) if DEC[k] else (alpha if texinfo[o]['alpha'] else opaque)
+        d[o].append(k)
     group(sorted(opaque.items()), False)
     group(sorted(alpha.items()), True)
-    if alpha_swapped:   # leave the room's state as its head set it
-        dl += struct.pack('>II', cc_w0, cc_w1) + struct.pack('>II', 0xB900031D, rm_l)
+    group(sorted(dopaque.items()), False, True)
+    group(sorted(dalpha.items()), True, True)
+    set_state(False, False)   # leave the room's state as its head set it
     dl += struct.pack('>II', 0xB8000000, 0)
     return bytes(vbuf), bytes(dl), dict(verts=nv, tris=nt, dropped=dropped, drop_tex=drop_tex, drop_st=drop_st, drop_xyz=drop_xyz,
-                                        opaque_tex=len(opaque), alpha_tex=len(alpha), alpha_dl=alpha_swapped)
+                                        opaque_tex=len(opaque), alpha_tex=len(alpha), alpha_dl=alpha_swapped, decal_tris=int(DEC.sum()))
 
 
 def rebuild(seg, repl):
@@ -377,13 +391,21 @@ def cmd_emit(a):
     # one grid over every placed XBLA triangle: an N64 triangle with no XBLA
     # surface near it stays in the converted room (see n64_filter)
     cover = xs.Grid(P[room > 0], cell=512.0, pad=a.n64cover) if a.n64cover > 0 else None
+    alpha_of = {o: i['alpha'] for o, i in texinfo.items()}
+    placed = np.nonzero((room > 0) & (ORD >= 0))[0]
+    DECAL = np.zeros(len(P), bool)
+    DECAL[placed] = mark_decals(P[placed], COL[placed], ORD[placed], alpha_of)
+    print('decals marked: %d of %d placed tris' % (int(DECAL.sum()), len(placed)))
+    dg = collections.Counter((int(room[k]), int(ORD[k])) for k in np.nonzero(DECAL)[0])
+    print('decal groups (room, ordinal -> slot): ' + ', '.join(
+        '%s:%d' % (key, n) for key, n in dg.most_common(8)))
     repl, report = {}, {}
     for ri in want:
         sel = np.nonzero((room == ri) & (ORD >= 0))[0]
         if not len(sel):
             report[ri] = dict(kept='n64'); continue
         Pk, UVk, Ck, Ok = P[sel], UV[sel], COL[sel].copy(), ORD[sel]
-        Pk, UVk, Ck, Ok = split_fit(Pk, UVk, Ck, Ok, texinfo)
+        Pk, UVk, Ck, Ok, Dk = split_fit(Pk, UVk, Ck, Ok, texinfo, flag=DECAL[sel])
         gain = color_gain(rooms[ri]['C'], Ck[:, :, :3].reshape(-1, 3))
         fp = fs = None; kp = ks = (0, 0); v64 = b''
         if cover is not None:
@@ -393,7 +415,7 @@ def cmd_emit(a):
             if se0:
                 fs, ks = n64_filter(inflate(seg.d, se0), v64, pos0, cover, a.n64cover, a.n64keep)
         vbase = v64 if (fp or fs) else b''
-        vtx, dl, st = emit_room(seg, ri, Pk, UVk, Ck, Ok, slot_of_ord, texinfo, gain, a.flipv, fp, vbase, clampv)
+        vtx, dl, st = emit_room(seg, ri, Pk, UVk, Ck, Ok, slot_of_ord, texinfo, gain, a.flipv, fp, vbase, clampv, Dk)
         st['n64_kept'] = kp[0] + ks[0]; st['n64_kept_sec'] = ks[0]
         if a.maxverts and st['verts'] > a.maxverts:
             # over the runtime room-buffer budget: keep the N64 room rather than overrun it

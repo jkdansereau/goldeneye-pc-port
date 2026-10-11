@@ -90,7 +90,7 @@ def xbla_mesh(path, draws=None, uvscale=1024, water=None):
     return cat(outP, (0, 3, 3)), cat(outU, (0, 3, 2)), cat(outC, (0, 3, 4)).astype(np.uint8), cat(outO, (0,)).astype(int), c
 
 
-def split_fit(P, UV, COL, ORD, texinfo, lim=30000, depth=4):
+def split_fit(P, UV, COL, ORD, texinfo, lim=30000, depth=4, flag=None):
     """Split triangles whose texture span cannot be stated in s10.5 texels
     (|s|,|t| <= 32767 after centring) into four, recursively; a tiled XBLA
     face on a 1024 texture only fits about two repeats per triangle."""
@@ -100,14 +100,15 @@ def split_fit(P, UV, COL, ORD, texinfo, lim=30000, depth=4):
         su = (uv[:, 0].max() - uv[:, 0].min() + 1) * info['w'] * 32
         sv = (uv[:, 1].max() - uv[:, 1].min() + 1) * info['h'] * 32
         return su <= 2 * lim and sv <= 2 * lim
-    oP, oU, oC, oO = [], [], [], []
-    stack = [(P[k], UV[k], COL[k].astype(float), ORD[k], 0) for k in range(len(P))]
+    oP, oU, oC, oO, oF = [], [], [], [], []
+    fl = flag if flag is not None else np.zeros(len(P), bool)
+    stack = [(P[k], UV[k], COL[k].astype(float), ORD[k], 0, fl[k]) for k in range(len(P))]
     while stack:
-        p, uv, c, o, d = stack.pop()
+        p, uv, c, o, d, f = stack.pop()
         if d == 0 and not span_ok(uv / 16.0, o):
-            oP.append(p); oU.append(uv); oC.append(c); oO.append(o); continue   # hopeless span: leave for the drop path
+            oP.append(p); oU.append(uv); oC.append(c); oO.append(o); oF.append(f); continue   # hopeless span: leave for the drop path
         if d >= depth or span_ok(uv, o):
-            oP.append(p); oU.append(uv); oC.append(c); oO.append(o); continue
+            oP.append(p); oU.append(uv); oC.append(c); oO.append(o); oF.append(f); continue
         m = lambda a, i, j: (a[i] + a[j]) / 2
         mp = [m(p, 0, 1), m(p, 1, 2), m(p, 2, 0)]
         mu = [m(uv, 0, 1), m(uv, 1, 2), m(uv, 2, 0)]
@@ -115,7 +116,9 @@ def split_fit(P, UV, COL, ORD, texinfo, lim=30000, depth=4):
         for tri in ((0, 'a', 'c'), ('a', 1, 'b'), ('c', 'b', 2), ('a', 'b', 'c')):
             pick = lambda arr, mid, v: arr[v] if isinstance(v, int) else mid['abc'.index(v)]
             stack.append((np.array([pick(p, mp, v) for v in tri]), np.array([pick(uv, mu, v) for v in tri]),
-                          np.array([pick(c, mc, v) for v in tri]), o, d + 1))
+                          np.array([pick(c, mc, v) for v in tri]), o, d + 1, f))
     if not oP:
-        return P, UV, COL, ORD
-    return np.array(oP), np.array(oU), np.clip(np.array(oC), 0, 255).astype(np.uint8), np.array(oO)
+        r = (P, UV, COL, ORD)
+        return r + (fl,) if flag is not None else r
+    r = (np.array(oP), np.array(oU), np.clip(np.array(oC), 0, 255).astype(np.uint8), np.array(oO))
+    return r + (np.array(oF, bool),) if flag is not None else r
