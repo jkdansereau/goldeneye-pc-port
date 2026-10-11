@@ -407,10 +407,10 @@ def emit_room(seg, ri, P, UV, COL, ORD, slot_of_ord, texinfo, gain, flipv):
     ref = (room_om >> 24) or 0x80
     om_alpha = (room_om & ~0x00000400) | 0x00000400 | (ref << 24)
     vbuf = bytearray(); dl = bytearray(b''.join(head))
-    nv = nt = 0; dropped = 0; alpha_swapped = False
+    nv = nt = 0; dropped = 0; drop_tex = drop_st = drop_xyz = 0; alpha_swapped = False
 
     def group(tns, alpha):
-        nonlocal dl, nv, nt, dropped, alpha_swapped
+        nonlocal dl, nv, nt, dropped, alpha_swapped, drop_st, drop_xyz
         for o, sel in tns:
             info = texinfo[o]
             W, H = info['w'], info['h']
@@ -445,8 +445,10 @@ def emit_room(seg, ri, P, UV, COL, ORD, slot_of_ord, texinfo, gain, flipv):
                     u = UV[k][q, 0] - u0; v = UV[k][q, 1] - v0
                     if flipv: v = -(UV[k][q, 1] - np.floor(UV[k][:, 1].max()))
                     s, t = round(u * W * 32), round(v * H * 32)
-                    if not (-32768 <= s <= 32767 and -32768 <= t <= 32767 and all(abs(c) < 32767 for c in (x, y, z))):
-                        bad = True; break
+                    if not all(abs(c) < 32767 for c in (x, y, z)):
+                        drop_xyz += 1; bad = True; break
+                    if not (-32768 <= s <= 32767 and -32768 <= t <= 32767):
+                        drop_st += 1; bad = True; break
                     c = COL[k][q]
                     keys.append((s16(x), s16(y), s16(z), 0, s, t, int(c[0]), int(c[1]), int(c[2]), int(c[3])))
                 if bad: dropped += 1; continue
@@ -462,12 +464,12 @@ def emit_room(seg, ri, P, UV, COL, ORD, slot_of_ord, texinfo, gain, flipv):
     for k in range(len(ORD)):
         o = int(ORD[k])
         if o < 0 or o not in texinfo:
-            dropped += 1; continue
+            dropped += 1; drop_tex += 1; continue
         (alpha if texinfo[o]['alpha'] else opaque)[o].append(k)
     group(sorted(opaque.items()), False)
     group(sorted(alpha.items()), True)
     dl += struct.pack('>II', 0xB8000000, 0)
-    return bytes(vbuf), bytes(dl), dict(verts=nv, tris=nt, dropped=dropped,
+    return bytes(vbuf), bytes(dl), dict(verts=nv, tris=nt, dropped=dropped, drop_tex=drop_tex, drop_st=drop_st, drop_xyz=drop_xyz,
                                         opaque_tex=len(opaque), alpha_tex=len(alpha), alpha_dl=alpha_swapped)
 
 
@@ -556,7 +558,11 @@ def cmd_emit(a):
     if max(color.values()) >= len(slots):
         raise SystemExit('emit: co-occurring ordinals need %d slots, census gave %d'
                          % (max(color.values()) + 1, len(slots)))
-    slot_of_ord = {o: slots[color[o]] for o in used_ord}
+    if len(slots) >= len(used_ord):
+        # enough free texnums: one per ordinal, so no ordinal draws another's picture
+        slot_of_ord = {o: slots[n] for n, o in enumerate(sorted(used_ord))}
+    else:
+        slot_of_ord = {o: slots[color[o]] for o in used_ord}
     print('ordinals', len(used_ord), '-> distinct slots', len({slot_of_ord[o] for o in used_ord}),
           '(%d shared pairs)' % (len(used_ord) - len({slot_of_ord[o] for o in used_ord})))
     # per-ordinal texture facts: size, alpha, decoded image
@@ -570,6 +576,7 @@ def cmd_emit(a):
             continue
         if os.path.exists(os.path.join(tdir, '%04d.png' % slot_of_ord[o])):
             print('ordinal', o, 'shares slot', slot_of_ord[o], 'with an earlier ordinal (draws its picture)')
+            texinfo[o] = dict(ord=o, w=h['w'], h=h['h'], alpha=False)
             continue
         img = x360tex.decode(h['gpu'], h['fmt'], h['w'], h['h'], h['swap'], h['mips'])
         alpha = bool(np.any(img[:, :, 3] < 255)) if img.shape[2] == 4 else False
