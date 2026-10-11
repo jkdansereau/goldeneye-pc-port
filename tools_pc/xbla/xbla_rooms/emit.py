@@ -509,6 +509,20 @@ def cmd_emit(a):
     if bdblob:
         out += bytes((-len(out)) % 16)
         man2['xbla-backdrop-%d' % a.stage] = (len(out), len(bdblob)); out += bdblob
+    # D909 room marker (XRM1): the PC port's every-room gate (port/src/
+    # xblarooms.c) reads this from the pccg sidecar and switches the stage
+    # to Dab's XBLA room behaviours.  Fields (little-endian, 16 bytes):
+    #   magic "XRM1" | uint32 stage | uint32 N64 room count | float meshdiag
+    # meshdiag is the full XBLA mesh's bbox diagonal in file units (water
+    # triangles included - a conservative bound over every placed triangle);
+    # it feeds the raised far plane (Dab gebeanStageTickFar, x1.05).
+    roomcount = len(seg.rooms) - 2          # room_n64(): rooms 1..len-2
+    mn, mx = P.min(0), P.max(0)
+    meshdiag = float(np.sqrt(np.sum(np.square(mx - mn))))   # bbox diagonal, all cols
+    xrm1 = struct.pack('<4sIIf', b'XRM1', a.stage, roomcount, meshdiag)
+    out += bytes((-len(out)) % 16)
+    man2['xbla-rooms-%d' % a.stage] = (len(out), len(xrm1)); out += xrm1
+    print('xbla-rooms marker: stage %d, %d rooms, meshdiag %.0f' % (a.stage, roomcount, meshdiag))
     os.makedirs(a.out, exist_ok=True)
     open(os.path.join(a.out, 'pccg.bin'), 'wb').write(out)
     with open(os.path.join(a.out, 'manifest.csv'), 'w', newline='') as f:

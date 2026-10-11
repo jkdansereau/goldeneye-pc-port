@@ -28,6 +28,14 @@ def cmd_verify(a):
     X = np.concatenate([r['X'] for r in rooms.values() if len(r['T'])])
     print('seg: rooms unpacked %.3f MB (budget %.2f MB), largest room %d KB' % (size / 1e6, a.budget, mx // 1024))
     print('seg decode: %d tris; texnums %s' % (len(X), collections.Counter(X.tolist()).most_common(a.top)))
-    bad = tot['dropped'] > 0 or size / 1e6 > a.budget
+    # D909: the every-room gate marker (tools_pc/xbla/xbla_rooms/emit.py, XRM1)
+    # must be present - without it the PC port runs the stock N64 path.
+    import struct as st
+    xrm = [k for k in man if k.startswith('xbla-rooms-')]
+    for k in xrm:
+        off, sz = man[k]
+        magic, stage, roomcount, meshdiag = st.unpack_from('<4sIIf', big, off)
+        print('%s: magic %s stage %d rooms %d meshdiag %.0f' % (k, magic, stage, roomcount, meshdiag))
+    bad = tot['dropped'] > 0 or size / 1e6 > a.budget or not xrm
     print('VERIFY', 'FAIL' if bad else 'PASS')
     sys.exit(1 if bad else 0)
