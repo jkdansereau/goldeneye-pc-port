@@ -40,6 +40,13 @@ void texpackRegister(const void *data, int texnum);
  * -1 if the address holds no registered texture. Render-thread safe. */
 int texpackTexNumFor(const void *addr);
 
+/* D630: does the pack serve this texture number right now (current level's
+ * override or the flat file, not marked vanilla)? No decode -- the renderer
+ * keys its texture cache with this and only asks texpackReplacement for the
+ * pixels on a cache miss. *outSrcTag as for texpackReplacement. Render
+ * thread only. */
+int texpackLookup(int texnum, uint32_t *outSrcTag);
+
 /* The decoded pack image for a texture number: host-order RGBA32, top row
  * first, *outWidth x *outHeight pixels. NULL when packs are off, the pack
  * has no file for the number, or the file failed to decode. The pointer is

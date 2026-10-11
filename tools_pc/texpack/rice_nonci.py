@@ -292,9 +292,15 @@ def tex_inflate_lookup_from_buffer(src, width, height, lookup, numcolours, fmt,
         return src[i] if not wide_idx else (src[i * 2] | (src[i * 2 + 1] << 8))
 
     def col(v):
-        # C: dst8 = lookup16[idx] (16-bit table, low byte kept); the table
-        # lives in a zeroed buffer, so OOB table reads give 0.
-        return lookup[v] & 0xFFFF if v < len(lookup) else 0
+        # The lookup table (texBuildLookup) is already built at the exact
+        # per-format bit width (32 for RGBA32, 24 for RGB24, 16 for the
+        # 16-bit formats, 8 for I8/IA8, 4 for I4/IA4). Return the full value
+        # -- the C reads lookup32 for 32/24-bit formats and lookup16 for the
+        # rest, so no per-width mask is needed here. (An old & 0xFFFF
+        # truncated RGBA32 entries to 16 bits and zeroed R/G -- the
+        # decode-oracle 'different-content' fault on the last remaining
+        # texnum.) OOB table reads give 0 (zeroed buffer in the C).
+        return lookup[v] if v < len(lookup) else 0
 
     out = bytearray()
     if fmt in (0, 2):  # RGBA32 / RGB24
@@ -302,7 +308,7 @@ def tex_inflate_lookup_from_buffer(src, width, height, lookup, numcolours, fmt,
         for _y in range(height):
             row = bytearray(aw * 4)
             for x in range(width):
-                v = col(idx(x))
+                v = col(idx(_y * width + x))
                 if fmt == 2:
                     v = (v << 8) | 0xFF
                 row[4*x:4*x+4] = v.to_bytes(4, 'little')
@@ -313,7 +319,7 @@ def tex_inflate_lookup_from_buffer(src, width, height, lookup, numcolours, fmt,
         for _y in range(height):
             row = bytearray(aw * 2)
             for x in range(width):
-                v = col(idx(x))
+                v = col(idx(_y * width + x))
                 if fmt == 3:
                     v = (v << 1) | 1
                 row[2*x:2*x+2] = v.to_bytes(2, 'little')
@@ -322,15 +328,15 @@ def tex_inflate_lookup_from_buffer(src, width, height, lookup, numcolours, fmt,
     if fmt in (5, 7):  # IA8 / I8: C stores the low byte of the 16-bit colour
         aw = (width + 7) & 0xFF8
         for _y in range(height):
-            out += bytes(col(idx(x)) for x in range(width))
+            out += bytes(col(idx(_y * width + x)) for x in range(width))
             out += bytes(aw - width)
         return bytes(out)
     if fmt in (6, 8):  # IA4 / I4: high nibble first, 16-bit table entries
         aw = ((width + 15) & 0xFF0) >> 1
         for _y in range(height):
             for x in range(0, width, 2):
-                hi = col(idx(x)) << 4          # C: lookup16[i] << 4
-                lo = col(idx(x + 1)) if x + 1 < width else 0
+                hi = col(idx(_y * width + x)) << 4          # C: lookup16[i] << 4
+                lo = col(idx(_y * width + x + 1)) if x + 1 < width else 0
                 out.append((hi | lo) & 0xFF)
             out += bytes(aw - (width + 1) // 2)
         return bytes(out)
@@ -381,8 +387,9 @@ def tex_channels_to_pixels(scratch, width, height, fmt):
         for y in range(height):
             row = bytearray(aw * 4)
             for x in range(width):
-                v = (scratch[x] << 24 | scratch[mult + x] << 16
-                     | scratch[2 * mult + x] << 8 | scratch[3 * mult + x])
+                pos = y * width + x  # C: continuous pixel index, not x
+                v = (scratch[pos] << 24 | scratch[mult + pos] << 16
+                     | scratch[2 * mult + pos] << 8 | scratch[3 * mult + pos])
                 row[4*x:4*x+4] = v.to_bytes(4, 'little')
             out += row
         return bytes(out)
@@ -391,8 +398,9 @@ def tex_channels_to_pixels(scratch, width, height, fmt):
         for y in range(height):
             row = bytearray(aw * 4)
             for x in range(width):
-                v = (scratch[x] << 24 | scratch[mult + x] << 16
-                     | scratch[2 * mult + x] << 8 | 0xFF)
+                pos = y * width + x  # C: continuous pixel index, not x
+                v = (scratch[pos] << 24 | scratch[mult + pos] << 16
+                     | scratch[2 * mult + pos] << 8 | 0xFF)
                 row[4*x:4*x+4] = v.to_bytes(4, 'little')
             out += row
         return bytes(out)
@@ -401,8 +409,9 @@ def tex_channels_to_pixels(scratch, width, height, fmt):
         for y in range(height):
             row = bytearray(aw * 2)
             for x in range(width):
-                v = (scratch[x] << 11 | scratch[mult + x] << 6
-                     | scratch[2 * mult + x] << 1 | scratch[3 * mult + x])
+                pos = y * width + x  # C: continuous pixel index, not x
+                v = (scratch[pos] << 11 | scratch[mult + pos] << 6
+                     | scratch[2 * mult + pos] << 1 | scratch[3 * mult + pos])
                 row[2*x:2*x+2] = v.to_bytes(2, 'little')
             out += row
         return bytes(out)
@@ -411,7 +420,8 @@ def tex_channels_to_pixels(scratch, width, height, fmt):
         for y in range(height):
             row = bytearray(aw * 2)
             for x in range(width):
-                v = scratch[x] << 8 | scratch[mult + x]
+                pos = y * width + x  # C: continuous pixel index, not x
+                v = scratch[pos] << 8 | scratch[mult + pos]
                 row[2*x:2*x+2] = v.to_bytes(2, 'little')
             out += row
         return bytes(out)
@@ -420,48 +430,51 @@ def tex_channels_to_pixels(scratch, width, height, fmt):
         for y in range(height):
             row = bytearray(aw * 2)
             for x in range(width):
-                v = scratch[x] << 11 | scratch[mult + x] << 6 | (
-                    scratch[2 * mult + x] << 1) | 1
+                pos = y * width + x  # C: continuous pixel index, not x
+                v = scratch[pos] << 11 | scratch[mult + pos] << 6 | (
+                    scratch[2 * mult + pos] << 1) | 1
                 row[2*x:2*x+2] = v.to_bytes(2, 'little')
             out += row
         return bytes(out)
     if fmt == 5:  # IA8: i<<4|a
         aw = (width + 7) & 0xFF8
         for y in range(height):
-            out += bytes((scratch[x] << 4 | scratch[mult + x]) & 0xFF
+            base = y * width  # C: continuous pixel index, not x
+            out += bytes((scratch[base + x] << 4 | scratch[mult + base + x]) & 0xFF
                          for x in range(width))
             out += bytes(aw - width)
         return bytes(out)
     if fmt == 7:  # I8
         aw = (width + 7) & 0xFF8
         for y in range(height):
-            out += bytes(scratch[x] & 0xFF for x in range(width))
+            base = y * width  # C: continuous pixel index, not x
+            out += bytes(scratch[base + x] & 0xFF for x in range(width))
             out += bytes(aw - width)
         return bytes(out)
     if fmt == 6:  # IA4: (i0<<5|a0<<4|i1<<1|a1); alpha bits from plane 3
         aw = ((width + 15) & 0xFF0) >> 1
         m = mult
+        pos = 0  # C: single CONTINUOUS pos across rows (was p=0 per row)
         for y in range(height):
-            p = 0
             for x in range(0, width, 2):
-                v = (scratch[p] << 5 | scratch[3 * m + p] << 4
-                     | scratch[p + 1] << 1 | scratch[3 * m + p + 1])
+                v = (scratch[pos] << 5 | scratch[3 * m + pos] << 4
+                     | scratch[pos + 1] << 1 | scratch[3 * m + pos + 1])
                 out.append(v & 0xFF)
-                p += 2
+                pos += 2
             if width & 1:
-                p -= 1  # C: `if (width & 1) pos--;` (verbatim quirk)
+                pos -= 1  # C: `if (width & 1) pos--;` (verbatim quirk)
             out += bytes(aw - (width + 1) // 2)
         return bytes(out)
     if fmt == 8:  # I4: 2 samples per byte, high nibble first
         aw = ((width + 15) & 0xFF0) >> 1
+        pos = 0  # C: single CONTINUOUS pos across rows (was p=0 per row)
         for y in range(height):
-            p = 0
             for x in range(0, width, 2):
-                v = scratch[p] << 4 | scratch[p + 1]
+                v = scratch[pos] << 4 | scratch[pos + 1]
                 out.append(v & 0xFF)
-                p += 2
+                pos += 2
             if width & 1:
-                p -= 1  # C: `if (width & 1) pos--;` (verbatim quirk)
+                pos -= 1  # C: `if (width & 1) pos--;` (verbatim quirk)
             out += bytes(aw - (width + 1) // 2)
         return bytes(out)
     raise ValueError(f'channels: bad format {fmt}')

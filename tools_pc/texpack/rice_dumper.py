@@ -109,7 +109,7 @@ def decode_zlib_ci(rom, offset, size):
     img = bytearray(stride * h)
     for y in range(h):
         img[y * stride:y * stride + nper] = payload[y * nper:(y + 1) * nper]
-    return depth, w, h, nc, palette, img, ctrl & 0x3F  # lod = control & 0x3F
+    return depth, w, h, nc, palette, img, ctrl & 0x3F, fmt in (11, 12)  # lod, pal_is_ia16
 
 
 def cimax_of(img, w, h, depth, stride):
@@ -147,7 +147,7 @@ def main():
         d = decode_zlib_ci(rom, o, s)
         if d is None:
             continue
-        depth, w, h, nc, palette, img, lod = d
+        depth, w, h, nc, palette, img, lod, _pal_ia16 = d
         sw = n64swap(img, w, h, depth) if lod > 0 else bytes(img)
         # hash row stride = the pool row stride (texAlignIndices: 8-aligned)
         stride = ((w if depth == 1 else (w + 1) // 2) + 7) & ~7
