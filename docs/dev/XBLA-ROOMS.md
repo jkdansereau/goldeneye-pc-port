@@ -257,3 +257,68 @@ Emit as in the resume block above plus `--maxverts 40000`, then copy
 `scratch_out/pack_tmp/textures/33` -> `build-pc/mods/xblarooms/textures/`
 (the game reads `build-pc/mods`, not the worktree-root `mods/`). Wipe the
 pack's `33/` before copying — stale slot PNGs replace real textures.
+
+## Session 2026-10-11 (third pass) — zero drops, Dab parity, water, 16 MB DRAM
+
+Branch `proto/xbla-rooms`, commits `c509fc44`..`06cb2d9a` (local only). The
+reference for every format decision is now Dab's `perfect-dark-dabs-mod`
+(`CLAUDE-notes/ge-bean.md`, `port/src/gebeanstage.c`, `gebean.c`, `xblatex.c`):
+match his code, don't re-derive. Gap inventory against it (40 rows,
+citations spot-checked 5/5): `docs/dev/notes/DAB-XBLA-GAP-INVENTORY.md`
+(worktree-local, gitignored).
+
+### Fixed (cause -> fix)
+
+| Symptom | Cause | Fix (commit) |
+|---|---|---|
+| 94 tris dropped (`drop_st`) | s/t centred on `floor(mean)`: tris straddling a whole repeat landed at ~1.0 repeat (overflow); UVs were ordinary | centre on the rounded span midpoint (`c509fc44`) |
+| see-through mountain / tower spots | XBLA's bg has no surface for the N64 backdrop cards (texnums 948/949) or the N64 water (1511); converting a room deleted them | hybrid rooms: keep N64 tris < 50% covered within 30 units by any XBLA tri; N64 vertex blob leads (`9729b5ae`) |
+| (not a cause) instanced meshes | Dam's stream has no 0x21/0x25 records | ruled out |
+| foliage black backgrounds | the alpha group's "alpha" write was an othermode-H word (did nothing); room combiner alpha is SHADE | TEX_EDGE render mode (CVG_X_ALPHA) + TEXEL0 alpha in the combiner (`2b4d3022`) |
+| textures 8x magnified ("low res"), bare pine trunks, wrong mountain repeats | level UV scale is per level, only written as a float literal in the level's `.gpu` shaders: Dam 1/128, not 1/1024 (Dab, ge-bean.md 2026-09-21); s/t were also in XBLA texels while fast3d divides by the slot dummy's tile | `levels` census + per-level scale (`b6f7d8cc`; shader == Dab's table on all 24 levels); s/t in stand-in texels (`7d95e6d2`); Dab's 32x32 stand-ins only + `clampCutouts` (`5de52c17`) |
+| room set 3.49 MB > budget at 1/128 | per-tri s/t centring gave shared corners different keys | centre per G_VTX batch (`a4c6a93c`; Dab's batch shift) |
+| no XBLA water | stride 36 is water, not instancing (Dab) | decode stride 36, place in the N64 water room, draw on texnum 1511 (tex.c water motion kept), picture as `<stage>/1511.png` (`ead987d6`) |
+| room set 3.9 MB with water; `GE_ROOMPOOL=16` starved `zbufAllocate` | stage bank is carved from the fixed 8 MB emulated DRAM | 16 MB DRAM mapped; `GE_BIGDRAM=1` moves the dyn vtx pool + heap end to +0xF00000 (stage bank +8 MB); default layout unchanged; 8 MB physical-address bounds in fast3d `seg_addr`, libultra DMA check, `port_addr` fixed (`03afe14f`; needs a Dxx finding before it leaves the prototype) |
+| R/B swapped on every XBLA vertex colour | Bean stores A B G R (Dab `beanColour`) | (`b1c88792`) |
+| no offline gate | — | `verify` subcommand (`06cb2d9a`) |
+
+Maintainer by-eye: water "looks pretty good, a bit jittery"; foliage/scale
+verdict deferred to Dab parity (now matched). Emit now needs
+`--rom <rom> --imagelist imagelist.u.csv` (slot dummy sizes).
+
+### State (Dam)
+
+114/136 rooms XBLA, 455 -> 380 N64 tris kept (water now covers N64 water),
+110,468 XBLA tris incl. 20,000 water, **0 dropped**, room set 3.917 MB
+unpacked (largest room 35: 1.2 MB), 68 pictures on 32x32 slots, 8 clamped
+cut-outs. `verify` PASS.
+
+### Open (next session; see the gap inventory's Top 10)
+
+1. Backdrops: Dab's "sky tear" came from kept N64 backdrop rooms with no Bean
+   surface — exactly what hybrid rooms keep (the N64 948/949 cards clash
+   with HD). Design call before code.
+2. Blended/translucent pass (0x1a/0x15 records, `triFades` blend half),
+   decals (`markDecals`, `DECAL_LIFT`), black-ground lettering keying,
+   Dab's alpha rule (opaque >= 0xF0, "soft" class), cut-out colour bleed.
+3. Props (gate/tunnel/chain doors, truck): Dab replaces whole models; the
+   texnum importer cannot follow atlases.
+4. Water jitter (likely tex.c water step vs frame interpolation; compare 1964).
+5. `GE_BIGDRAM` -> per-level automatic budget (M0 of the stage-route plan).
+
+### Run it
+
+```
+cd <repos>/gh-fullhist-wt-xblarooms
+python tools_pc/xbla/xbla_rooms.py emit --pccg scratch_out/pccg-vanilla \
+  --dump <repos>/ge-port-reference/Goldeneye-XBLA-dump/Bean/files \
+  --assign scratch_out/dam_assign.npz --slots scratch_out/slots_final.csv \
+  --rom build-pc/data/ge007.ntsc-final.z64 --imagelist imagelist.u.csv \
+  --rooms all --stage 33 --out scratch_out/pccg_tmp --pack scratch_out/pack_tmp \
+  --maxverts 100000 > scratch_out/emit.log
+python tools_pc/xbla/xbla_rooms.py verify --pccg scratch_out/pccg_tmp --log scratch_out/emit.log
+# install: wipe build-pc/mods/xblarooms/textures/33, copy scratch_out/pack_tmp/textures/33
+# there, copy scratch_out/pccg_tmp/* to build-pc/data/pccg-ntsc-final/
+cd build-pc; GE_BIGDRAM=1 GE_ROOMPOOL=16 ./ge007.x86_64.exe     # headless: + GE_QUITFRAME=600 -level_33
+```
+Wipe `scratch_out/pack_tmp/textures/33` before each emit (stale slot PNGs).
