@@ -526,8 +526,12 @@ def emit_room(seg, ri, P, UV, COL, ORD, slot_of_ord, texinfo, gain, flipv, n64pr
     g = np.array(gain, float)
     for ch in range(3):
         COL[:, :, ch] = np.clip(COL[:, :, ch] * g[ch], 0, 255).astype(np.uint8)
-    ref = (room_om >> 24) or 0x80
-    om_alpha = (room_om & ~0x00000400) | 0x00000400 | (ref << 24)
+    # the room's own combiner / render mode (head), the base of the cutout state
+    cc_w0, cc_w1 = 0xFC26A004, 0x1FFC93FC
+    rm_l = 0x0C182078                                 # G_RM_AA_ZB_OPA_SURF (Dam's common mode)
+    for w in head:
+        if w[0] == 0xFC: cc_w0, cc_w1 = struct.unpack('>II', w)
+        if w[:4] == bytes.fromhex('b900031d'): rm_l = struct.unpack('>I', w[4:8])[0]
     vbuf = bytearray(vbase); dl = bytearray(n64prim or b'') + b''.join(head)
     # XBLA winding does not follow the N64 convention per face (~20% of matched
     # faces are opposite), so draw both sides: G_CLEARGEOMETRYMODE CULL_FRONT|BACK
@@ -541,10 +545,16 @@ def emit_room(seg, ri, P, UV, COL, ORD, slot_of_ord, texinfo, gain, flipv, n64pr
             W, H = info['w'], info['h']
             dl += tw0 + struct.pack('>I', slot_of_ord[info['ord']])
             if alpha and not alpha_swapped:
-                # TODO: a real cutout setup (G_AC_THRESHOLD alone hid all
-                # foliage -- the room combiner's alpha is not TEXEL0). Until
-                # then keep the old write, which the maintainer saw render.
-                dl += b0w0 + struct.pack('>I', om_alpha)
+                # Cutout (G_RM_AA_ZB_TEX_EDGE): the room's render mode plus
+                # CVG_X_ALPHA, so fast3d discards texels with alpha < 0.5; and
+                # the room's colour combiner with the alpha path replaced by
+                # TEXEL0 (cycle 0) -> COMBINED (cycle 1).  The vanilla rooms'
+                # alpha output is SHADE, which is why the old write (and
+                # G_AC_THRESHOLD alone) showed black backgrounds / no foliage.
+                dl += struct.pack('>II', cc_w0 & ~((7 << 12) | (7 << 9)) | (7 << 12) | (7 << 9),
+                                  cc_w1 & ~((7 << 21) | (7 << 18) | (7 << 12) | (7 << 9) | (7 << 3) | 7)
+                                  | (7 << 21) | (7 << 18) | (7 << 12) | (1 << 9) | (7 << 3) | 0)
+                dl += struct.pack('>II', 0xB900031D, rm_l | 0x1000)
                 alpha_swapped = True
             batch, tris = {}, []
 
@@ -601,6 +611,8 @@ def emit_room(seg, ri, P, UV, COL, ORD, slot_of_ord, texinfo, gain, flipv, n64pr
         (alpha if texinfo[o]['alpha'] else opaque)[o].append(k)
     group(sorted(opaque.items()), False)
     group(sorted(alpha.items()), True)
+    if alpha_swapped:   # leave the room's state as its head set it
+        dl += struct.pack('>II', cc_w0, cc_w1) + struct.pack('>II', 0xB900031D, rm_l)
     dl += struct.pack('>II', 0xB8000000, 0)
     return bytes(vbuf), bytes(dl), dict(verts=nv, tris=nt, dropped=dropped, drop_tex=drop_tex, drop_st=drop_st, drop_xyz=drop_xyz,
                                         opaque_tex=len(opaque), alpha_tex=len(alpha), alpha_dl=alpha_swapped)
