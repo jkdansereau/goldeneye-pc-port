@@ -496,7 +496,12 @@ def emit_room(seg, ri, P, UV, COL, ORD, slot_of_ord, texinfo, gain, flipv):
                 nv += n; nt += len(tris)
                 batch.clear(); tris.clear()
             for k in sel:
-                u0 = np.floor(UV[k][:, 0].mean()); v0 = np.floor(UV[k][:, 1].mean())   # centred: s/t may go negative
+                # centre on the nearest whole repeat to the span midpoint, so
+                # |s|,|t| <= (span/2 + 0.5) repeats -- the bound split_fit sizes
+                # for.  floor(mean) pushed tris straddling an integer to ~1.0
+                # repeat (32768 on a 1024 texture) and dropped them.
+                u0 = np.round((UV[k][:, 0].min() + UV[k][:, 0].max()) / 2)
+                v0 = np.round((UV[k][:, 1].min() + UV[k][:, 1].max()) / 2)
                 keys = []
                 bad = False
                 for q in range(3):
