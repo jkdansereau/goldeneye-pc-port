@@ -76,7 +76,7 @@ def emit_room(seg, ri, P, UV, COL, ORD, slot_of_ord, texinfo, gain, flipv, n64pr
 
     DEC = np.zeros(len(ORD), bool) if decal is None else decal
     LIFT = lift_vec(P) * DEC[:, None]
-    cur = [False, False]    # (alpha cc swapped, decal mode) currently in the DL
+    cur = [False, False]    # (alpha cc mode, decal mode) currently in the DL; alpha: False/True(cut-out)/'blend'
 
     def set_state(alpha, decal):
         # Decal (Dab gebeanstage.c): the room's render mode with ZMODE_DEC (bits
@@ -84,13 +84,19 @@ def emit_room(seg, ri, P, UV, COL, ORD, slot_of_ord, texinfo, gain, flipv, n64pr
         nonlocal dl
         if cur == [alpha, decal]: return
         if alpha != cur[0]:
-            if alpha:
+            if alpha == 'blend':
+                # blended pass (Dab): alpha = TEXEL0 * SHADE alpha, no cut
+                dl += struct.pack('>II', cc_w0 & ~((7 << 12) | (7 << 9)) | (1 << 12) | (4 << 9),
+                                  cc_w1 & ~((7 << 21) | (7 << 18) | (7 << 12) | (7 << 9) | (7 << 3) | 7)
+                                  | (7 << 21) | (7 << 18) | (7 << 12) | (7 << 9) | (7 << 3) | 0)
+            elif alpha:
                 dl += struct.pack('>II', cc_w0 & ~((7 << 12) | (7 << 9)) | (7 << 12) | (7 << 9),
                                   cc_w1 & ~((7 << 21) | (7 << 18) | (7 << 12) | (7 << 9) | (7 << 3) | 7)
                                   | (7 << 21) | (7 << 18) | (7 << 12) | (1 << 9) | (7 << 3) | 0)
             else:
                 dl += struct.pack('>II', cc_w0, cc_w1)
-        mode = rm_l | (0x1000 if alpha else 0) | (0x0C00 | 0x20 if decal else 0)
+        # blended: AA_ZB_XLU_SURF (depth tested, no depth write, source alpha over the rest)
+        mode = BLEND_RM if alpha == 'blend' else rm_l | (0x1000 if alpha else 0) | (0x0C00 | 0x20 if decal else 0)
         dl += struct.pack('>II', 0xB900031D, mode)
         cur[:] = [alpha, decal]
 
@@ -168,21 +174,27 @@ def emit_room(seg, ri, P, UV, COL, ORD, slot_of_ord, texinfo, gain, flipv, n64pr
             flush()
 
     opaque = collections.defaultdict(list); alpha = collections.defaultdict(list)
+    blend = collections.defaultdict(list)
     dopaque = collections.defaultdict(list); dalpha = collections.defaultdict(list)
     for k in range(len(ORD)):
         o = int(ORD[k])
         if o < 0 or o not in texinfo:
             dropped += 1; drop_tex += 1; continue
+        if tri_blended(texinfo[o], COL[k]):
+            blend[o].append(k); continue
         d = (dalpha if texinfo[o]['alpha'] else dopaque) if DEC[k] else (alpha if texinfo[o]['alpha'] else opaque)
         d[o].append(k)
     group(sorted(opaque.items()), False)
     group(sorted(alpha.items()), True)
     group(sorted(dopaque.items()), False, True)
     group(sorted(dalpha.items()), True, True)
+    group(sorted(blend.items()), 'blend')
     set_state(False, False)   # leave the room's state as its head set it
     dl += struct.pack('>II', 0xB8000000, 0)
     return bytes(vbuf), bytes(dl), dict(verts=nv, tris=nt, dropped=dropped, drop_tex=drop_tex, drop_st=drop_st, drop_xyz=drop_xyz,
-                                        opaque_tex=len(opaque), alpha_tex=len(alpha), alpha_dl=alpha_swapped, decal_tris=int(DEC.sum()))
+                                        opaque_tex=len(opaque), alpha_tex=len(alpha), blend_tex=len(blend), blend_tris=sum(len(v) for v in blend.values()),
+                                        cut_tris=sum(len(v) for v in alpha.values()) + sum(len(v) for v in dalpha.values()),
+                                        opq_tris=sum(len(v) for v in opaque.values()) + sum(len(v) for v in dopaque.values()), alpha_dl=alpha_swapped, decal_tris=int(DEC.sum()))
 
 
 def rebuild(seg, repl):
@@ -234,6 +246,18 @@ def cmd_analyze(a):
 
 
 FADE_ALPHA = 0xF0        # Dab's gebeanstage.c: a vertex alpha below this fades the triangle
+OPAQUE_ALPHA = 0xF0      # Dab's xblatex.c XBLATEX_OPAQUE_ALPHA: a texel at/above this is opaque
+SOFT_PERCENT = 1         # xblatex.c XBLATEX_SOFT_PERCENT: < 1% opaque texels = soft (glow, glass, haze)
+BLEND_RM = 0x00504958    # G_RM_AA_ZB_XLU_SURF (both cycles)
+
+
+def tri_blended(info, col):
+    """Dab triFades() (+ soft pictures): drawn in the blended pass.  A soft
+    picture always; a picture with alpha when a vertex alpha < FADE_ALPHA.
+    (His `blend` material half needs the material's render state: not ported.)"""
+    if info.get('soft'):
+        return True
+    return bool(info['alpha']) and bool((col[:, 3] < FADE_ALPHA).any())
 
 
 def clamp_cutouts(UV, COL, ORD, room, texinfo):
@@ -357,16 +381,20 @@ def cmd_emit(a):
             texinfo[o] = dict(ord=o, w=sdim[slot_of_ord[o]][0], h=sdim[slot_of_ord[o]][1], alpha=False)
             continue
         img = x360tex.decode(h['gpu'], h['fmt'], h['w'], h['h'], h['swap'], h['mips'])
-        alpha = bool(np.any(img[:, :, 3] < 255)) if img.shape[2] == 4 else False
+        # Dab xblatex.c: alpha = not every texel >= 0xF0; soft = < SOFT_PERCENT % of them opaque
+        opq = int((img[:, :, 3] >= OPAQUE_ALPHA).sum()) if img.shape[2] == 4 else img.shape[0] * img.shape[1]
+        tot = img.shape[0] * img.shape[1]
+        alpha = opq < tot
+        soft = opq * 100 < tot * SOFT_PERCENT
         im = Image.fromarray(img)
         if a.flipimg: im = im.transpose(Image.FLIP_TOP_BOTTOM)
         im.save(os.path.join(tdir, '%04d.png' % slot_of_ord[o]))
         sw, sh = sdim[slot_of_ord[o]]
         a4 = img[:, :, 3] if img.shape[2] == 4 else np.full(img.shape[:2], 255, np.uint8)
-        texinfo[o] = dict(ord=o, w=sw, h=sh, alpha=alpha,   # w/h: dummy tile, the s/t unit
+        texinfo[o] = dict(ord=o, w=sw, h=sh, alpha=alpha, soft=soft,   # w/h: dummy tile, the s/t unit
                           edge=(int(a4[0].mean()), int(a4[-1].mean())))
         print('ordinal', o, '-> slot', slot_of_ord[o], '%dx%d' % (h['w'], h['h']), 'tile %dx%d' % (sw, sh),
-              'alpha' if alpha else 'opaque')
+              'soft' if soft else 'alpha' if alpha else 'opaque')
     if water_ord:
         if len(water_ord) > 1:
             raise SystemExit('emit: %d water pictures; one texnum (%d) can serve only one' % (len(water_ord), WATER_TEXNUM))
@@ -382,6 +410,10 @@ def cmd_emit(a):
         # alpha (~160) is the XBLA shader's blend input, not a cutout
         texinfo[wo] = dict(ord=wo, w=sw, h=sh, alpha=False)
         print('water picture: ordinal', o, '%dx%d' % (h['w'], h['h']), '-> texnum', WATER_TEXNUM, 'tile %dx%d' % (sw, sh))
+    print('texture classes: opaque %d, cut-out %d, soft %d' % (
+        sum(1 for i in texinfo.values() if not i['alpha']),
+        sum(1 for i in texinfo.values() if i['alpha'] and not i.get('soft')),
+        sum(1 for i in texinfo.values() if i.get('soft'))))
     clampv = clamp_cutouts(UV, COL, ORD, room, texinfo)
     print('t-clamped cut-outs (ordinal: v shift):', clampv)
     if a.rooms == 'all':
@@ -439,6 +471,8 @@ def cmd_emit(a):
     with open(os.path.join(a.out, 'manifest.csv'), 'w', newline='') as f:
         w = csv.writer(f); w.writerow(['name', 'offset', 'size'])
         for k, (o, s) in man2.items(): w.writerow([k, o, s])
+    print('tri classes (opaque / cut-out / blended): %d / %d / %d; blended tex-groups %d'
+          % tuple(sum(v.get(k, 0) for v in report.values()) for k in ('opq_tris', 'cut_tris', 'blend_tris', 'blend_tex')))
     print('converted rooms:', sum(1 for v in report.values() if v.get('xbla_tris')),
           'kept n64:', sum(1 for v in report.values() if v.get('kept') == 'n64'),
           'of', len(want), 'wanted; slots used', len(used_ord),
