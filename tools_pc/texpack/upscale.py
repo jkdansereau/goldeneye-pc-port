@@ -11,7 +11,7 @@ recombine, cap the size, write <out>/<texnum>.png and <out>/pack.json.
 Usage:
   python upscale.py --in DIR --out DIR --model MODEL.pth
       [--alpha-model A.pth] [--scale-out-max 2048] [--texnums 100-200,287]
-      [--fp16] [--tile N] [--region ntsc-final] [--name NAME]
+      [--fp16] [--tta] [--tile N] [--region ntsc-final] [--name NAME]
 
 Needs torch, spandrel, pillow, numpy. Model weights are not part of the repo.
 """
@@ -66,16 +66,33 @@ def tiled(m, torch, x, tile, ov=16):
     return out
 
 
-def run_model(m, torch, rgb, fp16, tile):
+def run_model(m, torch, rgb, fp16, tile, tta=False):
     """rgb: HxWx3 float32 0..1 -> (H*s)x(W*s)x3 float32."""
     x = torch.from_numpy(rgb).permute(2, 0, 1)[None].cuda()
     if fp16 and m.supports_half:
         x = x.half()
+
+    def once(t):
+        if tile and max(t.shape[-2:]) > tile:
+            return tiled(m, torch, t, tile)
+        return m(t)
+
     with torch.no_grad():
-        if tile and max(x.shape[-2:]) > tile:
-            y = tiled(m, torch, x, tile)
+        if tta:
+            # x8 self-ensemble: 4 rotations x hflip, inverted and averaged
+            acc = None
+            for flip in (False, True):
+                for k in range(4):
+                    t = torch.flip(x, [3]) if flip else x
+                    y = once(torch.rot90(t, k, [2, 3]))
+                    y = torch.rot90(y, -k, [2, 3])
+                    if flip:
+                        y = torch.flip(y, [3])
+                    y = y.float()
+                    acc = y if acc is None else acc + y
+            y = acc / 8
         else:
-            y = m(x)
+            y = once(x)
     return y.float().clamp(0, 1)[0].permute(1, 2, 0).cpu().numpy()
 
 
@@ -119,14 +136,14 @@ def process(img, models, a):
     if has_alpha:
         rgb = bleed(rgb, alpha)
     up = run_model(models["rgb"], torch, np.ascontiguousarray(rgb),
-                   a.fp16, a.tile)
+                   a.fp16, a.tile, a.tta)
     s = up.shape[0] // p.shape[0]
     if has_alpha:
         size = (up.shape[1], up.shape[0])
         if models["alpha"] is not None:
             a3 = np.repeat(alpha[..., None], 3, 2).astype(np.float32) / 255
             ua = run_model(models["alpha"], torch, np.ascontiguousarray(a3),
-                           a.fp16, a.tile)[..., 0]
+                           a.fp16, a.tile, a.tta)[..., 0]
             ua8 = (ua * 255 + 0.5).astype(np.uint8)
             if ua8.shape[0] != size[1]:
                 ua8 = np.asarray(Image.fromarray(ua8).resize(size, Image.BICUBIC))
@@ -177,6 +194,8 @@ def main():
     ap.add_argument("--alpha-floor", type=int, default=16,
                     help="upscaled alpha below this becomes 0 (default 16)")
     ap.add_argument("--fp16", action="store_true")
+    ap.add_argument("--tta", action="store_true",
+                    help="x8 self-ensemble (4 rot x hflip), ~8x slower")
     ap.add_argument("--tile", type=int, default=0,
                     help="tile size in input px (limits VRAM)")
     ap.add_argument("--region", default="ntsc-final",
