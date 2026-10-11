@@ -86,8 +86,44 @@ def room_n64(seg):
     return out
 
 
+# ------------------------------------------------------------------ XBLA level UV scale
+# A level's UVs are s16 in 1/N of a repeat, N per level.  The only place N is
+# written is the level's shaders (.gpu): a big-endian float literal 1/128 or
+# 1/256; levels with neither are 1/1024 (Dab's ge-bean.md, "HD Dam had no
+# ground ... and every level's UV scale", 2026-09-21).  His per-level table is
+# the fallback and the cross-check.
+UV_TABLE = dict({k: 128 for k in ('dam', 'train')},
+                **{k: 256 for k in ('archives', 'bunker', 'bunker2', 'cavern', 'control', 'cradle', 'depot',
+                                    'facility', 'frigate', 'runway', 'statuepark', 'streets', 'surface')})
+_UV_LIT = {128: b'\x3c\x00\x00\x00', 256: b'\x3b\x80\x00\x00'}
+
+
+def level_uv_scale(c, level):
+    """-> (N, source, {N: aligned literal count}).  source: 'shader' (one
+    literal kind present), 'shader-none' (neither: 1/1024), 'table' (both
+    present), with ' MISMATCH(table N)' when the result and the table differ."""
+    gpu = xs._pool(c, '.gpu')
+    hits = {}
+    for n, lit in _UV_LIT.items():
+        k = gpu.find(lit); cnt = 0
+        while k >= 0:
+            cnt += (k % 4 == 0); k = gpu.find(lit, k + 1)
+        hits[n] = cnt
+    present = [n for n, v in hits.items() if v]
+    table = UV_TABLE.get(level, 1024)
+    if len(present) == 1:
+        n, src = present[0], 'shader'
+    elif not present:
+        n, src = 1024, 'shader-none'
+    else:
+        n, src = table, 'table'
+    if n != table:
+        src += ' MISMATCH(table %d)' % table
+    return n, src, hits
+
+
 # ------------------------------------------------------------------ XBLA triangles with UVs
-def xbla_mesh(path, draws=None):
+def xbla_mesh(path, draws=None, uvscale=1024):
     """Rendergraph walk (same as xbla_spatial.xbla_triangles) but also returns UV + colour per vertex.
     Returns P[N,3,3] f64, UV[N,3,2] f64 (units of one texture repeat), COL[N,3,4] u8 (RGBA), ORD[N]."""
     c = Caff(path)
@@ -114,7 +150,7 @@ def xbla_mesh(path, draws=None):
                 n = size // stride
                 raw = np.frombuffer(gpu, np.uint8, count=n * stride, offset=off).reshape(n, stride)
                 pos = np.frombuffer(raw[:, :12].tobytes(), '>f4').reshape(n, 3).astype(np.float64)
-                uv = np.frombuffer(raw[:, 16:20].tobytes(), '>i2').reshape(n, 2).astype(np.float64) / 1024.0
+                uv = np.frombuffer(raw[:, 16:20].tobytes(), '>i2').reshape(n, 2).astype(np.float64) / float(uvscale)
                 col = raw[:, stride - 4:]            # last 4 bytes: A R G B (verified on samples: ff + rgb)
                 rgba = np.stack([col[:, 1], col[:, 2], col[:, 3], col[:, 0]], 1)
                 r = (pos, uv, rgba)
@@ -660,7 +696,10 @@ def cmd_analyze(a):
     man, big, seg = common(a)
     rooms = room_n64(seg)
     grid, X64, R64, T64 = build_grid(rooms)
-    P, UV, COL, ORD, c = xbla_mesh(os.path.join(a.dump, 'new', 'background', a.level, 'default.bin'))
+    path = os.path.join(a.dump, 'new', 'background', a.level, 'default.bin')
+    uvs, src, hits = level_uv_scale(Caff(path), a.level)
+    print('uv scale 1/%d (%s, literals %s)' % (uvs, src, hits))
+    P, UV, COL, ORD, c = xbla_mesh(path, uvscale=uvs)
     print('xbla new triangles', len(P), 'n64 rooms', len(rooms), 'n64 tris', len(T64))
     room, how = assign(P, rooms, grid, X64, R64)
     np.savez_compressed(a.out, room=room, how=how)
@@ -676,7 +715,10 @@ def cmd_emit(a):
     import PIL.Image as Image
     man, big, seg = common(a)
     rooms = room_n64(seg)
-    P, UV, COL, ORD, c = xbla_mesh(os.path.join(a.dump, 'new', 'background', a.level, 'default.bin'))
+    path = os.path.join(a.dump, 'new', 'background', a.level, 'default.bin')
+    uvs, src, hits = level_uv_scale(Caff(path), a.level)
+    print('uv scale 1/%d (%s, literals %s)' % (uvs, src, hits))
+    P, UV, COL, ORD, c = xbla_mesh(path, uvscale=uvs)
     z = np.load(a.assign)
     room = z['room']
     # XBLA textures actually used by the geometry -> slots (census output).
@@ -779,6 +821,7 @@ def cmd_emit(a):
         report[ri] = st
         print('room', ri, st)
     newseg = rebuild(seg, repl)
+    print('seg bytes: n64 %d -> xbla %d' % (len(seg.d), len(newseg)))
     off, size = man[a.seg]
     pad = (-len(big)) % 16
     out = big + b'\0' * pad
@@ -793,6 +836,36 @@ def cmd_emit(a):
           'kept n64:', sum(1 for v in report.values() if v.get('kept') == 'n64'),
           'of', len(want), 'wanted; slots used', len(used_ord),
           '; n64 tris kept in converted rooms:', sum(v.get('n64_kept', 0) for v in report.values()))
+
+
+def stream_stats(c):
+    """Linear scan of the stage stream: draws per vertex stride, 0x0c records."""
+    data, st = xs._pool(c, '.data'), xs._pool(c, '.stream')
+    ub = lambda b, o: struct.unpack('>I', b[o:o + 4])[0]
+    end = min(ub(st, 4), len(st)); pc = 0x24; vb = 0
+    strides = collections.Counter(); n0c = 0
+    while pc + 4 <= end:
+        tag = ub(st, pc); size, typ = tag >> 16, (tag >> 8) & 0xff
+        if size < 4 or pc + size > len(st): break
+        if typ == 0x2e and size >= 12: vb = ub(st, pc + 8)
+        elif typ == 0x0c: n0c += 1
+        elif typ in (0x01, 0x30) and vb + 4 <= len(data): strides[ub(data, vb)] += 1
+        pc += size
+    return strides, n0c
+
+
+def cmd_levels(a):
+    """Per-level census: UV scale + source, stride-36 (water) draws, 0x0c records."""
+    root = os.path.join(a.dump, 'new', 'background')
+    w = csv.writer(sys.stdout)
+    w.writerow(['level', 'uv_scale', 'source', 'lit128', 'lit256', 'table', 'draws', 'stride36_draws', 'rec0x0c'])
+    for lv in sorted(os.listdir(root)):
+        f = os.path.join(root, lv, 'default.bin')
+        if lv.endswith('_hits') or not os.path.exists(f): continue
+        c = Caff(f)
+        n, src, hits = level_uv_scale(c, lv)
+        strides, n0c = stream_stats(c)
+        w.writerow([lv, n, src, hits[128], hits[256], UV_TABLE.get(lv, 1024), sum(strides.values()), strides.get(36, 0), n0c])
 
 
 def main():
@@ -825,8 +898,9 @@ def main():
                    help='keep N64 tris with no XBLA surface within this distance (0 = replace whole rooms)')
     e.add_argument('--n64keep', type=float, default=0.5, help='keep when the covered sample fraction is below this')
     e.add_argument('--flipv', action='store_true'); e.add_argument('--flipimg', action='store_true')
+    lv = sp.add_parser('levels'); lv.add_argument('--dump', required=True, help='Bean/files directory')
     a = ap.parse_args()
-    {'analyze': cmd_analyze, 'emit': cmd_emit, 'census': cmd_census}[a.cmd](a)
+    {'analyze': cmd_analyze, 'emit': cmd_emit, 'census': cmd_census, 'levels': cmd_levels}[a.cmd](a)
 
 
 if __name__ == '__main__':
