@@ -276,7 +276,8 @@ def vote_all(g, X64, T, X, thr=3.0, ndot=0.7):
         iou = V / np.maximum(Ao + A_tex - V, 1e-9)
         votes = {int(tex_u[j]): float(iou[j]) * 1e6 for j in np.nonzero(V > 0)[0]}
         rec = {int(tex_u[j]): float(V[j] / Ao) for j in np.nonzero(V > 0)[0]}
-        out[int(o)] = dict(votes=votes, rec=rec, total=float(Ao), matched=float(V.max()) if len(V) else 0.0, tris=int(m.sum() // len(BARY)))
+        prec = {int(tex_u[j]): float(V[j] / max(A_tex[j], 1e-9)) for j in np.nonzero(V > 0)[0]}
+        out[int(o)] = dict(votes=votes, rec=rec, prec=prec, total=float(Ao), matched=float(V.max()) if len(V) else 0.0, tris=int(m.sum() // len(BARY)))
     return out
 
 def winners(res, min_share=0.0):

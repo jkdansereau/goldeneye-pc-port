@@ -48,7 +48,7 @@ vertical, bit1 flip horizontal. (Mostly 1 = vertical flip.)
 
 One row per (texnum, set) keeps the best row. Normal/spec maps are skipped at extract time.
 
-## Numbers (reproduce from `xbla_map.csv`; 2697 N64 textures; 3074 rows)
+## Numbers, phase 1 only (superseded by "All-level fusion" below; 2697 N64 textures; 3074 rows)
 
 | set | method | confirmed rows | candidate rows |
 |---|---|---|---|
@@ -109,3 +109,69 @@ Numpy only (own grid hash, no scipy).
 - Verdict: scales to all levels where the level geometry is shared. Needs per-level the stage->bg file map, and for `new\`
   levels the geometry may be rebuilt (Dam new only ~26% shared), so use the IoU filter (>=0.8, recall >=0.5) and keep
   pixel matching as the check. Texnums grouped by identical pixels still need the group expansion of phase 1.
+
+## All-level fusion (`xbla_levels.py`, `xbla_fuse.py`; `xbla_levels.csv`, `xbla_map.csv`)
+
+Run order: `xbla_levels.py` (level map + scale) -> `xbla_match.py ... --raw raw.csv` (phase-1 rows before the
+per-texnum dedupe) -> `xbla_fuse.py vote` (per level, both sets) -> `xbla_fuse.py fuse` (writes `xbla_map.csv` and the
+calibration columns of `xbla_levels.csv`). All paths are arguments.
+
+**Level frames are not identity.** Dam is scale 1, every other level is a uniform scale about the origin (x = s * n64,
+no translation, no axis change): the scale is found from triangle edge-length signatures (centroid offset is ~0) and
+refined by a 1-D overlap search (0.01% steps). `original\` and `new\` share the frame. The N64 bg file is picked by the
+same search (best signature support, then overlap). Overlap = share of 3000 sample points of the XBLA `original\` triangles
+within 3 (XBLA) units of an agreeing N64 triangle; verified when > 90%.
+
+Fusion per (asset, identical-pixel texnum group), signals `spatial` (iou>=0.5 & recall>=0.3), `bridge` (phase-1 b row),
+`pixel` (best-of-8 colour NCC at N64 res >= 0.85, or a phase-1 a/c row >= 0.85), `weak` (anything below):
+- new\ confirmed: spatial winner (iou>=0.8, recall>=0.5) with bridge or pixel agreeing, or spatial alone at iou>=0.9 & recall>=0.7,
+  **and** its pixel NCC >= 0.5 (added after the first spot check, see below); or phase-1 bridge+pixel / c-confirmed rows with no
+  confident spatial winner for a different group (that case demotes to candidate).
+- original\ keeps every phase-1 confirmed row; spatial adds confirmations (winner + pixel >= 0.85 / strong) and upgrades.
+- atlas: new\ ordinal with >= 2 groups each covering >= 25% of it and >= 50% of themselves (recall/precision): all its groups
+  get status `atlas` (score column = pixel NCC, margin = the group's share of the ordinal). No UV splitting.
+- Extra columns: `signals` (`spatial+bridge+pixel` ...), `iou` (spatial IoU of that group, empty if no spatial vote).
+  `method` is `s` when the spatial vote drives the row, else the phase-1 letter. Orientation = best-of-8 pixel orientation
+  when pixel NCC >= 0.6, else the phase-1 orientation, else 1. Levels not voted keep their phase-1 rows unchanged.
+
+| XBLA dir | N64 bg | scale | overlap | calibration agree/total (original\) | new confirmed rows | status |
+|---|---|---|---|---|---|---|
+| archives | arch | 1.8397 | 95% | 44/47 | 5 | ok |
+| aztec | azt | 1.9193 | 95% | 75/75 | 9 | ok |
+| bunker | sev | 4.3197 | 97% | 28/28 | 7 | ok |
+| bunker2 | sevb | 4.3197 | 98% | 29/29 | 13 | ok |
+| cavern | cave | 7.4401 | 91% | 12/12 | 3 | ok |
+| complex | ref | 2.6401 | 94% | 9/9 | 1 | ok |
+| control | arec | 1.2392 | 95% | 44/49 | 21 | ok |
+| cradle | crad | 2.3206 | 98% | 26/26 | 11 | ok |
+| dam | dam | 1.0000 | 99% | 28/30 | 12 | ok |
+| depot | depo | 5.6802 | 94% | 74/76 | 74 | ok |
+| facility | ark | 1.5601 | 97% | 34/37 | 28 | ok |
+| frigate | dest | 2.7196 | 96% | 52/55 | 31 | ok |
+| library | ame | 2.6397 | 94% | 6/6 | 3 | ok |
+| silo | silo | 3.4398 | 97% | 38/40 | 21 | ok |
+| streets | pete | 2.3602 | 95% | 36/37 | 10 | ok |
+| surface | sevx | 4.4241 | 98% | 26/29 | 12 | ok |
+| temple | cryp | 4.2399 | 93% | 7/7 | 0 | ok |
+| train | tra | 5.1202 | 90% | 37/38 | 12 | ok |
+| caves, endofgamejungle, jungle, runway, statuepark | - | - | - | - | - | FAIL: scale/offset search found no support (not retried) |
+| multitemple | dish? | 0.68? | 82% | - | - | FAIL: best pair below 90% (scale looks wrong) |
+
+18 of 24 levels done. Failed levels keep their phase-1 rows. N64 bg files without an XBLA folder (ash, ear, imp, lee, lip, pam,
+rit, sho, wax are empty/unused in the ROM, plus cat/oat/len not paired) were not mapped; "new confirmed rows" counts rows of
+that folder's assets (group-expanded). Dam's N64 geometry is 12214 triangles, a few levels have untextured triangles (no
+G_NOOP texture) which are kept for the overlap test and dropped for voting. Calibration = original\ ordinals whose spatial
+winner passes iou>=0.8 & recall>=0.5 AND which have a phase-1 confirmed row: winner in the row's group. Total 605/630 (96%).
+
+Numbers after fusion (3385 rows; phase 1 had 3074): original confirmed 1517 -> 1747 distinct texnums; **new confirmed 642 -> 707**
+distinct texnums (candidates 573 -> 643 rows, 11 atlas rows). The first fusion draft (no pixel floor) gave 834 but the spot check
+was too poor, see below. Spatial adds +65 new texnums; most `spatial+bridge` agreements without pixel support were wrong because the two
+signals are both positional (the remaster replaced the picture at the same place).
+
+Spot check (new\, non-Dam, rows newly confirmed vs phase 1): draft without the pixel floor, 72 rows in 3 sheets: 5-8 wrong/doubtful
+(7-11%), nearly all `spatial+bridge` with pixel NCC 0.2-0.36 -> tightened with `px_min=0.5`. Re-run: all 63 newly confirmed non-Dam
+rows viewed (3 sheets): 1 clearly wrong (archives tex1523, wood vs granite), 1 doubtful (frigate tex1013) -> error ~2-3% (< 5%).
+Review sheets for the 414 remaining spatial/pixel candidates (18 sheets of 24) are kept outside the repo.
+
+Props / guns / skydome: **skipped.** Voting in model space needs N64 model triangles with texnums (d43 converters) and each XBLA
+model's own scale/frame; not cheap within the budget. Phase-1 bridge stays for those assets.

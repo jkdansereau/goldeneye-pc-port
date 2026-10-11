@@ -234,6 +234,7 @@ def main():
     ap.add_argument('--vanilla', required=True, help='dir with <texnum>.png and index.csv (N64 originals)')
     ap.add_argument('--dump', required=True, help='Bean/files (for rendergraph material order)')
     ap.add_argument('--out', required=True)
+    ap.add_argument('--raw', help='also write every pre-dedupe row (one per asset+method; used by xbla_fuse.py)')
     ap.add_argument('--review', help='dir for candidate/spot-check sheets (outside the repo)')
     ap.add_argument('--theta-a', type=float, default=0.95, help='confirmed score, method a')
     ap.add_argument('--margin-a', type=float, default=0.02)
@@ -386,6 +387,12 @@ def main():
         for x in final:
             w.writerow([x['texnum'], x['asset'], x['orient'], x['method'], x['score'], x['margin'], x['status']])
     print('wrote', a.out, len(final), 'rows')
+    if a.raw:
+        with open(a.raw, 'w', newline='') as f:
+            w = csv.writer(f)
+            w.writerow('texnum asset orient method score margin status'.split())
+            for x in sorted(out, key=lambda x: (x['asset'], x['method'], -x['score'])):
+                w.writerow([x['texnum'], x['asset'], x['orient'], x['method'], x['score'], x['margin'], x['status']])
 
     if a.review:
         make_sheets(a, final, n64, rows)
