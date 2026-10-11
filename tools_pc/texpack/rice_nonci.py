@@ -656,9 +656,12 @@ def main():
             if r is None:
                 continue
             fmt, w, h, cm, pool = r
-            lod = rom[o] & 0x3F
-            sw = n64swap_nonci(pool, w, h, fmt) if (rom[o] >> 7) & 1 and lod > 0 \
-                else pool
+            # D636: the game alt-row-swaps EVERY texture's pool bytes
+            # (texSwapAltRowBytes runs on every level of every texture, D149),
+            # not only those with explicit LODs. Swapping only the explicit-LOD
+            # ones left this census at 17 pack matches; swapping all gives 203,
+            # 122/136 agreeing with the independent joins.
+            sw = n64swap_nonci(pool, w, h, fmt)
             crc = rice_hq(sw, w, h, TEX_GBI_SIZ[fmt], hash_stride(fmt, w))
             wtr.writerow([i, f'{crc:08x}', TEX_GBI_FMT[fmt],
                           TEX_GBI_SIZ[fmt], '', w, h, fmt, cm])

@@ -132,6 +132,33 @@ def enumerate_pack(packroot):
     return out
 
 
+def cmd_nonci(a):
+    """D636: the exact non-CI join. A pack `_all` PNG whose crc#fmt#siz equals
+    a ROM texture's RiceCRC32 (rice_nonci.py census: big-endian riceCRC32_hq
+    over the alt-row-swapped pool bytes) IS that texture's replacement - the
+    key an emulator looks it up by. Writes final gehd_join.csv rows (flat
+    scope); identical-key duplicates in several folders keep the first path."""
+    bykey = collections.defaultdict(list)
+    for r in csv.DictReader(open(a.romnonci, newline="")):
+        bykey["%s#%s#%s" % (r["crc"].lower(), r["fmt"], r["siz"])].append(int(r["texnum"]))
+    claimed = {}
+    for m in enumerate_pack(a.packroot):
+        if m["is_ci"] or m["rel"].startswith("Hacks/"):
+            continue
+        key = "%s#%s#%s" % (m["crc"], m["fmt"], m["siz"])
+        for t in bykey.get(key, []):
+            claimed.setdefault(t, []).append(m["rel"])
+    out = open(a.out, "w", newline="")
+    w = csv.writer(out)
+    w.writerow(["pack_relpath", "texnum", "stage", "method", "confidence", "notes"])
+    for t in sorted(claimed):
+        rels = sorted(claimed[t])
+        note = "" if len(rels) == 1 else "%d same-key pack copies" % len(rels)
+        w.writerow([rels[0], t, "", "exact-crc-nonci", "single", note])
+    out.close()
+    print("exact non-CI join: %d texnums -> %s" % (len(claimed), a.out))
+
+
 def load_romci(csvpath):
     """rice census -> {crc#2#siz: [(texnum, palcrc, w, h), ...]} plus
     {texnum: (crc, palcrc, w, h, fmt, siz)}."""
@@ -728,12 +755,14 @@ def main():
     sp.add_argument("--highmargin", type=float, default=0.35)
     sp.add_argument("--minscore", type=float, default=0.55)
     sp.add_argument("out")
+    sp = sub.add_parser("nonci"); add_root(sp); sp.add_argument("romnonci"); sp.add_argument("out")
     sp = sub.add_parser("assemble")
     sp.add_argument("ci"); sp.add_argument("structural"); sp.add_argument("out")
 
     a = ap.parse_args()
     {"index": cmd_index, "ci": cmd_ci, "precision": cmd_precision,
-     "structural": cmd_structural, "assemble": cmd_assemble}[a.cmd](a)
+     "structural": cmd_structural, "assemble": cmd_assemble,
+     "nonci": cmd_nonci}[a.cmd](a)
 
 
 if __name__ == "__main__":
