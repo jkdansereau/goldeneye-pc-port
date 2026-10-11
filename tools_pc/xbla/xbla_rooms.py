@@ -157,8 +157,11 @@ def xbla_mesh(path, draws=None, uvscale=1024, water=None):
                 p0, u0 = (4, 20) if stride == 36 else (0, 16)
                 pos = np.frombuffer(raw[:, p0:p0 + 12].tobytes(), '>f4').reshape(n, 3).astype(np.float64)
                 uv = np.frombuffer(raw[:, u0:u0 + 4].tobytes(), '>i2').reshape(n, 2).astype(np.float64) / float(uvscale)
-                col = raw[:, stride - 4:]            # last 4 bytes: A R G B (verified on samples: ff + rgb)
-                rgba = np.stack([col[:, 1], col[:, 2], col[:, 3], col[:, 0]], 1)
+                # last 4 bytes: A B G R -- Dab's beanColour() (gebean.c): "Bean stores
+                # the bytes alpha, blue, green, red" (read as ARGB, the sniper's wooden
+                # stock came out blue).  We had read them A R G B: R/B swapped.
+                col = raw[:, stride - 4:]
+                rgba = np.stack([col[:, 3], col[:, 2], col[:, 1], col[:, 0]], 1)
                 r = (pos, uv, rgba, stride == 36)
         cache[desc] = r
         return r
