@@ -1,0 +1,33 @@
+/*
+ * D909 (Rule-2 sign-off, docs/dev/notes/XBLA-ROUND1-PROMPTS.md): the XBLA
+ * every-room gate, the PC-side of Dab's XBLA-only engine path.
+ *
+ * The gate is data, not a build flag: tools_pc/xbla/xbla_rooms.py emit appends
+ * a "xbla-rooms-<stage>" marker blob (magic XRM1: stage, N64 room count, XBLA
+ * mesh bbox diagonal in file units) to the pccg sidecar.  A stage carrying the
+ * marker runs Dab's room behaviours (see the XBLA-ROUND1-PROMPTS.md scope):
+ * draw every room (no portal visibility walk, no room-box culling), a far
+ * plane raised to the stage mesh's bbox diagonal, a room-matrix cache sized to
+ * the level's room count, and room matrices whose translation exceeds s16
+ * held as floats (G_MTX_FLOATS).
+ *
+ * Without the marker (every stock level, and an XBLA level without its rooms
+ * data) everything here is a no-op and the N64 path is untouched.
+ */
+#ifndef XBLAROOMS_H
+#define XBLAROOMS_H
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+int   portXblaRoomsActive(void);  /* marker present for the current stage */
+int   portXblaRoomsCount(void);   /* N64 room count from the marker; 0 if absent */
+float portXblaRoomsMeshDiag(void);/* XBLA mesh bbox diagonal, file units; 0 if absent */
+void  portXblaRoomsTickFar(void); /* Dab gebeanStageTickFar(), marker-driven */
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

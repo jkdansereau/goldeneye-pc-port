@@ -137,6 +137,20 @@ typedef union {
 #define Gfx Gfx_le
 
 /*
+ * G_MTX_FLOATS (D909, the flag in Dab's roomTouchMtx/roomApplyMtx): the
+ * gSPMatrix source is a float matrix (Mtxf, 4x4 floats), not the N64 s15.16
+ * packing (Mtx).  The software RSP (port/fast3d/gfx_pc.cpp gfx_sp_matrix)
+ * copies it straight into its matrix state.  The N64 header reserves only
+ * 0x00-0x04 for the G_MTX flags, so 0x80 is free.  PORT-only: defined here
+ * because port/shim is first on the include path for every port TU and game
+ * TU; the N64 build never sees this file, and no N64 display list can carry
+ * the flag, so every consumer of it is a no-op on the stock path.
+ */
+#ifndef G_MTX_FLOATS
+#    define G_MTX_FLOATS 0x80
+#endif
+
+/*
  * The gDP* display-list macros in the real gbi.h use _SHIFTL/_SHIFTR, which
  * the N64 headers define in PR/mbi.h. A port TU that includes <PR/gbi.h>
  * without <ultra64.h> (e.g. port/src/video.c) never reaches mbi.h; on Linux

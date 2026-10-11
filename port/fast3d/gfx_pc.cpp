@@ -2710,6 +2710,11 @@ static void gfx_sp_matrix(uint8_t parameters, const int32_t* addr) {
     if (addr_bad) {
         memset(matrix, 0, sizeof(matrix));
         matrix[0][0] = matrix[1][1] = matrix[2][2] = matrix[3][3] = 1.0f;
+    } else if (parameters & G_MTX_FLOATS) {
+        /* D909: an XBLA room matrix held as floats (Dab's G_MTX_FLOATS
+         * flag, set by bgroomtrans for room translations past s16) -
+         * the source is an Mtxf, copy it straight in. */
+        memcpy(matrix, addr, sizeof(matrix));
     } else
 #ifndef GBI_FLOATS
     // Original GBI where fixed point matrices are used
