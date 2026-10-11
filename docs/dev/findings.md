@@ -874,6 +874,7 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D630 | **HD-pack stutter in Dam: `import_texture` fetched (and, if evicted, re-decoded) the pack PNG *before* the GL texture-cache lookup, so a texture still resident on the GPU was re-decoded on every import after its CPU copy was evicted - 130 decodes of ~47 files, 82 evictions, worst frame 3.5 s** - ROADMAP #100; `port/src/texpack.c`, `port/include/texpack.h`, `port/fast3d/gfx_pc.cpp`; full `## D630` entry at file tail | FIXED 2026-10-10 (`feat/texpack-perf`): key-only `texpackLookup` before the cache lookup, pixels fetched on a miss; per-file LRU over the 512 MiB budget replaces the 128-slot FIFO; decode-side cap `GE_TEXPACK_MAXDIM` (default 2048, 2x2 alpha-weighted box halving). plus a quadratic IDAT realloc in `pngread.c`, an offline cap (`tools_pc/texpack/pack_cap.py`, `gehd_build.py --maxdim`), and the D615 Fix-1 CI check testing only palette entries the texels use (11 opaque Dam textures incl. the spawn gate had fallen back to vanilla). Dam spawn, 900 frames: 37 decodes, 0 evictions, 0 vanilla fallbacks, worst file 97 ms, worst frame 0.6 s (was 860 ms / 3.5 s). Async/pre-warm decode only if play still hitches |
 | D631 | **HD-pack picture join: the pack art is a repaint at a shifted tile phase (and often featureless grunge), so pixel-aligned NCC finds the exact-CRC answer only 42 % of the time; circular-shift NCC on grey + gradients plus colour statistics reaches 62 % over all ROM textures, 68-79 % level-scoped, and a calibrated pre-select tier is ~97 % right** - ROADMAP #100; `tools_pc/texpack/pack_match.py` (run / apply / calibrate); full `## D631` entry at file tail | BUILT 2026-10-10 (`feat/texpack-perf`): per-level questionnaire with confident matches pre-selected, answer code -> join rows + capped pack PNGs + labels file, `calibrate` refits on all labels. Whole pack: 195 cards (23 pre-selected) in 51 s. Tooling merged from the stale `feature/texpack` worktree (decode-fixed renderer, 125/125 renders pixel-identical) |
 | D635 | **The HD pack's font art IS keyed by the original glyph fingerprint: all 188 Latin glyphs match the pack's UI/Letters filenames (big-endian RiceCRC32_hq, D616) once each row is hashed at the RDP load width `(width+7)&~7`, not the glyph width** - also reopens the D540/D620 "pack hashes its own art" reading for non-CI textures; full `## D635` entry at file tail | MEASURED 2026-10-10 (offline; local-model probe + correction). No port change: fingerprint keying is a v0.7.0 ROADMAP item |
+| D632 | **Exit BSOD 0x119 recurred (2026-10-10) despite D344; the first minidump shows it fires in the kernel's process-exit GPU cleanup (`DXGPROCESS::Destroy` -> `DXGCONTEXT::DestroyContext` -> `VidSchTerminateHwQueue` -> `VidSchiDecrementHwQueueReference`, HAGS on), i.e. on the GL context the port leaves for the kernel to destroy** - `port/fast3d/gfx_sdl2.cpp`, `port/src/video.c`, `port/src/main.c`; full `## D632` entry at file tail | FIX BUILT 2026-10-10 (`fix/d632-exit-teardown`): the atexit handler deletes the GL context and window while the process is alive (only when the render thread parked). Not run-verified (game runs on hold); maintainer exit checks owed |
 
 Phase 2 replaced the Phase-1 demo loop with the real `mainproc()` on real OS
 threads, compiled GE's real `src/sched.c`, and brought in PD's fast3d software
@@ -21930,3 +21931,65 @@ for non-CI textures.
 non-CI census with the loaded tile's width/stride, then decide whether the
 port adds a fingerprint fallback (for textures without a texnum, or without a
 texnum match).
+## D632: exit BSOD 0x119 again - the kernel's process-exit GPU cleanup, not the game's quit ordering
+
+**Status:** FIXED 2026-10-10 on `fix/d632-exit-teardown` (off
+`release/v0.7.0`); port-only. Exit paths live-verified (addendum below).
+
+**Report.** The maintainer exited the game (texpack build, manual play
+session); the PC bugchecked 0x119 VIDEO_SCHEDULER_INTERNAL_ERROR, P1 0x3000,
+and rebooted (20:30). The game log ends in NUL padding (OS went down before
+its file cache was flushed). Same bugcheck as D344.
+
+**Evidence (first readable minidump, `!analyze -v`).** Process
+`ge007.x86_64.exe`; failure bucket
+`0x119_3000_UNKNOWN_dxgmms2!VidSchiDecrementHwQueueReference`. Stack, top
+down: `watchdog!WdLogEvent5_WdCriticalError` <- `dxgmms2!VidSchiDecrementHwQueueReference`
+<- `VidSchTerminateHwQueue` <- `dxgkrnl!DXGHWQUEUE::DestroyCoreState` <-
+`DXGCONTEXT::DestroyContext` <- `DXGDEVICE::DestroyDevice` <-
+`DXGPROCESS::Destroy` <- `DxgkProcessNotify` <- `nt!PspExitProcess` <-
+`NtTerminateProcess`. No game frame on the stack: the game had already
+exited; the kernel was destroying the GPU device and the hardware queues
+(hardware-accelerated GPU scheduling) that the process left behind, and its
+queue reference count was inconsistent. dxgkrnl 10.0.19041.7725,
+nvlddmkm 2026-09-04.
+
+**Why D344 did not cover it.** D344 makes the render thread `glFinish` and
+unbind the context at a frame boundary, then `exit(0)`. The context itself
+(and the window) were never destroyed, so every exit still handed the GL
+device + hardware queues to the kernel's process-exit cleanup - the path that
+faulted.
+
+**Fix.** `portAtExit` (after the window state and config are saved, before any
+D443 relaunch) calls `videoTeardownForExit()`: if the render thread parked,
+`gfx_sdl_teardown_for_exit()` deletes the GL context (`SDL_GL_DeleteContext`)
+and destroys the window while the process is alive, so the driver retires its
+queues through the normal context-destruction path. On a park timeout the
+teardown is skipped (the render thread may still be inside the driver);
+logged either way (`video: GL context and window destroyed` /
+`video: render not parked; GL teardown skipped`).
+
+**Confidence: medium.** The dump pins the faulting path to process-exit
+destruction of leftover GPU state, and the fix removes that state first; but
+the bugcheck is intermittent and is ultimately a driver/OS fault (HAGS queue
+refcount), so only exits without a bugcheck over time will show whether it
+holds. Workaround if it recurs: Windows Settings -> Display -> Graphics ->
+hardware-accelerated GPU scheduling off.
+
+**Verification owed (maintainer, when runs resume):** a few normal exits
+(menu Quit, window close, Alt+F4); each log should end with `video: exiting
+(render parked ...)` followed by `video: GL context and window destroyed`.
+
+**Addendum (2026-10-10, first live exits).** Menu Quit: `render parked after
+3 ms` -> `GL context and window destroyed`, no bugcheck. Window close:
+`render idle after 0 ms` -> `render not parked; GL teardown skipped` - the
+host's wait loop (D344) only waited while a frame was in progress, so a quit
+landing between frames exited before the render thread parked and the
+context still fell to the kernel. Fixed: the host waits for the park itself
+(bounded by QUIT_WAIT_MS); the next frame start parks instead of drawing, so
+it costs about one frame. **Re-checked 2026-10-10 (maintainer, integration
+build):** window close `render parked after 21 ms`, Alt+F4 `render parked
+after 6 ms`, each followed by `GL context and window destroyed`; no bugcheck /
+unexpected-shutdown events. All three exit paths now tear down in-process.
+Whether this removes the bugcheck for good can only show over time (it was
+intermittent); HAGS off remains the fallback.

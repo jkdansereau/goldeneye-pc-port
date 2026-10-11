@@ -461,6 +461,25 @@ extern "C" void gfx_sdl_park_for_exit(void) {
     }
 }
 
+/* D632: host thread, at exit, after the render thread has parked (context
+ * unbound everywhere, GPU drained by gfx_sdl_park_for_exit). Delete the GL
+ * context and the window while the process is still alive, so the driver
+ * retires its hardware queues through the normal path. Left alone, they are
+ * destroyed by the kernel inside process teardown (DXGPROCESS::Destroy ->
+ * DXGCONTEXT::DestroyContext -> VidSchTerminateHwQueue), which is exactly
+ * where the 0x119 bugcheck of 2026-10-10 fired (minidump, HAGS on). */
+extern "C" void gfx_sdl_teardown_for_exit(void) {
+    if (ctx) {
+        SDL_GL_MakeCurrent(NULL, NULL);   // host never holds it after init; harmless
+        SDL_GL_DeleteContext(ctx);
+        ctx = NULL;
+    }
+    if (wnd) {
+        SDL_DestroyWindow(wnd);
+        wnd = NULL;
+    }
+}
+
 /* Release the GL context from the calling (host main) thread. WGL only allows
  * a context to be current on one thread at a time, and while another thread
  * still holds it, wglMakeContextCurrent fails with "The requested resource is
