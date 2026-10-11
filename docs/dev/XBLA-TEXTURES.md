@@ -75,3 +75,37 @@ tightening): about 2-3 doubtful of 96 (eye-variant textures; one redraw), error 
 - Phase 2: runtime loader reads the user's `new\` CAFFs from a drop-in dir, decodes with the same
   routines (port x360tex.py to C), applies `orient`, and registers the HD image under the N64
   texnum via the existing texture-pack path. Ship only `xbla_map.csv`.
+
+## Spatial voting (Dam spike, `xbla_spatial.py`)
+
+Map by geometry instead of pixels: N64 room triangles (ROM bg room DLs: G_VTX + G_TRI4, texnum from the
+`G_NOOP` texture command, vertices = s16 + room position) against XBLA rendergraph triangles (stream records
+`0x2e` vertex buffer / `0x2d` material / `0x01` draw, prim 4 list, 5 fan, 13 quad list; index-buffer rows found by
+shape in `.data`; stride 24/32 vertices, big-endian float xyz at +0).
+Run: `xbla_spatial.py --repo <port checkout with data/*.z64> --dump <Bean/files> --cache <extract cache> --map xbla_map.csv --out <dir>`.
+Numpy only (own grid hash, no scipy).
+
+- Triangles: N64 12185 (74 texnums, 12214 before dropping untextured); XBLA original 11903, new 90444.
+- Alignment: **identity** (scale 1, no axes swap, no translation). `original\` Dam bounds equal the N64 bounds exactly;
+  96.7% of sample points lie within 3 units of an agreeing N64 triangle. `new\` keeps the same frame (scale scan 0.25-4
+  and all 48 axis permutations/flips: only identity scores) but only ~26% of its samples coincide: the rest is remodelled or
+  extra geometry (90k triangles, extents +-12k vs +-7k). No ICP was needed.
+- Nearest-triangle area vote: 17/18 on phase-1 confirmed `a` rows, but every real disagreement is a **coplanar decal**
+  (grass, red/white stripes, grate over a wall): the wall wins. Fix = `--method iou` (default): every agreeing triangle within
+  3 units votes its texnum, winner = IoU of (XBLA area of the ordinal) vs (N64 area of the texnum).
+- Calibration, `original\`, IoU: **18/18 confirmed rows agree** (100%), 15/16 candidate rows agree; the single
+  disagreement (ord 54, window frame) has recall 0.04 and is rejected by the filter. 69 of 71 ordinals get a winner; 59
+  pass `iou>=0.8 & recall>=0.5` (31 of them have no phase-1 row). Phase 1 held 34 Dam original rows; spatial adds ~31.
+- `new\` (68 ordinals): 5/6 confirmed agree, 2/15 candidates agree. 14 disagreements viewed (sheet): at `iou>=0.8` spatial is
+  right in the visible cases (ord 1, 19, 23, 26, 27, 28: phase-1 candidates showed a mountain, wood, a lamp, a grate);
+  at `iou<0.5` (ords 0, 17, 31, 35, 41, 42, 51, 55) it is unreliable (new geometry, partial overlap) and phase 1 is
+  no better. New mappings phase 1 lacked: 23 at `iou>=0.8, recall>=0.5`, ~20 look right by eye (3 doubtful:
+  ords 5, 36, 29-ish colour). Proposal list: `dam_proposed.csv` (kept outside the repo).
+- Atlases: 3 ordinals in original, 9 in new have a second texnum above 20% IoU-share (decal layers or atlas): per-triangle UV
+  would be needed to split them; not attempted.
+- Name hashes (`_0xXXXXXXXX`): CRC32, FNV-1/1a, djb2 (+xor), one-at-a-time, sdbm over ~465k candidate strings
+  (folder/file names under `files\`, xex strings; case, extensions, path prefixes): only 4 hits, all chance collisions
+  on garbage strings (expected ~4 for 3591 targets). Not a plain 32-bit string hash of those names.
+- Verdict: scales to all levels where the level geometry is shared. Needs per-level the stage->bg file map, and for `new\`
+  levels the geometry may be rebuilt (Dam new only ~26% shared), so use the IoU filter (>=0.8, recall >=0.5) and keep
+  pixel matching as the check. Texnums grouped by identical pixels still need the group expansion of phase 1.
