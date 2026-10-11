@@ -422,6 +422,9 @@ def emit_room(seg, ri, P, UV, COL, ORD, slot_of_ord, texinfo, gain, flipv):
     ref = (room_om >> 24) or 0x80
     om_alpha = (room_om & ~0x00000400) | 0x00000400 | (ref << 24)
     vbuf = bytearray(); dl = bytearray(b''.join(head))
+    # XBLA winding does not follow the N64 convention per face (~20% of matched
+    # faces are opposite), so draw both sides: G_CLEARGEOMETRYMODE CULL_FRONT|BACK
+    dl += struct.pack('>II', 0xB6000000, 0x00003000)
     nv = nt = 0; dropped = 0; drop_tex = drop_st = drop_xyz = 0; alpha_swapped = False
 
     def group(tns, alpha):
