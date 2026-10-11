@@ -44,9 +44,10 @@ Mtx roomMatrices[AMT300];
  * was 120/200 slots and Dam's 136 rooms overflowed it in 2P).  GE's static
  * AMT300 (300 NTSC) covers 1P but a two-player stage keeps up to four
  * overlapping sets (each player's current set + the previous set, which
- * ages out over two updateRoomStatusFlags ticks), so 2P Dam (4 x 137 = 548)
- * would silently fall back to slot 0 (findAvailableRoomIndex) and drop the
- * far rooms.
+ * ages out over two updateRoomStatusFlags ticks), so 2P Dam
+ * ((getMaxNumRooms()+1) x 2 x 2 = 552 live with the 137-room XBLA matrix;
+ * the pre-probe 548 assumed the marker's 136-room count) would silently
+ * fall back to slot 0 (findAvailableRoomIndex) and drop the far rooms.
  *
  * The four cache arrays above stay the backing store: the pointers default
  * to them, and roomMtxEnsureCap() (called from initializeRoomData, the GE

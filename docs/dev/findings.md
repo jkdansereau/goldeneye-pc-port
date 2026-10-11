@@ -22099,8 +22099,22 @@ Four behaviours, all gated on the current stage carrying the marker
    Dab commit 3f725cfff `roomsReset`): the four static `AMT300` cache
    arrays become pointer aliases with `roomMtxEnsureCap()` (bump-only
    malloc, live-slot carry-over) called from `initializeRoomData()` with
-   `(getMaxNumRooms()+1) x 2 x players` (2P Dam = 548 > 300). Gate off:
-   static backing, cap 300, no allocation.
+   `(getMaxNumRooms()+1) x 2 x players` (2P Dam = 552 > 300 live with
+   `getMaxNumRooms()` = 137 — the pre-probe 548/274 pair assumed the
+   marker's 136-room count). Gate off: static backing, cap 300, no
+   allocation. **D909-2P verification (2026-10-11, the `GE_XRMDEBUG`
+   probe + the `GE_FORCE2P` harness):** init-side sizing is proven live —
+   the forced 2P Dam probe prints `init players=2 wanted=552 cap=552
+   heap=yes`. 2P Dam gameplay itself is **unreachable in the retail asset
+   set**: `Ump_setupdamZ` is absent (Dam is the 1P-only MP stage — the
+   commented-out `multi_stage_setups` row — and the ROM's 13 MP setup
+   files exclude it, dam/depot/dest/run), so a forced 2P Dam load
+   segfaults in `bossMainloop → lvlStageLoad → proplvreset2` (the
+   missing-file index-0 fallback walks a stale allocation). Faithful
+   decomp behaviour for a config the retail ROM never ships — not a port
+   bug. Shipping the decomp-source `assets/obseg/setup/Ump_setupdamZ.c`
+   (a pccg manifest row) is owed (ROADMAP §5c); until it lands the
+   end-of-run heap tail (`maxSlot > 300`) stays unverified.
 4. **Float room matrices** (`src/game/bgroomtrans.c` +
    `port/fast3d/gfx_pc.cpp` + `port/shim/PR/gbi.h`, Dab
    `roomTouchMtx`/`roomApplyMtx`, room.c:156/192): a room translation
