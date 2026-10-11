@@ -13,6 +13,11 @@ file bgroomtrans.c
 #include "xblarooms.h"
 extern float fabsf(float);
 extern void *malloc(unsigned long long size);
+/* D909-2P probe (GE_XRMDEBUG) diagnostics. */
+extern void osSyncPrintf(const char *fmt, ...);
+extern char *getenv(const char *name);
+extern int  atexit(void (*func)(void));
+extern void free(void *ptr);
 #endif
 
 #ifdef VERSION_EU
@@ -107,6 +112,64 @@ static void roomMtxEnsureCap(s32 wanted)
 #define roomIndices s_roomIndices
 #define roomOwners s_roomOwners
 #define roomMatrices s_roomMatrices
+
+/* D909-2P probe (GE_XRMDEBUG, tooling - not Rule-2 scope): report the room-
+ * matrix cache sizing after initializeRoomData() and, at end-of-run, how many
+ * distinct slots were ever allocated (max index + count).  Pure diagnostic:
+ * every effect is gated on GE_XRMDEBUG; unset => no buffer, no atexit, no
+ * behavior change. */
+static int  s_xrmDbgOn = -1;   /* -1 unread, 0 off, 1 on */
+static int  s_xrmDbgAtexit;
+static s32  s_xrmMaxSlot;      /* highest slot ever assigned (-1 = none) */
+static int  s_xrmDistinct;     /* distinct slots ever assigned */
+static u8  *s_xrmUsed;        /* per-slot "ever assigned" set (cap-sized) */
+static s32  s_xrmUsedCap;
+static s32  s_xrmCap;         /* roomMtxCap() at last initializeRoomData */
+static int  s_xrmHeap;        /* cache is heap-backed (cap > AMT300) */
+
+static int xrmDbgFlag(void)
+{
+    if (s_xrmDbgOn < 0)
+        s_xrmDbgOn = (getenv("GE_XRMDEBUG") != NULL) ? 1 : 0;
+    return s_xrmDbgOn;
+}
+
+static void xrmDbgAtExit(void)
+{
+    osSyncPrintf("XRMDEBUG: end-of-run cap=%d heap=%s maxSlot=%d distinct=%d\n",
+                 s_xrmCap, s_xrmHeap ? "yes" : "no", s_xrmMaxSlot, s_xrmDistinct);
+}
+
+static void xrmDbgNoteSlot(s32 slot)
+{
+    if (!xrmDbgFlag() || slot < 0 || s_xrmUsed == NULL || slot >= s_xrmUsedCap)
+        return;
+    if (!s_xrmUsed[slot]) { s_xrmUsed[slot] = 1; s_xrmDistinct++; }
+    if (slot > s_xrmMaxSlot)
+        s_xrmMaxSlot = slot;
+}
+
+static void xrmDbgAfterInit(s32 wanted, s32 players)
+{
+    if (!xrmDbgFlag())
+        return;
+    s_xrmCap  = roomMtxCap();
+    s_xrmHeap = (roomMtxCap() > AMT300);
+    if (s_xrmUsed == NULL || s_xrmUsedCap < s_xrmCap) {
+        free(s_xrmUsed);
+        s_xrmUsed = (u8 *)malloc(s_xrmCap);
+        s_xrmUsedCap = s_xrmCap;
+    }
+    if (s_xrmUsed) {
+        memset(s_xrmUsed, 0, s_xrmCap);
+        s_xrmMaxSlot  = -1;
+        s_xrmDistinct = 0;
+    }
+    if (!s_xrmDbgAtexit)
+        s_xrmDbgAtexit = (atexit(xrmDbgAtExit) == 0) ? 1 : 0;
+    osSyncPrintf("XRMDEBUG: init players=%d wanted=%d cap=%d heap=%s\n",
+                 players, wanted, s_xrmCap, s_xrmHeap ? "yes" : "no");
+}
 #endif
 
 #ifndef PORT
@@ -123,14 +186,16 @@ static void roomMtxEnsureCap(s32 wanted)
 void initializeRoomData(void)
 {
     int i;
-
 #ifdef PORT
+    s32 xrmPlayers = getPlayerCount();
+    s32 xrmWanted  = (getMaxNumRooms() + 1) * 2 * (xrmPlayers > 1 ? xrmPlayers : 1);
+
     /* D909 behaviour 3: size the cache to the level's room count.  One
      * player keeps two overlapping sets, two players up to four: see the
      * block above.  No-op (static cap, no allocation) when the stage has
      * no xbla-rooms marker. */
     if (portXblaRoomsActive())
-        roomMtxEnsureCap((getMaxNumRooms() + 1) * 2 * (getPlayerCount() > 1 ? getPlayerCount() : 1));
+        roomMtxEnsureCap(xrmWanted);
 #endif
 
     for (i=0; i<getPlayerCount(); i++)
@@ -152,6 +217,9 @@ void initializeRoomData(void)
     {
         g_BgRoomInfo[i].field_36 = -1;
     }
+#ifdef PORT
+    xrmDbgAfterInit(xrmWanted, xrmPlayers);
+#endif
 }
 
 
@@ -180,6 +248,9 @@ void assignRoomIndexToRoomID(int mtx,int room)
 
     g_BgRoomInfo[room].field_36 = mtx;
     roomIndices[mtx] = room;
+#ifdef PORT
+    xrmDbgNoteSlot(mtx);
+#endif
 }
 
 
