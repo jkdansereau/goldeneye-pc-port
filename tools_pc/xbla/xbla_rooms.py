@@ -549,10 +549,10 @@ def cmd_emit(a):
                 adj[lst[i]].add(lst[j]); adj[lst[j]].add(lst[i])
     color = {}
     for o in used_ord:
-        c = 0
-        while c in {color[n] for n in adj[o] if n in color}:
-            c += 1
-        color[o] = c
+        k = 0
+        while k in {color[n] for n in adj[o] if n in color}:
+            k += 1
+        color[o] = k
     if max(color.values()) >= len(slots):
         raise SystemExit('emit: co-occurring ordinals need %d slots, census gave %d'
                          % (max(color.values()) + 1, len(slots)))
