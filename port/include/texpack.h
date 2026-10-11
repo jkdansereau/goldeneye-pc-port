@@ -71,6 +71,17 @@ void texpackMarkVanilla(int texnum);
  * a pack is selected. */
 void texpackFrameStart(void);
 
+/* D637: fingerprint keying for textures without a texture number (the
+ * menu/HUD font). A pack may carry files named the emulator way,
+ * GOLDENEYE#<crc>#<fmt>#<siz>[#<pal>]_<sfx>.png, anywhere under <pack>/fp/.
+ * texpackRiceCrc computes the key over the loaded texels (N64 byte order,
+ * bpl bytes per row, rowstride between rows); texpackFpReplacement returns
+ * the decoded image for (crc, G_IM_FMT, G_IM_SIZ) or NULL. Render thread. */
+uint32_t texpackRiceCrc(const uint8_t *src, uint32_t bpl, uint32_t height, uint32_t rowstride);
+int texpackFpCount(void);
+const uint8_t *texpackFpReplacement(uint32_t crc, int fmt, int siz,
+                                    int *outWidth, int *outHeight, int *outOpaque);
+
 /* "1" while a pack is selected, "0" otherwise (log/diagnostic helper). */
 int texpackEnabled(void);
 

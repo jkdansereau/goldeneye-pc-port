@@ -875,6 +875,8 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D631 | **HD-pack picture join: the pack art is a repaint at a shifted tile phase (and often featureless grunge), so pixel-aligned NCC finds the exact-CRC answer only 42 % of the time; circular-shift NCC on grey + gradients plus colour statistics reaches 62 % over all ROM textures, 68-79 % level-scoped, and a calibrated pre-select tier is ~97 % right** - ROADMAP #100; `tools_pc/texpack/pack_match.py` (run / apply / calibrate); full `## D631` entry at file tail | BUILT 2026-10-10 (`feat/texpack-perf`): per-level questionnaire with confident matches pre-selected, answer code -> join rows + capped pack PNGs + labels file, `calibrate` refits on all labels. Whole pack: 195 cards (23 pre-selected) in 51 s. Tooling merged from the stale `feature/texpack` worktree (decode-fixed renderer, 125/125 renders pixel-identical) |
 | D635 | **The HD pack's font art IS keyed by the original glyph fingerprint: all 188 Latin glyphs match the pack's UI/Letters filenames (big-endian RiceCRC32_hq, D616) once each row is hashed at the RDP load width `(width+7)&~7`, not the glyph width** - also reopens the D540/D620 "pack hashes its own art" reading for non-CI textures; full `## D635` entry at file tail | MEASURED 2026-10-10 (offline; local-model probe + correction). No port change: fingerprint keying is a v0.7.0 ROADMAP item |
 | D632 | **Exit BSOD 0x119 recurred (2026-10-10) despite D344; the first minidump shows it fires in the kernel's process-exit GPU cleanup (`DXGPROCESS::Destroy` -> `DXGCONTEXT::DestroyContext` -> `VidSchTerminateHwQueue` -> `VidSchiDecrementHwQueueReference`, HAGS on), i.e. on the GL context the port leaves for the kernel to destroy** - `port/fast3d/gfx_sdl2.cpp`, `port/src/video.c`, `port/src/main.c`; full `## D632` entry at file tail | FIX BUILT 2026-10-10 (`fix/d632-exit-teardown`): the atexit handler deletes the GL context and window while the process is alive (only when the render thread parked). Not run-verified (game runs on hold); maintainer exit checks owed |
+| D636 | **Non-CI pack textures ARE fingerprint-keyed: the D617/D620 census only alt-row-swapped explicit-LOD textures, but the game swaps every texture (D149); swapping all gives 203 exact non-CI joins (was 17), and those overrule 30 picture-join picks (near-identical variants on the wrong texnum, e.g. 948/949, 35/36, 284/307)** - `tools_pc/texpack/rice_nonci.py`, `gehd_join.py nonci`, `gehd_join.csv` (+203 rows); full `## D636` entry at file tail | FIXED 2026-10-10 (`feat/texpack-fp`): exact join 256 CI + 203 non-CI = 459 texnums; local pack rebuilt exact-first (511 files) |
+| D637 | **Fingerprint fallback in the loader: a texture with no texture number is keyed by RiceCRC32 over its loaded texels and replaced from `<pack>/fp/GOLDENEYE#crc#fmt#siz...png` - brings in the menu/HUD font (188 glyphs, D635)** - `port/src/texpack.c`, `port/fast3d/gfx_pc.cpp`, `tools_pc/texpack/gehd_build.py --fp`; full `## D637` entry at file tail | BUILT 2026-10-10 (`feat/texpack-fp`); C CRC == Python on 80 ROM glyphs; not run-verified (game runs on hold) |
 
 Phase 2 replaced the Phase-1 demo loop with the real `mainproc()` on real OS
 threads, compiled GE's real `src/sched.c`, and brought in PD's fast3d software
@@ -21993,3 +21995,67 @@ after 6 ms`, each followed by `GL context and window destroyed`; no bugcheck /
 unexpected-shutdown events. All three exit paths now tear down in-process.
 Whether this removes the bugcheck for good can only show over time (it was
 intermittent); HAGS off remains the fallback.
+
+## D636: the non-CI fingerprint join was one swap rule away - 203 exact joins, and they correct the picture join
+
+**Status:** FIXED 2026-10-10 on `feat/texpack-fp` (off `release/v0.7.0`);
+tools + join table only, no port change. Follows D635.
+
+**Cause of the old 0/17.** `rice_nonci.py` (D617) hashed the alt-row-swapped
+pool only for textures with explicit LODs; everything else was hashed
+unswapped. The game runs `texSwapAltRowBytes` on every level of every texture
+(D149), so the RDP - and an emulator's fingerprint - always sees swapped
+rows. With the swap applied to every texture the census (953 non-CI
+textures) matches **203** texnums against the pack's `crc#fmt#siz` keys (17
+before). The load-width variant tested alongside made no difference here
+(unlike the font, D635). D540/D620's "the pack hashes its own re-encoded art"
+reading was wrong for the same reason D635's first probe was: an emulator
+looks a replacement up by the original texture's fingerprint.
+
+**Cross-check.** Of the 203, 136 had an independent picture/vision/maintainer
+join: 122 agree, 14 disagree. Every disagreement is a near-identical variant
+on the wrong texnum (35<->36, 284<->307, 145/146, 948/949, 1088/1089,
+440/441, 715/716, ...): a 32-bit CRC + format key cannot produce a neat swap
+of two siblings, so the picture join was wrong. Rebuilding the local pack
+exact-first dropped 30 picture picks whose image is exactly another
+texture's; 61 matcher labels (D631) were corrected to the exact owner.
+
+**Result.** `gehd_join.csv` now carries 459 exact rows (256 CI + 203 non-CI,
+method `exact-crc-nonci`), built by `gehd_join.py nonci <packroot>
+<rice_nonci.csv> <out>`. Local pack: 511 texnums (459 exact + 52 picture
+picks that no exact join contradicts). Lesson for the join: run the
+fingerprint join first and use picture matching only for what it cannot key
+(it has no reach into textures whose pack art is keyed by a different load).
+
+## D637: fingerprint fallback for textures without a texture number (the font)
+
+**Status:** BUILT 2026-10-10 on `feat/texpack-fp`; port-only, inert unless
+the selected pack has an `fp/` folder. Not run-verified (game runs on hold,
+D632): the first launch should show the HD font in the menus and HUD.
+
+**Loader** (`port/src/texpack.c`). `texpackInit` also scans
+`<pack>/fp/` (recursively, a few levels) for files named
+`GOLDENEYE#<crc>#<fmt>#<siz>...png`, adds them to the file table under a
+stage of their own (never matched by a texnum lookup; same decode cache,
+2048 cap and LRU as every pack file) and builds a sorted key index
+(crc, G_IM_FMT, G_IM_SIZ; first file wins per key). `texpackRiceCrc` is the
+GlideHQ/RT64 RiceCRC32 (big-endian words, word hash carried into the row
+end); checked equal to the Python implementation (`font_key_probe.py`,
+`rice_hq`) on 80 glyphs read from the ROM font banks.
+
+**Renderer** (`import_texture`). After a texture-cache miss, a texture with
+no registered texture number and a non-CI format is fingerprinted: row bytes
+= the render tile's line (`(width+7)&~7` bytes for the I8 font, the D635
+match condition), height = the tile's, row stride = the full image line for
+a LoadTile window, else the row; bytes in N64 order via
+`gfx_tex_normalize_source`, clamped to the loaded extent. A hit uploads the
+pack image under the vanilla cache key (so it is computed once per cache
+entry) through the same path as texnum replacements, including the D615
+transparency rules. Textures that have a texture number are untouched.
+
+**Builder.** `gehd_build.py --fp [folders]` copies pack folders under
+`fp/` keeping their names (default `UI/Letters`, the font). The authoring
+guide documents `fp/`.
+
+**Not covered yet:** paletted (CI) textures without a texture number (their
+emulator key also carries a palette CRC).

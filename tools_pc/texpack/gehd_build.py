@@ -56,6 +56,11 @@ def main():
     ap.add_argument("--dry-run", action="store_true", help="report, copy nothing")
     ap.add_argument("--maxdim", type=int, default=DEFAULT_MAXDIM,
                     help="halve images larger than this on copy (0 = no cap; D630)")
+    ap.add_argument("--fp", nargs="*", default=["UI/Letters"],
+                    help="pack sub-folders copied under <pack>/fp/ with their emulator "
+                         "names, for fingerprint lookup of textures without a texture "
+                         "number (D637; default: the font, UI/Letters). Pass --fp with "
+                         "no folders to skip.")
     a = ap.parse_args()
     if not a.packroot:
         ap.error("--packroot (or GE_TEXPACK_SRC) is required: the pack root "
@@ -135,6 +140,25 @@ def main():
         capped += src_wh != dst_wh
         written += 1
     print("wrote %d PNGs into %s (%d capped at %d)" % (written, dest_root, capped, a.maxdim))
+
+    # --- D637: fingerprint-keyed files (names kept), e.g. the font
+    fp_written = 0
+    for folder in a.fp:
+        src_dir = os.path.join(a.packroot, folder.replace("/", os.sep))
+        for dp, _d, files in os.walk(src_dir):
+            for fn in files:
+                if not (fn.upper().startswith("GOLDENEYE#") and fn.lower().endswith(".png")):
+                    continue
+                rel = os.path.relpath(os.path.join(dp, fn), a.packroot)
+                dst = os.path.join(dest_root, "fp", rel)
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                if os.path.isfile(dst) and not a.force:
+                    continue
+                cap_file(os.path.join(dp, fn), dst, a.maxdim)
+                fp_written += 1
+    if a.fp:
+        print("wrote %d fingerprint-named PNGs under %s (from %s)"
+              % (fp_written, os.path.join(dest_root, "fp"), ", ".join(a.fp)))
     if skipped_existing:
         print("left %d existing files untouched (re-run --force to replace):"
               % len(skipped_existing))

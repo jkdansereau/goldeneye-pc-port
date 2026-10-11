@@ -58,14 +58,19 @@ you can pre-apply the same cap to the files:
 
     python tools_pc/texpack/pack_cap.py <packdir> [--maxdim 2048]
 
+## Textures without a texture number (the font)
+
+The menu/HUD font is not in the texture table, so a `<texnum>.png` cannot
+name it. Put such art under `data/texpacks/<name>/fp/` (any sub-folders)
+with the emulator-style name `GOLDENEYE#<crc>#<fmt>#<siz>[#<pal>]_<sfx>.png`:
+the loader fingerprints each texture that has no number as it is loaded
+(RiceCRC32 over the loaded texels, the key Rice/GLideN64/RT64 packs use) and
+uses the file with that key. `gehd_build.py` copies the community pack's
+`UI/Letters` there by default (`--fp`). Paletted (CI) textures are not
+fingerprint-keyed yet.
+
 ## What cannot be replaced this way
 
-Replacement is keyed on the game's texture table. Anything the game does not
-load through it is untouched by packs:
-
-- the menu / HUD **font glyphs** (the on-screen text);
-- other art drawn directly from data in the program rather than by texture
-  number.
-
-To find a texture's number, use `python tools_pc/texheader.py <texnum>`
-(one-liner) or export the set and match visually against `index.csv`.
+Art that has neither a texture number nor a matching fingerprint file.
+Find a texture's number with `python tools_pc/texheader.py <texnum>`, or
+export the set and match visually against `index.csv`.
