@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """gehd_build.py — turn the join table (tools_pc/texpack/gehd_join.csv) into a
-data/texpacks/gehd/ pack folder the port can load.
+mods/gehd/textures/ pack folder the port can load.
 
 Layout written:
-    <game>/data/texpacks/gehd/<NNNN>.png              flat (stage blank)
-    <game>/data/texpacks/gehd/<stage>/<NNNN>.png      per-level override
+    <game>/mods/gehd/textures/<NNNN>.png              flat (stage blank)
+    <game>/mods/gehd/textures/<stage>/<NNNN>.png      per-level override
                                                        (stage = 2-digit level)
 
 Safety:
   * Never writes into an existing pack folder by accident: if
-    <game>/data/texpacks/gehd already exists and is non-empty, the build is
+    <game>/mods/gehd/textures already exists and is non-empty, the build is
     refused. Without --force (and with the folder empty or absent) an
     existing file is left as-is and listed; --force means "overwrite", and
     replaces every file the join names.
@@ -67,7 +67,7 @@ def main():
                  "holding Areas/ Effects/ Objects/ UI/")
 
     rows = list(csv.DictReader(open(a.join, newline="")))
-    dest_root = os.path.join(a.game, "data", "texpacks", PACKNAME)
+    dest_root = os.path.join(a.game, "mods", PACKNAME, "textures")
 
     # --- refuse to overwrite an existing pack folder without --force
     existing = []

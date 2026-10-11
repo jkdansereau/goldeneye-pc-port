@@ -361,8 +361,8 @@ up to 144), 0 is uncapped, otherwise a fps cap (30, 60, or 90/120/144 for frame
 interpolation on a faster display; an existing ini keeps its value); `TextureFilter` is 0 nearest,
 1 bilinear, 2 the N64 3-point filter, 3 trilinear; `FovScale` and `DrawDistance` are
 percentages of the original (the options overlay shows the field of view in
-degrees). `TexturePack` (D615, empty by default) names a directory under
-`data/texpacks/` of HD replacement textures, one `<texture-number>.png`
+degrees). `TexturePack` (D615, empty by default) names a mod whose
+`mods/<name>/textures/` folder (or the older `data/texpacks/<name>/`) holds HD replacement textures, one `<texture-number>.png`
 per texture; with it set, those images substitute for the ROM's wherever
 the number is used (level surfaces; 2D title/HUD art is not covered yet).
 On Atom/Celeron-class GPUs the first launch writes lighter values
@@ -371,6 +371,33 @@ closed: it is rewritten on a clean exit, and comments are dropped.
 
 **Launch options:** `-fresh` wipes the save and settings before starting (a
 clean-slate run). `--version` prints the build id.
+
+## Modding
+
+Mod support is early and growing (v0.7.0 and later).
+
+### Texture packs
+
+Replacement textures are a mod: they load from `mods/<name>/textures/`
+(the older `data/texpacks/<name>/` still works), selected with
+`Video.TexturePack=<name>` in `data/ge007.ini`. Files are PNGs named by
+texture number; per-level overrides go in a `<stage>/` sub-folder.
+
+To make your own:
+
+1. Export the original textures from your ROM:
+   `python tools_pc/texpack/tex_export.py --out <dir> --index`
+2. Edit them, or upscale them with the experimental AI upscaler
+   `tools_pc/texpack/upscale.py` (needs Python, PyTorch and an NVIDIA GPU;
+   models are downloaded separately, check each model's licence).
+3. Drop the results into `mods/<name>/textures/`.
+
+Full guide, including the two rules a replacement must follow (keep the
+original transparency; upscales must tile):
+[`docs/dev/TEXPACK-AUTHORING.md`](docs/dev/TEXPACK-AUTHORING.md).
+
+Prebuilt packs are hosted outside this repository (see
+[Legal](#texture-packs-and-mods)).
 
 ## What's a ROM?
 
@@ -763,6 +790,14 @@ port-specific edits inside the decompiled code are marked `#ifdef PORT`.
 The project mark / favicon is original *generated* art -- a generic version
 of the game's default aim cross (a circle with N/S/E/W lines crossing its
 edge), no game screenshots or logos in it.
+
+### Texture packs and mods
+
+No texture pack or mod is part of this repository or its downloads; the repo
+ships only the tools (see [Modding](#modding)). Any prebuilt pack, including
+an experimental one by the maintainer, is an unofficial fan work hosted
+separately (e.g. Nexus Mods), under that host's rules, and needs your own copy
+of the game.
 
 ### Your part
 

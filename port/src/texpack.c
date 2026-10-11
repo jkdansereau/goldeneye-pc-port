@@ -697,8 +697,8 @@ void texpackInit(const char *packName)
         return;
     }
 
-    /* Sanity: it is a sub-directory name under data/texpacks/, at most 64
-     * plain characters -- nothing path-y at all. */
+    /* Sanity: it is a directory name (mods/<name>/ or data/texpacks/), at most 64
+     * plain characters -- nothing path-y at all. *
     len = strlen(packName);
     if (len > 64) {
         sysLogPrintf(LOG_WARNING, "texpack: pack name too long; ignored");
@@ -715,12 +715,21 @@ void texpackInit(const char *packName)
         return;
     }
 
-    snprintf(dirpath, sizeof(dirpath), "data/texpacks/%s", packName);
+    /* Texture packs are mods: mods/<name>/textures/ (the same mods/<name>/
+     * root rommod uses for mod.json). data/texpacks/<name>/ is the legacy
+     * location, still accepted so existing installs keep working. */
+    snprintf(dirpath, sizeof(dirpath), "mods/%s/textures", packName);
     d = opendir(dirpath);
     if (!d) {
-        sysLogPrintf(LOG_WARNING, "texpack: pack directory '%s' not found; no replacements", dirpath);
+        snprintf(dirpath, sizeof(dirpath), "data/texpacks/%s", packName);
+        d = opendir(dirpath);
+    }
+    if (!d) {
+        sysLogPrintf(LOG_WARNING, "texpack: no 'mods/%s/textures' or 'data/texpacks/%s' directory; no replacements",
+                     packName, packName);
         return;
     }
+    sysLogPrintf(LOG_INFO, "texpack: using '%s'", dirpath);
 
     g_nfiles = 0;
     g_noverrides = 0;
