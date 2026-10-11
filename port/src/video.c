@@ -489,7 +489,7 @@ f32 portRoomPoolScale(void)
         /* Test hook: values < 1.0 shrink the pool BELOW the authored size
          * to stress-test the exhaustion path (D294 verification). */
         scale = (f32)atof(ov);
-        if (scale > 2.5f) { scale = 2.5f; }
+        if (scale > 16.0f) { scale = 16.0f; }  /* XBLA rooms test: up to 16x, STAGE-bank clamped in boss.c */
         if (scale < 0.25f) { scale = 0.25f; }
         return scale;
     }
