@@ -414,6 +414,10 @@ def emit_room(seg, ri, P, UV, COL, ORD, slot_of_ord, texinfo, gain, flipv):
         if op == 0x04: continue
         head.append(w)
     tw0 = c0w0.get('w0', bytes.fromhex('c0080002'))
+    # Slot texnums carry N64 placeholder data, so a MIPMAP (type 2) command
+    # builds its lower mips from garbage and the surface flips with distance.
+    # Use TEXTURETYPE_TILE (3): one image, which the pack then replaces.
+    tw0 = tw0[:3] + bytes([(tw0[3] & ~7) | 3])
     if b0w0 is None:
         b0w0 = bytes.fromhex('ba001402')
     g = np.array(gain, float)
