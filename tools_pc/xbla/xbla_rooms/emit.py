@@ -467,12 +467,17 @@ def cmd_emit(a):
         Pk, UVk, Ck, Ok, Dk = split_fit(Pk, UVk, Ck, Ok, texinfo, flag=DECAL[sel])
         gain = color_gain(rooms[ri]['C'], Ck[:, :, :3].reshape(-1, 3))
         fp = fs = None; kp = ks = (0, 0); v64 = b''
-        if cover is not None:
+        # Dab (gebeanstage.c:3205-3242): a room Bean has geometry in keeps no N64
+        # triangle ('dab'); 'cover' is the earlier per-triangle hybrid keep.
+        if cover is not None and a.n64keep_mode == 'cover':
             p0, pr0, se0, pos0 = seg.rooms[ri]
             v64 = inflate(seg.d, p0)
-            fp, kp = n64_filter(inflate(seg.d, pr0), v64, pos0, cover, a.n64cover, a.n64keep)
+            dbg = [] if os.environ.get('XBLA_KEEPDUMP') else None
+            fp, kp = n64_filter(inflate(seg.d, pr0), v64, pos0, cover, a.n64cover, a.n64keep, dbg)
             if se0:
-                fs, ks = n64_filter(inflate(seg.d, se0), v64, pos0, cover, a.n64cover, a.n64keep)
+                fs, ks = n64_filter(inflate(seg.d, se0), v64, pos0, cover, a.n64cover, a.n64keep, dbg)
+            for tx, t in (dbg or []):
+                print('KEPTTRI room', ri, 'tex', tx, 'bbox', t.min(0).round().astype(int).tolist(), t.max(0).round().astype(int).tolist())
         vbase = v64 if (fp or fs) else b''
         vtx, dl, st = emit_room(seg, ri, Pk, UVk, Ck, Ok, slot_of_ord, texinfo, gain, a.flipv, fp, vbase, clampv, Dk, set(bdinfo))
         st['n64_kept'] = kp[0] + ks[0]; st['n64_kept_sec'] = ks[0]
