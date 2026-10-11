@@ -610,28 +610,43 @@ def emit_room(seg, ri, P, UV, COL, ORD, slot_of_ord, texinfo, gain, flipv, n64pr
                     dl += struct.pack('>II', w0, w1)
                 nv += n; nt += len(tris)
                 batch.clear(); tris.clear()
-            for k in sel:
-                # centre on the nearest whole repeat to the span midpoint, so
-                # |s|,|t| <= (span/2 + 0.5) repeats -- the bound split_fit sizes
-                # for.  floor(mean) pushed tris straddling an integer to ~1.0
-                # repeat (32768 on a 1024 texture) and dropped them.
-                u0 = np.round((UV[k][:, 0].min() + UV[k][:, 0].max()) / 2)
-                v0 = np.round((UV[k][:, 1].min() + UV[k][:, 1].max()) / 2)
+            def tri_keys(k, u0, v0):
+                """-> (keys, reason): reason None, 'xyz' or 'st'."""
                 keys = []
-                bad = False
                 for q in range(3):
                     x, y, z = P[k][q] - pos
                     u = UV[k][q, 0] - u0; v = UV[k][q, 1] - v0
                     if flipv: v = -(UV[k][q, 1] - np.floor(UV[k][:, 1].max()))
                     s, t = round(u * W * 32), round(v * H * 32)
                     if not all(abs(c) < 32767 for c in (x, y, z)):
-                        drop_xyz += 1; bad = True; break
+                        return None, 'xyz'
                     if not (-32768 <= s <= 32767 and -32768 <= t <= 32767):
-                        drop_st += 1; bad = True; break
+                        return None, 'st'
                     c = COL[k][q]
                     keys.append((s16(x), s16(y), s16(z), 0, s, t, int(c[0]), int(c[1]), int(c[2]), int(c[3])))
-                if bad: dropped += 1; continue
-                if len(set(batch) | set(keys)) > 15: flush()
+                return keys, None
+
+            # s/t are centred per BATCH: one whole-repeat offset for every tri
+            # of a G_VTX batch while they fit, so neighbours share vertices
+            # (per-tri centring gave shared corners different s/t keys and
+            # ~2.2 verts/tri).  A tri that does not fit the batch offset starts
+            # a new batch centred on its own span midpoint, so
+            # |s|,|t| <= (span/2 + 0.5) repeats -- the bound split_fit sizes for.
+            boff = None
+            for k in sel:
+                own = (np.round((UV[k][:, 0].min() + UV[k][:, 0].max()) / 2),
+                       np.round((UV[k][:, 1].min() + UV[k][:, 1].max()) / 2))
+                keys, why = tri_keys(k, *boff) if boff is not None else (None, 'st')
+                if keys is not None and len(set(batch) | set(keys)) > 15:
+                    keys = None
+                if keys is None:
+                    flush(); boff = own
+                    keys, why = tri_keys(k, *boff)
+                if keys is None:
+                    dropped += 1
+                    if why == 'xyz': drop_xyz += 1
+                    else: drop_st += 1
+                    continue
                 idx = []
                 for kk in keys:
                     if kk not in batch: batch[kk] = len(batch)
