@@ -1457,6 +1457,28 @@ static void import_texture(int i, int tile, bool importReplacement) {
         uint32_t src_tag = 0;
         texpack_px = texpackReplacement(texpack_tn, &texpack_w, &texpack_h,
                                         &texpack_opaque, &src_tag);
+    } else if (fmt != G_IM_FMT_CI && texpackFpCount() > 0) {
+        /* D637: no texture number (e.g. the menu/HUD font, which the game
+         * draws from its font banks, not the texture table): look the pack
+         * up by the fingerprint of the texels as the RDP loads them -- the
+         * key an emulator uses (D635). Row bytes = the tile's line; height
+         * = the tile's; a LoadTile window strides by the full image line.
+         * Cache miss only; the result is cached under the vanilla key. */
+        const uint32_t bpl = rdp.texture_tile[tile].line_size_bytes;
+        const bool windowed = loaded_texture.line_size_bytes != loaded_texture.full_image_line_size_bytes;
+        const uint32_t stride = windowed ? loaded_texture.full_image_line_size_bytes : bpl;
+        uint32_t th = ((uint32_t)(rdp.texture_tile[tile].lrt - rdp.texture_tile[tile].ult) >> 2) + 1;
+        const uint32_t have = windowed ? loaded_texture.full_size_bytes : loaded_texture.size_bytes;
+        if (bpl >= 4 && stride >= bpl && th > 0) {
+            if ((uint64_t)stride * (th - 1) + bpl > have)
+                th = (have >= bpl) ? (have - bpl) / stride + 1 : 0;
+            if (th > 0) {
+                const uint8_t* src = gfx_tex_normalize_source(orig_addr, stride * (th - 1) + bpl);
+                const uint32_t crc = texpackRiceCrc(src, bpl, th, stride);
+                texpack_px = texpackFpReplacement(crc, fmt, siz, &texpack_w, &texpack_h,
+                                                  &texpack_opaque);
+            }
+        }
     }
 
     /* D615 (texture packs, port/src/texpack.c): a pack image, if one exists

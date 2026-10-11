@@ -31,6 +31,7 @@
  * (matching the C standard) keep argument type checking. */
 extern void *realloc(void *ptr, size_t size);
 extern void free(void *ptr);
+extern unsigned long strtoul(const char *s, char **end, int base);
 extern void *malloc(size_t size);
 extern char *getenv(const char *name);
 extern int atoi(const char *s);
@@ -184,7 +185,19 @@ struct texpack_file {
     int         opaque;     /* Fix 1: every pixel alpha == 255 (computed once at decode) */
     size_t      bytes;
     uint64_t    used;       /* D630 LRU stamp (g_use_clock) */
+    uint64_t    fpkey;      /* D637: fingerprint key (stage TEXPACK_STAGE_FP only) */
 };
+
+/* D637: files under <pack>/fp/ keep the emulator naming
+ * GOLDENEYE#<crc>#<fmt>#<siz>[#<pal>]_<sfx>.png and are looked up by the
+ * fingerprint of the texels as loaded, for textures that have no texture
+ * number (the menu/HUD font, D635). They live in g_files under this stage
+ * (sorted first, never matched by a texnum lookup) and share its decode
+ * cache; g_fpidx maps key -> g_files index. */
+#define TEXPACK_STAGE_FP (-1000)
+struct texpack_fpidx { uint64_t key; int fi; };
+static struct texpack_fpidx *g_fpidx;
+static int                   g_nfp;
 
 static struct texpack_file *g_files;
 static int                  g_nfiles;
@@ -440,20 +453,12 @@ int texpackLookup(int texnum, uint32_t *outSrcTag)
     return 1;
 }
 
-const uint8_t *texpackReplacement(int texnum, int *outWidth, int *outHeight,
-                                  int *outOpaque, uint32_t *outSrcTag)
+/* The decoded image of g_files[fi] (decoding it if not resident). */
+static const uint8_t *texpackFetch(int fi, int *outWidth, int *outHeight,
+                                   int *outOpaque, uint32_t *outSrcTag)
 {
     const uint8_t *px;
-    struct texpack_file *f;
-    const int fi = texpackResolve(texnum);
-
-    *outWidth = *outHeight = 0;
-    *outOpaque = 0;
-    *outSrcTag = 0;
-
-    if (fi < 0)
-        return NULL;
-    f = &g_files[fi];
+    struct texpack_file *f = &g_files[fi];
 
     pthread_mutex_lock(&g_lock);
     if (f->px) {
@@ -470,6 +475,162 @@ const uint8_t *texpackReplacement(int texnum, int *outWidth, int *outHeight,
     }
     pthread_mutex_unlock(&g_lock);
     return px;
+}
+
+const uint8_t *texpackReplacement(int texnum, int *outWidth, int *outHeight,
+                                  int *outOpaque, uint32_t *outSrcTag)
+{
+    const int fi = texpackResolve(texnum);
+
+    *outWidth = *outHeight = 0;
+    *outOpaque = 0;
+    *outSrcTag = 0;
+
+    if (fi < 0)
+        return NULL;
+    return texpackFetch(fi, outWidth, outHeight, outOpaque, outSrcTag);
+}
+
+/* --- D637: fingerprint keying ---------------------------------------------
+ * RiceCRC32 as GlideHQ / RT64 compute it (big-endian 32-bit reads, the row
+ * word hash carried into the row-end XOR) -- the key the GoldenEye-007-HD
+ * pack names its files by (D616, D635, D636). src is in N64 byte order. */
+uint32_t texpackRiceCrc(const uint8_t *src, uint32_t bpl, uint32_t height, uint32_t rowstride)
+{
+    uint32_t crc = 0, wordhash = 0;
+    const uint8_t *row = src;
+
+    if (bpl < 4)
+        return 0;
+    for (int32_t counter = (int32_t)height - 1; counter >= 0; counter--) {
+        for (int32_t pos = (int32_t)bpl - 4; pos >= 0; pos -= 4) {
+            const uint8_t *w = row + pos;
+            const uint32_t word = ((uint32_t)w[0] << 24) | ((uint32_t)w[1] << 16) |
+                                  ((uint32_t)w[2] << 8) | (uint32_t)w[3];
+            wordhash = (uint32_t)pos ^ word;
+            crc = wordhash + ((crc << 4) | (crc >> 28));
+        }
+        crc += wordhash ^ (uint32_t)counter;
+        row += rowstride;
+    }
+    return crc;
+}
+
+static uint64_t texpackFpKey(uint32_t crc, int fmt, int siz)
+{
+    return ((uint64_t)crc << 8) | ((uint64_t)(fmt & 0xF) << 4) | (uint64_t)(siz & 0xF);
+}
+
+int texpackFpCount(void)
+{
+    return g_enabled ? g_nfp : 0;
+}
+
+const uint8_t *texpackFpReplacement(uint32_t crc, int fmt, int siz,
+                                    int *outWidth, int *outHeight, int *outOpaque)
+{
+    uint32_t tag;
+    const uint64_t key = texpackFpKey(crc, fmt, siz);
+    int lo = 0, hi = g_nfp - 1;
+
+    *outWidth = *outHeight = 0;
+    *outOpaque = 0;
+    if (!g_enabled)
+        return NULL;
+    while (lo <= hi) {   /* g_fpidx is immutable after texpackInit */
+        const int mid = (lo + hi) / 2;
+        if (g_fpidx[mid].key == key)
+            return texpackFetch(g_fpidx[mid].fi, outWidth, outHeight, outOpaque, &tag);
+        if (g_fpidx[mid].key < key)
+            lo = mid + 1;
+        else
+            hi = mid - 1;
+    }
+    return NULL;
+}
+
+/* Parse GOLDENEYE#<crc>#<fmt>#<siz>... (case-insensitive prefix). */
+static int texpackParseFpName(const char *fn, uint64_t *key)
+{
+    const char *p = fn;
+    char *end;
+    unsigned long crc, fmt, siz;
+    static const char pre[] = "goldeneye#";
+
+    for (int i = 0; pre[i]; i++, p++) {
+        char c = *p;
+        if (c >= 'A' && c <= 'Z')
+            c = (char)(c - 'A' + 'a');
+        if (c != pre[i])
+            return 0;
+    }
+    crc = strtoul(p, &end, 16);
+    if (end == p || *end != '#')
+        return 0;
+    p = end + 1;
+    fmt = strtoul(p, &end, 10);
+    if (end == p || *end != '#')
+        return 0;
+    p = end + 1;
+    siz = strtoul(p, &end, 10);
+    if (end == p)
+        return 0;
+    *key = texpackFpKey((uint32_t)crc, (int)fmt, (int)siz);
+    return 1;
+}
+
+static int cmpFpIdx(const void *pa, const void *pb)
+{
+    const uint64_t a = ((const struct texpack_fpidx *)pa)->key;
+    const uint64_t b = ((const struct texpack_fpidx *)pb)->key;
+    return (a > b) - (a < b);
+}
+
+/* Append every fingerprint-named PNG under dirpath (recursing a few levels,
+ * so a pack folder tree can be dropped in as-is). Returns the new count. */
+static int texpackScanFpInto(const char *dirpath, int depth, int n, int *cap)
+{
+    DIR *d;
+    struct dirent *de;
+
+    if (depth > 4 || (d = opendir(dirpath)) == NULL)
+        return n;
+    while ((de = readdir(d)) != NULL) {
+        const char *fn = de->d_name;
+        char path[sizeof(g_files[0].path)];
+        size_t len = strlen(fn);
+        uint64_t key;
+
+        if (fn[0] == '.')
+            continue;
+        if (snprintf(path, sizeof(path), "%s/%s", dirpath, fn) >= (int)sizeof(path))
+            continue;   /* path too long for a file record */
+        if (len > 4 && (fn[len - 4] == '.') &&
+            (fn[len - 3] == 'p' || fn[len - 3] == 'P') &&
+            (fn[len - 2] == 'n' || fn[len - 2] == 'N') &&
+            (fn[len - 1] == 'g' || fn[len - 1] == 'G')) {
+            if (!texpackParseFpName(fn, &key))
+                continue;
+            if (n >= *cap) {
+                int ncap = *cap ? *cap * 2 : 1024;
+                struct texpack_file *bigger = (struct texpack_file *)realloc(g_files, (size_t)ncap * sizeof(*g_files));
+                if (!bigger)
+                    break;
+                g_files = bigger;
+                *cap = ncap;
+            }
+            memset(&g_files[n], 0, sizeof(g_files[n]));
+            g_files[n].stage = TEXPACK_STAGE_FP;
+            g_files[n].texnum = n;      /* unique, keeps the (stage, texnum) sort stable */
+            g_files[n].fpkey = key;
+            memcpy(g_files[n].path, path, sizeof(path));
+            n++;
+        } else {
+            n = texpackScanFpInto(path, depth + 1, n, cap);   /* not a dir: opendir fails */
+        }
+    }
+    closedir(d);
+    return n;
 }
 
 /* Append every <digits>.png in sd (already opened) to g_files as stage
@@ -597,6 +758,12 @@ void texpackInit(const char *packName)
         }
         closedir(d);
     }
+    /* D637: fingerprint-named files under <pack>/fp/ */
+    {
+        char fpdir[700];
+        snprintf(fpdir, sizeof(fpdir), "%s/fp", dirpath);
+        n = texpackScanFpInto(fpdir, 0, n, &cap);
+    }
     if (n == 0) {
         sysLogPrintf(LOG_WARNING, "texpack: pack '%s' has no <texture-number>.png files; no replacements", dirpath);
         return;
@@ -620,6 +787,35 @@ void texpackInit(const char *packName)
         n = w;
     }
     g_nfiles = n;
+
+    /* D637: key index over the fingerprint files (first wins per key) */
+    free(g_fpidx);
+    g_fpidx = NULL;
+    g_nfp = 0;
+    {
+        int nfp = 0;
+        for (int i = 0; i < n; i++)
+            nfp += g_files[i].stage == TEXPACK_STAGE_FP;
+        if (nfp) {
+            g_fpidx = (struct texpack_fpidx *)malloc((size_t)nfp * sizeof(*g_fpidx));
+            if (g_fpidx) {
+                for (int i = 0; i < n; i++)
+                    if (g_files[i].stage == TEXPACK_STAGE_FP) {
+                        g_fpidx[g_nfp].key = g_files[i].fpkey;
+                        g_fpidx[g_nfp].fi = i;
+                        g_nfp++;
+                    }
+                qsort(g_fpidx, g_nfp, sizeof(*g_fpidx), cmpFpIdx);
+                {
+                    int w = 0;
+                    for (int r = 0; r < g_nfp; r++)
+                        if (w == 0 || g_fpidx[w - 1].key != g_fpidx[r].key)
+                            g_fpidx[w++] = g_fpidx[r];
+                    g_nfp = w;
+                }
+            }
+        }
+    }
     g_cur_stage = -2;
     memset(g_vanilla, 0, sizeof(g_vanilla));
 
@@ -636,6 +832,7 @@ void texpackInit(const char *packName)
     }
 
     g_enabled = 1;
-    sysLogPrintf(LOG_INFO, "texpack: pack '%s' selected (%d replacement%s under %s, %d per-level override%s, decode cap %d)",
-                 packName, n, n == 1 ? "" : "s", dirpath, g_noverrides, g_noverrides == 1 ? "" : "s", g_maxdim);
+    sysLogPrintf(LOG_INFO, "texpack: pack '%s' selected (%d replacement%s under %s, %d per-level override%s, %d fingerprint key%s, decode cap %d)",
+                 packName, n - g_nfp, n - g_nfp == 1 ? "" : "s", dirpath, g_noverrides, g_noverrides == 1 ? "" : "s",
+                 g_nfp, g_nfp == 1 ? "" : "s", g_maxdim);
 }
