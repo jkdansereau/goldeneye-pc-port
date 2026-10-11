@@ -409,8 +409,11 @@ def emit_room(seg, ri, P, UV, COL, ORD, slot_of_ord, texinfo, gain, flipv):
         if op == 0xC0:
             c0w0.setdefault('w0', w[:4]); continue
         if op == 0xBA:
+            # keep it in the head too: opaque groups must not inherit the
+            # previous room's othermode-H (cycle type, TLUT, filter, LOD)
             b0w0 = w[:4]; room_om = struct.unpack('>I', w[4:8])[0]
-            continue
+            if w[:4] == bytes.fromhex('ba001001'):
+                w = w[:4] + bytes(4)   # TEXTLOD -> G_TL_TILE: slot textures have no mips
         if op == 0x04: continue
         head.append(w)
     tw0 = c0w0.get('w0', bytes.fromhex('c0080002'))
@@ -423,8 +426,7 @@ def emit_room(seg, ri, P, UV, COL, ORD, slot_of_ord, texinfo, gain, flipv):
     g = np.array(gain, float)
     for ch in range(3):
         COL[:, :, ch] = np.clip(COL[:, :, ch] * g[ch], 0, 255).astype(np.uint8)
-    ref = (room_om >> 24) or 0x80
-    om_alpha = (room_om & ~0x00000400) | 0x00000400 | (ref << 24)
+    ref = 0x80
     vbuf = bytearray(); dl = bytearray(b''.join(head))
     # XBLA winding does not follow the N64 convention per face (~20% of matched
     # faces are opposite), so draw both sides: G_CLEARGEOMETRYMODE CULL_FRONT|BACK
@@ -438,7 +440,10 @@ def emit_room(seg, ri, P, UV, COL, ORD, slot_of_ord, texinfo, gain, flipv):
             W, H = info['w'], info['h']
             dl += tw0 + struct.pack('>I', slot_of_ord[info['ord']])
             if alpha and not alpha_swapped:
-                dl += b0w0 + struct.pack('>I', om_alpha)
+                # alpha test lives in othermode-L, not -H: G_SETOTHERMODE_L
+                # (shift 0, len 2) = G_AC_THRESHOLD, ref in the blend colour alpha
+                dl += struct.pack('>II', 0xF9000000, ref & 0xFF)
+                dl += struct.pack('>II', 0xB9000002, 0x00000001)
                 alpha_swapped = True
             batch, tris = {}, []
 
