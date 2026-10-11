@@ -182,7 +182,7 @@ def emit_room(seg, ri, P, UV, COL, ORD, slot_of_ord, texinfo, gain, flipv, n64pr
         if o < 0 or o not in texinfo:
             dropped += 1; drop_tex += 1; continue
         if o in bd_ords:
-            bdrop[o].append(k); continue
+            continue          # drawn from its own blob (backdrop.build_blob), not in a room
         if tri_blended(texinfo[o], COL[k]):
             blend[o].append(k); continue
         d = (dalpha if texinfo[o]['alpha'] else dopaque) if DEC[k] else (alpha if texinfo[o]['alpha'] else opaque)
@@ -487,12 +487,23 @@ def cmd_emit(a):
         report[ri] = st
         print('room', ri, st)
     newseg = rebuild(seg, repl)
+    bdblob = b''
+    for o in bdinfo:
+        sel = np.nonzero(BD & (ORD == o))[0]
+        ti = texinfo[o]
+        if len(sel) and bdblob == b'':
+            ctr = ((allT[:, 0].min() + allT[:, 0].max()) / 2, (allT[:, 1].min() + allT[:, 1].max()) / 2, (allT[:, 2].min() + allT[:, 2].max()) / 2)
+            bdblob = backdrop.build_blob(P[sel], UV[sel], COL[sel], ti['w'], ti['h'], slot_of_ord[ti['ord']], a.flipv, ctr)
+            print('backdrop blob: %d tris, %d bytes, slot %d' % (len(sel), len(bdblob), slot_of_ord[ti['ord']]))
     print('seg bytes: n64 %d -> xbla %d' % (len(seg.d), len(newseg)))
     off, size = man[a.seg]
     pad = (-len(big)) % 16
     out = big + b'\0' * pad
     noff = len(out); out += newseg
     man2 = dict(man); man2[a.seg] = (noff, len(newseg))
+    if bdblob:
+        out += bytes((-len(out)) % 16)
+        man2['xbla-backdrop-%d' % a.stage] = (len(out), len(bdblob)); out += bdblob
     os.makedirs(a.out, exist_ok=True)
     open(os.path.join(a.out, 'pccg.bin'), 'wb').write(out)
     with open(os.path.join(a.out, 'manifest.csv'), 'w', newline='') as f:
