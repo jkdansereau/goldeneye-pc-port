@@ -1,15 +1,27 @@
 #!/usr/bin/env python3
-"""XBLA ("Bean") level geometry -> N64 PC bg sidecar rooms (Dam spike, offline data route only).
+"""XBLA ("Bean") level geometry -> N64 PC bg sidecar rooms (offline data route).
 
-  analyze : assign every XBLA `new\\` Dam triangle to an N64 room, print per-room counts.
-  emit    : rebuild bg_dam_all_p.seg inside a copy of pccg.bin with chosen rooms' geometry replaced by XBLA
-            triangles (vertices, UVs rescaled to the carrier N64 texture, DLs) and write the carrier
-            textures as a texture-pack folder.  The game's unmodified loader draws the result.
+  census  : collect every texnum referenced by the bg display lists of all
+            levels in a pccg sidecar set (plus optional model texnums from a
+            GE_TEXNUMDUMP log) and emit the free texture-table slots.
+  analyze : assign every XBLA `new\\` triangle to an N64 room, print per-room counts.
+  emit    : rebuild the level's bg sidecar seg inside a copy of pccg.bin with
+            chosen rooms' geometry replaced by XBLA triangles (vertices, UVs
+            rescaled to each XBLA texture's own size, DLs) and write the XBLA
+            textures into the pack's per-level override dir
+            (<pack>/textures/<stage>/).  The game's unmodified loader draws
+            the result.
 
-All paths are arguments; nothing from the XBLA dump or the ROM is written into the repo.
-Needs numpy + PIL.  See docs/dev/XBLA-ROOMS.md.
+Slot design (unique texture slots): every XBLA texture ordinal gets its own
+texnum from the free table range, so converted rooms reference texnums no
+other level or model uses.  The pack serves those texnums only for this
+level (per-level override dir), and a pack miss falls back to the (small)
+vanilla table texture.  No game-code or port-layer change is needed.
+
+All paths are arguments; nothing from the XBLA dump or the ROM is written
+into the repo.  Needs numpy + PIL.  See docs/dev/XBLA-ROOMS.md.
 """
-import argparse, csv, os, struct, sys, zlib, collections
+import argparse, csv, os, re, struct, sys, zlib, collections
 import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -17,8 +29,6 @@ sys.path.insert(0, HERE)
 from caff import Caff
 import x360tex
 import xbla_spatial as xs
-
-SEG_NAME = 'bg/bg_dam_all_p.seg'
 
 
 # ------------------------------------------------------------------ sidecar seg
@@ -60,7 +70,7 @@ class Seg:
 
 
 def room_n64(seg):
-    """Per room: world triangles, texnum list, DL first-c0 words, local vertex bounds."""
+    """Per room: world triangles, texnum list, vertex colours (RGBA)."""
     out = {}
     for i, (p, pr, se, pos) in enumerate(seg.rooms):
         if i == 0 or not p or i == len(seg.rooms) - 1:
@@ -71,7 +81,8 @@ def room_n64(seg):
             if off:
                 g = inflate(seg.d, off)
                 xs.walk(g, vtx, i, T, X, R, pos)
-        out[i] = dict(T=np.array(T, float).reshape(-1, 3, 3), X=np.array(X, int))
+        C = np.frombuffer(vtx, np.uint8).reshape(-1, 16)[:, 12:16]
+        out[i] = dict(T=np.array(T, float).reshape(-1, 3, 3), X=np.array(X, int), C=C)
     return out
 
 
@@ -150,7 +161,8 @@ def xbla_mesh(path):
 
 # ------------------------------------------------------------------ room assignment
 def assign(P, rooms, grid, X64, R64):
-    """Return room index per triangle (0 = unassigned) and method (1 nearest agreeing N64 tri, 2 AABB, 0 none)."""
+    """Return room index per triangle (0 = unassigned) and method
+    (1 nearest agreeing N64 tri, 2 AABB containment, 3 nearest room box, 0 none)."""
     N, A = xs.tri_normals(P)
     S = xs.samples(P).reshape(len(P), -1, 3)
     cen = P.mean(1)
@@ -174,6 +186,19 @@ def assign(P, rooms, grid, X64, R64):
         for _, i, lo, hi in boxes:
             if (cen[k] >= lo).all() and (cen[k] <= hi).all():
                 room[k] = i; how[k] = 2; break
+    # method 3: nearest room box (distance 0 when inside) for the rest -- the
+    # remodelled XBLA terrain that sits outside every N64 room box.
+    k = np.nonzero(how == 0)[0]
+    if len(k):
+        # distance from centroid to each box (0 when inside)
+        C = cen[k]
+        d = np.stack([
+            np.maximum(np.maximum(lo - C, 0.0), C - hi) for _, i, lo, hi in boxes
+        ], 1) if boxes else np.zeros((len(k), 0))
+        if d.size:
+            m = np.argmin(np.sum(d * d, 1), 1)
+            for j in range(len(k)):
+                room[k[j]] = boxes[m[j]][1]; how[k[j]] = 3
     return room, how
 
 
@@ -187,20 +212,6 @@ def build_grid(rooms):
 
 
 # ------------------------------------------------------------------ N64 texture dims
-def n64_tex_dims(rom_path, imagelist, texnum):
-    rom = open(rom_path, 'rb').read()
-    rows = [tuple(int(x) for x in l.split(',')[:2]) for l in open(imagelist) if l.strip()]
-    off, size = rows[texnum]
-    b = rom[off:off + 64]
-    ctrl = b[0]
-    if (ctrl >> 6) & 1:                       # zlib: fmt, ncol-1, palette (2B each), then w, h
-        fmt = b[1]; ncol = b[2] + 1
-        pal = ncol * 2 if fmt >= 9 else 0
-        return b[3 + pal], b[4 + pal]
-    v = (b[1] << 16) | (b[2] << 8) | b[3]
-    return (v >> 12) & 0xFF, (v >> 4) & 0xFF
-
-
 class DimCache:
     def __init__(s, rom, il):
         s.rom = open(rom, 'rb').read()
@@ -219,79 +230,251 @@ class DimCache:
         return s.c[t]
 
 
+# ------------------------------------------------------------------ census
+_TEXHDR_PATCH = None
+
+def _patch_texheader(rom, rows):
+    """Point tools_pc/texheader.load at this run's rom/rows so texdecode works
+    without a repo-root data/ dir (a stray one shadows the game's data dir)."""
+    global _TEXHDR_PATCH
+    if _TEXHDR_PATCH is not None:
+        return
+    sys.path.insert(0, os.path.normpath(os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), os.pardir)))
+    import texheader
+    texheader.load = lambda region='sidecar': (rom, rows)
+    _TEXHDR_PATCH = (rom, rows)
+
+def dl_texnums(raw):
+    """Texnums of every 0xC0 (texture) command in a raw DL; a raw scan, so
+    operand words that merely START with 0xC0 may false-positive -- conservative
+    for slot selection (they only shrink the free set)."""
+    out = set()
+    for k in range(0, len(raw) // 8):
+        w0 = struct.unpack_from('>I', raw, 8 * k)[0]
+        if w0 >> 24 == 0xC0:
+            out.add(struct.unpack_from('>I', raw, 8 * k + 4)[0])
+    return out
+
+
+def slot_dummy_ok(rom, row, row_table, t):
+    """The pack replacement takes over the upload, but the dummy's N64 format
+    still steers the Fix-1 transparency rules (port/fast3d/gfx_pc.cpp):
+    I/IA dummies rebuild alpha from the pack image's luminance (dark art ->
+    holes), and a CI dummy with a transparent palette entry used by its texels
+    (or an RGBA dummy with any alpha < 255) forces a vanilla fallback.  A slot
+    is safe only if its dummy decodes fully opaque.  Non-zlib dummies decode
+    via tools_pc/texdecode (lookup codecs); zlib dummies via plain zlib for
+    the trivial formats; anything else is rejected."""
+    off, _ = row
+    blob = rom[off:off + max(8, row[1])]
+    if len(blob) < 4:
+        return False
+    if (blob[0] >> 6) & 1:                       # zlib header
+        fmt = blob[1]; ncol = blob[2] + 1
+        if 9 <= fmt <= 12:                        # CI24/CI16/CI8/CI4: 16-bit palettes
+            p = 3 + ncol * 2
+            pal = blob[3:p]
+            return bool(pal) and all((pal[k] << 8 | pal[k + 1]) & 0x3C00
+                                     for k in range(0, len(pal) - 1, 2))
+        if fmt in (4, 5, 6, 7, 8):               # IA16/IA8/IA4/I8/I4: alpha = luminance
+            return False
+        try:
+            px = zlib.decompress(blob[5:])
+        except zlib.error:
+            return False
+        if fmt == 0:                              # RGBA32: byte 3 of every texel is A
+            return all(px[k] == 255 for k in range(3, min(len(px), blob[3] * blob[4] * 4), 4))
+        if fmt == 2 or fmt == 3:                 # RGB24/RGB15: no alpha channel
+            return True
+        return False
+    try:                                          # non-zlib: lookup codecs via texdecode
+        import texheader, texdecode
+        _patch_texheader(rom, row_table)
+        _, imgs = texdecode.decode(t, 'sidecar', max_lods=1)
+    except Exception:
+        return False
+    if not imgs:
+        return False
+    im = imgs[0]
+    if im.get('rows') is None:
+        return False
+    px = [p for r in im['rows'] for p in r]
+    f = im['format']
+    if 9 <= f <= 12:                              # CI: palette alpha nibble (0xABGR)
+        return bool(px) and all((p >> 10) & 0xF for p in px)
+    if f == 1:                                    # RGBA16: 5551
+        return bool(px) and all(p & 1 for p in px)
+    if f == 0:                                    # RGBA32
+        return bool(px) and all((p >> 24) & 0xFF == 255 for p in px)
+    if f in (2, 3):                               # RGB24/RGB15: no alpha
+        return True
+    return False
+
+
+def cmd_census(a):
+    man = read_manifest(os.path.join(a.pccg, 'manifest.csv'))
+    big = open(os.path.join(a.pccg, 'pccg.bin'), 'rb').read()
+    # Slots are served per-level (<pack>/textures/<stage>/), so texnums used by
+    # OTHER levels are harmless (no flat file -> they keep the vanilla dummy).
+    # Only the converted level's own references (its bg DLs + the models it
+    # loads, from the per-level GE_TEXNUMDUMP log) must be excluded.
+    per_level = {}
+    for name in sorted(man):
+        if not name.startswith('bg/'):
+            continue
+        off, size = man[name]
+        seg = Seg(big[off:off + size])
+        used = set()
+        for p, pr, se in [(x[0], x[1], x[2]) for x in seg.rooms]:
+            for o in (pr, se):
+                if not o:
+                    continue
+                if seg.d[o:o + 2] != b'\x11\x72':
+                    continue   # zeroed/foreign blob: no DL words
+                try:
+                    used |= dl_texnums(inflate(seg.d, o))
+                except zlib.error as e:
+                    print('  census: %s blob @%x skipped (%s)' % (name, o, e))
+        per_level[name] = used
+    level_refs = set(per_level.get(a.keep, set()))
+    models = set()
+    if a.texnumd:
+        for line in open(a.texnumd, errors='ignore'):
+            m = re.search(r'tn=(\d+)', line)
+            if m:
+                models.add(int(m.group(1)))
+    level_refs |= models
+    rows = [tuple(int(x) for x in l.split(',')[:2]) for l in open(a.imagelist) if l.strip()]
+    table = len(rows)
+    rom = open(a.rom, 'rb').read()
+    free = []
+    for t in range(table):
+        off, _ = rows[t]
+        if off <= 0 or t in level_refs or not slot_dummy_ok(rom, rows[t], rows, t):
+            continue
+        free.append(t)
+    os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
+    with open(a.out, 'w', newline='') as f:
+        w = csv.writer(f)
+        w.writerow(['slot'])
+        for t in free:
+            w.writerow([t])
+    print('table entries', table, 'level refs (bg+models)', len(level_refs), 'free slots', len(free))
+
+
 # ------------------------------------------------------------------ DL emit
 def s16(x):
     return int(max(-32768, min(32767, round(x))))
 
 
-def emit_room(seg, ri, P, UV, COL, tex_of_tri, dims, flipv):
-    """Return (vertex_blob_raw, dl_raw, stats) for room ri."""
+def color_gain(n64c, xlac, lo=0.4, hi=1.8):
+    """Per-channel gain bringing the XBLA albedo means to the N64 room's baked
+    brightness (N64 vertex colours are baked light; XBLA's are flat albedo)."""
+    g = []
+    for ch in range(3):
+        m = float(n64c[:, ch].mean()) if len(n64c) else 0.0
+        x = float(xlac[:, ch].mean()) if len(xlac) else 0.0
+        g.append(max(lo, min(hi, m / x)) if x > 16.0 else 1.0)
+    return g
+
+
+def emit_room(seg, ri, P, UV, COL, ORD, slot_of_ord, texinfo, gain, flipv):
+    """Return (vertex_blob_raw, dl_raw, stats) for room ri.  Each XBLA ordinal
+    draws through its own slot texnum; alpha-bearing textures form a second
+    group with ALPHACMP enabled (the room's own othermode plus the test bit,
+    alpha ref from the room's word or 0x80)."""
     pos = seg.rooms[ri][3]
-    # template header from the room's own primary DL
     g0 = inflate(seg.d, seg.rooms[ri][1])
     words = [g0[k:k + 8] for k in range(0, len(g0), 8)]
-    head = []; c0w0 = {}
+    head = []; c0w0 = {}; b0w0 = None; room_om = 0
     for w in words:
         op = w[0]
         if op == 0xB1: break
-        if op in (0x04, 0xC0):
-            if op == 0xC0: c0w0.setdefault('w0', w[:4])
+        if op == 0xC0:
+            c0w0.setdefault('w0', w[:4]); continue
+        if op == 0xBA:
+            b0w0 = w[:4]; room_om = struct.unpack('>I', w[4:8])[0]
             continue
+        if op == 0x04: continue
         head.append(w)
     tw0 = c0w0.get('w0', bytes.fromhex('c0080002'))
+    if b0w0 is None:
+        b0w0 = bytes.fromhex('ba001402')
+    g = np.array(gain, float)
+    for ch in range(3):
+        COL[:, :, ch] = np.clip(COL[:, :, ch] * g[ch], 0, 255).astype(np.uint8)
+    ref = (room_om >> 24) or 0x80
+    om_alpha = (room_om & ~0x00000400) | 0x00000400 | (ref << 24)
     vbuf = bytearray(); dl = bytearray(b''.join(head))
-    nv = nt = 0; dropped = 0
-    for tn in sorted(set(tex_of_tri.tolist())):
-        sel = np.nonzero(tex_of_tri == tn)[0]
-        W, H = dims(tn)
-        dl += tw0 + struct.pack('>I', tn)
-        batch, tris = {}, []
+    nv = nt = 0; dropped = 0; alpha_swapped = False
 
-        def flush():
-            nonlocal dl, nv, nt
-            if not tris: return
-            n = len(batch)
-            first = len(vbuf)
-            for key in batch:
-                vbuf.extend(struct.pack('>hhhhhh4B', *key))
-            dl += struct.pack('>BBHI', 0x04, (n - 1) << 4, n * 16, 0x0E000000 + first)
-            for j in range(0, len(tris), 4):
-                grp = tris[j:j + 4] + [(0, 0, 0)] * (4 - len(tris[j:j + 4]))
-                w0 = 0xB1000000 | (grp[3][2] << 12) | (grp[2][2] << 8) | (grp[1][2] << 4) | grp[0][2]
-                w1 = 0
-                for q in range(4): w1 |= (grp[q][0] << (8 * q)) | (grp[q][1] << (8 * q + 4))
-                dl += struct.pack('>II', w0, w1)
-            nv += n; nt += len(tris)
-            batch.clear(); tris.clear()
-        for k in sel:
-            u0 = np.floor(UV[k][:, 0].min()); v0 = np.floor(UV[k][:, 1].min())
-            keys = []
-            bad = False
-            for q in range(3):
-                x, y, z = P[k][q] - pos
-                u = UV[k][q, 0] - u0; v = UV[k][q, 1] - v0
-                if flipv: v = -(UV[k][q, 1] - np.floor(UV[k][:, 1].max()))
-                s, t = round(u * W * 32), round(v * H * 32)
-                if not (-32768 <= s <= 32767 and -32768 <= t <= 32767 and all(abs(c) < 32767 for c in (x, y, z))):
-                    bad = True; break
-                c = COL[k][q]
-                keys.append((s16(x), s16(y), s16(z), 0, s, t, int(c[0]), int(c[1]), int(c[2]), int(c[3])))
-            if bad: dropped += 1; continue
-            if len(set(batch) | set(keys)) > 15: flush()
-            idx = []
-            for kk in keys:
-                if kk not in batch: batch[kk] = len(batch)
-                idx.append(batch[kk])
-            tris.append(tuple(idx))
-        flush()
+    def group(tns, alpha):
+        nonlocal dl, nv, nt, dropped, alpha_swapped
+        for o, sel in tns:
+            info = texinfo[o]
+            W, H = info['w'], info['h']
+            dl += tw0 + struct.pack('>I', slot_of_ord[info['ord']])
+            if alpha and not alpha_swapped:
+                dl += b0w0 + struct.pack('>I', om_alpha)
+                alpha_swapped = True
+            batch, tris = {}, []
+
+            def flush():
+                nonlocal dl, nv, nt
+                if not tris: return
+                n = len(batch)
+                first = len(vbuf)
+                for key in batch:
+                    vbuf.extend(struct.pack('>hhhhhh4B', *key))
+                dl += struct.pack('>BBHI', 0x04, (n - 1) << 4, n * 16, 0x0E000000 + first)
+                for j in range(0, len(tris), 4):
+                    grp = tris[j:j + 4] + [(0, 0, 0)] * (4 - len(tris[j:j + 4]))
+                    w0 = 0xB1000000 | (grp[3][2] << 12) | (grp[2][2] << 8) | (grp[1][2] << 4) | grp[0][2]
+                    w1 = 0
+                    for q in range(4): w1 |= (grp[q][0] << (8 * q)) | (grp[q][1] << (8 * q + 4))
+                    dl += struct.pack('>II', w0, w1)
+                nv += n; nt += len(tris)
+                batch.clear(); tris.clear()
+            for k in sel:
+                u0 = np.floor(UV[k][:, 0].min()); v0 = np.floor(UV[k][:, 1].min())
+                keys = []
+                bad = False
+                for q in range(3):
+                    x, y, z = P[k][q] - pos
+                    u = UV[k][q, 0] - u0; v = UV[k][q, 1] - v0
+                    if flipv: v = -(UV[k][q, 1] - np.floor(UV[k][:, 1].max()))
+                    s, t = round(u * W * 32), round(v * H * 32)
+                    if not (-32768 <= s <= 32767 and -32768 <= t <= 32767 and all(abs(c) < 32767 for c in (x, y, z))):
+                        bad = True; break
+                    c = COL[k][q]
+                    keys.append((s16(x), s16(y), s16(z), 0, s, t, int(c[0]), int(c[1]), int(c[2]), int(c[3])))
+                if bad: dropped += 1; continue
+                if len(set(batch) | set(keys)) > 15: flush()
+                idx = []
+                for kk in keys:
+                    if kk not in batch: batch[kk] = len(batch)
+                    idx.append(batch[kk])
+                tris.append(tuple(idx))
+            flush()
+
+    opaque = collections.defaultdict(list); alpha = collections.defaultdict(list)
+    for k in range(len(ORD)):
+        o = int(ORD[k])
+        if o < 0 or o not in texinfo:
+            dropped += 1; continue
+        (alpha if texinfo[o]['alpha'] else opaque)[o].append(k)
+    group(sorted(opaque.items()), False)
+    group(sorted(alpha.items()), True)
     dl += struct.pack('>II', 0xB8000000, 0)
-    return bytes(vbuf), bytes(dl), dict(verts=nv, tris=nt, dropped=dropped)
+    return bytes(vbuf), bytes(dl), dict(verts=nv, tris=nt, dropped=dropped,
+                                        opaque_tex=len(opaque), alpha_tex=len(alpha), alpha_dl=alpha_swapped)
 
 
 def rebuild(seg, repl):
     """repl: {room: (vtx_raw, dl_raw)} -> new seg bytes (primary DL replaced, secondary dropped)."""
     d = seg.d
-    blobs = {}   # old offset -> new bytes
+    blobs = {}
     for ri, (p, pr, se, pos) in enumerate(seg.rooms):
         if ri in repl:
             blobs[p] = deflate(repl[ri][0])
@@ -311,6 +494,8 @@ def rebuild(seg, repl):
         for k, v in enumerate((p, pr, se)):
             nv = newoff.get(v, 0) if v else 0
             struct.pack_into('<I', pre, o + 4 * k, (0x0F000000 | nv) if nv else 0)
+    if len(body) + base > 0x0F000000:
+        raise SystemExit('rebuild: body %d exceeds the 24-bit blob-offset range' % len(body))
     return bytes(pre) + bytes(body)
 
 
@@ -318,7 +503,7 @@ def rebuild(seg, repl):
 def common(a):
     man = read_manifest(os.path.join(a.pccg, 'manifest.csv'))
     big = open(os.path.join(a.pccg, 'pccg.bin'), 'rb').read()
-    off, size = man[SEG_NAME]
+    off, size = man[a.seg]
     seg = Seg(big[off:off + size])
     return man, big, seg
 
@@ -327,12 +512,12 @@ def cmd_analyze(a):
     man, big, seg = common(a)
     rooms = room_n64(seg)
     grid, X64, R64, T64 = build_grid(rooms)
-    P, UV, COL, ORD, c = xbla_mesh(os.path.join(a.dump, 'new', 'background', 'dam', 'default.bin'))
+    P, UV, COL, ORD, c = xbla_mesh(os.path.join(a.dump, 'new', 'background', a.level, 'default.bin'))
     print('xbla new triangles', len(P), 'n64 rooms', len(rooms), 'n64 tris', len(T64))
     room, how = assign(P, rooms, grid, X64, R64)
     np.savez_compressed(a.out, room=room, how=how)
     print('assigned by nearest N64 triangle:', int((how == 1).sum()), ' by room AABB:', int((how == 2).sum()),
-          ' unassigned:', int((how == 0).sum()))
+          ' by nearest room box:', int((how == 3).sum()), ' unassigned:', int((how == 0).sum()))
     cnt = collections.Counter(room[room > 0].tolist())
     w = csv.writer(sys.stdout); w.writerow(['room', 'xbla_tris', 'n64_tris', 'pos', 'has_sec'])
     for i, n in sorted(cnt.items()):
@@ -343,59 +528,87 @@ def cmd_emit(a):
     import PIL.Image as Image
     man, big, seg = common(a)
     rooms = room_n64(seg)
-    grid, X64, R64, T64 = build_grid(rooms)
-    P, UV, COL, ORD, c = xbla_mesh(os.path.join(a.dump, 'new', 'background', 'dam', 'default.bin'))
+    P, UV, COL, ORD, c = xbla_mesh(os.path.join(a.dump, 'new', 'background', a.level, 'default.bin'))
     z = np.load(a.assign)
     room = z['room']
-    # ordinal -> carrier N64 texnum (coplanar-aware IoU vote against the whole of N64 Dam)
-    res = xs.vote_all(grid, X64, P, ORD, 3.0)
-    win = {}
-    for o, v in res.items():
-        if v['votes']:
-            win[o] = max(v['votes'].items(), key=lambda kv: kv[1])[0]
-    dims = DimCache(a.rom, a.imagelist)
-    want = [int(x) for x in a.rooms.split(',')]
-    repl, report, used = {}, {}, collections.defaultdict(float)
+    # XBLA textures actually used by the geometry -> slots (census output).
+    # Ordinals that never appear in the same room may share a slot (first-fit
+    # graph colouring over the per-room co-occurrence graph); ordinals that
+    # do co-occur always get distinct slots.
+    used_ord = sorted({int(o) for o in ORD[room > 0].tolist() if 0 <= o < 100000})
+    slots = [int(r['slot']) for r in csv.DictReader(open(a.slots)) if r.get('slot')]
+    room_ords = collections.defaultdict(set)
+    for ri, o in zip(room.tolist(), ORD.tolist()):
+        if ri > 0 and o >= 0:
+            room_ords[ri].add(o)
+    adj = {o: set() for o in used_ord}
+    for s in room_ords.values():
+        lst = sorted(s)
+        for i in range(len(lst)):
+            for j in range(i + 1, len(lst)):
+                adj[lst[i]].add(lst[j]); adj[lst[j]].add(lst[i])
+    color = {}
+    for o in used_ord:
+        c = 0
+        while c in {color[n] for n in adj[o] if n in color}:
+            c += 1
+        color[o] = c
+    if max(color.values()) >= len(slots):
+        raise SystemExit('emit: co-occurring ordinals need %d slots, census gave %d'
+                         % (max(color.values()) + 1, len(slots)))
+    slot_of_ord = {o: slots[color[o]] for o in used_ord}
+    print('ordinals', len(used_ord), '-> distinct slots', len({slot_of_ord[o] for o in used_ord}),
+          '(%d shared pairs)' % (len(used_ord) - len({slot_of_ord[o] for o in used_ord})))
+    # per-ordinal texture facts: size, alpha, decoded image
+    texhdr = {n: h for n, h in enumerate(x360tex.read_textures(c))}
+    texinfo = {}
+    tdir = os.path.join(a.pack, 'textures', str(a.stage))
+    os.makedirs(tdir, exist_ok=True)
+    for o in used_ord:
+        h = texhdr[o]
+        if h['gpu'] is None:
+            continue
+        if os.path.exists(os.path.join(tdir, '%04d.png' % slot_of_ord[o])):
+            print('ordinal', o, 'shares slot', slot_of_ord[o], 'with an earlier ordinal (draws its picture)')
+            continue
+        img = x360tex.decode(h['gpu'], h['fmt'], h['w'], h['h'], h['swap'], h['mips'])
+        alpha = bool(np.any(img[:, :, 3] < 255)) if img.shape[2] == 4 else False
+        im = Image.fromarray(img)
+        if a.flipimg: im = im.transpose(Image.FLIP_TOP_BOTTOM)
+        im.save(os.path.join(tdir, '%04d.png' % slot_of_ord[o]))
+        texinfo[o] = dict(ord=o, w=h['w'], h=h['h'], alpha=alpha)
+        print('ordinal', o, '-> slot', slot_of_ord[o], '%dx%d' % (h['w'], h['h']), 'alpha' if alpha else 'opaque')
+    if a.rooms == 'all':
+        want = [i for i in range(1, len(seg.rooms) - 1) if seg.rooms[i][0]]
+    else:
+        want = [int(x) for x in a.rooms.split(',')]
+    repl, report = {}, {}
     for ri in want:
         sel = np.nonzero((room == ri) & (ORD >= 0))[0]
-        # carrier texnum per triangle; ordinals without a vote fall back to the room's dominant N64 texnum
-        dom = collections.Counter(rooms[ri]['X'][rooms[ri]['X'] >= 0].tolist()).most_common(1)[0][0]
-        tn = np.array([win.get(int(o), dom) for o in ORD[sel]])
-        _, area = xs.tri_normals(P[sel])
-        for o, t, ar in zip(ORD[sel], tn, area): used[(int(o), int(t))] += ar
-        vtx, dl, st = emit_room(seg, ri, P[sel], UV[sel], COL[sel], tn, dims, a.flipv)
+        if not len(sel):
+            report[ri] = dict(kept='n64'); continue
+        Pk, UVk, Ck, Ok = P[sel], UV[sel], COL[sel].copy(), ORD[sel]
+        gain = color_gain(rooms[ri]['C'], Ck[:, :, :3].reshape(-1, 3))
+        vtx, dl, st = emit_room(seg, ri, Pk, UVk, Ck, Ok, slot_of_ord, texinfo, gain, a.flipv)
         repl[ri] = (vtx, dl)
-        st['xbla_tris'] = len(sel); st['n64_tris'] = len(rooms[ri]['T']); st['textures'] = len(set(tn.tolist()))
+        st['xbla_tris'] = int(len(sel)); st['n64_tris'] = len(rooms[ri]['T'])
+        st['gain'] = ['%.2f' % x for x in gain]
         report[ri] = st
         print('room', ri, st)
     newseg = rebuild(seg, repl)
-    off, size = man[SEG_NAME]
-    # sidecar rebuild: append the new seg at the end (offsets of everything else unchanged)
+    off, size = man[a.seg]
     pad = (-len(big)) % 16
     out = big + b'\0' * pad
     noff = len(out); out += newseg
-    man2 = dict(man); man2[SEG_NAME] = (noff, len(newseg))
+    man2 = dict(man); man2[a.seg] = (noff, len(newseg))
     os.makedirs(a.out, exist_ok=True)
     open(os.path.join(a.out, 'pccg.bin'), 'wb').write(out)
     with open(os.path.join(a.out, 'manifest.csv'), 'w', newline='') as f:
         w = csv.writer(f); w.writerow(['name', 'offset', 'size'])
         for k, (o, s) in man2.items(): w.writerow([k, o, s])
-    # carrier textures: per texnum, the XBLA ordinal with the largest area
-    best = {}
-    for (o, t), ar in used.items():
-        if t not in best or ar > best[t][1]: best[t] = (o, ar)
-    tdir = os.path.join(a.pack, 'textures'); os.makedirs(tdir, exist_ok=True)
-    tex = {t['index'] if False else n: t for n, t in enumerate(x360tex.read_textures(c))}
-    for t, (o, ar) in best.items():
-        h = tex[o]
-        if h['gpu'] is None: continue
-        img = x360tex.decode(h['gpu'], h['fmt'], h['w'], h['h'], h['swap'], h['mips'])
-        im = Image.fromarray(img)
-        if a.flipimg: im = im.transpose(Image.FLIP_TOP_BOTTOM)
-        im.save(os.path.join(tdir, '%04d.png' % t))
-        print('texnum', t, '<- xbla ordinal', o, '%dx%d' % (h['w'], h['h']), 'area %.0f' % ar)
-    print('conflicts (ordinals sharing a carrier texnum, losers drawn with the winner picture):',
-          sum(1 for (o, t) in used if best[t][0] != o))
+    print('converted rooms:', sum(1 for v in report.values() if v.get('xbla_tris')),
+          'kept n64:', sum(1 for v in report.values() if v.get('kept') == 'n64'),
+          'of', len(want), 'wanted; slots used', len(used_ord))
 
 
 def main():
@@ -405,15 +618,25 @@ def main():
         p = sp.add_parser(n)
         p.add_argument('--pccg', required=True, help='data/pccg-<region> dir with pccg.bin + manifest.csv (read only)')
         p.add_argument('--dump', required=True, help='Bean/files directory')
+        p.add_argument('--seg', default='bg/bg_dam_all_p.seg', help='manifest name of the level seg')
+        p.add_argument('--level', default='dam', help='XBLA level dir name')
+    c = sp.add_parser('census')
+    c.add_argument('--pccg', required=True)
+    c.add_argument('--imagelist', required=True)
+    c.add_argument('--rom', required=True)
+    c.add_argument('--texnumd', help='GE_TEXNUMDUMP log (model texnums)')
+    c.add_argument('--keep', default='bg/bg_dam_all_p.seg', help='level seg allowed to keep using its texnums')
+    c.add_argument('--out', required=True, help='free-slots csv')
     sp.choices['analyze'].add_argument('--out', required=True, help='assignment .npz')
     e = sp.choices['emit']
-    e.add_argument('--assign', required=True); e.add_argument('--rooms', required=True, help='comma list of N64 room numbers')
-    e.add_argument('--rom', required=True); e.add_argument('--imagelist', required=True)
+    e.add_argument('--assign', required=True); e.add_argument('--rooms', default='all', help='"all" or comma list')
+    e.add_argument('--slots', required=True, help='free-slot csv from census')
+    e.add_argument('--stage', type=int, default=33, help='level stage number (pack override dir)')
     e.add_argument('--out', required=True, help='output pccg dir (modified copy)')
     e.add_argument('--pack', required=True, help='texture pack dir (mods/<name>)')
     e.add_argument('--flipv', action='store_true'); e.add_argument('--flipimg', action='store_true')
     a = ap.parse_args()
-    {'analyze': cmd_analyze, 'emit': cmd_emit}[a.cmd](a)
+    {'analyze': cmd_analyze, 'emit': cmd_emit, 'census': cmd_census}[a.cmd](a)
 
 
 if __name__ == '__main__':

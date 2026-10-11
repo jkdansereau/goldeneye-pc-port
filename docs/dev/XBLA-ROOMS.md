@@ -85,3 +85,91 @@ table: run `analyze`.
 
 High (0.85) that the data route works for opaque level geometry (it renders). Medium-low (0.5) on a full-level result without a
 texnum-slot solution and portal/visibility handling. Lighting fidelity is unassessed.
+
+## Session 2026-10-11 (Claude session 84d82d49 resume) — state, decisions, how to resume
+
+**Halted by user after a PC crash; everything below is preserved on this branch
+(`proto/xbla-rooms`) plus regenerable data in `scratch_out/` (untracked, local).**
+
+### State
+
+- Spike (D517): rooms 1+2 converted via the spike path (shared texnums, 2
+  collisions); A/B frames in `scratch_out/van/` (`cmp_600.png`, `cmp_750.png`).
+- **`xbla_rooms.py` rewritten** (committed in this wrap-up) implementing the
+  brief's fix items a–d:
+  - **(a) unique slots + zero cross-room disturbance.** Each XBLA texture
+    ordinal draws through its own texnum taken from a census of the vanilla
+    table: a slot is eligible only if it is *referenced by no bg DL of any
+    level* (scanned from the pccg), *not in the converted level's own bg or
+    model texnum sets* (models captured with `GE_TEXNUMDUMP=1` — per-level
+    logs in `scratch_out/tn_<Level>.log`; only Dam's, `tn_Dam.log`, 886
+    lines, is needed), and its dummy is safe under fix-1's transparency
+    rules (`slot_dummy_ok`: zlib-CI only if a transparent palette entry is
+    actually sampled; no I/IA/RGBA16-with-alpha dummies). Per-level override
+    dir `<pack>/textures/33/<slot>.png` means other levels never see XBLA
+    art even for shared slots (no flat file -> they keep vanilla).
+  - Ordinals co-occurring in a room are graph-coloured to distinct slots;
+    non-co-occurring ones may share (first-fit; census gives 145 free slots,
+    68 ordinals — collisions are not expected).
+  - **(b) all geometry assigned:** `analyze` gained method 3 (nearest room
+    box). Result: 90,444 XBLA tris -> 18,705 nearest-tri / 44,657 AABB /
+    27,082 room-box / **0 unassigned**; 110 of 136 rooms receive geometry
+    (26 rooms with no XBLA counterpart keep the N64 art).
+  - **(c) alpha:** DLs split into opaque + alpha groups; the alpha group
+    switches othermode with ALPHACMP set (bit 0x400) and the room's own
+    alpha ref (default 0x80). Verified the runtime's dummy-format fallback
+    behaviour first (`gfx_pc.cpp` `otherModeTestAlpha` + `resolvePackedTex`):
+    cutouts need the alpha-bit format, which `slot_dummy_ok` enforces.
+  - **(d) brightness:** per-room per-channel gain `clamp(mean(N64)/mean(XBLA),
+    0.4, 1.8)` applied to XBLA vertex colours; XBLA's palette/ambient model
+    is fundamentally brighter and more even than N64's, so the match is an
+    approximation — judge it visually.
+- Pack `mods/xblarooms` is active (`TexturePack = xblarooms` in
+  `build-pc/data/ge007.ini`); the 175-texture pack is merged upstream.
+
+### Known defects at halt time (first things next session must do)
+
+1. **`emit` dry-run crashes:** `AttributeError: 'int' object has no attribute
+   'files'` in `x360tex.read_textures(c)` (`c` is the 5th value returned by
+   `xbla_mesh`, line ~159). Expected type is `Caff`; reproduce with
+   `python3 tools_pc/xbla/xbla_rooms.py emit --pccg build-pc/data/pccg-ntsc-final
+   --dump <home>/Source/Repos/ge-port-reference/Goldeneye-XBLA-dump/Bean/files
+   --assign scratch_out/dam_assign.npz --slots scratch_out/slots_dry.csv
+   --rooms 1,2 --stage 33 --out scratch_out/pccg_dry --pack scratch_out/pack_dry`
+   and `pdb` the return.
+2. The group loop in `emit_room` was fixed (iterated `(ord, indices)` tuples
+   as index lists) — that fix is in the committed file.
+3. Census output for the run: `scratch_out/slots_dry.csv` = 145 slots
+   (excludes Dam bg refs only; the final emit should exclude
+   `scratch_out/tn_Dam.log` model texnums too — rerun `census` with
+   `--texnumd scratch_out/tn_Dam.log` first).
+
+### Resume (exact order)
+
+```
+cd <worktree>; python3 tools_pc/xbla/xbla_rooms.py census \
+  --pccg build-pc/data/pccg-ntsc-final --imagelist imagelist.u.csv \
+  --rom build-pc/data/ge007.ntsc-final.z64 --texnumd scratch_out/tn_Dam.log \
+  --out scratch_out/slots_final.csv
+python3 tools_pc/xbla/xbla_rooms.py emit \
+  --pccg build-pc/data/pccg-ntsc-final \
+  --dump <home>/Source/Repos/ge-port-reference/Goldeneye-XBLA-dump/Bean/files \
+  --assign scratch_out/dam_assign.npz --slots scratch_out/slots_final.csv \
+  --rooms all --stage 33 --out scratch_out/pccg_out --pack mods/xblarooms
+cp scratch_out/pccg_out/* build-pc/data/pccg-ntsc-final/   # pccg-spike-backup/ holds the old state
+```
+Then A/B frames: run vanilla (`scratch_out/pccg-vanilla`) vs XBLA with
+`GE_PCDUMP=600-900:150 -level_33` plus a turn/walk `GE_INPUTSCRIPT`; no
+vision is available on the machine's current model — the user eyeballs the
+PNGs, this tooling reports only stats/logs.
+
+### Machine crash (environment, not game code)
+
+Two `0x00000119` bugchecks (yesterday 20:30 and 13:34 today, the latter
+while `ge007.x86_64.exe` was rendering the Dam level): NVIDIA NVRM driver
+bugcheck code on the RTX 5090 (driver 32.0.16.1692); minidumps at
+`C:\Windows\Minidumps\101026-*.dmp` / `101126-15796-01.dmp`. The box also
+carries an AMD iGPU and a Parsec virtual display adapter — the user should
+update/roll back the NVIDIA driver and/or disable the virtual displays
+before long rendering sessions. No game-code involvement (the exe is a
+plain D3D11 client).
