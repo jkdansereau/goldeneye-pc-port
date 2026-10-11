@@ -908,6 +908,7 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D977 | **Mod management, first slice:** a mod could only be started with `--mod <name>` on the command line. New `Game.Mod` ini setting and an F10 Game row "Mod" (None + every installed `mods/<name>/mod.json`, applies on the next launch). `--mod` still overrides for one run. A configured mod that is missing or broken boots vanilla and clears the setting instead of refusing to start. | FIXED 2026-10-18 (port layer; missing-mod fallback run-checked; real-mod pick by the maintainer owed) |
 | D630 | **HD-pack stutter in Dam: `import_texture` fetched (and, if evicted, re-decoded) the pack PNG *before* the GL texture-cache lookup, so a texture still resident on the GPU was re-decoded on every import after its CPU copy was evicted - 130 decodes of ~47 files, 82 evictions, worst frame 3.5 s** - ROADMAP #100; `port/src/texpack.c`, `port/include/texpack.h`, `port/fast3d/gfx_pc.cpp`; full `## D630` entry at file tail | FIXED 2026-10-10 (`feat/texpack-perf`): key-only `texpackLookup` before the cache lookup, pixels fetched on a miss; per-file LRU over the 512 MiB budget replaces the 128-slot FIFO; decode-side cap `GE_TEXPACK_MAXDIM` (default 2048, 2x2 alpha-weighted box halving). plus a quadratic IDAT realloc in `pngread.c`, an offline cap (`tools_pc/texpack/pack_cap.py`, `gehd_build.py --maxdim`), and the D615 Fix-1 CI check testing only palette entries the texels use (11 opaque Dam textures incl. the spawn gate had fallen back to vanilla). Dam spawn, 900 frames: 37 decodes, 0 evictions, 0 vanilla fallbacks, worst file 97 ms, worst frame 0.6 s (was 860 ms / 3.5 s). Async/pre-warm decode only if play still hitches |
 | D631 | **HD-pack picture join: the pack art is a repaint at a shifted tile phase (and often featureless grunge), so pixel-aligned NCC finds the exact-CRC answer only 42 % of the time; circular-shift NCC on grey + gradients plus colour statistics reaches 62 % over all ROM textures, 68-79 % level-scoped, and a calibrated pre-select tier is ~97 % right** - ROADMAP #100; `tools_pc/texpack/pack_match.py` (run / apply / calibrate); full `## D631` entry at file tail | BUILT 2026-10-10 (`feat/texpack-perf`): per-level questionnaire with confident matches pre-selected, answer code -> join rows + capped pack PNGs + labels file, `calibrate` refits on all labels. Whole pack: 195 cards (23 pre-selected) in 51 s. Tooling merged from the stale `feature/texpack` worktree (decode-fixed renderer, 125/125 renders pixel-identical) |
+| D634 | **Title-screen attract demo plays 2-3x too fast: a replay feeds each frame's *recorded* tick count (2-3 on the N64) into `updateFrameCounters`, but nothing holds the frame that long on the PC - on the console the drawing time did** - `src/game/frametiming.c` (#ifdef PORT, D155 timing-compensation class), `port/src/libultra.c`; full `## D634` entry at file tail | FIX BUILT 2026-10-10, re-applied onto `main` 2026-10-18 (Rule 2 approved, D155 class); maintainer check vs 1964 owed |
 | D635 | **The HD pack's font art IS keyed by the original glyph fingerprint: all 188 Latin glyphs match the pack's UI/Letters filenames (big-endian RiceCRC32_hq, D616) once each row is hashed at the RDP load width `(width+7)&~7`, not the glyph width** - also reopens the D540/D620 "pack hashes its own art" reading for non-CI textures; full `## D635` entry at file tail | MEASURED 2026-10-10 (offline; local-model probe + correction). No port change: fingerprint keying is a v0.7.0 ROADMAP item |
 | D950 | **XBLA texture importer marked experimental: `xblaInit` does nothing (no `added-content/` folder) unless the ini selects the xbla pack; README section titled experimental. XBLA work parked 2026-10-13.** | FIXED 2026-10-13 (`fix/v070-xbla-experimental`); headless-verified both paths |
 Phase 2 replaced the Phase-1 demo loop with the real `mainproc()` on real OS
@@ -21957,6 +21958,43 @@ ones, 535 have no size-compatible candidate scoring >= 0.2.
 branch's HEAD; no conflicts), and `queue_prioritise.py` / `vision_sheets.py`
 copied over. The v0.7.0 `gehd_join.py` / `gehd_build.py` (D628-verified) were
 kept.
+
+## D634: the attract demo runs too fast - recorded frame times are not held on the PC (ROADMAP "Title-screen attract demo")
+
+**Status:** FIX BUILT 2026-10-10 on `fix/d634-attract-pacing` (off
+`release/v0.7.0`), never landed; recovered 2026-10-18 and re-applied onto
+`main`. **Rule 2: APPROVED by the maintainer 2026-10-18** as D155-class timing
+compensation (an `#ifdef PORT` wall-time hold in `src/game/frametiming.c`, the
+file D155's clamp lives in; no game state changes). The F10-box rescale noted
+in the same ROADMAP row is a separate issue, not addressed.
+
+**Mechanism (code only).** `bossMainloop` (`src/boss.c:622-637`) starts a
+frame once `MAIN_LOOP_TICK_INTERVAL` (half a VI tick) has passed and fewer than
+two graphics tasks are in flight. In normal play it calls `waitForNextFrame()`,
+which measures the elapsed VI ticks and passes them to `updateFrameCounters`.
+During an attract replay it calls `iterate_ramrom_entries_handle_camera_out()`
+instead, which passes the block's *recorded* `speedframes`
+(`ramromreplay.c:378`) - typically 2-3, since GoldenEye ran at 20-30 fps. The
+game logic then advances 2-3 ticks per frame. On the N64 the frame's drawing
+also took 2-3 ticks (the "pending gfx < 2" gate held the next frame), so the
+demo played in real time; the PC draws in a fraction of a tick and starts the
+next frame one tick later, so the demo plays 2-3x too fast. No game state is
+wrong - only the wall time each frame occupies.
+
+**Fix.** `updateFrameCounters` (under `#ifdef PORT`) first calls
+`portPaceFrameTicks(previous frame start, deltaFrames)`: wait until
+`deltaFrames` ticks (same half-tick rounding as `waitForNextFrame`) have
+passed since the previous frame started. After `waitForNextFrame` the
+condition already holds (deltaFrames was derived from the elapsed time), so
+normal play is unchanged; only replays wait. Bounded at 6 ticks
+(`FRAMETIMING_PORT_MAX_CATCHUP`), skipped under `GE_DETERM` (its counter does
+not follow wall time), coarse sleep then a fine one. Same class as D155 (a
+port-only timing compensation inside `frametiming.c`): it adds a wait, changes
+no game state, and the N64 build does not compile it.
+
+**Verification owed (maintainer, when runs resume):** let the title screen sit
+until the attract demo plays and compare its speed with 1964; normal in-level
+pacing should feel unchanged.
 
 ## D635: the pack's font art is fingerprint-keyed to the original glyphs - 188/188 at the load width (ROADMAP #100)
 

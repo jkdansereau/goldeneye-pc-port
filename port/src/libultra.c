@@ -154,6 +154,34 @@ u32 osGetCount(void)
     return (u32)(((uint64_t)sysGetMicroseconds() * 465525ull) / 10000ull);
 }
 
+/* D634: hold the frame that starts now until `frames` VI ticks have passed
+ * since the previous frame started (`since`, an osGetCount value). On the N64
+ * a frame that took N ticks also occupied N ticks of wall time, because
+ * drawing it did; the port draws far faster. Normal play is unaffected:
+ * waitForNextFrame() derives `frames` from the time that has already passed
+ * (same rounding as below), so the condition already holds. An attract-demo
+ * replay instead feeds the recorded tick count (ramromreplay.c), and without
+ * this hold it plays 2-3x too fast. Skipped under GE_DETERM (its counter does
+ * not advance with wall time). */
+void portPaceFrameTicks(u32 since, s32 frames)
+{
+    if (g_determEnabled || frames <= 0) {
+        return;
+    }
+    if (frames > 6) {
+        frames = 6;   /* = FRAMETIMING_PORT_MAX_CATCHUP: never hold > ~100 ms */
+    }
+    const u32 need = (u32)frames * g_determQuantum - g_determQuantum / 2;
+    for (;;) {
+        const u32 elapsed = osGetCount() - since;
+        if (elapsed >= need) {
+            break;
+        }
+        const u32 left_us = (u32)(((uint64_t)(need - elapsed) * 10000ull) / 465525ull);
+        sysSleep(left_us > 2000 ? left_us - 1000 : 200);   /* coarse, then fine */
+    }
+}
+
 /* ------------------------------------------------------------------------ */
 /* Real-OS-thread kernel                                                     */
 /* ------------------------------------------------------------------------
