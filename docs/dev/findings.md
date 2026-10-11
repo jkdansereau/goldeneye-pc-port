@@ -21734,9 +21734,8 @@ they are not evidence against D624's GT precision.
 
 ## D632: exit BSOD 0x119 again - the kernel's process-exit GPU cleanup, not the game's quit ordering
 
-**Status:** FIX BUILT 2026-10-10 on `fix/d632-exit-teardown` (off
-`release/v0.7.0`); port-only. Not run-verified: game runs are on hold until the
-maintainer has done the exit checks below.
+**Status:** FIXED 2026-10-10 on `fix/d632-exit-teardown` (off
+`release/v0.7.0`); port-only. Exit paths live-verified (addendum below).
 
 **Report.** The maintainer exited the game (texpack build, manual play
 session); the PC bugchecked 0x119 VIDEO_SCHEDULER_INTERNAL_ERROR, P1 0x3000,
@@ -21789,5 +21788,9 @@ host's wait loop (D344) only waited while a frame was in progress, so a quit
 landing between frames exited before the render thread parked and the
 context still fell to the kernel. Fixed: the host waits for the park itself
 (bounded by QUIT_WAIT_MS); the next frame start parks instead of drawing, so
-it costs about one frame. Re-check owed: window close + Alt+F4 should now log
-`render parked` and the teardown line.
+it costs about one frame. **Re-checked 2026-10-10 (maintainer, integration
+build):** window close `render parked after 21 ms`, Alt+F4 `render parked
+after 6 ms`, each followed by `GL context and window destroyed`; no bugcheck /
+unexpected-shutdown events. All three exit paths now tear down in-process.
+Whether this removes the bugcheck for good can only show over time (it was
+intermittent); HAGS off remains the fallback.
