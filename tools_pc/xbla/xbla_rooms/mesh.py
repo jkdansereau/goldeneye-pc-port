@@ -1,0 +1,121 @@
+"""Mesh/UV split pass: XBLA rendergraph walk (vertices, UVs, colours, texture
+ordinals incl. stride-36 water) and recursive s/t span splitting."""
+import struct
+import numpy as np
+import x360tex
+import xbla_spatial as xs
+from caff import Caff
+
+
+def xbla_mesh(path, draws=None, uvscale=1024, water=None):
+    """Rendergraph walk (same as xbla_spatial.xbla_triangles) but also returns UV + colour per vertex.
+    Returns P[N,3,3] f64, UV[N,3,2] f64 (units of one texture repeat), COL[N,3,4] u8 (RGBA), ORD[N].
+    With a `water` list, stride-36 draws are decoded too (Dab's ge-bean.md: a level's
+    stride 36 is water -- packed word, position +4, normal +16, UV +20 at the level's
+    scale, tangent +24, second pair +28, colour +32; the material's last picture is
+    the colour) and a per-triangle bool mask is appended to `water` per draw."""
+    c = Caff(path)
+    data, gpu, st = xs._pool(c, '.data'), xs._pool(c, '.gpu'), xs._pool(c, '.stream')
+    ntex = sum(1 for _ in x360tex.read_textures(c))
+    ub = lambda b, o: struct.unpack('>I', b[o:o + 4])[0]
+    ibs = {}
+    for o in range(0, len(data) - 16, 4):
+        obj, off, size, kind = struct.unpack('>IIII', data[o:o + 16])
+        w = 4 if kind == 6 else 2
+        if kind not in (1, 6) or size == 0 or size % w or off + size > len(gpu) or obj >= len(data):
+            continue
+        ibs.setdefault(obj, (off, size, w))
+    end = min(ub(st, 4), len(st)); pc = 0x24; vb = 0; tex = -1; inst = -1
+    outP, outU, outC, outO = [], [], [], []
+    cache = {}
+
+    def getvb(desc):
+        if desc in cache: return cache[desc]
+        r = None
+        if desc + 16 <= len(data):
+            stride, off, size = ub(data, desc), ub(data, desc + 8), ub(data, desc + 12)
+            ok36 = stride == 36 and water is not None
+            if (stride in (24, 32) or ok36) and off + size <= len(gpu):
+                n = size // stride
+                raw = np.frombuffer(gpu, np.uint8, count=n * stride, offset=off).reshape(n, stride)
+                p0, u0 = (4, 20) if stride == 36 else (0, 16)
+                pos = np.frombuffer(raw[:, p0:p0 + 12].tobytes(), '>f4').reshape(n, 3).astype(np.float64)
+                uv = np.frombuffer(raw[:, u0:u0 + 4].tobytes(), '>i2').reshape(n, 2).astype(np.float64) / float(uvscale)
+                # last 4 bytes: A B G R -- Dab's beanColour() (gebean.c): "Bean stores
+                # the bytes alpha, blue, green, red" (read as ARGB, the sniper's wooden
+                # stock came out blue).  We had read them A R G B: R/B swapped.
+                col = raw[:, stride - 4:]
+                rgba = np.stack([col[:, 3], col[:, 2], col[:, 1], col[:, 0]], 1)
+                r = (pos, uv, rgba, stride == 36)
+        cache[desc] = r
+        return r
+
+    steps = 0
+    while pc + 4 <= end and steps < 200000:
+        steps += 1
+        tag = ub(st, pc); size, typ = tag >> 16, (tag >> 8) & 0xff
+        if size < 4 or pc + size > len(st): break
+        if typ == 0x16: pc = ub(st, pc + 8); continue
+        if typ == 0x19: pc = ub(st, pc + 4); continue
+        if typ == 0x1d: break
+        if typ == 0x17 and size >= 12 and ub(st, pc + 4) == 2: pc = ub(st, pc + 8); continue
+        if typ == 0x2e and size >= 12: vb = ub(st, pc + 8)
+        elif typ == 0x21: inst = 1
+        elif typ == 0x25: inst = -1
+        elif typ == 0x2d and size >= 20:
+            cnt = (size - 12) // 8
+            vals = [ub(st, pc + 12 + 8 * k) for k in range(cnt)]
+            tex = vals[3] if cnt == 4 and vals[3] < ntex else (vals[0] if vals else -1)
+        elif typ in (0x01, 0x30) and size >= 16 and inst < 0:
+            prim, count, ib = ub(st, pc + 4), ub(st, pc + 8), ub(st, pc + 12)
+            v = getvb(vb); row = ibs.get(ib)
+            if v is not None and row and count >= 3 and count * row[2] <= row[1]:
+                off, _, w = row
+                idx = np.frombuffer(gpu, '>u4' if w == 4 else '>u2', count=count, offset=off).astype(np.int64)
+                if prim == 4: tri = idx[:count // 3 * 3].reshape(-1, 3)
+                elif prim == 13:
+                    q = idx[:count // 4 * 4].reshape(-1, 4); tri = np.concatenate([q[:, [0, 1, 2]], q[:, [0, 2, 3]]])
+                elif prim == 5: tri = np.stack([np.full(count - 2, idx[0]), idx[1:-1], idx[2:]], 1)
+                else: tri = np.zeros((0, 3), np.int64)
+                if len(tri):
+                    tri = tri[(tri < len(v[0])).all(1)]
+                    P = v[0][tri]
+                    ok = np.isfinite(P).all((1, 2)) & (np.abs(P) < 1e8).all((1, 2))
+                    outP.append(P[ok]); outU.append(v[1][tri][ok]); outC.append(v[2][tri][ok])
+                    outO.append(np.full(int(ok.sum()), tex if 0 <= tex < ntex else -1))
+                    if draws is not None: draws.append(np.full(int(ok.sum()), pc))
+                    if water is not None: water.append(np.full(int(ok.sum()), v[3]))
+        pc += size
+    cat = lambda L, s: np.concatenate(L) if L else np.zeros(s)
+    return cat(outP, (0, 3, 3)), cat(outU, (0, 3, 2)), cat(outC, (0, 3, 4)).astype(np.uint8), cat(outO, (0,)).astype(int), c
+
+
+def split_fit(P, UV, COL, ORD, texinfo, lim=30000, depth=4):
+    """Split triangles whose texture span cannot be stated in s10.5 texels
+    (|s|,|t| <= 32767 after centring) into four, recursively; a tiled XBLA
+    face on a 1024 texture only fits about two repeats per triangle."""
+    def span_ok(uv, o):
+        info = texinfo.get(int(o))
+        if info is None: return True
+        su = (uv[:, 0].max() - uv[:, 0].min() + 1) * info['w'] * 32
+        sv = (uv[:, 1].max() - uv[:, 1].min() + 1) * info['h'] * 32
+        return su <= 2 * lim and sv <= 2 * lim
+    oP, oU, oC, oO = [], [], [], []
+    stack = [(P[k], UV[k], COL[k].astype(float), ORD[k], 0) for k in range(len(P))]
+    while stack:
+        p, uv, c, o, d = stack.pop()
+        if d == 0 and not span_ok(uv / 16.0, o):
+            oP.append(p); oU.append(uv); oC.append(c); oO.append(o); continue   # hopeless span: leave for the drop path
+        if d >= depth or span_ok(uv, o):
+            oP.append(p); oU.append(uv); oC.append(c); oO.append(o); continue
+        m = lambda a, i, j: (a[i] + a[j]) / 2
+        mp = [m(p, 0, 1), m(p, 1, 2), m(p, 2, 0)]
+        mu = [m(uv, 0, 1), m(uv, 1, 2), m(uv, 2, 0)]
+        mc = [m(c, 0, 1), m(c, 1, 2), m(c, 2, 0)]
+        for tri in ((0, 'a', 'c'), ('a', 1, 'b'), ('c', 'b', 2), ('a', 'b', 'c')):
+            pick = lambda arr, mid, v: arr[v] if isinstance(v, int) else mid['abc'.index(v)]
+            stack.append((np.array([pick(p, mp, v) for v in tri]), np.array([pick(uv, mu, v) for v in tri]),
+                          np.array([pick(c, mc, v) for v in tri]), o, d + 1))
+    if not oP:
+        return P, UV, COL, ORD
+    return np.array(oP), np.array(oU), np.clip(np.array(oC), 0, 255).astype(np.uint8), np.array(oO)
