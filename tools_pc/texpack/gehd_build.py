@@ -21,7 +21,7 @@ Safety:
     inflate, and its loader would halve a 4096^2 image to 2048 anyway.
 
 The GoldenEye-007-HD pack is third-party (intermissionfb, fonts by
-GhostlyDark) and is only ever copied into a local data/ dir — it is never
+GhostlyDark) and is only ever copied into a local mods/ dir — it is never
 committed to the repo tree.
 
 Usage:
