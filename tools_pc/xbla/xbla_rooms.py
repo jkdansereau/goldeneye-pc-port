@@ -426,7 +426,8 @@ def emit_room(seg, ri, P, UV, COL, ORD, slot_of_ord, texinfo, gain, flipv):
     g = np.array(gain, float)
     for ch in range(3):
         COL[:, :, ch] = np.clip(COL[:, :, ch] * g[ch], 0, 255).astype(np.uint8)
-    ref = 0x80
+    ref = (room_om >> 24) or 0x80
+    om_alpha = (room_om & ~0x00000400) | 0x00000400 | (ref << 24)
     vbuf = bytearray(); dl = bytearray(b''.join(head))
     # XBLA winding does not follow the N64 convention per face (~20% of matched
     # faces are opposite), so draw both sides: G_CLEARGEOMETRYMODE CULL_FRONT|BACK
@@ -440,10 +441,10 @@ def emit_room(seg, ri, P, UV, COL, ORD, slot_of_ord, texinfo, gain, flipv):
             W, H = info['w'], info['h']
             dl += tw0 + struct.pack('>I', slot_of_ord[info['ord']])
             if alpha and not alpha_swapped:
-                # alpha test lives in othermode-L, not -H: G_SETOTHERMODE_L
-                # (shift 0, len 2) = G_AC_THRESHOLD, ref in the blend colour alpha
-                dl += struct.pack('>II', 0xF9000000, ref & 0xFF)
-                dl += struct.pack('>II', 0xB9000002, 0x00000001)
+                # TODO: a real cutout setup (G_AC_THRESHOLD alone hid all
+                # foliage -- the room combiner's alpha is not TEXEL0). Until
+                # then keep the old write, which the maintainer saw render.
+                dl += b0w0 + struct.pack('>I', om_alpha)
                 alpha_swapped = True
             batch, tris = {}, []
 
