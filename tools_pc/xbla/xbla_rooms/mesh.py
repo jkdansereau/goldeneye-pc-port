@@ -7,6 +7,39 @@ import xbla_spatial as xs
 from caff import Caff
 
 
+# Dab gebean.c beanTexIsGlassOverlay / beanTexSphereMap asset names
+_GLASS = {"_0x059B9F65.tga.bin", "_0x00B5FD45.bin", "_0x00B5FD45.bmp.bin",
+          "_0x03B30B95.tga.bin", "_0x018952E5.tga.bin", "_0x0F0BCEB5.tga.bin"}
+_SPHERE = {"_0x0E1C2BF5.tga.bin", "_0x081346B5.tga.bin", "_0x0B9D6195.tga.bin",
+           "_0x0C2BCE25.tga.bin", "_0x018248E5.tga.bin"}
+_GESAMP = (0, 0, 1, 2)
+
+
+def material_texture(vals, cnt, st, pc, tarea, tname):
+    """Port of Dab gebean.c beanMaterialTexture(): the largest-area entry, ties to the
+    last, glass-overlay / sphere-map entries only when alone; the GoldenEye 4-entry
+    shape (slots 0..3, samplers 0,0,1,>=2) takes entry 3. Returns -1 for none."""
+    ntex = len(tarea)
+    area = lambda t: tarea[t] if 0 <= t < ntex else 0
+    nm = lambda t: tname[t] if 0 <= t < ntex else ''
+    best = 0; bestarea = 0; found = False; geshape = cnt == 4; v4 = [0] * 4
+    for k in range(cnt):
+        t = struct.unpack('>I', st[pc + 12 + 8 * k:pc + 16 + 8 * k])[0]
+        where = struct.unpack('>I', st[pc + 16 + 8 * k:pc + 20 + 8 * k])[0]
+        a = area(t)
+        if k < 4:
+            v4[k] = t
+            if (where >> 16) != k or ((where & 0xffff) != _GESAMP[k] if k < 3 else (where & 0xffff) < _GESAMP[k]):
+                geshape = False
+        if found and nm(t) in _GLASS: continue
+        if found and nm(best) in _GLASS: best, bestarea = t, a; continue
+        if found and nm(t) in _SPHERE: continue
+        if found and nm(best) in _SPHERE: best, bestarea = t, a; continue
+        if not found or a >= bestarea: found, best, bestarea = True, t, a
+    if geshape and cnt == 4 and v4[3] < ntex: return v4[3]
+    return best if found else 0
+
+
 def xbla_mesh(path, draws=None, uvscale=1024, water=None):
     """Rendergraph walk (same as xbla_spatial.xbla_triangles) but also returns UV + colour per vertex.
     Returns P[N,3,3] f64, UV[N,3,2] f64 (units of one texture repeat), COL[N,3,4] u8 (RGBA), ORD[N].
@@ -16,7 +49,8 @@ def xbla_mesh(path, draws=None, uvscale=1024, water=None):
     the colour) and a per-triangle bool mask is appended to `water` per draw."""
     c = Caff(path)
     data, gpu, st = xs._pool(c, '.data'), xs._pool(c, '.gpu'), xs._pool(c, '.stream')
-    ntex = sum(1 for _ in x360tex.read_textures(c))
+    texs = list(x360tex.read_textures(c)); ntex = len(texs)
+    tarea = [t['w'] * t['h'] for t in texs]; tname = [t['name'] for t in texs]
     ub = lambda b, o: struct.unpack('>I', b[o:o + 4])[0]
     ibs = {}
     for o in range(0, len(data) - 16, 4):
@@ -65,7 +99,7 @@ def xbla_mesh(path, draws=None, uvscale=1024, water=None):
         elif typ == 0x2d and size >= 20:
             cnt = (size - 12) // 8
             vals = [ub(st, pc + 12 + 8 * k) for k in range(cnt)]
-            tex = vals[3] if cnt == 4 and vals[3] < ntex else (vals[0] if vals else -1)
+            tex = material_texture(vals, cnt, st, pc, tarea, tname)
         elif typ in (0x01, 0x30) and size >= 16 and inst < 0:
             prim, count, ib = ub(st, pc + 4), ub(st, pc + 8), ub(st, pc + 12)
             v = getvb(vb); row = ibs.get(ib)
