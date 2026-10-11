@@ -597,6 +597,11 @@ def cmd_emit(a):
         Pk, UVk, Ck, Ok = P[sel], UV[sel], COL[sel].copy(), ORD[sel]
         gain = color_gain(rooms[ri]['C'], Ck[:, :, :3].reshape(-1, 3))
         vtx, dl, st = emit_room(seg, ri, Pk, UVk, Ck, Ok, slot_of_ord, texinfo, gain, a.flipv)
+        if a.maxverts and st['verts'] > a.maxverts:
+            # over the runtime room-buffer budget: keep the N64 room rather than overrun it
+            report[ri] = dict(kept='n64', over_budget=st['verts'])
+            print('room', ri, 'kept n64: %d verts > --maxverts %d' % (st['verts'], a.maxverts))
+            continue
         repl[ri] = (vtx, dl)
         st['xbla_tris'] = int(len(sel)); st['n64_tris'] = len(rooms[ri]['T'])
         st['gain'] = ['%.2f' % x for x in gain]
@@ -641,6 +646,7 @@ def main():
     e.add_argument('--stage', type=int, default=33, help='level stage number (pack override dir)')
     e.add_argument('--out', required=True, help='output pccg dir (modified copy)')
     e.add_argument('--pack', required=True, help='texture pack dir (mods/<name>)')
+    e.add_argument('--maxverts', type=int, default=9000)
     e.add_argument('--flipv', action='store_true'); e.add_argument('--flipimg', action='store_true')
     a = ap.parse_args()
     {'analyze': cmd_analyze, 'emit': cmd_emit, 'census': cmd_census}[a.cmd](a)
