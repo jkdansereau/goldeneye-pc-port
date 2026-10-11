@@ -74,3 +74,24 @@ fingerprint-keyed yet.
 Art that has neither a texture number nor a matching fingerprint file.
 Find a texture's number with `python tools_pc/texheader.py <texnum>`, or
 export the set and match visually against `index.csv`.
+
+## AI upscale (experimental)
+
+`tools_pc/texpack/upscale.py` runs a tex_export.py set through any
+spandrel-loadable model (ESRGAN/RGT/DAT/...), following both rules above:
+it tile-pads with the opposite edges before upscaling and crops after, and
+keeps the original alpha (RGB is bleeded under transparent texels first;
+alpha is upscaled separately, and binary-alpha originals are thresholded back
+to 0/255). Needs a CUDA PyTorch (cu128 wheels for RTX 50xx / sm_120), spandrel,
+pillow, numpy, in a venv outside the repo (e.g. `<repos>/ge-upscale/.venv`).
+Model weights are never committed; record each model's source and licence
+(many OpenModelDB models are non-commercial).
+
+    python tools_pc/texpack/upscale.py --in <vanilla-dir> --out <pack-dir>
+        --model <rgb-model.safetensors> [--alpha-model <alpha-model.pth>]
+        [--texnums 100-200] [--fp16] [--tile 128] [--scale-out-max 2048]
+
+Output is `<texnum>.png` plus a `pack.json` (models and licences used). Copy
+`<pack-dir>` to `data/texpacks/<name>/` and set `Video.TexturePack=<name>`.
+Judge results in game: AI models can invent detail on tiny 32x32 art, HUD
+elements and faces.
