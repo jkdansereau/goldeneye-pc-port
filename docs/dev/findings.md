@@ -871,6 +871,7 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D626 | **Windows DPI awareness was never declared: the hint sat behind PD's `PLATFORM_WIN32`, never defined here, so scaled displays got a stretched logical-size surface** (3072x1728 on a 125 % 4K panel) | FIXED 2026-10-10 (`gfx_sdl2.cpp`: `_WIN32` guard, `permonitorv2` always); fullscreen now native 3840x2160, Facility golden PASS; maintainer by-eye owed |
 | D627 | **DexDrive / GameFAQs `.n64` saves import directly: the GE note (game code `3BADD1E5`) is pulled from the Controller Pak dump, zero-padded to 2048 B and handed to the D514 emulator-save importer** | FIXED 2026-10-10 (`eepimport.c` + `eep_convert.py dexdrive-to-pc`); byte-identical to the reference extraction, malformed inputs rejected untouched; by-eye mission select owed |
 | D628 | **The exact-CRC CI half of the GoldenEye-007-HD join is sound (256 texnums, independently re-verified), but its structural half was scored against `GE_TEXDUMP` captures taken *with a pack selected* — the dump is the pack image, so the hold-out was circular and the "same-size replacement" premise it produced is false (packs are 4x-128x upscales, D620)** — ROADMAP #100; join table `tools_pc/texpack/gehd_join.csv`, tooling `tools_pc/texpack/gehd_{join,build}.py`; full `## D628` entry at file tail | CI HALF ACCEPTED 2026-10-10 (256/256 `(crc,fmt,siz)` agreement with the rice census, 256 distinct texnums, palette-variant collision resolved by ROM palcrc, builder resolves all 256 sources); structural half VOID (same-size gate admitted only the 52 contaminated dumps, so "0 matches" was unmatchable rather than rejected; gate rebuilt aspect-ratio/integer-scale aware); no per-level dump runs needed - the non-CI route is D624 python-decoded vanilla renders + its existing human/vision queue |
+| D632 | **Exit BSOD 0x119 recurred (2026-10-10) despite D344; the first minidump shows it fires in the kernel's process-exit GPU cleanup (`DXGPROCESS::Destroy` -> `DXGCONTEXT::DestroyContext` -> `VidSchTerminateHwQueue` -> `VidSchiDecrementHwQueueReference`, HAGS on), i.e. on the GL context the port leaves for the kernel to destroy** - `port/fast3d/gfx_sdl2.cpp`, `port/src/video.c`, `port/src/main.c`; full `## D632` entry at file tail | FIX BUILT 2026-10-10 (`fix/d632-exit-teardown`): the atexit handler deletes the GL context and window while the process is alive (only when the render thread parked). Not run-verified (game runs on hold); maintainer exit checks owed |
 
 Phase 2 replaced the Phase-1 demo loop with the real `mainproc()` on real OS
 threads, compiled GE's real `src/sched.c`, and brought in PD's fast3d software
@@ -21730,3 +21731,53 @@ against a pool from which their own texnum was removed as already-assigned -
 so all 63 name a wrong texnum. Harmless as long as exact-CRC wins the merge
 (it does in `assemble`), but they must be dropped before any `apply`, and
 they are not evidence against D624's GT precision.
+
+## D632: exit BSOD 0x119 again - the kernel's process-exit GPU cleanup, not the game's quit ordering
+
+**Status:** FIX BUILT 2026-10-10 on `fix/d632-exit-teardown` (off
+`release/v0.7.0`); port-only. Not run-verified: game runs are on hold until the
+maintainer has done the exit checks below.
+
+**Report.** The maintainer exited the game (texpack build, manual play
+session); the PC bugchecked 0x119 VIDEO_SCHEDULER_INTERNAL_ERROR, P1 0x3000,
+and rebooted (20:30). The game log ends in NUL padding (OS went down before
+its file cache was flushed). Same bugcheck as D344.
+
+**Evidence (first readable minidump, `!analyze -v`).** Process
+`ge007.x86_64.exe`; failure bucket
+`0x119_3000_UNKNOWN_dxgmms2!VidSchiDecrementHwQueueReference`. Stack, top
+down: `watchdog!WdLogEvent5_WdCriticalError` <- `dxgmms2!VidSchiDecrementHwQueueReference`
+<- `VidSchTerminateHwQueue` <- `dxgkrnl!DXGHWQUEUE::DestroyCoreState` <-
+`DXGCONTEXT::DestroyContext` <- `DXGDEVICE::DestroyDevice` <-
+`DXGPROCESS::Destroy` <- `DxgkProcessNotify` <- `nt!PspExitProcess` <-
+`NtTerminateProcess`. No game frame on the stack: the game had already
+exited; the kernel was destroying the GPU device and the hardware queues
+(hardware-accelerated GPU scheduling) that the process left behind, and its
+queue reference count was inconsistent. dxgkrnl 10.0.19041.7725,
+nvlddmkm 2026-09-04.
+
+**Why D344 did not cover it.** D344 makes the render thread `glFinish` and
+unbind the context at a frame boundary, then `exit(0)`. The context itself
+(and the window) were never destroyed, so every exit still handed the GL
+device + hardware queues to the kernel's process-exit cleanup - the path that
+faulted.
+
+**Fix.** `portAtExit` (after the window state and config are saved, before any
+D443 relaunch) calls `videoTeardownForExit()`: if the render thread parked,
+`gfx_sdl_teardown_for_exit()` deletes the GL context (`SDL_GL_DeleteContext`)
+and destroys the window while the process is alive, so the driver retires its
+queues through the normal context-destruction path. On a park timeout the
+teardown is skipped (the render thread may still be inside the driver);
+logged either way (`video: GL context and window destroyed` /
+`video: render not parked; GL teardown skipped`).
+
+**Confidence: medium.** The dump pins the faulting path to process-exit
+destruction of leftover GPU state, and the fix removes that state first; but
+the bugcheck is intermittent and is ultimately a driver/OS fault (HAGS queue
+refcount), so only exits without a bugcheck over time will show whether it
+holds. Workaround if it recurs: Windows Settings -> Display -> Graphics ->
+hardware-accelerated GPU scheduling off.
+
+**Verification owed (maintainer, when runs resume):** a few normal exits
+(menu Quit, window close, Alt+F4); each log should end with `video: exiting
+(render parked ...)` followed by `video: GL context and window destroyed`.

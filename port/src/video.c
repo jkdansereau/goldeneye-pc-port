@@ -1288,6 +1288,24 @@ static void videoRenderPark(void)
     }
 }
 
+/* D632: host thread, from the atexit handler (after the window state and
+ * config are saved). Tears the GL context + window down only when the render
+ * thread is parked: it then holds no context and never touches GL again. On a
+ * park timeout the render thread may still be inside the driver, so deleting
+ * its context would be worse than leaving it to the kernel. */
+void videoTeardownForExit(void)
+{
+    if (!initDone) {
+        return;
+    }
+    if (!SDL_AtomicGet(&s_parked)) {
+        sysLogPrintf(LOG_WARNING, "video: render not parked; GL teardown skipped");
+        return;
+    }
+    gfx_sdl_teardown_for_exit();
+    sysLogPrintf(LOG_INFO, "video: GL context and window destroyed");
+}
+
 /* Host thread: exit once the render thread is out of the GL driver. */
 static void videoHostExitIfRequested(void)
 {
