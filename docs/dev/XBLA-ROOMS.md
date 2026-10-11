@@ -93,7 +93,7 @@ texnum-slot solution and portal/visibility handling. Lighting fidelity is unasse
 
 ### State
 
-- Spike (D517): rooms 1+2 converted via the spike path (shared texnums, 2
+- Spike (D901, label reserved — register in `findings.md` when this lands): rooms 1+2 converted via the spike path (shared texnums, 2
   collisions); A/B frames in `scratch_out/van/` (`cmp_600.png`, `cmp_750.png`).
 - **`xbla_rooms.py` rewritten** (committed in this wrap-up) implementing the
   brief's fix items a–d:
@@ -133,7 +133,7 @@ texnum-slot solution and portal/visibility handling. Lighting fidelity is unasse
    'files'` in `x360tex.read_textures(c)` (`c` is the 5th value returned by
    `xbla_mesh`, line ~159). Expected type is `Caff`; reproduce with
    `python3 tools_pc/xbla/xbla_rooms.py emit --pccg build-pc/data/pccg-ntsc-final
-   --dump <home>/Source/Repos/ge-port-reference/Goldeneye-XBLA-dump/Bean/files
+   --dump <repos>/ge-port-reference/Goldeneye-XBLA-dump/Bean/files
    --assign scratch_out/dam_assign.npz --slots scratch_out/slots_dry.csv
    --rooms 1,2 --stage 33 --out scratch_out/pccg_dry --pack scratch_out/pack_dry`
    and `pdb` the return.
@@ -153,7 +153,7 @@ cd <worktree>; python3 tools_pc/xbla/xbla_rooms.py census \
   --out scratch_out/slots_final.csv
 python3 tools_pc/xbla/xbla_rooms.py emit \
   --pccg build-pc/data/pccg-ntsc-final \
-  --dump <home>/Source/Repos/ge-port-reference/Goldeneye-XBLA-dump/Bean/files \
+  --dump <repos>/ge-port-reference/Goldeneye-XBLA-dump/Bean/files \
   --assign scratch_out/dam_assign.npz --slots scratch_out/slots_final.csv \
   --rooms all --stage 33 --out scratch_out/pccg_out --pack mods/xblarooms
 cp scratch_out/pccg_out/* build-pc/data/pccg-ntsc-final/   # pccg-spike-backup/ holds the old state
@@ -162,6 +162,20 @@ Then A/B frames: run vanilla (`scratch_out/pccg-vanilla`) vs XBLA with
 `GE_PCDUMP=600-900:150 -level_33` plus a turn/walk `GE_INPUTSCRIPT`; no
 vision is available on the machine's current model — the user eyeballs the
 PNGs, this tooling reports only stats/logs.
+
+### Environment gotchas hit this session
+
+- **Never create a `data/` dir at the repo root**: the game (and any
+  headless capture) resolves `data/` relative to CWD, so a root `data/`
+  (e.g. a ROM copy for `texdecode`) shadows `build-pc/data/` and the sidecar
+  reader crashes in `load_bg_file` (ROM-layout read as sidecar layout).
+  ROMs for decoding belong under `scratch_out/` or an argument path.
+- **Kill the game by image name, not PID**, from MSYS bash:
+  `taskkill //F //IM ge007.x86_64.exe` — `$!` is an MSYS pid, not the
+  Windows one (`level_sweep.sh` does it this way).
+- `python` on this box is native Windows (3.14): pass `C:/...`-style paths
+  in tool arguments (POSIX `/c/...` forms are not resolved by it); bash is
+  fine either way.
 
 ### Machine crash (environment, not game code)
 

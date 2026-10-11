@@ -273,7 +273,10 @@ Background research lives in the maintainer's local notes (gitignored):
 
 ### 5c. Enhanced visuals (optional; after feature-complete)
 
-The XBLA/Nightdive-style "new look". None of it has started in this repo.
+The XBLA/Nightdive-style "new look". The Dam rooms geometry prototype
+started 2026-10-11 on unmerged local branch `proto/xbla-rooms`
+(`docs/dev/XBLA-ROOMS.md`); nothing else in this section has started in this
+repo.
 An outside fork has a large Original/Enhanced/Remaster render-mode stack
 (see *Community forks* below). Adopting any of it is its own decision and
 needs Rule-2 review.
