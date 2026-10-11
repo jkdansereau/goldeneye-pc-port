@@ -51,7 +51,8 @@ static Gfx *backdropDraw(Gfx *gdl, const uint8_t *blob, uint32_t size)
     uint32_t i, j, nv = ntri * 3;
     struct bdVert v;
     Vtx *vtx;
-    Mtx *mtx;
+    Mtx *mtx, *proj;
+    Mtxf *view, *projf;
 
     if (!ntri || 20 + 8 * nw + (size_t)nv * sizeof(struct bdVert) > size || g_CurrentPlayer == NULL)
         return gdl;
@@ -74,7 +75,10 @@ static Gfx *backdropDraw(Gfx *gdl, const uint8_t *blob, uint32_t size)
 
     vtx = dynAllocateVertices(nv);
     mtx = dynAllocateMatrix();
-    if (!vtx || !mtx)
+    proj = dynAllocateMatrix();
+    view = camGetWorldToScreenMtxf();
+    projf = currentPlayerGetProjectionMatrixF();
+    if (!vtx || !mtx || !proj || !view || !projf)
         return gdl;
 
     for (i = 0; i < nv; i++) {
@@ -91,13 +95,19 @@ static Gfx *backdropDraw(Gfx *gdl, const uint8_t *blob, uint32_t size)
         vtx[i].v.cn[3] = v.a;
     }
 
-    memset(mf, 0, sizeof(mf));
-    mf[0][0] = mf[1][1] = mf[2][2] = scale * kv / ks;
+    /* Dab gebeanStageRenderBackdrop(): the camera's turn and nothing of its
+     * position (the vertices are already eye-relative), with the bare
+     * projection. get_BONDdata_field_10E0() is projection x lookat(eye) and
+     * would apply the eye a second time. */
+    for (i = 0; i < 4; i++)
+        for (j = 0; j < 4; j++)
+            mf[i][j] = (i < 3 && j < 3) ? view->m[i][j] * (scale * kv / ks) : 0.0f;
     mf[3][3] = 1.0f;
     guMtxF2L(mf, mtx);
+    guMtxF2L(projf->m, proj);
 
     gdl = bgScissorCurrentPlayerViewDefault(gdl);
-    gSPMatrix(gdl++, osVirtualToPhysical((void *)get_BONDdata_field_10E0()), G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_PROJECTION);
+    gSPMatrix(gdl++, osVirtualToPhysical(proj), G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_PROJECTION);
     gSPMatrix(gdl++, osVirtualToPhysical(mtx), G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_MODELVIEW);
     gSPClearGeometryMode(gdl++, G_ZBUFFER | G_LIGHTING | G_FOG | G_CULL_BOTH | G_TEXTURE_GEN | G_TEXTURE_GEN_LINEAR);
     gSPSetGeometryMode(gdl++, G_SHADE | G_SHADING_SMOOTH);
