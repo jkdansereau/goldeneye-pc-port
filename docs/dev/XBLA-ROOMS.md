@@ -238,7 +238,13 @@ and smaller rooms (verts/tri is ~2; the 15-vertex batcher dedupes poorly).
 3. Alpha cutouts: `G_AC_THRESHOLD` alone hid all foliage (room combiner
    alpha is not TEXEL0); reverted to the old junk `-H` write the maintainer
    saw render. Needs a proper cutout combiner + render mode.
-4. Lighting: XBLA vertex colours scaled per room toward the N64 mean;
+4. Props still show N64 textures (maintainer, 2026-10-11): the big gate by
+   Bond's spawn and the truck gate with the buttons. Those are props/models,
+   not bg rooms, so this converter never touches them. They need the XBLA
+   texture importer (`feat/xbla-import`, on `release/v0.7.0`, not merged
+   into this branch) or a Dab-style XBLA model path. First step: merge
+   `release/v0.7.0` into the prototype and see what the importer covers.
+5. Lighting: XBLA vertex colours scaled per room toward the N64 mean;
    looks off by design. After geometry is solid.
 
 ### Run it
