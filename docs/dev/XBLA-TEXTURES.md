@@ -197,3 +197,26 @@ levels deep, and logs a hint if only archives (.7z/.zip/.rar) are found (not rea
 - **Gaps / confidence.** Mapping error ~2-3% (phase 1 spot checks); orientation/colour of 12 converted textures checked
   against the vanilla images (good). No per-level overrides, no atlas splitting, no `original/` rows (HD set only), no
   mip generation. XBLA-style props/guns/skydome textures are only present where phase 1 mapped them.
+
+## HD-first fusion (importer uses only larger-than-N64 textures)
+
+Finding: of 672 converted textures only 130 were larger than the N64 original; 541 were N64-size copies (many DXT re-saves),
+because the pixel-NCC floor favoured near-identical low-res copies over repainted HD versions. `xbla_fuse.py fuse` is now
+HD-first (`--legacy` restores the old behaviour):
+
+- Each `new\` group is considered only if its decoded area (cache `index.csv` w,h) is strictly larger than the N64 original's.
+  Same-size/smaller copies are dropped before ranking, so they can no longer win a texnum.
+- Relaxed pixel check `struct_score` at the N64 size (repaint tolerant): gradient-magnitude NCC + 16x16 luma-rank NCC + 4x4x4 colour
+  histogram intersection (range about -1..3), best of the 8 orientations (also supplies `orient` when raw NCC < 0.6).
+  Calibration: 220 spatially confident (iou>=0.8, recall>=0.5) HD pairs viewed in sheets: s>=1.5 all right, 1.0-1.5 mostly right,
+  <0.8 about half wrong (the spatial vote is itself wrong on repainted/rebuilt surfaces). Confirmed = confident spatial winner
+  (same surface) with raw pixel NCC>=0.85 or s>=1.25; bridge-confirmed (no conflicting spatial winner) with s>=1.4 (or NCC>=0.85 and
+  s>=1.25); any spatial-candidate/bridge row with s>=1.6. `weak`-only rows are never confirmed (they were the wrong ones in the first
+  spot check). Rows of levels that were not voted (phase-1 leftovers) need s>=1.25 as well.
+- New map columns: `hd` (1 = confirmed, larger; the importer's rows), `name` (real CAFF file name), `xw,xh`, `n64w,n64h`, `sst`.
+  `gen_xblamap.py` keeps only `hd=1` and hashes the real name (the label `texture pairs` / `assetN` came from
+  `x360tex.read_textures`; nameless pool entries are `asset<name index>`, which `xbla.c` now synthesises instead of failing
+  on a NULL name). `xbla.c` also skips (counter "not larger") any decoded texture not larger than the N64 size.
+- Result: 175 N64 texnums with a confirmed HD replacement (was 130 larger of 672 converted; the importer now converts exactly these 175).
+  Spot check (3 sheets of 24, seed-varied, 10+ levels): about 3-4% doubtful/wrong (gasplants 1277, archives 1478).
+  Still-open: 740 HD candidates (weak/spatial-candidate), per-level failed voting levels (jungle, runway, ...), props/guns.

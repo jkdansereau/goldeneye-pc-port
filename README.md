@@ -396,6 +396,22 @@ Full guide, including the two rules a replacement must follow (keep the
 original transparency; upscales must tile):
 [`docs/dev/TEXPACK-AUTHORING.md`](docs/dev/TEXPACK-AUTHORING.md).
 
+### Using the GoldenEye 007 HD pack
+
+The community GoldenEye 007 HD pack (intermissionfb; fonts by GhostlyDark) was
+made for emulators, keyed by emulator texture hashes. The port maps it onto
+its own texture numbers with a join table shipped in this repo:
+
+1. Download the pack from its own page and unpack it anywhere.
+2. Build the mod from it (copies and renames; nothing is downloaded):
+   `python tools_pc/texpack/gehd_build.py --game <game folder> --packroot <pack folder>`
+   (`<pack folder>` is the unpacked folder that contains `UI/`).
+   This writes `mods/gehd/textures/` beside the game's `data/`.
+3. Set `Video.TexturePack=gehd` in `data/ge007.ini`.
+
+The pack covers roughly half of what a level draws (it has no character art);
+everything else keeps the original N64 texture.
+
 Prebuilt packs are hosted outside this repository (see
 [Legal](#texture-packs-and-mods)).
 
