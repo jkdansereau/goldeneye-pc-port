@@ -425,11 +425,66 @@ def split_fit(P, UV, COL, ORD, texinfo, lim=30000, depth=4):
     return np.array(oP), np.array(oU), np.clip(np.array(oC), 0, 255).astype(np.uint8), np.array(oO)
 
 
-def emit_room(seg, ri, P, UV, COL, ORD, slot_of_ord, texinfo, gain, flipv):
+_COVER_W = np.array([[1/3, 1/3, 1/3], [.8, .1, .1], [.1, .8, .1], [.1, .1, .8],
+                     [.45, .45, .1], [.1, .45, .45], [.45, .1, .45]])
+
+
+def n64_filter(g, vtx, pos, grid, thr, keep_below):
+    """Keep the N64 triangles of one room DL that XBLA has no surface for.
+
+    XBLA's Dam background lacks some N64 geometry outright (the backdrop
+    mountain cards, texnums 948/949, and the reservoir water 1511, which XBLA
+    draws from a separate stride-36 buffer), so replacing a whole room left
+    holes.  A triangle is kept when fewer than `keep_below` of its sample
+    points lie within `thr` of any XBLA triangle.  Returns the DL words up to
+    (not including) G_ENDDL with dropped tri4 slots zeroed and fully dropped
+    tri4 commands removed, or None when nothing is kept; plus (kept, total)."""
+    words = [g[k:k + 8] for k in range(0, len(g) - 7, 8)]
+    buf = [None] * 64; tris = []          # (word index, slot, world tri)
+    for k, w in enumerate(words):
+        w0, w1 = struct.unpack('>II', w); op = w0 >> 24
+        if op == 0xB8: words = words[:k]; break
+        if op == 0x04:
+            par = (w0 >> 16) & 0xFF; n = (par >> 4) + 1; v0 = par & 15; o = w1 & 0xFFFFFF
+            for j in range(n):
+                x, y, z = struct.unpack_from('>hhh', vtx, o + 16 * j)
+                buf[v0 + j] = (x + pos[0], y + pos[1], z + pos[2])
+        elif op == 0xB1:
+            for s in range(4):
+                a, b, c = (w1 >> 8 * s) & 15, (w1 >> (8 * s + 4)) & 15, (w0 >> 4 * s) & 15
+                if a == b == c == 0 or not (buf[a] and buf[b] and buf[c]): continue
+                tris.append((k, s, (buf[a], buf[b], buf[c])))
+    if not tris:
+        return None, (0, 0)
+    T = np.array([t[2] for t in tris], float)
+    S = (T[:, None, :, :] * _COVER_W[None, :, :, None]).sum(2).reshape(-1, 3)
+    r, _ = grid.nearest(S, np.zeros_like(S), thr, 0.0)
+    cov = (r >= 0).reshape(len(T), len(_COVER_W)).mean(1)
+    drop = collections.defaultdict(set)
+    for (k, s, _), cv in zip(tris, cov):
+        if cv >= keep_below: drop[k].add(s)
+    kept = int((cov < keep_below).sum())
+    if not kept:
+        return None, (0, len(tris))
+    out = bytearray()
+    for k, w in enumerate(words):
+        if k in drop:
+            w0, w1 = struct.unpack('>II', w)
+            for s in drop[k]:
+                w0 &= ~(15 << 4 * s); w1 &= ~(0xFF << 8 * s)
+            if (w0 & 0xFFFF) == 0 and w1 == 0: continue
+            w = struct.pack('>II', w0, w1)
+        out += w
+    return bytes(out), (kept, len(tris))
+
+
+def emit_room(seg, ri, P, UV, COL, ORD, slot_of_ord, texinfo, gain, flipv, n64prim=None, vbase=b''):
     """Return (vertex_blob_raw, dl_raw, stats) for room ri.  Each XBLA ordinal
     draws through its own slot texnum; alpha-bearing textures form a second
     group with ALPHACMP enabled (the room's own othermode plus the test bit,
-    alpha ref from the room's word or 0x80)."""
+    alpha ref from the room's word or 0x80).  `n64prim` (kept N64 DL words,
+    see n64_filter) is drawn first; `vbase` (the room's N64 vertex blob) then
+    sits at the start of the vertex blob so those words' G_VTX stay valid."""
     pos = seg.rooms[ri][3]
     g0 = inflate(seg.d, seg.rooms[ri][1])
     words = [g0[k:k + 8] for k in range(0, len(g0), 8)]
@@ -459,11 +514,11 @@ def emit_room(seg, ri, P, UV, COL, ORD, slot_of_ord, texinfo, gain, flipv):
         COL[:, :, ch] = np.clip(COL[:, :, ch] * g[ch], 0, 255).astype(np.uint8)
     ref = (room_om >> 24) or 0x80
     om_alpha = (room_om & ~0x00000400) | 0x00000400 | (ref << 24)
-    vbuf = bytearray(); dl = bytearray(b''.join(head))
+    vbuf = bytearray(vbase); dl = bytearray(n64prim or b'') + b''.join(head)
     # XBLA winding does not follow the N64 convention per face (~20% of matched
     # faces are opposite), so draw both sides: G_CLEARGEOMETRYMODE CULL_FRONT|BACK
     dl += struct.pack('>II', 0xB6000000, 0x00003000)
-    nv = nt = 0; dropped = 0; drop_tex = drop_st = drop_xyz = 0; alpha_swapped = False
+    nv = len(vbase) // 16; nt = 0; dropped = 0; drop_tex = drop_st = drop_xyz = 0; alpha_swapped = False
 
     def group(tns, alpha):
         nonlocal dl, nv, nt, dropped, alpha_swapped, drop_st, drop_xyz
@@ -538,14 +593,15 @@ def emit_room(seg, ri, P, UV, COL, ORD, slot_of_ord, texinfo, gain, flipv):
 
 
 def rebuild(seg, repl):
-    """repl: {room: (vtx_raw, dl_raw)} -> new seg bytes (primary DL replaced, secondary dropped)."""
+    """repl: {room: (vtx_raw, dl_raw, sec_raw|None)} -> new seg bytes (primary DL
+    replaced; secondary replaced by sec_raw, or dropped when None)."""
     d = seg.d
     blobs = {}
     for ri, (p, pr, se, pos) in enumerate(seg.rooms):
         if ri in repl:
             blobs[p] = deflate(repl[ri][0])
             blobs[pr] = deflate(repl[ri][1])
-            if se: blobs[se] = b''
+            if se: blobs[se] = deflate(repl[ri][2]) if repl[ri][2] else b''
     pre = bytearray(d[:seg.prefix_end])
     newoff = {}
     body = bytearray()
@@ -653,6 +709,9 @@ def cmd_emit(a):
         want = [i for i in range(1, len(seg.rooms) - 1) if seg.rooms[i][0]]
     else:
         want = [int(x) for x in a.rooms.split(',')]
+    # one grid over every placed XBLA triangle: an N64 triangle with no XBLA
+    # surface near it stays in the converted room (see n64_filter)
+    cover = xs.Grid(P[room > 0], cell=512.0, pad=a.n64cover) if a.n64cover > 0 else None
     repl, report = {}, {}
     for ri in want:
         sel = np.nonzero((room == ri) & (ORD >= 0))[0]
@@ -661,13 +720,22 @@ def cmd_emit(a):
         Pk, UVk, Ck, Ok = P[sel], UV[sel], COL[sel].copy(), ORD[sel]
         Pk, UVk, Ck, Ok = split_fit(Pk, UVk, Ck, Ok, texinfo)
         gain = color_gain(rooms[ri]['C'], Ck[:, :, :3].reshape(-1, 3))
-        vtx, dl, st = emit_room(seg, ri, Pk, UVk, Ck, Ok, slot_of_ord, texinfo, gain, a.flipv)
+        fp = fs = None; kp = ks = (0, 0); v64 = b''
+        if cover is not None:
+            p0, pr0, se0, pos0 = seg.rooms[ri]
+            v64 = inflate(seg.d, p0)
+            fp, kp = n64_filter(inflate(seg.d, pr0), v64, pos0, cover, a.n64cover, a.n64keep)
+            if se0:
+                fs, ks = n64_filter(inflate(seg.d, se0), v64, pos0, cover, a.n64cover, a.n64keep)
+        vbase = v64 if (fp or fs) else b''
+        vtx, dl, st = emit_room(seg, ri, Pk, UVk, Ck, Ok, slot_of_ord, texinfo, gain, a.flipv, fp, vbase)
+        st['n64_kept'] = kp[0] + ks[0]; st['n64_kept_sec'] = ks[0]
         if a.maxverts and st['verts'] > a.maxverts:
             # over the runtime room-buffer budget: keep the N64 room rather than overrun it
             report[ri] = dict(kept='n64', over_budget=st['verts'])
             print('room', ri, 'kept n64: %d verts > --maxverts %d' % (st['verts'], a.maxverts))
             continue
-        repl[ri] = (vtx, dl)
+        repl[ri] = (vtx, dl, fs + struct.pack('>II', 0xB8000000, 0) if fs else None)
         st['xbla_tris'] = int(len(sel)); st['n64_tris'] = len(rooms[ri]['T'])
         st['gain'] = ['%.2f' % x for x in gain]
         report[ri] = st
@@ -685,7 +753,8 @@ def cmd_emit(a):
         for k, (o, s) in man2.items(): w.writerow([k, o, s])
     print('converted rooms:', sum(1 for v in report.values() if v.get('xbla_tris')),
           'kept n64:', sum(1 for v in report.values() if v.get('kept') == 'n64'),
-          'of', len(want), 'wanted; slots used', len(used_ord))
+          'of', len(want), 'wanted; slots used', len(used_ord),
+          '; n64 tris kept in converted rooms:', sum(v.get('n64_kept', 0) for v in report.values()))
 
 
 def main():
@@ -712,6 +781,9 @@ def main():
     e.add_argument('--out', required=True, help='output pccg dir (modified copy)')
     e.add_argument('--pack', required=True, help='texture pack dir (mods/<name>)')
     e.add_argument('--maxverts', type=int, default=9000)
+    e.add_argument('--n64cover', type=float, default=30.0,
+                   help='keep N64 tris with no XBLA surface within this distance (0 = replace whole rooms)')
+    e.add_argument('--n64keep', type=float, default=0.5, help='keep when the covered sample fraction is below this')
     e.add_argument('--flipv', action='store_true'); e.add_argument('--flipimg', action='store_true')
     a = ap.parse_args()
     {'analyze': cmd_analyze, 'emit': cmd_emit, 'census': cmd_census}[a.cmd](a)
