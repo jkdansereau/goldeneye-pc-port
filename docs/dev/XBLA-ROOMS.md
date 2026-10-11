@@ -187,3 +187,67 @@ carries an AMD iGPU and a Parsec virtual display adapter — the user should
 update/roll back the NVIDIA driver and/or disable the virtual displays
 before long rendering sessions. No game-code involvement (the exe is a
 plain D3D11 client).
+
+## Session 2026-10-11 (second pass) — first playable Dam, defects narrowed
+
+Branch `proto/xbla-rooms`, commits `ee3e75b9`..`84178b74`. Dam loads and
+plays with 114/136 rooms on XBLA geometry (the other 22 have no XBLA tris).
+Maintainer play-tested each step; no vision on the agent side.
+
+### Fixed (cause -> fix)
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| `emit` AttributeError | slot-colouring loop reused `c`, shadowing the Caff handle | renamed counter |
+| ~half the walls see-through | ordinals sharing a slot were skipped from `texinfo`, so 44,416 tris dropped | one texnum per ordinal when the census has room (106 free >= 68) |
+| crash in `die_blood_image_routine` | room 92 grew to 55,800 verts; overran the `-ma275` room pool | `--maxverts` budget + `GE_ROOMPOOL` test hook raised to 16x (see below) |
+| view-dependent geometry dropout | ~30% of tris placed by AABB / nearest-box guesses into the wrong room | method 2 = majority room of nearest N64 surface points (KD-tree, needs `scipy`) |
+| dam wall + mountains always missing | rooms 29/35 over the 9000-vert cap were kept N64, discarding their XBLA tris | `--maxverts 40000` with `GE_ROOMPOOL=12` |
+| faces invisible from one side | N64 rooms set `G_CULL_BACK`; XBLA winding is mixed (~20% opposite) | emit `G_CLEARGEOMETRYMODE` CULL_FRONT|BACK after the head |
+| textures "corrupt" at fixed spots | `0xC0` type 2 = MIPMAP: lower mips built from slot placeholder data | force `TEXTURETYPE_TILE` (3) |
+| lighting flips to fullbright across rooms | head stripped every `0xBA` (othermode-H): state leaked from the previous room | keep them; `ba001001` TEXTLOD forced to TILE |
+| tris dropped for s/t overflow | s10.5 range ~1 repeat of a 1024 texture | centre s/t per tri; split overflowing tris (depth 4) — 229 -> 94 |
+
+Ruled out with data: winding flip (80% same-facing), XBLA draw-call room
+purity (25%), texture-address collisions (68/68 unique, `GE_TEXNUMDUMP`),
+duplicate layers (76 tris), texture-pool exhaustion (`GE_D85TEX`: 0
+pool-full), room alloc failure (`GE_D104`: 0 FAIL in 253 loads; sizes
+deterministic across reloads).
+
+### Room memory
+
+XBLA Dam unpacks to ~3.1 MB of room data vs 407 KB on the N64 (largest room
+507 KB vs 29 KB). `-ma275` x 12 = 3.38 MB fits; x16 starves `zbufAllocate`
+(black screen, main thread spinning in `mempAllocBytesInBankRaw`). The env
+cap in `port/src/video.c` `portRoomPoolScale` was raised 2.5 -> 16 for the
+override only (computed path unchanged). A shipping version needs a
+per-level budget from the mod (rommod `memstrings` already supports `-ma`)
+and smaller rooms (verts/tri is ~2; the 15-vertex batcher dedupes poorly).
+
+### Open (next session, in order)
+
+1. **Zero dropped triangles** (maintainer requirement). 94 remain: span
+   still too big after 4 splits (`split_fit` skips spans > 16x the limit).
+   Inspect those tris' UVs — likely a second UV set / garbage — before
+   deciding split vs clamp vs per-tri texture rescale.
+2. **Instanced XBLA meshes are not extracted**: `xbla_mesh` only takes
+   draws with `inst < 0`. Repeated rock/mountain chunks, tower sections and
+   trees are probably instanced — prime suspect for the remaining
+   see-through mountain / tower-side spots and the untextured,
+   see-through tree trunks.
+3. Alpha cutouts: `G_AC_THRESHOLD` alone hid all foliage (room combiner
+   alpha is not TEXEL0); reverted to the old junk `-H` write the maintainer
+   saw render. Needs a proper cutout combiner + render mode.
+4. Lighting: XBLA vertex colours scaled per room toward the N64 mean;
+   looks off by design. After geometry is solid.
+
+### Run it
+
+```
+<repos>/gh-fullhist-wt-xblarooms/build-pc$ GE_ROOMPOOL=12 ./ge007.x86_64.exe
+```
+Emit as in the resume block above plus `--maxverts 40000`, then copy
+`scratch_out/pccg_tmp/*` -> `build-pc/data/pccg-ntsc-final/` and
+`scratch_out/pack_tmp/textures/33` -> `build-pc/mods/xblarooms/textures/`
+(the game reads `build-pc/mods`, not the worktree-root `mods/`). Wipe the
+pack's `33/` before copying — stale slot PNGs replace real textures.
