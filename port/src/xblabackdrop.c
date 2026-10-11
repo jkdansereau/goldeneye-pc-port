@@ -22,6 +22,7 @@
 #include "game/player.h"
 #include "game/lv.h"
 #include "pccg.h"
+#include "xblarooms.h"
 
 /* the N64 headers shadow <math.h>/<stdio.h> */
 extern float fmaxf(float, float);
@@ -29,6 +30,7 @@ extern float fminf(float, float);
 extern float fabsf(float);
 extern long lrintf(float);
 extern int snprintf(char *, size_t, const char *, ...);
+extern void osSyncPrintf(const char *, ...);
 extern Gfx *skyRender(Gfx *gdl);
 extern void guMtxF2L(float mf[4][4], Mtx *m);
 extern void viGetZRange(f32 *zrange);
@@ -72,6 +74,15 @@ static Gfx *backdropDraw(Gfx *gdl, const uint8_t *blob, uint32_t size)
     ks = fminf(1.0f, 30000.0f / maxabs);
     viGetZRange(zr);
     kv = fminf(1.0f, 0.9f * zr[1] / (maxabs * 1.75f * scale));
+
+    /* D910 probe (GE_XBDBG): where the dome's farthest vertex lands relative
+     * to the zrange the level's projection is built under (zr[1] here is the
+     * live far, pre-TickFar, i.e. the projection far the level uses). */
+    if (portXbdbgOn())
+        osSyncPrintf("XBDBG: backdrop znear=%.1f zfar=%.1f kv=%.4f ks=%.4f "
+                     "scale=%.4f maxabs=%.1f dome_far=%.1f dome/zfar=%.3f\n",
+                     zr[0], zr[1], kv, ks, scale, maxabs, maxabs * scale * kv,
+                     (zr[1] > 0.0f) ? (maxabs * scale * kv) / zr[1] : -1.0f);
 
     vtx = dynAllocateVertices(nv);
     mtx = dynAllocateMatrix();

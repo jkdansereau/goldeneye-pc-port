@@ -22,6 +22,8 @@
 #include "xblarooms.h"
 
 extern int  snprintf(char *, size_t, const char *, ...);
+extern char *getenv(const char *);
+extern void osSyncPrintf(const char *, ...);
 extern void viGetZRange(f32 *zrange);
 extern void viSetZRange(f32 near, f32 far);
 extern f32  get_room_data_float2(void);   /* src/game/bg.c: the bg->gfx scale */
@@ -36,6 +38,17 @@ static int            s_roomcount;
 static float          s_meshdiag;
 
 static uint32_t rd32(const uint8_t *p) { uint32_t v; memcpy(&v, p, 4); return v; }
+
+/* D910 probe gate (GE_XBDBG, tooling - not Rule-2 scope): the XBLA backdrop
+ * dome-vs-far-plane diagnosis.  -1 unread, 0 off, 1 on; every print in the
+ * probe is gated on this, so unset => no output, no behavior change. */
+static int s_xbdbg = -1;
+int portXbdbgOn(void)
+{
+    if (s_xbdbg < 0)
+        s_xbdbg = (getenv("GE_XBDBG") != NULL) ? 1 : 0;
+    return s_xbdbg;
+}
 
 static void refresh(int stage)
 {
@@ -113,5 +126,15 @@ void portXblaRoomsTickFar(void)
     } else if (farRaised && want <= 0.0f) {
         farRaised = 0;
         viSetZRange(zr[0], farOwn);
+    }
+
+    /* D910 probe: the zrange at level-render start (this tick runs right
+     * before bgLevelRender).  Re-reads after the raise/restore so the number
+     * is the live far the level render sees, for comparison with the
+     * backdrop-side number (pre-tick). */
+    if (portXbdbgOn()) {
+        f32 zc[2];
+        viGetZRange(zc);
+        osSyncPrintf("XBDBG: levelstart zfar=%.1f active=%d\n", zc[1], portXblaRoomsActive());
     }
 }
