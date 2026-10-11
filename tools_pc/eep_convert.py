@@ -27,6 +27,7 @@ the D492 investigation.
 
 Usage:
   eep_convert.py n64-to-pc IN.eep OUT.eep   # emulator save -> port save
+  eep_convert.py dexdrive-to-pc IN.n64 OUT.eep   # DexDrive/GameFAQs pak dump -> port save (D627)
   eep_convert.py pc-to-n64 IN.eep OUT.eep   # port save -> emulator save
   eep_convert.py verify IN.eep [--as n64|pc]
       Check every checksum without writing. Without --as, tries both
@@ -95,6 +96,46 @@ def decode_times(t):
             if v:
                 out[(l, d)] = v
     return out
+
+
+DEXDRIVE_MAGIC = b"123-456-STD"
+DEXDRIVE_HDR = 0x1040          # DexDrive header; the 32 KB Controller Pak follows
+GE_NOTE_CODE = bytes.fromhex("3badd1e5")
+
+
+def dexdrive_extract(raw):
+    """D627: GameFAQs/DexDrive `.n64` Controller Pak dump -> 2048-byte
+    emulator-format save (the GE note's 512 B EEPROM image, zero-padded).
+    Pak: 128 x 256 B pages; page 1 = inode table (u16 BE, low byte = next
+    page, 1 = end); pages 3-4 = note table (16 x 32 B: code @0, start page
+    u16 BE @6). Raises ValueError on anything malformed."""
+    if not raw.startswith(DEXDRIVE_MAGIC):
+        raise ValueError("no DexDrive '123-456-STD' header")
+    if len(raw) < DEXDRIVE_HDR + 0x8000:
+        raise ValueError("truncated (no full 32 KB pak)")
+    pak = raw[DEXDRIVE_HDR:DEXDRIVE_HDR + 0x8000]
+    start = None
+    for i in range(16):
+        e = pak[0x300 + i * 32:0x300 + i * 32 + 32]
+        sp = (e[6] << 8) | e[7]
+        if e[:4] == GE_NOTE_CODE and 5 <= sp < 128:
+            start = sp
+            break
+    if start is None:
+        raise ValueError("no GoldenEye note (3BADD1E5) in the pak")
+    pages, cur = [], start
+    while True:
+        if not 5 <= cur < 128 or len(pages) >= 2:
+            raise ValueError("bad inode chain")
+        pages.append(cur)
+        nxt = pak[0x100 + cur * 2 + 1]
+        if nxt == 1:
+            break
+        cur = nxt
+    if len(pages) != 2:
+        raise ValueError("GoldenEye note is not 2 pages")
+    out = b"".join(pak[p * 256:(p + 1) * 256] for p in pages)
+    return bytearray(out + bytes(2048 - len(out)))
 
 
 def read_eep(path):
@@ -188,6 +229,7 @@ def main():
         sp.add_argument("OUTFILE", metavar="OUT.eep")
 
     add_convert("n64-to-pc", "convert an emulator (1964/Project64) save to the port format")
+    add_convert("dexdrive-to-pc", "convert a DexDrive/GameFAQs .n64 Controller Pak dump to the port format")
     add_convert("pc-to-n64", "convert a port save back to the emulator format")
 
     sp = sub.add_parser("verify", help="check every checksum without writing")
@@ -196,7 +238,15 @@ def main():
                     help="which convention to check (default: try both)")
 
     a = p.parse_args()
-    data = read_eep(a.INFILE)
+    if a.cmd == "dexdrive-to-pc":
+        try:
+            data = dexdrive_extract(open(a.INFILE, "rb").read())
+        except (OSError, ValueError) as e:
+            print(f"error: {a.INFILE}: {e}; nothing written", file=sys.stderr)
+            sys.exit(2)
+        a.cmd = "n64-to-pc"          # then the ordinary emulator -> port path
+    else:
+        data = read_eep(a.INFILE)
     summary(data)
 
     if a.cmd == "verify":

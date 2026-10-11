@@ -728,8 +728,13 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D575 | **Update check (D551) gave no result on Linux/macOS when `/releases/latest` exceeded 64 KB (curl SIGPIPE); parse helpers moved to a header with an offline test** — full `## D575` entry at file tail | FIXED 2026-10-07 (harness 19/19; live Linux/Deck matrix owed) |
 | D576 | **`ge007.log` written next to the ini (previous run kept as `ge007.prev.log`, 8 MiB cap)** — full `## D576` entry at file tail | FIXED 2026-10-07 (Windows runtime check) |
 | D577 | **F10 slider labels ended in ".." at HUD 150: the slider bar and value column now shrink when the page's widest slider label does not fit** — full `## D577` entry at file tail | FIXED 2026-10-07 (captures HUD 100 unchanged / HUD 150 whole) |
+| D578 | **Frame interpolation above 60 fps (`Video.FpsCap` 90/120/144): extra matrix-blended frames between game frames, paced by the D481 render worker (rework of PR #137 by f1zz1ec0ke)** — full `## D578` entry at file tail | BUILT 2026-10-07 (Windows: identity gates; live 120 Hz pacing exact at 90/120; by-eye high-refresh + Deck 90 Hz check owed) |
+| D579 | **Issue #150: hugging a wall makes geometry vanish (N64 native widescreen does not). Root cause: a v0.5.0 regression from D543, the CPU near clip cutting at the near plane while GL runs with GL_DEPTH_CLAMP; the cull/scissor/ucode theories were all dead ends.** Fix: clip at the camera plane (w = 0.01), with fog for clip-created vertices at max(z/w, -1); D579 diagnostics removed (last bg.c probe 2026-10-10); its mixed-w no-cull caused the Cradle flicker (D584). | FIXED 2026-10-09 (maintainer-verified, Dam gate 16:9; golden sweep owed) |
+| D583 | **120 fps + VSync on G-Sync/VRR: fullscreen black frames + OLED VRR flicker from the interpolation present scheduler.** Black frames fixed (VSync presents wait for their slot time; slot grid uses the reported refresh, not the measured swap gap). The OLED flicker was the present cadence (8% of ticks got 1 slot, early/late gap pairs, dropped slots); fixed by one continuous present grid snapped to tick/N, an 8-slot present ring (no drops), a capped draw-time peak for the ready time, and showing a waiting present before the next frame's draw. 120.0 presents/s, 99%+ of gaps in 7-9.5 ms. | FIXED on PC 2026-10-09 (G-Sync OLED, maintainer by eye); Deck 90 good on most levels (per-level pass 2026-10-10); open: Bunker fight draw cost, Jungle feel (see 2026-10-10 addendum) |
+| D584 | **Cradle catwalk shadow flicker at every frame rate (regression from D579).** D579 stopped cull-testing triangles with a vertex behind the camera; Cradle's translucent two-faced catwalk walls then drew both faces. Fix: mixed-w triangles get the homogeneous facing test det[x y w] (no division by w), identical in sign to the pre-D579 XOR flip but well-conditioned. #150 stays fixed (its real fix was the D543 camera-plane clip). | FIXED 2026-10-10 (maintainer Deck: Cradle clean, Dam wall-hug clean) |
 | D605 | **Issue #145 (v0.6.0): F10 "Invert look" never reached the look stick in the HONEY role (game styles 1.1/1.3 -- left stick looks, right stick is the digital movement C-button source), so it was inert under the game's own original styles; and the D564 pin of the game's own watch "Look up/down" stayed on in Original mode, locking the player's native in-game control** — full `## D605` entry at file tail | FIXED 2026-10-09 (v0.6.0 line; port-only: the HONEY branch inverts the left (look) channel instead of the right, the D564 pin is lifted in the Original scheme so the watch row is live again; build green, the #145 maintainer/user live pad pass owed) |
 | D606 | **Issue #144 (v0.6.0 triage): no on-screen mission timer; added the optional PD-style always-visible timer reading the game's own mission clock** — full `## D606` entry at file tail | FIXED 2026-10-09 (v0.6.0 line; port-only in `port/src/optionsoverlay.c`, `src/game` zero-diff; off by default so goldens stay byte-identical; smoke-verified: a 1200-frame @60 run shows "TIME 0:20" — the timer tracks the game clock exactly; live multi-minute level pass owed) |
+| D614 | **Deck Bunker fight texture-cache thrash: CI8 keys hashed leftover palette entries past a partial TLUT load, so the same image re-imported whenever draw order changed (1,000-4,000 evictions per 10 s).** A loaded-extent CI8 key cut re-imports 60-70% but changed neither import time (-7%) nor pacing, and 84-315 texels per run index past the extent (fidelity risk): reverted. Not the cause of the fight drops; D583 present scheduling remains the lead. | OPEN: measured, fix not shipped (2026-10-10) |
 | D407 | **Tanks cannot be boarded/exited on PC — the v0.4.0 use/reload split (D378/D393) removed the B-button tap the engine's tank handlers in `bondview2.c` consume (user report 2026-09-28, Runway/Streets)** — full `## D407` entry at file tail | **CLOSED (2026-09-28 bookkeeping: tank board/exit accepted by the user; shipped in v0.4.0).** Earlier: PARTIAL (fix landed in v0.4.0, port-only): present `GE_CONT_B` on the use (E / pad A) rising edge only while `g_PlayerIsInTank == 1` or `g_BondCanEnterTank != 0`; E keeps its D378 no-reload-fallback semantics elsewhere, N64 layout unaffected. D407(b) same cycle: front PC Options page-edge highlight clamp + mouse-wheel / W-S paging (wheel queue consumed on the menu, D223); its wheel mapping shipped inverted and was fixed to match W/S (wheel up = step up). D407(c): board-animation lockout, menu-accept B gate in tank states, in-tank aim routed through the legacy velocity stick + `Input.TankAimScale` knob. RESOLVED 2026-09-28: all port-only (src/game zero-diff), 10 TANKDBG probes stripped, release binary verified clean, user live tank drive signed off (board + exit OK, aim feel good). |
 | D408 | **`Game.SkipIntro` skips the post-mission failure dossier: with it on, entering a level then aborting (watch Z+A) or dying (KIA) returns straight to the menus — no REPORT / "Mission status: KILLED IN ACTION / ABORTED" screen** (user report 2026-09-28; save/AllUnlocked ruled out) — full `## D408` entry at file tail | FIXED 2026-09-30 (SkipIntro hook gated to first boot; live dossier check owed). |
 | D415 | **Shooting a light fixture does not "kill" its flickering light (Bunker, Caverns): the fixture takes the hit but the flicker keeps going (community report, issue #87 comment by the reporter, 2026-09-28, 00 Agent playthrough of v0.4.0).** — full `## D415` entry at file tail | FIXED (2026-09-29 bookkeeping: root-caused and fixed as D430 + D431, user-verified vs GEPD/1964 on Caverns 2026-09-29; #119). Earlier: ROOT-CAUSED as D430 (see there); fix in tree, live check owed. |
@@ -842,6 +847,8 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D533 | **The probe-doc drift that would have failed CI, plus three tracked-file accuracy/hygiene fixes (release-sweep spot-check)** — release gate (P12 U2/U6/U7 spot-checks); full `## D533` entry at file tail | FIXED 2026-10-05 (`GE-ENV-PROBES.md` missing the `GE_D526` family → `gen_env_probes.py --check` rc 1 = a CI-failing step; `build-pc.sh` local MSYS2 root in two messages; `docs/fidelity.md` og line; release-notes gate paragraph quoted a pre-D531 spread) |
 | D534 | **Pre-release review of the 2026-10-05 local batch — Ctrl-C in the golden gate could leave the user's save replaced, plus doc accuracy fixes** — release gate; full `## D534` entry at file tail | FIXED 2026-10-05 (`verify.sh`/`capture_p7.sh` INT/TERM trap; release-notes linux-gate wording; dead `security-and-fidelity-status.md` links; future-dated `2026-10-07` labels normalised; D526 probe dangling-else; verify.sh usage range) |
 | D540 | **Fog rework (Deck playtest): ground fog chunked (D503 snap) and cycled light/dark at Bond's feet (behind-camera vertex fog), sky horizon fade squeezed (perspective shade), fog tied to Draw distance** — full `## D540` entry at file tail | FIXED 2026-10-05 (port: exact per-pixel fog, snap off, noperspective shade, new `Video.FogDistance` default 1.0x = N64 (far clip = min(Fog, Draw) x authored), Draw/Fog distance live; maintainer A/B vs 1964 OK; goldens re-based win/linux/deck); Deck re-check owed |
+| D615 | **HD texture packs (first stage) — `Video.TexturePack` selects a `<texnum>.png` directory; the renderer substitutes pack images at texture import, keyed on the texture number the game knows** — ROADMAP #100 first stage (feature/texpack worktree); 1-line `#ifdef PORT` texLoad hook (rule 2, sign-off requested) + port-only registry/PNG-decoder/import substitution | IMPLEMENTED 2026-10-06 (`port/src/texpack.c`, `port/src/pngread.c`, `gfx_pc.cpp` import, `Video.TexturePack` option; A/B-verified on -level_09; default inert; stage limitations listed in the entry). Session 2 (2026-10-06): texnum dumper (GE_TEXNUMDUMP + texnum-named PPM/RGBA dumps), always-on registry, pack mipmaps ("line artifact" fix), Lanczos authoring tools |
+| D616 | **Rice texture packs (GLideN64/RT64 "rice"-CRC-named PNGs) map onto the port's `NNNN.png` texpack format via a ROM-side dumper + pack importer** — ROADMAP #100 rice-pack stage (feature/texpack worktree); tooling only, no port C changes; full `## D616` entry at file tail | TOOLING LANDED 2026-10-06 (`tools_pc/texpack/rice_dumper.py` + `rice_pack_import.py`; the pack CRC is the GlideHQ/PD **big-endian-word** RiceCRC32 — the GLideN64/RT64 LE variant is a 0-hit trap — over 8-aligned, N64-swapped (lod>0) pool bytes; 3-field key `crc#2#siz` is an unambiguous join; GoldenEye-007-HD: 251/555 CI textures joined; in-engine A/B verified on -level_09 (pack decodes fire, HD detail in framebuffer vs flat vanilla); 304 recompile-side + non-CI stages owed) |
 | D407 | **Tanks cannot be boarded/exited on PC — the v0.4.0 use/reload split (D378/D393) removed the B-button tap the engine's tank handlers in `bondview2.c` consume (user report 2026-09-28, Runway/Streets)** — full `## D407` entry at file tail | PARTIAL (fix landed in v0.4.0, port-only): present `GE_CONT_B` on the use (E / pad A) rising edge only while `g_PlayerIsInTank == 1` or `g_BondCanEnterTank != 0`; E keeps its D378 no-reload-fallback semantics elsewhere, N64 layout unaffected. D407(b) same cycle: front PC Options page-edge highlight clamp + mouse-wheel / W-S paging (wheel queue consumed on the menu, D223); its wheel mapping shipped inverted and was fixed to match W/S (wheel up = step up). D407(c): board-animation lockout, menu-accept B gate in tank states, in-tank aim routed through the legacy velocity stick + `Input.TankAimScale` knob. RESOLVED 2026-09-28: all port-only (src/game zero-diff), 10 TANKDBG probes stripped, release binary verified clean, user live tank drive signed off (board + exit OK, aim feel good). |
 | D408 | **`Game.SkipIntro` skips the post-mission failure dossier: with it on, entering a level then aborting (watch Z+A) or dying (KIA) returns straight to the menus — no REPORT / "Mission status: KILLED IN ACTION / ABORTED" screen** (user report 2026-09-28; save/AllUnlocked ruled out) — full `## D408` entry at file tail | OPEN (cosmetic, not root-caused past the handoff site). v0.4.0 decision: SkipIntro stays EXPERIMENTAL / not recommended for regular users — F10 row relabelled "Skip intro (EXPERIMENTAL)". |
 | D409 | **Mod-loader M1: PERMANENT memory bank must grow for a drop-in mod's language/text banks** (`rommodPermanentExtra`, fixed 64 KiB; measured GF64 delta for the seven startup language files) — full `## D409` entry at file tail | RESOLVED (M1, port-only) |
@@ -852,7 +859,24 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D414 | **fast3d blended combiner alpha on render modes without FORCE_BL: GF64 room walls/ceiling (RM `c8102078`, cycle-2 alpha = 0) drew fully transparent (black)** — GL blend now gated on `FORCE_BL | CVG_X_ALPHA`; full `## D414` entry | FIXED (M1, port-layer only; vanilla golden gate 3/3) |
 | D450 | **Unplugging and replugging a controller was not picked up (user, GameSir-G7 Pro; 2026-09-29).** — full `## D450` entry at file tail | FIXED — port-only: the render thread's `gfx_sdl_handle_events` drains the same SDL queue as video.c's host pump but had no case for `SDL_CONTROLLERDEVICEADDED/REMOVED`, so it usually swallowed them and `inputRescanPads` never ran. Both pumps now post a request; the rescan runs at the top of `inputUpdate`, on the thread that reads the pads. |
 | D436 | **Persistent (hipfire) crosshair, opt-in: `Video.CrosshairPersistent` / F10 > Gameplay > HUD > "Crosshair when not aiming" draws the native sight at `crosshair_angle` outside aim mode (2026-09-29).** — full `## D436` entry at file tail | FIXED (shipped 2026-09-29; rule-2 sign-off: user direction; presentation-only masked condition in `gunDrawSight` + `port/src/video.c`). Default off byte-identical; aim mode unchanged; netplay SH identical mixed off/on. |
-
+| D617 | **The HD pack's `ge007.tdb` is the emulator's full per-draw key list, not the pack's PNG list — non-CI rice keys are per draw tile, so the join needs display-list tile parameters** — ROADMAP #100 rice-pack stage (tooling); full `## D617` entry at file tail | OPEN — plan written (`docs/dev/TEXPACK-RICE-DRAW-PLAN.md`); whole-texture recipe confirmed correct by 9 tdb hits with exact `;WxH` agreement; PNG-filename and brute-force param searches are dead ends |
+| D618 | **The community HD pack's non-CI keys are per-draw rects partly unreachable from N64 tile state (`440x1` strips), and a rect key cannot land in the whole-texture pack format — the rice-pack route stops here** — ROADMAP #100 rice-pack stage; full `## D618` entry at file tail | STOPPED 2026-10-06 — tdb `;WxH` are per-draw rects (440x1 ×301 over tmem's 128-byte pitch = recompile-side); ~100 byte-domain variants score 0 hits; content-join does not discriminate; rect-keyed replacement would be a format extension. HD/custom texture support ships on the texnum path |
+| D619 | **The community HD pack's remaining 1790 PNGs are blocked by four independent causes (recompile-side rect keys, wrong hash domain, rect-vs-whole-texture format, content outside the identity space) — #100 status written up** — ROADMAP #100; full `## D619` entry at file tail, current status in `docs/dev/TEXPACK-STATUS.md` | WRITTEN UP 2026-10-06 — brute-force rect join 14.6M positions / 0 hits (three stride models); pack taxonomy puts 822 PNGs in UI/Hacks classes the engine never registers; ceiling ~1200 of 2046 via an unmeasured level-scoped content join; 256 import today |
+| D620 | **The HD pack's non-CI keys hash the pack's own re-encoded content — no vanilla/recompile byte domain produces them; the join must come from external signals (level folder + tile geometry)** — ROADMAP #100 rice-pack stage; full `## D620` entry at file tail | MEASURED 2026-10-07 — xdelta "plus" ROMs unusable (32 MB, 98 % diff, unparseable at imagelist offsets; prior recomp probes void); vanilla 953 non-CI keys → 0 tdb hits, pack 1491 `_all` keys → 0 vanilla hits, 541 pack palcrcs → 3 vanilla matches (HD palettes regenerated); joined-pair scale factors 4×–128× (dims join dead) but folder→level mapping holds (257 pairs / 21 folders); B2 rewritten, B4 narrowed (sprite-bank UI/Effects art is registered via texLoad) |
+| D621 | **The PD dabs-mod texture-pack notes mine: the HD route stays texnum-keyed — the PD port's key layer transfers nothing (its keys hash ROM bytes we hold; this pack's hash 1964tech's build, D620), but its format layer is a ready fix list; end-to-end plan lands** — ROADMAP #100; full `## D621` entry at file tail, plan in `docs/dev/TEXPACK-PLAN.md` | PLAN LANDED 2026-10-07 — Phase A (pad contract / alpha repair / F10 row / stall / manifest / merge), Phase B (B0 sprite-bank GE_TEXNUMDUMP confirmation → B1 folder→level → B2 per-level GDL census → B3 ambiguity gate → B4 content scorer → B5 review viewer), Phase C (join output as NNNN.png + per-level A/B); next task B0 |
+| D622 | **B0 sprite-bank confirmation — the `Effects`/`UI` sprite-bank texnums register and draw (explosion/smoke banks 2081–2196, crosshair 2236, front-end art 2194–2628), so those PNGs stay in the join scope; the unregistered residue is exactly the known in-exe art (font glyphs + fire particles); Phase B continues to B1–B3** — ROADMAP #100 Phase B0 (`docs/dev/TEXPACK-PLAN.md`); full `## D622` entry at file tail | PASS 2026-10-07 — two human-driven `GE_TEXNUMDUMP`+`GE_TEXDUMP` runs (front end 377 unique texnums / 521 dumps, `-level_09` combat 321 / 316; evidence `scratch/b0/`): Effects/Explosion+Smoke banks and UI/Crosshair registered at `texLoad` and drawn; `UI/Gunbarrel` PNGs are gun model textures (not a sprite bank), `UI/Letters`+`UI/Ammo` = in-exe fonts (out of plan); `GE_TEXNUMDUMP` log now flushes per line (was lost on force-kill); next: B1–B3 |
+| D623 | **Phase B1–B3 measured: the folder→level mapping holds (241/244 Areas containment with the model pool) and model DLs carry the G_NOOP texnum convention, but the B3 ambiguity gate fails — median 104 candidates/PNG, so the geometric tier is B5 human-in-loop** — ROADMAP #100 Phase B1–B3 (`docs/dev/TEXPACK-PLAN.md`); tooling `tools_pc/texpack/{level,model}_census.py` + `ambiguity_report.py`; full `## D623` entry at file tail | MEASURED 2026-10-07 — B1: 15 pack Areas folders mapped via kSoloLevels/bg.c (+2 mission offset from Statue; Bunker→09+27, Surface→36+43); bg-only containment 173/257, +model pool (new: model segs carry G_NOOP texnums, 510 models / 1462 texnums) → 241/244 Areas. B3 (pow2 scale set learned from the 251 joined pairs; 32×/64× dominate): ex-Hacks 1781 PNGs → 515 zero-cand (29 %, mostly `UI` 454 = the known in-exe fonts), 44 in 1–3, 60 in 4–20, 1162 >20 (65 %); median 104 → gate = B5 for the geometric tier; decision owed: B4 scorer budget (1162 × ~100 cands) vs B5 tail vs both |
+| D624 | **B4 content scorer built + tuned: the structural RGB-NCC scorer (dither-blurred, palette-invariant) beats CLIP on this pack — rank-1 56 % vs 33 % on the 257 ground-truth pairs; auto-accept tier at margin ≥ 0.10 is 100 % precise on GT; pipeline produces the human queue (189 auto / 1341 vision-pending / 515 out-of-scope)** — ROADMAP #100 Phase B4 (`docs/dev/TEXPACK-PLAN.md`); tool `tools_pc/texpack/content_scorer.py` (rank/tune/verdicts/apply); full `## D624` entry at file tail | BUILT 2026-10-07 — 5-stage pipeline (geometric prefilter → content rank → GT-tuned auto-accept → vision judge → human queue) per the 2026-10-07 decision (commits 512e6d57, 95d38637). Scorers measured on 255 in-scope GT pairs: CLIP ViT-B/32 33 % rank-1 (ViT-L/14 no better); structural 3-channel NCC + 1/2× LANCZOS dither-blur 56 % rank-1 / 67 % rank-≤5 → adopted (CLIP kept as `--scorer clip` A/B). Margin-vs-precision on GT: 100 % down to t≈0.05 (97/255 @ 0.10, 61/255 @ 0.20); recommended t=0.10. Verdicts @ 0.10: 189 auto (47 geometric n≤3 + 142 margin), 1341 vision-pending (contact sheets + answers.csv template under `scratch/join_review/`), 515 out-of-scope; `apply` merges vision answers → `queue.csv` + `queue/` sheets (verified). Stop point honoured: queue produced, Phase C not started. Evidence: `scratch/join_ranked.csv`, `scratch/join_verdicts.csv`, `scratch/join_review/`, caches `scratch/{clip_tex,clip_pack}_cache.npz` + `scratch/ncc_van_cache.pkl` |
+| D625 | **texpack A5: downscale-to-GL-max instead of the D615 vanilla fallback, plus first-use decode-stall metering** — a pack image over the GL max (12 of 256 community files are 2048/3072/4096) used to drop to the vanilla texture, silently killing the HD look on low-end GPUs; now one separable LANCZOS3 resize (radius 3, weight-renormalised at edges) into a lazily-grown dw×sh work buffer yields the largest size the GPU holds, one-time per file through the existing cache; the only fallback left is OOM/degenerate GL max < 2 (logged ≤8 lines). Stall meters (render-thread only): total/worst-file decode ms, per-frame accumulation committed at a new `gfx_start_frame` hook (`texpackFrameStart`, inert without a pack), evictions; summary every 16th decode and every decode > 5 ms, `fflush`'d (D622-class). `GE_FAKEMAXTEX=<n>` test hook registered in `docs/dev/GE-ENV-PROBES.md`. Port-only: `port/fast3d/gfx_pc.cpp`, `port/src/texpack.c`, `port/include/texpack.h`; full `## D625` entry at file tail | BUILT 2026-10-10, not yet A/B-verified — downscale path needs a `GE_FAKEMAXTEX` pack run + low-end pass; stall meters need one pack run for the first-use spike shape. **Label note: D621–D625 on `feature/texpack` collide with the mainline allocation; renumbered to the next free numbers at land time** |
+| D626 | **Windows DPI awareness was never declared: the hint sat behind PD's `PLATFORM_WIN32`, never defined here, so scaled displays got a stretched logical-size surface** (3072x1728 on a 125 % 4K panel) | FIXED 2026-10-10 (`gfx_sdl2.cpp`: `_WIN32` guard, `permonitorv2` always); fullscreen now native 3840x2160, Facility golden PASS; maintainer by-eye owed |
+| D627 | **DexDrive / GameFAQs `.n64` saves import directly: the GE note (game code `3BADD1E5`) is pulled from the Controller Pak dump, zero-padded to 2048 B and handed to the D514 emulator-save importer** | FIXED 2026-10-10 (`eepimport.c` + `eep_convert.py dexdrive-to-pc`); byte-identical to the reference extraction, malformed inputs rejected untouched; by-eye mission select owed |
+| D628 | **The exact-CRC CI half of the GoldenEye-007-HD join is sound (256 texnums, independently re-verified), but its structural half was scored against `GE_TEXDUMP` captures taken *with a pack selected* — the dump is the pack image, so the hold-out was circular and the "same-size replacement" premise it produced is false (packs are 4x-128x upscales, D620)** — ROADMAP #100; join table `tools_pc/texpack/gehd_join.csv`, tooling `tools_pc/texpack/gehd_{join,build}.py`; full `## D628` entry at file tail | CI HALF ACCEPTED 2026-10-10 (256/256 `(crc,fmt,siz)` agreement with the rice census, 256 distinct texnums, palette-variant collision resolved by ROM palcrc, builder resolves all 256 sources); structural half VOID (same-size gate admitted only the 52 contaminated dumps, so "0 matches" was unmatchable rather than rejected; gate rebuilt aspect-ratio/integer-scale aware); no per-level dump runs needed - the non-CI route is D624 python-decoded vanilla renders + its existing human/vision queue |
+| D630 | **HD-pack stutter in Dam: `import_texture` fetched (and, if evicted, re-decoded) the pack PNG *before* the GL texture-cache lookup, so a texture still resident on the GPU was re-decoded on every import after its CPU copy was evicted - 130 decodes of ~47 files, 82 evictions, worst frame 3.5 s** - ROADMAP #100; `port/src/texpack.c`, `port/include/texpack.h`, `port/fast3d/gfx_pc.cpp`; full `## D630` entry at file tail | FIXED 2026-10-10 (`feat/texpack-perf`): key-only `texpackLookup` before the cache lookup, pixels fetched on a miss; per-file LRU over the 512 MiB budget replaces the 128-slot FIFO; decode-side cap `GE_TEXPACK_MAXDIM` (default 2048, 2x2 alpha-weighted box halving). plus a quadratic IDAT realloc in `pngread.c`, an offline cap (`tools_pc/texpack/pack_cap.py`, `gehd_build.py --maxdim`), and the D615 Fix-1 CI check testing only palette entries the texels use (11 opaque Dam textures incl. the spawn gate had fallen back to vanilla). Dam spawn, 900 frames: 37 decodes, 0 evictions, 0 vanilla fallbacks, worst file 97 ms, worst frame 0.6 s (was 860 ms / 3.5 s). Async/pre-warm decode only if play still hitches |
+| D631 | **HD-pack picture join: the pack art is a repaint at a shifted tile phase (and often featureless grunge), so pixel-aligned NCC finds the exact-CRC answer only 42 % of the time; circular-shift NCC on grey + gradients plus colour statistics reaches 62 % over all ROM textures, 68-79 % level-scoped, and a calibrated pre-select tier is ~97 % right** - ROADMAP #100; `tools_pc/texpack/pack_match.py` (run / apply / calibrate); full `## D631` entry at file tail | BUILT 2026-10-10 (`feat/texpack-perf`): per-level questionnaire with confident matches pre-selected, answer code -> join rows + capped pack PNGs + labels file, `calibrate` refits on all labels. Whole pack: 195 cards (23 pre-selected) in 51 s. Tooling merged from the stale `feature/texpack` worktree (decode-fixed renderer, 125/125 renders pixel-identical) |
+| D635 | **The HD pack's font art IS keyed by the original glyph fingerprint: all 188 Latin glyphs match the pack's UI/Letters filenames (big-endian RiceCRC32_hq, D616) once each row is hashed at the RDP load width `(width+7)&~7`, not the glyph width** - also reopens the D540/D620 "pack hashes its own art" reading for non-CI textures; full `## D635` entry at file tail | MEASURED 2026-10-10 (offline; local-model probe + correction). No port change: fingerprint keying is a v0.7.0 ROADMAP item |
+| D632 | **Exit BSOD 0x119 recurred (2026-10-10) despite D344; the first minidump shows it fires in the kernel's process-exit GPU cleanup (`DXGPROCESS::Destroy` -> `DXGCONTEXT::DestroyContext` -> `VidSchTerminateHwQueue` -> `VidSchiDecrementHwQueueReference`, HAGS on), i.e. on the GL context the port leaves for the kernel to destroy** - `port/fast3d/gfx_sdl2.cpp`, `port/src/video.c`, `port/src/main.c`; full `## D632` entry at file tail | FIX BUILT 2026-10-10 (`fix/d632-exit-teardown`): the atexit handler deletes the GL context and window while the process is alive (only when the render thread parked). Not run-verified (game runs on hold); maintainer exit checks owed |
+| D636 | **Non-CI pack textures ARE fingerprint-keyed: the D617/D620 census only alt-row-swapped explicit-LOD textures, but the game swaps every texture (D149); swapping all gives 203 exact non-CI joins (was 17), and those overrule 30 picture-join picks (near-identical variants on the wrong texnum, e.g. 948/949, 35/36, 284/307)** - `tools_pc/texpack/rice_nonci.py`, `gehd_join.py nonci`, `gehd_join.csv` (+203 rows); full `## D636` entry at file tail | FIXED 2026-10-10 (`feat/texpack-fp`): exact join 256 CI + 203 non-CI = 459 texnums; local pack rebuilt exact-first (511 files) |
+| D637 | **Fingerprint fallback in the loader: a texture with no texture number is keyed by RiceCRC32 over its loaded texels and replaced from `<pack>/fp/GOLDENEYE#crc#fmt#siz...png` - brings in the menu/HUD font (188 glyphs, D635)** - `port/src/texpack.c`, `port/fast3d/gfx_pc.cpp`, `tools_pc/texpack/gehd_build.py --fp`; full `## D637` entry at file tail | BUILT 2026-10-10 (`feat/texpack-fp`); C CRC == Python on 80 ROM glyphs; not run-verified (game runs on hold) |
 
 Phase 2 replaced the Phase-1 demo loop with the real `mainproc()` on real OS
 threads, compiled GE's real `src/sched.c`, and brought in PD's fast3d software
@@ -16127,7 +16151,7 @@ Under PORT `struct image_entry` puts `dataoffset:24` in bits 0-23 (D67), so byte
 
 **NOT done (owed):** the full ~396-site census with per-site provenance classification (H real hazard / R ROM-address 32-bit / I integer-only / ?), the audit table `docs/dev/ABI-PTRCAST-AUDIT.md` (the agent that started it died before writing it), the `GE_HIGHARENA` high-address test mode, and review of #107/#108 (still the #108 range-check concern in ROADMAP §2). 185 pointer-cast warning sites remain in the touched files; many are intentional (`(s32)&ANIM_DATA_*` offsets, D34). Nothing was tested with an arena above 4 GB.
 
-**Status:** PARTIAL (part 1 landed; census and high-arena test build done 2026-10-03; full-game tier-1 sweep and the above-4-GiB tier owed).
+**Status:** PARTIAL (part 1 landed; census + tier-1 high-arena build done 2026-10-03; tier-1 all-level sweep 21/21 PASS 2026-10-05; **macOS campaign sweep 21/21 PASS 2026-10-08** — the above-4-GiB tier-2 hazards were *live-exercised* on Apple Silicon and did not fire; the u32-slot / `mema.c` / `initanitable.c` widenings remain owed as structural fixes).
 
 **2026-10-03: complete census + high-arena test build (batches 1-5).** Lead-planned, the mechanical edits applied by the local Qwen worker one prompt at a time, each lead-verified (diff, rebuild, runs).
 - **Census:** one machine-readable list replacing parts 1/2: 424 compiler sites (`-Wpointer-to-int-cast` 276, `-Wint-conversion` 102, `-Wint-to-pointer-cast` 46; prior tags carried forward for 385) plus 460 raw grep hits for the classes no compiler flags (sizeof copies, raw-offset aliases, address conversions, bit-31 tests, negated indexes, stride allocs, s32 sentinels, raw struct I/O). Local artefacts: `scratch/d441/` (sites_tagged.csv, invisible_hits.csv).
@@ -16165,6 +16189,8 @@ Under PORT `struct image_entry` puts `dataoffset:24` in bits 0-23 (D67), so byte
 **2026-10-01: #107 folded in.** The two sites from outside PR #107 (italoarruda), both confirmed by the census as REAL hazards for an arena at or above 2 GiB, are fixed with the PR's own `uintptr_t` arithmetic under `#ifdef PORT` (`#else` arms unchanged): `lightfixture.c` `lightFindVertexBaseForTri` (segment-14 vertex base `(s32)vertices + offset` re-cast to `Vtx*`) and `bg.c` `bgRoomCalcBB` (loop bound `(Vtx*)((s32)vertices + usize)` compared with a full-width pointer; above 2 GiB the loop never runs and the room keeps an inverted bounding box). Identical values with today's low arena; `-level_09` load smoke clean (rc=0, 0 red-zone hits). Read-side census (part 2, 403 `-Wint-conversion`/`-Wint-to-pointer-cast` warnings) is in the local note `docs/dev/notes/ABI-CENSUS-D441-PART2.md`; its model.c rows predate D457(c)(d) and need a re-run. **Also 2026-10-01:** `options.c` `draw_watch_controller` second-controller opaque path passed `(s32)(&table2)` (a stack address) into a `WatchContButtonPositions *`, the missed sibling of the D290 fix 60 lines above (census TOP-10 item 8); now `&table2` under `#ifdef PORT`. Read-side census re-run after D457(c)(d): 403 -> 320 warnings (model.c 65 -> 12, bondview2.c 27 -> 14; chr.c 190 = 31 distinct D34 initialiser lines). Same pass: `boss.c` main loop sent the stack-local `localGfxDoneMsg` address to `rspGfxTaskStart` through the `s32 rspReplyMsg` every frame (census TOP-10 item 8); now `(OSMesg)&localGfxDoneMsg` under `#ifdef PORT` (menu + `-level_09` smoke clean).
 
 **2026-10-05: tier-1 all-level sweep (P6, maintainer time slot).** The tier-1 build (`-DPORT_DRAM_V1_BASE=0x90000000`) ran against the default build on all 21 solo levels, including the Cuba ending cutscene. Gate = the tools_pc/golden recipe per level (seed `0x0123456789abcdef`, `20:START` intro skip, `GE_PCDUMP 900-1500:300`; Cuba = no input, `300-900:300`), ini pinned 640x480, then `tools_pc/framediff.py` with the per-level run-to-run limits verify.sh uses (1 % tol-2; Jungle/Surface 2 3 %; Cuba structural only). Driver: `scratch/d441/sweep2.py` (worktree), levels in parallel in isolated instance dirs (copied `data/`, pinned ini, `MasterVolume = 0`); ~5 min wall at 4-way. **Result: 21/21 PASS, 0 crashes; worst over-tol 2.38 % (Jungle) and 1.38 % (Surface 2), both under their 3 % limit; every 1 %-limit level <= 0.24 % (worst Silo 0.238 %, Egypt 0.173 %) = residual self-noise.** No fix batch was needed, so the abi ratchet stays at 389.
+
+**2026-10-08: macOS (Apple Silicon) full-campaign sweep — the tier-2 detector run.** With D594/D595 cleared the input + AI-anim blockers on the maintainer's M3 Mac (arm64, `PORT_ADDR_BASE` = 16 TiB: the *only* view available there, so every above-4-GiB tier-2 hazard is live on every allocation — the D595 class), all 21 solo levels (incl. the Cuba ending cutscene) were driven end-to-end over SSH. Gate per level = no `ge007.crash.log` + a full `GE_PCDUMP=900-1500:300` frame set (3/3), `GE_QUITFRAME=1502`, `GE_INPUTSCRIPT=20:START`, seed `0x123456789abcdef`, `GE_FAKE_DECK=0`, remote-side `perl alarm` watchdog (no coreutils `timeout` on macOS), one ssh session per level; one retry allowed on a D117 flake. Driver: `scratch/d441/macsweep.sh` (main checkout). **Result: 21/21 PASS, 0 crash logs, 0 flakes. Two runs: (a) the 9-level AI-dense/ending subset (Dam, Facility, Runway, Bunker1, Silo, Frigate, Bunker2, Aztec, Cuba), (b) the remaining 12 (Surface1, Surface2, Statue, Archives, Streets, Depot, Train, Jungle, Control, Caverns, Cradle, Egypt).** This is a crash/corruption *detector* for the tier-2 hazard class, not a pixel gate (no Mac goldens exist; the D441 framediff recipe is win/linux-only). A clean sweep means the hazards *did not fire during campaign play*, not that they are eliminated: the u32-slot stores, the `mema.c` widening (D453) and the `initanitable.c` heap slots are still owed structurally (a level that never grows the relevant allocation high won't trip them), and the `store-to-u32 vs arithmetic-only` per-site tag + `#108` range check stand. **D594 no-regression check (Windows, the `macos` tip):** the `actHeld` in-stage = RUN_STAGE-or-INVALID relaxation is un-gated (it also fixes forced `-level_NN` starts on base-0 platforms) — forced `-level_09`: 3/3 PCDUMP frames, 100 % non-clear, no crash, clean `GE_QUITFRAME` exit; menu start: frames render, rc=0, no crash. It is a no-op for normal menu play (`current_menu == RUN_STAGE`); Linux is the same code path and falls to the #131 CI sweep.
 
 **Measurement caveats (for future sweeps, all measured 2026-10-05):** (1) the 60-480 window the P6 prompt suggested is invalid — D117 intro-camera nondeterminism gives ~74 % px divergence between two seeded same-build runs there; the seeded golden window (900-1500) is the gate (self-noise in the golden window is well under the per-level limits; e.g. dam build-vs-build 0.01-0.04 % at tol 2). (2) The 60 Hz vsync-on pace is part of the recipe: uncap the frame rate (VSync=0/FpsCap=0) and the wall-clock 100 ms timers' tick alignment shifts, self-noise ~5 % px (tol 0). (3) `GE_DETERM=1` is NOT usable for this gate when uncapped: its pacemaker branch still services wall-clock timers, so self-noise is 33-35 % px at 900-1500 — D117 follow-up: virtualise the timers in determinism mode before trusting it for frame gates. Status: tier-1 sweep owed item CLOSED; remaining owed = the above-4-GiB tier (u32 slots widened / `portHostToN64`), `mema.c` widening (D453), `initanitable.c` heap slots, the remaining `-Wint-conversion`/`-Wpointer-to-int-cast` rows.
 ## D442 — Game.AllUnlocked reworked to a pure RAM override; save patch + D387 merge removed (2026-09-30)
@@ -17078,7 +17104,7 @@ All port-only; no `src/game` edit (the crosshair alpha goes through the existing
 
 **Change (port-only; new `port/src/eepimport.c`, one call in `port/src/libultra.c` `geEepromLoad`, README):** copying an emulator `.eep` in as `data/ge007.eep` now just works. Before the game's first EEPROM read, `geEepImportEmulatorSave()` checks each region (block 0 + the five slots) and converts in place only regions that validate in emulator format AND not in port format; a region invalid in both is left alone for the game's own wipe path; port-valid regions are untouched. If anything converts: the original bytes go to `ge007.eep.emulator.bak` first (never overwriting an existing backup — `.bak2`, `.bak3`, …), then the converted file is written, and one line is logged: `eep: imported emulator save (N regions converted, backup <path>)`. Nothing converted -> no write, no log.
 
-**Rules mirror `tools_pc/eep_convert.py` exactly** (D492): per slot, byte-swap `options` (u16 @12; it lies INSIDE the CRC range [8..96), so a plain word swap would still fail) then re-stamp `chksum1/2` over [8..96) stored little-endian — via the game's own `fileGenerateCRC`, not a C replica; block 0 (no multi-byte field in its CRC range) is a plain byte-swap of its checksum pair. Validation reads the stored words big- or little-endian and compares against `fileGenerateCRC` of the raw bytes (the CRC value is endian-independent). No CMakeLists change (`SRC_PORT` is `GLOB_RECURSE`, as for D297's `legacycrc.c`). Export to an emulator stays with `eep_convert.py`; README "Using an emulator save" now says "copy it in".
+**Rules mirror `tools_pc/eep_convert.py` exactly** (D492): per slot, byte-swap `options` (u16 @12; it lies INSIDE the CRC range [8..96), so a plain word swap would still fail) then re-stamp `chksum1/2` over [8..96) stored little-endian — via the game's own `fileGenerateCRC`, not a C replica; block 0 (no multi-byte field in its CRC range) is a plain byte-swap of its checksum pair. Validation reads the stored words big- or little-endian and compares against `fileGenerateCRC` of the raw bytes (the CRC value is endian-independent). No CMakeLists change (`SRC_PORT` is `GLOB_RECURSE`, as for D297's `legacycrc.c`). Export to an emulator stays with `eep_convert.py` (DexDrive `.n64` dumps: see D627); README "Using an emulator save" now says "copy it in".
 
 **Verified (headless, `GE_QUITFRAME=2500` boots, `data/ge007.eep` swapped per case):**
 1. `./build-pc.sh ntsc-final` rc=0, no new warnings in touched files; `geEepImportEmulatorSave` defined exactly once (nm on the exe), statics folded away.
@@ -18568,6 +18594,2979 @@ exactly as before. Drag hit-testing and the label limits read the same layout.
 pair); HUD 100 bar, value and label positions match the unfixed build.
 **Owed (maintainer):** by-eye pass of the other slider pages at HUD 150.
 
+## D578: frame interpolation above 60 fps (rework of PR #137) — BUILT 2026-10-07
+
+**Credit.** Design and first implementation by f1zz1ec0ke (#137, their D409):
+blend every `G_MTX` between the previous and current game frame, match
+matrices across frames by the geometry they transform plus an occurrence
+count, reject implausible pairs, port-only, inert at 60. Reworked here onto
+v0.5.0's D481 render worker and generalised from a fixed 2x to any present
+rate, so the Steam Deck OLED's 90 Hz works.
+
+**Why a rework.** #137 rendered a 50/50 pass plus the real pass on the
+scheduler thread and deferred the real swap into `osRecvMesg`. On v0.5.0 the
+GL context belongs to the render worker (D481), so that swap would come from
+the wrong thread, unlocked against `gfx_run`. A fixed 50/50 split also cannot
+do 90 Hz (1.5 presents per game frame).
+
+**Design (port-only, no game state touched).**
+- *When:* `Video.FpsCap` above the VI rate (menu 90/120/144) and a display
+  faster than the VI rate. The present rate is `min(cap, display refresh)`.
+  Presents cannot outrun the display: VSync, or the compositor, holds the swap
+  (measured ~8 ms per swap on a 60 Hz Windows panel with VSync off). So on a
+  60 Hz display interpolation stays off and the log says so. Refresh is polled
+  on the host thread (`gfx_sdl_poll_refresh_rate`). Off under GE_DETERM and
+  GE_RENDERINLINE (no worker).
+- *Timeline:* every game frame is stamped with the scheduled time S of the
+  retrace it was submitted after (`g_lastViUs`, a regular grid). A present at
+  wall time t shows sim time t - L, with L = one tick + the smoothed submit
+  delay: alpha = (t - L - S_prev) / (S - S_prev). Any present rate lands each
+  refresh at its true place between two game frames. A 2-tick game frame is
+  handled, and a stall (> 4 ticks) resets. The cost is one tick of extra
+  latency.
+- *Rendering:* all passes for a game frame are drawn when its DL arrives,
+  BEFORE SP/DP done is posted. The game double-buffers its DL/vtx pools
+  (`dyn.c`), but textures and CPU-written data may change once it moves on.
+  Each pass is copied to one of 4 present slots (`gfx_opengl_interp_store`,
+  window-size RGBA8 FBOs, nearest blit). The worker then swaps the slots on
+  its present clock, sleeping on the mailbox condition so a new frame always
+  wins. A new frame drops unshown slots of the previous one, except that a
+  frame never shown at all gets its first slot first. The first slot of a
+  frame is never scheduled later than half a tick. If presents block, the
+  clock re-locks just before the next refresh.
+- *Pass identity:* the RSP/RDP emulation state, segment table and safe-area
+  viewport cache are snapshotted at the start of a game frame and restored
+  before each further pass. The GL backend's noise seed (`frame_count`)
+  advances once per game frame. The port overlay is emitted once and
+  replayed. D509 aspect settle and shader prewarm happen once per frame.
+  `rendering_state` is not restored, because it mirrors the live GL bindings.
+- *Blend:* plain lerp for projections. For modelviews (GE keeps the camera
+  there), each basis row is blended and then rescaled to the blended length,
+  which fixes #137's cos(theta/2) shrink on fast turns. alpha = 1 leaves the
+  matrix untouched.
+- *Cost guard:* the passes per frame are limited so they take at most 60% of
+  a tick (EMA of the per-pass CPU cost). On a slow box this falls back to one
+  pass.
+- Original N64 preset: drops an interpolated cap back to 60 (not a bundle key,
+  so picking 120 does not flip Display mode). F10 tip added.
+- Dev switches: `GE_INTERP_ALPHA1` (every pass exact), `GE_INTERP_SELFCHECK`
+  (pass 0 vs last pass pixel diff), `GE_INTERPLOG` (pacing trace),
+  `GE_INTERP_FORCE` (ignore the refresh guard), `GE_PCDUMP_PRESENTS` (one
+  capture per present). `verify.sh` gains `VERIFY_INI_EXTRA`.
+
+**Verified (Windows, RTX-class GPU, 60 Hz panel, so `GE_INTERP_FORCE` and
+VSync off were needed to run it).**
+- Default 60: `verify.sh` facility/egypt PASS (one earlier egypt frame-900
+  flake, then PASS x2).
+- Identity: with every pass exact at 120, Facility 900/1200/1500 differ from
+  the golden by the same gun-model region and amount as a 60 fps capture of
+  the same build (3-5k px each, both). SELFCHECK: pass 0 vs pass 1 are
+  identical except on ~1% of frames, by 1-4 px (known residue: a DL's first
+  draws can use the GL texture bound at the end of the previous frame, and a
+  later pass inherits pass 0's last binding; forcing a re-bind measured
+  worse). The noise-seed fix took the early-level frames from thousands of
+  differing px to 0.
+- Pacing trace at 120: two slots per game frame, alpha exactly 0.5 apart,
+  2-tick game frames handled. On the 60 Hz panel the second present rarely
+  fits (the swap blocks ~8 ms), which is why the refresh guard exists.
+- Live pacing on a 120 Hz Windows display (VSync on, `GE_INTERPLOG`, 500
+  presents): 120 cap -> interval 8.333 ms avg (max 8.44), 90 cap -> 11.110 ms
+  (max 11.64), no present > 2 ms late, sim 300/300 ticks at full rate. Two
+  fixes got there: the first slot is scheduled no earlier than arrival + the
+  expected draw time, and waits no longer use an absolute CLOCK_REALTIME
+  `pthread_cond_timedwait` (MinGW: coarse, overshot 5-10 ms and dropped half
+  the second presents); while a present is pending the worker sleeps 1 ms
+  at a time, then spins the last 2 ms, polling the mailbox.
+- Maintainer live test (120 Hz display): smoother at 120, but the F10
+  overlay doubled/flickered above 60. Cause: emitting the overlay sets its
+  scale (D510 `gfx_set_overlay_scale`) as a side effect; the replay in pass
+  1 ran with the reset 1.0, so every other present showed a smaller panel.
+  Fixed (the emitted scale is reused). A few px of text still differed
+  between passes in a level, so while F10 is open the worker draws one
+  pass per game frame (it is a menu; the timeline continues). Regression
+  set after the fix: F10 front end + in level 0 px between passes, 2P
+  split-screen 2 frames x 1 px, pacing at 120 exact, default-60 goldens
+  facility/bunker1 PASS. The F10 frame-cap dropdown also listed only
+  30/60 (count hard-coded to 2); fixed.
+- Second maintainer pass (120 Hz): flicker on the Facility bathroom stall
+  doors, ghost pieces of sinks. Identical models share their geometry key
+  and the game reorders them between frames; matching by draw order paired
+  a door with its neighbour. Now each matrix takes the nearest unused
+  previous matrix of its group (position + rotation scaled by distance).
+  Also: the fixed one-tick lag gave alpha ~0 / 0.5, so blended matrices
+  trailed everything not blended (sky, effects) by 0.5-1 tick. The lag now
+  follows each frame's last present, which shows the frame exactly
+  (measured 0.500 / 1.000 at 120; 0.333 / 1.000, 0.683 at 90), with half
+  the latency. With VSync the worker now waits for the swap to complete
+  (glFinish): drivers queue VSync swaps and return at once, so the present
+  clock ran on its own 120.000 Hz timer against the real panel rate (a
+  dropped/repeated frame every few seconds). Swap-completion pacing at 120:
+  8.334 ms avg, sd 0.23 ms, no gap > 1.5x; cost ~0.5 ms per present. The
+  FPS counter now shows presents (it counted overlay emits, so read 60).
+  Regression set unchanged (F10 0 px, 2P <= 4 px on 2 frames, goldens PASS).
+- Third maintainer pass (120 Hz, Dam tunnel, F12 shots): rectangular holes
+  showing the blue fog colour in walls/side openings while turning. GE clips
+  each room seen through a portal to the portal's screen rectangle
+  (`bg.c bgScissorCurrentPlayerView`), computed for the current camera; the
+  in-between pass draws the room at the blended camera and the stale
+  rectangle cut it. In passes with alpha < 1, while a perspective projection
+  is loaded, a scissor inside the 3D viewport is widened to the viewport
+  (the room set stays the game's; depth still occludes). Also: a modelview
+  LOAD with no previous match (a room just come into view) now gets the
+  camera correction measured on the last matched LOAD of the pass
+  (inverse(cur) * blended, the same for every static object), so it moves
+  with its neighbours. Regression set green (2P residue 6 frames <= 12 px
+  that run; alpha-1 runs cannot reach either change).
+- Fourth pass: (a) everything flickered while walking forward. The widened
+  scissor let rooms drawn WITHOUT depth test (`bg.c` render modes
+  G_RM_AA_OPA_SURF2 / OPA_TERR2 rely on the portal clip and draw order)
+  paint over nearer ones in every in-between pass. Widening removed; the
+  portal rectangle is now MOVED instead (`gfx_interp_scissor`): its corners
+  as view directions are rotated by the drawing room's camera correction
+  and re-projected, in N64 units, then window-mapped. (b) Holes remained
+  on very fast flicks: the game culls rooms for the current camera only,
+  so an in-between view can look at rooms that are not in the DL at all.
+  A frame whose camera turns > 6 deg per tick (measured on the first 8
+  modelview LOADs) is re-drawn with every present exact.
+- Dumps: every game frame is captured once (fixed two ways in which a slow
+  present could skip a frame entirely). Clean `GE_QUITFRAME` exits.
+
+**Owed (maintainer).**
+- A 120/144 Hz display: fast mouse flicks at high sensitivity, camera cuts
+  (Dam bungee, intros), 2P split-screen, Facility explosions.
+- The Steam Deck OLED at 90 Hz (Linux build).
+- The X220: the cost guard should keep it at one pass.
+
+**Not verified.** PAL (50 Hz sim). Split-screen matching across viewports
+(the plausibility check should catch mismatches).
+
+### D578 addendum (2026-10-07): exact-frame fallback + far-clip widening
+
+**Tunnel/room holes on turns.** Cause: in-between passes blend the list the
+game culled for camera N with the camera at N+alpha, so rooms newly entering
+view during a turn are missing. GE folds the lookat into the *projection*
+(room modelviews are scale*translation only), so the committed 6 deg
+modelview gate could never see a turn.
+
+**Fix (port-only, `gfx_pc.cpp`).** `gfx_interp_cam_offset_deg()` measures the
+view angle between the raw and blended folded projections; divided by
+(1-alpha) it is a pacing-independent per-tick turn. Above 1.5 deg/tick the
+frame is presented exact (the gate's restart machinery); hysteresis releases
+only below 0.5 deg/tick so a turn stays exact end-to-end. Default ON;
+`GE_INTERPFALLBACK_OFF=1` disables, `GE_INTERPFALLBACK_DEG` tunes. The
+`GE_INTERPCLIP_*` far-clip widening is kept: removal (cap-fb3) brought back
+the far-clip corner-cut vanish of ridgelines on blended frames.
+
+**Evidence.** Detector: OFF segment worst 276 px, 17 confirmed-hole frames;
+ON segment (non-normalised, jittery alpha) worst 1777 px. Alpha-normalised
+build (cap-fb2): maintainer "mostly worked", holes gone. Slim far-clip +
+hysteresis (cap-fb4): "not all fixed yet", residual artifact not identified.
+
+**Known limitation.** An unidentified residual artifact remains in cap-fb4
+(candidates: distant flicker at the widened-band pop, post-turn settle, or
+holes on gentle turns below 1.5 deg/tick). Default-60 goldens unaffected
+(PASS). Owed: live 120 Hz Windows, Deck OLED 90 Hz, X220 checks.
+
+**Far-clip tuning (Dam playtest, same day).** Widening 1.5x: distant NPCs flicker
+through solid walls; 1.25x: partial NPC flicker, tunnel phasing unchanged; off:
+distant geometry flicker returns. Default is now 1.1x
+(`GE_INTERPCLIP_FAR`; `GE_INTERPCLIP_OFF=1` disables). Remaining limitation:
+upper tunnel / outside rooms phase in and out on blended frames when they sit at
+the game's per-tick visibility edge (not in that tick's display list; no blend
+can draw them). Portal scissors (`GE_INTERPSCIS_OFF`) not conclusively ruled out.
+
+**Set-change fallback + pacing (same day).** A frame whose set of matched
+matrices changed since the last tick (new/vanished rooms or objects) is now
+presented exact (`GE_INTERPSET_OFF=1` disables; Dam playtest: "pretty good").
+Cost on a Steam Deck OLED at 90 Hz: ~0.5 ms per in-between pass, no
+measurable effect on present rate (set check / fallback / clip / scissors
+A/B all within noise). Pacing: game-frame arrival jitters by up to 7 ms, so
+an early frame dropped a still-pending second slot (~10% of slots; 79 of 90
+presents/s on the Deck). The worker now presents a pending slot that is due
+within one present period before drawing the new frame
+(`GE_INTERP_NOFLUSH=1` restores dropping): Deck 90 Hz median 78-79 -> 82-83
+presents/s. A first slot that falls before the frame is drawn is shifted
+alone instead of shifting the whole grid. Remaining ~8% shortfall at 90 Hz is
+unexplained (present gaps of 13-20 ms on the Wayland compositor path).
+`GE_PERFSTAT=1` now also prints the per-second present rate. X220 (60 Hz
+panel, `GE_INTERP_FORCE=1` 120 stress): 116-120 presents/s, no crashes in
+six levels; Deck six-level sweep: no crashes.
+
+### D578 addendum: swap-driven present pacing (2026-10-07)
+
+Symptom: uneven presents at 90/120 and Steam Deck Game Mode could not hold 90 fps at 15-25% load. Cause: the render worker made a blocking vsync swap (the "never shown" present and the flush present) BEFORE drawing the next game frame, and the game waits for SP/DP done, which is posted only after the draw; under gamescope a swap blocks a full refresh, so game frames were missed. Slot times were also a free-running timer grid while the image appeared at whatever vblank the swap landed on.
+
+Fix (port/src/libultra.c, VSync on only): (1) no swap before SP/DP done. The finished passes already live in the present-slot FBOs (gfx_opengl_interp_store), so gfx_pc retains everything needed and nothing in the game's buffers is read after the draw; leftover slots of the previous frame are simply dropped. (2) Presents run back-to-back, each blocking swap = one refresh; slot times (hence alphas) are predicted vblanks from an EMA of swap-return gaps (s_vbLast/s_vbP), first slot = first vblank after the passes are drawn. A min-gap guard (0.7 of the target period) covers a swap that does not actually block. Passes are still all drawn up front (gfx_interp_tick is not lazy), only the times are vblank-aligned. (3) The flush workaround and GE_INTERP_NOFLUSH were removed. VSync off keeps the old timer grid and pre-draw never-shown present (swap does not block there). (4) Always-on 10 s line "D578 interp: ... presents/s, target, refresh, swap interval, vblank period, % exact" plus a start line (libultra.c; helpers videoInterpVSync/videoInterpInfo in video.c, gfx_interp_last_exact in gfx_pc.cpp).
+
+Smoke (Windows, 120 Hz, FpsCap 120, GE_INTERP_FORCE, level default): 115-119 presents/s. Deck Game Mode unverified. Confidence medium: the remaining risk is a swap held by gamescope for more than one refresh delaying the worker's pickup of the next game frame (at most one refresh, no longer two).
+
+D578 addendum (swap-driven vblank period): s_vbP is now seeded from the real refresh (videoInterpInfo) and its gap filter is relative to the s_vbP estimate (0.75..1.3x), with a median re-seed after 16 consecutive off-period gaps; minGap is 0.7*s_vbP; s_vbLast/s_vbP/s_ipLastN reset on the interp-off transition. Fixes target != refresh (120 on 90 Hz Deck, gamescope caps). Build-verified only; confidence medium until Deck-checked.
+
+D578 addendum (turn fallback softened; Deck 90 Hz: 9-64% exact frames): the exact fallback fired on ordinary stick turns because the projection-offset trigger engaged at 1.5 deg/tick (alpha-normalised) with hysteresis release at 0.5, i.e. any turn above ~1.5 deg/tick stayed exact for its whole duration. Now two-level (gfx_pc.cpp, gfx_interp_load_matrix projection branch + gfx_interp_tick): perTick in (GE_INTERPFALLBACK_DEG=1.5, GE_INTERPFALLBACK_HARD=8 default] re-runs the frame once with its alphas pulled toward 1 by softDeg/perTick (a' = 1-(1-a)*s), so the blended offset from camera N equals the threshold-level offset that showed no portal holes, yet the view still advances smoothly; only perTick > 8 (hysteresis release at 70%) or the existing 6 deg modelview gate or a set change goes fully exact. The 10 s log gains "D578 interp triggers: N turn-exact, N turn-softened, N set-change-exact". Set-change (GE_INTERPSET_MAX=0, any unmatched matrix) is untouched; the counters will show whether it is the remaining source. Risk: the Dam tunnel holes were seen at ~2.5 deg/tick with the old exact fallback OFF; the softened offset is bounded to the 1.5 deg/tick-equivalent level but that is not playtested. Build-verified only; confidence medium-low until Deck-checked (tune GE_INTERPFALLBACK_HARD down if holes return).
+
+D578 addendum (task 2, draw-on-swap with VSync, NOT done, blocker): gfx_interp_tick walks the game's live display list directly (vtx, matrix, texture/palette pointers, segment tables point into game memory; nothing is converted into a persistent per-frame form), and the game starts building the next frame into reused DL/vertex/matrix buffers as soon as SP/DP done is posted. Drawing later passes after posting SP/DP done would therefore read data the game is rewriting. Retaining it would need either a full copy of every referenced buffer per frame or a persistent converted command stream (a new renderer layer), both out of budget. The current design (all passes drawn into present-slot FBOs before SP/DP done, presented afterwards) is the safe form; the residual cost is a frame arriving while a swap blocks the worker waits at most one refresh. Confidence high on the blocker.
+
+### D578 addendum (Deck Cradle evidence: 69-100% exact frames)
+Build-verified only, not run (confidence medium). (a) The modelview 6 deg/tick gate in gfx_interp_matrix was the real turn-exact trigger (cliff); now graded like the projection check (soft from 1.5, exact above max(fast-turn gate, GE_INTERPFALLBACK_HARD=8)). (b) Set-change exact now needs changed > max(GE_INTERPSET_MAX, GE_INTERPSET_MIN=4) and > GE_INTERPSET_PCT=20% of the previous matrix set; unmatched matrices already draw exact with the camera correction. (c) s_ipPassEma divides by passes actually drawn (gfx_interp_body_runs), clamps a sample to 1.5x EMA, and the pass budget is 0.8*tick (was 0.6). Dam tunnel scissor/clip protection untouched.
+
+### D578 addendum (Auto frame-rate cap, gamescope VSync default)
+Build-verified only, not run (confidence medium). `Video.FpsCap = -1` is the new Auto value and the fresh-install default (was 60; registered range now -1..1000; 0 stays "uncapped", so existing inis keep their meaning). Auto resolves each frame in `videoApplyFpsCap` via `videoAutoFpsCap()`: the measured display refresh (`gfx_sdl_get_refresh_rate`), clamped to 144, and the VI rate (60 NTSC / 50 PAL) when the refresh is unknown or <= VI+5 -- so a 60 Hz panel takes the same non-interpolated path as the old default 60. F10 row: "Auto (N FPS)" first in `kFpsCapSeq`; reset default -1; the N64 preset also maps Auto to 60. Gamescope: `videoInit` defaults `Video.VSync` to 0 when `GAMESCOPE_WAYLAND_DISPLAY` is set or `SteamDeck=1` AND the ini had no `Video.VSync` key (new `configIntKeyWasLoaded`, since configLoad had already written VSync=1); logged once at LOG_NOTE and the ini re-saved so the choice persists. An ini that has the key is never touched. Risks: old builds clamp -1 to 0 (uncapped) if an ini is shared downgrade-wise; Auto on a 75 Hz desktop panel now interpolates to 75 by default; an ini that predates `Video.VSync` counts as fresh under gamescope.
+
+### D578 addendum: room-change-exact + room-scissor recompute scoping (2026-10-08)
+
+**Task 1 (implemented, build-verified only; Deck/Dam runtime check owed).** bg.c emits every room as `gSPSegment(SPSEGMENT_BG_VTX = 14, room vertices)` + `gSPDisplayList` (`bgRenderRoomPrimary/Secondary`, bg.c ~2932/2967), each inside a per-room `gDPSetScissor` from `bgScissorCurrentPlayerViewF(room bbox)`. The segment-14 base is unique per room, so `gfx_sp_moveword` (G_MW_SEGMENT) records it per pass in `s_interp_rooms_pass` (gfx_pc.cpp); after each pass the list is sorted/uniqued and compared with the previous game frame's list. A difference on a blended pass sets `s_interp_fast` with `s_interp_why = 3`, so the whole frame is re-run exact; counted as `room-change-exact` in the 10 s "D578 interp triggers" log line (libultra.c) plus a capped `D578 ROOMCHANGE` stderr line. `GE_INTERPROOM_OFF=1` disables. The object set-change 20% gate is untouched. Exact (alpha 1) frames are not affected (the check runs only when alpha < 1). Confidence: medium-high that the detection is right; unknown how often it fires on Dam (watch the counter; if it fires on most turning frames the exact fraction rises and a hysteresis/min-size rule may be wanted).
+
+**Task 2 (not implemented; scoping).** A room scissor is NOT a single portal's projection. `sub_GAME_7F0B7F84` (portal descent, bg.c ~4100, depth <= 16) recurses room->portal->room carrying `parentbox`; each portal's screen box comes from `sub_GAME_7F0B5864` (projects the portal polygon points via `sub_GAME_7F0B5528` with the CURRENT camera, cached per frame in `table_for_portals`) and is intersected with the parent box. `sub_GAME_7F0B39BC` stores the resulting box per drawn room in `dword_CODE_bss_8007FFA0[i].bbox` (+roomid, unk1 = draw order); `bgScissorCurrentPlayerViewF` clamps it to the player view. A port-side recompute needs: (1) the portal graph (room -> portals -> other room, polygon vertices in world space; `table_for_portals` / portal data in `ptr_bg_data`), (2) the descent path that reached each drawn room (not stored; only the final intersected bbox is kept), (3) the same near-plane clipping as `sub_GAME_7F0B5528`. Mapping scissor -> room is available (the segment-14 id seen before the scissor-using DL, or roomid via the bbox list), but path-dependent intersection means a recompute must replay the descent per pass with the interpolated view-projection. Feasible only with a read-only accessor that exports the per-room path (list of portal ids) captured in `sub_GAME_7F0B39BC`; the existing matrix-delta correction in `gfx_interp_scissor` remains the fallback.
+
+### D578 addendum: port-side portal-scissor replay (2026-10-08)
+
+**Implemented (build-verified; replay validated at alpha = 1 on Dam; interpolated look not seen by eye).** Task 2 of the previous addendum, done without touching `src/game`. `port/src/interpportal.c` (+ `port/include/interpportal.h`) transcribes bg.c's visibility traversal (`bgDetermineVisibleRoomsImpl` final pass: the global vis command list `parse_global_vis_command_list`, the portal queue/descent `sub_GAME_7F0B7F84` with the per-room visit cap and depth caps, `sub_GAME_7F0B5864` portal projection cache + D106/D271 guard, `sub_GAME_7F0B5528` near-plane clipping, `bgIsRoomOnScreen`, `sub_GAME_7F0B39BC` room list/union) against a private copy of all mutable state; portal polygons and the vis list are read in place, portal metrics via the pure `sub_GAME_7F0B96CC`. Scissor output goes through the same `bgScissorCurrentPlayerViewF` clamp/ceil.
+
+- **Threading (the surprise).** The render worker (D481) draws frame N while the game thread is already building N+1, so live game state (`dword_CODE_bss_8007FFA0`, `g_BgNumberOfRoomsDrawn`, the player's matrices) is not frame N's. The first check run showed it directly (`extra`/`game=` counts changing mid-compare). So `interpPortalOnSend` (called from the `osSendMesg` shim, i.e. on the game thread inside `rspGfxTaskStart`, recognised as `mq == sched_cmdQ && msg == g_gfxTaskSettingsList`) snapshots everything the replay needs (camera `field_10CC`/`projmatrixf`, player scale/view params, screensize, zrange, level scalars, per-room bounds, portal control bytes/connections, the vis stack, and the game's own per-room boxes) into a 4-slot ring keyed by the display-list pointer; `gfx_frame_body` selects it with `interpPortalPassBegin(commands)`. This also means any other render-side read of live bg state (e.g. `viGetZRange` in the clip widening) is one frame ahead; harmless there, noted for later.
+- **Camera for a blended pass.** GE loads the room projection `field_10E0 = lookat(room-scaled pos) * persp` (row vectors; `matrix_4x4_multiply(a,b,r)` is `r = b * a`). With `persp = projmatrixf`, `L = P * persp^-1` for the raw and the blended (pre-clip-widening) projection gives both rotations and camera positions in the room-scaled space; `dcam = (spos_blend - spos_raw) / D_800364CC` is applied to the world camera recovered from `field_10CC`, the blended rotation is renormalised (undo the lerp shrink), and Bond's position moves by `dcam`. Exact passes use `field_10CC` itself. A projection pair is accepted as the room projection only if the derived raw rotation matches `field_10CC` (max 0.05): the pure-persp, HUD and menu loads fail that and are ignored (the replay stays cached per pass, so a persp load between room draws cannot flip a room back to the old correction).
+- **Mapping and fallback.** `gfx_interp_scissor` (blend passes only) asks `interpPortalScissor(seg14, game scissor)`. seg14 (`gfx_sp_moveword`) identifies the room by `OS_K0_TO_PHYSICAL(g_BgRoomInfo[r].vertices)`; the replacement is used only if the game's own scissor for that room (from the snapshot) equals the scissor being applied (1 px tolerance), and the room was reached by the replay. Otherwise (full-view HUD scissors, props drawn between rooms, split-screen players, unreached rooms) the old matrix correction runs unchanged. Replacement is the faithful replayed box (no union with the game's box; `GE_INTERPPORTAL_UNION=1` adds the union).
+- **Switches.** Default ON. `GE_INTERPPORTAL_OFF=1` (also keeps the snapshot off) restores the previous behaviour; `GE_INTERPPORTAL_CHECK=1` logs `D578 PORTALCHECK` lines: on every exact (alpha = 1) pass the replay with the unmodified camera is diffed against the game's per-room boxes (works without interpolation; log shows `miss/extra/bad`, camera `rotdiff`/`scalediff`), and on blended passes a sanity line (`maxshift` px, `dcam`). Exact frames are byte-identical to before (no scissor touched).
+- **Validation (Windows, Dam `-level_33`, 120 Hz interpolation on this PC, `GE_QUITFRAME`).** 1200 alpha-1 passes checked: 0 frames with any missing/extra/different room box (maxdiff 0.0000 px), camera derivation `rotdiff` 1e-5, `scalediff` 0.003 (scaled units), i.e. the transcription is bit-exact for the covered views (Dam spawn/intro, 5-8 rooms). Covered camera motion was small, so deeper chains (the tunnel) are not exercised; run the check while walking the tunnel on the Deck/PC and expect `bad=0` throughout. Counters in the 4000-replacement stats line: `fullview` (non-room scissors left alone), `gatefail` (sub-rect scissors not matching their room), `noroom`, `unreached`.
+- **Confidence / risks.** Medium-high that the replay equals the game's traversal (0 mismatches, same code path); medium that the blended camera derivation is right for large turns (rotation lerp, linear in the projection; the existing turn/set-change fallbacks still gate those). Untested by eye: whether the replayed boxes remove the tunnel pop at 90 fps (maintainer check on the Deck). Known gaps: split-screen (replay skipped via the rotation check/gate), `VISOP_PRELOAD_*` skipped (no effect on boxes), the vis command `Unk80081600` function-static is replicated, not read. If the faithful box shows seams, try `GE_INTERPPORTAL_UNION=1` before reverting to the old correction with `GE_INTERPPORTAL_OFF=1`.
+
+### D578 addendum (2026-10-08, uncommitted): undrawn-room fallback for the Dam tunnel holes
+
+**Claim (confidence MEDIUM, unverified on the Deck):** tunnel holes come from rooms that the in-between camera can see but the game's display list never drew. The list is built for the current frame's camera; the existing room-set-change gate only compares the previous and current frame's lists, so a room absent from both but reachable mid-way is missed.
+
+**Evidence for it:** (a) `allexact` removed almost all flicker on the Deck, so it is in the in-between passes; (b) the 10-07 diagnosis note shows holes absent in both exact neighbours; (c) rect size is not the cause: widening the replay rect to the union with the game's rect changed nothing on the Deck (reverted); (d) the replay's `extra` rooms exist as a signal (`rp_check` already counted them).
+
+**Change:** `interpportal.c` `rp_replay_now` counts rooms the replay reaches at the interpolated camera with no game-drawn room and a rect of at least 3x3 px; `gfx_interp_tick` forces exact presents for that game frame (same class as a room change, trigger counter shared with `room-change-exact`). Switches: `GE_INTERPREACH_OFF=1` or `noreach` in `d578_live`. Log: `D578 REACH` lines and an "undrawn-room replays" counter on the 10 s portal line.
+
+**Verified:** builds on Windows; 1500-frame headless Dam run at 120 is crash-free and the fallback fired on 5 of 2557 replays (the route did not reach the tunnels). **Not verified:** that it removes the tunnel flicker. Maintainer test: Dam tunnels at 90/120, then flip `noreach` in `d578_live` and compare.
+
+**Deck result (2026-10-08, same day): NOT the main cause.** With the fallback on (e2b988f0) the flicker remained; the fallback fired on only 11-13 of ~11k replays. Live A/B: `noportal` = no change; `noportal nosciss noclip noreach` = slightly MORE frequent, so the extras help a little but the base cause is elsewhere. The maintainer notes it mostly appears when SPRINTING toward the tunnel (large per-tick translation, so the in-between camera is far from the list-owning camera). A 900-present quarter-size burst taken inside the tunnel found no wall-hole outliers (temporal-outlier detector, tracers masked); the only one-present anomalies were bullet tracers. Detector or capture may have missed a thin or distant artifact: describe the exact visual first. Tooling kept (dev only): `burst` word in `d578_live` + `touch d578_burst` saves 900 quarter-size presents to `ppm/` (Deck has no keyboard, so ssh-triggered; delete them after pulling).
+
+**If it does not fix it:** the next causes in order are (1) rooms drawn without depth test (OPA_SURF2/TERR2) reordering under the interpolated camera, (2) a replay that stops early (`unreached` counter), (3) hole-fill in the present path (last resort: needs a sky mask and both neighbour frames, fragile).
+
+### D578 addendum (2026-10-08, uncommitted): Dam in-between flicker -- diagnostics, `dclamp` and `projset` A/B switches
+
+**Status: built, NOT runtime-verified (confidence LOW that either switch fixes the flicker; HIGH on the code-reading facts below).** Defaults are unchanged: with `d578_live` empty the output is identical to the previous build, except for the added `D578 PROJDIAG` stderr line.
+
+**Code facts that differ from the review's premises:**
+1. `GL_DEPTH_CLAMP` is already enabled at GL init (`gfx_opengl.cpp`, whenever `GLAD_GL_ARB_depth_clamp`, which is forced true on GL >= 3.2). So `dclamp` alone cannot add a clamp; the A/B therefore *disables* the clamp for the exact pass and relies on it for in-between passes.
+2. The software RSP rejects whole triangles on the CPU when all three vertices have `z > w` (`CLIP_FAR`, `gfx_sp_vertex` and the float-vertex path). GL depth clamp cannot rescue those, and the lerped far plane sits closer than both source planes, so triangles between the lerped and the real plane were dropped before GL ever saw them. `dclamp` therefore also drops the CLIP_FAR bit on in-between passes.
+3. The room projection is `lookat * persp` (row vectors; `bondview2.c` `matrix_4x4_multiply(projmtx, &spC4, &sp60)` means `sp60 = spC4 * proj`, D32). The lookat is built from `scaledpos = (cam - current_model_pos) * D_800364CC`, so its translation T is nonzero. Hence `M[i][2] = A*L[i][2]` (i < 3) and `M[3][2] = A*T.z + B`, with `A = (n+f)/(n-f)`, `B = 2nf/(n-f)`. `P[3][0..2]` is the lookat translation row times the perspective diagonal, not `k*L[2]`. The knorm test in `gfx_interp_conservative_clip` passes only because `M[3][2]` is dominated by B while the camera is near the model origin; when T grows it can flap, switching the widening on and off between ticks. `l22 = M[3][2]/k` is about 1, not `L[2][2]`, so the live code adds `dA*l22` to `M[2][2]` (should be `dA*L[2][2]`) and never scales `M[0][2]`/`M[1][2]`: a heading-dependent tilt. The review's corrected formula (`M[i][2] *= A2/A` for i < 3; `M[3][2] = (M[3][2]-B)*A2/A + B2`) matches this derivation. It is in the tree as `gfx_interp_conservative_clip_fixed`, UNUSED.
+4. Matches the review: all projection LOADs share match key 0, so several per frame are paired by distance only. `PROJDIAG` counts how often the matched index differs from load order.
+
+**Switches (`d578_live`, sampled once per game frame):** `dclamp` -- in-between passes: GL clamp on, CLIP_FAR reject off, `gfx_interp_conservative_clip` skipped; exact pass: clamp off; clamp restored to the default after the frame; silently ignored (logged once) without GL support. `projset` -- each tick records, on pass 0, one signature byte per projection LOAD (1 = `|P[3][0..2]|` within 5% of `|k|` from the live n,f); a count or signature change vs the previous tick forces exact presents (`why = 4`, counted in `PROJDIAG projset-exact`).
+
+**Log:** every ~10 s while interpolating, `D578 PROJDIAG passes=.. loads/pass min/avg/max | clip applied/disabled/badnf/knorm-skip/dclamp | knorm/|k| range, l22 range | pairs N order-mismatch M | projset-exact=.. [dclamp=0|1 projset=0|1]`, then one `last pass proj[i]: knorm |k| l22 code paired-with` line per projection of the most recent in-between pass (`code` 0 applied, 1 disabled, 2 bad n/f, 3 knorm mismatch, 4 dclamp; `paired-with` -1 = no match, -2 = not paired). The classification mirrors the live early-outs; a pair rejected by `gfx_interp_plausible` still shows its pre-clip code.
+
+**Maintainer test (Deck, Dam, 90 Hz):** sprint toward the tunnel with `d578_live` empty, then `dclamp`, then `dclamp projset`; report flicker yes/no for each and send the PROJDIAG lines.
+
+**Deck results (2026-10-08, Dam tunnel sprint, 90 Hz, Game Mode) -- NONE of the five variants removed the flicker:** empty, `dclamp`, `dclamp projset`, `exactproj` (in-between passes keep the exact room projection, modelview blend kept), `clipfix` (both source projections widened before the lerp). Ruled out as the prime cause: far-plane clip range or asymmetry, the CPU far reject, the projection-LOAD set changing between ticks (`projset-exact=0` in the baseline), the projection lerp itself (second order, and `exactproj` removes it), and matrix pairing by shared key 0 (order-mismatch 0.2-1% of pairs).
+
+**New facts from `PROJDIAG`:** (1) The live `knorm ~ |k|` gate skips every folded room projection (knorm 26-290 vs |k| = 10.00): ~1,100-1,900 skips per 10 s, `applied` counts only pure-perspective loads. The widening therefore never touched room geometry at Dam. (2) The structural gate `M[i][2] + A*M[i][3] = 0` (rows 0-2), `M[3][2] + A*M[3][3] = B` holds for the room loads to ~1e-5 (r0 max 1.5e-5, r1 -1.5e-5..2.8e-5; 100% pass in clean windows) and failed 7 loads in the load-screen window (r1 to -50: the menu/watch projections it is meant to reject). `gfx_interp_clipfix_widen` uses it and is the correct widening if the clip is ever wanted; it is behind the `clipfix` live word, off by default. (3) 29-227 projection LOADs per pass.
+
+**Still open:** `allexact` removes the flicker, so it lives in the blended (alpha < 1) passes, in something other than the projection. Remaining suspects: per-object modelview pairing/ghosting, rooms drawn without depth test reordering under the interpolated camera (OPA_SURF2/TERR2), the deep tunnel portal chain, and a hole-fill in the present path. Next step is a pixel-level look at what actually changes between presents (burst capture), not another switch.
+
+### D578 addendum (2026-10-08, later): Dam flicker narrowed to per-pixel content of the blended passes; stage-elimination + hole-capture tooling
+
+**Status: NOT FIXED. Everything below is measured on the Deck (Game Mode, Dam, 90 Hz) unless stated. Symptom (maintainer, repeated): geometry (walls/terrain) drops out and the skybox shows through; worst at the END of the first tunnel / the gap before the second, while moving FORWARD (turns are already covered by the exact-frame fallback). `allexact` removes it, so it lives in the alpha < 1 passes. The truck passing through the tunnel eases it briefly (consistent with the set-change exact fallback firing on its matrices, not a truck-specific mechanism).**
+
+**Measured (`tristat` word, per-room triangle fate, in-between vs the exact pass of the same game frame, ~1,950 passes):** `seen` is identical in every room (the DL is the same), `eye`-plane crossings identical, net emitted-triangle difference is ~0 on average (+79, +147, -66, -175, +38 ... per 10 s) and only 1 of ~1,950 passes emitted < 97% of the exact pass. The four loss events logged first (frames 1769/2161: backface-cull +82/+93 in room 5d1f0; 5371/5375/6038: top/left trivial reject) were selected by logging only losses; they do not show a systematic loss. **The CPU never drops materially more triangles in blended passes. The dropout is not a count of missing triangles.**
+
+**Eliminated by Deck A/B (each flickered the same):** empty switch; `dclamp` (GL clamp on in-between, CPU CLIP_FAR reject off); `dclamp projset`; `exactproj` (exact room projection, modelview blend kept); `clipfix` (both source projections widened before the lerp, structural gate); `nodepth` (no depth test on in-between passes); `nocull` (no backface cull); `fullsciss` (room scissors = whole viewport). Earlier, from the 10-08 morning: `noportal`, `nosciss`, `noclip`, `noreach` (no change). So far-plane clipping, depth testing, backface culling, scissors, portal replay, projection lerp, projection count, matrix pairing (order-mismatch 0.2-1%) and the visible-set gates are all NOT the cause.
+
+**What is left:** triangles that exist, are emitted, are not depth/cull/scissor-rejected, yet the pixels are sky/background: (a) vertices transformed to the wrong place (modelview or projection for a subset of loads: not tested directly -- `exactproj` fixed only the projection side, and 29-227 projection loads per pass are paired by distance so a wrong pairing for a few would not show in the order-mismatch count if the matrices are near-identical); (b) fog turning distant geometry into sky colour in the blended pass; (c) colour-combiner / blend / texture state differing between passes (rendering_state is NOT restored between passes and mirrors live GL bindings; the "known residue" note in gfx_interp_tick); (d) draw order (sky drawn after rooms in a blended pass); (e) GL state the interp store/restore leaves behind. Do not guess among these: capture the failing frame (below).
+
+**Tooling added (all behind `d578_live` words, off by default):** `PROJDIAG` (10 s line: projection-load counts, structural-gate pass/fail and residuals, widening skips), `tristat`, `exactproj`, `clipfix`, `dclamp`, `projset`, `nodepth`, `nocull`, `fullsciss`, `holecap`. All diagnostic lines also go to `ge007.log` (Game Mode swallows stderr). **`holecap` is the next instrument and has not yet been run in the tunnel:** every game frame it compares the first in-between slot with the exact slot at 1/4 resolution, and with the PREVIOUS exact frame; a pixel that differs from BOTH exact neighbours cannot be explained by motion (an interpolated image only contains what the two neighbouring exact frames contain), so 16x16 blocks that are >= 14/16 unexplained are a hole. On a hit it saves `holecap_<frame>_{ib,ex,prev}.ppm` (ib/ex full resolution, prev at 1/4) in the game's working directory, up to 8, and logs `D578 HOLECAP`. A first version (blocks that merely differ between ib and ex) false-triggered on turning frames at level start and burned its cap; the both-neighbours rule fixes that. `<repo>/scratch` is not needed: pull the PPMs, convert with a PNG writer, view `ib | ex | diff` side by side; delete the Deck files afterwards.
+
+**Structural clip gate (kept, correct, unused by default):** the room projection is `lookat * persp` (row vectors), so `M[i][2] + A*M[i][3] = 0` (rows 0-2) and `M[3][2] + A*M[3][3] = B`, with `A = (n+f)/(n-f)`, `B = 2nf/(n-f)`. Verified on the Deck: 100% pass on room loads, residuals ~1e-5; rejects menu/watch projections. The old `|P[3][0..2]| ~ |k|` gate skipped every folded room projection (knorm 26-290 vs |k| = 10) so the far-clip widening never touched room geometry at Dam.
+
+### Addendum 2026-10-09: Dam tunnel flicker fixed (two causes), shadow-flicker trade-off
+
+**Cause 1 (portal replay):** the port-side portal-chain replay (`interpPortalScissor`) sometimes returned a near-full-view rect for a far room (seen: room 131, 128..1164 x 33..600 slot px, against a small portal opening). That room draws without depth, so it painted over the nearer tunnel (holecap frame 4745, Deck). **Fix:** the replayed rect is clamped to the union of the room's game rects in the previous and current exact frames, padded by 8 px (`port/src/interpportal.c`).
+
+**Cause 2 (modelview pairing), the main flicker:** in-between passes paired each modelview with a previous-frame matrix by nearest transform, then blended. Room and prop matrices were matched to the wrong instance and drawn between two places, so geometry phased in and out while the camera moved. Live Deck A/B (the `d578_live` words): `mvexact` was clean and survived a level restart; `nocorr` alone still flickered. Excluding only unkeyed or ambiguous pairs was not enough. **Fix:** in-between passes draw modelviews exactly as the game loaded them, and only the projection (which carries the camera) is blended. The `mvblend` word restores the old blend for development.
+
+**Found by:** an inventory of every in-between-versus-exact difference (dev-process §8 "Regression triage first", applied to a new feature), then one live switch per uncovered difference, flipped over ssh in a single session. **Verified:** maintainer, Dam on Deck at 90 Hz and on PC at 120 Hz. Accuracy at 240 fps (PC, forced): the 21-level golden sweep matches the 60 fps goldens on 20/21; Streets is the D579 near-clip re-base, and the 4 sweep misses passed when run singly. Engine headroom is about 0.5 ms per in-between pass, so 240 fps on this PC is limited by the display.
+
+**Known trade-offs (open):** (1) moving models update at the game-tick cadence in in-between passes; (2) decal shadows flicker at high FPS (Dam, Cradle catwalks; `mvblend` stops it), likely because the shadow's exact modelview disagrees with the blended surface under it. (3) The holecap trigger now needs 30 or more blocks, so one-frame tracers and sparks no longer use up the capture cap. (4) Harness: `verify.sh` pins `Video.DeckPresetApplied = 1`; Deck captures with interpolation on still come out at 1280x800 against 640x480 goldens (open tooling item).
+
+### Addendum 2026-10-09 (late): exact-frame regression + VSync 60 lock fixed; black-frame flicker open
+
+**Regression from the morning fix (17ec86c4), now fixed:** the early return that draws modelviews exact skipped the pairing, so no previous-frame modelview was marked taken. The set-change detector counted them all as changed and made ~96-100% of frames exact, so 120 fps showed duplicated exact frames and looked like 60. The pairing now runs for bookkeeping and the modelview is still drawn exact. Log after the fix: 0-6% exact at ~120 presents/s. The earlier "Dam clean" verdict was taken while most frames were exact, so the tunnel and gap need a re-check with real in-between frames.
+
+**VSync held at 60, fixed (`port/src/libultra.c`):** (1) swap-driven pacing keyed off the VSync setting, not the live swap interval, so a driver that forces VSync off produced non-blocking swaps that were measured as the display period; it now reads the live interval (~1/s). (2) The display-period estimator could re-seed to ~16.7 ms after a run of slow swaps, and the 0.7-period gate then held presents at 60 on a 120 Hz panel; the estimate is now capped at the real refresh period +10%. Verified: 120.0 presents/s, swap interval 1, period 8.33 ms, 2-6% exact.
+
+**Black frames at 120 with VSync on:** moved to D583 (present scheduler under G-Sync/VRR; the back-buffer hypothesis was refuted there).
+
+### Addendum 2026-10-10: in-between depth-clip widening now default OFF
+
+**Symptom (maintainer, Deck 90, per-level pass):** above 60 fps only, at one long range: a Frigate computer terminal's shadow visible through a wall from outside; Statue's Valentin visible through the shipping crate he spawns in until approached. Clean at 60.
+
+**Cause:** `gfx_interp_conservative_clip` (the far-clip widening on in-between projection loads, FAR 1.1). Its own comments already recorded that 1.25-1.5 "made distant NPCs flicker through walls" and that the live formula adds a heading-dependent tilt (`gfx_interp_conservative_clip_fixed` is the unused corrected form). Live `noclip` on the running Deck game removed the Frigate glitch immediately.
+
+**Fix:** `interp_clip_off()` gates all three widening paths (`gfx_interp_conservative_clip`, `gfx_interp_clipfix_widen`, the PROJDIAG gate) and is ON by default; `GE_INTERPCLIP_ON=1` or `clipon` in d578_live opts back in (`GE_INTERPCLIP_OFF` / `noclip` still force it off). Commit ce809cd4. **Owed:** the Dam distant-ridgeline check without it (the reason it was added, cap-fb3 2026-10-07); if the ridgelines vanish again, try the `_fixed` form instead of the old one.
+
+**Release strip (2026-10-10, v0.5.1):** the `d578_live` live-word file and every word it read, `holecap`, `burst` capture, `tristat`, `GE_INTERP_SELFCHECK`, `GE_INTERPPORTAL_CHECK`, PROJDIAG, the `GE_INTERPSCIS_*` / `GE_INTERPSCISSOR` / `GE_INTERPGATE_ABFILE` knobs and the matrix-counting set-change check (`GE_INTERPSET_*`, which only ran with `mvblend`) were removed; each site collapsed to its default branch (clip widening off, replay box unioned with the game box, in-place restart on, glFinish skipped under gamescope). Kept: the 10 s stats lines, `D583 SLOW`, IPLOG/`GE_INTERPLOG`, `GE_INTERPCLIP_ON`, `GE_INTERPFALLBACK_*`, `GE_INTERP_FAST_TURN`, `GE_INTERPROOM/REACH_OFF`, `GE_INTERPPORTAL_OFF/_UNION`. The removed switches are in `feat/d583-deck90` history for a future debug build.
+
+## D579: Issue #150 "geometry disappears when too close" -- FIXED: the D543 CPU near clip cut at the near plane under GL_DEPTH_CLAMP; now cuts at the camera plane (2026-10-08, fixed 2026-10-09)
+
+**Status: FIXED 2026-10-09 (maintainer-verified at the Dam gate in 16:9, floor haze intact; golden sweep owed). Root cause and fix: see "Resolution" at the end of this entry. Everything between here and there is the superseded investigation record (the cull was never the cause).**
+
+**Bug (GitHub #150, reporter Tasosgemah):** hugging a wall/surface makes the geometry in front of you vanish; the view becomes a dark, low-contrast smear. N64 native widescreen does NOT do this. Two symptoms were chased in one tree: (a) the disappearance itself ("black wedge + peephole" in early captures), and (b) a file-select regression where the 16:9 pillarbox bars showed stale game pixels instead of black.
+
+**Theory refuted (this is why the working tree looks the way it does):** the leading theory for (a) was "a near-plane-straddling portal produces a degenerate room-scissor box that is not drawn". run5 (`scratch/d150/run5.log`, `GE_DSCI=1 GE_D150=1`) refuted it: the portal probe (now `GE_D579` -- the probe was mislabelled D150, already taken, hence the re-label) shows finite, reasonable portal boxes, and the `GE_DSCI` diagnostic found **zero** degenerate scissor boxes (the `gfx_scissor_raw` full-view fallback never fired). The room scissor is not dropping the geometry here.
+
+**Landed half (keep): the N64 clear model.** The N64 RSP never clears color (gmain.s clears depth only; VI never writes VRAM), so undrawn regions keep the previous frame's pixels. The port's per-frame black clear turned those into black (the dramatic wedge) and leaked stale pixels into the 16:9 bars. `gfx_frame_body` now does **no canvas color clear** (persistent VRAM, N64-faithful) and clears only the 4 letterbox/pillarbox bars via the new `gfx_rapi->clear_region` (gfx_opengl.cpp); `gfx_init` clears the FBO attachments once at creation. This fixed the file-select stale bars. **Still open: a 1px seam on the left bar** (boundary between the cleared `[0,ox)` and the canvas at `ox` -- suspect `gfx_adjust_viewport_or_scissor` rounding; try a `+1px` left bar and check where the canvas actually starts).
+
+**The cull-sign lead (superseded by Update 2 below): the backface-cull sign at w~0.** The full-res run4 captures show the smear is a **textured wall panel at extreme close range, dark and blurred, occluding the room** (right side of frame: normal sharp scene -- floor, hazard stripes; left/center: the giant panel). Reading: the camera has penetrated (or is on) the near face of a wall, and the face that the RSP would cull is being drawn. The port's cull test in `gfx_sp_tri1` computes the signed screen area as an **NDC cross with per-vertex `x/w` division** plus an XOR "one-behind negates" fixup. That disagrees with the RSP, which culls on **w-scaled clip-space coordinates (no per-vertex division)** -- GE's ucode (`gmain.s`) runs its cull determinant on w-scaled coords, and the PD port's copy has the same NDC form, which GE's wall-hugging case exposes: when a vertex straddles w=0 (or the per-vertex w's differ a lot, a big close triangle), the `x/w` terms blow up to +-huge and the sign of the cross becomes dominated by the w~0 vertex's coordinate sign -- arbitrary. Consequence: the back face of the near wall passes the cull and is drawn as the giant dark panel (its texture at ~1000x magnification = the blur; the outward face of the wall is the dark side = the darkness). The N64 never shows it because its cull sign there is well-defined.
+
+**Fix tried and REFUTED (maintainer A/B at the wall spot, 2026-10-08; the CULLCLIP variant -- the CULLV2 variant and its aftermath are in Update 2 below):** compute the cull cross on w-scaled clip-space coordinates (raw `x`, `y`), dropping the per-vertex division and the XOR fixup (clip-space coords are bounded; a straddling triangle's cross is well-defined without one). **Both `GE_CULLNDC=1` (old NDC) and the default (clip-space) still show the smear, and the clip-space variant looked WORSE** (it also moved ~4% of pixels on the surface1 golden frame 900 -- expected, it was never golden-captured). The cull sign is NOT the #150 cause. The tree now ships the old NDC cull as the default; the clip-space variant stays opt-in behind `GE_CULLCLIP=1` for post-mortem only.
+
+**Update 2 (2026-10-08 late -- the rest of the cull series; all variants refuted, #150 narrowed):**
+
+- **`GE_D579T` per-triangle telemetry built** (any vertex w < 50, capped 64 lines/frame; gates `R0` = D233 trivial-reject, `C` = cull, `N` = D543 all-behind, `E` = emitted; `T` rows = triangles, `R` = rects; C rows carry x, y, w, z/w, cross, mode) + standalone **`GE_X_NOCULL`** knob (independent of the D578 `s_x_nocull` stage word). Logs: `scratch/d150/d579t-{1,nocull,v2,v2b,mixw}.err.txt`.
+- **NOCULL run confirms the cull is the leak cause:** zero C rejects; the wall shows at the spot (a small sliver remains -- the D543 clip-created-vertex lerp blemish, invisible at 320x240, not the main bug). `N` all-behind discards continue and are RDP-equivalent (correct).
+- **CULLV2 refuted and DELETED (was opt-in `GE_CULLV2=1`):** clip-space determinant in the ucode's winding (v2-v1, v3-v1) with a sign flip intended to "restore the shipped NDC decision". The equivalence claim was **wrong**: the NDC signed area and the clip-space signed area disagree on **disparate-w** triangles (one near vertex + two far vertices -- the norm for near-camera geometry), so CULLV2 flipped cull decisions on normal near geometry (maintainer: "completely broken"). NOTE for the record: the CULLV2 build's in-front decision was actually the CULLCLIP decision (the two flips cancel), so the "worse" vs "completely broken" delta between the two A/Bs was the **D543 u/v "fix" riding in the CULLV2 build, not the cull** -- no clean cull-sign A/B ever ran.
+- **The D543 u/v "fix" was a non-bug and is REVERTED.** It stored w-scaled (u*w)/w at near-clip vertices; the GLSL contract (gfx_opengl.cpp: attributes carry q*w, the shader divides by w itself; the UV attribute is raw u) means the original linear clip-space u/v lerp was correct. The "fix" made every near-clip vertex (floor/wall within a few units of the camera -- i.e. always) sample the wrong texture region = the "terrible warping" scene. The tree has the original lerp.
+- **The any_w_neg guard -- built, maintainer A/B, REFUTED:** cull only all-in-front triangles (all w > 0) with the shipped NDC cross VERBATIM (golden-safe by construction); mixed-w triangles skip the cull and fall through to the D543 near clip (mirroring the RDP: all-behind -> discarded, straddling -> clipped + emitted; the ucode has no CPU near clip, established from gmain.s). Result: **"still happens."**
+- **Why it still happens -- the third mechanism (isolated from `d579t-mixw.err.txt`, no new runs):** the residual `C` rejects at the spot are on **all-in-front faces with NDC cross ~ +0.0** (near z/w, on-screen x/w; e.g. frames 3437-3439, mode B, cross +0.0/+0.1). When the camera hugs the wall, the wall faces are **near-degenerate in NDC** (edge-on: x/w ~ constant across the face), so the per-vertex 1/w cross sign is numerically meaningless (float-noise +-0.0) while the RSP's bounded w-scaled determinant is well-conditioned. The leak is on faces where the NDC cull is **ill-conditioned**, not only where it is undefined (w < 0).
+- **Offline determinant pass (C rows carry x, y, w -- no build needed):** the ucode-winding candidate det_B = (v2-v1)x(v3-v1) in clip space is **decisively negative** (-1..-8) on the near-culled mode-B faces, so a naive det_B cull (BACK: cull det <= 0) culls them too -- det_B alone does NOT keep the wall faces. The data gap is closed: **`E` rows now carry the same (x, y) coordinates, w (the base row) and the NDC cross** (extension built 2026-10-09; C and E rows are directly pairable). Pair faces by (x, y, w) between the E set (nocull) and the C set (default) and evaluate candidate rules (NDC, det_B, det_A, the fast3d clamped fixed-point form) for one that keeps every wall-visible face while agreeing with NDC on decisive faces (golden safety). The gmain.s cull-block disassembly is scrambled (reordered instructions + register aliasing) and its sign convention cannot be read reliably; the PD reference port (pd_port/port/fast3d/gfx_pc.cpp) uses the same NDC+XOR form -- there is no alternative to copy.
+- **1964 SETTLED (the old decisive A/B is no longer owed):** 1964 KEEPS the wall at the spot; the port leaks the skybox through. Real content divergence, not a D526-class sharp-display reveal. The MSAA-off A/B is likewise void (it served the reveal hypothesis).
+
+**Owed (in order; supersedes the earlier list):**
+1. **DONE 2026-10-09:** `GE_D579T` E rows log x, y (same coordinates as C rows), the cull bits and the NDC cross (na when mixed-w); build green.
+2. Two ~10 s walks at the spot: default build, then `GE_X_NOCULL=1`, both `GE_D579T=1`; save stderr to `scratch/d150/`.
+3. Offline pairing: match E faces (nocull, wall-visible) against C faces (default, culled) by (x, y, w); find the decision rule that keeps all wall-visible faces and matches NDC on decisive in-front faces. If no determinant rule works: an ill-conditioning suppression -- skip the cull when |cross| * face-extent < eps (emitted faces; the RDP-mirroring near clip handles them; decisive faces unchanged -> goldens safe).
+4. If a fix lands: maintainer validation at the spot + a normal-room sanity pass -> 21-level golden sweep (the NDC-default build is the baseline; do NOT re-base off any clip-space build) -> the #150 work is already committed separately from the D578 remainder (2026-10-09, `feat/interp-fps`) -> strip the probes (`GE_D579T`, `GE_X_NOCULL`, `GE_D579`, `GE_DSCI`) per the strip-when-landed rule.
+5. Separate cosmetic: the 1px left-bar seam (suspects above).
+
+### Resolution (2026-10-09)
+
+**Root cause: a v0.5.0 regression from D543**, not the cull. D543's CPU near clip (`gfx_sp_tri1`, `port/fast3d/gfx_pc.cpp`) cut triangles at the near plane (`d = z + w`). GL runs with `GL_DEPTH_CLAMP` (`gfx_opengl.cpp`, enabled whenever `ARB_depth_clamp` exists), so the GPU never near-clips: geometry between the eye and the near plane is meant to reach the rasterizer, as on the N64 (1964 keeps the wall). When the player hugs a wall, its faces sit in that band, and D543 cut them away or dropped them whole, so the sky showed through. 16:9 makes it easier to hit because more of the wall is that close at the screen edges.
+
+**How it was found:** the maintainer placed the first sighting at v0.4.1/v0.5.0. `git tag --contains` put D540/D543/D553 (`4b710728`) first in v0.5.0. One run with `GE_NEARCLIP=0` showed no see-through. The `GE_D579T` camera-to-wall probe (eye-to-face-plane distance) had already shown every culled face with the eye on the consistent side (+16.95 units; 15,673 faces), so the cull was behaving correctly. The earlier cull, gmain.s and guard-band work below was a dead end. Process lesson: `docs/dev-process.md` §8 "Regression triage first"; bug class: `docs/porting-notes.md` D35.
+
+**Fix (port layer only):** the clip now cuts at the camera plane, `d = w - 0.01`, which is all D543's purpose needs (no attribute extrapolation across w = 0). A clip-created vertex now sits on the camera plane, where z/w can be below -1, so its fog is evaluated at `max(z/w, -1)` (the near-plane value), keeping D553's static haze at the player's feet unchanged. The `any_w_neg` cull guard stays. The D579 dev diagnostics (`GE_D579T`, `GE_D579K`, `GE_X_NOCULL`, `GE_DSCI`) are removed.
+
+**Verified:** maintainer, Dam gate wall-hug in 16:9, no see-through and no floor smear. **Owed:** 21-level golden sweep.
+
+### Addendum 2026-10-10: follow-ups (stale watch pixels, Cradle regression, probe strip)
+
+- **Native widescreen stale watch pixels** (ac50865d, maintainer Deck OK): the no-colour-clear model left the canvas strips outside a 4:3 front-end screen undrawn. `gfx_frame_body` now clears those strips (like the letterbox bars) when `current_menu != RUN_STAGE` and `portNativeAspect() > 4/3`; in-stage frames keep the N64 no-clear.
+- **Cradle catwalk flicker was a D579 regression** (the mixed-w no-cull): fixed in D584 with the homogeneous facing test. The no-colour-clear and the degenerate-scissor full-view fallback were A/B'd on the Deck and are NOT involved.
+- **Probe strip:** the last D579 probe, the `GE_D579` block in `src/game/bg.c` (sub_GAME_7F0B5864), is removed (bg.c restored to its v0.5.0 bytes). No `GE_D579*` / `GE_DSCI` / `GE_X_NOCULL` remain. Still owed: the 21-level golden sweep.
+
+## D580: #153 hatCreate -> setupFindObjForReuse crash (propDef type read via `(u8)cmd[0]`) — FIXED 2026-10-09 (ABI/endianness, Rule-2 exception; unverified at runtime)
+
+- Symptom (issue #153, v0.5.0 Windows): access violation in `setupFindObjForReuse` (loadobjectmodel.c) from `hatCreate` <- `hatCreateForChr` <- AI `TRYGiveMeHat`; RAX 0x0000001600000015 (two adjacent 32-bit words read as a pointer), fault = RAX+0x30 (`obj->prop->parent`).
+- Root cause: the propDefs walk tested the record type with `(u8)cmd[0]` (`cmd` is `u32 *`). On N64 (big-endian) the low byte of the header word `[u16 extrascale][u8 state][u8 type]` is the type; on little-endian PC it is the low byte of `extrascale`. So records were matched as PROPDEF_HAT by extrascale (0x11) instead of type, and non-object records (words 0x15, 0x16 ...) were cast to ObjectRecord and `obj->prop` read from garbage. The walk could also end early/late on `PROPDEF_END`. Same defect class as D139 (`cleanup_objects.c` CLEANUP_PDTYPE), which fixed that sibling but missed this one. Stride (`sizepropdef`) was verified consistent with `PROPDEF_PC_BYTES`.
+- Fix: `#ifdef PORT` macro `REUSE_PDTYPE` reads `PropDefHeaderRecord::type`. No logic change.
+- Siblings: grepped `src/game` for `(u8)x[0]` type reads; only cleanup_objects.c (already fixed, D139) and this function.
+- Confidence: high on cause (matches RAX/fault signature); runtime verification owed (hat-spawning guard AI).
+
+## D581: First launch opened on the leftmost monitor, not the primary — FIXED 2026-10-09 (port only, #151)
+
+Cause: with no saved Window.X/Y, `gfx_sdl2.cpp` centred the window using display 0 mode size as absolute coordinates (and sized it from display 0). SDL display 0 is not the OS primary on multi-monitor X11/Xwayland, and the coordinates ignored the display desktop offset, so the window landed on the left monitor. Fix: `primary_display_index()` picks the display whose bounds contain desktop origin (0,0), falling back to 0; auto size and centring use it, centring in global coordinates. Saved positions (Window.X/Y >= 0) untouched. Build verified; runtime check needs a dual-monitor desktop with non-leftmost primary. Confidence: medium-high (native Wayland may ignore requested positions).
+
+## D582: #152 v0.5.0 Linux crash in the ending credits (Cuba), textMeasure reading a garbage string pointer — ANALYSIS ONLY 2026-10-09
+
+**Report:** issue #152 (Debian 13.7, v0.5.0 / 5c43e69, ntsc-final). SIGSEGV a few
+seconds into the ending cutscene after left-clicking; not reproducible on a second
+completion. FAULT ADDR = Rdx = 0xe236b67a, PC 0x200d53b9.
+
+**Symbolization (high confidence).** The *actual* released tarball
+(`gh release download v0.5.0`, CI gcc-14/sniper build, debug line info present)
+was addr2line'd directly, not a rebuild (a local WSL gcc-13 rebuild put different
+functions at every address and was discarded):
+`textMeasure` textrelated.c:750 (`while (*text != '\0')`, first deref of `text`)
+<- `bondviewRenderCredits` bondview2.c:9134/9136 <- `lvlRender` lv.c:931 <-
+`bossMainloop` boss.c:710 <- `bossEntry` <- `portThreadWrapper`. Disassembly
+(0x20013463..0x200134d6) shows `call langGet; mov %rax,%r15; mov %r15,%rdx;
+call textMeasure`: the full 64-bit return value of `langGet(credits_pointer[i].TextId1)`
+reaches textMeasure unmodified, so the caller/prototype are NOT truncating
+(langGet is declared `u8 *langGet(s32)`; CreditsEntry is 12 bytes, u16 fields,
+no widened member). The value 0xe236b67a is what langGet *returned*.
+
+**Mechanism.** langGet returns `(u8*)g_LangBanks[bank] + textbank[slot]`. The bank
+pointer passed D129's plausibility check (non-NULL, <16 GiB) but the slot offset
+read from it is garbage, i.e. `g_LangBanks[bank]` points at memory that no longer
+holds a (fixed-up) language bank. This is a stale-bank read, not an A1
+pointer-width truncation. Credits only render on `LEVELID_CUBA` (`credits_state==1`).
+Candidate for the stale pointer: `lvlUnloadStageTextData` (lv.c:1695) only calls
+`langClearBank` when `g_CurrentStageToLoad != LEVELID_TITLE`, so when the ending
+transitions out (click = skip/advance) the Cuba bank in the MEMPOOL_STAGE arena is
+freed/reused while `g_LangBanks[]` keeps the pointer, and any credits frame still
+rendered reads reused memory. N64 does not fault (KSEG0 address masking); the PC
+build segfaults. Timing-dependent -> matches "did not reproduce". This ordering is
+unverified (no runtime available).
+
+**Not fixed.** Not an ABI/layout defect, so outside the AGENTS.md rule-2 exception;
+no src/game edit made. Options for the maintainer: (a) port-layer guard in
+`langGet` (`#ifdef PORT`, D129 precedent): reject `textslot_offset >= 0x10000`
+(banks are < 64 KB per romdataFixupLangBank) and/or clear `g_LangBanks[]` on
+stage-pool release in port code; (b) verify the ordering with a GE_PCDUMP/credits
+click-skip run on Cuba. Confidence in symbolization: high; in the stale-bank
+mechanism: medium-low.
+
+## D583: 120 fps + VSync on G-Sync/VRR — black frames (fullscreen) and OLED VRR flicker from the interpolation present scheduler — FIXED on PC 2026-10-09; Deck 90 fixed 2026-10-09 (PC 120 re-check owed)
+
+**Report (maintainer, 2026-10-09):** at FpsCap 120 + VSync, whole-screen black
+frames for a refresh, occasionally (1-2 per Dam walk, also in the attract/cutscenes);
+absent at 60. Separately, a whole-screen brightness flicker on an LG OLED with
+G-Sync (enabled for windowed + fullscreen) that other games and the PD port do not
+show. NVIDIA "Vulkan/OpenGL present method" = Prefer layered on DXGI swapchain
+(driver default).
+
+**Bisection (one variable per run, maintainer by-eye + log):**
+- `blackcap` probe (3x3 near-black readback of each stored slot and of the back
+  buffer after show, before swap): 0 black stores / 0 black presents during the
+  walk (only boot/fade frames). The black happens **after** our back buffer, so the
+  third-party review's suspects (empty-pass replay, undefined back buffer,
+  cfgVSync vs live interval) are all refuted for this symptom.
+- Maximized window: clean. Exclusive and borderless fullscreen: flicker.
+- NVIDIA present method = Prefer native: borderless clean (exclusive then picks a
+  wrong resolution — separate, see ROADMAP). So the layered-DXGI fullscreen path
+  is the place the black is produced.
+- Period floor (clamp measured vblank period >= 0.95 x refresh) alone: still black,
+  presents dropped to 81-101/s. Refuted, reverted.
+- Post-swap `glFinish` removed (`nosync`): black gone but presents 91-100/s
+  (the swap-return clock lost its anchor). Not the fix; kept as a dev word only.
+
+**Root cause (high confidence for the mechanism, by construction + logs):** the
+VSync ("swap-driven") present path assumed a **fixed refresh**:
+1. Slots were presented **back-to-back**, relying on each blocking swap to space
+   them one refresh apart (libultra.c render-worker loop). Under VRR a swap does
+   not wait for a beat: slots went out bunched and ~2.5 ms early.
+2. The slot grid's period was the **measured swap-return gap**. Under VRR that is
+   our own cadence fed back: it drifted to 6.6-7.7 ms at 120 Hz, slots outran the
+   panel and swaps stalled 15-40 ms. Those stalls are what the layered-DXGI
+   fullscreen path turned into black frames.
+
+**Landed (uncommitted, feat/interp-fps):**
+- VSync presents wait for each slot's scheduled time minus a 1 ms lead (`nodue`
+  d578_live restores back-to-back). On a fixed refresh the swap still lands on the
+  same vblank.
+- Slot times + the 0.7-period double-present gate use the display's reported
+  refresh (1e6/Hz), not the measured gap (the measured value remains for the stats
+  line and as the unknown-refresh fallback).
+- Result (maintainer, 120 + VSync, layered, G-Sync): **no black frames**; slow
+  swaps 8 -> 1 per run. Whole-screen shimmer reduced but **OLED VRR flicker still
+  bad**.
+
+**Remaining cause — cadence (measured, `D578 cadence` stats line, 3 x 10 s, Dam):**
+game tick a steady 16 667 us; **8% of ticks get 1 slot instead of 2** (34-50 per
+10 s) -> 66-83 gaps of 12-20 ms per 10 s; **~20% of gaps off-grid in early/late
+pairs** (<7 ms: 53-136, 9.5-12 ms: 43-119); 5-18 slots dropped unshown; 111-115
+presents/s instead of 120. A VRR OLED shifts brightness with frame-time changes,
+so this cadence *is* the flicker. Causes in the scheduler
+(`portRenderGfxTaskInterp`):
+- A tick's slots must lie in `[first vblank after ready, A + tick)`: the grid
+  phase vs the tick's arrival A + its render time decides whether one or two grid
+  points fit.
+- The grid is re-anchored every tick to `s_vbLast` (last swap return), which under
+  VRR is our own present time + jitter: the grid wobbles tick to tick.
+- A new tick drops the previous tick's unshown slots.
+PD and other games present each rendered frame once at a steady cadence; nothing
+can fit a variable number of presents per tick.
+
+**Proposed rework (next session):**
+1. **One continuous present grid** at the display period (1e6/refresh), anchored
+   once; re-anchored only after a real stall (a swap > ~2 periods late) or a
+   refresh/interval change. Never rebuilt per tick.
+2. **Fixed slots per tick** = round(refresh / 60) (2 at 120, 3 at 180, 4 at 240;
+   fractional refresh such as 90/144 keeps the current variable count but drawn
+   from the continuous grid): the next N grid points after the passes are ready,
+   even if the last one falls past A + tick. The existing lag/alpha logic (`want =
+   last slot time - S`) already follows when slots are shown.
+3. **No drop of pending slots on a new tick**: the present slots become a ring;
+   the next tick writes the slots not pending. `GFX_INTERP_SLOTS` / `IP_SLOTS` = 4
+   holds only two ticks at 120 Hz — raise to 8 (two ticks at 240) or cap N at
+   slots/2. Slot indices are passed through `gfx_interp_tick` ->
+   `gfx_opengl_interp_store` and `videoInterpPresent`; `gfx_opengl_interp_*`
+   resize/holecap/selfcheck use slot 0..n-1 and need the base offset.
+4. Keep the post-swap `glFinish` (swap-return timing) and the due-time lead.
+5. Verify with the `D578 cadence` line: target 120.0 presents/s, >= 98% of gaps in
+   7-9.5 ms, 0 dropped, slots/tick all 2; then the maintainer's OLED by eye; then
+   fixed-refresh (VSync without G-Sync) + Deck 90 Hz regression; no golden
+   impact expected (timing only).
+
+**Rework landed (2026-10-09, `port/src/libultra.c` render worker; slot ring in
+`gfx_pc.cpp` / `gfx_opengl.cpp`):**
+1. **Continuous grid** (`s_gNext`): each game frame takes the next round(dS /
+   period) grid points, fraction carried (90 Hz: 2, 1, 2, 1). Period = reported
+   refresh with VSync, target rate without; **snapped to exactly tick/k when
+   within 1%**, so a 60 Hz game on 120 Hz is exactly 2 presents per tick with no
+   beat between the clocks (and an integer-reported 119 for 119.88 Hz lands on
+   the right grid). Re-anchored only when a frame is ready after its first grid
+   point (stall) or the period changes; a once-a-second trim (<= 1/4 period)
+   takes back spare latency, and a 10-frame trim drops > 1 period of excess at
+   once (after a load), discarding the waiting presents it overtakes.
+2. **Slot ring**: `GFX_INTERP_SLOTS` 4 -> 8, `gfx_interp_tick(..., base)` stores
+   pass i in slot (base + i) mod 8; slot FBO storage is allocated per slot on
+   first use (120 Hz still uses 4). A new frame never drops waiting presents; a
+   present whose successor is already due is skipped instead.
+3. **Ready time from the real draw time**: a decaying peak of the whole frame's
+   draw (turn-softened / exact restarts redraw the passes), capped at 0.4 tick
+   so a shader-prewarm or load frame (50-100 ms) is not learned (it held ~40 ms
+   of latency for seconds in the first build).
+4. **Present before draw**: a waiting present that falls due while the next
+   frame draws (it went out late by the draw time, then the next on time: an
+   early/late pair) is shown first, but only when wait + present + draw stays
+   under 60% of a tick (never on a compositor whose swap blocks a refresh).
+5. Kept: post-swap `glFinish`, the 1 ms due lead, the 0.7-period double-present
+   gate.
+
+**Verified (windowed Dam, 120 + VSync, G-Sync, 10 s windows):** 120.0
+presents/s; gaps in 7-9.5 ms 98.8 / 99.7 / 99.2% (the window holding the level
+load: 97.7%); 0 dropped; slots/tick all 2. Timer pacing (VSync off, FpsCap 144,
+2.4 per tick): 144.2 presents/s, slots 2/3 at 3:2. Maintainer, fullscreen OLED by
+eye: flicker gone ("seems great"). Owed: fixed-refresh (G-Sync off) regression check.
+
+**Deck 90 follow-up (2026-10-09, OPEN):** present timing on the Deck is even
+(90.0/s, gaps 9.5-12 ms) and the maintainer called it "way better than before",
+but it is not smooth: drops at spawn-in, and on the Dam wall (past the 2nd guard
+tower) hitching that lasts until the level ends. Measured causes: (1) on the Dam
+wall the REACH test fired every frame (7-25 rooms the replay reaches that the
+game culled by distance), so 90-100% of frames were exact = 60 fps motion on 90
+Hz; (2) ROOMCHANGE made every ~5th frame exact as distant rooms entered and left
+the set; (3) draws of 8-10 ms (3-4 passes of 2.5-3 ms, turn-softened restarts
+double them) hold queued presents; (4) game-side stalls (missed ticks). An
+experiment series is parked on branch `wip/d583-deck-pacing` (5b66e012, not for
+merge): REACH on display-list truth helped (10-21% exact on the wall), dropping
+ROOMCHANGE brought guard-tower flicker back (entering rooms drawn with the
+current camera's scissor), and presents between passes made it worse (the game
+lost ticks: a swap that blocks under gamescope sat ahead of SP/DP done). Next
+step: a holistic review (local HANDOFF), not more point fixes.
+
+**Deck 90 fixed (2026-10-09, branch `feat/d583-deck90`, maintainer Deck by eye:
+"looks really good and feels pretty good").** The review found that presents
+were already even; the cost was redraws and the in-between images. Changes
+(`gfx_pc.cpp` interpolation, `interpportal.c`, `libultra.c` stats):
+1. **False turn detection (the main cost).** The turn gate measured the camera
+   offset on the projection *after* the far-clip widening, which alone reads as
+   ~0.16 deg, and divided it by (1 - alpha) floored at 0.05: a pass with alpha
+   just under 1 (the lag falls slowly) read as ~3 deg/tick and every such frame
+   was "softened" and redrawn from scratch (100-230 per 10 s). Now measured on
+   the blended projection before widening, and only where (1 - alpha) > 0.1 or
+   the offset is > 0.25 deg (float rounding in the angle is ~0.05 deg).
+2. **No full redraws.** An exact fallback draws the exact image once and stores
+   it in every slot (it drew n identical passes). A turn that needs softening is
+   applied at the frame's start from the previous frame's measured turn (a turn
+   is smooth); a frame is redrawn only when its own turn needs > 25% more. The
+   turn is often first seen on a later projection load (GE loads one per room),
+   so switching alpha in place mid-pass would tear between rooms; an in-place
+   switch is kept for the first load only (`noinplace` in d578_live = off).
+3. **Room scissor = union of the replayed box and the game's box.** The replay
+   alone clipped distant Dam guard towers on in-between presents (flicker that
+   depended on distance; `nounion` = replay box only). Rooms that enter the drawn
+   set and that the replay does not reach are hidden on in-between passes
+   (`nohide`); REACH holes are judged on display-list truth (a hole only if the
+   previous DL drew the room and this one does not); ROOMCHANGE only when the
+   replay did not run (from the parked WIP branch).
+4. **Projection pairing.** All projection loads shared one pairing bucket with
+   one-to-one claims; when the count changed (outside rooms seen from a guard
+   tower window coming and going) a load ran out of partners or paired with a
+   different kind of projection and its object was drawn at the wrong camera or
+   depth for one in-between present (the tower's wall alarm vanished; burst
+   capture, present 639). A projection now pairs with the nearest previous one
+   even if claimed, and a per-pass memo gives identical source projections the
+   identical blend (235-776 corrections per 10 s logged); `nomemo` = old.
+   Shared partners leave previous projections unclaimed, so projections are
+   left out of the set-change count (first PC 120 re-check: 23 "vanished"
+   projections per frame made 71-100% of Dam frames exact; after: 1%).
+5. **Present cost under gamescope.** The game itself needs ~0.15 ms per frame
+   on the Deck and is almost never waiting on us (new `D583 game side` line:
+   game work after its retrace / blocked by our previous frame / worker
+   pickup). The real cost was the post-swap `glFinish`: 3.3 ms per present (up
+   to 14) on the thread that also draws, so the worker picked up new frames
+   3.5-6 ms late and dropped up to 40 presents per 10 s in NPC-heavy areas.
+   Skipped under gamescope (`GAMESCOPE_WAYLAND_DISPLAY` / `SteamDeck`): 0.3 ms
+   per present, pickup < 1 ms, 0 drops (maintainer: "definitely an
+   improvement"). Kept on PC (the VRR fix relied on it); `finish` / `nofinish`
+   in d578_live force it. Side effect: swap-return gaps no longer measure the
+   real flip there (gamescope's stats pipe would).
+6. **Cut detection replaces the set-change check** while modelviews are drawn as
+   loaded (only the camera blends): an unmatched object costs nothing visually,
+   and counted on matrices a crowd of animating guards made 30-50% of Deck
+   frames exact (hold, jump; still 14% at a 60% limit). A frame is now exact
+   when most of its projection loads have no plausible previous partner (the
+   camera jumped). A first version that fired on any odd projection hit 8
+   consecutive frames; it now needs a majority. The matrix set-change check
+   runs only with `mvblend` or an explicit GE_INTERPSET_PCT (default 60% then).
+   Maintainer, Deck crowd fight: "good now".
+   A tried "tight budget" mode (<= 2 passes, no softened redraws while frames
+   ran late) made heavy areas worse (32-35% exact) and was removed.
+7. **Instruments:** cadence line + motion histogram and present cost; `D583
+   decisions` (pre-softened / in-place / late redraws); `D583 projection memo`;
+   `D583 ROOMSET` (room-set changes with hidden rooms, capped); `D583 SHRINK`
+   (replayed box < half the game's); `D583 SLOW`; all to ge007.log.
+
+**Deck result (Dam, 90 Hz, VSync):** draw peak 8-10 ms -> 3-5 ms; 88-90
+presents/s with 0-3% exact frames on the wall walk; motion histogram mostly
+`ok`. Remaining non-pacing items seen during the checks, present with every
+present exact (so not interpolation): the outside seen through a guard tower's
+window/doorway changes as its rooms leave/re-enter the drawn set, and on the
+Dam wall the grate decals vanish behind a sliding edge and the wall lighting
+shifts with view (ROADMAP). Both are faithful: also in v0.5.0, and the
+maintainer saw the exact same behaviour on 1964 (GEPD). Also seen: a game-side delay of ~14 ms on every
+other frame in some stretches (submit delay; present cost now logged to tell a
+blocking swap from game CPU time). PC 120 + VSync re-check (2026-10-09,
+windowed Dam, G-Sync): 120.0 presents/s, 99% of gaps 7-9.5 ms, 1% exact,
+motion `ok`. Seen after the cut-detection build (maintainer, Deck): the Dam truck
+can flicker briefly; Aztec M16 viewmodel flicker in some spots; rare dead-body
+flicker before fade-out (all unexplained, need captures). Owed: a per-level Deck pass and a 90 fps
+performance validation across levels (only Dam was exercised).
+
+**Dev words removed at close-out:** `blackcap`, `blackpix`, `nosync`, `nodue`
+(and `gfx_opengl_interp_black`). The `D578 cadence` stats line stays, now with
+grid period, re-anchors, trims and draw peak.
+
+**Also seen:** brief haziness in some spots / on guards at 120 (D578 interp
+artifact, not pacing) — separate D578 item.
+
+### Addendum 2026-10-10: Deck per-level pass, hold causes, Bunker draw cost
+
+**Per-level pass (maintainer, Deck 90, all levels briefly):** "overall very strong". Fixed from it: props/shadows through walls at range (D578 addendum, widening off), Cradle catwalk flicker (D584). Turn-softening re-tune closed as not needed (Dam: 98-99.7% of gaps 9.5-12 ms, 0-5 dropped per 10 s, maintainer saw no tunnel holes). Open: Bunker 1/2 fight drops, Jungle feel, Cradle turret explosions (noted only).
+
+**Hold causes (cadence line, 6d7aa851):** `motion hold:N (exact, a=0, late, other)`. Jungle: every hold is an exact fallback (1-7 per 10 s), almost all REACH (a room the previous display list drew and this one dropped; the trigger's log lines are capped, the count is in `room-change-exact`). `noreach` removed them with no visible holes in Jungle, but the maintainer felt no real difference ("not significantly"; Egyptian and others feel better). So the Jungle feel is not holes/holds and does not show in the pacing stats. Untested lead: content refreshed at the game tick inside a blended 90 Hz view (the sky is always this frame's; objects not paired).
+
+**Bunker draw cost (SLOW line now carries batches, tris, texture lookups / misses / dyn-hash bytes / time in `import_texture`, 51f2282d):** fight frames draw 9-17 ms. Per pass ~550-800 batches, ~3,500-4,700 tris, ~4-5 ms on the Deck: ~6 us per batch. Texture lookups = about 1.2 per batch, 3-55 real misses, no dynamic-texture hashing; ~1 us per lookup (2.4-4.9 ms of a frame), mostly the GL bind and flush that come with each batch.
+- **Refuted:** "the same texture is re-imported back to back". A skip-if-already-bound build (no flush/lookup/bind when the unit holds the same key) left batches per frame unchanged: consecutive batches really use different textures. Reverted; not worth its risk.
+- **Landed: late-soften budget gate** (`gfx_interp_tick`, `nobudget` = old behaviour). A softened restart redraws every pass; when the pass just drawn says n+1 passes exceed 3/4 of a tick, the restart is skipped (that frame's in-between image keeps a little more turn blend). Bunker fight: 3-pass frames 28 of ~290 slow frames (was most of them), 17-35 restarts skipped per 10 s, goldens unaffected (60 fps path untouched). Drops remain: 2-pass frames still reach ~13 ms. Note: unlike the removed "tight budget" mode (item 6 above), this never forces exact frames.
+- **Leads for the next session:** (1) spike frames with 150-180 texture MISSES costing 10-18 ms in `import_texture` (~70 us per miss): likely cache churn with many guards on screen (`TEXTURE_CACHE_MAX_SIZE` 1024, CI textures keyed on palette content) or first-use decode; (2) per-batch cost ~6 us: fewer state changes / persistent VBO streaming / batching across texture changes are the structural options; (3) the last windows of the final run showed split present gaps (7-9.5 ms: 444-565, 12-20 ms: 236-292 per 10 s) with no softening activity: unexplained, read with the game state in mind.
+
+### Addendum 2026-10-10 (late): Bunker fight drops are present scheduling, not draw cost
+
+Measured with the new Deck harness (`tools_pc/levelbench.sh` + `deckrunner.sh`, Game Mode, a recorded Bunker 1 fight replayed with `--replay`; replays drift a little with emergent AI but reproduce the same activity).
+
+- **Symptom:** in the fight, presents stay at ~90/s (0-16 dropped per 10 s) but split into ~8 ms / ~14 ms gap pairs (up to 50-65% of a window's gaps; maintainer saw ~80 fps). Game side idle (~0.15 ms per tick).
+- **Not CPU-bound:** `perf` over 20 s of fight: the render worker is on-CPU ~30% of one core, ~40% of that is its own pacing spin (`clock_gettime`, `sysCpuRelax`); Mesa's `gl0` / `gdrv0` threads ~6% each.
+- **Not the GPU clock:** the governor holds 200 MHz for most of the fight (`pp_dpm_sclk`, 40-86% busy), but with Manual GPU Clock 1600 (QAM) the fight is unchanged (8.3% uneven, fight-frame draw ~10.5 ms).
+- **Not the vertex upload:** a streaming ring VBO (glBufferSubData at stride-aligned offsets instead of a glBufferData per batch) measured 4.3% / 3.1% uneven vs 8.6% / 4.0% for two runs of the old build: inside replay noise. Dropped.
+- **Cause (IPLOG, new `IPLOG draw` line + `GE_INTERPLOG=<n>` line cap):** of 793 present gaps >= 12 ms, 567 (72%) are a present that fell due while the single render worker was drawing the next frame; it goes out when the draw ends, median 6.8 ms late (draw median 8.8 ms in those frames). 556 of 618 overdue cases are an EARLIER frame's slot waiting behind the new draw; only 62 are the frame's own slot.
+- **Tried: present a due slot between passes** (hook after `gfx_opengl_interp_store`, never waits, only while swaps are cheap): fired 41 times in 100 s; 5.8% -> 4.7% uneven, within noise. The due point usually falls in the last pass or a single long pass. Reverted.
+- **Next (maintainer chose this before the v0.5.1 gates):** decouple present from draw: a present thread with a shared GL context that blits finished slot textures and swaps at their times while the worker draws. Mind D583's lesson that a refresh-blocking swap must never sit ahead of SP/DP done (under gamescope VSync is now off and swaps are ~0.3 ms).
+
+## D584: Cradle catwalk shadow flicker at every frame rate (regression from D579) — FIXED 2026-10-10 (port only)
+
+**Symptom:** on Cradle, shadow-like flicker over the whole level wherever the translucent 2D catwalk half-walls are, at 30/60/90 fps on the Deck. Not in v0.5.0.
+
+**Bisect (Deck builds from known commits, maintainer by eye):** v0.5.0 clean; 2573f437 clean; 0886f413 (D579 diagnostics + no-colour-clear model) flickers. Note: the Deck backup named `bak-pre464f722b` was clean but was NOT built from 3c3191c0 (464f722b itself flickers and is diagnostics only), so backup names are not provenance; bisect only with builds made from a known commit. Live A/B on the current build: `nodegen` (D579 degenerate-scissor full-view fallback off) and `clearcol` (pre-D579 per-frame colour clear) did not help; `oldcull` (pre-D579 XOR behind-eye cull for mixed-w triangles) fixed it.
+
+**Cause:** D579 made triangles with any vertex at w < 0 skip the face-orientation cull ("undefined across w = 0"). Cradle's catwalk walls are translucent and two-faced, large enough to straddle the camera plane; without the cull both faces drew, doubling the translucency and flickering as vertices crossed w = 0.
+
+**Fix (`gfx_sp_tri1`):** mixed-w triangles are cull-tested with the homogeneous determinant det[x y w] (cross = -det). For all w > 0 its sign equals the shipped NDC cross (10,000/10,000 random triangles), so the all-in-front path is unchanged and still uses the NDC form verbatim; for mixed w it equals the old XOR flip exactly (17,561/17,561), without the x/w blow-up near w = 0. #150 stays fixed: its real fix was the D543 clip at the camera plane (3c3191c0); maintainer re-checked the Dam gate wall hug. `nohcull` in d578_live restores the D579 no-cull for A/B.
+
+**Seen during the A/B, not chased:** a very brief Bond viewmodel glitch twice on the `oldcull` build only (not seen on the final build); Cradle turrets' explosions may draw wrongly (ROADMAP note, not investigated).
+
+## D607: Address model unified into one header (D441 `portaddr.h` + the #95 `port_addr.h`) — DONE 2026-10-07 (macos branch)
+
+*Labelled D579 on the macos branch; renumbered at the v0.5.1 merge (the interpolation work had used D579-D585).*
+
+The macOS arm64 window model from #95 (danturn) and the D441/D573 DRAM-arena
+macros were two headers describing the same address space in different
+dialects (`PORT_ADDR_BASE` + image-relative `portN64ToHost` vs
+`PORT_DRAM_V1_BASE` + `portAddrIsMapped`). They are now ONE header,
+`port/include/portaddr.h` (the D441 name; #95's `port_addr.h` is
+superseded — re-applying #95 is a mechanical `#include` rename plus
+folding its two `portAddrIsInWindow` guard sites into `portAddrIsMapped`,
+which is the same check with the same call sites, src/snd.c +
+src/game/language.c):
+
+- `PORT_ADDR_BASE`: 0 on Windows/Linux/x86_64 macOS, `0x100000000000`
+  (16 TiB) on `__APPLE__ && __aarch64__` (native preprocessor macros,
+  mirroring platform.h's PLATFORM_MACOS/PLATFORM_ARM; the header stays
+  self-contained — no platform.h include, so it survives the asm
+  prepass and C++ TUs alike). `#ifndef`-guarded, overridable by -D
+  (the D441 high-arena flavour, ASan LowMem bases, the #95
+  `PORT_ADDR_BASE` cache var).
+- `PORT_DRAM_V1_BASE`/`PORT_DRAM_K0_BASE` are now `PORT_ADDR_BASE +
+  0x70000000UL` / `+ 0x80000000UL` (still `-D`-overridable): bit-identical
+  to the pre-unification literals on x86_64 (base 0), and one-line shifts
+  for arm64.
+- `portN64ToHost`/`portHostToN64` + `PORT_N64PTR` (from #95) declared
+  here; their `port_addr.c` implementation and `g_portImageBase` /
+  `g_portUseImageRel` / `portAddrInit` land with the #95
+  re-application. Identity at base 0: the image-relative path
+  round-trips the exact truncation D131 fixed.
+- CMake (Apple branch): the `dram_syms.S` prepass now needs NO
+  `-DPORT_DRAM_V1_BASE` default (the header self-detects; only the
+  GE_HIGHARENA_BASE flavour passes an override). `gen_macho_syms.py`
+  also strips C-style integer suffixes (`UL`, `ULL`, ...) from `.set`
+  expressions, so Apple's `as` never parses them.
+
+**Identity gate (Windows, x86_64, base 0):** build 218/218 rc 0;
+`tools_pc/verify.sh dam` PASS (worst_cell 1.15 < 3.0). Full 21-level
+sweep + 60-second level_09 run + Linux X220 build: owed with Task 4.
+**Mac gate:** `gcc -E -D__APPLE__=1 -D__aarch64__=1` on `dram_syms.S`
+emits `(0x100000000000 + 0x70000000)` `.set` lines that
+`gen_macho_syms.py` normalises to clean Mach-O; the real Apple `as`
+build on the maintainer's Mac is the outstanding proof.
+| D607 | **Address model unified into one header: D441's `portaddr.h` arena macros + #95's `port_addr.h` window model (`PORT_ADDR_BASE`, `portN64ToHost`, image-relative encoding), with #95's `portAddrIsInWindow` folded into D573's `portAddrIsMapped`** — full `## D607` entry at file tail | DONE 2026-10-07 (macos branch; Windows identity gate: build + dam golden PASS; Mac `as` build owed) |
+
+## D608: D34 `ANIM_DATA_x` re-basing guard was `__x86_64__`-only — arm64 macOS link failed with hundreds of undefined `_ANIM_DATA_*` — FIXED 2026-10-07 (macos branch)
+
+*Labelled D580 on the macos branch; renumbered at the v0.5.1 merge (the interpolation work had used D579-D585).*
+
+`assets/animationtable_data.h` redefines the `ANIM_DATA_x` symbols as lvalues
+into `g_pc_animdata_base` (D34: the N64 `animationtable_data.c` segment links
+at VMA 0, so `&ANIM_DATA_x` is a segment offset and game code re-bases it;
+the PC form points at the loaded image base instead, and the N64 array
+definitions are not compiled on PC). The guard was `#if defined(__x86_64__)`,
+so the first Apple-silicon link fell through to the N64 `extern s32
+_ANIM_DATA_*` declarations and failed with hundreds of undefined symbols.
+Widened to `__x86_64__ || (__aarch64__ && __APPLE__)`: the arm64 image is
+loaded at the 16 TiB `PORT_ADDR_BASE` window, which is the same re-basing
+class, and `port/src/romdata.c` already sets `g_pc_animdata_base`
+unconditionally. Mechanical guard widening — no logic change, no N64-side
+change (rule 2's ABI/layout class).
+
+## D609: macOS arm64 SIGKILL at exec — the `-pagezero_size` link flag is x86_64-only (and the deployment-target floor probe is blind on macOS) — FIXED 2026-10-07 (macos branch)
+
+*Labelled D581 on the macos branch; renumbered at the v0.5.1 merge (the interpolation work had used D579-D585).*
+
+The first arm64 Mac binary was killed ~0.3 s after launch with no output and
+no port-side crash log: `rc=137` (SIGKILL) from the shell, before `main`
+rans. Cause: the CMake APPLE branch applied `-Wl,-pagezero_size,0x10000`
+unconditionally (inherited from #88, whose rationale is explicitly *x86_64*
+macOS — the 4 GiB `__PAGEZERO` default wastes virtual address space for the
+low-arena model). On Apple Silicon the kernel enforces a **4 GiB minimum**
+`__PAGEZERO` (the SVE ABI constraint); a smaller value makes `execve` fail
+outright, so nothing runs — not dyld, not the port's `crashHandler`, hence
+no log line. Reproduced in isolation: a six-line `printf` program linked
+with `-Wl,-pagezero_size,0x10000` exits 137 on the Mac, and the same
+program with the default pagezero runs. Fix: gate the flag to non-arm64
+Apple (`TARGET_ARCH` match `^aarch64$` keeps the default 4 GiB), which is
+also what the low-arena-vs-`PORT_ADDR_BASE` decision in D607 already keys
+on.
+
+Same block, second macOS-only trap: the deployment-target floor was chosen
+from `CMAKE_OSX_ARCHITECTURES`, which is **empty** in this build (the build
+targets the host arch), so an arm64 Mac took the 10.13 (Intel) floor and
+`ld` warned that the brew-gcc aarch64 runtime objects and the generated
+`.s` objects carry a newer floor than the linked one. CMake's own
+`CMAKE_HOST_SYSTEM_PROCESSOR` is *also* empty on macOS — its `uname -p`
+probe returns `unknown` there, the same class of blind arch probe as D515's
+stripped-env `PROCESSOR_ARCHITECTURE` — so the block now asks `uname -m`
+directly (bare name: there is no `/bin/uname` on macOS, and
+`execute_process` looks the name up in PATH) and takes the 11.0 (Big Sur,
+first arm64 release) floor on `aarch64`. Cosmetic (warnings only), but it
+keeps the floor honest for the shipped Mac bundle.
+
+## D610: `GE_MEMPOOL_CEILING` in `port/src/n64stubs.c` assumed the D441 base-0 arena — now keyed on `PORT_ADDR_BASE` — FIXED 2026-10-07 (macos branch)
+
+*Labelled D582 on the macos branch; renumbered at the v0.5.1 merge (the interpolation work had used D579-D585).*
+
+`port/src/n64stubs.c` caps the `-m` mempool size at
+`GE_MEMPOOL_CEILING = 0x70000000u + 0x700000`, i.e. "the top of the 8 MB
+V1 view minus a page", which is only meaningful when the arena sits at
+0x70000000 (D441's base-0 model). With `PORT_ADDR_BASE != 0` (arm64 macOS,
+D607/D609) the arena is at `PORT_ADDR_BASE + 0x70000000` and the ceiling
+must move with it, so the define is now `#if PORT_ADDR_BASE != 0`-guarded:
+base-0 platforms keep the literal `0x700000` offset byte-identically (the
+D441 comment stays true there), arm64 gets `+0x7FF000` — the top of the
+8 MB V1 mapping less 0x1000, consistent with `port/src/dram_syms.S`, which
+parks `animations_frame_buffer` at `PORT_DRAM_V1_BASE + 0x7FFD30`.
+
+## D611: mempool arena start is carried in 32-bit types end to end — arm64 macOS SIGSEGVs inside `inflate` at the arena-relative address (blocker for the #95 model re-application) — DIAGNOSED 2026-10-07, arena-start leg FIXED (see D612)
+
+*Labelled D583 on the macos branch; renumbered at the v0.5.1 merge (the interpolation work had used D579-D585).*
+
+With D609/D610 in, the Mac binary boots (video/audio/input init, ROM mapped)
+and then SIGSEGVs at fault addr `0x707FE8E2` — an *arena-relative* address:
+the live pointer would be `PORT_ADDR_BASE + 0x707FE8E2`. Backtrace
+(`ge007.crash.log`, port crash handler): `portThreadWrapper -> bossEntry ->
+bossInitMainthreadData -> langInit -> fileIndexLoadToBank -> load_resource ->
+decompressdata -> inflate (system zlib)`. The chain that loses the base:
+
+1. `port/src/dram_syms.S` — `_bssSegmentEnd = PORT_DRAM_V1_BASE + 0x50000`,
+   a full 64-bit committed address on arm64 (correct, mapped).
+2. `src/boss.c:264` — `start = PHYS_TO_K0(osVirtualToPhysical(&_bssSegmentEnd))`:
+   `osVirtualToPhysical` (`port/src/libultra.c:1425`) returns `u32`, and
+   `PHYS_TO_K0` (`port/shim/PR/R4300.h:25`) is `((u32)(x))` — two truncations
+   in the port layer.
+3. `src/boss.c:168` — `u32 start;` — the game-side carrier (the third
+   truncation). `src/memp.c` was already widened for its half of this
+   (D453: "arena start is a host pointer; carry it in `uintptr_t`, not
+   `s32`" — `mempCheckMemflagTokens(uintptr_t, s32)`), but the caller's
+   local never was, so every bank start handed back by
+   `mempSetBankStarts`/`mempAllocBytesInBank` is the relative
+   `0x7005xxxx`, unmapped on arm64 (the 4 GiB `__PAGEZERO` forbids the
+   base-0 view there — D609).
+
+This is the same class as D453 and D131 (pointer-width-driven truncation),
+but it is *not* a one-line widening: three carriers, one of them a game-file
+local, and the identical pattern recurs at the ~46 sites #95 carries
+`PORT_N64PTR`/`portN64ToHost` for. Fixing it belongs to the #95 address-model
+re-application (Task 4 of the macOS plan), not to a local patch — the
+`port_addr.c` implementation (`portN64ToHost`/`portHostToN64`,
+`g_portImageBase`, `g_portUseImageRel`, `portAddrInit`) is still not in this
+branch's tree (D607 declares the API in `portaddr.h`; the implementation
+lands with the re-application).
+
+**Gate record for the D608-D610 work (Windows identity leg):** build 250/250
+rc 0; `tools_pc/verify.sh dam` reports REGRESSION `worst_cell=3.106875`
+(2.4 % of pixels over tol, `maxchan=150`). The identical number reproduces
+from the main checkout's tip against the same `tools_pc/golden/dam/win` set,
+whose last regeneration is commit 4b710728 (the v0.5.0 fold-in) — the D565
+fog-distance floor and the D569/D570 crosshair changes postdate it. Stale
+goldens, not a D608-D610 regression; regenerating the win golden set is the
+prerequisite for a meaningful dam gate, and is owed with Task 4.
+| D608 | **D34 `ANIM_DATA_x` re-basing guard in `assets/animationtable_data.h` was `__x86_64__`-only: the first arm64 macOS link failed with hundreds of undefined `_ANIM_DATA_*`** — full `## D608` entry at file tail | FIXED 2026-10-07 (macos branch; mechanical guard widening, arm64 link clean) |
+| D609 | **macOS arm64 SIGKILL at exec: `-Wl,-pagezero_size,0x10000` (#88, x86_64 rationale) violates the kernel's 4 GiB minimum `__PAGEZERO` on Apple Silicon; plus the deployment-target floor probe is blind on macOS (`CMAKE_HOST_SYSTEM_PROCESSOR` empty there)** — full `## D609` entry at file tail | FIXED 2026-10-07 (macos branch; probe-confirmed; arm64 keeps the 4 GiB pagezero, floor 11.0) |
+| D610 | **`GE_MEMPOOL_CEILING` (`port/src/n64stubs.c`) hard-coded the D441 base-0 arena top; now `#if PORT_ADDR_BASE != 0`-keyed so arm64 gets the arena-relative ceiling and base-0 platforms keep the literal** — full `## D610` entry at file tail | FIXED 2026-10-07 (macos branch; base-0 identity by construction) |
+| D611 | **Mempool arena start is truncated to 32 bits at three carriers (`osVirtualToPhysical`, `PHYS_TO_K0`, `src/boss.c:168 u32 start`) so arm64 macOS banks live at arena-relative addresses -> SIGSEGV in `inflate`; blocker for the #95 address-model re-application** — full `## D611` entry at file tail | DIAGNOSED 2026-10-07 (macos branch; arena-start leg fixed as D612, rest owed with the #95 re-application) |
+| D612 | **Arena-start leg fixed (`src/boss.c`: PORT-only `uintptr_t start` + the direct committed address, D453 class); the next arm64 family is the D441 s32-held DRAM pointer slots (`initanitable.c` `expand_ani_table_entries`), whose `(uintptr_t)(u32)` zero-extend is base-0-only and needs `portN64ToHost`** — full `## D612` entry at file tail | PARTIAL 2026-10-07 (macos branch: Mac boot advanced `langInit` -> `alloc_load_expand_ani_table`; remaining sites owed with the #95 re-application) |
+| D613 | **PR #95 (macos branch) re-applied onto `release/v0.5.1` — the stale-base merge the macos track carried as a behind-`origin/macos` pull; 3-way over the v0.5.1 tree, resolved by signature (keep ours unless the D441 `(uintptr_t)(u32)` truncation needs theirs' `PORT_N64PTR` rebase; memp always theirs; D573 guards supersede theirs)** — full `## D613` entry at file tail | FIXED 2026-10-07 (macos branch) |
+| D586 | **Apple `gen_macho_syms.py --base` parse was dead code (undefined `args`), the shifted literals emitted bare (assembler "expected newline"), and the generated `.s` dir missing on a fresh macOS build dir — arm64 macOS build now completes and boots (self-test ALL PASS, 600+ frames, no SIGSEGV)** — full `## D586` entry at file tail | FIXED 2026-10-07 (macos branch) |
+| D587 | **macos sweep: 9 of the first 13 levels SIGSEGV at one site — `if_actor_able_set_on_path` derefs the raw N64 patrol-path address in the s32 `pathid` slot (ours' D441 zero-extend is base-0-only); adopted theirs' `PORT_N64PTR` rebase** — full `## D587` entry at file tail | FIXED 2026-10-07 (macos branch) |
+| D588 | **Windows x86_64 SIGSEGV (deterministic 3/3) in `texReadBits` under `lvlStageLoad`: the #95 `texSetBitstring` re-base maps the native worker-thread stack (low-32 in the D131 image-rel range `[0x40M,0x70M)`) onto the PE image; fix = full pointer-width arg (`u8 *`) + widen `rzipGetSomething()` to `u8 *` on the PORT build (N64-identity, Mac-neutral)** — full `## D588` entry at file tail | FIXED 2026-10-07 (macos branch) |
+| D589 | **macOS arm64: wide-pixel (32-bit RGBA / 16-bit) textures render as colourful static / confetti (the Surface 1/2 billboard trees) while x86_64 renders them correctly. The "pool holds the rev32" line is SUPERSEDED: the decode-time pool is 134/134 byte-identical Mac/Win (the writer side is clean); the rev32 happens at the *import* — fast3d's `gfx_tex_source_is_c_array` mis-classifies every DRAM/cart source as a C-compiled array on arm64 macOS (host/raw address-space mixup) and `gfx_tex_normalize_source` bswaps it. See D591 for the root-cause line + fix (`9c59cbe7`), now **Mac A/B verified** (carray=0, decoded texels no longer reversed). The frame still diverged (the "rock striping") from a SECOND cause, **D592** (initially framed as a GL-layer / NPOT `glGenerateMipmap` divergence, later CLOSED as a **non-issue** — a VHF-metric false-positive on natural rock grain; the sampler state + NPOT mip levels are byte-identical Win/Mac and the maintainer's live Mac look is clean). D589 is RESOLVED (both causes closed: D591 fixed, D592 non-issue).** — full `## D589` entry at file tail | RESOLVED 2026-10-08 (macos branch; byte order fixed+verified = D591; the SECOND CAUSE D592 is CLOSED as a non-issue — VHF-metric false-positive, sampler+mips byte-identical Win/Mac, maintainer live-look clean; NPOT guard + 82dbea9c reverted b80dcd08) |
+| D590 | **Windows x86_64 deterministic SIGSEGV in `load_bg_file` (bg-load worker thread, 4/4 incl. a plain run) — the D588 bug class at a different site: `load_bg_file` reads the stack `header` array (full-width host `bg_addr_t` on PORT) through `PORT_N64PTR`, which truncates to 32 bits and re-maps the worker-stack address onto the PE image (`fault = imagebase + (low32 − 0x40000000)`); fix = drop `PORT_N64PTR` for the full-width operands (`ptr_bg_data`/`ptr_bgdata_offsets`/`gptr_stan`) — plain casts, N64-identity; 5/5 Dam runs exit 0; `PORT_ADDR_STRICT` Dam run clean (path-coverage caveat)** — full `## D590` entry at file tail | FIXED 2026-10-08 (macos branch) |
+| D591 | **arm64 macOS fast3d mis-classifies every DRAM/cart texture source as a “C-compiled array” and byte-swaps it — the rev32 behind the D589 confetti. `gfx_tex_source_is_c_array` (`port/fast3d/gfx_pc.cpp`) stripped `PORT_ADDR_BASE` before comparing to host-space `PORT_DRAM_V1/K0_BASE` bounds; at `PORT_ADDR_BASE==0` the two spaces coincide (accidentally correct) but at 16 TiB (arm64 macOS) every in-window source falls through to the C-array default and `gfx_tex_normalize_source` bswaps it. Decode-time pool is 134/134 byte-identical Mac/Win; the reversal is import-time only. Fix = compare the host pointer directly (drop the subtraction), port-layer only, no-op at base 0. Win verified byte-identical (400/400 r-bins + PPM unchanged); **Mac A/B now verified** (carray=0, raw8 matches Win, rev32 gone).** — full `## D591` entry at file tail | FIXED + Mac A/B VERIFIED 2026-10-08 (macos branch; `9c59cbe7`) — byte order confirmed gone on the Mac; the remaining D589 scatter is the second cause D592 |
+| D592 | **arm64 macOS — the "rock striping" (the remaining cross-platform frame diff after the D591 byte-order fix) is a VHF-metric FALSE-POSITIVE, not a GL-layer defect. The CPU texel bytes, the GL sampler state, and the NPOT mip level counts are all byte-identical Win/Mac (the `GE_TEXSTATE` probe: the Metal backend builds the full NPOT mip chain, the aniso extension is present on both, and the NPOT rock texture gets min=trilinear/mag=linear/aniso=4 on both sides); a 0-pink scan confirmed D591 held; and the maintainer's live Mac look showed the Dam rendering clean (no visible striping, ammo counter not pink, F10 menu fine). The "most-striped" cell was smooth-shaded rock grain, not a periodic row-stripe. The NPOT `glGenerateMipmap` guard + companion single-level sampler fix (`9bed5904` / `82dbea9c`) were reverted as dead weight (`b80dcd08`, which also strips the `GE_TEXSTATE` probe).** — full `## D592` entry at file tail | CLOSED (non-issue) 2026-10-08 (macos branch; VHF-metric false-positive — sampler state + NPOT mip levels byte-identical Win/Mac, maintainer live Mac look clean, 0 pink; NPOT guard `9bed5904` + companion `82dbea9c` reverted `b80dcd08`; `GE_TEXSTATE` stripped; the genuine symptom was D591, fixed. The D592 live look was mouse-look-only due to D594) |
+| D593 | **Windows x86_64 — an occasional render-thread stall fired the kernel's "no frame rendered for N ms" watchdog (observed once, 8001 ms, on an NVIDIA RTX 5090 during a `GE_TEXDUMP`/`GE_TEXRAW` heavy-I/O debug run; pre-existing, NOT the D591 x86_64 no-op). Tracked, not yet root-caused (probe I/O load vs a genuine render-thread hang).** — full `## D593` entry at file tail | OPEN 2026-10-08 (Windows; single observation; repro + root-cause owed) |
+| D594 | **arm64 macOS — partial input: mouse-look (relative motion) + F10 work, but the mouse *buttons* (fire / aim) do not, and the cursor "exits" the window. `GE_KEYLOG` **disproved** the cross-thread-poll prime suspect (WASD + LMB reach both the main-thread pump and the scheduler-thread poll); the real gap was the `actHeld` mouse gate on `current_menu == RUN_STAGE` (a forced `-level_NN` start leaves `current_menu == INVALID (-1)`, so the mouse was never read) + the macOS `reconcileGrab` `windowFocused` gate. Fixed by matching PD's input model (in-stage = RUN_STAGE *or* INVALID; macOS grab = PD's MLOCK_ON, no focus gate).** — full `## D594` entry at file tail | **FIXED 2026-10-08** (macos branch; `actHeld` menu gate + macOS `reconcileGrab` focus gate → PD MLOCK_ON; LMB fire verified on the Mac; unblocked D595) |
+| D595 | **arm64 macOS — deterministic SIGSEGV in `modelSetAnimFrame` when an AI plays a hit/stagger/death animation (fire → `triggered_on_shot_hit` → `modelSetAnimation2`); the anim-table resolver `initResolveAnimTable` read the live `ptr_animation_table` host pointer as a truncated `(s32)`, dropping the 16 TiB `PORT_ADDR_BASE` on arm64 macOS → every `struck_anim` resolved to bogus low memory. §A1 live-host-pointer-truncation class (D588/D590/D591).** — full `## D595` entry at file tail | **FIXED 2026-10-08** (macos branch; read the base at full pointer width — identity on x86_64; verified no crash on the Mac) |
+| D596 | **the `win/` golden set predates D565/D569/D570, so `verify.sh` on the `macos` branch (and the main tip) reported a `REGRESSION worst_cell=3.106875` that is a stale reference, not a branch regression — the branch's Windows identity gate was unmeasurable. Recipe-side fix: regenerate the `win/` set from `e0a2d4b9` (pre-D609 tree; `scratch/wt-goldens`), `capture_p7.sh -p win` with LOWERCASE level names (the `golden_dump_for` case table is lowercase — `Dam` silently falls to the default window); `verify.sh sweep` 21/21 PASS.** — full `## D596` entry at file tail | **FIXED 2026-10-08** (macos branch; win goldens regenerated from `e0a2d4b9`, 21/21 PASS; recipe-side only, no game-code change; the linux/deck sets need their own re-capture round before any new cross-platform number is read) |
+| D597 | **GE_INPUTSCRIPT gains `MLB<n>`/`MRB<n>` (sustained mouse-button tokens, slot 0): the D337 harness could script mouse motion (MDX/MDY) but no mouse *button*, so the D595-class "fire at an AI" regression had no headless recipe and the D594 unblock (LMB reaches `IA_FIRE` in a forced-level start) was unverifiable headlessly. Port-only: the bit ORs into the polled `SDL_GetMouseState` mask in `inputComputePadSlot`'s harness block; the game's own mouse bindings drive it; no change when the env is unset; the `GE_KEYLOG` probe now logs the effective mask.** — full `## D597` entry at file tail | **FIXED 2026-10-08** (macos branch; Windows menu + forced-level keylog checks; Mac sweep-fire no-crash run + no-env no-op run; the live E1 LMB fire is the struck-animation ground truth; cmd-wrapper gotcha: direct PE launch from this MSYS shell drops `GE_*` env vars — wrap in `cmd.exe //c`) |
+| D598 | **arm64 macOS gameplay is "a bit choppy" on heavy levels (Cradle-class) — unmeasured (maintainer live observation, 2026-10-08). First clue: the port's per-300-frame blocks complete in 6–17 ms on the M3, so the CPU side is far faster than the frame budget — the chop is more likely display/swap pacing (Metal-backend swap interval / vsync / the scheduler's 60 Hz pacing assumption) than software-RSP throughput; a measurement plan (reproduce → block-time A/B vs Win → display-path bisect) is in the entry.** — full `## D598` entry at file tail | **RESOLVED 2026-10-08 by D600** (display-locked retrace tick; live playtest confirmation owed) |
+| D599 | **arm64 macOS: SIGBUS (signal 10) the moment a game controller is connected — `padTabPub` was declared `SDL_atomic_t` (4 bytes) but accessed through `SDL_AtomicGetPtr/SetPtr((void **)&padTabPub)` (8-byte atomic pointer ops). On arm64 the 4-byte-aligned object faults in the 8-byte atomic; on x86 it silently overlaps the adjacent `padTabSig`. Port-layer fix: declare it `void *`.** — full `## D599` entry at file tail | **FIXED 2026-10-08** (macos branch; Mac M3 re-run with a connected Xbox pad: menu + Dam clean, pad table rebuilds; Windows/Linux builds not re-run) |
+| D600 | **VSync-on frame pacing: the 60 Hz VI retrace tick is a free-running wall-clock pacemaker (16666 us, ~40 ppm fast) not locked to the display vblank, so its phase slides against the blocking swap (~7 min beat on a 60.000 Hz panel); when it lands in the render+swap window every frame is late, the tick gate skips, and fps stays at 40-50 until the phase slides back. Random start phase per launch = a restart re-rolls it. Port-layer fix: first-order phase lock of the tick to the swap-return time.** — full `## D600` entry at file tail | **FIXED + LIVE-CONFIRMED 2026-10-08** (macos branch; Mac M3: 11000-frame Cradle run flat 16.67 ms / swap-pace flat 13.6 ms, no creep; Windows: guard self-disables where the swap does not block, baseline unchanged; maintainer live play: the chop is gone, full campaign + 52k-frame session clean; resolves D598) |
+| D601 | **Long-session hang at stage load (macOS playtest, Archives): the active sound-state list (`D_800243E4.node`) became cyclic, so `sndSetSfxSlotVolume`'s walk in `lvlStageLoad` never ends (game thread live-spins, audio thread contends, watchdog fires, black screen). Cause: unsynchronised list mutation between the game thread and amMain — `sndSetupSound` read the free-list head BEFORE taking the interrupt section, and `sndUnlinkClearSound` mutated both lists with NO section.** — full `## D601` entry at file tail | **FIXED + LIVE-CONFIRMED 2026-10-08** (macos branch; `#ifdef PORT` guard, D152/D285 class; evidence = live lldb read of the hung process; maintainer full-campaign completion incl. Archives, no hang) |
+| D602 | **macOS end-credits SIGBUS: `bondviewRenderCredits` -> `textMeasure` faulted on `langGet()` result = bank + 0x721E08F2 (garbage slot offset in a loaded text bank), at the START of the credits in a ~1 h natural session; the same Cuba stage booted fresh (`-level_54`) renders the whole cast roll correctly on the Mac. ROOT CAUSE NOT FOUND — mitigated with an impossible-offset guard + one-shot diagnostic.** — full `## D602` entry at file tail | **MITIGATED 2026-10-08, OPEN** (macos branch; `langGet` returns NULL for offset > 1 MiB and logs the bank state once as `D602:`; needs one natural-flow re-trigger to diagnose) |
+| D603 | **arm64 macOS multiplayer (2P, stage 38) SIGSEGV in `modelSetAnimFrame` via `playerTick`: the player body-model animation pointer `anim` (an `s32` holding an N64-form address) was zero-extended `(uintptr_t)(u32)(anim)` — D441's base-0 tier — instead of re-based with `PORT_N64PTR`, so `modelSetAnimation` got the bare `0x707b2658`. §A1 s32-slot class, D587/D595 sibling.** — full `## D603` entry at file tail | **FIXED 2026-10-08, live confirmation owed** (macos branch; identity at PORT_ADDR_BASE==0; headless 2/3/4P + solo smoke clean but the death/firing-animation path is not reachable headlessly) |
+| D604 | **arm64 macOS multiplayer respawn SIGSEGV: `mp_respawn_handler` kept the spawn pad's `stan` in a `StandTile *` local (PORT) but three D441 casts `(uintptr_t)(u32)(start_stan)` truncated that 64-bit pointer to 32 bits, dropping the window base; `bondviewYPositionRelated` then dereferenced bare `0x7016ff30`. (My D603 audit had wrongly called these casts a no-op.)** — full `## D604` entry at file tail | **FIXED + LIVE-CONFIRMED 2026-10-08** (macos branch; maintainer 2P respawn OK; identity at PORT_ADDR_BASE==0) |
+
+## D612: arena-start leg fixed; next arm64 truncation family is the D441 s32-held DRAM pointer slots — PARTIAL 2026-10-07 (macos branch)
+
+*Labelled D584 on the macos branch; renumbered at the v0.5.1 merge (the interpolation work had used D579-D585).*
+
+The D611 chain is fixed at its game-side carrier instead of at the two port-side
+ones: `src/boss.c` now declares `start` as `uintptr_t` under `#ifdef PORT`
+(the N64 `u32` branch untouched) and takes the committed address directly,
+`start = (uintptr_t)&_bssSegmentEnd`, instead of the N64 round-trip through
+`osVirtualToPhysical` (returns `u32`) and `PHYS_TO_K0` (`((u32)(x))`).
+Identity at `PORT_ADDR_BASE == 0`: both expressions yield `0x70050000` for
+any address below 4 GiB, and the only other use of `start` is the `(u32)`-cast
+size operand, which truncates identically either way — so the Windows/Linux
+extent `(block - start)` is base-invariant and unchanged. This is the D453
+pattern ("arena start is a host pointer; carry it in `uintptr_t`, not `s32`")
+applied to the caller that D453 left behind; rule-2 class §A1 (pointer-width
+carrier), no behaviour change, no N64-side change.
+
+**Effect on the Mac:** the mempool banks are now committed addresses
+(`PORT_DRAM_V1_BASE + 0x50000` .. `+0x7FF000`, inside the 8 MB V1 mapping),
+`langInit` completes, and the run advances to the next family: SIGSEGV at
+`0x707B50E4` inside `alloc_load_expand_ani_table` (src/game/initanitable.c).
+
+**That family, named:** `expand_ani_table_entries` stores DRAM pointers in
+**s32 slots** (`animation_table_ptrs1/2`, `*var_v0`) and D441 fixed the
+dereference with `(struct anim_entry *)(uintptr_t)(u32)(*var_v0)` — a
+**zero-extend of the arena-relative value**, which is only correct while the
+arena sits below 4 GiB (D441's base-0 tier). On arm64 the slot must be
+converted with `portN64ToHost` (add `PORT_ADDR_BASE`), i.e. exactly the
+`PORT_N64PTR` territory of #95 — and the same shape recurs at the other
+tier-2 sites the D441 census logged as owed (`initanitable.c` heap slots,
+`mema.c`, the `struct player`/`struct hand` raw offsets in porting-notes §A1).
+The `port_addr.c` implementation is still not in this branch's tree, so those
+stay with the #95 re-application rather than being patched one cast at a
+time under a locally invented name.
+
+## D613: PR #95 (macos branch) re-applied onto release/v0.5.1 — the stale-base merge the macos track had been carrying as a 5-commit-behind origin/macos — FIXED 2026-10-07 (macos branch)
+
+*Labelled D585 on the macos branch; renumbered at the v0.5.1 merge (the interpolation work had used D579-D585).*
+
+The macos track's #95 (danturn's macos-branch model work: `port_addr.c`
+implementation, the D441 `PORT_N64PTR` rebase sites, the mema/front/etc.
+arm64 fixes) sat on a stale base (5 commits behind at the pull, 45 ahead /
+5 behind overall). Re-applied as a 3-way (`git apply -3`) over
+`release/v0.5.1 @ 72c4f4c0`: 23 files clean, 37 conflicted (~110 markers),
+resolved by signature: keep ours (v0.5.1) unless ours truncates an arena
+address through the D441 `(uintptr_t)(u32)(slot)` pattern — then adopt
+theirs' `PORT_N64PTR` rebase. Full-width base+offset carriers (ours' D457/D456)
+are Mac-safe and kept. memp.c always theirs (pool start/end need
+`portN64ToHost`; `poolAreaStart` is an N64 address carried from boss.c).
+The FlyingParticles buffer stays ours (static C array → real host pointer;
+rebasing a .bss address would truncate it). D573's `portAddrIsMapped`
+supersedes theirs' `portAddrIsInWindow` guards; theirs' TEMP D65
+`GE_D63` probe block dropped (v0.5.1 removed it). Header unified to the
+D607 one-header model (`portaddr.h`, not `port_addr.h`). Post-resolver
+mechanical fixes: boss.c include block + unclosed `#ifdef PORT` at the
+rspGfxTaskStart block, image.c duplicate dst16/dst8 arms (theirs'
+MACOS-TEXALIGN block declares all three at full width), mpmenu.c comma-
+expression `#ifdef` arms restored, model.c PROMOTE N64 arm restored
+(theirs' `portN64ToHost` landed in the wrong branch; PROMOTE is Mac-safe
+as-is: the zero-extension cancels through `diff`). Windows build verified
+clean (252 steps, fresh exe) before landing. Rule-2 class §A1 throughout
+(pointer-width carriers, address-carry fixes at the game-side carrier per
+D612's reasoning); no logic/behaviour change.
+
+## D586: Apple `gen_macho_syms.py --base` parse was dead code (referenced an undefined `args`) and the generated `.s` dir is missing on a fresh macOS build dir — FIXED 2026-10-07 (macos branch)
+
+Three build-layer fixes for the Apple path: (a) the `--base` branch in
+`scripts/gen_macho_syms.py` referenced `args` — the script has no argparse;
+replaced with a manual `sys.argv` parse (`base = int(argv[1], 0)`); (b) the
+`--base`-shifted literals were emitted bare (`10001049A390` — the assembler
+reads it as invalid, "expected newline"); now `0x`-prefixed; (c) the
+`cc -E -o` custom commands for `romassets_*_macho.s` / `dram_syms` fail on a
+fresh macOS build dir because `build-pc/port/src` doesn't exist yet — added
+`file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/port/src")` before the Apple
+custom commands. `dram_syms` is NOT `--base`d (it includes `portaddr.h` and
+uses `PORT_DRAM_V1_BASE + offset`, preprocessed); `romassets_u.s`'s 1762 raw
+cart-address `.set` lines are. Result: the arm64 macOS build completes and
+boots — self-test ALL PASS, ROM mapped, 600+ frames rendered, no SIGSEGV
+(the D612 ladder's endpoint cleared by D613's re-application).
+
+## D587: macos sweep — 9 of the first 13 levels SIGSEGV at the same site: `if_actor_able_set_on_path` derefs the raw N64 patrol-path address held in the s32 `pathid` slot — FIXED 2026-10-07 (macos branch)
+
+The arm64 sweep's first crash family is uniform: fault addrs `0x701b…`–`0x7021…`
+(N64 DRAM, unmapped on the Mac window) at `if_actor_able_set_on_path + 64`
+under `ai` → `chrlvActionTick` → `chrTick` → `propsTick` → `lvlRender`.
+`src/game/chraction.c` carried ours' D441 zero-extend `(struct patrol_path
+*)(uintptr_t)(u32)(pathid)` — base-0-only (the resolver kept ours because ours
+does not *truncate*, it zero-extends, which is only correct with
+`PORT_ADDR_BASE == 0`). Adopted theirs' rebase: `PORT_N64PTR(struct patrol_path,
+pathid)` (identity at base 0; `portN64ToHost` maps the DRAM slot into the
+window on the Mac; `pathid == 0` yields NULL, same as the old cast). Rule-2
+class §A1 (address-carry at the game-side carrier, per D612's reasoning).
+Windows build re-verified clean. Remaining `(uintptr_t)(u32)` D441 sites stay
+under the task-6 audit until the sweep reaches them.
+
+## D588: Windows x86_64 SIGSEGV in `texReadBits` (deterministic 3/3) — the #95 `texSetBitstring` re-base mis-maps the native worker-thread stack into the D131 image-rel range — FIXED 2026-10-07 (macos branch)
+
+Symptom: the worktree `ge007.x86_64.exe` (head c675ee99, post-#95 re-apply
+D613) SIGSEGVs deterministically (3/3) in a worker thread at
+`texReadBits` (`src/game/image_bank.c`) under `texInflateNonZlib` →
+`texLoad` → `texLoadFromDisplayList` → `lvlStageLoad`. Fault addrs are of the
+form `imagebase + (native_stack_low32 − 0x40000000)` — e.g. `0x161ccebc1`
+= `0x140000000 + (0x61ccebc1 − 0x40000000)` — i.e. inside the PE image but
+past its end (unmapped).
+
+Root cause: the #95 re-apply (D613) changed the `PORT` body of
+`texSetBitstring` from the D441 base-0 zero-extend `(u8 *)(uintptr_t)(u32)pos`
+to `portN64ToHost((u32)pos)`. The callers pass a **live host pointer** —
+texLoad's stack `compbuffer`, or the DRAM mempool cursor returned by
+`rzipGetSomething()` (itself `(s32)(uintptr_t)s_rz_nextin`, truncated to 32
+bits). On Windows the libwinpthread game/render thread's native 8 MB stack
+lives at `0x618d…`–`0x620d…`, whose low 32 bits fall **inside the D131
+image-relative encoding range `[0x40000000, 0x70000000)`**. `portN64ToHost`
+therefore re-maps that low-32 onto the PE image (`imagebase + (low32 − 0x40M)`),
+landing past the image's end → `texReadBits` dereferences an unmapped page
+and faults. The M2 re-base was correct for in-window (macOS) pointers, whose
+low 32 bits are genuine N64 offsets; it is wrong for a **native** (out-of-
+window) pointer that merely *collides* with the image-rel range.
+
+Fix (rule-2 §A1 pointer-width; N64-identity): take the argument at **full
+pointer width** on the PORT build and drop the truncate-then-re-base.
+`src/game/image_bank.{c,h}`: `void texSetBitstring(u8 *pos)` under
+`#ifdef PORT` (N64 keeps `s32 pos`; on MIPS pointer == s32 width), body
+`img_curpos = pos;`. `port/src/rzdecomp.c` + `src/game/decompress.h`:
+widen `rzipGetSomething()` to return `u8 *` (the live `s_rz_nextin` cursor)
+under `#ifdef PORT` so the cursor is not truncated to s32 before reaching
+`texSetBitstring` (N64 build keeps the s32 form in `src/game/decompress.c`,
+which is EXCLUDED from the PC build). Full width is identity at base 0
+(Windows/Linux) and, for an in-window pointer, identical to the old re-based
+value on macOS — so this is Mac-neutral and strictly correct on all three
+platforms.
+
+Also audited every other `portN64ToHost((u32) …)` M2 re-base in the tree: all
+the remaining ones (`memp.c`, `mema.c`, `model.c`, `chr.c`, `bondview*.c`,
+`chraction.c`, `initactorpropstuff.c`, `title.c`, `othermodemicrocode.c`,
+`language.c`) operate on *stored N64 u32 fields / DRAM addresses*, which is the
+correct M2 usage. `texSetBitstring` (and its `rzipGetSomething` feeder) were
+the only two that re-based a **live** host pointer.
+
+Verification: Windows build 251/251 clean; the previously-3/3-crashing
+`-level_33` (dam) run now passes `lvlStageLoad`, renders 300 frames, and exits
+0 on `GE_QUITFRAME` with no fault/backtrace. Mac build unaffected (in-window
+stack ⇒ D588 changes no Mac behaviour here). Cross-tag D131 (image-rel
+range), D441 (base-0 zero-extend), D613 (#95 re-apply that introduced the
+re-base).
+
+---
+
+## D589: macOS arm64 wide-pixel textures render as colourful static (Surface 1/2 billboard trees) — PARTIAL 2026-10-08 (macos branch; the rev32 / byte-order half is root-caused + FIXED + Mac-verified as D591; a SECOND cause — a GL-layer divergence (GL texture-object / mipmap / sampling, downstream of byte-identical fast3d texels; D592) — keeps D589 open, the rock striping remaining; the decode/normalize/D75-swap path and the glTexImage2D input are proven byte-identical Mac/Win)
+
+### Symptom
+
+Live user report on the macOS (arm64) build: the **Surface 1 / Surface 2
+billboard trees** (and, on the Dam, the rock-face textures) render as
+**colourful static / confetti** (green/purple/pink dithered noise, no tree
+structure) instead of the correct snow pines. Sky, ground, weapon and
+single-byte-format (CI4/CI8/I4/I8/IA8) textures render correctly on the Mac;
+only the **wide-pixel** (32-bit RGBA / 16-bit) textures garble. The x86_64
+(Windows) build renders the same scenes correctly.
+
+This is a *content* (byte-order) defect in the texels, **not** a geometry /
+billboard defect — the quads sit at the right place and size on both platforms
+(cf. D236, the closed billboard *wall/sheet* issue, which was a tiling /
+geometry problem, a different bug). It is also *Mac-only*: x86_64 is fine.
+
+### Evidence (all same-seed, same-level A/B; the Mac is at `c675ee99`, the
+Windows at `8bfc5a1b` — D588 is Mac-neutral so the texture code is identical)
+
+1. **Captures.** `mac-surface1-f900` = confetti trees; `win-surface1-f900`
+   = structured snow pines, same frame / camera / seed.
+2. **The TLUT is NOT the bug.** Aligning the two `GE_TEXI` import logs by
+   normalised N64 address (Mac addr = 16 TiB window base + off; Windows
+   base-0), every import with a real palette (`palfmt != 0`) carries the
+   **identical** `pal[0..3]` on both platforms. The palettes load correctly on
+   the Mac, so the garble is in the texel bytes, not the palette.
+3. **The texel bytes are byte-reversed on the Mac — proved on the first
+   import (r000), a clean per-32-bit-word reversal, not noise.** A fresh
+   single-frame Dam A/B (`-level_33`, `GE_RSEED=0x0123456789abcdef`,
+   `GE_INPUTSCRIPT=20:START`, `GE_TEXDUMP=1 GE_TEXRAW=1`) aligned by **import
+   sequence** (same seed + level ⇒ the common prefix of the two import lists
+   is 1:1). The very first 32-bit RGBA import — `r000_f3_s1_64x64`, N64 addr
+   `0x701994f8`, imported identically (same address, same format, same first
+   import) in both runs — is a **perfect 4096-byte per-32-bit-word reversal**
+   of x86_64's `texdump/r000`: mac `98 87 98 76 | bb a9 98 98 | dd cc bb ba
+   | ee dd cc bb | ed ff ff fe | …` vs win `76 98 87 98 | 98 98 a9 bb | ba
+   bb cc dd | cc cb dc ee | fe ff ff ed | …` (every one of the 1024 words
+   matches `mac[k:k+4] == reverse(win[k:k+4])`). These are *structured*
+   ramp/gradient texels, so this is real content, exactly byte-reversed —
+   not noise. Nine more aligned imports are clean `rev32` the same way (all
+   32-bit and 16-bit families).
+   **Caveat on the "other" bucket:** of the 99-tuple common prefix, **68 are
+   re-imports** (the same `(addr,fmt,siz)` appears >1× in the log) and are
+   imported at slightly different frames in the two runs, so their content
+   legitimately differs — they match under *no* transform and are **not**
+   evidence for or against a byte-order difference. The 10 clean-`rev32`
+   samples (incl. r000) are the single-import, same-moment subset and are the
+   meaningful signal.
+
+### Why this garbles (the D219 contract)
+
+`src/game/image.c` (D219 / M-113 / M-115): the runtime-decoded wide-pixel
+families have opposite byte-order contracts, keyed on GBI size:
+
+- **16-bit** (`import_texture_rgba16` / `import_texture_ia16`): read the pool
+  as *manually big-endian* bytes → the store must `bswap16` (`PORT_PIXEL16`).
+- **32-bit** (`import_texture_rgba32`, `port/fast3d/gfx_pc.cpp:896`): does
+  `PD_BE32()` on a **native** u32 load — it expects the pool to hold **native
+  host-order words** (`PORT_PIXEL32` = identity).
+
+On x86_64 (little-endian) the pool holds native-LE words, `import_texture_rgba32`
+applies `PD_BE32`, and the GPU gets the correct texels. The A/B shows the
+**arm64 pool holds the reversed (big-endian) order**, so after `PD_BE32` the
+arm64 GPU samples byte-swapped texels (R↔A, G↔B) → the colourful static.
+
+### Root cause (two candidates; the writing line is not yet pinned)
+
+`import_texture_rgba32` and `texReadUncompressed` (the `TEXFORMAT_RGBA32` /
+`RGB24` `dst32[x] = PORT_PIXEL32(px)` store) are *shared* code and run
+identically on both platforms, so the reversed pool must originate upstream:
+
+1. **(a) a big-endian write into the 32-bit pool on arm64.** Something in the
+   sidecar / asset pipeline lays the 32-bit texels down byte-reversed on the
+   16 TiB base. The sidecar load (`port/src/pccg.c:119 pccgLoadSidecars`) is a
+   byte-exact `fsRead`, so if it is the source it must be a mis-addressed read
+   (candidate 2).
+2. **(b) the source region is mis-addressed on the 16 TiB image-rel** (D131
+   class, the same family as D588): either the pccg sidecar is read from the
+   wrong in-window address, or the runtime bitstream (`texReadBits`,
+   `img_curpos`) points at a shifted region, so the decoder reconstructs
+   byte-reversed texels.
+
+### Next (concrete, owed)
+
+- Instrument the write: dump the *source* region bytes (before `import_*`)
+  for one 32-bit RGBA texture on **both** platforms — `GE_TEXDUMP_ADDR=<host
+  addr>` (host addr differs per platform: 16 TiB window on arm64, base-0 on
+  x86_64; take it from each run's own `GE_TEXI` log) — and compare. If the
+  source is already `rev32` → mechanism (b) (mis-addressed / byte-reversed
+  source); if the source is native-LE on both but the pool is `rev32` on the
+  Mac → mechanism (a) (a Mac-specific store) and the defect is the `dst32` /
+  sidecar write.
+
+- **BLOCKED (2026-10-08) — UNBLOCKED by D590 (2026-10-08):** the D589 A/B needs a working Windows `build-pc/` to
+  produce the Win-side rNNN pool dumps, but the Windows build now hits a
+  **new deterministic `load_bg_file` SIGSEGV** (`src/game/bg.c:897`,
+  `exe+0x729b`, bg-load worker thread, 4/4 incl. a plain run with no probe env
+  vars — so it is NOT the `GE_ZLIBDUMP`/`GE_D589POOL` probes and NOT a
+  `bg.c` change; the tree is clean at `eed6b774`). Two open hypotheses: a
+  build/reconfigure delta from the full 251-object rebuild (CMakeCache
+  regenerated) vs. the new `image_rel=1` path in `load_bg_file` (D607/D613
+  unification). Full state + investigation order:
+  `docs/dev/notes/HANDOFF-WIN-LOADBG-CRASH.md`. The Mac is also unreachable
+  (ssh to the Mac timed out ×3).
+- Note: the arm64 **single-frame** run (`GE_PCDUMP=900:900 GE_QUITFRAME=901`)
+  crashes with a null-PC (`PC=0x0` SIGSEGV) on Surface 1/Dam at the
+  early-quit path — a *separate* defect to file (the full-sweep / full-boot
+  runs are unaffected); do not let it mask the texture diagnosis.
+
+**Offline L1/L2 leads (2026-10-08, `scratch/d589-dam/` dumps; the Mac is
+unreachable — no new A/B):**
+
+- **L1 (find the ASCII writer) — the ASCII tell is a false positive.** The
+  "ASCII runs" in the Mac r000 bin are the normal shape of 4-bit CI packed
+  pixel data: every byte holds two 4-bit palette indices, so most bytes are
+  printable ASCII, and adjacent pixels frequently share an index (repeating
+  byte pairs like `76 98 98 87 98 98 …`). The **Windows** r000 bin shows the
+  same character exactly. r000 is *not* being clobbered by non-texture
+  data; there is no second writer at this bin. The ASCII-run reasoning in
+  the D589 review is retired.
+- **Pairing check (before trusting any Mac-vs-Win bin comparison): the
+  import sequences have diverged.** Of 800 dump names per side, **464 do not
+  match** (the `WxH` suffix disagrees at the same rNNN index — e.g. r036 is
+  `48x32` on Mac vs `32x32` on Win), and of the 336 names that *do* match,
+  334 differ in content. Pairing by tdc index is invalid until the import
+  lists are aligned; any byte-level "rev32" comparison made on mis-paired
+  bins proves nothing.
+- **L2 (pool-cursor state) — 2026-10-08, both legs run: the pool state
+  MATCHES THROUGH LOAD 8; the allocator half is NOT yet retired.** A `GE_TEXP`-gated probe in `texLoad`
+  (image.c, after the pool write) dumps the pool cursors + the just-
+  written tex header for the first 8 loads, plus a `GE_SIZEOF` startup
+  line (`port/src/main.c`: struct tex/texpool + native scalar widths).
+  One-pass Mac script `scratch/mac_d589_onecmd.sh` (sync to `65d2eb5a`,
+  clean build, seeded Dam run `GE_TEXP=1 GE_SIZEOF=1 GE_RSEED=0x0123456789abcdef
+  GE_QUITFRAME=1500 GE_INPUTSCRIPT=20:START`, 640x480 ini; game exit 0,
+  no crash log — the D590 fix landed in the sync, so the Mac did NOT hit
+  the bg-load crash) vs the identical Windows run. **Every field of all
+  8 loads matches**: same texnum order (2106, 2084, 2085, 2088, 2089,
+  2098, 2099, 2100), same `bytesout` (3136/448), same `leftpos-start`
+  deltas (+3144…+17088, i.e. `bytesout+8` per load), same `end-rightpos`
+  deltas (−24…−192, 24 = PC `sizeof(struct tex)` per load, N64 16),
+  same fmt/maxlod/w/h per tex; `start/end` sit at identical offsets
+  (0x112050/0x1ae450) in each platform's DRAM view. **`sizeof` also
+  matches where it matters**: `struct tex`=24, `struct texpool`=32 on
+  both (the D457 widening); the only ABI-width difference is `long`
+  (8 arm64 / 4 x86_64), which neither struct contains. Artifacts:
+  `scratch/d589-dam/{mac-texp,win-texp1500}/`.
+  **Consequence: the pool/allocator state MATCHES THROUGH LOAD 8 — the
+  divergence is later in the sequence / at import-time reads. Not
+  retired, only not-yet-reached: the earlier 224/400 texdump-bin
+  `size_bytes` divergence happens later, so a full-sequence cursor sweep
+  (the raised `GE_TEXP` cap, self-determinism first — the loads run on
+  the bg-load worker thread, so a platform that differs from its *own*
+  second run makes every cross-platform diff meaningless) is owed
+  before L3 or any texdump A/B. If the first diverging load is found,
+  also check its decode for uninitialised-byte consumption (the 1×1
+  texnum=1608 zlib scratch showed stale stack garbage in bytes 1–31 —
+  a classic cross-platform difference source), before L3 (K0/V1).
+
+### D591 A/B result (2026-10-08) — the byte order is fixed; a SECOND cause (D592) keeps D589 open
+
+The D591 fix (`9c59cbe7`) was A/B'd on the arm64 Mac (back online at
+HEAD `25f92e09`). **The rev32 / byte-order defect is gone:** `GE_TEXN
+carray=0` on every probe line (was `1`), the Mac `raw8` bytes equal the
+Win baseline, and the decoded wide-pixel texels are no longer byte-reversed.
+So the *mechanism this entry was chasing* ("the pool holds the rev32",
+root-caused as the `gfx_tex_source_is_c_array` host/raw mixup in D591) is
+closed.
+
+**But D589 as a whole is NOT closed.** After the fix the Dam frame still
+diverges from Windows at **~31.8% of pixels** (was ~96% pre-fix), and the
+divergence is spread across the **whole 3D scene** (per-80px-cell 0–73%,
+worst in the sky-adjacent top-right), **not** localized to one texture or
+the HUD — and there are **no pink/magenta pixels on either side** in the
+HUD region, so the D219/M-114 "ammo HUD pink" class is not present. That
+broad-scatter signature (structurally-aligned geometry + HUD, wrong
+*content* scattered everywhere) points at a **second, distinct cause,
+filed as D592**: the two platforms import the same *set* of textures
+(decoded-shape multiset matches 1166/1167; the Mac has 10 fewer 16-bit/f2
+textures) but in a **different order** — the import streams are identical
+through r000–r098, then scramble. The rNNN texdump index is a per-run
+*positional* counter, so once the order diverges the rNNN-suffixed bins are
+not cross-platform-alignable and (if texture→object binding keys on import
+position) individually-correct textures land on different regions.
+Maintainer visual-sanity package: `scratch/d589-dam/ab3-mac/`.
+
+Cross-tag D219 (the wide-pixel byte-order contract), D159 (the sibling
+odd-row pre-swap class, `#ifdef PORT` no-op in `image.c`), D131 (image-rel
+range), D441 (the address model), D236 (the closed billboard *wall*, a
+different geometry bug), **D591 (the byte-order root-cause, now
+verified-fixed), D592 (the second cause — a GL-layer divergence, downstream of byte-identical fast3d texels; the initial import-order theory was a camera-dependent red herring, DISPROVEN — D589 stays open on this)**. The D589 "pairing check" above
+(464/800 name mismatch) is the same camera-dependent import-order effect, now retired as a red herring (see D592);
+
+## D590: Windows x86_64 deterministic SIGSEGV in `load_bg_file` (bg-load worker thread) — the bg-load path re-based a full-width host `bg_addr_t` through `PORT_N64PTR`, mapping the worker-thread stack header array onto the PE image — FIXED 2026-10-08 (macos branch)
+
+Symptom: the `macos` branch Windows build (tree clean at `eed6b774`, after a
+full 251-object reconfigure) SIGSEGVd **deterministically (4/4, incl. a
+plain run with no probe env vars)** in `load_bg_file`
+(`src/game/bg.c:897`, `exe+0x729b`, `mov 0x4(%rdx),%edx`), on the **bg-load
+worker thread** (`portThreadWrapper` → `bossEntry` → `bossMainloop` →
+`lvlStageLoad` → `load_bg_file`). Fault addr `0x0000000161ecfb74`; thread
+stack `0x614d0000..0x61cd0000`, `RSP=0x61ccbab8`. The last *working* run
+(`dam_win2.log`, exe built at `08c7246a`) predated the full rebuild; the
+crash blocked the D589 Mac-vs-Win texture A/B (it needs the Win-side rNNN
+pool dumps). Full state at the time: `docs/dev/notes/HANDOFF-WIN-LOADBG-CRASH.md`.
+
+Root cause: **the D588 bug class, at a different site.** `load_bg_file`
+holds the stage header in a local stack array (`s32 header[0x10]`) and
+publishes it as `ptr_bg_data = (bg_addr_t)header` — on the PORT build
+`bg_addr_t` is a **full-width `u8 *`** (D457). Line 897 then read the header
+through `((s32 *)PORT_N64PTR(void, ptr_bg_data))[1]`; under PORT
+`PORT_N64PTR` expands to `portN64ToHost((uint32_t)(expr))` — i.e. it
+**dropped the top 32 bits of a live host pointer and re-based the
+remainder**. The arithmetic is exact: the `GE_D590HDR` probe (below) shows
+`header = 0x61ecfb70` on the bg-load worker stack; low 32 bits
+`0x61ecfb70` fall inside the D131 image-rel window
+`[0x40000000, 0x70000000)`, so `portN64ToHost` remaps it to
+`imagebase + (0x61ecfb70 − 0x40000000)` = **`0x161ecfb70`** — the fault
+address `0x161ecfb74` is that value + 4, i.e. exactly the faulting load
+(`word[1]` of the header). The layout-shift of the full rebuild put the
+worker stack deterministically in the colliding range (D588 already
+recorded Windows worker stacks at `0x618d…`–`0x620d…`); the earlier
+working run sat outside it. The handoff's "disassembly puzzle" (faulting
+PC on the `image_rel==0` branch with `R8=1`) is immaterial — the fault
+address pins the cause; a tail-merged / mis-attributed PC is the likely
+explanation.
+
+Fix (rule-2 §A1 pointer-width exception, N64-identity): in
+`src/game/bg.c` `load_bg_file`, drop `PORT_N64PTR` wherever the operand is
+already a full-width host pointer and use the plain cast (a no-op under
+N64, where the macro is the identity and `bg_addr_t` is `s32`):
+- line 897: `((s32 *)ptr_bg_data)[1]` (`ptr_bg_data` = the stack `header`);
+- line 906-907: `(struct StanPrefixRecord *)gptr_stan` / `(u8 *)gptr_stan`
+  (`gptr_stan` is a host pointer per D457);
+- line 919: `data = (s32 *)ptr_bg_data` (reassigned from
+  `mempAllocBytesInBank`);
+- lines 939-957: `((s32 *)ptr_bgdata_offsets)[2..4]` (the same stack
+  `header`).
+Left in place (legitimate 32-bit N64 operands): line 3096
+(`SEGMENT_OFFSET(gdl[...].dma.addr) + (u32)vertices`) and every other
+`PORT_N64PTR` use whose operand is a stored N64 u32 field / DRAM address.
+Mechanism check (kept, `GE_D590HDR`-gated, one line): log
+`(uintptr_t)header` and its low32 at the `ptr_bg_data = (bg_addr_t)header`
+site; a correct run prints `low32=0x61ecfb70 in-window=1` on the Dam
+repro. If `in-window=0` ever appears while the pre-fix build still
+crashed, the D588-class diagnosis would be wrong.
+
+Verification (Windows, `scratch/wt-macos/build-pc`, `-level_33` (Dam),
+`GE_QUITFRAME=300 GE_RSEED=0x0123456789abcdef GE_INPUTSCRIPT=20:START`):
+- pre-fix: 4/4 SIGSEGV (`ge007.crash.log`, fault `0x161ecfb74` /
+  `0x161ccebc1` across runs);
+- post-fix normal build: **5/5 exit 0**, 300 frames rendered, orderly
+  `GE_QUITFRAME` quit, no FATAL/backtrace, `D590HDR header=…61ecfb70
+  in-window=1` confirming the collision mechanism;
+- `PORT_ADDR_STRICT` build (`build-pc-strict`): Dam run exit 0 with **zero
+  strict reports** besides the injected `GE_ADDRSTRICT_SELFTEST` negative
+  (proving the detector is live). Caveat: strict validates that a re-based
+  u32 maps to a *known N64 region*; a truncated live pointer whose low32
+  lands in-window (this bug class) passes it, so a clean strict run is
+  path-coverage evidence (Dam, 300 frames), not a proof that no other
+  full-pointer-through-`PORT_N64PTR` sites exist. The wide audit (all
+  `PORT_N64PTR` uses on full-width pointers) remains owed (D588 rule: only
+  stored N64 u32 fields / DRAM addresses may feed the re-base).
+- Platform scope: same defect class on the macOS build (an out-of-window
+  stack pointer there is benign because the window base is 0 and the low32
+  is the genuine N64 offset), but the plain cast is identity-correct on all
+  three platforms.
+
+Also fixed in the same commit: `port/src/port_addr.c` `PORT_ADDR_STRICT`
+build on Windows — the unconditional `#include <execinfo.h>` (POSIX-only)
+broke the mingw build; the include now matches the existing
+macOS/Linux guard on the backtrace block (Windows strict runs still log
+the bad address, without a native backtrace).
+
+Cross-tag D588 (the same bug class, `texSetBitstring`/`rzipGetSomething`
+sites — the canonical §A1 cross-tag for this defect), D457 (the
+full-width `bg_addr_t`/`gptr_stan` retype that made the operand
+full-width), D131 (the image-rel window), D441 (the address model), D589
+(the texture A/B this crash was blocking). §A1 cross-tag added to
+`docs/porting-notes.md` (incl. the fault-addr diagnostic tell:
+**fault addr == imagebase + (low32 − 0x40000000)** ⇒ a live host pointer
+was truncated and re-based).
+
+## D591: arm64 macOS fast3d mis-classifies every DRAM/cart texture source as a "C-compiled array" and byte-swaps it — the rev32 that makes the D589 pool render as static — FIXED + Mac A/B VERIFIED 2026-10-08 (macos branch; fix `9c59cbe7`; byte order confirmed gone on the Mac, but D589 stays open on the second cause, D592)
+
+### Symptom
+
+The D589 symptom (Surface 1/2 billboard trees + Dam rock faces render as
+colourful confetti/static on the macOS arm64 build, while sky/ground/CI
+textures and the *entire Windows* image are correct) was, by the time of
+this finding, **localized to a single line but the mechanism was still
+labelled "the pool holds the rev32" (unproven)**. A full-sequence A/B
+settled the mechanism:
+
+- **Decode-time pool is byte-identical.** `GE_TEXDUMP`+`GE_TEXRAW` on both
+  platforms: 400 import-time `r*.bin` dumps each. The 134 `d_nz_*.bin`
+  decode-time pool dumps are **134/134 byte-identical** Mac vs Win — the
+  writer/`rle_expand`/pool-store side is clean (the D589 "pool holds the
+  rev32" theory is wrong: the pool is correct).
+- **Import-time sources are a clean rev32 on the Mac only.** The
+  import-time `r*.bin` bins differ 347/350 on the common names, and the
+  wide-pixel classes are an *exact* 32-bit byte reversal: r000 (f3 64x64)
+  and r003 (f2 1x1) are **100% rev32** (Mac bin == `byteswap32` of the Win
+  bin, byte 0 onward); the 8-bit CI classes show the ~50% coincidence rate
+  you'd expect from single-byte texels. The GE_TEXN discriminator probe
+  (added in the same work, `port/fast3d/gfx_pc.cpp`, `GE_TEXDUMP`-gated)
+  shows the whole story on one line each side:
+
+  ```
+  Win: GE_TEXN[0] carray=0 raw8= 76 98 87 98 98 98 a9 bb ...  norm8==raw8
+  Mac: GE_TEXN[0] carray=1 raw8= 76 98 87 98 98 98 a9 bb ...  norm8=rev32(raw8)
+  ```
+
+  Same `raw8` (the pool bytes are identical), **different `carray` verdict**
+  → on the Mac `gfx_tex_normalize_source` bswaps every pool source; on
+  Windows it passes the raw pointer through.
+
+### Root cause
+
+`gfx_tex_source_is_c_array` (`port/fast3d/gfx_pc.cpp:834`) mixes two
+address spaces in one test. It stripped the window base first, putting
+`a` in **N64 raw space** (a pool pointer `0x1000701994f8` → `a =
+0x701994f8`), but the range bounds it compared against are
+**host-space** — `PORT_DRAM_V1_BASE`/`PORT_DRAM_K0_BASE` are defined as
+`PORT_ADDR_BASE + 0x70000000`/`+0x80000000` (`port/include/portaddr.h:86,89`).
+At `PORT_ADDR_BASE == 0` (x86_64/Windows/Linux) the two spaces coincide so
+the test is accidentally correct. At `PORT_ADDR_BASE == 0x100000000000`
+(arm64 macOS) they diverge by 16 TiB: `a = 0x701994f8` is **above** the
+cart window in raw space (`0x701994f8 > 0x20000000`, so the cart check
+fails) and far **below** the host-space `PORT_DRAM_V1_BASE =
+0x100070000000` (so both DRAM checks fail), so all three range checks miss
+and the function falls through to `return true` ("C-compiled array") for
+every DRAM and cart texture source. `gfx_tex_normalize_source` then
+builds a stable `PD_BE32`-swapped copy of each such source, and fast3d
+consumes the swapped copy — a clean rev32 of the whole wide-pixel texture
+pool. That is the D589 confetti (and the D219/M-114 "ammo HUD pink"
+symptom class).
+
+The K0→V1 mirror normalisation at `gfx_pc.cpp:1285` does it right (compares
+the host pointer against the host-space `PORT_DRAM_K0_BASE` directly, no
+subtraction); the C-array test was the one site that stripped the base.
+
+### Fix
+
+`port/fast3d/gfx_pc.cpp` `gfx_tex_source_is_c_array`: compare the **host
+pointer** directly against the host-space bounds (drop the
+`− PORT_ADDR_BASE`), and express the cart range as
+`PORT_ADDR_BASE + 0x10000000 … PORT_ADDR_BASE + 0x20000000`. Port-layer
+only (no `src/game` change); a plain no-op on the N64 build and on
+`PORT_ADDR_BASE==0`. Commit `9c59cbe7`.
+
+### Verification state (at commit time)
+
+- **Windows: no-op confirmed.** Rebuilt `build-pc` (x86_64, `ntsc-final`),
+  ran the seeded Dam with `GE_TEXDUMP=1 GE_TEXRAW=1 GE_PCDUMP=150
+  GE_RSEED=0x0123456789abcdef GE_QUITFRAME=1500 GE_INPUTSCRIPT=20:START`:
+  `GE_TEXN[0] carray=0` (unchanged), and all **400/400** import-time
+  `r*.bin` are **byte-identical** to the pre-fix capture (and PPM
+  `frame_000150` regenerated at the same size). Windows behaviour is
+  unchanged by the fix, as the `PORT_ADDR_BASE==0` no-op requires.
+- **Mac A/B — VERIFIED 2026-10-08 (Mac back online).** Clean arm64 build
+  at HEAD `25f92e09`, seeded Dam run (`GE_TEXDUMP=1 GE_TEXRAW=1
+  GE_PCDUMP=150 GE_RSEED=0x0123456789abcdef GE_QUITFRAME=1500
+  GE_INPUTSCRIPT=20:START`): **`GE_TEXN carray=0` on all 6 probe lines**
+  (was `carray=1` pre-fix) and the Mac `raw8` bytes now equal the Win
+  baseline byte-for-byte. The rev32 is gone. **But the D589 symptom is not
+  fully closed** — a *second, distinct* cause surfaced (a GL-layer divergence — GL texture-object / mipmap / sampling, downstream of byte-identical fast3d texels; **D592**; the initial "import-order" framing was a camera-dependent red herring, later DISPROVEN): the frame still diverges at
+  the pixel level (the rock striping; the exact `glTexImage2D` input is byte-identical Mac/Win; no pink/magenta on
+  either side in the HUD region — the D219/M-114 "ammo HUD pink" class is
+  *not* present; the HUD is clean). So **D591 (byte order) is
+  verified-fixed; D589 stays open on D592.** Maintainer visual-sanity
+  package: `scratch/d589-dam/ab3-mac/{d591_sbs_win_mac.png,
+  d591_diffmap.png, D591-AB-SUMMARY.txt}`. (The earlier "400/400 bins
+  byte-identical" was a *filename-based* match on the rNNN index; see D592
+  for why that comparison is unreliable once the import order diverges.)
+
+### Cross-tag
+
+D589 (the symptom this root-causes; its "pool holds the rev32" line is
+superseded by this entry), D219/M-114 (the "ammo HUD pink" symptom class
+— same rev32 mechanism), D441 (the host-address model / above-4-GiB tier
+whose D441 note sits on the very range this function tests), D457 / D131
+(the address-space model). §A1 cross-tag added to
+`docs/porting-notes.md` (diagnostic tell: a platform where
+`PORT_ADDR_BASE != 0` and a range test strips the base *before* comparing
+to host-space `PORT_DRAM_*` bounds ⇒ every in-window source falls through
+to the C-array default and gets bswapped).
+
+## D592: arm64 macOS — the "rock striping" (the remaining cross-platform frame diff after the D591 byte-order fix) — **CLOSED as a NON-ISSUE (VHF-metric false-positive), 2026-10-08.** The "stripes" were natural rock grain flagged by a crude high-frequency metric, *not* a GL-layer artifact: the CPU texel bytes, the GL sampler state, and the NPOT mip level counts are all **byte-identical Win/Mac**, and the **maintainer's live Mac look shows the Dam rendering clean** (no visible striping; ammo counter not pink; F10 menu fine). The NPOT `glGenerateMipmap` guard + companion single-level sampler fix (`9bed5904` / `82dbea9c`) were **reverted as dead weight** (`b80dcd08`); the genuine cross-platform symptom (pink HUD) was **D591 (fixed)**. 2026-10-08 (macos branch; the "second cause" that kept D589 open is resolved — see Close-out below)
+
+### Symptom
+
+After the D591 byte-order fix is verified on the arm64 Mac (D589 confetti
+rev32 gone; `GE_TEXN carray=0`; decoded texels no longer reversed), the
+same seeded Dam A/B still diverges from Windows at **~31.8% of pixels
+at frame 150** (down from ~96% pre-fix, but far from clean). The
+divergence is spread across the **whole 3D scene** (per-80px-cell 0–73%;
+worst in the sky-adjacent top-right), **not** localized to one texture or
+the HUD, and there are **no pink/magenta pixels on either side** in the
+HUD region (the D219/M-114 "ammo HUD pink" class is not present — the HUD
+is clean). Geometry + HUD are structurally aligned on both sides; what
+differs is the *texture content* scattered across regions.
+
+### Evidence (byte-level, 2026-10-08; keyed by the stable RAW source address, not rNNN)
+
+The rNNN "import-order" line above was a **red herring**: frame 150's
+camera pose already differs between the two runs (truck / hut / horizon /
+clouds all shifted), so the *visible* texture set — and hence the import
+*order* — differs for a benign reason. `tdc` is positional by construction,
+so rNNN is not a cross-platform key. The decisive test is the **decoded
+bytes, keyed by the stable RAW-space source address** (`orig_addr -
+PORT_ADDR_BASE`, the low-32 address the game uses), via two new
+`GE_`-gated probes (`GE_TEXN` now logs the `d75` verdict + `dxt0` +
+`rawaddr`; `GE_TEXDUMPROW=1` dumps the FINAL post-transform source bytes
+to `texdump/row_<rawaddr>_f<fmt>_s<siz>.bin`):
+
+- **The D75 odd-row swap never fires on either platform.** Every one of
+  the ~1170 imports is `carray=0` (a DRAM pool source, raw `0x70xxxxxx`)
+  and `d75=0`. D591 fixed `gfx_tex_source_is_c_array`, so the `d75_swap`
+  gate (which re-uses that classifier, `gfx_pc.cpp:1275`) is now 0
+  everywhere. The "alt-row / odd-row swizzle" hypothesis is therefore
+  **disproven** — there is no swizzle being applied or skipped.
+- **The decoded source is byte-identical cross-platform.** Of 141 unique
+  `rawaddr` row-bins per side, 112 share an address and are **100%
+  byte-identical (0 differ)**; the 29 Win-only + 29 Mac-only are the
+  *same content at different pool addresses* (the pool allocator placed
+  the 16-bit/`f2` textures differently) — by content hash the two
+  platforms have **exactly the same 128 unique texture blobs, 0 differ**.
+  The decode / `gfx_tex_normalize_source` / destride path is clean.
+- **The exact `glTexImage2D` input is byte-identical cross-platform.** The
+  `GE_TEXDUMP` GL-level PPMs (`gfx_opengl_upload_texture`, `tNNN_WxH_mipM`
+  = the post-expansion RGBA32 buffer handed to the driver, 400 per side)
+  match as a **multiset of (W,H,content): 400/400, 0 differ**.
+- **Conclusion:** fast3d produces byte-identical texels down to the
+  driver hand-off, yet the Mac renders the rock striped (maintainer
+  eyeball). The divergence is **downstream of the CPU texel data** — in
+  the GL texture-object build, `glGenerateMipmap`, or sampling (the
+  GL-driver / GPU path) — not in the decode/normalize/swap or
+  import-order logic.
+
+### Root cause — PINNED (HIGH confidence): Metal `glGenerateMipmap` on NPOT textures, trilinear-sampled
+
+The CPU-side input to `glTexImage2D` is proven byte-identical (below), so
+the striping is introduced by the GL backend. The backend is now identified
+and the responsible path narrowed by a 5-run ini A/B (2026-10-08):
+
+- **Backend.** `--debug-gl`: Mac = **Apple M3, GL 4.1 (Metal), vendor
+  Apple, GLSL 4.10** (Apple's deprecated GL core, Metal-backed); Win =
+  **NVIDIA GeForce RTX 5090, GL 4.6, GLSL 4.60**. The Metal path is the
+  divergent layer. (The earlier "ANGLE→Metal or Mesa" guess is corrected:
+  the Mac runs Apple's native GL 4.1 / Metal, **not ANGLE**.)
+- **Q1 (byte-exact upload, incl. alpha).** A `.rgba32` sibling dump of the
+  `glTexImage2D` buffer (added this turn, `GE_TEXDUMP`) shows **116/116
+  unique content blobs byte-identical Mac/Win, 0 platform-exclusive —
+  *including alpha*** (the RGB-only PPM check was a lossy proxy: 66% of
+  the sampled texels are non-opaque, so the alpha is real and it matches).
+  The upload is airtight.
+- **A/B (ini-only, 5 runs, one clean build).** Per-80px-cell *change* vs
+  the R0 baseline (TF=1 AN=4 FM=1 MSAA=2):
+  - **R4 MSAA-off (MSAA=1): 6.1%** and **R1 aniso-off (AN=1): 5.1%** →
+    MSAA and anisotropy are **exonerated** (near no-ops on the frame).
+  - **R2 nearest (TF=0): 9.1%** → the linear-filter path matters.
+  - **R3 all-off (TF=0 AN=1 FM=0 MSAA=1): 26.4%** → the **mipmap /
+    linear-filter sampling path is the dominant lever**, concentrated in the
+    same scene cells that differ from Win. No toggle *converges* the frame
+    toward Win (R3 is 34.6% vs Win, *worse* than R0's 28.4%) — expected,
+    since Win renders with filtering ON and the frame-150 camera also
+    differs (the P0 camera pin is owed for a clean pixel test). The A/B
+    localizes the *lever*, not a "fix" setting.
+- **NPOT (Q2).** The upload shapes include **6 NPOT sizes, 114/400
+  uploads, dominated by 32x48 (×61)** (plus 48x32, 32x33, 16x3, 64x17,
+  56x54). `glGenerateMipmap` on an NPOT texture is **undefined behaviour
+  in the GL 1.x contract (mips only on power-of-two)**; the Metal backend
+  evidently generates (or leaves) a bad chain and trilinear
+  (`GL_LINEAR_MIPMAP_LINEAR`) sampling of it reads as the row-shifted /
+  interleaved striping. The rock is almost certainly the 32x48 NPOT family.
+
+**Confidence: HIGH** that the striping is the Metal `glGenerateMipmap`-on-
+NPOT / trilinear-sampling path (byte-identical upload + the A/B exonerating
+MSAA/aniso + the dominant NPOT shape). **MEDIUM** that the *exact*
+mechanism is row-shifted generated mips (inferred from the interleaved
+visual + NPOT + A/B, not directly dumped — a per-mip `glGetTexImage` would
+close this).
+
+**What is not the cause** (ruled out by the byte comparison + A/B): the
+decode path, `gfx_tex_source_is_c_array` / `gfx_tex_normalize_source`
+(D591, fixed), the D75 odd-row swap (0 on both), destride, import ordering
+(benign camera effect), MSAA (6.1%), aniso (5.1%). Keep D589 open on this
+until the fix lands.
+
+**Base-space audit (2026-10-08, the "any other classifier?" sweep).**
+`grep` of `port/` for a strip-`PORT_ADDR_BASE`-then-compare-host-bounds
+pattern and for any other swap-gate: the *only* address-space classifier is
+`gfx_tex_source_is_c_array` (line 834) — the one D591 fixed — and the
+*only* alt-row/odd-row swap decision is `d75_swap` (line 1275), which
+re-uses that same (now-correct) classifier, so it is 0 for every DRAM/cart
+source. No other code path classifies a texture source by address space or
+gates an odd-row/alt-row swap. The `PORT_ADDR_BASE` uses in
+`port/src/{libultra,n64stubs,romdata}.c` are host-space *mappings* (add the
+base), not strip-then-compare. So the "alt-row swizzle" theory is dead not
+just because `d75=0`, but because there is a single swap gate and it is
+off; the striping has no fast3d-side origin — it is the Metal GL layer.
+
+### Next (concrete, owed)
+
+- **Fix (port layer, `gfx_opengl.cpp`) — IMPLEMENTED 2026-10-08 (`9bed5904`):**
+  a `GE_NPOT_NOGENMIP` guard skips `glGenerateMipmap` for non-POT textures,
+  so the sampler uses a single level (N64-faithful — the RDP only mip-mapped
+  POT). `GE_`-gated and **default-OFF**, so x86_64/Win (which tolerates NPOT
+  mips) is untouched by default. **Win A/B:** guard ON vs OFF changes 5.2%
+  of pixels, localized to the NPOT scene/rock cells (NVIDIA's NPOT mips were
+  only the grazing-angle shimmer the guard removes); the unset path is
+  code-identical to before.
+- **Companion sampler fix (`82dbea9c`):** the skip-only guard left the sampler
+  on a mipmap-aware min filter, so on Metal the (now-absent) mip levels read as
+  **black** — a Mac R0-off vs R1-on A/B showed a +5.5 % black-pixel regression
+  over the NPOT rock region (a cell went to solid 0,0,0). `set_sampler`
+  now, under `GE_NPOT_NOGENMIP`, queries the bound texture for a mip level 1
+  and forces the single-level (`MIPMAP_DISABLED`) min filter when it is absent.
+  POT textures (level 1 present) and the default-off path are untouched.
+- **Mac A/B NEGATIVE RESULT (2026-10-08, guard + companion):** rebuilt the
+  arm64 binary and A/B'd `GE_NPOT_NOGENMIP` off (R0) vs on (R1) on Dam
+  (`-level_33`, PCDUMP=150, pinned seed/input). The black regression is gone
+  (R1 black 3.63 % vs R0 3.65 %), **but the "rock-band" vertical high-freq
+  energy is UNCHANGED (11.16 → 11.17) — the guard does NOT clear the
+  striping.** Worse, the "most-striped" cell (per-cell vertical variance ×
+  sign-changes) has a **smooth** per-row-mean profile (40→…→90→back, R0≈R1),
+  i.e. a smoothly-shaded rock, *not* a periodic row-stripe. So (a) the
+  NPOT-mipmap → trilinear pin is **not supported** (removing the mip chain
+  changes nothing), and (b) this Dam frame-150 repro may not even show the
+  user's actual symptom (fine-grained noise on walls/snow, the D219/M-114
+  pink-HUD class). **The pin stands down; D592 re-pinning is owed via the P0
+  camera-pinned pixel test on a symptom-matching repro (snow walls / ammo
+  counter), not on Dam.** Visual package: `scratch/d589-dam/ab3-mac/npot_guard/`
+- **Confirm.** A camera-pinned frame (P0, owed) for a clean pixel test — now
+  the **critical** next step, since the guard A/B came back negative (the
+  mip chain is not the cause). If a per-mip `glGetTexImage` / `glGetTexLevel`
+  dump is wanted it should target the *actual* symptom repro (snow walls /
+  ammo counter), not Dam. A known Metal texture quirk would be reported
+  (report, not fix) if the cause is confirmed to be driver-side.
+- **Self-determinism** (worker-thread loads): still a good hygiene step,
+  but it is no longer on D592's critical path (the byte-level diff is
+  already pinned to the GL layer).
+- Do **not** fold this into D591 (byte order) — it is a distinct,
+  later-in-the-pipeline defect. Keep D589 open on this until the GL-layer
+  cause is pinned and the scene matches.
+
+Cross-tag D589 (the symptom this second cause keeps open), D591 (the
+byte-order fix that closed the rev32 half — it also closed the D75 gate,
+disproving the swizzle theory), D219/M-114 (the HUD-pink class, *not*
+present here). The rNNN "import-order" theory is retired as a red herring
+(camera-dependent), kept only as the tooling note in the evidence above.
+
+### Close-out (2026-10-08) — CLOSED as a non-issue; NPOT guard + companion reverted
+
+Three new data points (all 2026-10-08) close D592 as a **metric false-
+positive, not a GL-layer defect**:
+
+- **`GE_TEXSTATE` GL-state probe (added `de5a0fea`, stripped `b80dcd08`).**
+  The effective sampler state the port sets is **byte-identical Win/Mac**:
+  the NPOT rock texture gets `min=0x2703` (GL_LINEAR_MIPMAP_LINEAR =
+  trilinear), `mag=0x2601` (linear), **aniso=4**, `mmode=MIPMAP_LINEAR`, and
+  the aniso extension is present on **both** platforms. The **NPOT mip level
+  counts are also identical** (32×48→6, 48×32→6, 32×33→6, 56×54→6, 16×3→5,
+  64×17→7): the Apple M3 (Metal) backend **does build the full NPOT mip
+  chain** — it does not silently drop the mips. So neither the sampler
+  *state* nor the mip *chain* differs between platforms; there is no
+  GL-layer divergence to fix.
+- **Pink/magenta scan of frame-150 (both sides): 0 pink pixels on Win, 0 on
+  Mac** → the D219/M-114 "ammo HUD pink" class is not present; **D591
+  (the byte-order fix) held** — the genuine cross-platform symptom is gone.
+- **The maintainer's live Mac look (mouse-look across the Dam): "stuff looks
+  fine, ammo counter is fine, F10 menu is fine, what I can see is fine."**
+  No visible striping. The "most-striped" cell had already shown a *smooth*
+  per-row profile (rock grain, not a periodic row-stripe), so the VHF metric
+  was counting natural rock grain as "stripes."
+
+**Disposition.** D592 is closed as a **non-issue**: the "rock striping" was a
+false positive of the crude vertical-high-frequency metric on naturally-
+shaded rock, and every byte-level layer (CPU texels, GL sampler state, NPOT
+mip level counts) is byte-identical Win/Mac. **The `GE_NPOT_NOGENMIP` guard +
+companion single-level sampler fix (`9bed5904` / `82dbea9c`) are reverted
+(`b80dcd08`) as dead weight** — their motivation (a bad NPOT mip chain) is
+disproven and the guard A/B showed no effect on the rock region. The
+`GE_TEXSTATE` D592 probe is stripped in the same commit. The second cause that
+kept **D589** open is thereby resolved (its remaining diff was D592, now
+closed).
+
+**Caveat (honest scope):** the maintainer's look was **mouse-look only**
+(camera turn, no free walking) because of **D594** (a macOS partial-input bug
+— see below), so it is a *limited-vantage* confirmation, not a full-scene
+sweep. It agrees, however, with every byte-level test and with the smooth-
+per-row cell analysis, so the close stands. A full-scene headless camera
+sweep would be a nice-to-have, not owed.
+
+Cross-tag **D594** (the macOS partial-input bug that forced the mouse-look-
+only look), D591 (the byte-order fix that removed the real symptom), D589
+(closed on this), D219/M-114 (the HUD-pink class, confirmed absent).
+
+## D593: Windows x86_64 — an occasional render-thread stall fired the kernel's "no frame rendered for N ms" watchdog (observed 8001 ms) — OPEN 2026-10-08 (Windows; tracked from a single observation during the D591 verification; pre-existing, root-cause owed)
+
+### Observation
+During the D591 Windows verification (an `ntsc-final` build on an NVIDIA
+GeForce RTX 5090, GL 4.6), one run with the heavy-I/O debug probes enabled
+(`GE_TEXDUMP=1 GE_TEXRAW=1`, which `fopen`/`fwrite` hundreds of
+`texdump/*.bin` / `.ppm` / `.rgba32` files) **stalled the render thread for
+8001 ms** and the kernel's render-park watchdog logged **"no frame rendered
+for 8001 ms"** before the run recovered / was cut. The same run family
+otherwise exits 0 and N-1 of the batch were clean, so this is a flake, not a
+deterministic hang.
+
+### Context
+- **Pre-existing / not D591.** The D591 fix (`gfx_tex_source_is_c_array`) is
+  a no-op at `PORT_ADDR_BASE==0` (x86_64) — it cannot stall the render
+  thread. The stall was observed while D591 code was present, but the
+  mechanism is unrelated.
+- **Suspected trigger: the probe I/O load.** The `GE_TEXDUMP` /
+  `GE_TEXRAW` / `GE_TEXDUMPROW` family writes a large number of small files
+  on the render thread; a page-fault / disk-flush burst on a fast-GPU host
+  can exceed the watchdog threshold. If so, the stall is **probe-induced**
+  (a debugging-tool cost), not a real game defect — normal play (no `GE_`
+  probes) is unaffected.
+- **Alternative: a genuine one-off render-thread / GPU-driver stall** (a
+  D344-class `exit()`-during-GL-render interaction, or an NVIDIA driver
+  hiccup). This would be the more important case.
+
+### Next (owed)
+- **Reproduce in isolation:** a plain (no-`GE_`-probe) Win loop vs a
+  probe-heavy loop; record whether the "no frame rendered" watchdog only
+  fires with the heavy I/O. That separates probe-induced cost from a real
+  hang.
+- If probe-induced: document it as a known cost of the `GE_` dump family
+  (and, if cheap, batch the file writes or move them off the render thread).
+  If a genuine hang: root-cause the render-thread stall (D344 / driver) and
+  fix in the port layer.
+
+### Cross-tag
+D591 (observed during its Win verification; the fix is a confirmed x86_64
+no-op), D344 (the `exit()`-during-GL-render memory class the render-park
+watchdog guards). Not on the D589/D592 critical path (a Windows reliability
+flake, independent of the arm64 GL-layer work).
+
+## D594: arm64 macOS — partial input: mouse-look (relative motion) and F10 work, but mouse *buttons* (fire / aim) do not; the cursor "exits" the window — FIXED 2026-10-08 (macos branch; observed during the D592 live-look; root-caused + fixed via the `GE_KEYLOG` probe; unblocked D595)
+
+### Symptom
+While doing the D592 live Mac look (a **native** macOS Terminal.app launch of
+`ge007.aarch64 -level_33`), the Dam scene renders correctly, but the game is
+**look-only**:
+- **Mouse-look (relative motion) WORKS** — the camera turns with mouse
+  movement.
+- **F10 WORKS** — the F10 menu (pause/options) responds.
+- **WASD / arrow-key movement does NOT work** — the player cannot move.
+- **Mouse buttons (left/right click) do NOT work** — no fire / no aim-activate.
+- The cursor appears to **"exit" the window** (a relative-mouse-mode capture
+  issue).
+
+### Known (2026-10-08)
+- **Not an ssh-launch artifact:** it reproduces from a *native* macOS
+  Terminal.app launch (a proper GUI session), so it is not the
+  "ssh-launched window has no key focus" case.
+- The input code (`port/src/input.c`) is **standard SDL2** (keyboard + mouse +
+  gamecontroller via `SDL_INIT_GAMECONTROLLER`); the only `PLATFORM_MACOS`
+  code in `port/src/{input,system,video}.c` is image-base / exe-dir / time —
+  **nothing input-specific.**
+- Likely suspects (root-cause owed): (a) the SDL **relative-mouse-mode**
+  interaction on macOS — `input.c:1589-1590` explicitly sets
+  `SDL_HINT_MOUSE_RELATIVE_MODE_WARP=0` + `RELATIVE_SYSTEM_SCALE=0`, so the
+  cursor is not warped back to centre and drifts out ("exits"); (b) whether
+  SDL **keyboard** events are delivered at all (F10 works but WASD doesn't is
+  odd for a plain KEYDOWN stream — suggests either a per-key binding/mapping
+  gap or a focus subtlety); (c) mouse-*button* events being suppressed in
+  relative mode.
+
+### Root-cause candidate (structural, 2026-10-08)
+The game's keyboard/mouse **poll** (`SDL_GetKeyboardState` / `SDL_GetMouseState`
+in `inputComputePadSlot`, `input.c`) runs on the **scheduler thread**
+(`osContStartReadData → inputComputePad`, `input.c:767`). On macOS the
+render-thread SDL pump is **disabled** (`gfx_sdl2.cpp`: AppKit requires polling
+on the main thread, so `gfx_sdl_handle_events` returns immediately) and all
+SDL event delivery is **main-thread-only** — the main-thread pump
+(`videoPumpEvents`, `video.c`) handles the *events* (F10, ESC, window, mouse-
+button for click-to-lock) but **not** the held-key poll. So the scheduler-
+thread `SDL_GetKeyboardState`/`SDL_GetMouseState` may read stale/zero state
+that the main-thread pump is the only thing updating — which would explain why
+**F10 (an event on the main thread) works but WASD / mouse buttons (a poll on
+the scheduler thread) do not**, while relative mouse-look (a different, shared
+mechanism) still works. Prime suspect; `GE_KEYLOG` (below) confirms.
+
+### Root-cause (CONFIRMED 2026-10-08) — the cross-thread poll suspect is DISPROVEN; it was a menu-state gate
+
+The `GE_KEYLOG` probe (two Mac runs, `GE_KEYLOG=1 … -level_33`) **disproved** the
+structural cross-thread-poll suspect: WASD `SDL_KEYDOWN` **and** LMB
+`MOUSEBUTTONDOWN` both reach **both** the main-thread pump (`E main …`) and the
+scheduler-thread poll (`P sched A/W/S/D/LMB …`). So the poll *does* see the
+state. The "WASD does not work" line of the D592 live-look **did not
+reproduce** — the WASD poll reads fine on macOS.
+
+The reproducible defect is the **mouse *button*** actions (fire, aim). Root
+cause: `actHeld()` (`port/src/input.c`) gates the mouse-button read on
+`current_menu == GE_MENU_RUN_STAGE` (**11**). But a forced-level start
+(`-level_NN`, the standard capture/test path) leaves `current_menu` at
+`MENU_INVALID` (**-1**) and never transitions it to `MENU_RUN_STAGE` — so the
+gate was false and `SDL_GetMouseState` was never consulted, silently disabling
+every mouse-driven action. PD has **no such gate** (it reads the fire/aim
+buttons directly), which is why PD fires fine on the same trackpad. A second,
+secondary macOS gap: `reconcileGrab()` gated the cursor capture on
+`windowFocused`, but `FOCUS_GAINED`/`FOCUS_LOST` are unreliable on macOS
+(AppKit key-window; absent over ssh), so the click-to-lock could stay
+un-armed and the relative-look/grab would release (the "cursor exits" symptom).
+
+### Fix (2026-10-08, macos branch) — match PD's input model
+1. **`actHeld()`**: the in-stage test now matches the file-wide `menuMode`
+   semantics — `current_menu == RUN_STAGE || current_menu == INVALID` (not a
+   strict `== RUN_STAGE`). A real front-end menu is a specific `MENU_` id
+   (`menuMode` 1) and still stays a UI control; only the in-stage states
+   (RUN_STAGE or the forced-start INVALID) treat the mouse as a gameplay
+   button. This is exactly the PD model.
+2. **macOS grab = PD's MLOCK_ON**: on `PLATFORM_MACOS`, `captureArmed` defaults
+   to 1 (armed by default) and `reconcileGrab()` drops the `windowFocused`
+   gate (wants the grab whenever in-stage and no menu/aim-hold). The mouse is
+   locked in-stage like PD's `MLOCK_ON`; menus and aim-holds still free the
+   cursor. Non-macOS platforms keep the original click-to-lock unchanged.
+
+**Consequence:** once fire worked, it immediately exposed a *separate* arm64-only
+crash in the weapon-fire → AI hit-reaction animation path — filed as **D595**.
+
+### Probe (`GE_KEYLOG`) — IMPLEMENTED 2026-10-08 (port layer, two sites)
+Two env-gated, default-off loggers write to `./ge_keylog.txt` (validated on
+Windows): `geKeyLogEvent` in `video.c` logs each `SDL_KEYDOWN`/`KEYUP`/
+`SDL_MOUSEBUTTONDOWN`/`UP` on the **main thread** (`E main …`); `geKeyLogPoll`
+in `input.c` logs the scheduler-thread **poll**'s A/W/S/D + LMB/RMB on change
+(`P sched …`). Run it natively on the Mac (`GE_KEYLOG=1 ./build-mac/ge007.aarch64
+-level_33`), press WASD + click, then read the log:
+- `E main KEYDOWN` for W/A/S/D **present** but `P sched A/W/S/D` stays 0 → the
+cross-thread poll is the bug (scheduler thread never sees the main-thread
+  keyboard/mouse state). Fix: read the poll on the main thread (or pass the
+  state across), port-layer only.
+- No `E main KEYDOWN` for W/A/S/D (but F10's arrives) → a per-key
+delivery/focus issue (the window isn't the AppKit key window for regular keys).
+- `P sched` shows the keys but nothing moves → the keys→stick mapping is the gap.
+- `GE_KEYLOG` is registered in [`GE-PROBE-CATALOG.md`](GE-PROBE-CATALOG.md) as
+  **STRIP before main** (a one-off D594 diagnostic, no shipping value).
+- Cross-tag D592 (the D592 live look was mouse-look-only *because of* D594;
+  D592 is still closed on its own byte-level evidence).
+
+### Status
+**FIXED 2026-10-08 (macos branch).** Root-caused via `GE_KEYLOG` (cross-thread
+poll disproven; the real gap was the `actHeld` `current_menu` menu gate + the
+macOS `reconcileGrab` focus gate) and fixed by matching PD's input model
+(see Fix above). Verified on the Mac: LMB fire now reaches the input layer
+(`GE_CONT_G` set), relative-look + F10 unchanged, no crash; and the
+maintainer's **2026-10-08 live pass (Launch E)** confirmed mouse, keyboard
+and pad all work as expected on the Mac, matching Win/Linux. Unblocked **D595**
+(the arm64 AI-anim crash that firing then exposed — also fixed). Not blocking
+D592 (closed) or the D591 byte-order fix (verified).
+
+## D595: arm64 macOS — deterministic SIGSEGV in `modelSetAnimFrame` when an AI plays a hit/stagger/death animation — the anim-table resolver truncated the live `ptr_animation_table` host pointer to `(s32)`, dropping the 16 TiB base — FIXED 2026-10-08 (macos branch; §A1 cross-tag; unblocked by D594)
+
+### Symptom
+Once mouse fire worked (**D594** fixed), the first time a shot hit a guard and
+the guard played a hit / stagger / death-reaction animation, the game SIGSEGV'd:
+```
+#02 modelSetAnimFrame + 164
+#03 modelSetAnimation2 + 168
+#04 triggered_on_shot_hit + 1172
+#07 chraiDefaultWeaponFireHandler
+```
+arm64 macOS only — the identical fire → AI-anim path is clean on Windows and
+Linux (x86_64).
+
+### Root-cause
+`initResolveAnimTable()` (`src/game/initactorpropstuff.c`) resolves the
+`ModelAnimation *struck_anim` pointers of the `StruckAnim` reaction tables
+(`death_stagger`, and the `g_HitReactionTable[*].deathAnims / flinchAnims` via
+`initWeaponAnimGroups`). Each entry holds a small N64 ROM offset
+(`PTR_ANIM_*`, e.g. `0x1C`); the resolver adds it to the base of the loaded
+anim table, `ptr_animation_table` (`mempAllocBytesInBank(…, MEMPOOL_PERMANENT)`
+— a **live host pointer**).
+
+The PORT path read that base **as a truncated `(s32)`**:
+```c
+entry[-1].struck_anim = (ModelAnimation *)(uintptr_t)(u32)((*((s32 *)entries)) + (0, address));
+```
+On every `PORT_ADDR_BASE == 0` platform (Windows / Linux x86_64) the PERMANENT
+bank is s32-low (`0x70xxxxxx`), so the `(s32)` read is identity. On **arm64
+macOS** (`PORT_ADDR_BASE = 16 TiB`), `ptr_animation_table` is `0x10007xxxxxx`;
+reading it as `(s32)` keeps only the low 32 bits, so every resolved
+`struck_anim` landed in bogus low memory (`0x00007xxxxxx`). The first time
+`modelSetAnimation2` handed that garbage `ModelAnimation` to
+`modelSetAnimFrame` → `modelConstrainOrWrapAnimFrame` dereferenced
+`anim->unk07`/`anim->unk04` → SIGSEGV.
+
+This is the **§A1 live-host-pointer-truncation** class (D588 / D590 / D591):
+a stored/live host pointer fed through a `(s32)` (truncating) rebase. The other
+anim-resolution sites (`bondhead.c`, `bondview2.c`) already use a full-width
+`(uintptr_t)&ptr_animation_table->data` base; `initResolveAnimTable` was the
+one site still on the `(s32)` form.
+
+### Fix (2026-10-08, macos branch) — §A1 narrow exception (pointer-width misread; no logic/behavior change)
+Read the base at full pointer width and add the small N64 ROM offset as `u32`
+(the offset is never widened, per the §A1 rule):
+```c
+entry[-1].struck_anim =
+    (ModelAnimation *)((uintptr_t)(*entries).struck_anim + (u32)address);
+```
+`(*entries).struck_anim` reads the 8-byte `ptr_animation_table` value at
+full width. **Identity on every `PORT_ADDR_BASE == 0` platform** (the value is
+s32-low there, so the 8-byte read == the old 4-byte read); correct on arm64
+macOS.
+
+### Verification (2026-10-08, Mac)
+Rebuilt; `-level_33` at the Dam; LMB fire (now that D594 works) into a guard →
+the guard plays its hit/death animation, **no SIGSEGV**, no `ge007.crash.log`,
+frames advance. (Win/Linux unaffected by the change — identity read.)
+Plus the **maintainer's live pass (Launch E, 2026-10-08)**: real LMB fire at
+Dam guards (the E1 ground-truth hit-anim check) with **no crash and no
+`ge007.crash.log`** for the whole session; the `GE_KEYLOG` log shows the
+real `MOUSEBT-DOWN button=1` events on the main-thread side *and* `LMB=1`
+on the scheduler-poll side — the struck-animation path was exercised by hand,
+not just by the D597 scripted sweep-fire.
+
+### Status
+**FIXED 2026-10-08 (macos branch).** §A1 cross-tag: see the `porting-notes.md`
+§A1 catalogue (D595 entry — the `initResolveAnimTable` site of the
+`ptr_animation_table`-truncation class). Unblocked by D594 (mouse fire); this
+was the last input-blocker to a playable arm64 macOS build.
+
+## D596: the `win/` golden set predates D565/D569/D570 — the `macos` branch's Windows identity gate was unmeasurable; regenerated from `e0a2d4b9` (pre-D609 tree), 21/21 PASS — FIXED 2026-10-08 (macos branch; recipe-side only, no game-code change)
+
+**Symptom.** `tools_pc/golden/<level>/win` was last regenerated at `4b710728`
+(the v0.5.0 fold-in), i.e. before the D565 fog-distance floor and the
+D569/D570 crosshair changes. `verify.sh` against the stale set reports
+`REGRESSION worst_cell=3.106875` (limit 3.0) **from both the `macos` branch
+and the main checkout's tip** — a stale reference, not a branch regression
+(HANDOFF-MAC-TRACK-C §4). The consequence: the `macos` branch (whose
+D607-D612 edits are all identity at `PORT_ADDR_BASE == 0`) had *no working
+Windows pixel gate* — a Windows-side regression on that branch would be
+invisible.
+
+**Fix (recipe-side only):** regenerate the `win/` set from `e0a2d4b9` (the
+D608 commit — the top of the chain *before* the branch's own Apple/guard
+edits D609/D610/D612; D607/D608 are identity on Windows at base 0, so the
+reference keeps the current release-line look — D565/D569/D570 included —
+while staying independent of the branch's edits). Worktree `scratch/wt-goldens`
+(`git worktree add` at `e0a2d4b9`, `data/` junction to the main checkout),
+`./build-pc.sh ntsc-final`, then `tools_pc/capture_p7.sh -b build-pc -p win
+-j 2` with **lowercase level names**. 63 frames, every level rc=0
+(dam 1500-1700:100, frigate/surface2/streets/depot/cradle 1000-1400:200,
+cuba 300-900:300 `SNONE`, the rest 900-1500:300 — per `golden_dump_for`).
+
+**Gotcha (cost one re-capture):** `capture_p7.sh`'s windows come out of
+`verify.sh`'s `golden_dump_for`, whose case table is **lowercase**
+(`dam`, `frigate|...`, `cuba`). Passing `Dam:33` / `Cradle:41` ... silently
+fell through to the default `900-1500:300` window for every level — the
+capture log's per-level `window=` line is the only tell. Lowercase names
+are also what the golden folder names are.
+
+**Verification (2026-10-08, Windows, `macos` tip `43542455`):**
+`./tools_pc/verify.sh sweep -j 2` over all 21 levels: **21/21 PASS** —
+worst structural cell 8.44 (streets, cell-mean units; every per-pixel tier
+within its per-level limit; run-to-run residual). The gate is measurable
+again on the branch.
+
+**Caveat (cross-platform spread):** the `linux/` and `deck/` sets (captured
+2026-10-05 from a pre-D565/D569 tree) now differ from the new `win/` set by
+exactly that visual delta. Per the D521 rule the cross-platform spread is
+informational only (never a parity gate; each platform's gate is its own
+captures against its own goldens) — but a *fresh* linux/deck capture round
+on those boxes is owed before reading any new cross-platform number.
+
+**Status: FIXED 2026-10-08 (macos branch; win goldens regenerated from
+`e0a2d4b9`, 21/21 PASS, recipe-side only).**
+
+## D597: GE_INPUTSCRIPT gains `MLB<n>`/`MRB<n>` (sustained mouse-button tokens, slot 0) — headless scripted fire; automates the D595-class regression — port-only test-harness addition, 2026-10-08
+
+**Motivation.** D595 (the arm64 SIGSEGV on an AI's struck animation) was
+reproduced only with a *human* at the mouse (aim + LMB on a guard). The
+`GE_INPUTSCRIPT` harness could script mouse *motion* (MDX/MDY, D337) and
+pad/keyboard buttons, but no mouse *button* — so the D595-class crash (and
+any future "fire at an AI" check) had no headless recipe. It is also what
+makes the D594 unblock *verifiable* headlessly (LMB now reaches the game's
+`IA_FIRE` binding in a forced-level start).
+
+**Fix (port-only, test harness):** two sustained tokens, slot 0 only
+(slots 1-3 have no mouse path — ignored with the existing one-per-script
+warning, like MDX/MDY):
+
+- `MLB<n>` / `MRB<n>` — sustain LMB/RMB: `n=1` press, `0` release; latest
+  entry wins (same "latest entry" semantics as MDX/MDY).
+- Injection: OR'd into the polled `SDL_GetMouseState` mask in
+  `inputComputePadSlot`'s D337 harness block (a headless window has no real
+  mouse state), so the game's own mouse-button bindings (LMB = `IA_FIRE` in
+  the mouse scheme) drive it exactly like a real press. No game-code change;
+  no change when `GE_INPUTSCRIPT` is unset (the OR sits inside the
+  `scriptIsActive(0)` block; the `D594` `GE_KEYLOG` probe now logs the
+  *effective* mask, scripted bits included).
+
+**Headless D595-regression recipe (Mac, `macos` tip):**
+`GE_INPUTSCRIPT="<intro>:START;<aim-frame>:MDX<n>,MLB1;<release>:MLB0"`
+aimed at a Dam guard — pre-D595 the same script SIGSEGVs (D595 repro);
+post-D595 the guard plays its struck animation and the run completes clean.
+Also usable as a runtime smoke check in #131's self-hosted sweep.
+
+**Verification (2026-10-08, Windows, `macos` tip + this change):**
+- Menu path: `GE_INPUTSCRIPT="200:MLB1;600:MLB0,MRB1;900:MRB0" GE_KEYLOG=1`
+  — `ge_keylog.txt` shows the poll log stepping `LMB=1` (200–600),
+  `RMB=1` (600–900), both 0 after; `GE_INPUTSCRIPT: 2 entries parsed` in
+  the run log.
+- In-level path (the D594 unblock): same-recipe forced `-level_09` run —
+  script parsed, `LMB=1` in the poll log for the scripted window, frames
+  advance, no crash.
+- **Mac D595-regression run (2026-10-08, `macos` tip + this change, M3
+  Mac):** `GE_INPUTSCRIPT="400:MDX60,MLB1;1000:MDX-60;1600:MDX0,MLB0"`
+  (sweep right then left *while* firing) on Dam 33, `GE_PCDUMP=900-1800:300`,
+  `GE_QUITFRAME=1802` — rc=0 clean `GE_QUITFRAME` exit, **no
+  `ge007.crash.log`**, 4/4 frames (each a full 921 615-byte P6), and
+  `ge_keylog.txt` shows `LMB=1` for the scripted window then 0 — the
+  D597 injection reaches the Mac scheduler poll. A no-env
+  `GE_PCDUMP=900-1500:300` run alongside: 3/3 frames, clean, no keylog
+  file (the env-unset path is a no-op, as required). *Nuance:* the headless
+  log cannot confirm the crosshair actually hit a guard, so the
+  struck-animation ground truth is the maintainer's live LMB fire (the
+  checklist's E1); the sweep-fire run is the standing automatable
+  no-crash-while-firing gate (and the #131 runtime smoke check).
+
+**Gotcha (cost two runs + two probe rebuilds):** this MSYS2 shell drops
+*custom* `GE_*` env vars on a **direct PE launch** (`GE_...=1 ./build-pc/
+ge007.x86_64.exe` — the native child sees a stripped env; `getenv`
+returns null; same class as the documented TMP/TEMP drop, but it hit
+`GE_INPUTSCRIPT`/`GE_KEYLOG` too, which looked like the script harness
+wasn't polling at all). **Wrap the game in `cmd.exe //c "timeout 90
+.<exe> ..."`** and every env var passes intact (verified:
+`FOO=1 cmd.exe //c "if defined FOO (echo SEEN)"` → SEEN). The Mac (zsh)
+and Deck launches are unaffected — native shells pass env natively.
+
+**Status: FIXED 2026-10-08 (macos branch; Windows + Mac verified; no
+game-code change, no behavior change when the env is unset; the live
+E1 LMB-fire is the struck-animation ground truth).**
+
+## D598: arm64 macOS — gameplay is "a bit choppy" on heavy levels (Cradle-class); unmeasured — OPEN 2026-10-08 (macos branch; maintainer live observation)
+
+**Symptom.** During the 2026-10-08 maintainer live pass (Launch E,
+`MENU-LIVE-CHECKLIST.md`), input/menus all behaved as on Win/Linux, but
+gameplay is "a bit choppy on levels such as Cradle" (maintainer's words —
+Cradle 41 is an AI-dense level; "levels such as" implies a load pattern,
+not one level). Menus and lighter scenes read fine.
+
+**First clue (not a diagnosis).** The live run's console log shows the
+port's per-300-frame blocks completing in **6–17 ms** on the M3
+(`frame N rendered in X us`) — i.e. the scheduler-thread work (software
+RSP + game logic) is far faster than the 5 s a 300-frame block represents
+at 60 Hz. If the CPU side is that idle, the choppiness is more likely in
+the *display/swap pacing* layer (GL swap interval on the Metal backend,
+vsync, or the scheduler's 60 Hz frame-timing/pacing assumption running
+against a VSync-ed display) than in software-RSP throughput. This is a
+hypothesis to test, not a conclusion — a heavy Cradle frame may still
+spike the block time.
+
+**Owed (measurement, before the merge is "final"):**
+1. Reproduce: Cradle 41 live on the Mac; note the chop pattern
+   (constant vs frame-aligned spikes; menu/Dam comparison).
+2. Instrument: the port already logs per-300-frame block time (`NOTE
+   frame N rendered in X us`) — run Cradle on Mac + Win with the same
+   `GE_RSEED` and compare block times at matching frames (is the CPU side
+   fast on both, or spiky only on Mac?).
+3. If block times are fine on Mac, bisect the display path: GL swap
+   interval / vsync state on the Metal backend, `SDL` window flags, and
+   whether the scheduler's 60 Hz pacing loop assumes an *un*-VSynced
+   swap (a VSync-ed swap adds display-timing coupling the N64/Win
+   pacing logic never had).
+4. Record the fix (or the "display-backend limitation" call, if that's
+   what it is) with before/after block-time numbers.
+
+**Cross-refs.** The D441 Mac sweep is a crash/corruption detector, not a
+performance gate (frame counts, not pacing) — a clean sweep says nothing
+about D598. `ge_keylog.txt` / the run log from the live pass are in
+`~/ge007/cap33/` on the Mac (local note, not in the tree).
+
+**Measurement 1 (2026-10-08, M3, scripted Cradle `-level_41`, `GE_PERFSTAT=1`,
+2400 frames, same ini as the live pass, no crash log).** Frame interval is a
+flat 16.66-16.67 ms (60.0 fps) in every 300-frame window; 0 frames >20 ms
+after the 2-frame startup spike (78 ms at frame 2); max steady-state spike
+17.6 ms; game-thread busy 0.02-0.03 ms/msg; `run` 10-11 ms of which GPU
+1.4-1.6 ms; swap/pace 8-9 ms (idle headroom). So in-process pacing and CPU/GPU
+cost are NOT the problem on the scripted spawn scene (tris ~2000). Caveat: the
+scene is light (no firefight); a live heavy moment, or a display-side effect
+(compositor, fullscreen mode; the M3 MacBook Air panel is fixed 60 Hz, not ProMotion) that
+the in-process interval cannot see, is not excluded. Next: a `GE_PERFSTAT=1`
+log captured during an actual chop; and compare the display refresh rate.
+
+**Measurement 2 (2026-10-08, M3 MacBook Air, automated battery
+`scratch/mac_preplay.sh` + A/B `mac_pace_ab.sh`/`mac_pace_rep.sh`, isolated run dir).**
+Windowed 1280x720 vsync, 3000 frames: statue/train/runway/surface2 hold 60.0 fps;
+facility/streets/control/archives/cradle ran 40-51 fps (interval 18-25 ms, mix of
+16.7 and 33 ms frames) although dl 0.2-0.9 ms and GPU 0.7-1.3 ms, with swap/pace
+14-15 ms. The slow mode is a per-RUN bimodal state, not a level property: facility
+repeated 4x at cap60 = 60.0 x4; at FpsCap=0 = 60,60,43.1,60; an earlier identical
+facility config ran 41.5. It does not follow vsync on/off, windowed vs fullscreen, or
+FpsCap alone (all four vsync/fullscreen combos read 60.0 once). Cradle's slow run
+recovered over time (46->51 fps as swap/pace fell). Reads as intermittent
+vsync/compositor phase lock or CPU-core placement (fanless Air, uptime 31 d; idle CPU, no thermal flags, but memory pressure: 15 GB used / 0.4 GB free), not
+render cost. Not a crash/correctness issue. Next: repeat n>=10 per config with
+`taskpolicy`/QoS and `powermetrics` core residency to separate the two.
+
+**Measurement 3 (2026-10-08).** 10 back-to-back facility launches (windowed
+1280x720, vsync, FpsCap 60) with memory pressure sampled per run: 10/10 at 59.9-60.0
+fps, system memory free 89-92 %, 0 swapouts. So memory pressure is not the cause and
+the slow mode did not reproduce in a quiet 10-run series. The slow runs occurred
+inside long back-to-back batteries launched over ssh (unfocused/occluded window,
+possible App Nap / core demotion, or sustained-load heat soak on the fanless Air);
+the maintainer's foreground fullscreen Cradle run was a flat 60.0. Working
+conclusion (LOW confidence): harness artifact, not a port defect. Reopen only if the
+maintainer sees sustained sub-60 in foreground live play; then capture `GE_PERFSTAT=1`.
+
+**Measurement 4 (2026-10-08, maintainer live playtest with GE_PERFSTAT; SUPERSEDES the
+"harness artifact" conclusion of measurement 3).** The maintainer reproduced it live:
+random, session-wide, fps does not recover, sometimes survives one restart, gone after
+two. The live log shows, within ONE process, `swap/pace` creeping 10.7 -> 15.1 ms over
+~8700 frames (~0.5 us/frame) while real work (`dl`, `run - swap`) stays flat, and the
+interval flipping 16.7 -> 22-25 ms once the wait passes ~14 ms; the next process
+started at swap/pace 14.9 and hit the cliff within ~2700 frames. Nothing performance
+related is cached across launches (ge007.ini holds settings only, ge007.shaders is a
+shader-name list unchanged since 10-07). **Diagnosis (strong fit, not yet A/B'd):** the
+VI retrace is posted by a free-running wall-clock pacemaker thread
+(`portTickThread`, `g_tickIntervalUs = 1000000 / 60` = 16666 us, integer-truncated, i.e.
+~40 ppm FAST vs 16666.67 us) that is NOT locked to the display's vsync. Pacemaker phase
+slides ~0.67 us/frame against the swap, a ~7 min beat; when the tick lands within the
+render+swap window every frame is late and the tick gate skips (33 ms frames). Each
+launch starts at a random phase, so a restart re-rolls it (explains bimodal per-run
+results, "two restarts fixes it", and Cradle's slow recovery). The same architecture
+exists on every platform with vsync (D475 "frame limiter skipping a retrace", parked
+Statue/Cradle hitching) — macOS just shows it with a slow, visible beat.
+Next (after the maintainer's session): decisive A/B with a temporary `GE_TICKUS` override
+(16666 vs 16667 vs 16670: drift sign/rate must change as predicted), then a
+display-locked pacemaker (re-anchor `g_nextTickUs` to the swap-return time when
+VSync=1) — port layer, determinism path untouched.
+
+**Status: RESOLVED 2026-10-08 by D600 (display-locked retrace tick; live playtest confirmation owed). Measurements 1-4 above are the evidence trail; measurement 3's "harness artifact" conclusion was wrong.**
+
+## D599: arm64 macOS SIGBUS on controller connect — `padTabPub` type/size mismatch with SDL_Atomic{Get,Set}Ptr — FIXED 2026-10-08 (macos branch)
+
+**Symptom.** Maintainer connected an Xbox Series X controller during a live
+macOS playtest (menu): immediate `ge007.crash.log`, SIGNAL 10 (SIGBUS),
+backtrace `padTabGet+140 <- inputComputePad <- contSnapshotFromKeyboard <-
+osContStartReadData <- joyPoll`, fault address = `&padTabPub`.
+
+**Root cause.** `port/src/input.c`: `static SDL_atomic_t padTabPub;` is a 4-byte
+`int` struct, but `padTabGet` publishes/reads a `PadTable *` through
+`SDL_AtomicSetPtr/GetPtr((void **)&padTabPub)`, i.e. 8-byte atomic accesses.
+The object sits at a 4-aligned (not 8-aligned) address (`...e2c`), and the
+arm64 8-byte atomic load faults (SIGBUS). `padTabGet` is only reached when a
+pad is present (`pads[idx] ? padActHeld(&padTabGet()->...)`), which is why the
+earlier no-pad sweeps and live passes never hit it (Launch E's pad item E3 was
+conditional on a pad being attached). On x86_64 the same code does not fault but
+overlaps the next object (`padTabSig`) with the pointer's upper half: a latent
+memory-overlap bug on Windows/Linux too, benign only by layout luck.
+
+**Fix.** `static void *padTabPub;` (pointer-sized and aligned). Call sites
+unchanged. Port layer only; no game code. Behaviour change on x86: `padTabSig`
+is no longer clobbered by the published-pointer store.
+
+**Verification (Mac M3, Xbox Series X pad connected).** Menu 1200 frames and
+Dam 1500 frames: rc 0, no crash log, `input: pad table rebuilt` logged.
+Windows/Linux not rebuilt for this one-line change; build + a pad run owed there.
+Also found while looking: the other `SDL_atomic_t` objects in port/ are all
+int-style accesses (audio.c, input.c, optionsoverlay.c) — no further pointer misuse.
+
+**Status: FIXED 2026-10-08 (macos branch).**
+
+## D600: display-locked retrace tick (fixes the D598 macOS "choppy / fps never recovers / restart re-rolls it") — FIXED 2026-10-08 (macos branch)
+
+**Symptom.** Maintainer live playtest on the M3 MacBook Air: random, session-wide
+slowdown (40-50 fps) that does not recover, sometimes survives one restart and is gone
+after two; VSync off stops it. Not CPU/GPU load, memory pressure or thermals (D598
+measurements 1-3).
+
+**Mechanism.** `portTickThread` (libultra.c) posts the VI retrace on a free-running
+wall clock: `g_tickIntervalUs = 1000000 / 60` = 16666 us (truncated; true 16666.67,
+i.e. ~40 ppm fast). With VSync on, the render worker's swap blocks on the display
+vblank. The tick phase therefore slides against the vblank by ~0.67 us/frame (live
+log: `swap/pace` creeping 10.7 -> 15.1 ms over ~8700 frames = ~0.5 us/frame, ~7 min
+per full beat). While the tick is inside the render+swap window every frame is late
+and boss.c's tick gate skips (frame intervals 22-33 ms) until the phase slides back
+out. Each launch starts at a random phase, so a restart re-rolls it. Nothing is
+cached across launches. The same architecture exists on every VSync platform
+(D475 "frame limiter skipping a retrace", parked Statue/Cradle hitching); macOS shows
+it because its swap blocks and the beat is slow and visible.
+
+**Fix (port layer only).** `portNoteSwapReturn()` in `port/src/libultra.c`, called
+after `videoEndFrame()` in `portRenderGfxTask`: a first-order phase lock. Phase =
+(next tick - swap-return time) mod period; error vs a 1500 us target; the next tick
+is nudged by err/8, clamped to +-100 us/frame, consumed by the pacemaker via an
+atomic exchange. Engages only when `videoVSyncOn()` (new accessor, video.c/h) and
+consecutive swap returns are within 10 % of one game frame; otherwise the pacemaker
+free-runs exactly as before. Runaway guard: >400 consecutive saturated nudges disables
+it (a driver that does not block on vblank would make the swap return track the
+render). `GE_NOTICKLOCK=1` disables it (A/B), `GE_DETERM` keeps it off. Log line
+`D600: tick lock phase=... err=... nudge=...` every 300 locked frames.
+
+**Verification.** Mac M3, windowed 1280x720 VSync 1 FpsCap 60, Cradle 11000 frames:
+phase converged from 7685 us off-target to ~1.1-2.3 ms band within the first window and
+held; `interval` 16.66-16.67 ms in every 300-frame block; `swap/pace` flat 13.5-13.65 ms
+(previously creeping ~0.5 ms/1000 frames); no crash log. Windows x86_64: the swap
+returns in <1 ms (does not block on vblank), the guard disabled the lock after the
+initial slew as designed, steady 16.72 ms identical to the `GE_NOTICKLOCK=1` baseline.
+**Not covered:** an unlocked-vs-locked same-session A/B over a full ~7 min beat (the
+unlocked behaviour is from the maintainer's live log), real gameplay load, the
+interp (D578) branch interaction (its swap-driven presents sit on top of the same
+pacemaker; recheck when merging), Linux/Deck. Maintainer live playtest owed.
+
+**Status: FIXED 2026-10-08 (macos branch; LIVE-CONFIRMED 2026-10-08 (maintainer, macOS M3: the chop is gone in live play — Cradle-class levels and the full campaign; the 52k-frame session ended at a clean `video: quit requested` exit, and `ge007.log` shows the D600 tick-lock lines active with flat 14-15 ms render/swap)).**
+
+## D601: cyclic sound-state list at stage load (unsynchronised sndSetupSound / sndUnlinkClearSound) — FIXED 2026-10-08 (macos branch; live confirmation owed)
+
+**Symptom.** Maintainer's ~1 h macOS playtest (225,697 rendered frames, flat 60 fps on
+D600): loading Archives gave a permanent black screen. Log: `D152: osSetIntMask lock
+stuck >2s -- stealing from owner=<mainThread> depth=3`, then `kernel heartbeat: no frame
+rendered for 8002/13018/18035 ms` (frames frozen at 225697), `D204 audio queue full`.
+
+**Evidence (live process, lldb via Terminal + `sample`).** The game thread was inside
+`lvlStageLoad -> sndSetScalerApplyVolumeAllSfxSlot -> sndSetSfxSlotVolume` (snd.c walk),
+spinning on `alEvtqPostEvent`; amMain contended in `sndPlayerVoiceHandler ->
+alEvtqNextEvent`. Reading the list from the hung process (`scratch/ldb_hang.py`):
+`g_sndAllocatedVoicesCount = 3`, but the active list `D_800243E4.node.next` is a 4-node
+**cycle** (the tail's `next` points back at the first node instead of NULL), so
+`while (item != NULL)` never terminates. `s_imHeld/Owner/Depth` = 0/0/0 at capture (the
+2 s steal had already reshuffled ownership: consequence, not cause).
+
+**Cause.** The port runs the N64 audio manager (amMain) as a real preemptible thread; the
+N64 relied on interrupt masking, emulated by the global recursive `osSetIntMask(OS_IM_NONE)`
+section. Two list mutators were not covered by it:
+1. `sndSetupSound` (game thread via `sndPlaySfx`) read the free-list head
+   `g_sndPlayerSoundStatePtr` BEFORE taking the section, so a concurrent free (below) made
+   it pop a stale node and relink one state into the active list twice -> cycle.
+2. `sndUnlinkClearSound` (amMain, via `sndDisposeSound`) unlinked from the active list and
+   pushed onto the free list with NO section at all; the game thread's guarded code
+   therefore had nothing to exclude. (Same one-sided-exclusion class as D152
+   `sndSetSfxSlotVolume` and D285 the preempt scan.)
+Rare (needs a play-SFX on the game thread to land inside a dispose on amMain), hence ~1 h.
+
+**Fix.** `src/snd.c`, both under `#ifdef PORT`, concurrency-correctness only (N64 build
+byte-identical): `sndSetupSound` takes the section before reading the free-list head and
+releases it before returning; `sndUnlinkClearSound` runs its whole body inside the section
+(recursive, so nested callers are unaffected). **Rule-2 bucket call (flag for the
+maintainer):** treated as the D152/D285 precedent class (add the missing OS_IM_NONE guard
+that the port's preemptive audio thread needs; no logic change), not a bucket-(c) behaviour
+change, so no sign-off was requested; veto = revert the two guards.
+
+**Verification.** Windows build clean. Mac M3 (rebuilt with the guards): scripted Dam fire 6000 frames,
+Archives 3500 and Cradle 3500 frames all rc 0, no crash log, 0 `D152` lines, 0 watchdog
+heartbeats (smoke only; the race is rare). A deterministic repro does not exist; the confirm is
+the next long playtest (no `D152 ... stealing` line, no heartbeat). Stage-load robustness
+alternative not taken: a bounded walk / cycle guard in `sndSetSfxSlotVolume` would hide any
+future corruption rather than prevent it.
+
+**Status: FIXED 2026-10-08 (macos branch; LIVE-CONFIRMED 2026-10-08 (maintainer completed the full campaign on Agent, Archives among the levels — the stage-load hang never recurred; no `ge007.crash.log` in the session)).**
+
+## D602: end-credits crash on bad language-bank slot offset (macOS natural session) — MITIGATED, root cause OPEN (2026-10-08, macos branch)
+
+**Symptom.** Maintainer's ~1 h natural macOS session (206,700 rendered frames), cleared the
+campaign through Cradle, then SIGBUS at the start of the end credits, before the cast roll.
+`ge007.crash.log`: SIGNAL 10, fault addr `0x1000e236b67a` (= window base + 0xE236B67A), leaf
+callee of `bondviewRenderCredits.part.0+444` (the `textMeasure` read of the `langGet()` result).
+Registers show a valid bank pointer (`0x10007018ad88`); the string pointer is bank +
+`0x721E08F2`, i.e. the slot-table entry read from the loaded bank is not a plausible offset.
+
+**What is known.**
+- `langGet(slot)` = bank pointer + `table[slot & 0x3FF]`. The bank is mapped (it passes the D129 /
+  D573 `portAddrIsMapped` check); the table entry is garbage. Real text banks are a few KiB.
+- Bank 20 = `Llen` (the Cuba bank); the credits entries use text ids in that range. Table entries
+  are byte-swapped in place after load by `romdataFixupLangBank`, which STOPS at the first entry
+  that looks invalid (`v != 0 && (v <= i*4 || v >= blobSize)`) and trusts
+  `resource_lookup_data_array[idx].poolRemaining` as the blob size — a partial fixup (or a
+  slot id past the table, or a stale/overwritten bank) would give exactly this garbage.
+- A fresh `-level_54` boot on the Mac (and Windows, 20000 frames) is clean: the Mac cast roll
+  ("Starring 007 James Bond", "Guest Star Oddjob", "Also Featuring General Arkady Ourumov")
+  renders with correct text, so the bank/fixup work on a cold start. The failing state is
+  specific to a long session / the natural level flow (earlier stage banks loaded and freed in the
+  same process).
+- Not yet known: whether it is Mac-only, and which of the three mechanisms above it is.
+
+**Mitigation (src/game/language.c, `#ifdef PORT`, same file/precedent as D129, D456, D573).**
+`langGet` returns NULL (a missing string, which callers already handle) when the table entry
+exceeds 1 MiB, instead of handing `textMeasure` a wild pointer; and it logs ONCE, as
+`D602: langGet(0x...) bank N (name) slot S offset 0x... is impossible; bank=... poolRemaining=...
+tbl[0..3]=... tbl[slot-1..slot+1]=...`. Valid lookups are unchanged (verified: bare Cuba cast roll
+frames, no `D602` line). Worst case the affected credit lines are blank instead of a crash.
+
+**Owed.** Re-trigger via the natural flow (finish a level, then the credits; or in a long session
+pick Cuba from the unlocked mission list) and read the `D602:` line: `poolRemaining`
+and `tbl[...]` say whether the fixup stopped early, the slot is past the table, or the bank was
+overwritten. Then fix the real cause (and decide whether the guard stays).
+
+**Follow-up (2026-10-08, maintainer, guarded build, ~16k-frame session):** the end credits
+roll normally where the 1 h session crashed. The log has NO `D602:` line and no crash log, so
+the guard was not exercised: the original fault did not recur on this shorter flow. This
+neither confirms the guard nor explains the crash; the failing bank state still needs a
+long-session / natural-flow repro. The guard stays as a safety net.
+
+**Status: MITIGATED 2026-10-08, OPEN (root cause owed).**
+
+## D603: macOS multiplayer crash — `playerTick` zero-extends an N64-form animation address — FIXED 2026-10-08 (macos branch; live confirmation owed)
+
+**Symptom.** Maintainer, live, 2-player split-screen (`D416 split=1 players=2 stage=38`): SIGSEGV
+(SIGNAL 11), fault addr `0x707b2658`, backtrace `modelSetAnimFrame + 164 <-
+modelSetAnimation2 + 168 <- playerTick + 2192 <- propsTick <- lvlRender`. The fault address is a
+bare N64-form DRAM address (`0x70xxxxxx`) with no window base — the D587/D595 signature.
+
+**Cause.** `src/game/bondview2.c` `playerTick`: `s32 anim` is computed as
+`g_bondviewBondDeathAnimations[..] + (s32)ptr_animation_table` (death anims) or
+`fa->anim + (s32)ptr_animation_table` (firing groups), i.e. an N64-form address (the low 32 bits
+of the live host pointer = the arena-relative value), or a firing-table word. The PORT call
+converted it with D441's zero-extend, `(ModelAnimation *)(uintptr_t)(u32)(anim)`, which is only
+correct where the window base is 0 (Windows/Linux). On arm64 macOS (base 16 TiB) the base is
+missing, so `modelSetAnimation` -> `modelSetAnimFrame` dereferences the bare address.
+
+**Fix (src/game/bondview2.c, `#ifdef PORT`, §A1 narrow exception: s32-slot pointer-width, no
+logic/behaviour change).** `PORT_N64PTR(ModelAnimation, (u32)(anim))` — identity at
+`PORT_ADDR_BASE == 0`. `players_cur_animation` and the s32 compares stay in N64 form.
+
+**Verification.** Windows build clean. Mac M3 headless (GE_STARTMP/GE_MPVIRT, stage 38, both seats
+scripted to move/fire): 2P, 3P and 4P 2000 frames rc 0, no crash log; solo Dam/Archives stress
+clean. **Not reproduced pre-fix headlessly**: the faulting branch (a body-model animation change
+for a real player, e.g. death/firing group) is not reached by idle or fire-only seats, so the live
+re-test (including dying) is the confirmation.
+
+**Audit of the remaining D441 `(uintptr_t)(u32)` sites (not changed).** `bondview2.c:8920/8939/8951`
+were judged "a `StandTile *` local, no-op" — **WRONG, see D604**: `(u32)` of a pointer truncates. `model.c:6322` verified Mac-safe (D587 audit);
+`objecthandler_2.c` (GDL diff arithmetic), `rsp.c` (output buffer), `mema.c:582` and
+`model.c:6028` run on every solo level on the Mac. **`chrprop.c:1311`** (`shotdata->hits[i].unk44`,
+a ModelNode pointer stored in an s32) and `front.c:8620` (menu video buffer) were not proven reached
+and are the next suspects if a similar bare-`0x70xxxxxx` fault appears.
+
+**Status: FIXED 2026-10-08 (macos branch). The same maintainer 2P session (after D604) ran through spawn/respawn with no crash; the death-animation branch itself is still only indirectly exercised.**
+
+## D604: macOS multiplayer (re)spawn crash — `(u32)` cast truncates a pointer-typed `start_stan` — FIXED 2026-10-08 (macos branch; live confirmation owed)
+
+**Symptom.** Maintainer, live 2P (`D416 split=1 players=2 stage=38`, P1 keyboard/mouse + 1
+controller): SIGSEGV (11) on pressing Enter as P1, fault addr `0x7016ff36` (x0 = `0x7016ff30`, a
+bare N64-form address), backtrace `mp_respawn_handler + 200 <- maybe_mp_interface <- lvlRender`.
+(Entered after D603 fixed the preceding `modelSetAnimFrame` crash in `playerTick`.)
+
+**Cause.** `src/game/bondview2.c` `mp_respawn_handler` declares, under PORT, `StandTile *start_stan`
+(correct: `PadRecord.stan` is a host pointer at pad+0x30). Three consumers still carried the D441
+casts written for an `s32` local — `(StandTile *)(uintptr_t)(u32)(start_stan)`. Applied to a
+**pointer**, `(u32)` TRUNCATES to the low 32 bits, then zero-extends: the arm64 window base
+(16 TiB) is lost and `bondviewYPositionRelated` / `change_player_pos_to_target` /
+`prop->stan` receive a bare `0x70xxxxxx`. Disassembly of the crashing build shows it:
+`ldr w21, [x0, #0x30]` (32-bit load of the pointer). Identity on Windows/Linux (base 0) so it never
+showed there. The solo twin in `bondview_r.c` has no such casts, which is why only multiplayer
+respawn hit it.
+
+**Fix.** Use `start_stan` directly at all three sites (`#ifdef PORT` branches only). Rebuilt
+disassembly: `ldr x21, [x0, #0x30]`. **Lesson / audit rule:** a D441 `(uintptr_t)(u32)(x)` cast is only
+correct when `x` is an `s32`/`u32` slot (zero-extend, base-0 tier). On a pointer-typed operand it is a
+truncation. The D603 audit (and the D587 handoff list) classed these by "s32-held" without checking
+the operand type; the other sites were re-checked by type: `chrprop.c:1311` (`s32 unk44` param ->
+ModelNode*, N64-form: needs `PORT_N64PTR` if ever dereferenced on the Mac; not reached yet),
+`front.c:8620` (`s32` menu video buffer, not read by the GL port), `rsp.c:251/256` (`s32` output
+buffer bounds, unused by the software RSP), `mema.c:582` and `model.c:6028` (`s32` slots, run
+every level). No other pointer-typed operand under a `(u32)` cast was found.
+
+**Verification.** Windows build clean; Mac rebuilt: 2P and 4P headless 2000 frames rc 0, no crash.
+**The faulting path is a respawn (press Enter after dying in MP) and is not reachable headlessly**;
+the disassembly (64-bit load) plus the maintainer's live 2P retest (die, press Enter) is the proof.
+
+**Status: FIXED + LIVE-CONFIRMED 2026-10-08 (maintainer, macOS 2P: Enter/start/respawn with keyboard+mouse P1 and 1 controller works).**
+
+
+## D614: Deck Bunker fight texture-cache thrash — MEASURED, fix NOT shipped (2026-10-10, v0.6.0 prep; follow-up to D583/D585)
+
+**Question.** D583's SLOW lines showed big `import` times in Bunker 1 fight frames on the Deck (e.g. 13.6 ms of a 15.5 ms draw, 166 misses). Is texture import the cause of the fight drops, and is it cheap to fix?
+
+**Probe (temporary, removed):** per-10 s counters for new vs repeat misses (repeat = the address was imported before), LRU evictions, `G_INVALTEXCACHE` invalidations, `glTexImage2D` and `glGenerateMipmap` time, and which `TextureCacheKey` field differed from the address's previous key. Deck, `tools_pc/levelbench.sh` Bunker 1 replay (`bunker1.demo.orig2`), 100 s.
+
+**Data.**
+- The 1024-entry cache sits full in fights and evicts 1,000-4,000 entries per 10 s; ~95% of misses are repeats; invalidations 0. `glGenerateMipmap` is negligible (~0.3 us each); `glTexImage2D` is about half of import time.
+- Raising `TEXTURE_CACHE_MAX_SIZE` to 4096 does not help: repeat misses happen with zero evictions (new keys for known addresses), and total import time doubled. `TextureCacheKey::Hasher` hashes only the address, so all variants of one address share a bucket and lookups slow down as variants pile up.
+- Key-field split: ~95% of repeat misses differ in `palette_hash`; ~5% only in `palette_addrs`. By format: CI8 dominates (e.g. 3,436 CI8 vs 657 CI4 in one window), and every CI8 case followed a TLUT load of fewer than 256 entries. The D217 whole-table hash includes entries left over from earlier draws, so the same image gets a new key whenever draw order changes.
+- Fix tried: hash CI8 keys over `palette[0, extent)` of the entries the material's TLUT load(s) wrote. Repeats fell from 9,952 to 3,067-4,122 per run and evictions from 9,284 to 2,418-3,488, **but import time fell only ~7% (2.36 s -> 2.10-2.20 s per 100 s) and pacing did not change beyond run-to-run noise** (uneven share 7.6% base vs 8.0-9.1%). An exactness check found 84 and 315 CI8 texels per run indexing past the loaded extent: those read leftover entries (stale TMEM on the N64 as well), and with the narrower key a cache hit could show a different leftover than a fresh decode. A small fidelity risk for no felt gain: **reverted.**
+
+**Conclusion.** The thrash is real waste but not the cause of the Deck fight drops; D583's present-scheduling finding (a due present stuck behind the single worker's draw) remains the lead, with the parked present thread (D585) as the structural fix. If the thrash is revisited: key CI8 on the loaded extent only when the texture's max index is known to be inside it (e.g. memoise the max index per address+size with invalidation on tex-pool reuse), and give `Hasher` the full key so variants spread across buckets.
+
+**Ops note.** Two `deckrunner.sh` instances (one from an earlier Game Mode launch) raced for the same job files: one claimed a job and the other ran it with empty arguments, clobbering results and running levels concurrently. Check `pgrep -af deckrunner.sh` before queueing.
+
+## D615: HD texture packs (first stage) — `Video.TexturePack` selects a `<texnum>.png` directory; the renderer substitutes pack images at texture import, keyed on the texture number the game knows (ROADMAP #100)
+
+**Scope:** the first stage of ROADMAP #100 (HD texture packs, post-1.0
+batch; this landed early in the `feature/texpack` worktree off
+`release/v0.4.1`). A texture pack is a sub-directory of `data/texpacks/`
+holding PNGs named `<texture-number>.png` (the 12-bit `texturenum` the
+game assigns each texture, zero-padded decimal). The new ini option
+`Video.TexturePack` (sub-directory name; empty = off) selects one; the
+port substitutes the pack's image for the ROM's decompressed texture
+wherever that number is imported.
+
+**Why the hook is in `texLoad` (the only game-code touch):** the N64
+pipeline never makes the texture number visible to the RSP — GBI carries
+pool addresses only. The game side knows the number (`tex->texturenum`,
+written at `src/game/image.c` texLoad) and the renderer sees the address
+(`import_texture`'s `orig_addr`), so one line bridges the two:
+`#ifdef PORT texpackRegister(tex->data, (s32)tex->texturenum)` after the
+pool allocation. **AGENTS rule 2:** this is a behavioral addition
+(opt-in visual replacement, not an ABI/layout edit), so it was
+implemented under the requested sign-off, behind `#ifdef PORT`, with the
+default (empty option) fully inert — the un-patched build path is
+untouched and byte-identical.
+
+**Mechanism (all in `port/`):**
+- `port/src/texpack.c` — address→texnum registry (open-addressing,
+  insert/update only: the texture pool is a ring, so recycled addresses
+  get re-registered; the D75 content hash still protects the GL cache
+  independently). K0/V1 normalised direction-independently
+  (`GE_HIGHARENA_BASE` inverts the numeric order). One mutex: the game
+  thread registers, the render thread resolves; PNG decodes under the
+  lock (each file decodes once; FIFO cache, 128 entries / 512 MB cap).
+- `port/src/pngread.c` — self-contained PNG→RGBA32 decoder (zlib, which
+  is already linked; no new dependency), adapted from the Perfect Dark
+  PC port's (MIT; NOTICE). Handles the pack-relevant subset: 8/16-bit
+  RGB(A)/palette/gray, plain + Adam7.
+- `port/fast3d/gfx_pc.cpp` `import_texture` — when the pack has a file
+  for the resolved texnum, the decoded RGBA32 takes over the upload
+  (shared `tex_upload_buffer` → `upload_texture`, mip generation per
+  `rdp.tex_lod`), bypassing the N64 pixel-format dispatch; the cache key
+  is tagged `0x5EA7xxxx | texnum` so a pack upload never aliases a
+  vanilla key. Images larger than the upload buffer / GL max fall back
+  to the vanilla import (logged once).
+- `port/src/video.c` — `Video.TexturePack` string option +
+  `videoTexPackInit()` called from `main.c` right after `configLoad()`
+  (same ordering as the Steam Deck preset).
+
+**Verification:** `-level_09` A/B with a 512-file test pack
+(`tools_pc/texpack_make_test_pack.py`, solid-colour PNGs covering
+texnums 0–511): baseline vs packed frames — the level's 10 active
+texnums (7, 257, 259, 295, 296, 315, 468, …) visibly substitute
+(walls/floor/ceiling turn solid red), every un-replaced element
+(doors, arrows, lights, the CCTV window) renders unchanged; decode log
+clean, no errors, 32-frame runs stable. Default (empty option) run:
+`texpack: no pack selected`, frame-identical scene.
+
+**Known limitations (documented for the stage):** pack files replace
+the *base image* — the N64 wrap period (the RC3/D167 mask period) is
+unchanged, so a pack image larger than the tile's authored period will
+repeat at the authored period; in-exe-image (C-array) assets are not
+registered (only the ROM-serialised `texLoad` path), so title/HUD 2D
+art is out of scope this stage; decode is synchronous on the render
+thread (first-use stall per file, ~1–3 ms); no F10 options row yet
+(string options have no options-overlay row — follow-up); rice-pack
+(rice→texnum) support is the next stage, per the dabs reference.
+
+---
+
+### Session 2 (2026-10-06): pack-authoring dumper, alpha-true dumps, and the "line artifact" fix
+
+**Texnum dumper (ROADMAP #100's dumper half).** The registry is now
+always-on (`texpackRegister`/`texpackTexNumFor` no longer gated on a
+selected pack — one hash probe + mutex per texLoad; only the pixel
+swap in `texpackReplacement` stays gated), and two things were added:
+
+- `GE_TEXNUMDUMP=1` appends every `(address, texnum)` pair to
+  `texdump/texnumd.log` at registration — the offline map that turns a
+  `GE_TEXDUMP` run into a pack-authoring job list.
+- `texpackBeginImport(addr)` / `texpackCurrentTexNum()` (import context
+  on the render thread, strictly synchronous, zero locking): 
+  `import_texture` records the address it is about to import, and the
+  GL upload layer (`gfx_opengl.cpp`) names its `GE_TEXDUMP` PPMs
+  `texdump/NNNN.ppm` (texnum) for registered pool textures instead of
+  the `tNNN_WxH_mipN` sequence name; unregistered/C-array textures and
+  the fire-shape branch keep the old names.
+
+**Alpha-true dump sidecar.** The PPM writer has no alpha channel, and
+the pack-authoring tool initially flattened every pixel to A=255 —
+which silently destroyed vanilla 32-bit cutout alpha (arrow HUD quads,
+cactus leaves). The texnum-named dump now also writes a raw RGBA32
+sidecar `texdump/NNNN.rgba` (`GE1\nW H\n` + w*h*4 bytes); the
+authoring tool prefers it and falls back to the PPM (A=255
+interleaved) only when the sidecar is absent.
+
+**The "line artifacts" (4x pack looked wrong) — root cause + fix.**
+Three separate bugs, in order of discovery:
+
+1. *UV scale bug (introduced, then reverted):* a per-tile float UV
+   multiplier (`tpack_su/sv = pack_dim / orig_dim`, applied to the
+   vertex-pass UVs) assumed the GL image size had to be folded into
+   the UV range. It did not — the vertex pass normalises by the N64
+   texel count (`tex_width` from the tile line-size), and a wrapping
+   tile's GL repeat period grows with the uploaded image size,
+   cancelling the texel growth exactly. The multiplier therefore
+   made every replaced surface Nx denser (the "line artifacts" of
+   the first 4x test). Reverted at all four sites; the pack branch
+   comment records why. (The 1x A/B: with UV scaling off and an
+   alpha-true pack, 0 texnums differ at the dump level and the
+   frame diff drops to a sub-2-level cactus-region remnant.)
+2. *Nearest-neighbour upscale grid:* N64 textures are 16–64 px and
+   most surfaces are **magnified** on screen. GL_LINEAR interpolates
+   the small originals smoothly; a 4x NN pack turns each texel into a
+   hard 4-px block, so the wall (a 32x32 original) showed a ~9-px
+   square grid at mid-range. Fix: the authoring tool's default
+   upscale is now **Lanczos-3** (separable 2x steps, pure stdlib;
+   `--nn` keeps the blocky look).
+3. *Minification aliasing:* in-level `tex_lod` is 0, so the vanilla
+   sampler is base-level-only GL_LINEAR; a 4x pack image minifies
+   4x harder and aliases into regular banding even with smooth
+   content. Fix (port-only, pack-only): pack replacements always
+   upload with a generated mip chain (`upload_texture(..., true)`) and
+   the cache node's new `sampler_mips` flag forces the MIPMAP min
+   filter (compared in the vertex pass so a pack/vanilla bind swap
+   re-sets it). Vanilla nodes and the vanilla upload path are
+   untouched (vanilla `sampler_mips` = `rdp.tex_lod` as before).
+
+**Result:** 4x Lanczos pack on `-level_09` frame 100 vs vanilla:
+mean abs diff 1.31/channel (the banded 4x NN build was ~11); no
+visible artifacts at the cactus/wall/panel regions. A
+procedurally-authored 1024x1024 demo pack (`testhd`, walls 0295/0259
+with seams/rivets/grain/scratches) shows the authored-detail
+"HD pack" look in-engine — the port needed nothing further for it.
+
+**Pack-authoring tools (`tools_pc/`, stdlib-only):**
+`texpack_from_dumps.py` (texdump dir -> pack dir; `.rgba` sidecars
+preferred, PPM fallback; Lanczos-3 default, `--nn` option; scale must
+be a power of two) and `texpack_demo_hd.py` (same pipeline, but the
+listed texnums get a procedurally *authored* 1024x1024 texture —
+seams/rivets/grain/AO/scratches composited over the smooth upscale —
+as a stand-in for hand-drawn HD art).
+
+
+**Addendum 2026-10-10 (alpha preservation + per-level overrides; port layer
+only, `port/src/texpack.c`, `port/fast3d/gfx_pc.cpp`):**
+
+*Fix 1 -- keep the original's transparency.* Glass (texture 654, an I-format
+texture whose N64 alpha is its intensity) turned solid because the pack PNG
+is fully opaque. "Fully opaque" is computed once per PNG at decode and
+cached with it. On a texture-cache miss, when the replacement is opaque:
+I (and CI drawn with the TLUT off, which the importer already treats as I)
+and IA get alpha = Rec.601 luminance of each replacement pixel (exact N64
+semantics for I; for IA a flat RGB image carries no alpha, so luminance is
+the best available). CI with any transparent entry in the used palette bank,
+RGBA16 with any alpha bit clear, or RGBA32 with any alpha < 255 cannot be
+rebuilt faithfully: the texnum falls back to the vanilla texture (logged
+once, first 32), remembered in a per-texnum mark cleared on level change.
+Caveat: the CI check looks at the palette at first use; a texnum reused with
+a different palette keeps its first decision until the next level. A PNG
+that already has alpha is used as-is.
+
+*Fix 2 -- per-level overrides.* `data/texpacks/<pack>/<SS>/<texnum>.png`
+(SS = stage number, 1-3 digits, e.g. `33` = Dam) overrides the flat
+`<texnum>.png` while that stage is loaded. The key is
+`lvlGetCurrentStageToLoad()` (what the D416 log prints as `stage=`), read
+port-side only when the pack ships at least one override directory.
+Directories are scanned at pack-select time; the decode cache and the GL
+texture-cache key include the source (stage+1 xor-folded into the 0x5EA7xxxx
+tag), so a level change never reuses another level's override. With no pack
+selected nothing changes (texpackReplacement returns NULL on the first test).
+
+## D616: Rice texture packs (GLideN64/RT64 "rice"-CRC-named PNGs) map onto the port's `NNNN.png` texpack format via a ROM-side dumper + pack importer — ROADMAP #100, rice-pack stage
+
+**Status:** TOOLING LANDED 2026-10-06 (`tools_pc/texpack/rice_dumper.py` + `tools_pc/texpack/rice_pack_import.py`; feature/texpack worktree). No port C changes. Validated against the `GoldenEye-007-HD` pack (RT64/`ge007.tdb` ecosystem, `rt64.json` + 2046 `GOLDENEYE#…#…png`).
+
+**The problem.** Rice packs ship one PNG per N64 texture named
+`GOLDENEYE#<crc>#<fmt>#<siz>[#<palcrc>]{_ciByRGBA,_all}.png` where `<crc>`
+is a "RiceCRC32" of the texture's base image **as it sits in RDRAM**. The
+pack targets the 1964tech recompile, so its tdb/offset identifiers are
+recompile-side and not portable to the vanilla texnums. The only portable
+join key is the rice CRC itself — so the port side must be able to *produce*
+the same identifiers from the vanilla ROM.
+
+**Domain solved (after a long 0-hit phase — the LE variant is the trap):**
+
+- The pack's CRCs are **NOT** the `RiceCRC32` you get by porting
+  GLideN64's `TxUtil.cpp` or RT64's `texture_hasher.cpp` as-is: those
+  read `*(uint32*)(src+x)` (little-endian on x86), and that variant
+  produces **0 hits** against the pack on every byte-domain combination
+  (swapped/raw × LE/BE × stride/bpl, 1744 zlib-CI textures).
+- The matching variant is the **GlideHQ / PD-dabs-mod convention**
+  (see `ge-port-reference/perfect-dark-dabs-mod/port/src/texpack.c`):
+  4-bit rotate-carry CRC, **big-endian** 32-bit reads, and a per-row
+  `wordHash` that carries into the row-end XOR
+  (`wordHash = pos ^ BE32(row+pos); crc = wordHash + rol4(crc); …
+  crc += wordHash ^ counter`).
+- Hashed bytes = the base image exactly as RDRAM holds it:
+  1. zlib-CI decode (`texInflateZlib`): ctrl/format/nc-1/nc×2-byte
+     big-endian palette, then `w`,`h`, then rarezip (`11 72` header +
+     **raw** deflate, `wbits=-15`).
+  2. `texAlignIndices` layout: rows of `ceil(nper)` bytes padded to an
+     **8-byte-aligned stride** (nper = w for 8-bit idx, `(w+1)/2` for
+     4-bit).
+  3. `texSwapAltRowBytes` **iff `ctrl & 0x3F` (lod) > 0** (odd rows,
+     32-bit word pairs; row advance `alignedwidth*4` bytes = the pool
+     stride). The recompile's copy has **no `#ifdef PORT` guard** — it
+     swaps on PC too — and the pack was dumped from the recompile, so
+     the swapped domain is the right one for lod>0 textures.
+- The hash's `rowStride` = the **pool stride (8-aligned)**, not the
+  RDP-tile `bpl` formula.
+- ID fields: `fmt` = 2 for all colour-index textures; `siz` = 1 for
+  8-bit indices (RGBA16_CI8/IA16_CI8, image formats 9/11), 0 for 4-bit
+  (10/12). The 4th field (`palcrc`) is the same hash over the first
+  `cimax+1` big-endian 16-bit palette entries — but it is **not needed
+  for the join**: no two pack textures share an image CRC (verified
+  against all 532 CI entries), so the 3-field key `crc#2#siz` is
+  unambiguous.
+- Odd-width CI4 (8 of 1744): `texAlignIndices` writes `ceil(w/ipb)`
+  bytes per row (the C loop `for(x=0;x<width;x+=ipb)`), i.e. a
+  partial last byte, not `w//2`.
+
+**Result on `GoldenEye-007-HD`:** dumper emits 1744 vanilla zlib-CI
+identifiers; importer joins 555 CI pack PNGs → **251 unique keys / 256
+files** written (fan-out to identical-content texnums, e.g. 299/300).
+The 304 unmatched pack CI textures have no vanilla-ROM texnum
+(recompile-side additions); the extension path is joining the pack's
+`ge007.tdb` offsets to the recompile's `imagelist.u.csv`
+(`GoldenEye-007-Plus/imagelist.u.csv`) — out of stage-1 scope.
+Spot checks: tex 4's image CRC **and** palcrc (`5f045394`) both equal
+the pack's own PNG name; written files are valid PNGs (e.g. 0004.png
+320×320).
+
+**Non-CI pack textures** (fmt 0/3/4: IA/RGBA/VP, 4597 entries) are not
+covered: their rice IDs come from a different byte domain (RDP-tile
+bpl, paletteless formats) and from recompile assets — stage 2, with the
+tdb/imagelist join. Model packs: separate stage (ROADMAP #100).
+
+**Tools** (stdlib-only, no machine paths):
+- `tools_pc/texpack/rice_dumper.py <rom> <imagelist.u.csv> <out.csv>` —
+  per-texnum `texnum,crc,fmt,siz,palcrc,w,h`.
+- `tools_pc/texpack/rice_pack_import.py <rice_index.csv> <packdir>
+  <outdir> [packname]` — lays out `<outdir>/<texnum:04d>.png` for
+  `port/src/texpack.c` (D615) to consume.
+
+**In-engine A/B (2026-10-06, feature worktree):** the `GoldenEye-007-HD`
+pack was imported through the D616 pipeline (256 files under
+`data/texpacks/GoldenEye-007-HD/`; `data/` gitignored — pack PNGs are
+game content and stay out of the tree), `Video.TexturePack` set in
+`ge007.ini`, `-level_09` runs with `GE_QUITFRAME`: the log shows the
+substitution firing for real (13 decodes: 0315/1024 at 2048×2048,
+0893/0901/0915 at 1024², …) with a clean exit. `GE_PCDUMP` A/B
+captures at the same frame stem (vanilla vs packed): identical
+camera/HUD; the packed run shows the HD grain/detail on the
+corridor's wall and floor surfaces, the vanilla run flat. (Launch
+gotchas on a fresh worktree: `data/` needs the `pcmodels-`/`pccg-`
+asset sidecars and `C:\msys64\mingw64\bin` on PATH for SDL2.dll —
+known launch requirements, not pack issues.)
+
+## D617: The HD pack's `ge007.tdb` is the emulator's full per-draw key list — non-CI rice keys are per draw tile, so the join needs display-list tile parameters (ROADMAP #100, rice-pack stage)
+
+**Status:** OPEN 2026-10-06 — investigation landed, plan written
+(`docs/dev/TEXPACK-RICE-DRAW-PLAN.md`); no code change yet. Tooling-only,
+`feature/texpack` worktree.
+
+**What this corrects in D616.** D616 assumed the pack targets a recompile
+whose texnums are unreachable, and treated the pack's PNG filenames as the
+join target. The pack page says otherwise: it is a **GLideN64 HTS pack for
+emulators** (Project64 + mupen64plus; "HTS file goes to:
+Project64/Plugin/GFX/cache"), and `ge007.tdb` is the **emulator-side
+registry of every texture key**, 35517 lines, of which the 2046 pack PNGs
+are a small subset.
+
+**Findings.**
+
+1. **Join against the tdb, not the PNGs.** Parsing the tdb's 2567
+   non-CI keys (`GOLDENEYE#<crc>#<fmt>#<siz>_all;WxH`, hex upper-case,
+   `_all` suffix must be stripped before splitting on `#`) and hashing the
+   whole stored texture with the D616 recipe (`rice_hq` BE variant over
+   pool bytes at decode dims and pool stride) yields **9 hits** where the
+   PNG-filename join yielded **0**. The 1491 non-CI PNGs are mostly added
+   HD content (Effects/Explosion ×325, Smoke ×312, Gunbarrel ×299, UI
+   letters, character hacks) — they are not vanilla replacements, which is
+   why the PNG join is empty.
+2. **The recipe is confirmed correct**, not merely close: for the 9 hits
+   the tdb's `;WxH` equals the decode dims exactly, and the fmt/siz map
+   (`TEX_GBI_FMT`/`TEX_GBI_SIZ`) and the pool-stride formula agree with
+   `texGetLineSizeInBytes(tex,0)*8` in `src/game/tex.c` (the emulator's
+   `line<<3`).
+3. **Why 9/953 and not ~953**: the tdb carries ~2.7 keys per vanilla
+   texture. GLideN64 hashes **per draw tile** —
+   `src = RDRAM + tileAddr + ul_t*bpl + ((ul_s<<siz)+1)>>1`,
+   `RiceCRC32(src, tile.width, tile.height, fmt<<8|siz, bpl)`,
+   `bpl = tile.width<<siz>>1`, `rowStride = tile.line<<3` — and most GE
+   draws set a display-list `G_SETTILE` whose width/height/`ul_s`/`ul_t`
+   differ from the stored texture (sub-rectangles, tiled draws, repeats).
+   `bpl` (the inner word-walk extent) and `rowStride` (the row advance)
+   are different values for those draws.
+4. **Brute force is not the answer.** Exhaustive `(w,h,stride,offset)` and
+   BE/LE/swizzle/nibble-swap/decoded-pixel sweeps over the strongest
+   content pairing (texnum 2214, I4 128×48, key `1478129A`) score 0 — the
+   tile parameters must be read from the display lists, not searched for.
+   The C oracle for the ROM-side decode is also not the unblocking step:
+   the pool bytes are already content-verified against the pack PNG.
+
+**Next step** is the display-list walk in the plan doc (reuse
+`tools_pc/d43_gdldump.py` / `tools_pc/bg_gdl_census.py` framing); the tdb is
+the oracle for validating the resulting key set before touching the pack.
+
+## D618: The community HD pack's non-CI keys are per-draw rects that are partly unreachable from N64 tile state (440x1 strips), and a rect key cannot land in the texnum-keyed pack format — the rice-pack route stops here (ROADMAP #100, rice-pack stage)
+
+**Status: STOPPED (design decision, 2026-10-06) — the display-list walk in
+`docs/dev/TEXPACK-RICE-DRAW-PLAN.md` is not worth running.** Measured, not
+assumed; all numbers below are from `scratch/rice_domain_probe*.py`,
+`scratch/content_join_probe.py`, `scratch/ci_faithfulness_probe.py` (local
+analysis, not committed).
+
+**Setup.** Re-tested D617's diagnosis on the GoldenEye-007-HD pack
+(`ge007.tdb`, 35517 lines) before spending the plan's work.
+
+**Findings.**
+
+1. **The tdb's `;WxH` field is a per-draw rect, and some rects cannot be
+   N64 tile state at all.** Non-CI key dims: `64x64` ×623, `16x16` ×429,
+   `440x1` ×301, `64x32` ×187, `95x32` ×148, `65x65` ×84, `54x54` ×81,
+   `32x32` ×79, `128x47` ×56, `8x8` ×49, `32x64` ×48, `96x80` ×40. None of
+   440/95/128x47/96x80 exist in `imagelist.u.csv`. A `440x1` I8 rect is
+   440 bytes/row, over tmem's 128-byte pitch — so those 301 keys are
+   **recompile-side (RT64) textures, not loadable tile state**; no display-
+   list walk over the vanilla ROM can produce them. ~1/8 of the non-CI key
+   set is unreachable by construction, and the rest is per-draw tiling.
+2. **The byte domain is not recoverable by search.** ~100 domain variants
+   (pool / pool+N64 alt-row swap / decoded RGBA32 / decoded RGBA16, BE and
+   LE word reads, aligned / packed / `w*4` strides, RGBA/ABGR/ARGB/BGRA
+   orders, alpha = source/opaque/zero) over the 604 dim-matching candidates:
+   **0 hits**. The 9 whole-texture hits from D617 are coincidences (texnums
+   2085–2100, 2 distinct CRCs).
+3. **Content-join is not a workaround.** Downsampling pack PNGs to vanilla
+   dims and scoring mean-abs-diff over RGBA gives best scores 8–20 with
+   margins <3 against 200+ same-(fmt,siz) candidates — the pack's HD art is
+   a rework, not a faithful upscale, so it does not discriminate. (The
+   near-zero diffs seen earlier were a channel-count artifact of a raw-
+   length probe, not a match.)
+4. **The 256 entries we do emit are semantically sound.** `rt64.json`:
+   `defaultOperation: "stream"`, `operationFilters: []`, two `shiftFilters`
+   (`UI\Checkmark\*`, `UI\Crosshair\*` → `half`) — entries are straight
+   replacements, not masks. Of the 256 emitted: 199 color+opaque, 35
+   color+alpha, 22 grayscale (legitimate I/IA sources). Pack PNG dims are
+   exact integer multiples of the tdb rect (64x/32x/16x/8x).
+
+**The architectural blocker (why the walk would not finish the feature).**
+Even with correct per-draw keys, a rect key names a **sub-rectangle of a
+texture, drawn tiled per draw**. Our pack format (`data/texpacks/<name>/<texnum>.png`,
+D615) replaces a **whole texture**. Dropping a `95x32` tile's HD art at the
+parent texnum changes every draw that uses that texture, not just the one
+tile. Consuming this pack needs a format extension (rect-keyed entries:
+texnum + `ul_s,ul_t,w,h`, per-draw selection) — a second feature, not a
+missing step.
+
+**Decision / what ships instead.** HD + custom texture support is the
+verified texnum path: dumper → authoring (upscale or user art) →
+`data/texpacks/<name>/NNNN.png` → D615 A/B. Community HTS packs stay
+unsupported for non-CI content; the CI half (251) already imports. Optional
+later nicety, not content: the PD dabs-mod runtime rice index
+(`texpackBuildRiceIndex`/`texpackRiceLookup`) so whole-texture rice packs
+load with no offline step — it scores the same 251+9 on this pack, so it is
+architecture, not coverage.
+
+## D619: The community HD pack's remaining 1790 PNGs are blocked by four independent causes (recompile-side keys, wrong hash domain, rect-vs-whole-texture format, content outside the identity space) — feature status written up (ROADMAP #100)
+
+**Status: WRITTEN UP 2026-10-06 — `docs/dev/TEXPACK-STATUS.md` is the
+current-status read for #100; this entry is the evidence for the blocker
+list.** Extends D618 (which stopped the rice route) with the brute-force
+negative and the pack's own content taxonomy.
+
+**Setup.** Question: can a *full* HD import be launched from the GoldenEye-007-HD
+pack (2046 PNGs)? Measured, not assumed.
+
+**Findings.**
+
+1. **Brute-force rect join closes the non-CI route without a display-list
+   walk.** The tdb gives each key's rect dims, so enumerate every
+   sub-rectangle of every vanilla non-CI texture at those dims and hash the
+   pool bytes with the GLideN64 recipe (`bpl` from the rect width, row
+   advance = the source pool pitch, word-offset term rect-relative). Result:
+   **14.6M positions, 0 hits**, and 0 for the two other plausible models
+   (row advance = `bpl` contiguous-tile copy; absolute word-offset term).
+   Combined with D618's ~100 whole-texture domain variants (0 hits), the
+   non-CI keys are not derivable from vanilla-ROM bytes by any model tried.
+2. **The pack's own folder taxonomy says the rest is not texture-replacement
+   content at all:** `Effects` 734 (Explosion 339, Smoke 326, Death 40, …),
+   `UI` 558 (Gunbarrel 299, Letters 208, Crosshair 27, Ammo 19), `Areas/<Mission
+   NN - Name>` 481, `Hacks/<Mario Characters v3.17>` 264, `Objects/Weapons` 9.
+   `UI` is in-exe C-array art the registry never sees (D615 limitation); `Hacks`
+   are character-model swaps = model packs, the other half of #100. So the
+   ceiling on this pack is ~1200 of 2046, and only through a level-scoped
+   content join (per-level `GE_TEXNUMDUMP` active-texnum sets ∩ the tdb's
+   `(fmt,siz,WxH)`, then content-match with a margin threshold) — not yet
+   measured for discriminative power.
+3. **Four independent blockers, in severity order** (full detail in
+   `docs/dev/TEXPACK-STATUS.md`): **B1** keys name draw rects, not textures
+   (`440x1` ×301 exceeds tmem's 128-byte pitch → recompile-side, unreachable
+   by construction); **B2** the non-CI hash domain is the recompile's
+   converted bytes, not the ROM's pool bytes; **B3** a rect key cannot be
+   applied by the whole-texture `NNNN.png` format (needs a rect-keyed format
+   extension + per-draw selection); **B4** most entries are outside the
+   engine's identity space (HUD in-exe art, model swaps).
+
+**Landed/verified for the record:** 256 of 2046 import (251 zlib-CI joined
+by rice CRC + 9 coincidental non-CI); the texnum path itself (D615) is
+A/B-verified. Owed on that path (shippable checklist): branch merge, F10
+overlay row for `Video.TexturePack`, in-exe image registration, wrap period,
+upload-buffer size ceiling, first-use stall, pack manifest, region-tagged
+packs, user-facing authoring walkthrough.
+
+## D620: the HD pack's non-CI keys hash the *pack's own* re-encoded content — no vanilla/recompile byte domain produces them; the pack→texnum join must come from external signals (level folder + tile geometry). The recompile-side domain B2 named is actually measurable, and B2/B4 are refined, not overturned (ROADMAP #100, rice-pack stage)
+
+**Setup.** D619 left B2 ("the non-CI hash domain is the recompile's bytes")
+on an *unmeasured* recompile side. This session had the whole recompile
+side local: the `GoldenEye-007-Plus` source tree (its `imagelist.u.csv`,
+2698 rows, offset-aligned with vanilla), its image build docs
+(`scripts/IMAGE_BUILD_SYSTEM.md`), the 1964 GEPD bundle ROMs, and the two
+xdelta patches. Measure every remaining byte domain before accepting B2.
+
+**Findings.**
+
+1. **The xdelta "plus" ROMs are not usable as a measurement domain.**
+   `xdelta3 -d` (v4 *decode* — the patches carry no xdelta3-applyable
+   stream; only the output length is honoured) of
+   `goldeneye_007_plus(.xdelta|_v2)` onto the 12 MB vanilla base yields a
+   **32 MB** ROM differing from the base in 98 % of its first 12 MB —
+   another layout/endian than any of the GEPD bundle's 12 MB ROMs
+   (`007 - GoldenEye (USA).n64`, sha1 `7dd376e9…`, 95 % different from
+   vanilla, same size). Image bytes at the (shared) `imagelist.u.csv`
+   offsets in **all three** ROMs parse as no GE bitstream under any
+   ctrl-offset × bit-order × zlib/non-zlib interpretation (brute-forced
+   header scan: 0 valid fmt/nc/w/h). Every earlier "recomp byte" probe ran
+   on the corrupt xdelta output — its "2283 undecodable" is void. The
+   *correct* recompile-side byte set is inside the recompile tree:
+   `assets/images/combined/combined.bin` / `assets/images/split/*.bin`
+   (per its `IMAGE_BUILD_SYSTEM.md`, byte-perfect against the vanilla
+   region: sha1 `044fca472bf6…`), i.e. for untouched images, identical to
+   the vanilla ROM region — a domain D619 already measured (0 hits).
+2. **The pack's keys hash pack content; no byte domain on our side can
+   produce them.** Vanilla non-CI keys (953, from the verified
+   `rice_nonci.py` pipeline — decoded pool bytes, n64-swapped when
+   lod>0, rice_HQ CRC, `scratch/van_nonci_keys.csv`) hit **0** of the
+   tdb's 2567 non-CI keys. The pack's own 1491 `_all` keys
+   (I8×573 / IA8×389 / RGBA16×343 / I4×136 / RGBA32×41 / IA4×9) hit 0 of
+   the 953. The 553 `ciByRGBA` entries carry palcrcs (541 non-`$`) that
+   match a vanilla palCrc in only **3** cases → the pack **regenerates
+   palettes**, so even the CI-side palette channel of its keys is
+   pack-side. Non-CI/CI-by-RGBA keys are hashes of 1964tech's
+   re-encoding of HD art; a join has to come from signals *outside* the
+   pack: (a) level folder ↔ the level that draws the texnum, (b) tile
+   geometry, (c) elimination among a level's texnums after the CI-joined
+   siblings are removed.
+3. **The scale factor is wild, so a dimension bijection is dead.** Over
+   the 257 confirmed CI-joined pairs (251 keys, fan-out included) the
+   pack/vanilla dim ratio is 4×–128×: 32× ×135, 64× ×83, 16× ×31, 128×
+   ×6, 8× ×1, 4× ×1. But every joined pair sits in its *correct* level
+   folder (257 across 21 folders, e.g. texnums 423/240/1193/1258 in
+   `Areas/Mission 01 - Dam`) — the folder→level mapping is a working
+   signal, and D619's "unmeasured level-scoped join" should be formulated
+   as *folder → level's drawn-texnum set (per-level GDL census) +
+   elimination + tile-geometry scoring*, not a dims match.
+4. **B4 narrowed.** Image-ID sprite art (explosion/smoke/gunbarrel-style
+   banks) loads through `texLoad`/`texLoadFromTextureNum`
+   (`front.c:4964`, `image_bank.c:327`) → **already inside the registered
+   texnum path** (D615). D619's "822 PNGs in UI/Hacks are outside the
+   identity space" therefore applies only to (i) in-exe C-array art
+   (rareware logo, font echardata) and (ii) `Hacks` (character-model
+   swaps = model packs). Owed: one `GE_TEXNUMDUMP` pass over the
+   title/menu + an effects-heavy level to confirm the sprite/UI texnums
+   appear (cheap, closes (i) vs (ii) empirically).
+
+**Decision.** B2 is rewritten: "pack keys hash pack content; an
+external-signal join is required" (not "hash-domain mismatch to fix").
+B4 narrowed per 4. Next experiments, in order: (1) `GE_TEXNUMDUMP` on
+title/menu + effects-heavy level → registered-texnum confirmation;
+(2) folder→level bijection from the 257 joined pairs + a per-level GDL
+texnum census → measure the elimination ambiguity for the 481 `Areas` +
+734 `Effects` PNGs before committing to the content-join machinery.
+
+## D621: the PD dabs-mod texture-pack notes mine — the HD-pack route stays texnum-keyed; the PD port's *key* layer transfers nothing (its keys hash ROM bytes we hold; this pack's keys hash 1964tech's build, D620), but its *format* layer is a ready fix list; plan lands
+
+**Setup.** "How did the PD PC port get HD texture support, and why can't we
+adapt that?" — answered by reading the dabs-mod tree's
+`CLAUDE-notes/texture-packs.md` in full (the PD PC port fork that ships
+the PD Plus HD packs, 3395 images).
+
+**Findings.**
+
+1. **The PD port's HD support is the *same architecture* we have.**
+   `texpack.c` indexes `texture-packs/<name>/NNNN.png` by the port's own
+   texture number, substitutes at `import_texture()`, decodes off the
+   render thread, authors from an in-game F7 dump. The PD Plus HD pack
+   was authored **natively** that way — no key join exists to solve.
+   Our D615 system is this system.
+2. **The PD port's *emulator-pack* layer is a key-domain trick, and it
+   transfers nothing to our pack.** For Rice/GLideN64/1964tech
+   artifacts it **recomputes the Rice checksums itself, over the ROM
+   bytes it holds** (glyphs: 32 rows × 16 bytes at the 8-byte stride,
+   "exactly one variant matched"), then matches pack records
+   (`texpackIndexHtc`, `.htc`/`.dat` ingest). That works because PD's
+   asset pipeline reads the stock ROM at startup — the pack's key domain
+   *is* the ROM's domain. This HD pack's keys hash 1964tech's
+   re-encoded build (D620): there is no byte stream of ours to
+   recompute from. Same texnum architecture, different key domain —
+   the plan keeps the texnum route and drops the key route.
+3. **The *format* layer is a ready-made fix list for our importer**
+   (adopted as Phase A of `docs/dev/TEXPACK-PLAN.md`): `gfx_pad_replacement()`
+   (pack image = tile, not the padded 8-byte row — 278/3395 of the PD
+   pack were "stretched" by exactly this); `bottomup.txt`/`ext_tex`
+   row-order markers (rice packs are N64-row-order, must not flip);
+   `gfx_replacement_alpha()` (opaque replacement standing in for an
+   alpha texture gets repaired alpha — the PD notes describe our exact
+   I8 failure: light beams "a solid grey sheet, every smoke puff a
+   square"); F8/F9/F10 pack keys; worker-thread decode + kept store.
+   Our decision: bake pad/alpha into the **authoring tools**
+   (`rice_pack_import.py` emits padded, right-way-up, alpha-repaired
+   `NNNN.png`) so the port stays format-agnostic; keep the
+   in-port fallback for hand-made packs.
+
+**Decision.** Plan: `docs/dev/TEXPACK-PLAN.md` — Phase A (make the
+texnum path correct/shippable: pad contract, alpha repair, F10 row,
+stall, manifest, merge), Phase B (measure the geometric join: B0
+sprite-bank `GE_TEXNUMDUMP` confirmation, B1 folder→level table, B2
+per-level GDL census, B3 ambiguity gate, B4 content scorer, B5 review
+viewer), Phase C (land the join as `NNNN.png` + per-level A/B). Next
+task: B0.
+
+## D622: B0 sprite-bank confirmation — the `Effects`/`UI` sprite-bank texnums register and draw, so those PNGs stay in the join scope; the unregistered residue is exactly the known in-exe art; Phase B continues to B1–B3
+
+**Setup.** Phase-B step B0 of `docs/dev/TEXPACK-PLAN.md` (ROADMAP
+#100, plan D621): confirm the HD pack's `Effects/`
+(Explosion/Smoke/Death) and `UI/` (Gunbarrel/Crosshair/Ammo)
+sprite-bank texnums register through the texnum hook and draw, so the
+external-signal join (D620) can reach them — otherwise those ~1290 PNGs
+move out of scope and the ceiling drops. Two `GE_TEXNUMDUMP=1
+GE_TEXDUMP=1` runs, human-driven (the `GE_INPUTSCRIPT` headless attempt
+burned most of its level time in the intro cutscene — scripted combat is
+not reliable yet, human played the runs): (a) no level flag — front-end
+menus (title → mode select → 0100 → 0200, then the Dam level loaded);
+(b) `-level_09` with combat (firing + kills). Evidence in
+`scratch/b0/` (gitignored, regenerable): `texnumd_frontend.log`
+(445 lines / 377 unique texnums, 521 texture dumps),
+`texnumd_level09.log` (335 lines / 321 unique, 316 dumps), the PPM/RGBA
+dump sets, labeled contact sheets (`fe_*.png`, `lvl09_*.png`) and zoom
+sheets.
+
+**Findings.**
+
+1. **The `Effects` sprite-bank texnums register and draw.** The
+   explosion/smoke sprite banks on `-level_09` are texnums
+   2081–2196: grey smoke puffs (2086–2098), white flash discs / smoke
+   billows (2108–2112, 2176–2196), yellow/orange spark and flash
+   sprites (2119, 2128, 2157–2160), white crescents/dots (2171,
+   2177–2180). Every one of these appears in
+   `scratch/b0/texnumd_level09.log` (registered at `texLoad`) and was
+   drawn during the combat run (texnum-named dumps exist).
+2. **The `UI` crosshair is a registered texnum.** 2236 = the red
+   targeting reticle — registered and drawn on `-level_09`.
+3. **Front-end art is registered.** Mode-select icons 2194–2196,
+   mission-select photos 2552–2553 (128x64) and 2578–2598 (68x44),
+   agent portraits 2504–2508 (32x64 CI8), the "CLASSIFIED /
+   CONFIDENTIAL / EYES ONLY" roll 2618–2628 (95x32 CI8 — the pack tdb's
+   `95x32` rect keys now read as this game image geometry, D618),
+   waveform/cube/arrow sprites 2214–2225, 2188–2193.
+4. **The unregistered residue is exactly the in-exe C-array art
+   already out-of-plan (D619):** the echardata font glyphs (unnamed
+   `tNNN_8x7`–`tNNN_8x12` dumps, a–z/digits) and the 15 fire-particle
+   DL images (`fireNN_16x14`, D219). Nothing else unregistered was
+   observed.
+5. **`UI/Gunbarrel` is not a sprite-bank class.** GE renders
+   first-person weapons as textured 3D models, so the pack's 299
+   `Gunbarrel` PNGs are gun *model* textures — ordinary registered
+   texnums scoped to the level(s) that equip the weapon, joinable by
+   the same level-scoped route as `Areas`/`Objects`. Same for the
+   in-HUD art: `UI/Letters` (208) and `UI/Ammo` (19) are the in-exe
+   font/glyph art (finding 4) and stay out of plan. The
+   `Effects/Death` sub-class (40) was not visually isolated but is the
+   same sprite-bank mechanism (chrobj effect banks load via `texLoad`).
+
+**Verdict — B0 PASS.** The `Effects`/`UI` classes stay in the join
+scope; the ~1200 ceiling stands until B3 measures it. Along the way:
+the first dump run produced a 0-byte `texnumd.log` — the log's `FILE*`
+was buffered and the force-killed dump run lost it on exit;
+`port/src/texpack.c` now flushes after every line (port-layer fix, no
+game-code touch).
+
+**Next.** Phase B1 (folder→level table), B2 (per-level GDL texnum
+census), B3 (candidates-per-PNG ambiguity report + gate), per the plan.
+
+## D623: Phase B1–B3 measured — the folder→level mapping holds (241/244 Areas with the model pool), model DLs carry G_NOOP texnums, and the B3 ambiguity gate fails: median 104 candidates/PNG → B5 human-in-loop for the geometric tier
+
+ROADMAP #100, `docs/dev/TEXPACK-PLAN.md` Phase B (B1 folder→level, B2 per-level GDL census, B3 candidates-per-PNG ambiguity report + gate). Tooling only: `tools_pc/texpack/level_census.py`, `model_census.py`, `ambiguity_report.py` (+ `scratch` CSVs). No port C, no game code.
+
+**B1 — folder→level verified.** The 21 pinned folders (D620's 257 CI-joined pairs) extend to the pack's 15 `Areas/Mission NN` folders via `kSoloLevels` (`port/src/main.c`) + the `bg.c` levelinfotable: Dam 33, Facility 34, Runway 35, Surface 36 (+Surface2 43), Bunker 09 (+Bunker2 27), Silo 20, Frigate 26, then a constant +2 mission offset (Statue 22, Archives 24, Streets 29, Depot 30, Train 25, Jungle 37, Caverns 39, Aztec 28). Re-derived the 257-pair join with folder attribution (still 21 folders / 257 pairs — D620 stable). Against the bg-only census, 173/257 texnums (67 %) appear in their mapped level's bg DLs; the misses are model/prop/weapon textures (e.g. KF7 870/887, Mines 778–942, Dam 685–688) — adding the model pool (below) lifts containment to 241/244 (98.8 %); the 3 residual misses (279, 2473, 316 — one each in Facility/Surface/Bunker) are zlib-CI images that no static G_NOOP pool draws (shared-pool or cutscene art — still joinable, just not statically verifiable).
+
+**B2 — census, extended to model segs.** `level_census.py` walks the 17 bg segments (15 missions + Bunker2 + Surface2) and extracts texnums from G_NOOP words (`w1 & 0xFFF` = LOD texnum, `(w1>>12) & 0xFFF` = DETAIL second texnum, `tex.c:919`) → `scratch/level_texnum_census.csv` (1442 rows / 930 unique texnums; 412 without vanilla dims). New fact: **model display lists carry the same G_NOOP texnum convention** — `GproximitymineZ` → 944/945, `PlandmineZ` → 2469/2470, and 944/945 are inside the pack's `Objects/Weapons/Mines` joined range. `model_census.py` scans all 510 model segs (raw-deflate behind the 0x1172 header) → `scratch/model_texnum_census.csv` (3389 rows / 1462 texnums; 3314 in the image list). Model texnums are global (a model segs into every level that instantiates it), so the candidate pool for a level-scoped PNG is *that level's bg set* ∪ *model pool* ∪ *sprite bank* (B0 dumps), minus the 256 already-joined.
+
+**B3 — the gate fails (geometric-only).** `ambiguity_report.py` scores every in-scope pack PNG (2045) against its pool with class match (`ciByRGBA` ↔ rice-CI texnum) and the D620-learned scale set — the 251 joined pairs use power-of-two upscale factors (32×/64× dominate; 4/8/16/128 occur), so a candidate must be an *exact* pow2 multiple in both axes. Result (ex-Hacks 1781 PNGs; the 264 `Hacks/Mario` are pack-original fan content — out of join scope by design, though their dims do match character model textures):
+
+| tier | ex-Hacks count | share |
+|---|---|---|
+| 0 candidates | 515 | 29 % |
+| 1–3 (auto) | 44 | 2 % |
+| 4–20 (scorer-friendly) | 60 | 3 % |
+| >20 | 1162 | 65 % |
+
+Median **104** candidates/PNG → the plan's gate (`≤~3` auto / `≤~10` scorer / else human) lands on **B5 human-in-loop** for the geometric tier. The zero tier splits as predicted by D622: `UI` 454/558 zero (Letters+Ammo are the in-exe echardata fonts, never registered — exactly out of plan), `Effects` 40, `Areas` 21 (model textures without vanilla dims in the 405-dim non-CI fill), `Objects` 9. The >20 tier is dominated by the 32×32 CI class (1007 rice texnums) matching any 1024×1024 PNG at 32×. The `joined` set is derived from pack keys (RiceCRC32 ∩ rice census = 256 texnums, D616/D620-stable); the first report build wrongly subtracted the whole 1744-row rice census (100 % zeros for the CI class) — fixed before these numbers.
+
+**Verdict.** The external-signal join is *verifiable* (folder→level + model pool = 98.8 % containment of the 257 known pairs) but **not discriminative geometric-only**: 65 % of in-scope PNGs have >20 geometric candidates and 29 % have none. Per the gate, Phase B proceeds to **B4 (content scorer)** for the >20 tier and **B5 (human review)** for the 0/low tiers — or the ceiling is reset to the 104 auto/scorer-friendly PNGs (44+60). Decision owed: scorer budget (1162 PNGs × ~100 candidates each) vs. human tail vs. both. Evidence: `scratch/join_ambiguity.csv` (per-PNG candidates), `scratch/level_texnum_census.csv`, `scratch/model_texnum_census.csv`, `scratch/b0/folder_texnums.json`.
+
+## D624: B4 content scorer built + tuned — the structural RGB-NCC scorer (dither-blurred, palette-invariant) beats CLIP on this pack: rank-1 56 % vs 33 % on the 257 ground-truth pairs; the GT-tuned auto-accept tier (margin ≥ 0.10) is 100 % precise on GT; the pipeline produces the human queue (189 auto / 1341 vision-pending / 515 out-of-scope)
+
+ROADMAP #100 Phase B4 (`docs/dev/TEXPACK-PLAN.md`), the decision committed 2026-10-07 (512e6d57 + 95d38637): replace the B3 geometric-only gate with a 5-stage AI-scorer pipeline — geometric prefilter (D623's `join_ambiguity.csv`) → content rank → GT-tuned auto-accept → vision judge (agent contact sheets) → human queue for disagreements. Tool: `tools_pc/texpack/content_scorer.py` (subcommands `rank` / `tune` / `verdicts` / `apply`). Stop point honoured: the human-queue artifacts are produced; Phase C was not started.
+
+**Scorer A/B (measured on the 255 ground-truth pairs in candidate scope — 256 known pairs, D620; 1 pair's true texnum has no geometric candidates).** The GT set is the right tuning instrument: these are *known-correct* pack-PNG → vanilla-texnum pairs, so rank-precision and the auto-accept margin are measurable without a human.
+
+| scorer | rank-1 / 255 | rank-≤5 / 255 |
+|---|---|---|
+| CLIP ViT-B/32 (native pack scale) | 70 (27 %) | 136 (53 %) |
+| CLIP ViT-B/32 (pack → vanilla-dims LANCZOS) | 85 (33 %) | 153 (60 %) |
+| CLIP ViT-L/14 (scale-matched) | 84 (33 %) | 141 (55%) |
+| grey NCC, dither-blurred | 138 (54 %) | 171 (67 %) |
+| **RGB 3-ch NCC, dither-blurred (adopted)** | **143 (56 %)** | **170 (67 %)** |
+
+The **structural scorer wins decisively** and the result is interpretable: the pack is HD *redrawn* art with regenerated palettes, while the vanilla side is 15-colour dithered N64 art — a large perceptual domain gap that hurts a learned semantic embedding (CLIP), whereas a downscale-to-vanilla-dims + mean-centred per-channel normalised cross-correlation with a 1/2× LANCZOS dither-blur on both sides is invariant to palette regeneration (the D620 hue problem) and only needs matching *structure*. CLIP is retained as `--scorer clip` for A/B, not deleted. Both sides' dither-blur is the load-bearing step (grey NCC without blur: 51 % rank-1; with blur: 54–56 %).
+
+**Auto-accept margin (tuned on the same 255 GT pairs, structural scorer).** margin = score(true) − score(runner-up):
+
+| threshold | auto tier | precision on GT |
+|---|---|---|
+| 0.00 | 163 | 89.0 % |
+| 0.02 | 132 | 100 % |
+| 0.10 | 97 | 100 % |
+| 0.20 | 61 | 100 % |
+| 0.30 | 40 | 100 % |
+| 0.40 | 23 | 100 % |
+
+(margin percentiles: p10 −0.335, p50 0.053, p90 0.369). The 100 %-precision region extends down to t≈0.02, so a 0.20 threshold (24 % of GT) is over-conservative. **Recommended t = 0.10** — 100 % GT precise, 38 % GT coverage; rows above it auto-accept, the rest route to the vision judge. Note the precision numbers are *on the 255 GT pairs* (the known-correct set); the GT pairs skew toward "easy" matches (they were CRC-joined), so the non-GT tail will be noisier — the vision-judge stage exists exactly for that, and a vision "none" on an auto row is the escape hatch (the auto tier is a *routing* decision, not a proof).
+
+**Pipeline output (`verdicts --threshold 0.10 --vision`), 2045 pack PNGs:** 189 auto (47 geometric n_cand≤3 + 142 margin≥0.10), **1341 vision-pending** (one contact sheet each — pack + top-5 structural candidates, labelled with NCC sims — under `scratch/join_review/`, plus the `answers.csv` template), 515 out-of-scope (the D623 zero-candidate tier, dominated by the in-exe `UI` fonts). 1341 splits as 17 n_cand≤15 (top-5 ≈ the whole candidate set, most vision-resolvable) vs 527 with >40 candidates (top-5 is a weak hint there; most will answer "none" and land in the human queue). `apply` merges filled answers: an on-top-5 pick = vision verdict; a "none"/off-list pick = **human queue** (`scratch/join_review/queue.csv` + `queue/` sheets for the maintainer) — verified end-to-end on a 3-row sample.
+
+**Tooling notes.** Vanilla renders: the B3/D616 decode path (zlib-CI + non-CI, N64 alt-row swap for lod>0, 5551 palette) verified against the pack's own CRC-joined PNGs (e.g. texnum 294). Caches: `scratch/clip_{tex,pack}_cache.npz` (CLIP, optional) and `scratch/ncc_van_cache.pkl` (vanilla NCC vectors, ~0.3 s to load; a full `rank` pass is ~90 s, ~20 s/variant of GT tuning with cached decodes). One bug caught in testing: the struct `rank` writer initially unpacked `(texnum, score)` pairs as `(score, texnum)` — every `margin` came out as a texnum-difference (~−425), silently zeroing the margin auto-tier (a wrong "960 auto" count); caught because the CSV columns were eyeballed against a known row before verdicts ran.
+
+**Status: B4 BUILT + TUNED, stop point reached.** The human queue exists (1341 contact sheets + template); judging the 1341 vision-pending sheets (agent or maintainer, batchable) and running `apply` to finalise `queue.csv` is the next step, then B5 review / Phase C (out of scope here, per the drop-in prompt). No port C, no game-code changes.
+
+
+**Addendum 2026-10-10 (auto-accept hygiene, `content_scorer.py verdicts`):**
+a row is never auto-accepted when (a) its folder starts with `Hacks/` or
+contains `Fan Translations` (now `out-of-scope`), (b) the pack image's
+class disagrees with the top candidate's live GBI format class (`ciByRGBA`
+-> CI only, `_all` -> non-CI only; unknown candidate -> disagree), (c) the
+top-two margin is below the threshold (the old "<= 3 candidates" shortcut
+now applies only to a single candidate), or (d) the same texnum would be
+auto-assigned to more than one pack image in the same folder (all such rows
+demote to `vision-pending`). Pure helpers (`auto_eligible`,
+`demote_duplicates`, `class_agrees`) checked offline on a synthetic list;
+the `apply` subcommand and scratch data were not touched. The 189-auto
+figure above predates these rules and will drop on the next `verdicts` run.
+
+## D625: texpack A5 — downscale-to-GL-max (separable LANCZOS3) instead of the D615 vanilla fallback, plus first-use decode-stall metering — a pack's 4K art now renders on low-end GPUs instead of silently dropping to the vanilla texture; worst-frame decode stall is attributable per frame
+
+ROADMAP #100 Phase A5 (`docs/dev/TEXPACK-PLAN.md`). Two changes, port-only (`port/fast3d/gfx_pc.cpp`, `port/src/texpack.c`, `port/include/texpack.h`):
+
+**Downscale-to-GL-max.** A5 size census: 12 of 256 community-pack files are 2048/3072/4096 on the long side — over the GL max of low-end GPUs (and over the 8K-capped upload buffer on nothing). Before D625, the D615 guard dropped such files to the vanilla texture, which on a low-end GPU silently kills the HD look for exactly the pack's hero art. Now: the PNG is already decoded RGBA, so one separable LANCZOS3 resize (radius 3, scale-normalised, weight-renormalised at edges) into a lazily-grown `dw x sh` work buffer yields the largest size the GPU can hold; the result goes through the existing texture cache (one-time per file). The downscale output is `<= max^2 x 4 = tex_upload_buffer_size` by construction, so the only vanilla fallback left is an OOM'd work buffer or a degenerate GL max < 2 (both logged, at most 8 lines each). Non-downscaled images still `memcpy` straight into the upload buffer (the D615 path, unchanged). `max_tex_size_cached` is used only by the texpack path, so vanilla uploads are unaffected. `GE_FAKEMAXTEX=<n>` (registered in `docs/dev/GE-ENV-PROBES.md`) caps the effective ceiling so the low-end path is testable on a high-GL-max machine.
+
+**First-use stall metering.** The PNG decode is synchronous on the render thread (under `g_lock`), so a first-use import's cost is exactly the time in `texpackDecode`. New counters (render-thread owned, no extra lock): total/worst-file decode ms, per-frame accumulation committed at a `gfx_start_frame` hook (`texpackFrameStart`, inert unless a pack is selected), evictions (FIFO pressure). Summary line every 16th decode and every decode over 5 ms, `fflush`'d (D622-class force-killed runs must not lose it to stdio buffering).
+
+**Status: BUILT, not yet A/B-verified** — the downscale path needs a `GE_FAKEMAXTEX` run on a real pack + a low-end (or emulated) GPU pass; the stall meters need one pack run to read the first-use spike shape. **Label note: D621–D625 on `feature/texpack` collide with the mainline allocation (main's D621–D625 are the Deck double-advance / stray-polygon / Surface-2 / cursor / rocket findings); the branch keeps its local labels and they are renumbered to the next free numbers at land time (the branch forked before mainline claimed that range).**
+
+
+## D626: Windows DPI awareness was never declared — the hint sat behind PD's `PLATFORM_WIN32`, which this port never defines, so scaled displays got a stretched logical-size surface
+
+**Status:** FIXED 2026-10-10 (`port/fast3d/gfx_sdl2.cpp`), ROADMAP §4 "Windows display scaling" row.
+
+**Symptom.** On a 3840x2160 display at 125 % Windows scaling, fullscreen rendered a 3072x1728 surface that Windows stretched (soft picture); the maintainer's v0.5.0 4K captures were all 3072x1728. Workaround that worked: `SDL_WINDOWS_DPI_AWARENESS=permonitorv2`.
+
+**Cause.** `gfx_sdl_init` set `SDL_HINT_WINDOWS_DPI_AWARENESS` only under `#if defined(PLATFORM_WIN32)` (inherited from the PD port) and only when HiDPI was disabled. `PLATFORM_WIN32` is defined nowhere here (`port/include/platform.h` defines `PLATFORM_WINDOWS`), so the hint never compiled in on any path.
+
+**Fix.** Guard on `_WIN32` and set `permonitorv2` unconditionally on Windows, before `SDL_Init(SDL_INIT_VIDEO)`. Ini Width/Height are physical pixels (a 1280x720 window is now 1280x720 device pixels, smaller on screen than before at >100 % scaling).
+
+**Verified.** Same machine (125 %): fullscreen frame dump 3072x1728 -> 3840x2160; windowed 1280x720 unchanged in pixels; Facility golden PASS. Audit: no other undefined `PLATFORM_*` guards in `port/` (the rest come from `platform.h`).
+
+## D627: DexDrive / GameFAQs `.n64` Controller Pak dumps load directly — `ge007.eep` may be the dump itself; the GoldenEye note is extracted and handed to the D514 importer (ROADMAP §5a)
+
+**Status:** verify 2026-10-10 (`port/src/eepimport.c`, `tools_pc/eep_convert.py`). Port-only; by-eye mission select with a real DexDrive save owed.
+
+**Format (confirmed from the 36,928-byte GameFAQs sample `goldeneye-007.1080.n64`).** 0x1040-byte DexDrive header (`123-456-STD`, comment text at 0x40), then the 32 KB Controller Pak (128 x 256 B pages). Pak page 1 = inode table (128 x u16 BE, low byte = next page, 1 = end of chain); pages 3-4 = note table (16 x 32 B; game code @0, publisher @4, start page u16 BE @6). The GE note is code `3BADD1E5`, start page 5, chain 5 -> 6 -> end = 2 pages = the 512-byte cartridge EEPROM. Those 512 B zero-padded to 2048 are byte-identical to the previously hand-extracted `gamefaqs_dexdrive_2001.eep`, and all 6 regions convert under D514.
+
+**Implementation.** `geEepImportDexDriveSave(path)` runs first inside `geEepImportEmulatorSave` (no libultra.c change): file must start with `123-456-STD` (else untouched, old path), be at least 0x1040+0x8000 bytes (tail ignored, 1 MB read cap), contain a note with code `3BADD1E5` and start page 5..127, whose inode chain is exactly 2 pages, in range, ending at 1 (loop/out-of-range chains rejected). Original is backed up to `ge007.eep.dexdrive.bak` (.bak2... never overwriting), then `ge007.eep` is rewritten as 2048 B and the ordinary D514 conversion runs (second backup `.emulator.bak` of the extracted bytes). Any failure: one `eep:` LOG_ERROR line, file untouched, no backup; the game then treats it like any wrong-size/invalid save (its first 2048 bytes are header junk, every region fails CRC, slots wiped on first write) — same as before this change. `eep_convert.py dexdrive-to-pc IN.n64 OUT.eep` does the same offline.
+
+**Verified (no game window).** Build clean (no new warnings in eepimport.c; `abi_ratchet` OK). gcc harness around the real `eepimport.c` with a C `fileGenerateCRC`: the sample .n64 -> extraction identical to the reference, final file byte-identical to `eep_convert.py dexdrive-to-pc` output; truncated, header-only, magic-only, no-note, looping chain, out-of-range chain, bad start page: all rejected, file untouched, no backup. Plain emulator save path unchanged (identical output).
+
+**Owed:** drop a real DexDrive dump in as `data/ge007.eep` and check mission select / unlocks by eye. Other Controller Pak dump formats (raw `.mpk`, no header) are not handled.
+
 ## D605: #145 "Invert look" inert under the game's own original styles (v0.6.0) -- FIXED 2026-10-09 (port-only; live pad pass owed)
 
 **Status: FIXED 2026-10-09 (v0.6.0 line, branch `fix/v060-pad-look-invert`).
@@ -18661,3 +21660,402 @@ not wall time); the crop confirms placement and the green readout
 style. Build green. **Owed:** a live multi-minute level pass (the H:MM:SS
 format at 60+ minutes, and any overlap with other top-right content on
 a small window) -- cheap for the maintainer to eyeball.
+
+## D628: the HD-pack join's exact-CRC half holds up; its structural half was scored against dumps of the pack itself (ROADMAP #100)
+
+**Status:** CI half ACCEPTED, structural half VOID, 2026-10-10. Tooling +
+join table landed on `feat/texpack-join` (`tools_pc/texpack/gehd_join.csv`,
+`gehd_join.py`, `gehd_build.py`, `geh_spotcheck.py`); no port C change. The
+work was produced by the maintainer's local model; this entry is the
+integrator's verification of it.
+
+**What holds (independently re-verified, no game run).** 256 join rows, one
+per texnum, 256 distinct texnums (4..2696), no `Hacks/` rows. Cross-checking
+every row's pack filename against `scratch/rice_ci_fresh.csv`: **256/256
+agree on `(crc, fmt, siz)`** - the join is exact texel identity (D616's
+big-endian RiceCRC32), which is what makes it safe without any art judgement.
+The one palette-variant collision (texnum 4, `UI/Checkmark`) is resolved
+towards the variant whose pack palcrc equals the ROM palcrc (`5f045394`),
+with the loser logged. `gehd_build.py --dry-run` resolves all 256 sources,
+0 missing, 0 `(stage,texnum)` duplicates. Coverage is 251/2046 pack PNGs
+(14.1 % excluding `Hacks/`): levels whose area art the pack kept in CI join
+well (Statue 12/12, Jungle 13/15, Streets 23/30), the non-CI bulk
+(Effects 734, UI 558, Aztec 27) joins nothing.
+
+**The trap.** `GE_TEXDUMP` writes the texture **the GL upload receives**, and
+`texpackReplacement` has already substituted by then - so a dump taken with
+`Video.TexturePack` set *is* the pack image. In `scratch/b0/` (the D622
+Bunker-1 + front-end runs) **52 of 346 dumps are pack-substituted**: tn 26,
+151 and 205 are byte-identical to their pack PNG (max channel diff 0), at
+1024x1024 / 512x512 where the ROM texture is 32x32. All **45** CRC-joined
+texnums that the `precision` subcommand used as its hold-out are inside that
+52, so its "45/45 rank-1, NCC = 1.000" compares each pack PNG against a dump
+of itself. It measures nothing.
+
+**What the contamination then broke.** From those dumps the report concluded
+"HD packs replace at the same pixel size (45/45 identical dims, 0 diff-dim)"
+and rewrote the structural matcher to score only candidates whose dump dims
+*exactly equal* the pack's. The premise is false - against the ROM census the
+same 256 pairs are uniform upscales: 4x(1), 8x(1), 16x(30), 32x(135),
+64x(83), 128x(6), **0 at 1x** - which is D620's own 4x-128x measurement. With
+a real (vanilla) dump the true candidate is 32x smaller than the pack image,
+so the exact-dims gate excludes it by construction: the reported
+"0 structural matches, correctly rejected by the confidence bars" was
+**unmatchable, not rejected**, and the uniform-tile top-1s it saw (texnum 668
+x407, 264 x230) are the handful of other *contaminated* dumps that happened to
+share the pack's dims.
+
+**Gate rebuilt.** `Scene.scores` now admits a candidate when its dims are
+`pw/k x ph/k` for one common factor - same aspect ratio, no larger - and
+scores at the candidate's resolution (one LANCZOS coarse per query, BILINEAR
+per target, through the pre-existing helpers). This keeps the protection the
+exact-dims gate was reaching for (the 256x96 glyph *strip* vs the 64x32 glyph
+that produced the confident wrong match on texnum 83 is an aspect mismatch,
+so it is still excluded) without excluding every true pair. Smoke on the
+contaminated dumps: candidate pool median 168 (was effectively 0), 45/45
+hold-outs rank 1 - still circular on those dumps, so it proves the code path,
+not accuracy.
+
+**Non-CI is not a CRC problem (reconfirmed).** 1488 non-CI non-`Hacks` pack
+PNGs against the 953-row non-CI census: **0** `(crc,fmt,siz)` hits and 0
+crc-only hits - i.e. D540/D620 reproduce exactly. The report's reason ("the
+pack re-encoded that content") is right; the correction is only that this is
+settled, not newly open.
+
+**Decision / next step.** The CI half ships as the `gehd` pack (exact
+identity, no art judgement). The request for per-level `GE_TEXNUMDUMP` +
+`GE_TEXDUMP` runs on the other 15 levels is **declined**: it would need the
+pack switched off to be worth anything, and the existing D623/D624 pipeline
+already scores against python-decoded vanilla renders of the ROM - no game
+run at all, scale-aware, GT-tuned, with the 189-auto / 1341-sheet queue
+already built. Picking that tail up is a cheap-worker job, post-release.
+
+**One wart for whoever resumes D624:** `scratch/join_verdicts.csv` contains
+**63 `auto` rows for pack PNGs that already have an exact-CRC answer**, scored
+against a pool from which their own texnum was removed as already-assigned -
+so all 63 name a wrong texnum. Harmless as long as exact-CRC wins the merge
+(it does in `assemble`), but they must be dropped before any `apply`, and
+they are not evidence against D624's GT precision.
+
+## D630: HD-pack stutter in Dam was a fetch-before-lookup re-decode loop plus a quadratic PNG chunk gather; an over-broad transparency check sent opaque textures to vanilla (ROADMAP #100)
+
+**Status:** FIXED 2026-10-10 on `feat/texpack-perf` (off `release/v0.7.0`);
+port + tools only (`port/src/texpack.c`, `port/include/texpack.h`,
+`port/src/pngread.c`, `port/fast3d/gfx_pc.cpp`,
+`tools_pc/texpack/pack_cap.py`, `tools_pc/texpack/gehd_build.py`), inert with
+`Video.TexturePack` unset. Live in-level feel owed (maintainer).
+
+**Symptom.** With the 323-texture GoldenEye-007-HD pack, Dam (`-level_33`) is
+an unplayable stutter. Decode log of the interactive run: 130 decodes,
+11.4 s total, worst file 860 ms, worst frame 3472 ms, 82 evictions. The same
+files recur up to 6x (`0218`, `1127` x6; `0949`, `0286` x5).
+
+**Root cause.** `import_texture` called `texpackReplacement` - which decodes
+the PNG when its CPU copy is not resident - *before* `gfx_texture_cache_lookup`.
+The GL texture cache (1024-entry LRU, cleared only on a level change or
+`G_INVALTEXCACHE_EXT`) already held the uploaded texture, but the CPU decode
+cache did not: Dam's distinct HD working set (~47 files, ~525 MiB decoded,
+eight of them 4096^2 = 64 MiB each) exceeds the 512 MiB
+`TEXPACK_CACHE_BYTES` budget, so the FIFO evicted entries, and the next
+*import* of an evicted texture re-decoded it only to hit the GL cache and
+throw the pixels away. Raising the 128-slot cap alone would have changed
+nothing - the byte budget, not the slot count, drove the evictions.
+
+**Fix.**
+1. *Key before pixels.* New `texpackLookup(texnum, &srcTag)` resolves the
+   serving file (level override / flat / vanilla-marked) without decoding;
+   `import_texture` tags the cache key from it, and calls
+   `texpackReplacement` only after a cache miss. A file that fails to decode
+   uploads the vanilla texels under the pack key, so a broken PNG is tried
+   once per upload, not once per import.
+2. *Per-file LRU.* The decoded image lives on its `texpack_file` record
+   (binary-search lookup; the O(128) slot scan is gone), evicted
+   least-recently-used and only when over the byte budget. One image larger
+   than the whole budget is kept alone rather than refused.
+3. *Decode-side cap.* `GE_TEXPACK_MAXDIM` (default 2048; 0 = off) halves an
+   over-cap image with a 2x2 alpha-weighted box filter once per decode,
+   before caching (the D625 LANCZOS3 downscale-to-GL-max still runs at upload
+   for anything over the GL max). 2048 is still a 32-64x linear upscale of
+   the 32-64-texel N64 sources. Alpha weighting keeps a cutout's transparent
+   (often black) texels from darkening its edge. The Fix-1 opaque scan now
+   runs on the capped image (a quarter of the pixels).
+
+**Measured** (new exe, Dam spawn, `GE_QUITFRAME=900`, no movement):
+47 decodes - every file exactly once - 0 evictions, 289 MiB resident at
+exit, 3.98 s total decode. Not a like-for-like A/B against the 130-decode
+baseline (that was an interactive run that moved around), but the
+mechanism is the point: re-decodes are now impossible while the GL cache
+holds the texture, and the capped working set fits the budget.
+
+**Follow-up 1 - the PNG reader was quadratic in the chunk count.** With the
+loop gone, the slowest decodes did not track image size: `0949` (2048^2,
+6.8 MiB) took 460 ms where `1125` (7.2 MiB) took 151 ms. The community pack
+writes 8 KB IDAT chunks (865 in `0949`, 116 in `1125`), and
+`pngGatherChunks` did a `realloc` + copy of everything so far on each one.
+It now allocates once at the file size (a safe bound: every chunk length is
+already checked against what is left of the file). `0949` 460 -> 86 ms. The
+same TU had no CRT prototypes (the N64 `stdlib.h` shadow, D324 class -
+`malloc` called through a prototype-less builtin with a `u32` argument);
+it now declares them like `texpack.c` does.
+
+**Follow-up 2 - cap the files, not just the decode.** `pack_cap.py
+<packdir> [--maxdim 2048]` halves any pack PNG over the cap in place
+(LANCZOS, alpha premultiplied); `gehd_build.py --maxdim` (default 2048) does
+the same on copy. On the local 323-file pack it touched 19 files (every
+4096 one; whole-pack decoded footprint 3151 -> 2533 MiB): `1125` 920 ->
+151 ms (-> 98 ms with follow-up 1). The pack is local data rebuilt from the
+third-party pack root, so the scratch emitter must be followed by
+`pack_cap.py` if it is re-run.
+
+**Follow-up 3 - opaque textures sent to vanilla (the spawn gate).** The
+D615 Fix-1 check keeps the vanilla texture when an opaque pack image
+replaces an original with transparency. For CI it tested *every* palette
+entry, and unused slots are routinely `0x0000` (alpha bit 0), so 11 Dam
+textures were refused (1127, 1203, 452, 240, 1167, 1368, 1369, 1447, 1384,
+1446, 1441) - each with **zero** transparent texels in the vanilla decode.
+1167 is `PdamgatedoorZ`, the gate at the Dam spawn the maintainer reported
+as still low-res; 240 is Dam's 5th most-drawn bg texture. The check now
+marks the palette indices the loaded texels reference (CI4 nibbles / CI8
+bytes) and tests only those. Dam spawn: 0 vanilla fallbacks.
+
+**Measured, all of the above** (Dam spawn, `GE_QUITFRAME=900`): 37 decodes,
+0 evictions, 258 MiB resident, 1.04 s total decode, worst file 97 ms, worst
+frame 0.6 s (the level-start burst). Baseline: worst file 860 ms, worst
+frame 3.5 s, 82 evictions. Async or level-load pre-warm decode stays owed
+only if live play still hitches.
+
+**Pack coverage, not loader coverage.** The full-range diagnostic pack
+(every texnum a solid colour) proved every texture is replaceable, so a
+surface still low-res with this pack is a join gap. Dam's I4 bg textures
+287/289/291/948 had no HD file while 286/288/292/949 did. Of the 8 Dam I4
+pack images the vision pass judged `none`, one is an unambiguous match on
+side-by-side inspection - `62141CE6` = 287 (block wall, every joint
+aligned) - and was added to the local answers/pack. `18D8D64B` vs 1126 is
+featureless dark noise (unconfirmable); `F90EB875` vs 289/2474 is weak;
+`38C2DA20` vs 948 does not match. Those stay `none` pending a maintainer
+look. Texnum 441 (Dam's 2nd most-drawn bg texture) is one of the 9
+held-back differing-art conflicts and needs a pick.
+
+**Not verified here:** the no-pack path is unchanged by construction
+(`texpackLookup` returns 0 when no pack is selected, so the key and the
+upload path are the vanilla ones); no golden re-run.
+
+## D631: a calibrated per-level picture matcher for the HD pack, driven by maintainer answers (ROADMAP #100)
+
+**Status:** BUILT 2026-10-10 on `feat/texpack-perf`; tools only
+(`tools_pc/texpack/pack_match.py`, plus the stale-worktree tooling merged in -
+see below). Pack art, labels and questionnaires stay local (third-party art).
+
+**Why a picture match.** The non-exact-CRC part of the join has no key: the
+pack names files by a hash of its own re-encoded art (D540/D620/D628). The
+earlier vision pass only covered bg textures (prop textures in the level
+folders were out of scope - the Dam metal crates, D630), and its struct
+scorer was weak.
+
+**What the scorer was getting wrong.** Measured against the 255 exact-CRC
+joins (each a known answer) over all 2,666 renderable ROM textures,
+pixel-aligned grey NCC ranks the true texture first 42 % of the time. The
+misses are not bad renders (the decode-fixed renderer reproduces the
+existing renders pixel for pixel, 125/125): the HD art is a *repaint*,
+usually cropped at a different phase of the tile (brick courses and bolt
+positions shifted), or plain grunge where only colour separates candidates
+(blue vs red brick, grey vs beige concrete).
+
+**Features** (at the ROM texture's size): max over circular shifts of grey
+and gradient-magnitude NCC (FFT cross-correlation - textures tile, so a phase
+shift is free), the unshifted NCCs, and distances of alpha-weighted mean
+colour and colour spread; score = w . features, weights grid-fitted.
+Candidates: same aspect, ROM size <= pack size, texnum not yet in the pack,
+and - for a level folder - the level's bg census plus the model pool.
+
+**Measured.** Fitted on the exact joins: 62 % rank-1 over all ROM textures,
+held-out maintainer picks 67 %. Under deployment conditions (level scoping +
+pack exclusion): 72 % / 79 % rank-1, 85 % / 83 % top-5. Auto-accepting is not
+safe - ~5 % of high-margin accepts are wrong (mostly same-layout,
+different-colour variants) - so the tool *pre-selects* instead: score >= 0.65
+and margin >= 0.30 (refitted by `calibrate`, <= 3 % wrong allowed) put 110
+of 330 labelled matches on the page already picked, 3 of them wrong.
+
+**Workflow.** `run --level NAME|--all` writes a local `picks.html` (confident
+cards pre-selected, the rest with the top 5 candidates + "none") and a
+manifest; the maintainer answers and pastes the answer code; `apply` writes
+the join rows, copies the picked PNGs through `pack_cap` (2048 cap, D630),
+and appends every answer to a labels file; `calibrate` refits weights and
+thresholds on the exact joins plus all labels. A "none" answer only rules out
+the candidates that were shown. Whole pack (51 folders, `Hacks/` excluded):
+195 cards (23 pre-selected), 51 s; 674 images are duplicate art of joined
+ones, 535 have no size-compatible candidate scoring >= 0.2.
+
+**Tooling merge.** The vanilla renderer with the nine format-decode fixes
+(oracle 252/252) existed only as uncommitted edits in the stale
+`feature/texpack` worktree; `content_scorer.py`, `rice_nonci.py` and
+`rice_dumper.py` were three-way merged into the v0.7.0 copies (base = that
+branch's HEAD; no conflicts), and `queue_prioritise.py` / `vision_sheets.py`
+copied over. The v0.7.0 `gehd_join.py` / `gehd_build.py` (D628-verified) were
+kept.
+
+## D635: the pack's font art is fingerprint-keyed to the original glyphs - 188/188 at the load width (ROADMAP #100)
+
+**Status:** MEASURED 2026-10-10, offline, no game run, no port change.
+
+**Question.** The menu/HUD font is not in the texture table (it has no
+texture number), so texnum keying can never replace it. Can it be keyed the
+way emulators key packs - by a fingerprint of the texels as the RDP loads
+them?
+
+**Data.** Latin glyphs are I8, loaded by `textRenderGlyph`
+(`src/game/textrelated.c`) with `gDPLoadTextureBlock(..., G_IM_FMT_I,
+G_IM_SIZ_8b, (width+7)&0xF8, height, ...)`. Tables and pixel blocks are the
+two ROM font segments (`_fontbankgothicSegment`, `_fontzurichboldSegment`,
+`port/src/romassets_u.s`): rows stored at stride `(width+7)&~7` plus an
+8-byte trailer the RDP never loads; RDRAM bytes == ROM bytes.
+
+**Result.** With the D616 variant (GlideHQ/RT64 `riceCRC32_hq`, big-endian
+words) over `stride x height` and the row width **= stride** (the width the
+load uses): **188/188** glyphs match a CRC in the pack's `UI/Letters`
+filenames (208 pack CRCs; the remainder are presumably translation/variant
+glyphs). The local model's first probe hashed each row over the glyph's own
+width and got 23/208 - exactly the 23 glyphs whose width is already a
+multiple of 8 - and read the rest as "redrawn art keyed on the pack's own
+bytes". That reading is wrong on its face: an emulator looks a replacement up
+by the *original* texture's fingerprint, so a file named after its own bytes
+would never load anywhere.
+
+**Consequence for D540/D620.** Their 0/1488 for non-CI texture-table
+textures was explained the same way ("the pack hashes its own re-encoded
+art"). Given this result, a load-parameter mismatch (load width/stride, TMEM
+line padding, LOD/tile choice, alt-row swap) is the more likely cause there
+too, so emulator-style fingerprint keying in `import_texture` could cover
+both the font and texture-table art the texnum join cannot. Not yet tested
+for non-CI textures.
+
+**Next (ROADMAP v0.7.0 row "Emulator-style fingerprint keying"):** re-run the
+non-CI census with the loaded tile's width/stride, then decide whether the
+port adds a fingerprint fallback (for textures without a texnum, or without a
+texnum match).
+## D632: exit BSOD 0x119 again - the kernel's process-exit GPU cleanup, not the game's quit ordering
+
+**Status:** FIXED 2026-10-10 on `fix/d632-exit-teardown` (off
+`release/v0.7.0`); port-only. Exit paths live-verified (addendum below).
+
+**Report.** The maintainer exited the game (texpack build, manual play
+session); the PC bugchecked 0x119 VIDEO_SCHEDULER_INTERNAL_ERROR, P1 0x3000,
+and rebooted (20:30). The game log ends in NUL padding (OS went down before
+its file cache was flushed). Same bugcheck as D344.
+
+**Evidence (first readable minidump, `!analyze -v`).** Process
+`ge007.x86_64.exe`; failure bucket
+`0x119_3000_UNKNOWN_dxgmms2!VidSchiDecrementHwQueueReference`. Stack, top
+down: `watchdog!WdLogEvent5_WdCriticalError` <- `dxgmms2!VidSchiDecrementHwQueueReference`
+<- `VidSchTerminateHwQueue` <- `dxgkrnl!DXGHWQUEUE::DestroyCoreState` <-
+`DXGCONTEXT::DestroyContext` <- `DXGDEVICE::DestroyDevice` <-
+`DXGPROCESS::Destroy` <- `DxgkProcessNotify` <- `nt!PspExitProcess` <-
+`NtTerminateProcess`. No game frame on the stack: the game had already
+exited; the kernel was destroying the GPU device and the hardware queues
+(hardware-accelerated GPU scheduling) that the process left behind, and its
+queue reference count was inconsistent. dxgkrnl 10.0.19041.7725,
+nvlddmkm 2026-09-04.
+
+**Why D344 did not cover it.** D344 makes the render thread `glFinish` and
+unbind the context at a frame boundary, then `exit(0)`. The context itself
+(and the window) were never destroyed, so every exit still handed the GL
+device + hardware queues to the kernel's process-exit cleanup - the path that
+faulted.
+
+**Fix.** `portAtExit` (after the window state and config are saved, before any
+D443 relaunch) calls `videoTeardownForExit()`: if the render thread parked,
+`gfx_sdl_teardown_for_exit()` deletes the GL context (`SDL_GL_DeleteContext`)
+and destroys the window while the process is alive, so the driver retires its
+queues through the normal context-destruction path. On a park timeout the
+teardown is skipped (the render thread may still be inside the driver);
+logged either way (`video: GL context and window destroyed` /
+`video: render not parked; GL teardown skipped`).
+
+**Confidence: medium.** The dump pins the faulting path to process-exit
+destruction of leftover GPU state, and the fix removes that state first; but
+the bugcheck is intermittent and is ultimately a driver/OS fault (HAGS queue
+refcount), so only exits without a bugcheck over time will show whether it
+holds. Workaround if it recurs: Windows Settings -> Display -> Graphics ->
+hardware-accelerated GPU scheduling off.
+
+**Verification owed (maintainer, when runs resume):** a few normal exits
+(menu Quit, window close, Alt+F4); each log should end with `video: exiting
+(render parked ...)` followed by `video: GL context and window destroyed`.
+
+**Addendum (2026-10-10, first live exits).** Menu Quit: `render parked after
+3 ms` -> `GL context and window destroyed`, no bugcheck. Window close:
+`render idle after 0 ms` -> `render not parked; GL teardown skipped` - the
+host's wait loop (D344) only waited while a frame was in progress, so a quit
+landing between frames exited before the render thread parked and the
+context still fell to the kernel. Fixed: the host waits for the park itself
+(bounded by QUIT_WAIT_MS); the next frame start parks instead of drawing, so
+it costs about one frame. **Re-checked 2026-10-10 (maintainer, integration
+build):** window close `render parked after 21 ms`, Alt+F4 `render parked
+after 6 ms`, each followed by `GL context and window destroyed`; no bugcheck /
+unexpected-shutdown events. All three exit paths now tear down in-process.
+Whether this removes the bugcheck for good can only show over time (it was
+intermittent); HAGS off remains the fallback.
+
+## D636: the non-CI fingerprint join was one swap rule away - 203 exact joins, and they correct the picture join
+
+**Status:** FIXED 2026-10-10 on `feat/texpack-fp` (off `release/v0.7.0`);
+tools + join table only, no port change. Follows D635.
+
+**Cause of the old 0/17.** `rice_nonci.py` (D617) hashed the alt-row-swapped
+pool only for textures with explicit LODs; everything else was hashed
+unswapped. The game runs `texSwapAltRowBytes` on every level of every texture
+(D149), so the RDP - and an emulator's fingerprint - always sees swapped
+rows. With the swap applied to every texture the census (953 non-CI
+textures) matches **203** texnums against the pack's `crc#fmt#siz` keys (17
+before). The load-width variant tested alongside made no difference here
+(unlike the font, D635). D540/D620's "the pack hashes its own re-encoded art"
+reading was wrong for the same reason D635's first probe was: an emulator
+looks a replacement up by the original texture's fingerprint.
+
+**Cross-check.** Of the 203, 136 had an independent picture/vision/maintainer
+join: 122 agree, 14 disagree. Every disagreement is a near-identical variant
+on the wrong texnum (35<->36, 284<->307, 145/146, 948/949, 1088/1089,
+440/441, 715/716, ...): a 32-bit CRC + format key cannot produce a neat swap
+of two siblings, so the picture join was wrong. Rebuilding the local pack
+exact-first dropped 30 picture picks whose image is exactly another
+texture's; 61 matcher labels (D631) were corrected to the exact owner.
+
+**Result.** `gehd_join.csv` now carries 459 exact rows (256 CI + 203 non-CI,
+method `exact-crc-nonci`), built by `gehd_join.py nonci <packroot>
+<rice_nonci.csv> <out>`. Local pack: 511 texnums (459 exact + 52 picture
+picks that no exact join contradicts). Lesson for the join: run the
+fingerprint join first and use picture matching only for what it cannot key
+(it has no reach into textures whose pack art is keyed by a different load).
+
+## D637: fingerprint fallback for textures without a texture number (the font)
+
+**Status:** BUILT 2026-10-10 on `feat/texpack-fp`; port-only, inert unless
+the selected pack has an `fp/` folder. Not run-verified (game runs on hold,
+D632): the first launch should show the HD font in the menus and HUD.
+
+**Loader** (`port/src/texpack.c`). `texpackInit` also scans
+`<pack>/fp/` (recursively, a few levels) for files named
+`GOLDENEYE#<crc>#<fmt>#<siz>...png`, adds them to the file table under a
+stage of their own (never matched by a texnum lookup; same decode cache,
+2048 cap and LRU as every pack file) and builds a sorted key index
+(crc, G_IM_FMT, G_IM_SIZ; first file wins per key). `texpackRiceCrc` is the
+GlideHQ/RT64 RiceCRC32 (big-endian words, word hash carried into the row
+end); checked equal to the Python implementation (`font_key_probe.py`,
+`rice_hq`) on 80 glyphs read from the ROM font banks.
+
+**Renderer** (`import_texture`). After a texture-cache miss, a texture with
+no registered texture number and a non-CI format is fingerprinted: row bytes
+= the render tile's line (`(width+7)&~7` bytes for the I8 font, the D635
+match condition), height = the tile's, row stride = the full image line for
+a LoadTile window, else the row; bytes in N64 order via
+`gfx_tex_normalize_source`, clamped to the loaded extent. A hit uploads the
+pack image under the vanilla cache key (so it is computed once per cache
+entry) through the same path as texnum replacements, including the D615
+transparency rules. Textures that have a texture number are untouched.
+
+**Builder.** `gehd_build.py --fp [folders]` copies pack folders under
+`fp/` keeping their names (default `UI/Letters`, the font). The authoring
+guide documents `fp/`.
+
+**Not covered yet:** paletted (CI) textures without a texture number (their
+emulator key also carries a palette CRC).
