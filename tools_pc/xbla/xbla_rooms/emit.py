@@ -10,6 +10,7 @@ from .census import slot_dims
 from .decals import lift_vec, mark_decals
 from .mesh import split_fit, xbla_mesh
 from .n64_filter import n64_filter
+from . import backdrop
 from .seg import build_grid, common, deflate, inflate, level_uv_scale, room_n64
 
 
@@ -28,7 +29,7 @@ def color_gain(n64c, xlac, lo=0.4, hi=1.8):
     return g
 
 
-def emit_room(seg, ri, P, UV, COL, ORD, slot_of_ord, texinfo, gain, flipv, n64prim=None, vbase=b'', clampv=None, decal=None):
+def emit_room(seg, ri, P, UV, COL, ORD, slot_of_ord, texinfo, gain, flipv, n64prim=None, vbase=b'', clampv=None, decal=None, bd_ords=()):
     """Return (vertex_blob_raw, dl_raw, stats) for room ri.  Each XBLA ordinal
     draws through its own slot texnum; alpha-bearing textures form a second
     group with ALPHACMP enabled (the room's own othermode plus the test bit,
@@ -174,12 +175,14 @@ def emit_room(seg, ri, P, UV, COL, ORD, slot_of_ord, texinfo, gain, flipv, n64pr
             flush()
 
     opaque = collections.defaultdict(list); alpha = collections.defaultdict(list)
-    blend = collections.defaultdict(list)
+    blend = collections.defaultdict(list); bdrop = collections.defaultdict(list)
     dopaque = collections.defaultdict(list); dalpha = collections.defaultdict(list)
     for k in range(len(ORD)):
         o = int(ORD[k])
         if o < 0 or o not in texinfo:
             dropped += 1; drop_tex += 1; continue
+        if o in bd_ords:
+            bdrop[o].append(k); continue
         if tri_blended(texinfo[o], COL[k]):
             blend[o].append(k); continue
         d = (dalpha if texinfo[o]['alpha'] else dopaque) if DEC[k] else (alpha if texinfo[o]['alpha'] else opaque)
@@ -189,10 +192,17 @@ def emit_room(seg, ri, P, UV, COL, ORD, slot_of_ord, texinfo, gain, flipv, n64pr
     group(sorted(dopaque.items()), False, True)
     group(sorted(dalpha.items()), True, True)
     group(sorted(blend.items()), 'blend')
+    if bdrop:
+        # backdrop (D905): unfogged (GoldenEye's fog colour + far plane turn the
+        # panorama into a flat slab) and alpha-blended last, so its faded top
+        # edge melts into the sky drawn before the rooms
+        dl += struct.pack('>II', 0xB6000000, 0x00010000)      # clear G_FOG
+        group(sorted(bdrop.items()), 'blend')
+        dl += struct.pack('>II', 0xB7000000, 0x00010000)      # set G_FOG (fogRenderSetFogMode sets it for every room)
     set_state(False, False)   # leave the room's state as its head set it
     dl += struct.pack('>II', 0xB8000000, 0)
     return bytes(vbuf), bytes(dl), dict(verts=nv, tris=nt, dropped=dropped, drop_tex=drop_tex, drop_st=drop_st, drop_xyz=drop_xyz,
-                                        opaque_tex=len(opaque), alpha_tex=len(alpha), blend_tex=len(blend), blend_tris=sum(len(v) for v in blend.values()),
+                                        bd_tris=sum(len(v) for v in bdrop.values()), opaque_tex=len(opaque), alpha_tex=len(alpha), blend_tex=len(blend), blend_tris=sum(len(v) for v in blend.values()),
                                         cut_tris=sum(len(v) for v in alpha.values()) + sum(len(v) for v in dalpha.values()),
                                         opq_tris=sum(len(v) for v in opaque.values()) + sum(len(v) for v in dopaque.values()), alpha_dl=alpha_swapped, decal_tris=int(DEC.sum()))
 
@@ -431,11 +441,28 @@ def cmd_emit(a):
     dg = collections.Counter((int(room[k]), int(ORD[k])) for k in np.nonzero(DECAL)[0])
     print('decal groups (room, ordinal -> slot): ' + ', '.join(
         '%s:%d' % (key, n) for key, n in dg.most_common(8)))
+    allT = [t for r in rooms.values() if len(r['T']) for t in [np.asarray(r['T'], float).reshape(-1, 3)]]
+    allT = np.concatenate(allT)
+    BD, bdinfo = backdrop.classify(P, ORD, (allT[:, 0].min(), allT[:, 2].min()), (allT[:, 0].max(), allT[:, 2].max()))
+    print('backdrop: %d tris, ordinals %s (total, outside, past)' % (int(BD.sum()), bdinfo),
+          'level x %.0f..%.0f z %.0f..%.0f' % (allT[:, 0].min(), allT[:, 0].max(), allT[:, 2].min(), allT[:, 2].max()))
+    if BD.any():
+        B = P[BD]; print('backdrop extent min', B.reshape(-1,3).min(0), 'max', B.reshape(-1,3).max(0), 'rooms', dict(collections.Counter(room[BD].tolist())), 'col a', np.unique(COL[BD][:,:,3])[:6])
     repl, report = {}, {}
     for ri in want:
         sel = np.nonzero((room == ri) & (ORD >= 0))[0]
         if not len(sel):
-            report[ri] = dict(kept='n64'); continue
+            report[ri] = dict(kept='n64')
+            if cover is not None:
+                p0, pr0, se0, pos0 = seg.rooms[ri]
+                _, kt = n64_filter(inflate(seg.d, pr0), inflate(seg.d, p0), pos0, cover, a.n64cover, a.n64keep)
+                print('KEPTROOM', ri, 'uncovered/total', kt)
+                if a.hide_backdrop_rooms and kt[1] and kt[0] * 4 >= kt[1] * 3:
+                    # Dab roomHidden: a kept N64 room with no XBLA surface near it
+                    # is GoldenEye's own backdrop (fog-coloured "sky tear" needles)
+                    repl[ri] = (bytes(16), struct.pack('>II', 0xB8000000, 0), None)
+                    report[ri] = dict(kept='n64', hidden=kt[1]); print('room', ri, 'HIDDEN (n64 backdrop,', kt, ')')
+            continue
         Pk, UVk, Ck, Ok = P[sel], UV[sel], COL[sel].copy(), ORD[sel]
         Pk, UVk, Ck, Ok, Dk = split_fit(Pk, UVk, Ck, Ok, texinfo, flag=DECAL[sel])
         gain = color_gain(rooms[ri]['C'], Ck[:, :, :3].reshape(-1, 3))
@@ -447,7 +474,7 @@ def cmd_emit(a):
             if se0:
                 fs, ks = n64_filter(inflate(seg.d, se0), v64, pos0, cover, a.n64cover, a.n64keep)
         vbase = v64 if (fp or fs) else b''
-        vtx, dl, st = emit_room(seg, ri, Pk, UVk, Ck, Ok, slot_of_ord, texinfo, gain, a.flipv, fp, vbase, clampv, Dk)
+        vtx, dl, st = emit_room(seg, ri, Pk, UVk, Ck, Ok, slot_of_ord, texinfo, gain, a.flipv, fp, vbase, clampv, Dk, set(bdinfo))
         st['n64_kept'] = kp[0] + ks[0]; st['n64_kept_sec'] = ks[0]
         if a.maxverts and st['verts'] > a.maxverts:
             # over the runtime room-buffer budget: keep the N64 room rather than overrun it

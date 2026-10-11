@@ -64,6 +64,7 @@ def main():
     e.add_argument('--maxverts', type=int, default=9000)
     e.add_argument('--n64cover', type=float, default=30.0,
                    help='keep N64 tris with no XBLA surface within this distance (0 = replace whole rooms)')
+    e.add_argument('--hide-backdrop-rooms', type=int, default=1, help='empty the kept N64 rooms that have no XBLA surface near them')
     e.add_argument('--n64keep', type=float, default=0.5, help='keep when the covered sample fraction is below this')
     e.add_argument('--flipv', action='store_true'); e.add_argument('--flipimg', action='store_true')
     lv = sp.add_parser('levels'); lv.add_argument('--dump', required=True, help='Bean/files directory')
