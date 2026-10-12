@@ -8,6 +8,13 @@
 #include <string.h>
 #include "xblaleaf.h"
 
+/* The N64 include/stdlib.h + math.h shadow the host ones here (see pngread.c). */
+extern void *realloc(void *ptr, size_t size);
+extern void free(void *ptr);
+extern float roundf(float);
+extern float floorf(float);
+extern float sqrtf(float);
+
 /* F3D opcodes / bits (GE's gbi.h; no game headers here) */
 #define OP_VTX 0x04
 #define OP_TRI4 0xB1

@@ -16,6 +16,10 @@ extern void *malloc(size_t size);
 extern void *calloc(size_t n, size_t size);
 extern void *realloc(void *ptr, size_t size);
 extern void free(void *ptr);
+extern void qsort(void *base, size_t n, size_t size, int (*cmp)(const void *, const void *));
+extern float floorf(float);
+extern float fabsf(float);
+extern float sqrtf(float);
 
 #define XBM_GRID_BITS    20     /* gebeanstage.c:141 GRID_BITS */
 #define XBM_DECAL_DIST   1.0f   /* gebeanstage.c:56 DECAL_DIST */
