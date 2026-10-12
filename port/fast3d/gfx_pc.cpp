@@ -1358,10 +1358,11 @@ static void import_texture(int i, int tile, bool importReplacement) {
             ((uint32_t)(rdp.texture_tile[tile].lrt - rdp.texture_tile[tile].ult) >> 2) + 1;
         if (clip_pack_tile) {   /* GE_XBDBG: one line per texnum (XBLA slot clip check) */
             static const bool dbg = getenv("GE_XBDBG") != nullptr;
-            static uint8_t seen[4096];
+            static uint8_t seen[8192];   /* pack texnums 0-4095, host pictures (TEXPACK_HOST_BASE) 4096-8191 */
             const int tn = texpackTexNumFor(loaded_texture.addr);
-            if (dbg && tn >= 0 && tn < 4096 && !seen[tn]) {
-                seen[tn] = 1;
+            const int sk = tn >= TEXPACK_HOST_BASE ? 4096 + (tn - TEXPACK_HOST_BASE) : tn;
+            if (dbg && sk >= 0 && sk < 8192 && !seen[sk]) {
+                seen[sk] = 1;
                 fprintf(stderr, "XBCLIP tn=%d tile=%d row=%u tile_h=%u size=%u -> rows %u\n", tn, tile, row,
                         tile_h, loaded_texture.size_bytes, row ? (row * tile_h < loaded_texture.size_bytes ? tile_h
                                                                      : loaded_texture.size_bytes / row) : 0);

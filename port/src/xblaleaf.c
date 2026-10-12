@@ -208,6 +208,20 @@ int xblLeafWrite(struct XblLeaf *l, const struct XbmTri *tris, int32_t *list, in
     memset(&b, 0, sizeof(b));
 
     xblLeafEmit(l, (uintptr_t)OP_PIPESYNC << 24, 0);
+    if (!p->propModes) {
+        /* A room sets its own othermode-H, as Dab's leaf does (gebeanstage.c:
+         * 1319-1335): rooms are drawn one after another and would otherwise
+         * inherit the previous room's cycle type, LOD, detail, filter and TLUT.
+         * Deltas: G_TL_TILE, not Dab's G_TL_LOD (the stand-ins have no mips;
+         * the offline emit's fix, emit.py), and TLUT off (Dab's 0xC0 texture
+         * word sets it; the stand-in binder has none). */
+        xblLeafEmit(l, 0xBA001402u, 0x00100000u);   /* G_CYC_2CYCLE */
+        xblLeafEmit(l, 0xBA001001u, 0x00000000u);   /* G_TL_TILE */
+        xblLeafEmit(l, 0xBA001102u, 0x00000000u);   /* G_TD_CLAMP */
+        xblLeafEmit(l, 0xBA000C02u, 0x00002000u);   /* G_TF_BILERP */
+        xblLeafEmit(l, 0xBA000E02u, 0x00000000u);   /* G_TT_NONE */
+        xblLeafEmit(l, 0xFB000000u, 0x000000FFu);   /* env colour, read by the alpha combiner */
+    }
     xblLeafEmit(l, (uintptr_t)OP_CLEARGEOMETRYMODE << 24, CULL_FRONT | CULL_BACK);
 
     /* Side 0 is every triangle, side 1 the backs of those that fight another

@@ -228,9 +228,10 @@ static void bindStandin(void *ctx, struct XblLeaf *l, int32_t tex, int clampV, i
 {
     const struct XlgBind *b = (const struct XlgBind *)ctx;
     Gfx tmp[8], *g = tmp, *q;
-    (void)alpha;
     if (tex < 0 || !b->stand[tex])
         return;
+    /* Dab gebeanstage.c:1430: the tile on, full scale, per picture */
+    xblLeafEmit(l, alpha ? 0xBB002801u : 0xBB003001u, 0xFFFFFFFFu);
     gDPLoadTextureBlock(g++, b->stand[tex], G_IM_FMT_RGBA, G_IM_SIZ_16b, 32, 32, 0,
                         G_TX_WRAP, clampV ? G_TX_CLAMP : G_TX_WRAP, 5, 5, G_TX_NOLOD, G_TX_NOLOD);
     for (q = tmp; q < g; q++)
