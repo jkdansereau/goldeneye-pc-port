@@ -1,0 +1,50 @@
+"""Compare port/src/xblamesh.c against mesh.xbla_mesh().
+Usage: python xbmeshcheck.py <default.bin> <uvscale> [path-to-xbmeshcheck-exe]
+Builds the exe with gcc (mingw64 on PATH) if not given. Needs numpy."""
+import os, subprocess, sys, tempfile
+import numpy as np
+here = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, here)
+sys.path.insert(0, os.path.join(here, 'xbla_rooms'))
+import mesh
+
+
+def main():
+    if len(sys.argv) < 3:
+        sys.exit(__doc__)
+    bin_, scale = sys.argv[1], float(sys.argv[2])
+    root = os.path.abspath(os.path.join(here, '..', '..'))
+    tmp = tempfile.mkdtemp(prefix='xbmc')
+    exe = sys.argv[3] if len(sys.argv) > 3 else os.path.join(tmp, 'xbmeshcheck.exe')
+    if len(sys.argv) <= 3:
+        subprocess.check_call(['gcc', '-O1', '-I' + os.path.join(root, 'port', 'include'), '-o', exe,
+                               os.path.join(here, 'xbmeshcheck.c'), os.path.join(root, 'port', 'src', 'xblamesh.c'),
+                               os.path.join(root, 'port', 'src', 'xblacaff.c'), '-lz', '-lm'])
+    n = int(subprocess.check_output([exe, bin_, repr(scale), tmp]).decode().split()[0])
+    rd = lambda nm, dt, shp: np.fromfile(os.path.join(tmp, nm), dt).reshape(shp)
+    water, blends, draws = [], [], []
+    P, UV, COL, ORD, _ = mesh.xbla_mesh(bin_, draws=draws, uvscale=scale, water=water, blends=blends)
+    cat = lambda L: np.concatenate(L) if L else np.zeros(0)
+    W, B, D = cat(water).astype(np.uint8), cat(blends).astype(np.uint8), cat(draws).astype(np.uint32)
+    if n != len(P):
+        print('COUNT MISMATCH: C %d vs py %d' % (n, len(P)))
+        sys.exit(1)
+    bad = []
+    dp = du = 0
+    if n:
+        dp = np.abs(rd('pos.f32', '<f4', (n, 3, 3)) - P).max()
+        du = np.abs(rd('uv.f32', '<f4', (n, 3, 2)) - UV).max()
+        if dp > 1e-4: bad.append('P')
+        if du > 1e-4: bad.append('UV')
+        for nm, dt, shp, ref in (('col.u8', np.uint8, (n, 3, 4), COL), ('tex.i32', '<i4', (n,), ORD),
+                                 ('blend.u8', np.uint8, (n,), B), ('draw.u32', '<u4', (n,), D),
+                                 ('water.u8', np.uint8, (n,), W)):
+            if not np.array_equal(rd(nm, dt, shp), ref):
+                bad.append(nm)
+    print('%s: tris=%d maxdP=%g maxdUV=%g water=%d blend=%d -> %s' %
+          (os.path.basename(os.path.dirname(bin_)), n, dp, du, int(W.sum()), int(B.sum()),
+           'FAIL ' + ','.join(bad) if bad else 'OK'))
+    sys.exit(1 if bad else 0)
+
+
+main()

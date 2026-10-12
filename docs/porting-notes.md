@@ -2012,3 +2012,12 @@ The CAFF container + Xenos texture decoder live in `port/src/xblacaff.c`
 `python tools_pc/xbla/xbcaffcheck.py <default.bin>` (needs numpy; builds the C side with
 mingw gcc). Quirk: writing C source from a Python/heredoc generator on Windows mangles
 `\0` and `'\'` escapes and emits CRLF; verify with `od -c` and `grep -c $'\r'`.
+
+## XBLA rendergraph walk is shared (port/src/xblamesh.c)
+
+`xbmeshBuild()` ports `tools_pc/xbla/xbla_rooms/mesh.py` `xbla_mesh()`/`material_texture()`;
+check with `python tools_pc/xbla/xbmeshcheck.py <default.bin> <uvscale>` (needs numpy). Quirks
+carried over on purpose: the ibs table is first-wins (`setdefault`); prim 13 emits all (0,1,2)
+tris then all (0,2,3) tris (not interleaved); vertex colour bytes are A B G R. Writing the
+Python-side check via a shell heredoc that also pipes to `python -` hangs the tool shell; use
+the file-write tool for source files.

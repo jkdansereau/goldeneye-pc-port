@@ -1,0 +1,302 @@
+/*
+ * XBLA rendergraph walker (see port/include/xblamesh.h). Line-for-line port of
+ * tools_pc/xbla/xbla_rooms/mesh.py xbla_mesh() / material_texture().
+ */
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "xblamesh.h"
+
+/* The N64 include/stdlib.h shadows the host one here (see pngread.c). */
+extern void *malloc(size_t size);
+extern void *calloc(size_t n, size_t size);
+extern void *realloc(void *ptr, size_t size);
+extern void free(void *ptr);
+
+static const char *const kGlass[] = { "_0x059B9F65.tga.bin", "_0x00B5FD45.bin", "_0x00B5FD45.bmp.bin",
+                                      "_0x03B30B95.tga.bin", "_0x018952E5.tga.bin", "_0x0F0BCEB5.tga.bin" };
+static const char *const kSphere[] = { "_0x0E1C2BF5.tga.bin", "_0x081346B5.tga.bin", "_0x0B9D6195.tga.bin",
+                                       "_0x0C2BCE25.tga.bin", "_0x018248E5.tga.bin" };
+static const uint32_t kGeSamp[4] = { 0, 0, 1, 2 };
+
+static uint32_t ub(const uint8_t *b, size_t o)
+{
+    return ((uint32_t)b[o] << 24) | ((uint32_t)b[o + 1] << 16) | ((uint32_t)b[o + 2] << 8) | b[o + 3];
+}
+
+static int inSet(const char *const *set, int n, const char *s)
+{
+    int i;
+    for (i = 0; i < n; i++)
+        if (!strcmp(set[i], s))
+            return 1;
+    return 0;
+}
+
+struct TexInfo {
+    uint32_t ntex;
+    uint32_t *area;
+    char (*name)[128];
+};
+
+static uint32_t texArea(const struct TexInfo *ti, int64_t t)
+{
+    return (t >= 0 && t < (int64_t)ti->ntex) ? ti->area[t] : 0;
+}
+static const char *texName(const struct TexInfo *ti, int64_t t)
+{
+    return (t >= 0 && t < (int64_t)ti->ntex) ? ti->name[t] : "";
+}
+
+/* == mesh.material_texture; returns the ordinal (uint32 as int64), may be >= ntex. */
+static int64_t materialTexture(int cnt, const uint8_t *st, size_t pc, const struct TexInfo *ti)
+{
+    int64_t best = 0;
+    uint32_t bestarea = 0, v4[4] = { 0, 0, 0, 0 };
+    int found = 0, geshape = (cnt == 4), k;
+    for (k = 0; k < cnt; k++) {
+        uint32_t t = ub(st, pc + 12 + 8 * k);
+        uint32_t where = ub(st, pc + 16 + 8 * k);
+        uint32_t a = texArea(ti, t);
+        if (k < 4) {
+            v4[k] = t;
+            if ((where >> 16) != (uint32_t)k ||
+                (k < 3 ? (where & 0xffff) != kGeSamp[k] : (where & 0xffff) < kGeSamp[k]))
+                geshape = 0;
+        }
+        if (found && inSet(kGlass, 6, texName(ti, t)))
+            continue;
+        if (found && inSet(kGlass, 6, texName(ti, best))) {
+            best = t; bestarea = a; continue;
+        }
+        if (found && inSet(kSphere, 5, texName(ti, t)))
+            continue;
+        if (found && inSet(kSphere, 5, texName(ti, best))) {
+            best = t; bestarea = a; continue;
+        }
+        if (!found || a >= bestarea) {
+            found = 1; best = t; bestarea = a;
+        }
+    }
+    if (geshape && cnt == 4 && v4[3] < ti->ntex)
+        return v4[3];
+    return found ? best : 0;
+}
+
+struct IbRow { uint32_t obj, off, size, w; };
+
+static int grow(struct XbMesh *m)
+{
+    uint32_t nc = m->cap ? m->cap * 2 : 4096;
+    void *p;
+#define GROW(f, T) \
+    p = realloc(m->f, (size_t)nc * sizeof(T)); if (!p) return 0; m->f = (void *)p;
+    GROW(pos, float[3][3])
+    GROW(uv, float[3][2])
+    GROW(col, uint8_t[3][4])
+    GROW(tex, int32_t)
+    GROW(blend, uint8_t)
+    GROW(draw, uint32_t)
+    GROW(water, uint8_t)
+#undef GROW
+    m->cap = nc;
+    return 1;
+}
+
+void xbmeshFree(struct XbMesh *m)
+{
+    free(m->pos); free(m->uv); free(m->col); free(m->tex);
+    free(m->blend); free(m->draw); free(m->water);
+    memset(m, 0, sizeof(*m));
+}
+
+int xbmeshBuild(struct XbMesh *m, const struct XbCaff *c, double uvscale, int water)
+{
+    const uint8_t *data, *gpu, *st;
+    size_t dlen, glen, slen, o, end, pc, cap2, hmask, h;
+    struct XbTex t;
+    struct TexInfo ti;
+    struct IbRow *tab = NULL;
+    uint32_t cur = 0, vb = 0;
+    int64_t tex = -1;
+    int inst = -1, passblend = 0, secblend = 0, ok = 0;
+    size_t secend = 0;
+    long steps = 0;
+
+    memset(m, 0, sizeof(*m));
+    memset(&ti, 0, sizeof(ti));
+    data = xbcaffPool(c, ".data", &dlen);
+    gpu = xbcaffPool(c, ".gpu", &glen);
+    st = xbcaffPool(c, ".stream", &slen);
+    if (!data || !gpu || !st)
+        return 0;
+
+    /* textures: area + name, in xbtexNext order */
+    {
+        uint32_t n = 0, cur2 = 0;
+        while (xbtexNext(c, &cur2, &t))
+            n++;
+        ti.ntex = n;
+        ti.area = (uint32_t *)calloc(n ? n : 1, sizeof(uint32_t));
+        ti.name = (char (*)[128])calloc(n ? n : 1, 128);
+        if (!ti.area || !ti.name)
+            goto out;
+        n = 0;
+        while (xbtexNext(c, &cur, &t)) {
+            ti.area[n] = (uint32_t)t.w * (uint32_t)t.h;
+            memcpy(ti.name[n], t.name, 128);
+            ti.name[n][127] = 0;
+            n++;
+        }
+    }
+
+    /* ibs: obj -> (off,size,w), first wins (dict.setdefault) */
+    cap2 = 16;
+    while (cap2 < (dlen / 4 + 1) * 2)
+        cap2 <<= 1;
+    hmask = cap2 - 1;
+    tab = (struct IbRow *)calloc(cap2, sizeof(*tab)); /* w == 0 marks empty */
+    if (!tab)
+        goto out;
+    if (dlen > 16) {
+        for (o = 0; o < dlen - 16; o += 4) {
+            uint32_t obj = ub(data, o), off = ub(data, o + 4), size = ub(data, o + 8), kind = ub(data, o + 12);
+            uint32_t w = (kind == 6) ? 4 : 2;
+            if ((kind != 1 && kind != 6) || size == 0 || size % w || (uint64_t)off + size > glen || obj >= dlen)
+                continue;
+            h = (obj * 2654435761u) & hmask;
+            while (tab[h].w && tab[h].obj != obj)
+                h = (h + 1) & hmask;
+            if (!tab[h].w) {
+                tab[h].obj = obj; tab[h].off = off; tab[h].size = size; tab[h].w = w;
+            }
+        }
+    }
+
+    end = slen >= 8 ? ub(st, 4) : 0;
+    if (end > slen)
+        end = slen;
+    pc = 0x24;
+    while (pc + 4 <= end && steps < 200000) {
+        uint32_t tag = ub(st, pc), size = tag >> 16, typ = (tag >> 8) & 0xff;
+        int blend;
+        steps++;
+        if (size < 4 || pc + size > slen)
+            break;
+        blend = (secend && pc < secend) ? secblend : passblend;
+        if (typ == 0x1a && size >= 8) {
+            passblend = (ub(st, pc + 4) & 0xff) == 2; secend = 0; blend = passblend;
+        } else if (typ == 0x15 && size >= 12) {
+            secend = ub(st, pc + 4); secblend = (ub(st, pc + 8) & 0xff) == 2;
+        }
+        if (typ == 0x16) { pc = ub(st, pc + 8); continue; }
+        if (typ == 0x19) { pc = ub(st, pc + 4); continue; }
+        if (typ == 0x1d)
+            break;
+        if (typ == 0x17 && size >= 12 && ub(st, pc + 4) == 2) { pc = ub(st, pc + 8); continue; }
+        if (typ == 0x2e && size >= 12) {
+            vb = ub(st, pc + 8);
+        } else if (typ == 0x21) {
+            inst = 1;
+        } else if (typ == 0x25) {
+            inst = -1;
+        } else if (typ == 0x2d && size >= 20) {
+            tex = materialTexture((int)((size - 12) / 8), st, pc, &ti);
+        } else if ((typ == 0x01 || typ == 0x30) && size >= 16 && inst < 0) {
+            uint32_t prim = ub(st, pc + 4), count = ub(st, pc + 8), ib = ub(st, pc + 12);
+            uint32_t stride = 0, voff = 0, vsize = 0, nv = 0;
+            int vok = 0;
+            struct IbRow *row = NULL;
+            if ((size_t)vb + 16 <= dlen) {
+                stride = ub(data, vb); voff = ub(data, vb + 8); vsize = ub(data, vb + 12);
+                if ((stride == 24 || stride == 32 || (stride == 36 && water)) && (uint64_t)voff + vsize <= glen) {
+                    nv = vsize / stride; vok = 1;
+                }
+            }
+            h = (ib * 2654435761u) & hmask;
+            while (tab[h].w) {
+                if (tab[h].obj == ib) { row = &tab[h]; break; }
+                h = (h + 1) & hmask;
+            }
+            if (vok && row && count >= 3 && (uint64_t)count * row->w <= row->size) {
+                uint32_t ntri = 0, i, q;
+                uint32_t (*tri)[3];
+                const uint8_t *ip = gpu + row->off;
+#define IDX(i) (row->w == 4 ? ub(ip, (size_t)(i) * 4) : (uint32_t)((ip[(size_t)(i) * 2] << 8) | ip[(size_t)(i) * 2 + 1]))
+                if (prim == 4) ntri = count / 3;
+                else if (prim == 13) ntri = count / 4 * 2;
+                else if (prim == 5) ntri = count - 2;
+                tri = (uint32_t(*)[3])malloc((ntri ? ntri : 1) * sizeof(*tri));
+                if (!tri)
+                    goto out;
+                if (prim == 4) {
+                    for (i = 0; i < ntri; i++) { tri[i][0] = IDX(3*i); tri[i][1] = IDX(3*i+1); tri[i][2] = IDX(3*i+2); }
+                } else if (prim == 13) {
+                    /* Python concatenates all (0,1,2) tris, then all (0,2,3) tris */
+                    for (q = 0; q < count / 4; q++) { tri[q][0] = IDX(4*q); tri[q][1] = IDX(4*q+1); tri[q][2] = IDX(4*q+2); }
+                    for (q = 0; q < count / 4; q++) {
+                        uint32_t k2 = count / 4 + q;
+                        tri[k2][0] = IDX(4*q); tri[k2][1] = IDX(4*q+2); tri[k2][2] = IDX(4*q+3);
+                    }
+                } else if (prim == 5) {
+                    uint32_t i0 = IDX(0);
+                    for (i = 0; i < ntri; i++) { tri[i][0] = i0; tri[i][1] = IDX(i+1); tri[i][2] = IDX(i+2); }
+                }
+                for (i = 0; i < ntri; i++) {
+                    float P[3][3];
+                    int v, a, good = 1;
+                    const uint8_t *rec;
+                    uint32_t p0 = stride == 36 ? 4 : 0, u0 = stride == 36 ? 20 : 16;
+                    if (tri[i][0] >= nv || tri[i][1] >= nv || tri[i][2] >= nv)
+                        continue;
+                    for (v = 0; v < 3 && good; v++) {
+                        rec = gpu + voff + (size_t)tri[i][v] * stride;
+                        for (a = 0; a < 3; a++) {
+                            uint32_t bits = ub(rec, p0 + 4 * a);
+                            float f;
+                            memcpy(&f, &bits, 4);
+                            P[v][a] = f;
+                            if (!(f < 1e8f && f > -1e8f)) /* also rejects NaN/inf; N64 math.h lacks isfinite */ { good = 0; break; }
+                        }
+                    }
+                    if (!good)
+                        continue;
+                    if (m->n == m->cap && !grow(m))
+                        goto out;
+                    for (v = 0; v < 3; v++) {
+                        int16_t s, tt;
+                        rec = gpu + voff + (size_t)tri[i][v] * stride;
+                        for (a = 0; a < 3; a++)
+                            m->pos[m->n][v][a] = P[v][a];
+                        s = (int16_t)((rec[u0] << 8) | rec[u0 + 1]);
+                        tt = (int16_t)((rec[u0 + 2] << 8) | rec[u0 + 3]);
+                        m->uv[m->n][v][0] = (float)((double)s / uvscale);
+                        m->uv[m->n][v][1] = (float)((double)tt / uvscale);
+                        m->col[m->n][v][0] = rec[stride - 1];
+                        m->col[m->n][v][1] = rec[stride - 2];
+                        m->col[m->n][v][2] = rec[stride - 3];
+                        m->col[m->n][v][3] = rec[stride - 4];
+                    }
+                    m->tex[m->n] = (tex >= 0 && tex < (int64_t)ti.ntex) ? (int32_t)tex : -1;
+                    m->blend[m->n] = (uint8_t)(blend != 0);
+                    m->draw[m->n] = (uint32_t)pc;
+                    m->water[m->n] = (uint8_t)(stride == 36);
+                    m->n++;
+                }
+                free(tri);
+#undef IDX
+            }
+        }
+        pc += size;
+    }
+    ok = 1;
+out:
+    free(tab);
+    free(ti.area);
+    free(ti.name);
+    if (!ok)
+        xbmeshFree(m);
+    return ok;
+}
