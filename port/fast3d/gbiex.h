@@ -38,6 +38,9 @@
 #define G_RDPFLUSH_EXT             0x43
 #define G_CLEAR_DEPTH_EXT          0x44
 #define G_SETSUBPIXELOFFSET_EXT    0x45
+/* Dab's G_SETDEPTHBIAS_EXT (perfect-dark-dabs-mod gfx_pc.cpp:4422): w1 = s16 push away
+ * from the eye in depth-buffer steps; XBLA mesh leaves only. 0x48: free in GE's GBI. */
+#define G_SETDEPTHBIAS_EXT         0x48
 
 /* Extra geometry/aspect bits used by the PD ucode (dead for GE). */
 #define G_ASPECT_LEFT_EXT          0x00000010

@@ -233,10 +233,14 @@ static struct RDP {
 
     int16_t subpixel_ofs_x;
     int16_t subpixel_ofs_y;
+
+    /* G_SETDEPTHBIAS_EXT: triangles pushed away from the eye by this many depth-buffer
+     * steps (Dab gfx_pc.cpp:286); 0 except inside XBLA leaves, reset every frame */
+    int16_t depth_bias;
 } rdp;
 
 static struct RenderingState {
-    uint8_t depth_mode;
+    uint32_t depth_mode;
     bool alpha_blend;
     bool modulate;
     struct XYWidthHeight viewport, scissor;
@@ -3672,10 +3676,11 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
     bool depth_compare = (rdp.other_mode_l & Z_CMP) == Z_CMP;
     bool depth_source_prim = (rdp.other_mode_l & G_ZS_PRIM) == G_ZS_PRIM /* && gDP.primDepth.z == 1.0f */;
     uint16_t zmode = rdp.other_mode_l & ZMODE_DEC;
-    uint8_t depth_mode = (depth_test ? 1 : 0) | (depth_update ? 2 : 0) | (depth_compare ? 4 : 0) | (depth_source_prim ? 8 : 0) | (zmode >> 6);
+    uint32_t depth_mode = (depth_test ? 1 : 0) | (depth_update ? 2 : 0) | (depth_compare ? 4 : 0) | (depth_source_prim ? 8 : 0) | (zmode >> 6) |
+                          ((uint32_t)(uint16_t)rdp.depth_bias << 8);
     if (depth_mode != rendering_state.depth_mode) {
         gfx_flush();
-        gfx_rapi->set_depth_mode(depth_test, depth_update, depth_compare, depth_source_prim, zmode);
+        gfx_rapi->set_depth_mode(depth_test, depth_update, depth_compare, depth_source_prim, zmode, rdp.depth_bias);
         rendering_state.depth_mode = depth_mode;
     }
 
@@ -5680,6 +5685,9 @@ static void gfx_run_dl(Gfx* cmd) {
                 break;
             // G_SETPRIMCOLOR, G_CCMUX_PRIMITIVE, G_ACMUX_PRIMITIVE, is used by Goddard
             // G_CCMUX_TEXEL1, LOD_FRACTION is used in Bowser room 1
+            case G_SETDEPTHBIAS_EXT:
+                rdp.depth_bias = (int16_t)(int32_t)cmd->words.w1;
+                break;
             case G_SETSUBPIXELOFFSET_EXT: {
                 gfx_dp_set_subpixel_offset(C0(0, 16), C1(0, 16));
                 break;
@@ -6109,6 +6117,7 @@ static void gfx_frame_body(Gfx* commands, bool emit_overlay, Gfx** overlay_io, u
         }
     }
     rdp.viewport_or_scissor_changed = true;
+    rdp.depth_bias = 0;
     rendering_state.viewport = {};
     rendering_state.scissor = {};
     interpPortalPassBegin(commands);   /* D578: select the frame snapshot, drop the cached replay */
