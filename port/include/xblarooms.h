@@ -27,6 +27,9 @@ float portXblaRoomsMeshDiag(void);/* XBLA mesh bbox diagonal, file units; 0 if a
 void  portXblaRoomsTickFar(void); /* Dab gebeanStageTickFar(), marker-driven */
 float portXblaRoomsFarOwn(void);   /* D910: level's own far pre-raise; 0 if absent/unraised */
 int   portXbdbgOn(void);          /* D910 GE_XBDBG probe gate; 0 unless set */
+/* The runtime route (xblalevelgame.c) turns the stage's marker on without a
+ * pccg blob; meshdiag < 0 keeps the value set before. */
+void  portXblaRoomsSetRuntime(int stage, int roomcount, float meshdiag);
 
 #ifdef __cplusplus
 }

@@ -23,6 +23,7 @@
 #ifdef PORT
 #include "drawdistgameplay.h"
 #include "xblarooms.h"
+#include "xblalevelgame.h"
 #endif
 #include "lv.h"
 #include "math_ceil.h"
@@ -1054,6 +1055,14 @@ void load_bg_file(LEVEL_INDEX levelid)
  
             g_BgRoomInfo[i].cur_room_totalsize = -1;
         }
+
+#ifdef PORT
+        /* XBLA runtime route (port/src/xblalevelgame.c; XBLA pre-approval,
+         * D914): build the level's rooms from the XBLA mesh and set the served
+         * rooms' sizes, before the room boxes are taken from their vertices.
+         * Inert unless GE_XBROOMS=1. */
+        xblaLevelLoad(levelinfotable[levelentry_index].bg_seg_filename);
+#endif
  
         initializeRoomData();
  
@@ -2465,6 +2474,21 @@ s32 bgLoadRoomVtxData(s32 roomnum, u8 *dst, s32 len)
         return -1;
     }
 
+#ifdef PORT
+    /* XBLA runtime route: a served room's vertices are already PC Vtx. */
+    {
+        s32 xblen;
+        const void *xb = xblaLevelRoomData(roomnum, XBLALEVEL_VTX, &xblen);
+
+        if (xb != NULL) {
+            __builtin_memcpy(dst, xb, xblen);
+            room->vertices = (Vtx *)dst;
+            room->usize_point_index_binary = xblen;
+            return xblen;
+        }
+    }
+#endif
+
     /**
     * pPointTableBin is stored as a segment-0x0f bgdata address.
     * The seemingly unncessary " + ptr_bg_data - ptr_bg_data" likely comes from paired bgdata pointer/offset macros.
@@ -2527,6 +2551,21 @@ s32 bgLoadRoomPrimaryGdl(s32 roomnum, u8 *dst, s32 allocsize)
         return -1;
     }
 
+#ifdef PORT
+    /* XBLA runtime route: a served room's list is already PC Gfx; it takes
+     * the place of the file load, decompress and widen. */
+    {
+        s32 xblen;
+        const void *xb = xblaLevelRoomData(roomnum, XBLALEVEL_PRIMARY, &xblen);
+
+        if (xb != NULL) {
+            __builtin_memcpy(dst, xb, xblen);
+            expanded_size = xblen;
+            goto xbla_served;
+        }
+    }
+#endif
+
     // Load the compressed data into the end of the buffer, starting at dst.
     scratch = dst + (allocsize - size);
 
@@ -2549,6 +2588,7 @@ s32 bgLoadRoomPrimaryGdl(s32 roomnum, u8 *dst, s32 allocsize)
     /* D85: widen the raw N64 GDL blob (8-byte BE Gfx) to PC Gfx_le
      * (16-byte LE) in place before any consumer reads it. */
     expanded_size = bgWidenRoomGdl(dst, expanded_size);
+xbla_served:
 #endif
 
 
@@ -2608,6 +2648,21 @@ s32 bgLoadRoomSecondaryGdl(s32 roomnum, u8 *dst, s32 allocsize)
         return -1;
     }
 
+#ifdef PORT
+    /* XBLA runtime route: a served room's list is already PC Gfx; it takes
+     * the place of the file load, decompress and widen. */
+    {
+        s32 xblen;
+        const void *xb = xblaLevelRoomData(roomnum, XBLALEVEL_SECONDARY, &xblen);
+
+        if (xb != NULL) {
+            __builtin_memcpy(dst, xb, xblen);
+            expanded_size = xblen;
+            goto xbla_served;
+        }
+    }
+#endif
+
     // Load the compressed data into the end of the buffer, starting at dst.
     scratch = dst + (allocsize - size);
 
@@ -2629,6 +2684,7 @@ s32 bgLoadRoomSecondaryGdl(s32 roomnum, u8 *dst, s32 allocsize)
     /* D85: widen the raw N64 GDL blob (8-byte BE Gfx) to PC Gfx_le
      * (16-byte LE) in place before any consumer reads it. */
     expanded_size = bgWidenRoomGdl(dst, expanded_size);
+xbla_served:
 #endif
 
     /**

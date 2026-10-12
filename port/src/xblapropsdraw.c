@@ -26,7 +26,7 @@
 #include "xblaprops.h"
 #include "xblamat.h"
 #include "xblaleaf.h"
-#include "xblatexfix.h"
+#include "xblapics.h"
 
 extern void *malloc(size_t size);
 extern void *calloc(size_t n, size_t size);
@@ -39,9 +39,6 @@ extern void *xblaArenaAlloc(size_t n);   /* xblaarena.c: >= 4 GiB, GBI-safe */
 #define XBP_MAXMODELS 64
 #define XBP_MAXPICS 32
 
-/* picture classes (Dab xblatex.c): opaque = every texel alpha >= 0xF0;
- * blended ("soft") = < 1% of texels opaque; cut-out = the rest */
-enum { XBP_OPAQUE, XBP_CUTOUT, XBP_BLEND };
 
 struct XbpModel {
     const void *obj;          /* ModelFileHeader */
@@ -91,52 +88,6 @@ static int xbpBlendedOnly(const struct XbPropMesh *m, int32_t ord)
         any = 1;
     }
     return any;
-}
-
-/* Decode picture `ord`, serve it as a host image and return its 32x32
- * stand-in (registered to the host texnum), or NULL.  Dab's picture fixes
- * first (xblatexfix.c): the cut-out bleed on every picture (gebean.c:4299),
- * the lettering key when every draw of it is blended (`blendedOnly`,
- * beanTexBlendedOnly :4510, applied :4754); the class is taken after. */
-static void *xbpPicture(const struct XbCaff *c, int ord, int blendedOnly, int *cls)
-{
-    struct XbTex t;
-    uint32_t cur = 0;
-    uint16_t *standin;
-    uint8_t *px;
-    int tn, k;
-
-    int at = 0, found = 0;
-
-    /* ordinals count textures in enumeration order (xblamesh.c), not the
-     * CAFF file index in t.index */
-    while (xbtexNext(c, &cur, &t))
-        if (at++ == ord) { found = 1; break; }
-    if (!found || !t.gpu)
-        return NULL;
-    px = xbtexDecode(t.gpu, t.gpulen, t.fmt, t.w, t.h, t.swap, t.mips);
-    if (!px)
-        return NULL;
-    xbtfBleedCutout(px, (uint32_t)t.w, (uint32_t)t.h);
-    if (blendedOnly && xbtfKeyStencil(px, (int32_t)t.w, (int32_t)t.h))
-        sysLogPrintf(LOG_NOTE, "xblaprops: picture %d is lettering on black, the black made clear", ord);
-    {
-        size_t n = (size_t)t.w * (size_t)t.h, opq = 0, q;
-        for (q = 0; q < n; q++)
-            opq += px[4 * q + 3] >= 0xF0;
-        *cls = opq == n ? XBP_OPAQUE : opq * 100 < n ? XBP_BLEND : XBP_CUTOUT;
-    }
-    tn = texpackHostAdd(px, t.w, t.h);   /* px is owned by the host table from here */
-    standin = tn >= 0 ? (uint16_t *)xblaArenaAlloc(32 * 32 * 2) : NULL;
-    if (!standin) {
-        if (tn < 0)
-            free(px);
-        return NULL;
-    }
-    for (k = 0; k < 32 * 32; k++)
-        standin[k] = 0xFFFF;                 /* opaque RGBA16: no Fix-1 vanilla fallback */
-    texpackRegister(standin, tn);
-    return standin;
 }
 
 /* Picture binding for xblaleaf: the picture's 32x32 stand-in, t clamped
@@ -194,8 +145,16 @@ static Gfx *xbpBuild(const char *filename, const Gfx *orig)
         for (p = 0; p < npics && pord[p] != m.tex[i]; p++) {}
         if (p == npics && npics < XBP_MAXPICS) {
             pord[npics] = m.tex[i];
-            pcls[npics] = XBP_OPAQUE;
-            pstand[npics] = m.tex[i] >= 0 ? xbpPicture(&c, m.tex[i], xbpBlendedOnly(&m, m.tex[i]), &pcls[npics]) : NULL;
+            struct XblaPic pic;
+            pcls[npics] = XBLAPIC_OPAQUE;
+            pstand[npics] = NULL;
+            /* props bind top row first, v as is (no flip) */
+            if (m.tex[i] >= 0 && xblaPicLoad(&c, m.tex[i], xbpBlendedOnly(&m, m.tex[i]), 0, &pic)) {
+                pstand[npics] = pic.stand;
+                pcls[npics] = pic.cls;
+                if (pic.keyed)
+                    sysLogPrintf(LOG_NOTE, "xblaprops: %s: picture %d is lettering on black, the black made clear", filename, m.tex[i]);
+            }
             npics++;
         }
     }
@@ -208,8 +167,8 @@ static Gfx *xbpBuild(const char *filename, const Gfx *orig)
     pics.alpha = alpha; pics.soft = soft; pics.clampV = clampV; pics.clampShift = clampShift;
     pics.edgeOk = edgeOk; pics.edgeFirst = edgeFirst; pics.edgeLast = edgeLast;
     for (p = 0; p < npics; p++) {
-        alpha[p] = pcls[p] != XBP_OPAQUE;
-        soft[p] = pcls[p] == XBP_BLEND;
+        alpha[p] = pcls[p] != XBLAPIC_OPAQUE;
+        soft[p] = pcls[p] == XBLAPIC_BLEND;
         clampV[p] = 0;
         clampShift[p] = 0;
         edgeOk[p] = 0;   /* no edge alpha yet: xbmClampCutouts leaves them wrapping */

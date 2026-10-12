@@ -257,9 +257,14 @@ int xblLeafWrite(struct XblLeaf *l, const struct XbmTri *tris, int32_t *list, in
                      * (ZMODE_DEC) and a solid one writes depth too; no fog where
                      * GoldenEye draws the surface without (cycle 1 all zeros) */
                     if (!xlu || t->nofog != curnofog) {
-                        uint32_t mode = xlu ? RM_XLU
-                                      : t->decal ? (alpha ? RM_DECAL_XLU : RM_DECAL_OPA)
-                                      : (alpha ? RM_CUTOUT : RM_SOLID);
+                        /* p->rmodes: the caller's words for the same five
+                         * cases (GE rooms: the keys of GoldenEye's fog LUT) */
+                        const uint32_t *rm = p->rmodes;
+                        uint32_t mode = xlu ? (rm ? rm[XBL_RM_XLU] : RM_XLU)
+                                      : t->decal ? (alpha ? (rm ? rm[XBL_RM_DECAL_XLU] : RM_DECAL_XLU)
+                                                          : (rm ? rm[XBL_RM_DECAL_OPA] : RM_DECAL_OPA))
+                                      : (alpha ? (rm ? rm[XBL_RM_CUTOUT] : RM_CUTOUT)
+                                               : (rm ? rm[XBL_RM_SOLID] : RM_SOLID));
                         if (t->nofog)
                             mode &= ~RM_CYCLE1;
                         renderMode(l, p, mode);
@@ -421,6 +426,33 @@ int xblLeafToRoom(const struct XblLeaf *l, uint8_t **dl, uint32_t *dllen, uint8_
         memcpy(o + 12, x->cn, 4);
     }
     *vlen += (uint32_t)l->nvtx * 16;
+    return 1;
+}
+
+int xblLeafToRoomNative(const struct XblLeaf *l, uintptr_t (**gfx)[2], uint32_t *ngfx,
+                        struct XblVtx **vtx, uint32_t *nvtx)
+{
+    const uint32_t vbase0 = *nvtx * (uint32_t)sizeof(struct XblVtx);
+    uintptr_t (*g)[2] = (uintptr_t (*)[2])realloc(*gfx, sizeof(**gfx) * ((size_t)*ngfx + (size_t)l->ncmd));
+    struct XblVtx *v;
+    int32_t i;
+
+    if (!g)
+        return 0;
+    *gfx = g;
+    v = (struct XblVtx *)realloc(*vtx, sizeof(**vtx) * ((size_t)*nvtx + (size_t)l->nvtx + 1));
+    if (!v)
+        return 0;
+    *vtx = v;
+    for (i = 0; i < l->ncmd; i++) {
+        g[*ngfx + i][0] = l->cmd[i][0];
+        g[*ngfx + i][1] = (l->cmd[i][0] >> 24) == OP_VTX ? (uintptr_t)(0x0E000000u + vbase0 + (uint32_t)l->cmd[i][1])
+                                                          : l->cmd[i][1];
+    }
+    *ngfx += (uint32_t)l->ncmd;
+    if (l->nvtx)
+        memcpy(v + *nvtx, l->vtx, sizeof(*v) * (size_t)l->nvtx);
+    *nvtx += (uint32_t)l->nvtx;
     return 1;
 }
 

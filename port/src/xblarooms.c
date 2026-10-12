@@ -56,6 +56,20 @@ int portXbdbgOn(void)
     return s_xbdbg;
 }
 
+/* the runtime route's marker (portXblaRoomsSetRuntime), for one stage */
+static int   s_rtStage = -2;
+static int   s_rtRooms;
+static float s_rtDiag;
+
+void portXblaRoomsSetRuntime(int stage, int roomcount, float meshdiag)
+{
+    s_rtStage = stage;
+    s_rtRooms = roomcount;
+    if (meshdiag >= 0.0f)
+        s_rtDiag = meshdiag;
+    s_stage = -2;                      /* re-read on the next query */
+}
+
 static void refresh(int stage)
 {
     char name[32];
@@ -66,6 +80,12 @@ static void refresh(int stage)
     s_stage = stage;
     s_blob = NULL;
     snprintf(name, sizeof(name), "xbla-rooms-%d", stage);
+    if (stage == s_rtStage) {
+        s_active = 1;
+        s_roomcount = s_rtRooms;
+        s_meshdiag = s_rtDiag;
+        return;
+    }
     s_blob = (const uint8_t *)pccgFindBlob(name, &s_size);
     if (s_blob && (s_size < 16 || memcmp(s_blob, "XRM1", 4) != 0))
         s_blob = NULL;

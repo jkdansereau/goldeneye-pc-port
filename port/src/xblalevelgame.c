@@ -1,0 +1,562 @@
+/*
+ * XBLA level, runtime route (plan step 6b): GoldenEye's rooms served from the
+ * XBLA level mesh at load time, the way Dab's gebeanstage.c build() serves
+ * Perfect Dark's (perfect-dark-dabs-mod, MIT). Replaces the offline slot-pack
+ * room emit for a level in the table below.
+ *
+ *   xblaLevelLoad()     load_bg_file(), after the room sizes are read and
+ *                       before the room boxes are computed: builds once per
+ *                       stage (kept for the session), then sets the served
+ *                       rooms' sizes in g_BgRoomInfo.
+ *   xblaLevelRoomData() bgLoadRoomVtxData/PrimaryGdl/SecondaryGdl: a served
+ *                       room's vertices / display lists, already in the PC
+ *                       layout (no decompress, swap or widen).
+ *
+ * The build (Dab build() order): every picture decoded with Dab's fixes and
+ * bound as a 32x32 stand-in (xblapics, bottom row first, as his level
+ * pictures are); the level file's own rooms read as their display lists draw
+ * them (Dab readRoom + fileRoomTrianglesEach); takeBackdrop, clampCutouts,
+ * the marks, the deal and the hidden rooms (xblalevel.c, xblamat.c); then per
+ * dealt room Dab's writeRoom split into an opaque leaf (served as the primary
+ * list) and a translucent one (the secondary), written by xblaleaf with
+ * GoldenEye's fog-LUT render modes, so the game fogs them as its own rooms.
+ * A room dealt nothing keeps the file's data; a hidden one draws nothing.
+ *
+ * Inert unless GE_XBROOMS=1 (prototype gate; becomes the HD-levels setting),
+ * an XBLA dump is present and the stage has a row. Not yet ported (Dab line
+ * refs in docs/dev/notes/PLAN-XBLA-MATERIAL-RUNTIME.md): closeDoorGaps, the
+ * file's fog test (nofog), the camera-outside shell test, beanLevelCutTexture.
+ */
+#include <stdint.h>
+#include <stddef.h>
+#include <string.h>
+
+#include <ultra64.h>
+#include "bondtypes.h"
+#include "game/bg.h"
+#include "system.h"
+#include "xblacaff.h"
+#include "xblamesh.h"
+#include "xblamat.h"
+#include "xblaleaf.h"
+#include "xblalevel.h"
+#include "xblapics.h"
+#include "xblaprops.h"
+#include "xblalevelgame.h"
+#include "xblarooms.h"
+
+/* The N64 include/stdlib.h and math.h shadow the host ones here. */
+extern void *malloc(size_t size);
+extern void *calloc(size_t n, size_t size);
+extern void *realloc(void *ptr, size_t size);
+extern void free(void *ptr);
+extern char *getenv(const char *name);
+extern int snprintf(char *str, size_t size, const char *format, ...);
+extern float sqrtf(float);
+extern void obLoadBGFileBytesAtOffset(u8 *bgname, u8 *target, s32 offset, s32 len);
+extern s32 lvlGetCurrentStageToLoad(void);
+
+/* The levels on the runtime route: stage, the release's level directory,
+ * Dab's stage row scale/offset (gebeanstage.c levelRow) and the UV scale. */
+static const struct {
+    int stage;
+    const char *dir;
+    float scale;
+    float offset[3];
+    double uvscale;
+} s_rows[] = {
+    { 33, "dam", 1.0f, { 0, 0, 0 }, 1024.0 },
+};
+
+#define XLG_SCRATCH (4u << 20)   /* one inflated room blob */
+
+struct XlgRoom {
+    uint8_t served;              /* 1: vtx + primary (+ secondary) are ours */
+    uint8_t hidden;              /* Dab roomHidden: drawn as nothing */
+    struct XblVtx *vtx;
+    uint32_t nvtx;
+    uintptr_t (*pri)[2];
+    uint32_t npri;
+    uintptr_t (*sec)[2];
+    uint32_t nsec;
+};
+
+static int s_stage = -2;         /* stage the build below is for */
+static int s_built;              /* 1 built, -1 failed / not on the route */
+static int s_nrooms;
+static struct XlgRoom *s_rooms;
+static uintptr_t s_end[2] = { (uintptr_t)G_ENDDL << 24, 0 };
+
+/* -------------------------------------------------------------------------
+ * The level file's rooms, as their display lists draw them
+ * ------------------------------------------------------------------------- */
+
+struct XlgFileTris {
+    float (*tri)[3][3];
+    int32_t *room;
+    int32_t n, cap;
+};
+
+static uint32_t be32(const uint8_t *p)
+{
+    return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3];
+}
+
+static int16_t bes16(const uint8_t *p)
+{
+    return (int16_t)(((uint16_t)p[0] << 8) | p[1]);
+}
+
+/* An inflated room blob (vertices or a display list) of the stock file. */
+static uint8_t *readBlob(u8 *bgname, u32 segoff, s32 csize, uint8_t *packed, uint8_t *out, uint32_t *len)
+{
+    const s32 aligned = (csize + 0xf) & ~0xf;
+    if (csize <= 0 || aligned > (s32)XLG_SCRATCH)
+        return NULL;
+    obLoadBGFileBytesAtOffset(bgname, packed, (s32)(segoff + 0xf1000000u), aligned);
+    *len = bgDecompress(packed, out);
+    return *len > 0 && *len <= XLG_SCRATCH ? out : NULL;
+}
+
+/* xbla_spatial.walk / Dab fileRoomTrianglesEach for one GE display list:
+ * G_VTX (0x04) loads n vertices at v0, G_TRI4 (0xB1) draws up to four. */
+static void walkDl(const uint8_t *g, uint32_t glen, const uint8_t *vtx, uint32_t vlen, const float pos[3],
+                   int32_t room, struct XblvFile *f, struct XlgFileTris *ft)
+{
+    float buf[64][3];
+    uint8_t have[64];
+    uint32_t c;
+
+    memset(have, 0, sizeof(have));
+    for (c = 0; c + 8 <= glen; c += 8) {
+        const uint32_t w0 = be32(g + c), w1 = be32(g + c + 4);
+        const uint32_t op = w0 >> 24;
+        if (op == 0xB8)
+            break;
+        if (op == 0x04) {
+            const uint32_t par = (w0 >> 16) & 0xff, n = (par >> 4) + 1, v0 = par & 15;
+            const uint32_t o = w1 & 0xffffff;
+            uint32_t j;
+            for (j = 0; j < n && v0 + j < 64; j++) {
+                if (o + 16 * j + 6 > vlen)
+                    break;
+                buf[v0 + j][0] = bes16(vtx + o + 16 * j) + pos[0];
+                buf[v0 + j][1] = bes16(vtx + o + 16 * j + 2) + pos[1];
+                buf[v0 + j][2] = bes16(vtx + o + 16 * j + 4) + pos[2];
+                have[v0 + j] = 1;
+            }
+        } else if (op == 0xB1) {
+            int k;
+            for (k = 0; k < 4; k++) {
+                const uint32_t a = (w1 >> (8 * k)) & 15, b = (w1 >> (8 * k + 4)) & 15, cc = (w0 >> (4 * k)) & 15;
+                float v[3][3];
+                if (a == 0 && b == 0 && cc == 0)
+                    continue;
+                if (!have[a] || !have[b] || !have[cc])
+                    continue;
+                memcpy(v[0], buf[a], sizeof(v[0]));
+                memcpy(v[1], buf[b], sizeof(v[1]));
+                memcpy(v[2], buf[cc], sizeof(v[2]));
+                xblvFileAddTri(f, room, (const float (*)[3])v);
+                if (ft->n == ft->cap) {
+                    const int32_t cap = ft->cap ? ft->cap * 2 : 16384;
+                    float (*t)[3][3] = (float (*)[3][3])realloc(ft->tri, sizeof(*t) * (size_t)cap);
+                    int32_t *r = t ? (int32_t *)realloc(ft->room, sizeof(*r) * (size_t)cap) : NULL;
+                    if (t)
+                        ft->tri = t;
+                    if (!r)
+                        continue;
+                    ft->room = r;
+                    ft->cap = cap;
+                }
+                memcpy(ft->tri[ft->n], v, sizeof(v));
+                ft->room[ft->n++] = room;
+            }
+        }
+    }
+}
+
+static int readFileRooms(u8 *bgname, struct XblvFile *f, struct XlgFileTris *ft)
+{
+    uint8_t *packed = (uint8_t *)malloc(XLG_SCRATCH);
+    uint8_t *vbuf = (uint8_t *)malloc(XLG_SCRATCH);
+    uint8_t *gbuf = (uint8_t *)malloc(XLG_SCRATCH);
+    int32_t r;
+
+    if (!packed || !vbuf || !gbuf) {
+        free(packed); free(vbuf); free(gbuf);
+        return 0;
+    }
+    for (r = 1; r < g_MaxNumRooms; r++) {
+        const bg_room_data *rd = &ptr_bgdata_room_fileposition_list[r];
+        const float pos[3] = { rd->pos.f[0], rd->pos.f[1], rd->pos.f[2] };
+        uint32_t vlen = 0, glen = 0;
+        int pass;
+
+        f->pos[r][0] = pos[0]; f->pos[r][1] = pos[1]; f->pos[r][2] = pos[2];
+        if (!readBlob(bgname, rd->pPointTableBin, g_BgRoomInfo[r].csize_point_index_binary, packed, vbuf, &vlen))
+            continue;
+        for (pass = 0; pass < 2; pass++) {
+            const u32 off = pass ? rd->pSecMappingBin : rd->pPriMappingBin;
+            const s32 cs = pass ? g_BgRoomInfo[r].csize_secondary_DL_binary : g_BgRoomInfo[r].csize_primary_DL_binary;
+            if (readBlob(bgname, off, cs, packed, gbuf, &glen))
+                walkDl(gbuf, glen, vbuf, vlen, pos, r, f, ft);
+        }
+    }
+    free(packed); free(vbuf); free(gbuf);
+    xblvFileFinish(f);
+    return 1;
+}
+
+/* xblvHidden's walk over a room's file triangles */
+static void fileTrisOf(void *ctx, int32_t r, void (*fn)(void *arg, const float v[3][3]), void *arg)
+{
+    const struct XlgFileTris *ft = (const struct XlgFileTris *)ctx;
+    int32_t i;
+    for (i = 0; i < ft->n; i++)
+        if (ft->room[i] == r)
+            fn(arg, (const float (*)[3])ft->tri[i]);
+}
+
+/* -------------------------------------------------------------------------
+ * Pictures and leaves
+ * ------------------------------------------------------------------------- */
+
+struct XlgBind { void **stand; };
+
+static void bindStandin(void *ctx, struct XblLeaf *l, int32_t tex, int clampV, int alpha)
+{
+    const struct XlgBind *b = (const struct XlgBind *)ctx;
+    Gfx tmp[8], *g = tmp, *q;
+    (void)alpha;
+    if (tex < 0 || !b->stand[tex])
+        return;
+    gDPLoadTextureBlock(g++, b->stand[tex], G_IM_FMT_RGBA, G_IM_SIZ_16b, 32, 32, 0,
+                        G_TX_WRAP, clampV ? G_TX_CLAMP : G_TX_WRAP, 5, 5, G_TX_NOLOD, G_TX_NOLOD);
+    for (q = tmp; q < g; q++)
+        xblLeafEmit(l, (uintptr_t)q->words.w0, (uintptr_t)q->words.w1);
+}
+
+/* GoldenEye's fog LUT keys (DL_LUT_PRIMARY_ADDFOG / _SECONDARY_ADDFOG):
+ * G_RM_PASS | G_RM_AA_ZB_{OPA_SURF,TEX_EDGE,XLU_SURF,OPA_DECAL,XLU_DECAL}2 */
+static const uint32_t s_geModes[XBL_RM_COUNT] = {
+    G_RM_PASS | G_RM_AA_ZB_OPA_SURF2, G_RM_PASS | G_RM_AA_ZB_TEX_EDGE2, G_RM_PASS | G_RM_AA_ZB_XLU_SURF2,
+    G_RM_PASS | G_RM_AA_ZB_OPA_DECAL2, G_RM_PASS | G_RM_AA_ZB_XLU_DECAL2,
+};
+
+/* -------------------------------------------------------------------------
+ * The build
+ * ------------------------------------------------------------------------- */
+
+static int rowFor(int stage)
+{
+    int i;
+    for (i = 0; i < (int)(sizeof(s_rows) / sizeof(s_rows[0])); i++)
+        if (s_rows[i].stage == stage)
+            return i;
+    return -1;
+}
+
+static void freeRooms(void)
+{
+    int32_t r;
+    if (!s_rooms)
+        return;
+    for (r = 0; r < s_nrooms; r++) {
+        free(s_rooms[r].vtx);
+        free(s_rooms[r].pri);
+        free(s_rooms[r].sec);
+    }
+    free(s_rooms);
+    s_rooms = NULL;
+    s_nrooms = 0;
+}
+
+static int build(int row, u8 *bgname)
+{
+    const char *files = xblaDumpFiles();
+    const int32_t n = g_MaxNumRooms;
+    char path[800];
+    struct XbCaff c;
+    struct XbMesh m;
+    struct XblvFile f;
+    struct XlgFileTris ft;
+    struct XblvBackdrop bd;
+    struct XblvDeal d;
+    struct XbmGrid bean;
+    struct XbmPics pics;
+    struct XbmTri *tris = NULL;
+    void **stand = NULL;
+    uint8_t *alpha = NULL, *soft = NULL, *clampV = NULL, *edgeOk = NULL, *blendAll = NULL, *blendAny = NULL, *hidden = NULL;
+    int16_t *clampShift = NULL;
+    int32_t *edgeFirst = NULL, *edgeLast = NULL, *opa = NULL, *xlu = NULL;
+    int32_t num = 0, ntex = 0, t, r, i, dropped = 0, nserved = 0, nhidden = 0, nkeyed = 0, ntris = 0;
+    float mn[3] = { 1e30f, 1e30f, 1e30f }, mx[3] = { -1e30f, -1e30f, -1e30f }, diag;
+    int ok = 0;
+
+    memset(&c, 0, sizeof(c));
+    memset(&m, 0, sizeof(m));
+    memset(&f, 0, sizeof(f));
+    memset(&ft, 0, sizeof(ft));
+    memset(&bd, 0, sizeof(bd));
+    memset(&d, 0, sizeof(d));
+    memset(&bean, 0, sizeof(bean));
+
+    if (!files || n < 2)
+        return 0;
+    snprintf(path, sizeof(path), "%s/new/background/%s/default.bin", files, s_rows[row].dir);
+    if (!xbcaffOpen(&c, path)) {
+        sysLogPrintf(LOG_WARNING, "xblalevel: %s: no XBLA level at %s", s_rows[row].dir, path);
+        return 0;
+    }
+    if (!xbmeshBuild(&m, &c, s_rows[row].uvscale, XBMESH_WATER) || m.n == 0)
+        goto out;
+
+    /* Dab collectTri: the level's triangles at the row's scale and offset */
+    tris = (struct XbmTri *)calloc(m.n + 1, sizeof(*tris));
+    if (!tris)
+        goto out;
+    for (i = 0; i < (int32_t)m.n; i++) {
+        struct XbmTri *x = &tris[num];
+        int v, k;
+        if (m.tex[i] < 0)
+            continue;
+        for (v = 0; v < 3; v++) {
+            for (k = 0; k < 3; k++)
+                x->pos[v][k] = m.pos[i][v][k] * s_rows[row].scale + s_rows[row].offset[k];
+            x->uv[v][0] = m.uv[i][v][0];
+            x->uv[v][1] = m.uv[i][v][1];
+            x->argb[v] = (uint32_t)m.col[i][v][3] << 24 | (uint32_t)m.col[i][v][0] << 16
+                       | (uint32_t)m.col[i][v][1] << 8 | m.col[i][v][2];
+        }
+        x->tex = (int16_t)m.tex[i];
+        x->blend = m.blend[i];
+        if (m.tex[i] + 1 > ntex)
+            ntex = m.tex[i] + 1;
+        num++;
+    }
+
+    /* pictures: Dab's texTile/texAlpha/texSoft + the edge alpha clampCutouts reads */
+    stand = (void **)calloc(ntex + 1, sizeof(*stand));
+    alpha = (uint8_t *)calloc(ntex + 1, 1); soft = (uint8_t *)calloc(ntex + 1, 1);
+    clampV = (uint8_t *)calloc(ntex + 1, 1); edgeOk = (uint8_t *)calloc(ntex + 1, 1);
+    blendAll = (uint8_t *)calloc(ntex + 1, 1); blendAny = (uint8_t *)calloc(ntex + 1, 1);
+    clampShift = (int16_t *)calloc(ntex + 1, sizeof(int16_t));
+    edgeFirst = (int32_t *)calloc(ntex + 1, sizeof(int32_t)); edgeLast = (int32_t *)calloc(ntex + 1, sizeof(int32_t));
+    if (!stand || !alpha || !soft || !clampV || !edgeOk || !blendAll || !blendAny || !clampShift || !edgeFirst || !edgeLast)
+        goto out;
+    memset(blendAll, 1, ntex + 1);
+    for (i = 0; i < num; i++) {
+        blendAll[tris[i].tex] &= tris[i].blend != 0;
+        blendAny[tris[i].tex] = 1;
+    }
+    {
+        struct XbTex tx;
+        uint32_t cur = 0;
+        int ord = 0;
+        while (xbtexNext(&c, &cur, &tx) && ord < ntex) {
+            struct XblaPic pic;
+            /* Dab beanTexBlendedOnly: every draw of it blended (glass panes
+             * not excluded: no glass-overlay test here; a pane has alpha of
+             * its own, which the key refuses) */
+            if (blendAny[ord] && xblaPicFromTex(&tx, blendAll[ord], 1, &pic)) {
+                stand[ord] = pic.stand;
+                alpha[ord] = pic.cls != XBLAPIC_OPAQUE;
+                soft[ord] = pic.cls == XBLAPIC_BLEND;
+                edgeOk[ord] = 1;
+                edgeFirst[ord] = pic.edgeFirst;
+                edgeLast[ord] = pic.edgeLast;
+                nkeyed += pic.keyed;
+            }
+            ord++;
+        }
+    }
+    /* a triangle whose picture would not decode is left out (as the props do) */
+    for (i = 0, t = 0; i < num; i++)
+        if (stand[tris[i].tex])
+            tris[t++] = tris[i];
+    num = t;
+    memset(&pics, 0, sizeof(pics));
+    pics.n = ntex;
+    pics.alpha = alpha; pics.soft = soft; pics.clampV = clampV; pics.clampShift = clampShift;
+    pics.edgeOk = edgeOk; pics.edgeFirst = edgeFirst; pics.edgeLast = edgeLast;
+
+    /* the level file's rooms */
+    if (!xblvFileInit(&f, n) || !readFileRooms(bgname, &f, &ft))
+        goto out;
+
+    /* Dab build() order: takeBackdrop, clampCutouts, (closeDoorGaps: not
+     * ported), the mesh's bounds, the grids, the marks, the deal */
+    num = xblvTakeBackdrop(tris, num, &f, &bd);
+    xbmClampCutouts(tris, num, &pics);
+    for (i = 0; i < num; i++) {
+        int v, k;
+        for (v = 0; v < 3; v++)
+            for (k = 0; k < 3; k++) {
+                if (tris[i].pos[v][k] < mn[k]) mn[k] = tris[i].pos[v][k];
+                if (tris[i].pos[v][k] > mx[k]) mx[k] = tris[i].pos[v][k];
+            }
+    }
+    if (!xbmGridBuild(&bean, tris, num))
+        goto out;
+    xbmMarkBacked(tris, num, &bean, &pics);
+    xbmMarkFights(tris, num, &bean, &pics);
+    xbmMarkDecals(tris, num, &bean, &pics);
+    if (!xblvDeal(tris, num, &f, &bd, &d))
+        goto out;
+    hidden = (uint8_t *)calloc(n + 1, 1);
+    if (!hidden)
+        goto out;
+    nhidden = xblvHidden(&f, &d, &bean, fileTrisOf, &ft, hidden);
+
+    /* Dab writeRoom per dealt room: opaque leaf -> primary, translucent -> secondary */
+    s_rooms = (struct XlgRoom *)calloc(n + 1, sizeof(*s_rooms));
+    opa = (int32_t *)malloc(sizeof(int32_t) * (num + 1));
+    xlu = (int32_t *)malloc(sizeof(int32_t) * (num + 1));
+    if (!s_rooms || !opa || !xlu)
+        goto out;
+    s_nrooms = n;
+    for (r = 1; r < n; r++) {
+        struct XlgRoom *o = &s_rooms[r];
+        struct XblLeaf lo, lx;
+        struct XblLeafParams lp;
+        struct XlgBind bc;
+        int32_t no = 0, nx = 0;
+
+        if (d.listlen[r] == 0) {
+            o->hidden = hidden[r];
+            continue;
+        }
+        for (i = 0; i < d.listlen[r]; i++) {
+            const int32_t k = d.lists[r][i];
+            if (xbmTexIsXlu(&pics, tris[k].tex) || xbmTriFades(&pics, &tris[k]))
+                xlu[nx++] = k;
+            else
+                opa[no++] = k;
+        }
+        bc.stand = stand;
+        memset(&lp, 0, sizeof(lp));
+        lp.pics = &pics;
+        lp.origin = f.pos[r];
+        lp.flipv = 1;                       /* pictures bound bottom row first (Dab) */
+        lp.cc[0] = 0xFCFFFE04u; lp.cc[1] = 0xFFFCF3FCu;            /* TEXEL0 only (emit.py) */
+        lp.ccAlpha[0] = 0xFCFF9804u; lp.ccAlpha[1] = 0xFFFCFFF8u;  /* alpha TEXEL0 x SHADE */
+        lp.bind = bindStandin;
+        lp.ctx = &bc;
+        lp.rmodes = s_geModes;
+        xblLeafInit(&lo);
+        xblLeafInit(&lx);
+        lp.xlu = 0;
+        xblLeafWrite(&lo, tris, opa, no, &lp, &dropped);
+        lp.xlu = 1;
+        xblLeafWrite(&lx, tris, xlu, nx, &lp, &dropped);
+        if (lo.oom || lx.oom
+            || (lo.ncmd ? !xblLeafToRoomNative(&lo, &o->pri, &o->npri, &o->vtx, &o->nvtx) : 0)
+            || (lx.ncmd ? !xblLeafToRoomNative(&lx, &o->sec, &o->nsec, &o->vtx, &o->nvtx) : 0)) {
+            sysLogPrintf(LOG_WARNING, "xblalevel: room %d: out of memory, kept the file's", r);
+            free(o->pri); free(o->sec); free(o->vtx);
+            memset(o, 0, sizeof(*o));
+        } else {
+            o->served = 1;
+            nserved++;
+            ntris += lo.ntris + lx.ntris;
+        }
+        xblLeafFree(&lo);
+        xblLeafFree(&lx);
+    }
+
+    diag = sqrtf((mx[0] - mn[0]) * (mx[0] - mn[0]) + (mx[1] - mn[1]) * (mx[1] - mn[1]) + (mx[2] - mn[2]) * (mx[2] - mn[2]));
+    portXblaRoomsSetRuntime(s_rows[row].stage, n, diag);
+    sysLogPrintf(LOG_NOTE, "xblalevel: %s: %u tris, %d pictures (%d keyed), %d file tris in %d rooms; "
+                 "backdrop %d (far %d), moved %d; %d rooms served (%d leaf tris, %d dropped), %d hidden, %d kept",
+                 s_rows[row].dir, m.n, ntex, nkeyed, ft.n, n - 1, bd.num, d.farOff, d.moved,
+                 nserved, ntris, dropped, nhidden, n - 1 - nserved - nhidden);
+    if (getenv("GE_XBROOMSLOG")) {
+        for (r = 1; r < n; r++)
+            if (s_rooms[r].served)
+                sysLogPrintf(LOG_NOTE, "xblalevel: room %d: %d dealt, %u vtx, %u+%u cmds",
+                             r, d.listlen[r], s_rooms[r].nvtx, s_rooms[r].npri, s_rooms[r].nsec);
+    }
+    ok = 1;
+
+out:
+    if (!ok) {
+        freeRooms();
+        sysLogPrintf(LOG_WARNING, "xblalevel: %s: could not build; the file's rooms are kept", s_rows[row].dir);
+    }
+    free(opa); free(xlu); free(hidden);
+    if (d.listlen)
+        xblvDealFree(&d, n);
+    xbmGridFree(&bean);
+    xblvBackdropFree(&bd);   /* the backdrop is drawn by the offline blob path only, for now */
+    xblvFileFree(&f);
+    free(ft.tri); free(ft.room);
+    free(stand); free(alpha); free(soft); free(clampV); free(edgeOk); free(blendAll); free(blendAny);
+    free(clampShift); free(edgeFirst); free(edgeLast);
+    free(tris);
+    xbmeshFree(&m);
+    xbcaffFree(&c);
+    return ok;
+}
+
+void xblaLevelLoad(void *bgname)
+{
+    const int stage = (int)lvlGetCurrentStageToLoad();
+    int32_t r;
+
+    if (stage != s_stage) {
+        const char *e = getenv("GE_XBROOMS");
+        const int row = rowFor(stage);
+        freeRooms();
+        s_stage = stage;
+        s_built = -1;
+        if (e && *e == '1' && row >= 0 && xblaDumpFiles())
+            s_built = build(row, (u8 *)bgname) ? 1 : -1;
+    }
+    if (s_built != 1)
+        return;
+    portXblaRoomsSetRuntime(stage, s_nrooms, -1.0f);   /* keep the marker on across reloads */
+    for (r = 1; r < s_nrooms && r < g_MaxNumRooms; r++) {
+        const struct XlgRoom *o = &s_rooms[r];
+        if (o->served) {
+            g_BgRoomInfo[r].csize_point_index_binary = (s32)(o->nvtx * sizeof(Vtx));
+            g_BgRoomInfo[r].csize_primary_DL_binary = (s32)((o->npri ? o->npri : 1) * sizeof(Gfx));
+            g_BgRoomInfo[r].csize_secondary_DL_binary = (s32)(o->nsec * sizeof(Gfx));
+        } else if (o->hidden) {
+            g_BgRoomInfo[r].csize_primary_DL_binary = (s32)sizeof(Gfx);
+            g_BgRoomInfo[r].csize_secondary_DL_binary = 0;
+        }
+    }
+}
+
+const void *xblaLevelRoomData(int room, int kind, int *len)
+{
+    const struct XlgRoom *o;
+
+    if (s_built != 1 || room <= 0 || room >= s_nrooms || (int)lvlGetCurrentStageToLoad() != s_stage)
+        return NULL;
+    o = &s_rooms[room];
+    if (o->served) {
+        switch (kind) {
+        case XBLALEVEL_VTX:
+            *len = (s32)(o->nvtx * sizeof(Vtx));
+            return o->vtx;
+        case XBLALEVEL_PRIMARY:
+            if (!o->npri) {
+                *len = (s32)sizeof(Gfx);
+                return s_end;
+            }
+            *len = (s32)(o->npri * sizeof(Gfx));
+            return o->pri;
+        case XBLALEVEL_SECONDARY:
+            if (!o->nsec)
+                return NULL;
+            *len = (s32)(o->nsec * sizeof(Gfx));
+            return o->sec;
+        }
+    } else if (o->hidden && kind == XBLALEVEL_PRIMARY) {
+        *len = (s32)sizeof(Gfx);
+        return s_end;
+    }
+    return NULL;
+}
