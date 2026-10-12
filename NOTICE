@@ -20,6 +20,10 @@ Third-party code vendored into the port layer keeps its own license:
     texture packs), adapted from the Perfect Dark PC port's pngread.c
     (same lineage; zlib is already a build dependency).
   * port/fast3d/glad/ - generated OpenGL loader (glad), public domain / MIT.
+  * port/src/xblamat.c, port/src/xblaleaf.c, port/src/xblatexfix.c - XBLA
+    material passes, leaf display lists and picture fixes, ported from
+    perfect-dark-dabs-mod (Dab), MIT: port/src/gebeanstage.c and
+    port/src/gebean.c (each function names its source line).
 
 Vendored build tooling keeps its own license (none of it is compiled or linked
 into the PC port; it belongs to the N64 decompilation build):
@@ -34,7 +38,7 @@ into the PC port; it belongs to the N64 decompilation build):
     are build tooling only: they are never linked into the port, and they are
     not part of any download package.
 
-Format knowledge (no code copied) used by tools_pc/xbla/ and port/src/xbla.c
+Format knowledge (no code copied; the ported passes are listed above) used by tools_pc/xbla/ and port/src/xbla.c
 (the XBLA texture importer, a C port of our own Python tools; the user supplies their own dump, nothing from it ships):
 
   * perfect-dark-dabs-mod (Dab), MIT: CAFF bundle layout, rendergraph material

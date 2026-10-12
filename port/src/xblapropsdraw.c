@@ -26,6 +26,7 @@
 #include "xblaprops.h"
 #include "xblamat.h"
 #include "xblaleaf.h"
+#include "xblatexfix.h"
 
 extern void *malloc(size_t size);
 extern void *calloc(size_t n, size_t size);
@@ -74,9 +75,30 @@ static const char *xbpFileName(const void *obj)
     return NULL;
 }
 
+/* Dab beanTexBlendedOnly (gebean.c:4510): every tri of picture `ord` is in
+ * the release's blended pass.  His glass-pane exclusion is not ported (our
+ * walker has no glass-overlay test); a pane has alpha of its own, which the
+ * key refuses anyway. */
+static int xbpBlendedOnly(const struct XbPropMesh *m, int32_t ord)
+{
+    uint32_t i;
+    int any = 0;
+    for (i = 0; i < m->n; i++) {
+        if (m->tex[i] != ord)
+            continue;
+        if (!m->blend[i])
+            return 0;
+        any = 1;
+    }
+    return any;
+}
+
 /* Decode picture `ord`, serve it as a host image and return its 32x32
- * stand-in (registered to the host texnum), or NULL. */
-static void *xbpPicture(const struct XbCaff *c, int ord, int *cls)
+ * stand-in (registered to the host texnum), or NULL.  Dab's picture fixes
+ * first (xblatexfix.c): the cut-out bleed on every picture (gebean.c:4299),
+ * the lettering key when every draw of it is blended (`blendedOnly`,
+ * beanTexBlendedOnly :4510, applied :4754); the class is taken after. */
+static void *xbpPicture(const struct XbCaff *c, int ord, int blendedOnly, int *cls)
 {
     struct XbTex t;
     uint32_t cur = 0;
@@ -95,6 +117,9 @@ static void *xbpPicture(const struct XbCaff *c, int ord, int *cls)
     px = xbtexDecode(t.gpu, t.gpulen, t.fmt, t.w, t.h, t.swap, t.mips);
     if (!px)
         return NULL;
+    xbtfBleedCutout(px, (uint32_t)t.w, (uint32_t)t.h);
+    if (blendedOnly && xbtfKeyStencil(px, (int32_t)t.w, (int32_t)t.h))
+        sysLogPrintf(LOG_NOTE, "xblaprops: picture %d is lettering on black, the black made clear", ord);
     {
         size_t n = (size_t)t.w * (size_t)t.h, opq = 0, q;
         for (q = 0; q < n; q++)
@@ -170,7 +195,7 @@ static Gfx *xbpBuild(const char *filename, const Gfx *orig)
         if (p == npics && npics < XBP_MAXPICS) {
             pord[npics] = m.tex[i];
             pcls[npics] = XBP_OPAQUE;
-            pstand[npics] = m.tex[i] >= 0 ? xbpPicture(&c, m.tex[i], &pcls[npics]) : NULL;
+            pstand[npics] = m.tex[i] >= 0 ? xbpPicture(&c, m.tex[i], xbpBlendedOnly(&m, m.tex[i]), &pcls[npics]) : NULL;
             npics++;
         }
     }
