@@ -36,7 +36,7 @@ int main(int argc, char **argv)
         fprintf(stderr, "cannot open CAFF\n");
         return 1;
     }
-    if (!xbmeshBuild(&m, &c, atof(argv[2]), 1)) {
+    if (!xbmeshBuild(&m, &c, atof(argv[2]), argc > 4 ? atoi(argv[4]) : XBMESH_WATER)) {
         fprintf(stderr, "build failed\n");
         return 1;
     }

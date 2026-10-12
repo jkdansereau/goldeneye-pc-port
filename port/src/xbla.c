@@ -27,6 +27,7 @@
 #include "system.h"
 #include "config.h"
 #include "xbla.h"
+#include "xblaprops.h"
 #include "xblacaff.h"
 
 /* The N64 include/stdlib.h shadows the host one here (see pngread.c). */
@@ -34,6 +35,7 @@ extern void *malloc(size_t size);
 extern void *calloc(size_t n, size_t size);
 extern void free(void *ptr);
 extern unsigned long strtoul(const char *s, char **end, int base);
+extern char *getenv(const char *name);
 
 #include "xblamap.h"
 
@@ -491,4 +493,14 @@ void xblaInit(void)
                      st.nofile, st.badcaff, st.noord, st.badhash, st.nodata, st.badfmt, st.baddim, st.werr, st.notlarger,
                      (int)((clock() - t0) * 1000 / CLOCKS_PER_SEC), XB_OUT);
     }
+}
+
+/* Root of the player's XBLA dump ("<dump>/files") once xblaInit() found one,
+ * else NULL. GE_XBLADUMP=<dir> overrides (tests). Shared by the HD props. */
+const char *xblaDumpFiles(void)
+{
+    const char *e = getenv("GE_XBLADUMP");
+    if (e && *e)
+        return e;
+    return g_files[0] ? g_files : NULL;
 }

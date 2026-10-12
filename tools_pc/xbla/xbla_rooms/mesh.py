@@ -40,7 +40,7 @@ def material_texture(vals, cnt, st, pc, tarea, tname):
     return best if found else 0
 
 
-def xbla_mesh(path, draws=None, uvscale=1024, water=None, blends=None):
+def xbla_mesh(path, draws=None, uvscale=1024, water=None, blends=None, model=False):
     """Rendergraph walk (same as xbla_spatial.xbla_triangles) but also returns UV + colour per vertex.
     Returns P[N,3,3] f64, UV[N,3,2] f64 (units of one texture repeat), COL[N,3,4] u8 (RGBA), ORD[N].
     With a `water` list, stride-36 draws are decoded too (Dab's ge-bean.md: a level's
@@ -70,18 +70,33 @@ def xbla_mesh(path, draws=None, uvscale=1024, water=None, blends=None):
         if desc + 16 <= len(data):
             stride, off, size = ub(data, desc), ub(data, desc + 8), ub(data, desc + 12)
             ok36 = stride == 36 and water is not None
-            if (stride in (24, 32) or ok36) and off + size <= len(gpu):
+            okm = model and stride in (16, 20, 24, 28, 32, 36)
+            if (okm or (not model and (stride in (24, 32) or ok36))) and off + size <= len(gpu):
                 n = size // stride
                 raw = np.frombuffer(gpu, np.uint8, count=n * stride, offset=off).reshape(n, stride)
-                p0, u0 = (4, 20) if stride == 36 else (0, 16)
+                # model (Dab beanVertex): pos@0; 24 uv@16 col@20; 28/32 uv@24 (col last 4, 28 none);
+                # 36 uv@28 col last 4; 20 col@16 no uv; 16 neither
+                if model:
+                    p0 = 0
+                    u0 = {24: 16, 28: 24, 32: 24, 36: 28}.get(stride, -1)
+                    c0 = {24: 20, 32: 28, 36: 32, 20: 16}.get(stride, -1)
+                else:
+                    p0, u0 = (4, 20) if stride == 36 else (0, 16)
+                    c0 = stride - 4
                 pos = np.frombuffer(raw[:, p0:p0 + 12].tobytes(), '>f4').reshape(n, 3).astype(np.float64)
-                uv = np.frombuffer(raw[:, u0:u0 + 4].tobytes(), '>i2').reshape(n, 2).astype(np.float64) / float(uvscale)
+                if u0 >= 0:
+                    uv = np.frombuffer(raw[:, u0:u0 + 4].tobytes(), '>i2').reshape(n, 2).astype(np.float64) / float(uvscale)
+                else:
+                    uv = np.zeros((n, 2))
                 # last 4 bytes: A B G R -- Dab's beanColour() (gebean.c): "Bean stores
                 # the bytes alpha, blue, green, red" (read as ARGB, the sniper's wooden
                 # stock came out blue).  We had read them A R G B: R/B swapped.
-                col = raw[:, stride - 4:]
-                rgba = np.stack([col[:, 3], col[:, 2], col[:, 1], col[:, 0]], 1)
-                r = (pos, uv, rgba, stride == 36)
+                if c0 >= 0:
+                    col = raw[:, c0:c0 + 4]
+                    rgba = np.stack([col[:, 3], col[:, 2], col[:, 1], col[:, 0]], 1)
+                else:
+                    rgba = np.full((n, 4), 255, np.uint8)
+                r = (pos, uv, rgba, (not model) and stride == 36)
         cache[desc] = r
         return r
 

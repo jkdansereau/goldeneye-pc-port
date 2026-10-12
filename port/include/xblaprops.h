@@ -1,0 +1,49 @@
+/*
+ * XBLA HD props (plan Phase 2.1, gap rows #35/#36): Dab's whole-model
+ * replacement for rigid props, built at runtime from the player's own XBLA
+ * dump. One fitted row per GoldenEye prop file (port/src/xblaproptable.h,
+ * from Dab's geproptable.h) places the XBLA mesh in the model's first
+ * display-list node's matrix space:
+ *     n64 = (sign * bean[perm] - beancentre) * scale + n64centre
+ * The HD mesh is emitted as a GoldenEye-style display list (that node's own
+ * G_MTX, then 32x32 stand-in tiles bound to the decoded pictures through
+ * texpack host images, G_VTX/G_TRI4 batches with s/t centred per batch,
+ * like the offline room emit) and drawn in place of the node's own list.
+ */
+#ifndef XBLAPROPS_H
+#define XBLAPROPS_H
+
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* Row index in xblaproptable.h for a GoldenEye prop file name
+ * (e.g. "PdamgatedoorZ"), or -1. */
+int xblapropsRow(const char *filename);
+
+/* Host-testable core: the fitted HD triangles of a row, read from
+ * <files>/new/<source>/default.bin. Positions are model space (first list's
+ * matrix), UVs in repeats, colours RGBA with Dab's opaque-black = no-colour
+ * rule applied. Returns triangle count, or -1 (no file / bad CAFF). */
+struct XbPropMesh {
+    uint32_t n;
+    float (*pos)[3][3];
+    float (*uv)[3][2];
+    uint8_t (*col)[3][4];
+    int32_t *tex;      /* picture ordinal, -1 none */
+    uint8_t *blend;
+    double uvscale;    /* from the model's vertex-shader literal (Dab beanShaderUvScale) */
+};
+int xblapropsBuildMesh(const char *files, int row, struct XbPropMesh *out);
+void xblapropsFreeMesh(struct XbPropMesh *m);
+
+/* Root of the player's XBLA dump ("<dump>/files"), or NULL (port/src/xbla.c). */
+const char *xblaDumpFiles(void);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

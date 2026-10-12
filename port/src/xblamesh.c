@@ -112,8 +112,9 @@ void xbmeshFree(struct XbMesh *m)
     memset(m, 0, sizeof(*m));
 }
 
-int xbmeshBuild(struct XbMesh *m, const struct XbCaff *c, double uvscale, int water)
+int xbmeshBuild(struct XbMesh *m, const struct XbCaff *c, double uvscale, int flags)
 {
+    const int water = (flags & XBMESH_WATER) != 0, model = (flags & XBMESH_MODEL) != 0;
     const uint8_t *data, *gpu, *st;
     size_t dlen, glen, slen, o, end, pc, cap2, hmask, h;
     struct XbTex t;
@@ -211,7 +212,9 @@ int xbmeshBuild(struct XbMesh *m, const struct XbCaff *c, double uvscale, int wa
             struct IbRow *row = NULL;
             if ((size_t)vb + 16 <= dlen) {
                 stride = ub(data, vb); voff = ub(data, vb + 8); vsize = ub(data, vb + 12);
-                if ((stride == 24 || stride == 32 || (stride == 36 && water)) && (uint64_t)voff + vsize <= glen) {
+                if ((model ? (stride == 16 || stride == 20 || stride == 24 || stride == 28 || stride == 32 || stride == 36)
+                           : (stride == 24 || stride == 32 || (stride == 36 && water)))
+                    && (uint64_t)voff + vsize <= glen) {
                     nv = vsize / stride; vok = 1;
                 }
             }
@@ -248,7 +251,15 @@ int xbmeshBuild(struct XbMesh *m, const struct XbCaff *c, double uvscale, int wa
                     float P[3][3];
                     int v, a, good = 1;
                     const uint8_t *rec;
-                    uint32_t p0 = stride == 36 ? 4 : 0, u0 = stride == 36 ? 20 : 16;
+                    /* level: pos@0 uv@16 (stride 36 water: pos@4 uv@20), colour last 4.
+                     * model (Dab gebean.c beanVertex): pos@0; 24: uv@16 colour@20;
+                     * 28/32: palette slots, normal@20, uv@24, colour last 4 (28: none);
+                     * 36: weights, uv@28, colour last 4; 20: colour@16, no uv; 16: neither */
+                    uint32_t p0 = (!model && stride == 36) ? 4 : 0;
+                    int u0 = model ? (stride == 24 ? 16 : stride == 28 || stride == 32 ? 24 : stride == 36 ? 28 : -1)
+                                   : (stride == 36 ? 20 : 16);
+                    int c0 = model ? (stride == 24 ? 20 : stride == 32 || stride == 36 ? (int)stride - 4 : stride == 20 ? 16 : -1)
+                                   : (int)stride - 4;
                     if (tri[i][0] >= nv || tri[i][1] >= nv || tri[i][2] >= nv)
                         continue;
                     for (v = 0; v < 3 && good; v++) {
@@ -270,19 +281,23 @@ int xbmeshBuild(struct XbMesh *m, const struct XbCaff *c, double uvscale, int wa
                         rec = gpu + voff + (size_t)tri[i][v] * stride;
                         for (a = 0; a < 3; a++)
                             m->pos[m->n][v][a] = P[v][a];
-                        s = (int16_t)((rec[u0] << 8) | rec[u0 + 1]);
-                        tt = (int16_t)((rec[u0 + 2] << 8) | rec[u0 + 3]);
+                        s = u0 >= 0 ? (int16_t)((rec[u0] << 8) | rec[u0 + 1]) : 0;
+                        tt = u0 >= 0 ? (int16_t)((rec[u0 + 2] << 8) | rec[u0 + 3]) : 0;
                         m->uv[m->n][v][0] = (float)((double)s / uvscale);
                         m->uv[m->n][v][1] = (float)((double)tt / uvscale);
-                        m->col[m->n][v][0] = rec[stride - 1];
-                        m->col[m->n][v][1] = rec[stride - 2];
-                        m->col[m->n][v][2] = rec[stride - 3];
-                        m->col[m->n][v][3] = rec[stride - 4];
+                        if (c0 >= 0) {
+                            m->col[m->n][v][0] = rec[c0 + 3];
+                            m->col[m->n][v][1] = rec[c0 + 2];
+                            m->col[m->n][v][2] = rec[c0 + 1];
+                            m->col[m->n][v][3] = rec[c0];
+                        } else {
+                            memset(m->col[m->n][v], 255, 4);
+                        }
                     }
                     m->tex[m->n] = (tex >= 0 && tex < (int64_t)ti.ntex) ? (int32_t)tex : -1;
                     m->blend[m->n] = (uint8_t)(blend != 0);
                     m->draw[m->n] = (uint32_t)pc;
-                    m->water[m->n] = (uint8_t)(stride == 36);
+                    m->water[m->n] = (uint8_t)(!model && stride == 36);
                     m->n++;
                 }
                 free(tri);

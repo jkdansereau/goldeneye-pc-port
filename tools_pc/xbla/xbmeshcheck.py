@@ -2,6 +2,8 @@
 Usage: python xbmeshcheck.py <default.bin> <uvscale> [path-to-xbmeshcheck-exe]
 Builds the exe with gcc (mingw64 on PATH) if not given. Needs numpy."""
 import os, subprocess, sys, tempfile
+MODEL = '--model' in sys.argv
+if MODEL: sys.argv.remove('--model')
 import numpy as np
 here = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, here)
@@ -20,12 +22,13 @@ def main():
         subprocess.check_call(['gcc', '-O1', '-I' + os.path.join(root, 'port', 'include'), '-o', exe,
                                os.path.join(here, 'xbmeshcheck.c'), os.path.join(root, 'port', 'src', 'xblamesh.c'),
                                os.path.join(root, 'port', 'src', 'xblacaff.c'), '-lz', '-lm'])
-    n = int(subprocess.check_output([exe, bin_, repr(scale), tmp]).decode().split()[0])
+    n = int(subprocess.check_output([exe, bin_, repr(scale), tmp] + (['2'] if MODEL else [])).decode().split()[0])
     rd = lambda nm, dt, shp: np.fromfile(os.path.join(tmp, nm), dt).reshape(shp)
     water, blends, draws = [], [], []
-    P, UV, COL, ORD, _ = mesh.xbla_mesh(bin_, draws=draws, uvscale=scale, water=water, blends=blends)
+    P, UV, COL, ORD, _ = mesh.xbla_mesh(bin_, draws=draws, uvscale=scale, water=None if MODEL else water, blends=blends, model=MODEL)
     cat = lambda L: np.concatenate(L) if L else np.zeros(0)
     W, B, D = cat(water).astype(np.uint8), cat(blends).astype(np.uint8), cat(draws).astype(np.uint32)
+    if MODEL: W = np.zeros(len(P), np.uint8)
     if n != len(P):
         print('COUNT MISMATCH: C %d vs py %d' % (n, len(P)))
         sys.exit(1)

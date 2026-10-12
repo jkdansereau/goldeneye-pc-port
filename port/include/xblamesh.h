@@ -22,10 +22,13 @@ struct XbMesh {
 };
 
 /* Walk the rendergraph of an opened CAFF. uvscale divides the s16 UVs.
- * water != 0 also decodes stride-36 draws (flagged in m->water).
  * Returns 1 on success (m may hold 0 triangles), 0 on allocation failure
  * or a missing .data/.gpu/.stream pool. Free with xbmeshFree. */
-int xbmeshBuild(struct XbMesh *m, const struct XbCaff *c, double uvscale, int water);
+/* flags: XBMESH_WATER also decodes stride-36 level water; XBMESH_MODEL reads
+ * Dab's model vertex layouts (strides 16-36, beanVertex) instead of the level's. */
+#define XBMESH_WATER 1
+#define XBMESH_MODEL 2
+int xbmeshBuild(struct XbMesh *m, const struct XbCaff *c, double uvscale, int flags);
 void xbmeshFree(struct XbMesh *m);
 
 #endif
