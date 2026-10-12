@@ -336,3 +336,18 @@ Wipe `scratch_out/pack_tmp/textures/33` before each emit (stale slot PNGs).
   raised 16 -> 32 (still STAGE-bank clamped in boss.c); **run with
   `GE_ROOMPOOL=24`**: 0 FAIL, rc 0. Stock `-level_09` smoke clean.
 - Findings D901-D908 + D911 (16 MB DRAM, 03afe14f) written.
+
+### 2026-10-12 later — room state inheritance (blue x-ray + white walls)
+
+Both spawn artefacts were one bug class: XBLA groups inherited the N64 room's
+head state. Rooms 5/19/22/23/35 carry `0x0c182048` (no Z_CMP/Z_UPD; N64 far
+scenery painted first), so their XBLA mountains drew over near terrain; room
+134's head is untextured (`FC FFFE7838 1FFCFFFC`, shade only), so its XBLA
+cliff, bridge-side wall and trees drew flat vertex-colour white. Fix = Dab's
+constants, emitted explicitly after the head: render mode `0x0c182078`
+(gebeanstage.c:1400) and combiner `0xfc26a004 0x1ffc93fc` (:1380). Found by
+bisection: `GE_DETERM` + `GE_PCDUMP` frame scores over gate-added room ranges
+(blue) and `emit --rooms` subsets (white). Also: vertex-colour gain now 1
+(Dab), old N64-mean gain behind `--n64gain` (it clamped at 1.8 and saturated
+snow). Rule for later rooms/levels: never inherit N64 room state into XBLA
+groups; set every state word Dab sets.
