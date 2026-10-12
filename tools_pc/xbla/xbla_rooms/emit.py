@@ -57,7 +57,12 @@ def emit_room(seg, ri, P, UV, COL, ORD, slot_of_ord, texinfo, gain, flipv, n64pr
     # Slot texnums carry N64 placeholder data, so a MIPMAP (type 2) command
     # builds its lower mips from garbage and the surface flips with distance.
     # Use TEXTURETYPE_TILE (3): one image, which the pack then replaces.
-    tw0 = tw0[:3] + bytes([(tw0[3] & ~7) | 3])
+    # Never inherit the room's texture word either (gsSPUseTexture: cms 22-23,
+    # cmt 20-21, tiles 18-19, shifts 14-17, shiftt 10-13, type 0-2): Dam rooms
+    # 119/134 carry c00bfc00 = shift s/t 15 (x2 scale), so their XBLA tris
+    # sampled at double scale and did not line up with neighbouring rooms.
+    # Canonical: wrap/wrap, 2 tiles, no shift, TEXTURETYPE_TILE (3).
+    tw0 = bytes.fromhex('c0080003')
     if b0w0 is None:
         b0w0 = bytes.fromhex('ba001402')
     g = np.array(gain, float)
@@ -90,6 +95,8 @@ def emit_room(seg, ri, P, UV, COL, ORD, slot_of_ord, texinfo, gain, flipv, n64pr
     # in set_state are unchanged.
     cc_w0, cc_w1 = 0xFCFFFE04, 0xFFFCF3FC
     dl += struct.pack('>II', cc_w0, cc_w1)
+    # TEXTDETAIL clamp (room 119's head sets G_TD_DETAIL, ba001102 00040000)
+    dl += struct.pack('>II', 0xBA001102, 0)
     nv = len(vbase) // 16; nt = 0; dropped = 0; drop_tex = drop_st = drop_xyz = 0; alpha_swapped = False
 
     # `decal` is a bit field: 1 = decal, 2 = the draw's material blend (Dab draw->blend)

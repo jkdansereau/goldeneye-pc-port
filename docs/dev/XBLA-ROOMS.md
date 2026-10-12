@@ -351,3 +351,9 @@ bisection: `GE_DETERM` + `GE_PCDUMP` frame scores over gate-added room ranges
 (Dab), old N64-mean gain behind `--n64gain` (it clamped at 1.8 and saturated
 snow). Rule for later rooms/levels: never inherit N64 room state into XBLA
 groups; set every state word Dab sets.
+- Head-state audit (all Dam rooms' head words tabulated): also canonical now
+  the texture word (rooms 119/134 had `c00bfc00` = shift s/t 15, x2 scale)
+  and TEXTDETAIL (room 119 `ba001102 00040000`). Cycle-1 combiner is TEXEL0
+  only (Dab's word is GE's mip blend; fast3d's LOD_FRACTION made XBLA draw
+  tile 1 = the slot dummy's mip). Remaining head variants (BB levels) are
+  inert under TEXEL0-only.
