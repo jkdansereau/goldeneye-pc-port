@@ -125,7 +125,9 @@ void portXblaRoomsTickFar(void)
 {
     f32 want, zr[2];
 
-    if (portXblaRoomsActive())
+    /* GE_XBNOFAR=1: A/B switch, no far-plane raise (sky blow-up / depth-
+     * precision check, 2026-10-12).  Inert when unset. */
+    if (portXblaRoomsActive() && !getenv("GE_XBNOFAR"))
         want = portXblaRoomsMeshDiag() * 1.05f * get_room_data_float2();
     else
         want = 0.0f;
