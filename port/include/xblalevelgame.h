@@ -17,4 +17,12 @@ void xblaLevelLoad(void *bgname);
  * or NULL to load the file's. */
 const void *xblaLevelRoomData(int room, int kind, int *len);
 
+/* GE_XBROOMS=1, the stage is on the route and an XBLA dump is present
+ * (bossMainloop sizes the room pool from it, before load_bg_file). */
+int xblaLevelRouteWanted(int stage);
+
+/* Bytes bgLoadRoomModelData's block needs to take served room `room`
+ * whole; 0 when the room is not served. */
+int xblaLevelRoomNeed(int room);
+
 #endif

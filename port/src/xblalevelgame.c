@@ -85,7 +85,7 @@ static int s_stage = -2;         /* stage the build below is for */
 static int s_built;              /* 1 built, -1 failed / not on the route */
 static int s_nrooms;
 static struct XlgRoom *s_rooms;
-static uintptr_t s_end[2] = { (uintptr_t)G_ENDDL << 24, 0 };
+static uintptr_t s_end[2] = { (uintptr_t)(uint8_t)G_ENDDL << 24, 0 };   /* G_ENDDL is (s8)0xB8: no sign extension */
 
 /* -------------------------------------------------------------------------
  * The level file's rooms, as their display lists draw them
@@ -529,6 +529,30 @@ void xblaLevelLoad(void *bgname)
             g_BgRoomInfo[r].csize_secondary_DL_binary = 0;
         }
     }
+}
+
+int xblaLevelRouteWanted(int stage)
+{
+    const char *e = getenv("GE_XBROOMS");
+    return e && *e == '1' && rowFor(stage) >= 0 && xblaDumpFiles() != NULL;
+}
+
+int xblaLevelRoomNeed(int room)
+{
+    const struct XlgRoom *o;
+    s32 vtx, pri, sec;
+
+    if (s_built != 1 || room <= 0 || room >= s_nrooms || (int)lvlGetCurrentStageToLoad() != s_stage)
+        return 0;
+    o = &s_rooms[room];
+    if (!o->served)
+        return 0;
+    /* bgLoadRoomVtxData / PrimaryGdl / SecondaryGdl each want their size
+     * (16-aligned) + 0x20 of what is left of the block */
+    vtx = (s32)((o->nvtx * sizeof(Vtx) + 0xf) & ~0xf);
+    pri = (s32)((o->npri ? o->npri : 1) * sizeof(Gfx));
+    sec = (s32)(o->nsec * sizeof(Gfx));
+    return vtx + pri + sec + 0x20;
 }
 
 const void *xblaLevelRoomData(int room, int kind, int *len)

@@ -24,6 +24,7 @@
 #include "pccg.h"
 #include "xblarooms.h"
 #include "xblamat.h"
+#include "system.h"
 
 /* the N64 headers shadow <math.h>/<stdio.h>/<stdlib.h> */
 extern void *malloc(size_t);
@@ -228,6 +229,8 @@ void xblaBackdropSetRuntime(int stage, const struct XbmTri *tris, int num, void 
     }
     s_nrt = n;
     s_rtStage = stage;
+    sysLogPrintf(LOG_NOTE, "xblabackdrop: stage %d: runtime backdrop, %d of %d triangles drawn after the sky%s",
+                 stage, n, num, (getenv("GE_XBBD") && *getenv("GE_XBBD") == '0') ? " (off: GE_XBBD=0)" : "");
 }
 
 static int bdRtFar(const void *a, const void *b)

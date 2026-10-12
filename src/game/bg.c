@@ -2792,6 +2792,23 @@ void bgLoadRoomModelData(s32 roomID)
 
     if (data == NULL) { D104LD("D104 LOAD room=%d FAIL alloc size=%d\n", roomID, allocsize); goto end; }
 
+#ifdef PORT
+    /* XBLA runtime route (port/src/xblalevelgame.c; XBLA pre-approval, D914):
+     * a served room loads whole or not at all. Its vertices are far bigger
+     * than the file's, and a first load's block (memaGetLongestFree) could
+     * fit the display list but not them; the room was then drawn with no
+     * vertices (segment 0x0E = 0). Treated as the failed alloc above. */
+    {
+        const s32 xbneed = xblaLevelRoomNeed(roomID);
+
+        if (xbneed > 0 && allocsize < xbneed) {
+            D104LD("D104 LOAD room=%d FAIL xbla need=%d size=%d\n", roomID, xbneed, allocsize);
+            memaFree(data, allocsize);
+            goto end;
+        }
+    }
+#endif
+
     if (g_BgRoomInfo[roomID].csize_point_index_binary)
     {
         result = bgLoadRoomVtxData(roomID, data, allocsize);
