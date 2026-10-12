@@ -30,6 +30,9 @@
 #include "random.h"
 #ifdef PORT
 #include "envflag.h"   /* cached getenv for hot-path probes */
+#ifdef PORT
+#include "xblaprops.h"
+#endif
 #endif
 
 
@@ -4661,7 +4664,18 @@ void modelRenderNodeDl(ModelRenderData *renderdata, Model *model, ModelNode *nod
 
                 gSPSegment(renderdata->gdl++, SPSEGMENT_MODEL_VTX, osVirtualToPhysical(rwdata->DisplayListCollisions.Vertices));
 
+#ifdef PORT
+                /* XBLA HD props (port/src/xblapropsdraw.c): the HD mesh on the
+                 * model's first DL node, nothing on its others; NULL (HD off,
+                 * no dump, no fitted row) keeps the N64 list. Draw-only:
+                 * matrices, collision and animation stay the model's own. */
+                {
+                    Gfx *hd = (Gfx *)xblapropsNodeGdl(model->obj, node, rwdata->DisplayListCollisions.gdl);
+                    gSPDisplayList(renderdata->gdl++, hd ? hd : rwdata->DisplayListCollisions.gdl);
+                }
+#else
                 gSPDisplayList(renderdata->gdl++, rwdata->DisplayListCollisions.gdl);
+#endif
 
                 if (rodata->DisplayListCollisions.ModelType == 3 && rodata->DisplayListCollisions.Secondary)
                 {

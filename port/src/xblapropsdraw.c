@@ -75,10 +75,13 @@ static void *xbpPicture(const struct XbCaff *c, int ord)
     uint8_t *px;
     int tn, k;
 
+    int at = 0, found = 0;
+
+    /* ordinals count textures in enumeration order (xblamesh.c), not the
+     * CAFF file index in t.index */
     while (xbtexNext(c, &cur, &t))
-        if ((int)t.index == ord)
-            break;
-    if ((int)t.index != ord || !t.gpu)
+        if (at++ == ord) { found = 1; break; }
+    if (!found || !t.gpu)
         return NULL;
     px = xbtexDecode(t.gpu, t.gpulen, t.fmt, t.w, t.h, t.swap, t.mips);
     if (!px)

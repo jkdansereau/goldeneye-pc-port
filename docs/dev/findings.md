@@ -19447,6 +19447,8 @@ prerequisite for a meaningful dam gate, and is owed with Task 4.
 | D907 | **XBLA backdrop: the eye position was applied twice; the backdrop view matrix is now projection-only plus rotation-only, as Dab `gebeanStageRenderBackdrop`.** — full `## D907` entry at file tail | **OPEN** (prototype commit `698d415b`; no verification recorded) |
 | D908 | **XBLA rooms: Dab's room-level N64 rule behind `--n64keep-mode` (`dab` keeps no N64 triangle in a converted room; `cover` keeps the per-triangle hybrid); `XBLA_KEEPDUMP` dump of kept triangles.** — full `## D908` entry at file tail | **OPEN** (prototype commit `6a017a5a`; `dab` mode emit gate: VERIFY PASS, 0 dropped) |
 | D911 | **16 MB emulated DRAM: the 8 MB stage bank could not hold Dam's 3.9 MB room set with water; `GE_BIGDRAM=1` moves the dyn vtx pool and heap end to +0xF00000 (PORT block in `src/game/dyn.c`), default layout unchanged.** — full `## D911` entry at file tail | **OPEN** (prototype commit `03afe14f`; per-level automatic budget still owed) |
+| D912 | **XBLA mountain patchwork: GE's TL_TILE slot loads carry the whole mip chain, so fast3d normalised v by ~43/47 rows instead of 32; the RC2 base-height clip now also runs for pack-replaced textures (`gfx_pc.cpp`).** — full `## D912` entry at file tail | **OPEN** (fix `797b6d16`; maintainer: mountains mostly better, underside still odd) |
+| D913 | **XBLA HD props: Dab's rigid whole-model replacement at runtime; one `#ifdef PORT` draw hook in `modelRenderNodeDl` swaps the node's list for the HD list (Rule-2 sign-off 2026-10-12).** — full `## D913` entry at file tail | **OPEN** (prototype; maintainer by-eye owed) |
 
 ## D612: arena-start leg fixed; next arm64 truncation family is the D441 s32-held DRAM pointer slots — PARTIAL 2026-10-07 (macos branch)
 
@@ -22259,3 +22261,18 @@ Fully inert when unset (no read, no print, no behavior change).
 **Verification (commit):** Facility and Dam (`GE_ROOMPOOL=12`) without `GE_BIGDRAM`; Dam with water at `GE_BIGDRAM=1 GE_ROOMPOOL=16` with 0 room-load FAILs.
 **Status:** OPEN (prototype). A per-level automatic budget is still owed. `XBLA-ROOMS.md` says a shipping version needs a per-level budget from the mod (`rommod` `memstrings` already supports `-ma`) and smaller rooms.
 **Cross-ref:** D95 (the same `dyn.c` byte-budget family: `g_GfxBuffers` is sized from `-mgfx` for N64 8-byte `Gfx`; D911 does not change that gfx pool). D500 (the dyn vtx pool moved to +0x700000 there, as two 384 KB halves; `GE_BIGDRAM` moves that pool to +0xF00000).
+
+## D912: XBLA slot textures normalised by their mip-chain height (mountain patchwork)
+
+**Symptom:** XBLA Dam mountains drew as a patchwork of triangles with differently offset / scaled texture.
+**Cause:** `texGetDepthAndSize` (`src/game/tex.c:330`) sizes the LOADBLOCK over every LOD. 63 of the 68 XBLA slot dummies carry a 6-level auto mip chain (43 CI8, 20 CI4). fast3d's tri path takes `tex_height = orig_size_bytes / line` (`gfx_pc.cpp`); the RC2 clip back to the SETTILESIZE base height only ran with `rdp.tex_lod`, and the XBLA emit draws G_TL_TILE. Measured (GE_XBDBG `XBCLIP`, Dam 300 frames): 35 slots at 43 rows, 17 at 47, 2 at 32. The emit centres s/t by whole 32-row repeats per G_VTX batch, so each batch landed at a different phase of the HD picture.
+**Fix (port, fast3d):** the clip also runs when the load's texnum has a texture-pack replacement (the pack image is the base level). After: all 54 at 32 rows. Pack-off rendering unchanged by construction.
+**Status:** OPEN — maintainer: "mountain textures look mostly better"; the underside of the mountain still looks odd.
+
+## D913: XBLA HD props (Dab rigid replacement) — runtime mesh layer + model.c draw hook
+
+**What:** port of Dab's `gebeanBuildRigid` path for rigid props. `port/src/xblacaff.c` (shared CAFF + Xenos decoder, 73/73 textures byte-identical to `x360tex.py`), `port/src/xblamesh.c` (rendergraph walker, byte-identical to `mesh.py` on Dam 110444 tris and the 4 Dam props; Dab's model vertex layouts behind `XBMESH_MODEL`), `port/src/xblaproptable.h` (Dab's 184 fitted rows, keyed by GE file names via `tools_pc/xbla/gen_proptable.py`; MIT, NOTICE), `port/src/xblaprops.c` (fit `n64 = (sign*bean[perm] - beancentre)*scale + n64centre`, per-model shader UV scale = Dab `beanShaderUvScale`, opaque-black = white), `port/src/xblapropsdraw.c` (HD list: the node's own G_MTX, TEXEL0xSHADE, one 32x32 RGBA16 stand-in per picture served by texpack host images, batch-centred s/t, G_VTX/G_TRI4).
+**Hook (src/game, Rule-2 sign-off by the maintainer 2026-10-12, standing pre-approval for inert XBLA hooks):** `modelRenderNodeDl` queues `xblapropsNodeGdl(model->obj, node, gdl)` instead of the node's list when non-NULL (HD list on the model's first DL node, empty list on its others). NULL unless `GE_XBPROPS=1` and an XBLA dump is present; N64 build untouched (`#ifdef PORT`). Draw only: matrices, collision, animation stay the model's.
+**Verified:** headless Dam 600 frames, GE_XBPROPS=1: 7 props built (gate door 102 verts = 34 tris, chain door 114, truck 2772 = 924 tris, crates, window, boxes, roller door), rc 0.
+**Owed:** maintainer by-eye; truck wheels ride the body (Dab's part-node bone rule not ported); blended/cut-out passes use the node's render mode; setting row replacing GE_XBPROPS; `xbpropcheck.py` N64-side box (TODO).
+
