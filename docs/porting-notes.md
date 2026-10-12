@@ -2041,6 +2041,36 @@ cosang ~= -1.0); the driver gates on the Dab rule (0 diffs) and reports the
 strict comparison informationally. float32 vs float64 shows no observable
 difference on Dam.
 
+## XBLA level deal is shared (port/src/xblalevel.c)
+
+`port/src/xblalevel.c` ports the build() level route of Dab's `gebeanstage.c`
+(takeBackdrop :2184, the deal + far-triangle move + per-room lists
+:3115-3203, the hidden-room test :3197-3225 with fileTriNearBean :549)
+against `tools_pc/xbla/xblevelcheck.py` (N64 file-room seg vs XBLA mesh;
+backdrop ordinals vs `backdrop.classify`, the deal vs a brute-force point-
+triangle distance over every file triangle, s16 fit, conservation,
+optional offline-assign comparison). Quirks the oracle pinned down:
+
+- **The room boxes are the room file's own boxes, not the grid's.** Dab's
+takeBackdrop level extent comes from `g_Rooms[r].bbmin/bbmax` (the room
+file's bounding boxes: every file triangle). `xbmGridAdd` skips a triangle
+that spans more than 4096 cells, so deriving the boxes from the grid (the
+first draft of `xblvFileFinish`) under-reports the extent and changes the
+backdrop's `past > size/3` test. They are accumulated per triangle in
+`xblvFileAddTri` instead; a room with nothing keeps min > max.
+- **The walk includes water.** `xblevelcheck.c` builds the mesh with
+XBMESH_WATER: Dam has 20000 stride-36 water triangles (material's last
+picture as the colour) that Dab's collect() deals like any other triangle;
+the Python side must pass `water=[]` to `mesh.xbla_mesh` to match (110444
+tris, not 90444).
+- **`outside == total` short-circuits the reach test.** A picture is the
+backdrop when every one of its triangles is outside the level's X/Z extent,
+regardless of how far it reaches past. Dam's ordinal 45 (64 triangles,
+all outside) rides this branch with `past` 5883 < size/3 6287.
+- **XBLV_DBG:** `xblvTakeBackdrop` prints the decision inputs of every
+flagged material (total/outside/past/reach/size) on stdout, env-gated,
+before the oracle's counts line.
+
 ## XBLA C files: the N64 headers shadow libc in the game build
 
 `include/stdlib.h` and `include/math.h` (the N64 decomp's) win over the host headers when a
@@ -2049,3 +2079,16 @@ difference on Dam.
 signatures for some of them, but not all. Host oracles (`tools_pc/xbla/*check.c`) build with the
 real headers and hide this; declare what you use with `extern` (see the top of `xblamesh.c`,
 `xblamat.c`, `xblaleaf.c`) and grep the game build log for `implicit declaration` in new files.
+
+## XBLA runtime rooms: serve a room whole, and GE's opcodes are signed (D914)
+
+- **GE's GBI opcode macros are `s8`.** `G_ENDDL` is `(G_IMMFIRST-7)` = `(s8)0xB8`, so
+  `(uintptr_t)G_ENDDL << 24` sign-extends into a 64-bit Gfx word (`0xffffffffb8000000`) and
+  fast3d ends the list with D146 `unknown GBI opcode 0xffffffb8`. Port code that builds raw Gfx
+  words from GE's opcode macros casts through `uint8_t` first; `gSP*` macros mask and are safe.
+- **A served room loads whole or not at all.** `bgLoadRoomModelData` checks each part (Vtx,
+  primary, secondary) against what is left of its block on its own. The N64 file's rooms always
+  fit, but an HD room's Vtx can miss a first load's block (`memaGetLongestFree`) while its display
+  list still fits, and the room is then drawn with segment 0x0E = 0 (a fault at the D441 DRAM
+  base 0x90000000). Anything that replaces room data with something bigger must check the whole
+  size up front (`xblaLevelRoomNeed`) and size the room pool for it (`portRoomPoolScale`).

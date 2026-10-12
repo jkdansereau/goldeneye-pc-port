@@ -23,8 +23,14 @@
 #include "game/lv.h"
 #include "pccg.h"
 #include "xblarooms.h"
+#include "xblamat.h"
+#include "system.h"
 
-/* the N64 headers shadow <math.h>/<stdio.h> */
+/* the N64 headers shadow <math.h>/<stdio.h>/<stdlib.h> */
+extern void *malloc(size_t);
+extern void free(void *);
+extern void qsort(void *, size_t, size_t, int (*)(const void *, const void *));
+extern float floorf(float);
 extern float fmaxf(float, float);
 extern float fminf(float, float);
 extern float fabsf(float);
@@ -44,35 +50,16 @@ static int            s_stage = -2;
 
 static uint32_t rd32(const uint8_t *p) { uint32_t v; memcpy(&v, p, 4); return v; }
 
-static Gfx *backdropDraw(Gfx *gdl, const uint8_t *blob, uint32_t size)
+/* The far-plane fit (D910) and the camera's turn as the modelview, for
+ * vertices already eye-relative in file units scaled by ks. NULL when a
+ * matrix cannot be had (nothing emitted). */
+static Gfx *bdBegin(Gfx *gdl, f32 maxabs, f32 ks)
 {
-    uint32_t ntri = rd32(blob + 4), tw0 = rd32(blob + 8), texnum = rd32(blob + 12), nw = rd32(blob + 16);
-    const uint8_t *words = blob + 20;
-    const uint8_t *vp = words + 8 * nw;
-    f32 zr[2], mf[4][4], maxabs = 1.0f, ks, kv, scale = get_room_data_float2();
-    f32 cx, cy, cz;
-    uint32_t i, j, nv = ntri * 3;
-    struct bdVert v;
-    Vtx *vtx;
+    f32 zr[2], mf[4][4], kv, scale = get_room_data_float2();
     Mtx *mtx, *proj;
     Mtxf *view, *projf;
+    int i, j;
 
-    if (!ntri || 20 + 8 * nw + (size_t)nv * sizeof(struct bdVert) > size || g_CurrentPlayer == NULL)
-        return gdl;
-
-    /* camera position in file units (the vertices are file units; the matrix
-     * brings them to model space by `scale`) */
-    cx = g_CurrentPlayer->current_model_pos.f[0] / scale;
-    cy = g_CurrentPlayer->current_model_pos.f[1] / scale;
-    cz = g_CurrentPlayer->current_model_pos.f[2] / scale;
-
-    for (i = 0; i < nv; i++) {
-        memcpy(&v, vp + (size_t)i * sizeof(v), sizeof(v));
-        maxabs = fmaxf(maxabs, fmaxf(fabsf(v.x - cx), fmaxf(fabsf(v.y - cy), fabsf(v.z - cz))));
-    }
-    /* s16 range for the vertices, and the far plane for the picture: scaling
-     * about the eye moves nothing on screen when nothing is depth tested */
-    ks = fminf(1.0f, 30000.0f / maxabs);
     viGetZRange(zr);
     /* D910: D909 raises the far plane to the XBLA mesh diagonal every tick,
      * and that push makes kv hit its 1.0 clamp and fling the dome ~9x farther
@@ -97,27 +84,12 @@ static Gfx *backdropDraw(Gfx *gdl, const uint8_t *blob, uint32_t size)
                      maxabs * scale * kv,
                      (zr[1] > 0.0f) ? (maxabs * scale * kv) / zr[1] : -1.0f);
 
-    vtx = dynAllocateVertices(nv);
     mtx = dynAllocateMatrix();
     proj = dynAllocateMatrix();
     view = camGetWorldToScreenMtxf();
     projf = currentPlayerGetProjectionMatrixF();
-    if (!vtx || !mtx || !proj || !view || !projf)
-        return gdl;
-
-    for (i = 0; i < nv; i++) {
-        memcpy(&v, vp + (size_t)i * sizeof(v), sizeof(v));
-        vtx[i].v.ob[0] = (int16_t)lrintf((v.x - cx) * ks);
-        vtx[i].v.ob[1] = (int16_t)lrintf((v.y - cy) * ks);
-        vtx[i].v.ob[2] = (int16_t)lrintf((v.z - cz) * ks);
-        vtx[i].v.flag = 0;
-        vtx[i].v.tc[0] = v.s;
-        vtx[i].v.tc[1] = v.t;
-        vtx[i].v.cn[0] = v.r;
-        vtx[i].v.cn[1] = v.g;
-        vtx[i].v.cn[2] = v.b;
-        vtx[i].v.cn[3] = v.a;
-    }
+    if (!mtx || !proj || !view || !projf)
+        return NULL;
 
     /* Dab gebeanStageRenderBackdrop(): the camera's turn and nothing of its
      * position (the vertices are already eye-relative), with the bare
@@ -135,6 +107,58 @@ static Gfx *backdropDraw(Gfx *gdl, const uint8_t *blob, uint32_t size)
     gSPMatrix(gdl++, osVirtualToPhysical(mtx), G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_MODELVIEW);
     gSPClearGeometryMode(gdl++, G_ZBUFFER | G_LIGHTING | G_FOG | G_CULL_BOTH | G_TEXTURE_GEN | G_TEXTURE_GEN_LINEAR);
     gSPSetGeometryMode(gdl++, G_SHADE | G_SHADING_SMOOTH);
+
+    return gdl;
+}
+
+static Gfx *backdropDraw(Gfx *gdl, const uint8_t *blob, uint32_t size)
+{
+    uint32_t ntri = rd32(blob + 4), tw0 = rd32(blob + 8), texnum = rd32(blob + 12), nw = rd32(blob + 16);
+    const uint8_t *words = blob + 20;
+    const uint8_t *vp = words + 8 * nw;
+    f32 maxabs = 1.0f, ks, scale = get_room_data_float2();
+    f32 cx, cy, cz;
+    uint32_t i, nv = ntri * 3;
+    struct bdVert v;
+    Vtx *vtx;
+    Gfx *g;
+
+    if (!ntri || 20 + 8 * nw + (size_t)nv * sizeof(struct bdVert) > size || g_CurrentPlayer == NULL)
+        return gdl;
+
+    /* camera position in file units (the vertices are file units; the matrix
+     * brings them to model space by `scale`) */
+    cx = g_CurrentPlayer->current_model_pos.f[0] / scale;
+    cy = g_CurrentPlayer->current_model_pos.f[1] / scale;
+    cz = g_CurrentPlayer->current_model_pos.f[2] / scale;
+
+    for (i = 0; i < nv; i++) {
+        memcpy(&v, vp + (size_t)i * sizeof(v), sizeof(v));
+        maxabs = fmaxf(maxabs, fmaxf(fabsf(v.x - cx), fmaxf(fabsf(v.y - cy), fabsf(v.z - cz))));
+    }
+    /* s16 range for the vertices, and the far plane for the picture: scaling
+     * about the eye moves nothing on screen when nothing is depth tested */
+    ks = fminf(1.0f, 30000.0f / maxabs);
+    vtx = dynAllocateVertices(nv);
+    if (!vtx)
+        return gdl;
+
+    for (i = 0; i < nv; i++) {
+        memcpy(&v, vp + (size_t)i * sizeof(v), sizeof(v));
+        vtx[i].v.ob[0] = (int16_t)lrintf((v.x - cx) * ks);
+        vtx[i].v.ob[1] = (int16_t)lrintf((v.y - cy) * ks);
+        vtx[i].v.ob[2] = (int16_t)lrintf((v.z - cz) * ks);
+        vtx[i].v.flag = 0;
+        vtx[i].v.tc[0] = v.s;
+        vtx[i].v.tc[1] = v.t;
+        vtx[i].v.cn[0] = v.r;
+        vtx[i].v.cn[1] = v.g;
+        vtx[i].v.cn[2] = v.b;
+        vtx[i].v.cn[3] = v.a;
+    }
+    if (!(g = bdBegin(gdl, maxabs, ks)))
+        return gdl;
+    gdl = g;
 
     for (i = 0; i < nw; i++) {
         gdl->words.w0 = rd32(words + 8 * i);
@@ -160,6 +184,155 @@ static Gfx *backdropDraw(Gfx *gdl, const uint8_t *blob, uint32_t size)
     return gdl;
 }
 
+/* -------------------------------------------------------------------------
+ * The runtime route (xblalevelgame.c, GE_XBROOMS=1): the triangles Dab's
+ * takeBackdrop() took out of the rooms, each with its picture's stand-in,
+ * drawn as gebeanStageRenderBackdrop() does (gebeanstage.c:3893): farthest
+ * from the eye first, sorted every frame; a texture load where the picture
+ * changes; TEXEL0 x SHADE, XLU, no depth. Not fogged yet (Dab fogs it with
+ * the level's fog line, :3999).
+ * ------------------------------------------------------------------------- */
+
+struct bdRt { float pos[3][3]; float uv[3][2]; uint32_t argb[3]; void *stand; };
+
+static struct bdRt *s_rt;
+static int32_t      s_nrt;
+static int          s_rtStage = -1;
+static int32_t     *s_rtOrd;
+static float       *s_rtDist;
+
+void xblaBackdropSetRuntime(int stage, const struct XbmTri *tris, int num, void *const *stand)
+{
+    int32_t i, n = 0;
+
+    free(s_rt); free(s_rtOrd); free(s_rtDist);
+    s_rt = NULL; s_rtOrd = NULL; s_rtDist = NULL;
+    s_nrt = 0;
+    s_rtStage = -1;
+    if (num <= 0 || !tris || !stand)
+        return;
+    s_rt = (struct bdRt *)malloc(sizeof(*s_rt) * num);
+    s_rtOrd = (int32_t *)malloc(sizeof(int32_t) * num);
+    s_rtDist = (float *)malloc(sizeof(float) * num);
+    if (!s_rt || !s_rtOrd || !s_rtDist) {
+        xblaBackdropSetRuntime(-1, NULL, 0, NULL);
+        return;
+    }
+    for (i = 0; i < num; i++) {
+        if (tris[i].tex < 0 || !stand[tris[i].tex])
+            continue;
+        memcpy(s_rt[n].pos, tris[i].pos, sizeof(s_rt[n].pos));
+        memcpy(s_rt[n].uv, tris[i].uv, sizeof(s_rt[n].uv));
+        memcpy(s_rt[n].argb, tris[i].argb, sizeof(s_rt[n].argb));
+        s_rt[n].stand = stand[tris[i].tex];
+        n++;
+    }
+    s_nrt = n;
+    s_rtStage = stage;
+    sysLogPrintf(LOG_NOTE, "xblabackdrop: stage %d: runtime backdrop, %d of %d triangles kept%s",
+                 stage, n, num, (getenv("GE_XBBD") && *getenv("GE_XBBD") == '1') ? ", drawn after the sky (GE_XBBD=1)" : ", not drawn (GE_XBBD=1 draws it)");
+}
+
+static int bdRtFar(const void *a, const void *b)
+{
+    const float da = s_rtDist[*(const int32_t *)a], db = s_rtDist[*(const int32_t *)b];
+    return da > db ? -1 : da < db ? 1 : *(const int32_t *)a - *(const int32_t *)b;
+}
+
+static int16_t bdS16(float x)
+{
+    return (int16_t)lrintf(fmaxf(-32768.0f, fminf(32767.0f, x)));
+}
+
+static Gfx *backdropDrawRt(Gfx *gdl)
+{
+    const f32 scale = get_room_data_float2();
+    f32 cx, cy, cz, maxabs = 1.0f, ks;
+    int32_t t, i;
+    void *cur = NULL;
+    Vtx *vtx;
+    Gfx *g;
+
+    if (!s_nrt || g_CurrentPlayer == NULL)
+        return gdl;
+    cx = g_CurrentPlayer->current_model_pos.f[0] / scale;
+    cy = g_CurrentPlayer->current_model_pos.f[1] / scale;
+    cz = g_CurrentPlayer->current_model_pos.f[2] / scale;
+
+    for (t = 0; t < s_nrt; t++) {
+        f32 m[3] = { 0, 0, 0 };
+        int j;
+        for (j = 0; j < 3; j++) {
+            const f32 x = s_rt[t].pos[j][0] - cx, y = s_rt[t].pos[j][1] - cy, z = s_rt[t].pos[j][2] - cz;
+            maxabs = fmaxf(maxabs, fmaxf(fabsf(x), fmaxf(fabsf(y), fabsf(z))));
+            m[0] += x; m[1] += y; m[2] += z;
+        }
+        s_rtOrd[t] = t;
+        s_rtDist[t] = m[0] * m[0] + m[1] * m[1] + m[2] * m[2];
+    }
+    qsort(s_rtOrd, s_nrt, sizeof(int32_t), bdRtFar);
+
+    ks = fminf(1.0f, 30000.0f / maxabs);
+    vtx = dynAllocateVertices(s_nrt * 3);
+    if (!vtx)
+        return gdl;
+    for (t = 0; t < s_nrt; t++) {
+        const struct bdRt *r = &s_rt[s_rtOrd[t]];
+        /* a triangle's own window on the picture, which wraps; v turned over
+         * as the rooms' are (the stand-in is bound bottom row first) */
+        const f32 su = floorf(r->uv[0][0]), sv = floorf(r->uv[0][1]) + 1.0f;
+        int j;
+        for (j = 0; j < 3; j++) {
+            Vtx *v = &vtx[t * 3 + j];
+            v->v.ob[0] = bdS16((r->pos[j][0] - cx) * ks);
+            v->v.ob[1] = bdS16((r->pos[j][1] - cy) * ks);
+            v->v.ob[2] = bdS16((r->pos[j][2] - cz) * ks);
+            v->v.flag = 0;
+            v->v.tc[0] = bdS16((r->uv[j][0] - su) * 1024.0f);   /* XBLATEX_TILE_SCALE: 32 texels x 32 */
+            v->v.tc[1] = bdS16((sv - r->uv[j][1]) * 1024.0f);
+            v->v.cn[0] = (r->argb[j] >> 16) & 0xff;
+            v->v.cn[1] = (r->argb[j] >> 8) & 0xff;
+            v->v.cn[2] = r->argb[j] & 0xff;
+            v->v.cn[3] = r->argb[j] >> 24;
+        }
+    }
+    if (!(g = bdBegin(gdl, maxabs, ks)))
+        return gdl;
+    gdl = g;
+
+    gDPPipeSync(gdl++);
+    gDPSetCycleType(gdl++, G_CYC_1CYCLE);
+    gDPSetTexturePersp(gdl++, G_TP_PERSP);
+    gDPSetTextureLOD(gdl++, G_TL_TILE);
+    gDPSetTextureConvert(gdl++, G_TC_FILT);
+    gDPSetTextureFilter(gdl++, G_TF_BILERP);
+    gDPSetAlphaCompare(gdl++, G_AC_NONE);
+    gDPSetRenderMode(gdl++, G_RM_XLU_SURF, G_RM_XLU_SURF2);
+    gDPSetCombineLERP(gdl++, TEXEL0, 0, SHADE, 0, TEXEL0, 0, SHADE, 0, TEXEL0, 0, SHADE, 0, TEXEL0, 0, SHADE, 0);
+    gSPTexture(gdl++, 0xffff, 0xffff, 0, G_TX_RENDERTILE, G_ON);
+
+    /* a load is ten whole triangles; the picture is bound where it changes */
+    for (i = 0; i < s_nrt; i += 10) {
+        const int32_t n = s_nrt - i < 10 ? s_nrt - i : 10;
+        int32_t k;
+        gSPVertex(gdl++, osVirtualToPhysical(vtx + i * 3), n * 3, 0);
+        for (k = 0; k < n; k++) {
+            void *st = s_rt[s_rtOrd[i + k]].stand;
+            if (st != cur) {
+                cur = st;
+                gDPPipeSync(gdl++);
+                gDPLoadTextureBlock(gdl++, st, G_IM_FMT_RGBA, G_IM_SIZ_16b, 32, 32, 0,
+                                    G_TX_WRAP, G_TX_WRAP, 5, 5, G_TX_NOLOD, G_TX_NOLOD);
+            }
+            gSP1Triangle(gdl++, k * 3, k * 3 + 1, k * 3 + 2, 0);
+        }
+    }
+    gSPClearGeometryMode(gdl++, G_FOG | G_TEXTURE_GEN | G_TEXTURE_GEN_LINEAR);
+    gSPSetGeometryMode(gdl++, G_ZBUFFER);
+    gDPPipeSync(gdl++);
+    return gdl;
+}
+
 Gfx *portSkyRenderHook(Gfx *gdl)
 {
     int stage = (int)lvlGetCurrentStageToLoad();
@@ -173,6 +346,15 @@ Gfx *portSkyRenderHook(Gfx *gdl)
         s_blob = (const uint8_t *)pccgFindBlob(name, &s_size);
         if (s_blob && memcmp(s_blob, "XBD1", 4) != 0)
             s_blob = NULL;
+    }
+    /* The runtime route's backdrop: off by default like the offline blob's
+     * (below; M2 2026-10-12: broken polygons over the sky), GE_XBBD=1 draws
+     * it. No offline blob draws for a runtime stage. */
+    if (s_rtStage == stage) {
+        const char *e = getenv("GE_XBBD");
+        if (e && *e == '1')
+            gdl = backdropDrawRt(gdl);
+        return gdl;
     }
     /* Off by default (2026-10-12): on Dam the XBLA rooms already draw every
      * mountain; the backdrop pass only added mis-textured bands over the sky

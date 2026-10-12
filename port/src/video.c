@@ -494,6 +494,18 @@ f32 portRoomPoolScale(void)
         return scale;
     }
 
+    /* XBLA runtime route (D914): every room of the HD level is drawn and its
+     * rooms are many times the file's, so the route takes the GE_ROOMPOOL
+     * cap (boss.c clamps it to the STAGE bank minus 128 KB). */
+    {
+        extern s32 g_StageNum;
+        extern int xblaLevelRouteWanted(int stage);
+
+        if (xblaLevelRouteWanted(g_StageNum)) {
+            return 32.0f;
+        }
+    }
+
     t = portFovScale;
     /* D334: native widescreen widens the horizontal frustum too (via the
      * projection aspect instead of the vertical boost), so it admits the same

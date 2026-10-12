@@ -208,6 +208,25 @@ int xblLeafWrite(struct XblLeaf *l, const struct XbmTri *tris, int32_t *list, in
     memset(&b, 0, sizeof(b));
 
     xblLeafEmit(l, (uintptr_t)OP_PIPESYNC << 24, 0);
+    if (!p->propModes) {
+        /* A room sets its own othermode-H, as Dab's leaf does (gebeanstage.c:
+         * 1319-1335): rooms are drawn one after another and would otherwise
+         * inherit the previous room's cycle type, LOD, detail, filter and TLUT.
+         * Deltas: G_TL_TILE, not Dab's G_TL_LOD (the stand-ins have no mips;
+         * the offline emit's fix, emit.py), and TLUT off (Dab's 0xC0 texture
+         * word sets it; the stand-in binder has none). */
+        xblLeafEmit(l, 0xBA001402u, 0x00100000u);   /* G_CYC_2CYCLE */
+        xblLeafEmit(l, 0xBA001001u, 0x00000000u);   /* G_TL_TILE */
+        xblLeafEmit(l, 0xBA001102u, 0x00000000u);   /* G_TD_CLAMP */
+        xblLeafEmit(l, 0xBA000C02u, 0x00002000u);   /* G_TF_BILERP */
+        xblLeafEmit(l, 0xBA000E02u, 0x00000000u);   /* G_TT_NONE */
+        xblLeafEmit(l, 0xFB000000u, 0x000000FFu);   /* env colour, read by the alpha combiner */
+        /* gebeanstage.c:1320: the leaf's render mode up front; the translucent
+         * leaf sets none per picture (only the nofog swap), so without this it
+         * drew in the previous room's mode */
+        renderMode(l, p, xlu ? (p->rmodes ? p->rmodes[XBL_RM_XLU] : RM_XLU)
+                             : (p->rmodes ? p->rmodes[XBL_RM_SOLID] : RM_SOLID));
+    }
     xblLeafEmit(l, (uintptr_t)OP_CLEARGEOMETRYMODE << 24, CULL_FRONT | CULL_BACK);
 
     /* Side 0 is every triangle, side 1 the backs of those that fight another
@@ -257,9 +276,14 @@ int xblLeafWrite(struct XblLeaf *l, const struct XbmTri *tris, int32_t *list, in
                      * (ZMODE_DEC) and a solid one writes depth too; no fog where
                      * GoldenEye draws the surface without (cycle 1 all zeros) */
                     if (!xlu || t->nofog != curnofog) {
-                        uint32_t mode = xlu ? RM_XLU
-                                      : t->decal ? (alpha ? RM_DECAL_XLU : RM_DECAL_OPA)
-                                      : (alpha ? RM_CUTOUT : RM_SOLID);
+                        /* p->rmodes: the caller's words for the same five
+                         * cases (GE rooms: the keys of GoldenEye's fog LUT) */
+                        const uint32_t *rm = p->rmodes;
+                        uint32_t mode = xlu ? (rm ? rm[XBL_RM_XLU] : RM_XLU)
+                                      : t->decal ? (alpha ? (rm ? rm[XBL_RM_DECAL_XLU] : RM_DECAL_XLU)
+                                                          : (rm ? rm[XBL_RM_DECAL_OPA] : RM_DECAL_OPA))
+                                      : (alpha ? (rm ? rm[XBL_RM_CUTOUT] : RM_CUTOUT)
+                                               : (rm ? rm[XBL_RM_SOLID] : RM_SOLID));
                         if (t->nofog)
                             mode &= ~RM_CYCLE1;
                         renderMode(l, p, mode);
@@ -421,6 +445,33 @@ int xblLeafToRoom(const struct XblLeaf *l, uint8_t **dl, uint32_t *dllen, uint8_
         memcpy(o + 12, x->cn, 4);
     }
     *vlen += (uint32_t)l->nvtx * 16;
+    return 1;
+}
+
+int xblLeafToRoomNative(const struct XblLeaf *l, uintptr_t (**gfx)[2], uint32_t *ngfx,
+                        struct XblVtx **vtx, uint32_t *nvtx)
+{
+    const uint32_t vbase0 = *nvtx * (uint32_t)sizeof(struct XblVtx);
+    uintptr_t (*g)[2] = (uintptr_t (*)[2])realloc(*gfx, sizeof(**gfx) * ((size_t)*ngfx + (size_t)l->ncmd));
+    struct XblVtx *v;
+    int32_t i;
+
+    if (!g)
+        return 0;
+    *gfx = g;
+    v = (struct XblVtx *)realloc(*vtx, sizeof(**vtx) * ((size_t)*nvtx + (size_t)l->nvtx + 1));
+    if (!v)
+        return 0;
+    *vtx = v;
+    for (i = 0; i < l->ncmd; i++) {
+        g[*ngfx + i][0] = l->cmd[i][0];
+        g[*ngfx + i][1] = (l->cmd[i][0] >> 24) == OP_VTX ? (uintptr_t)(0x0E000000u + vbase0 + (uint32_t)l->cmd[i][1])
+                                                          : l->cmd[i][1];
+    }
+    *ngfx += (uint32_t)l->ncmd;
+    if (l->nvtx)
+        memcpy(v + *nvtx, l->vtx, sizeof(*v) * (size_t)l->nvtx);
+    *nvtx += (uint32_t)l->nvtx;
     return 1;
 }
 

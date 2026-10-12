@@ -50,7 +50,14 @@ struct XblLeafParams {
     /* s/t units per UV of one for picture tex; NULL = XBL_TILE_SCALE both */
     void (*scale)(void *ctx, int32_t tex, float *ss, float *ts);
     void *ctx;
+    /* Render-mode words for the five cases, indexed XBL_RM_*; NULL = Dab's
+     * (gebeanstage.c:1376-1385). GE rooms pass the keys of GoldenEye's own
+     * fog LUT (bgApplyDynamicCCRMLUT matches whole words), so the game fogs
+     * them as it does its own rooms. */
+    const uint32_t *rmodes;
 };
+
+enum { XBL_RM_SOLID, XBL_RM_CUTOUT, XBL_RM_XLU, XBL_RM_DECAL_OPA, XBL_RM_DECAL_XLU, XBL_RM_COUNT };
 
 #define XBL_TILE_SCALE 1024.0f      /* a 32-texel stand-in tile, s10.5 (Dab XBLATEX_TILE_SCALE) */
 #define XBL_DECAL_LIFT 2.0f         /* gebeanstage.c:60 */
@@ -72,6 +79,14 @@ int xblLeafWrite(struct XblLeaf *l, const struct XbmTri *tris, int32_t *list, in
  * Every w1 must fit 32 bits (the room callbacks emit texnums, not pointers).
  * Both buffers are realloc'd; returns 0 on failure. */
 int xblLeafToRoom(const struct XblLeaf *l, uint8_t **dl, uint32_t *dllen, uint8_t **vbuf, uint32_t *vlen);
+
+/* Native room words (runtime rooms, served to bg.c already in the PC
+ * layout): the leaf's commands appended to *gfx (two uintptr_t each) and its
+ * Vtx to *vtx, G_VTX w1 = 0x0E000000 + byte offset into the room's Vtx table
+ * (the room's vertices, segment 0x0E), every other word as built (host
+ * pointers kept). Both arrays are realloc'd; returns 0 on failure. */
+int xblLeafToRoomNative(const struct XblLeaf *l, uintptr_t (**gfx)[2], uint32_t *ngfx,
+                        struct XblVtx **vtx, uint32_t *nvtx);
 
 /* Native Gfx/Vtx (layout-compatible arrays the caller allocates GBI-safe:
  * gfx >= l->ncmd entries of two uintptr_t, vtx >= l->nvtx XblVtx). */
