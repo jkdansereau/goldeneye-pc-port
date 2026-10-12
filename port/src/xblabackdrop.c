@@ -229,8 +229,8 @@ void xblaBackdropSetRuntime(int stage, const struct XbmTri *tris, int num, void 
     }
     s_nrt = n;
     s_rtStage = stage;
-    sysLogPrintf(LOG_NOTE, "xblabackdrop: stage %d: runtime backdrop, %d of %d triangles drawn after the sky%s",
-                 stage, n, num, (getenv("GE_XBBD") && *getenv("GE_XBBD") == '0') ? " (off: GE_XBBD=0)" : "");
+    sysLogPrintf(LOG_NOTE, "xblabackdrop: stage %d: runtime backdrop, %d of %d triangles kept%s",
+                 stage, n, num, (getenv("GE_XBBD") && *getenv("GE_XBBD") == '1') ? ", drawn after the sky (GE_XBBD=1)" : ", not drawn (GE_XBBD=1 draws it)");
 }
 
 static int bdRtFar(const void *a, const void *b)
@@ -347,11 +347,12 @@ Gfx *portSkyRenderHook(Gfx *gdl)
         if (s_blob && memcmp(s_blob, "XBD1", 4) != 0)
             s_blob = NULL;
     }
-    /* The runtime route took these triangles out of the rooms, so it draws
-     * them unless GE_XBBD=0 (and no offline blob draws over them). */
+    /* The runtime route's backdrop: off by default like the offline blob's
+     * (below; M2 2026-10-12: broken polygons over the sky), GE_XBBD=1 draws
+     * it. No offline blob draws for a runtime stage. */
     if (s_rtStage == stage) {
         const char *e = getenv("GE_XBBD");
-        if (!(e && *e == '0'))
+        if (e && *e == '1')
             gdl = backdropDrawRt(gdl);
         return gdl;
     }
