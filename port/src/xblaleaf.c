@@ -221,6 +221,11 @@ int xblLeafWrite(struct XblLeaf *l, const struct XbmTri *tris, int32_t *list, in
         xblLeafEmit(l, 0xBA000C02u, 0x00002000u);   /* G_TF_BILERP */
         xblLeafEmit(l, 0xBA000E02u, 0x00000000u);   /* G_TT_NONE */
         xblLeafEmit(l, 0xFB000000u, 0x000000FFu);   /* env colour, read by the alpha combiner */
+        /* gebeanstage.c:1320: the leaf's render mode up front; the translucent
+         * leaf sets none per picture (only the nofog swap), so without this it
+         * drew in the previous room's mode */
+        renderMode(l, p, xlu ? (p->rmodes ? p->rmodes[XBL_RM_XLU] : RM_XLU)
+                             : (p->rmodes ? p->rmodes[XBL_RM_SOLID] : RM_SOLID));
     }
     xblLeafEmit(l, (uintptr_t)OP_CLEARGEOMETRYMODE << 24, CULL_FRONT | CULL_BACK);
 

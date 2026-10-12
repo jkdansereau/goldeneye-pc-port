@@ -35,6 +35,7 @@
 #include "bondtypes.h"
 #include "game/bg.h"
 #include "system.h"
+#include "fs.h"
 #include "xblacaff.h"
 #include "xblamesh.h"
 #include "xblamat.h"
@@ -57,7 +58,8 @@ extern void obLoadBGFileBytesAtOffset(u8 *bgname, u8 *target, s32 offset, s32 le
 extern s32 lvlGetCurrentStageToLoad(void);
 
 /* The levels on the runtime route: stage, the release's level directory,
- * Dab's stage row scale/offset (gebeanstage.c levelRow) and the UV scale. */
+ * Dab's stage row scale/offset (gebeanstage.c levelRow) and his per-level UV
+ * scale table (the fallback and cross-check for uvScaleOf). */
 static const struct {
     int stage;
     const char *dir;
@@ -65,8 +67,30 @@ static const struct {
     float offset[3];
     double uvscale;
 } s_rows[] = {
-    { 33, "dam", 1.0f, { 0, 0, 0 }, 1024.0 },
+    { 33, "dam", 1.0f, { 0, 0, 0 }, 128.0 },
 };
+
+/* A level's UVs are s16 in 1/N of a repeat. N is written only in the level's
+ * shaders (.gpu): a big-endian float literal 1/128 (3c000000) or 1/256
+ * (3b800000), 4-aligned; neither = 1/1024; both = the table (Dab's ge-bean.md;
+ * tools_pc/xbla/xbla_rooms/seg.py level_uv_scale, which the offline emit uses). */
+static double uvScaleOf(const struct XbCaff *c, double table, const char *dir)
+{
+    static const uint8_t lit[2][4] = { { 0x3C, 0, 0, 0 }, { 0x3B, 0x80, 0, 0 } };
+    static const double val[2] = { 128.0, 256.0 };
+    size_t len = 0, o;
+    const uint8_t *gpu = xbcaffPool(c, ".gpu", &len);
+    int hits[2] = { 0, 0 }, k;
+    double n;
+
+    for (o = 0; gpu && o + 4 <= len; o += 4)
+        for (k = 0; k < 2; k++)
+            hits[k] += memcmp(gpu + o, lit[k], 4) == 0;
+    n = (hits[0] > 0) != (hits[1] > 0) ? val[hits[0] > 0 ? 0 : 1] : (!hits[0] && !hits[1]) ? 1024.0 : table;
+    sysLogPrintf(n == table ? LOG_NOTE : LOG_WARNING, "xblalevel: %s: uv scale 1/%d (shader literals 1/128 x%d, 1/256 x%d; table 1/%d)",
+                 dir, (int)n, hits[0], hits[1], (int)table);
+    return n;
+}
 
 #define XLG_SCRATCH (4u << 20)   /* one inflated room blob */
 
@@ -274,6 +298,52 @@ static void freeRooms(void)
     s_nrooms = 0;
 }
 
+/* GE_XBROOMSDUMP=<file> (tooling, tools_pc/xbla/xbroomdiff.py): every served
+ * room as built, for the differential check against the offline emit.
+ *   'XBRD' u32 version(1) u32 nrooms u32 npics
+ *   npics x { u64 stand-in address, i32 picture ordinal }
+ *   per served room: i32 room, f32 pos[3], u32 nvtx, u32 npri, u32 nsec,
+ *     nvtx x XblVtx (16 bytes, native), (npri + nsec) x { u64 w0, u64 w1 } */
+static void dumpRooms(const char *path, const float (*pos)[3], void *const *stand, int32_t ntex)
+{
+    FSFile *f = fsOpen(path, "wb");
+    uint32_t hdr[4] = { 0x44524258u, 1, 0, (uint32_t)ntex };
+    int32_t r, t;
+
+    if (!f)
+        return;
+    for (r = 1; r < s_nrooms; r++)
+        hdr[2] += s_rooms[r].served;
+    fsWrite(f, hdr, sizeof(hdr));
+    for (t = 0; t < ntex; t++) {
+        const uint64_t a = (uint64_t)(uintptr_t)stand[t];
+        fsWrite(f, &a, 8);
+        fsWrite(f, &t, 4);
+    }
+    for (r = 1; r < s_nrooms; r++) {
+        const struct XlgRoom *o = &s_rooms[r];
+        uint32_t i;
+        if (!o->served)
+            continue;
+        fsWrite(f, &r, 4);
+        fsWrite(f, pos[r], 12);
+        fsWrite(f, &o->nvtx, 4);
+        fsWrite(f, &o->npri, 4);
+        fsWrite(f, &o->nsec, 4);
+        fsWrite(f, o->vtx, (int32_t)(o->nvtx * sizeof(*o->vtx)));
+        for (i = 0; i < o->npri; i++) {
+            const uint64_t w[2] = { (uint64_t)o->pri[i][0], (uint64_t)o->pri[i][1] };
+            fsWrite(f, w, 16);
+        }
+        for (i = 0; i < o->nsec; i++) {
+            const uint64_t w[2] = { (uint64_t)o->sec[i][0], (uint64_t)o->sec[i][1] };
+            fsWrite(f, w, 16);
+        }
+    }
+    fsClose(f);
+    sysLogPrintf(LOG_NOTE, "xblalevel: rooms dumped to %s", path);
+}
+
 static int build(int row, u8 *bgname)
 {
     const char *files = xblaDumpFiles();
@@ -311,7 +381,7 @@ static int build(int row, u8 *bgname)
         sysLogPrintf(LOG_WARNING, "xblalevel: %s: no XBLA level at %s", s_rows[row].dir, path);
         return 0;
     }
-    if (!xbmeshBuild(&m, &c, s_rows[row].uvscale, XBMESH_WATER) || m.n == 0)
+    if (!xbmeshBuild(&m, &c, uvScaleOf(&c, s_rows[row].uvscale, s_rows[row].dir), XBMESH_WATER) || m.n == 0)
         goto out;
 
     /* Dab collectTri: the level's triangles at the row's scale and offset */
@@ -470,6 +540,8 @@ static int build(int row, u8 *bgname)
     diag = sqrtf((mx[0] - mn[0]) * (mx[0] - mn[0]) + (mx[1] - mn[1]) * (mx[1] - mn[1]) + (mx[2] - mn[2]) * (mx[2] - mn[2]));
     portXblaRoomsSetRuntime(s_rows[row].stage, n, diag);
     xblaBackdropSetRuntime(s_rows[row].stage, bd.tris, bd.num, stand);   /* copied */
+    if (getenv("GE_XBROOMSDUMP") && *getenv("GE_XBROOMSDUMP"))
+        dumpRooms(getenv("GE_XBROOMSDUMP"), (const float (*)[3])f.pos, stand, ntex);
     sysLogPrintf(LOG_NOTE, "xblalevel: %s: %u tris, %d pictures (%d keyed), %d file tris in %d rooms; "
                  "backdrop %d (far %d), moved %d; %d rooms served (%d leaf tris, %d dropped), %d hidden, %d kept",
                  s_rows[row].dir, m.n, ntex, nkeyed, ft.n, n - 1, bd.num, d.farOff, d.moved,
