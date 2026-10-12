@@ -19,6 +19,7 @@ struct XbMesh {
     uint8_t *blend;        /* 1 = blended pass */
     uint32_t *draw;        /* stream offset (pc) of the draw record */
     uint8_t *water;        /* 1 = stride-36 vertex buffer */
+    uint16_t *atest;       /* alpha test: 0 off, else 0x100 | reference (0x0c 0x60/0x64) */
 };
 
 /* Walk the rendergraph of an opened CAFF. uvscale divides the s16 UVs.

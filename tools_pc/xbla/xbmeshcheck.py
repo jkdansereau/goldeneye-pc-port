@@ -24,10 +24,11 @@ def main():
                                os.path.join(root, 'port', 'src', 'xblacaff.c'), '-lz', '-lm'])
     n = int(subprocess.check_output([exe, bin_, repr(scale), tmp] + (['2'] if MODEL else [])).decode().split()[0])
     rd = lambda nm, dt, shp: np.fromfile(os.path.join(tmp, nm), dt).reshape(shp)
-    water, blends, draws = [], [], []
-    P, UV, COL, ORD, _ = mesh.xbla_mesh(bin_, draws=draws, uvscale=scale, water=None if MODEL else water, blends=blends, model=MODEL)
+    water, blends, draws, atests = [], [], [], []
+    P, UV, COL, ORD, _ = mesh.xbla_mesh(bin_, draws=draws, uvscale=scale, water=None if MODEL else water, blends=blends, model=MODEL, atests=atests)
     cat = lambda L: np.concatenate(L) if L else np.zeros(0)
     W, B, D = cat(water).astype(np.uint8), cat(blends).astype(np.uint8), cat(draws).astype(np.uint32)
+    A = cat(atests).astype(np.uint16)
     if MODEL: W = np.zeros(len(P), np.uint8)
     if n != len(P):
         print('COUNT MISMATCH: C %d vs py %d' % (n, len(P)))
@@ -41,11 +42,11 @@ def main():
         if du > 1e-4: bad.append('UV')
         for nm, dt, shp, ref in (('col.u8', np.uint8, (n, 3, 4), COL), ('tex.i32', '<i4', (n,), ORD),
                                  ('blend.u8', np.uint8, (n,), B), ('draw.u32', '<u4', (n,), D),
-                                 ('water.u8', np.uint8, (n,), W)):
+                                 ('water.u8', np.uint8, (n,), W), ('atest.u16', '<u2', (n,), A)):
             if not np.array_equal(rd(nm, dt, shp), ref):
                 bad.append(nm)
-    print('%s: tris=%d maxdP=%g maxdUV=%g water=%d blend=%d -> %s' %
-          (os.path.basename(os.path.dirname(bin_)), n, dp, du, int(W.sum()), int(B.sum()),
+    print('%s: tris=%d maxdP=%g maxdUV=%g water=%d blend=%d atest=%d -> %s' %
+          (os.path.basename(os.path.dirname(bin_)), n, dp, du, int(W.sum()), int(B.sum()), int((A != 0).sum()),
            'FAIL ' + ','.join(bad) if bad else 'OK'))
     sys.exit(1 if bad else 0)
 

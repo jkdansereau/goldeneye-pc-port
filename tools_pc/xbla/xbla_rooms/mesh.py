@@ -40,7 +40,7 @@ def material_texture(vals, cnt, st, pc, tarea, tname):
     return best if found else 0
 
 
-def xbla_mesh(path, draws=None, uvscale=1024, water=None, blends=None, model=False):
+def xbla_mesh(path, draws=None, uvscale=1024, water=None, blends=None, model=False, atests=None):
     """Rendergraph walk (same as xbla_spatial.xbla_triangles) but also returns UV + colour per vertex.
     Returns P[N,3,3] f64, UV[N,3,2] f64 (units of one texture repeat), COL[N,3,4] u8 (RGBA), ORD[N].
     With a `water` list, stride-36 draws are decoded too (Dab's ge-bean.md: a level's
@@ -61,6 +61,7 @@ def xbla_mesh(path, draws=None, uvscale=1024, water=None, blends=None, model=Fal
         ibs.setdefault(obj, (off, size, w))
     end = min(ub(st, 4), len(st)); pc = 0x24; vb = 0; tex = -1; inst = -1
     passblend = 0; secend = 0; secblend = 0   # Dab gebean.c:3321-3358
+    alphatest = 0; alpharef = 0   # persist across draws (gebean.c:3324-3325)
     outP, outU, outC, outO = [], [], [], []
     cache = {}
 
@@ -111,6 +112,10 @@ def xbla_mesh(path, draws=None, uvscale=1024, water=None, blends=None, model=Fal
             passblend = int((ub(st, pc + 4) & 0xff) == 2); secend = 0; blend = passblend   # gebean.c:3406-3414
         elif typ == 0x15 and size >= 12:
             secend = ub(st, pc + 4); secblend = int((ub(st, pc + 8) & 0xff) == 2)   # gebean.c:3415-3419
+        elif typ == 0x0c and size >= 12 and ub(st, pc + 4) == 0x64:
+            alpharef = min(ub(st, pc + 8), 0xff)   # alpha test reference, gebean.c:3420-3423
+        elif typ == 0x0c and size >= 12 and ub(st, pc + 4) == 0x60:
+            alphatest = int(ub(st, pc + 8) != 0)   # alpha test on/off, gebean.c:3424-3427
         if typ == 0x16: pc = ub(st, pc + 8); continue
         if typ == 0x19: pc = ub(st, pc + 4); continue
         if typ == 0x1d: break
@@ -142,6 +147,7 @@ def xbla_mesh(path, draws=None, uvscale=1024, water=None, blends=None, model=Fal
                     if blends is not None: blends.append(np.full(int(ok.sum()), bool(blend)))
                     if draws is not None: draws.append(np.full(int(ok.sum()), pc))
                     if water is not None: water.append(np.full(int(ok.sum()), v[3]))
+                    if atests is not None: atests.append(np.full(int(ok.sum()), 0x100 | alpharef if alphatest else 0))
         pc += size
     cat = lambda L, s: np.concatenate(L) if L else np.zeros(s)
     return cat(outP, (0, 3, 3)), cat(outU, (0, 3, 2)), cat(outC, (0, 3, 4)).astype(np.uint8), cat(outO, (0,)).astype(int), c

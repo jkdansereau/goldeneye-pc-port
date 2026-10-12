@@ -1,7 +1,7 @@
 /*
  * Host check for port/src/xblamesh.c: walks a CAFF rendergraph and writes raw
  * little-endian arrays to <outdir>: pos.f32 uv.f32 col.u8 tex.i32 blend.u8
- * draw.u32 water.u8 (triangle count on stdout). Driven by xbmeshcheck.py.
+ * draw.u32 water.u8 atest.u16 (triangle count on stdout). Driven by xbmeshcheck.py.
  *
  * Build (from the repo root, MSYS2 mingw64 gcc on PATH):
  *   gcc -O1 -Iport/include -o xbmeshcheck tools_pc/xbla/xbmeshcheck.c port/src/xblamesh.c port/src/xblacaff.c -lz -lm
@@ -48,6 +48,7 @@ int main(int argc, char **argv)
     dump(argv[3], "blend.u8", m.blend, 1, m.n);
     dump(argv[3], "draw.u32", m.draw, 4, m.n);
     dump(argv[3], "water.u8", m.water, 1, m.n);
+    dump(argv[3], "atest.u16", m.atest, 2, m.n);
     xbmeshFree(&m);
     xbcaffFree(&c);
     return 0;

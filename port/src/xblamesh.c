@@ -100,6 +100,7 @@ static int grow(struct XbMesh *m)
     GROW(blend, uint8_t)
     GROW(draw, uint32_t)
     GROW(water, uint8_t)
+    GROW(atest, uint16_t)
 #undef GROW
     m->cap = nc;
     return 1;
@@ -108,7 +109,7 @@ static int grow(struct XbMesh *m)
 void xbmeshFree(struct XbMesh *m)
 {
     free(m->pos); free(m->uv); free(m->col); free(m->tex);
-    free(m->blend); free(m->draw); free(m->water);
+    free(m->blend); free(m->draw); free(m->water); free(m->atest);
     memset(m, 0, sizeof(*m));
 }
 
@@ -123,6 +124,7 @@ int xbmeshBuild(struct XbMesh *m, const struct XbCaff *c, double uvscale, int fl
     uint32_t cur = 0, vb = 0;
     int64_t tex = -1;
     int inst = -1, passblend = 0, secblend = 0, ok = 0;
+    int alphatest = 0, alpharef = 0; /* persist across draws (Dab gebean.c:3324-3325) */
     size_t secend = 0;
     long steps = 0;
 
@@ -191,6 +193,12 @@ int xbmeshBuild(struct XbMesh *m, const struct XbCaff *c, double uvscale, int fl
             passblend = (ub(st, pc + 4) & 0xff) == 2; secend = 0; blend = passblend;
         } else if (typ == 0x15 && size >= 12) {
             secend = ub(st, pc + 4); secblend = (ub(st, pc + 8) & 0xff) == 2;
+        } else if (typ == 0x0c && size >= 12 && ub(st, pc + 4) == 0x64) {
+            /* alpha test reference (gebean.c:3420-3423) */
+            uint32_t r = ub(st, pc + 8);
+            alpharef = r > 0xff ? 0xff : (int)r;
+        } else if (typ == 0x0c && size >= 12 && ub(st, pc + 4) == 0x60) {
+            alphatest = ub(st, pc + 8) != 0; /* gebean.c:3424-3427 */
         }
         if (typ == 0x16) { pc = ub(st, pc + 8); continue; }
         if (typ == 0x19) { pc = ub(st, pc + 4); continue; }
@@ -298,6 +306,7 @@ int xbmeshBuild(struct XbMesh *m, const struct XbCaff *c, double uvscale, int fl
                     m->blend[m->n] = (uint8_t)(blend != 0);
                     m->draw[m->n] = (uint32_t)pc;
                     m->water[m->n] = (uint8_t)(!model && stride == 36);
+                    m->atest[m->n] = (uint16_t)(alphatest ? 0x100 | alpharef : 0);
                     m->n++;
                 }
                 free(tri);
