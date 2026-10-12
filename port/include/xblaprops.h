@@ -47,7 +47,9 @@ const char *xblapropsSource(int row);
  * instead -- the HD mesh on the model's first DL node, an empty list on its
  * other DL nodes -- or NULL to keep the N64 list. Inert unless GE_XBPROPS=1
  * and an XBLA dump is present. */
-void *xblapropsNodeGdl(const void *obj, const void *node, const void *orig);
+/* orig may be a segment-5 address (0x05xxxxxx, the model file); base is that
+ * segment's host base (the node's BaseAddr), used to resolve it. */
+void *xblapropsNodeGdl(const void *obj, const void *node, const void *orig, const void *base);
 
 /* Root of the player's XBLA dump ("<dump>/files"), or NULL (port/src/xbla.c). */
 const char *xblaDumpFiles(void);

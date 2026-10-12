@@ -4670,7 +4670,7 @@ void modelRenderNodeDl(ModelRenderData *renderdata, Model *model, ModelNode *nod
                  * no dump, no fitted row) keeps the N64 list. Draw-only:
                  * matrices, collision and animation stay the model's own. */
                 {
-                    Gfx *hd = (Gfx *)xblapropsNodeGdl(model->obj, node, rwdata->DisplayListCollisions.gdl);
+                    Gfx *hd = (Gfx *)xblapropsNodeGdl(model->obj, node, rwdata->DisplayListCollisions.gdl, rodata->DisplayListCollisions.BaseAddr);
                     gSPDisplayList(renderdata->gdl++, hd ? hd : rwdata->DisplayListCollisions.gdl);
                 }
 #else

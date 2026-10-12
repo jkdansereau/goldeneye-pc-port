@@ -44,12 +44,17 @@ def n64_verts(rom, rows, name):
         return None
     d = zlib.decompress(rom[a:a + s][2:], -15)
     out = []
-    for o in range(0, len(d) - 24, 4):   # node records: op = low byte of u16@0, data ptr @4 (seg 5)
-        if struct.unpack('>H', d[o:o + 2])[0] & 0xff != 4 or d[o + 4] != 0x05: continue
+    for o in range(0, len(d) - 24, 4):   # node: op = low byte of u16@0, data ptr @4 (seg 5)
+        op = struct.unpack('>H', d[o:o + 2])[0]
+        if op not in (4, 24) or d[o + 4] != 0x05: continue
         rec = struct.unpack('>I', d[o + 4:o + 8])[0] & 0xFFFFFF
-        if rec + 0x14 > len(d): continue
-        vo = struct.unpack('>I', d[rec + 0xC:rec + 0x10])[0] & 0xFFFFFF
-        nv = struct.unpack('>H', d[rec + 0x10:rec + 0x12])[0]
+        if rec + 0x18 > len(d): continue
+        if op == 4:
+            vo = struct.unpack('>I', d[rec + 0xC:rec + 0x10])[0]; nv = struct.unpack('>H', d[rec + 0x10:rec + 0x12])[0]
+        else:
+            vo = struct.unpack('>I', d[rec + 8:rec + 0xC])[0]; nv = struct.unpack('>H', d[rec + 0xC:rec + 0xE])[0]
+        if (vo >> 24) != 5: continue
+        vo &= 0xFFFFFF
         if not nv or vo + 16 * nv > len(d): continue
         out += [struct.unpack('>hhh', d[vo + 16 * k:vo + 16 * k + 6]) for k in range(nv)]
     return np.array(out, float) if out else None
@@ -67,3 +72,9 @@ for name in sys.argv[4:]:
     if N is not None:
         print('  n64 bbox', N.min(0).round(1), N.max(0).round(1), '(%d verts)' % len(N))
         print('  size ratio hd/n64', ((H.max(0) - H.min(0)) / np.maximum(N.max(0) - N.min(0), 1e-3)).round(3))
+        # our own fit (Dab's perm/sign): scale from the extents, centre from the boxes
+        B = np.stack([sign[k] * P[:, perm[k]] for k in range(3)], 1)
+        ext_b = B.max(0) - B.min(0); ext_n = N.max(0) - N.min(0)
+        sc = float(np.median(ext_n / np.maximum(ext_b, 1e-6)))
+        bc2 = (B.max(0) + B.min(0)) / 2; nc2 = (N.max(0) + N.min(0)) / 2
+        print('  FIT scale %.5f beancentre %s n64centre %s' % (sc, bc2.round(2), nc2.round(2)))

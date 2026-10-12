@@ -157,8 +157,26 @@ static Gfx *xbpBuild(const char *filename, const Gfx *orig)
         return NULL;
     }
     g = gdl;
-    if (orig && (orig[0].words.w0 >> 24) == 0x01) {   /* the node's own G_MTX */
-        *g++ = orig[0];
+    /* the node's own G_MTX: the first one in its N64 list, before its first
+     * G_VTX (GE lists often open with the 0xC0 texture command, so it is not
+     * always command 0). Without it the HD mesh drew under the previous
+     * object's matrix: wrong place and scale. No G_MTX found -> no HD. */
+    {
+        const Gfx *o = orig;
+        int k, found = 0;
+        for (k = 0; o && k < 64; k++) {
+            const uint32_t op = (uint32_t)(o[k].words.w0 >> 24);
+            if (op == 0x01) { *g++ = o[k]; found = 1; break; }
+            if (op == 0x04 || op == 0xB8) break;   /* G_VTX / G_ENDDL first: none */
+        }
+        if (!found) {
+            for (k = 0; o && k < 4; k++)
+                sysLogPrintf(LOG_NOTE, "xblaprops:   gdl[%d] %016llx %016llx", k,
+                             (unsigned long long)o[k].words.w0, (unsigned long long)o[k].words.w1);
+            xblapropsFreeMesh(&m);
+            sysLogPrintf(LOG_NOTE, "xblaprops: %s: no G_MTX before the first G_VTX; kept N64", filename);
+            return NULL;
+        }
     }
     gSPClearGeometryMode(g++, G_CULL_BOTH);
     gDPPipeSync(g++);
@@ -221,9 +239,13 @@ static Gfx *xbpBuild(const char *filename, const Gfx *orig)
     return gdl;
 }
 
-void *xblapropsNodeGdl(const void *obj, const void *node, const void *origv)
+void *xblapropsNodeGdl(const void *obj, const void *node, const void *origv, const void *base)
 {
-    const Gfx *orig = (const Gfx *)origv;
+    /* the node's list is usually a segment-5 address into the model file */
+    const uintptr_t ov = (uintptr_t)origv;
+    const Gfx *orig = (ov >> 24) == 0x05 && ov < 0x10000000u && base
+        ? (const Gfx *)((const uint8_t *)base + (ov & 0x00FFFFFEu))
+        : (const Gfx *)origv;
     struct XbpModel *e = NULL;
     int k;
 
