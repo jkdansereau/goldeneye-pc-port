@@ -495,3 +495,12 @@ D603,FIXED,"arm64 macOS multiplayer (2P, stage 38) SIGSEGV in modelSetAnimFrame 
 D604,FIXED,arm64 macOS multiplayer respawn SIGSEGV:,FIXED + LIVE-CONFIRMED 2026-10-08 (macos branch; maintainer 2P respawn OK; identity at PORT_ADDR_BASE==0)
 D909,OPEN,"XBLA every-room gate (XBLA round 1, Rule-2 sign-off):","OPEN (built 2026-10-11 on feat/xbla-engine; headless XBLA Dam + no-XBLA smoke clean, A/B frame parity.png —"
 D910,FIXED,XBLA backdrop dome flung ~9x farther by D909's far raise (renders over the level's 3D on XBLA Dam):,"FIXED 2026-10-11 (on feat/xbla-engine; port-side, no src/game edit, not Rule-2; GE_XBDBG probe:"
+D901,?,"XBLA room-conversion spike (label reserved in XBLA-ROOMS.md, 2026-10-11 first pass):",RESERVED (no commit carries the label; the later passes replaced the spike approach)
+D902,?,"reserved, unused — no commit, doc or findings text uses this label.",RESERVED (unused)
+D903,OPEN,"XBLA rooms: Dab's decal detection, lift and decal render mode (new decals.py, emit.py, mesh.py).",OPEN (prototype commit 5f325778 on proto/xbla-rooms; no verification recorded in the commit or XBLA-ROOMS.md)
+D904,OPEN,"XBLA rooms: Dab alpha classification (0xF0 opaque, soft class, blended pass) in emit.py.",OPEN (prototype commit ade4e60b; no verification recorded)
+D905,OPEN,"XBLA backdrop: backdrop classification (Dab takeBackdrop), backdrop as its own pccg blob drawn after the sky with no depth test, far-first and camera-relative;…","OPEN (prototype commits e2246b90, 5f70b028, 6b2df6bb regression fix; no verification recorded)"
+D906,OPEN,"XBLA rooms: material picture pick ported from Dab beanMaterialTexture (largest area, ties to last, glass and sphere-map overlays, GE 4-entry shape) in mesh.py.",OPEN (prototype commit ab5c4ecd; no verification recorded)
+D907,OPEN,"XBLA backdrop: the eye position was applied twice; the backdrop view matrix is now projection-only plus rotation-only, as Dab gebeanStageRenderBackdrop.",OPEN (prototype commit 698d415b; no verification recorded)
+D908,OPEN,XBLA rooms: Dab's room-level N64 rule behind --n64keep-mode (dab keeps no N64 triangle in a converted room; cover keeps the per-triangle hybrid); XBLA_KEEPDUMP…,OPEN (prototype commit 6a017a5a; dab mode emit gate:
+D911,OPEN,16 MB emulated DRAM: the 8 MB stage bank could not hold Dam's 3.9 MB room set with water; GE_BIGDRAM=1 moves the dyn vtx pool and heap end to +0xF00000 (PORT b…,OPEN (prototype commit 03afe14f; per-level automatic budget still owed)

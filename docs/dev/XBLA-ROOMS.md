@@ -319,6 +319,20 @@ python tools_pc/xbla/xbla_rooms.py emit --pccg scratch_out/pccg-vanilla \
 python tools_pc/xbla/xbla_rooms.py verify --pccg scratch_out/pccg_tmp --log scratch_out/emit.log
 # install: wipe build-pc/mods/xblarooms/textures/33, copy scratch_out/pack_tmp/textures/33
 # there, copy scratch_out/pccg_tmp/* to build-pc/data/pccg-ntsc-final/
-cd build-pc; GE_BIGDRAM=1 GE_ROOMPOOL=16 ./ge007.x86_64.exe     # headless: + GE_QUITFRAME=600 -level_33
+cd build-pc; GE_BIGDRAM=1 GE_ROOMPOOL=24 ./ge007.x86_64.exe     # headless: + GE_QUITFRAME=600 -level_33
 ```
 Wipe `scratch_out/pack_tmp/textures/33` before each emit (stale slot PNGs).
+
+## Session 2026-10-12 — Dab texture fixes, room-pool cap
+
+- Dab `beanBleedCutout` + `beanKeyStencil`/`beanTexBlendedOnly` ported to
+  `tools_pc/xbla/xbla_rooms/texfix.py` (called from `emit.py`'s picture loop).
+  Dam: bled cut-outs ordinals 52/53/55; keyed lettering ordinal 72 (likely
+  CTON). "Blended only" approximated as every placed tri of the ordinal
+  fading (vertex alpha < 0xF0): no per-draw material blend state yet.
+- Gate fix: with the backdrop + D909 every-room gate the Dam room set no
+  longer fits 16x Dam's authored pool. Rooms 7 and 26-30 FAILed to load every
+  frame (3606 `D104 ... FAIL` in 600 frames, undrawn). `GE_ROOMPOOL` cap
+  raised 16 -> 32 (still STAGE-bank clamped in boss.c); **run with
+  `GE_ROOMPOOL=24`**: 0 FAIL, rc 0. Stock `-level_09` smoke clean.
+- Findings D901-D908 + D911 (16 MB DRAM, 03afe14f) written.

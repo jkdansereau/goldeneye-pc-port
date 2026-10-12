@@ -19438,6 +19438,15 @@ prerequisite for a meaningful dam gate, and is owed with Task 4.
 | D604 | **arm64 macOS multiplayer respawn SIGSEGV: `mp_respawn_handler` kept the spawn pad's `stan` in a `StandTile *` local (PORT) but three D441 casts `(uintptr_t)(u32)(start_stan)` truncated that 64-bit pointer to 32 bits, dropping the window base; `bondviewYPositionRelated` then dereferenced bare `0x7016ff30`. (My D603 audit had wrongly called these casts a no-op.)** — full `## D604` entry at file tail | **FIXED + LIVE-CONFIRMED 2026-10-08** (macos branch; maintainer 2P respawn OK; identity at PORT_ADDR_BASE==0) |
 | D909 | **XBLA every-room gate (XBLA round 1, Rule-2 sign-off): a pccg `xbla-rooms-<stage>` marker (XRM1: stage, room count, mesh bbox diagonal) switches a stage to Dab's XBLA room behaviours — draw every room (no portal walk, budget 200), far plane raised to the mesh diagonal, room-matrix cache sized to the level, room matrices past s16 held as floats (`G_MTX_FLOATS`). Gate off = N64 path untouched.** — full `## D909` entry at file tail | **OPEN** (built 2026-10-11 on `feat/xbla-engine`; headless XBLA Dam + no-XBLA smoke clean, A/B frame `parity.png` — maintainer eyeball owed; X2 AI visibility + per-camera back-face cull out of scope this round) |
 | D910 | **XBLA backdrop dome flung ~9x farther by D909's far raise (renders over the level's 3D on XBLA Dam): the dome's `kv` is computed from the live far plane (`0.9*zfar/(maxabs*1.75*scale)`, capped so the dome sits at `~0.5143*zfar` until `kv` clamps at 1.0), so D909's `TickFar` raise (15000 → 302584.6 on Dam) clamps `kv` to 1.0 and flings the dome's farthest vertex from 7714 (its pre-D909 position) to 72518, into the level's far-room depth band where the panorama overlaps the level geometry. Fix (port-side): scale the dome against the level's OWN far — the pre-raise value D909's TickFar already memoizes — via `portXblaRoomsFarOwn()`; non-XBLA stages and the pre-raise first frame keep the live far, unchanged.** — full `## D910` entry at file tail | **FIXED 2026-10-11** (on `feat/xbla-engine`; port-side, no `src/game` edit, not Rule-2; `GE_XBDBG` probe: dome_far 7714 (frame 1) → 72518 (D909-raised, pre-fix) → 7714 (post-fix); clean build + XBLA Dam 600f + no-XBLA 60f RC=0; maintainer PPM eyeball owed) |
+| D901 | **XBLA room-conversion spike (label reserved in XBLA-ROOMS.md, 2026-10-11 first pass): Dam rooms 1+2 converted through the spike path with shared texnums (2 collisions).** — full `## D901` entry at file tail | **RESERVED** (no commit carries the label; the later passes replaced the spike approach) |
+| D902 | **reserved, unused** — no commit, doc or findings text uses this label. | **RESERVED** (unused) |
+| D903 | **XBLA rooms: Dab's decal detection, lift and decal render mode (new `decals.py`, `emit.py`, `mesh.py`).** — full `## D903` entry at file tail | **OPEN** (prototype commit `5f325778` on `proto/xbla-rooms`; no verification recorded in the commit or XBLA-ROOMS.md) |
+| D904 | **XBLA rooms: Dab alpha classification (0xF0 opaque, soft class, blended pass) in `emit.py`.** — full `## D904` entry at file tail | **OPEN** (prototype commit `ade4e60b`; no verification recorded) |
+| D905 | **XBLA backdrop: backdrop classification (Dab `takeBackdrop`), backdrop as its own pccg blob drawn after the sky with no depth test, far-first and camera-relative; the blob draw regressed depth test and was restored.** — full `## D905` entry at file tail | **OPEN** (prototype commits `e2246b90`, `5f70b028`, `6b2df6bb` regression fix; no verification recorded) |
+| D906 | **XBLA rooms: material picture pick ported from Dab `beanMaterialTexture` (largest area, ties to last, glass and sphere-map overlays, GE 4-entry shape) in `mesh.py`.** — full `## D906` entry at file tail | **OPEN** (prototype commit `ab5c4ecd`; no verification recorded) |
+| D907 | **XBLA backdrop: the eye position was applied twice; the backdrop view matrix is now projection-only plus rotation-only, as Dab `gebeanStageRenderBackdrop`.** — full `## D907` entry at file tail | **OPEN** (prototype commit `698d415b`; no verification recorded) |
+| D908 | **XBLA rooms: Dab's room-level N64 rule behind `--n64keep-mode` (`dab` keeps no N64 triangle in a converted room; `cover` keeps the per-triangle hybrid); `XBLA_KEEPDUMP` dump of kept triangles.** — full `## D908` entry at file tail | **OPEN** (prototype commit `6a017a5a`; `dab` mode emit gate: VERIFY PASS, 0 dropped) |
+| D911 | **16 MB emulated DRAM: the 8 MB stage bank could not hold Dam's 3.9 MB room set with water; `GE_BIGDRAM=1` moves the dyn vtx pool and heap end to +0xF00000 (PORT block in `src/game/dyn.c`), default layout unchanged.** — full `## D911` entry at file tail | **OPEN** (prototype commit `03afe14f`; per-level automatic budget still owed) |
 
 ## D612: arena-start leg fixed; next arm64 truncation family is the D441 s32-held DRAM pointer slots — PARTIAL 2026-10-07 (macos branch)
 
@@ -22189,3 +22198,64 @@ scale/maxabs/dome_far/dome/zfar`, and at level-render start (the TickFar
 that runs right before `bgLevelRender`), the live `zfar` + active flag.
 Fully inert when unset (no read, no print, no behavior change).
 
+
+## D901: XBLA room-conversion spike (reserved label)
+
+**Status:** RESERVED. `docs/dev/XBLA-ROOMS.md` (session 2026-10-11, first pass) reserved D901 for the spike that converted Dam rooms 1+2 through the spike path, with shared texnums and 2 texnum collisions; A/B frames were kept in the gitignored `scratch_out/`. No commit carries D901 as its label. Commit `850ec9a0` (xbla-rooms docs, label-collision fix) moved a colliding `D517` reference to D901 as reserved. The second and third passes replaced the spike approach (unique per-ordinal texnums, all geometry assigned, alpha split, per-room brightness) as recorded in the same doc.
+
+## D902: reserved, unused
+
+**Status:** RESERVED (unused). No commit message, doc, or findings text in the XBLA prototype uses D902. The label is left unassigned so it is not reused silently.
+
+## D903: XBLA decal detection, lift and decal render mode
+
+**Commit:** `5f325778` on `proto/xbla-rooms`, subject "port Dab's decal detection, lift and decal render mode (D903)". Adds `tools_pc/xbla/xbla_rooms/decals.py` (127 lines) and changes `emit.py` and `mesh.py`.
+**Change:** ports Dab's decal detection, the decal lift, and the decal render mode into the XBLA room converter. The commit message records no cause beyond the port itself.
+**Verification:** not recorded in the commit or in `XBLA-ROOMS.md`. The third-pass open list still names decals (`markDecals`, `DECAL_LIFT`) as an item to finish.
+**Cross-ref:** D909 (the every-room gate that the converted rooms draw under).
+
+## D904: XBLA alpha classification (Dab)
+
+**Commit:** `ade4e60b` on `proto/xbla-rooms`, subject "Dab alpha classification (0xF0 opaque, soft class, blended pass) (D904)". Changes `tools_pc/xbla/xbla_rooms/emit.py` (41 insertions, 7 deletions).
+**Change:** alpha classification follows Dab: 0xF0 is opaque, a soft class is kept, and blended geometry goes to a separate pass. The commit message records no cause.
+**Verification:** not recorded in the commit or in `XBLA-ROOMS.md`.
+
+## D905: XBLA backdrop as its own pass
+
+**Commits (in order):**
+- `e2246b90`: backdrop classification (Dab `takeBackdrop`), an unfogged blended backdrop group, and hiding the uncovered N64 backdrop rooms (`tools_pc/xbla/xbla_rooms/backdrop.py`, `emit.py`).
+- `5f70b028`: the backdrop becomes its own pccg blob, drawn after the sky with no depth test, far-first and camera-relative, following Dab `gebeanStageRenderBackdrop` (`port/src/xblabackdrop.c` new, 141 lines; `port/src/pccg.c`, `port/include/pccg.h`, `CMakeLists.txt`).
+- `6b2df6bb`: regression fix. The `5f70b028` backdrop draw left the depth test off, so Dam rendered with depth test disabled. The fix restores `G_ZBUFFER` and clears fog and texgen after the backdrop draw (`port/src/xblabackdrop.c`, 5 insertions).
+
+**Verification:** not recorded in the commits or in `XBLA-ROOMS.md`. The regression was found on the Dam render, as the `6b2df6bb` subject records.
+**Cross-ref:** D910 (the backdrop dome, drawn by the same `xblabackdrop.c`, was later scaled against the level's own far plane).
+
+## D906: XBLA material picture pick (Dab)
+
+**Commit:** `ab5c4ecd` on `proto/xbla-rooms`. Changes `tools_pc/xbla/xbla_rooms/mesh.py` (36 insertions, 2 deletions).
+**Change:** the material picture is chosen as Dab `beanMaterialTexture` does: the largest-area picture, ties going to the last, glass and sphere-map overlays, and the GE 4-entry shape. The commit message records no cause.
+**Verification:** not recorded in the commit or in `XBLA-ROOMS.md`.
+
+## D907: XBLA backdrop view matrix applied the eye twice
+
+**Commit:** `698d415b` on `proto/xbla-rooms`. Changes `port/src/xblabackdrop.c` (15 insertions, 5 deletions).
+**Cause:** the backdrop applied the eye position twice, once through the view matrix and again through the draw path.
+**Fix:** the backdrop uses a projection-only plus rotation-only view matrix, as Dab `gebeanStageRenderBackdrop` does.
+**Verification:** not recorded in the commit or in `XBLA-ROOMS.md`.
+
+## D908: Dab room-level N64 rule (`--n64keep-mode`)
+
+**Commit:** `6a017a5a` on `proto/xbla-rooms`. Changes `tools_pc/xbla/xbla_rooms.py`, `emit.py`, `n64_filter.py` (16 insertions, 6 deletions).
+**Change:** `--n64keep-mode dab` keeps no N64 triangle in a converted room (Dab `gebeanstage.c:3239`); `cover` keeps the per-triangle hybrid. The `XBLA_KEEPDUMP` dump reports kept triangles per room and texture.
+**Finding from the dump:** in `cover` mode the 380 kept triangles in converted rooms were mountain cards 948/949 (360), large backdrop panels (17), water texnum 1511 (2), and one triangle on texnum 433. No ladder geometry was involved.
+**Verification (commit):** `emit --n64keep-mode dab` gives VERIFY PASS, 0 dropped, 3.856 MB; kept N64 triangles in converted rooms 380 to 0.
+**Cross-ref:** the third-pass hybrid-room decision in `XBLA-ROOMS.md` (kept N64 triangles that have no XBLA surface); `dab` mode is the Dab-parity alternative to it.
+
+## D911: 16 MB emulated DRAM; `GE_BIGDRAM` moves the dyn pool and heap end
+
+**Commit:** `03afe14f` on `proto/xbla-rooms`, subject "port: 16 MB emulated DRAM; GE_BIGDRAM moves heap end to +0xF00000". Touches `port/fast3d/gfx_pc.cpp`, `port/include/portaddr.h`, `port/src/dram.c`, `port/src/dram_syms.S`, `port/src/libultra.c`, `port/src/n64stubs.c`, `port/src/port_addr.c`, and the PORT block in `src/game/dyn.c` (heap-end and vtx-pool constants).
+**Cause:** the XBLA room set for Dam with its water unpacks to 3.9 MB, and the stage bank is carved from the fixed 8 MB emulated DRAM. With `GE_ROOMPOOL=16` the room pool starved `zbufAllocate` (black screen, main thread spinning in `mempAllocBytesInBankRaw`, as the `XBLA-ROOMS.md` second pass recorded for the x16 pool).
+**Fix:** the DRAM views map 16 MB (`PORT_DRAM_SIZE`). The default layout is unchanged: heap end at +0x700000 and dyn vtx pool at +0x700000. `GE_BIGDRAM=1` moves the dyn vtx pool and the heap end to +0xF00000, which gives the stage bank +8 MB. `animations_frame_buffer` moved to the top of the 16 MB (address only). Physical-address bounds that assumed 8 MB now use `PORT_DRAM_SIZE`: fast3d `seg_addr` (which crashed on the moved vtx pool's 0xF0xxxx physical addresses in `gfx_sp_matrix`), the libultra DMA-target check, and the `port_addr` regions.
+**Verification (commit):** Facility and Dam (`GE_ROOMPOOL=12`) without `GE_BIGDRAM`; Dam with water at `GE_BIGDRAM=1 GE_ROOMPOOL=16` with 0 room-load FAILs.
+**Status:** OPEN (prototype). A per-level automatic budget is still owed. `XBLA-ROOMS.md` says a shipping version needs a per-level budget from the mod (`rommod` `memstrings` already supports `-ma`) and smaller rooms.
+**Cross-ref:** D95 (the same `dyn.c` byte-budget family: `g_GfxBuffers` is sized from `-mgfx` for N64 8-byte `Gfx`; D911 does not change that gfx pool). D500 (the dyn vtx pool moved to +0x700000 there, as two 384 KB halves; `GE_BIGDRAM` moves that pool to +0xF00000).

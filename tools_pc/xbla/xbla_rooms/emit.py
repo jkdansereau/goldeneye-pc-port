@@ -10,7 +10,7 @@ from .census import slot_dims
 from .decals import lift_vec, mark_decals
 from .mesh import split_fit, xbla_mesh
 from .n64_filter import n64_filter
-from . import backdrop
+from . import backdrop, texfix
 from .seg import build_grid, common, deflate, inflate, level_uv_scale, room_n64
 
 
@@ -382,6 +382,19 @@ def cmd_emit(a):
     texinfo = {}
     tdir = os.path.join(a.pack, 'textures', str(a.stage))
     os.makedirs(tdir, exist_ok=True)
+    # Dab beanTexBlendedOnly() (gebean.c:4510), mapped: a picture with no alpha
+    # of its own whose every placed triangle fades (a vertex alpha < FADE_ALPHA,
+    # his triFades) is "blended only".  Approximation: we have no per-draw
+    # material blend state, and tri_blended() is False for alpha-less pictures
+    # by construction, so vertex fade stands in for his draw.blend.  No
+    # glass-pane exclusion (a pane is soft or has alpha, so never a candidate).
+    _pl = room > 0
+    blended_only = set()
+    for o in used_ord:
+        m = _pl & (ORD == o)
+        if m.any() and bool((COL[m][:, :, 3] < FADE_ALPHA).any(axis=1).all()):
+            blended_only.add(o)
+    bled, keyed = [], []
     for o in used_ord:
         h = texhdr[o]
         if h['gpu'] is None:
@@ -392,6 +405,13 @@ def cmd_emit(a):
             continue
         img = x360tex.decode(h['gpu'], h['fmt'], h['w'], h['h'], h['swap'], h['mips'])
         # Dab xblatex.c: alpha = not every texel >= 0xF0; soft = < SOFT_PERCENT % of them opaque
+        if img.shape[2] == 4 and texfix.bleed_cutout(img):   # Dab gebean.c:4299
+            bled.append(o)
+        if o in blended_only:                                # Dab gebean.c:4754
+            k4 = img if img.shape[2] == 4 else np.dstack([img, np.full(img.shape[:2], 255, np.uint8)])
+            if texfix.key_stencil(k4):
+                img = k4
+                keyed.append(o)
         opq = int((img[:, :, 3] >= OPAQUE_ALPHA).sum()) if img.shape[2] == 4 else img.shape[0] * img.shape[1]
         tot = img.shape[0] * img.shape[1]
         alpha = opq < tot
@@ -405,6 +425,8 @@ def cmd_emit(a):
                           edge=(int(a4[0].mean()), int(a4[-1].mean())))
         print('ordinal', o, '-> slot', slot_of_ord[o], '%dx%d' % (h['w'], h['h']), 'tile %dx%d' % (sw, sh),
               'soft' if soft else 'alpha' if alpha else 'opaque')
+    print('texfix: bleed-filled cut-outs %d (ordinals %s); keyed lettering %d (ordinals %s)' % (
+        len(bled), bled, len(keyed), keyed))
     if water_ord:
         if len(water_ord) > 1:
             raise SystemExit('emit: %d water pictures; one texnum (%d) can serve only one' % (len(water_ord), WATER_TEXNUM))
