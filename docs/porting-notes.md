@@ -2079,3 +2079,16 @@ before the oracle's counts line.
 signatures for some of them, but not all. Host oracles (`tools_pc/xbla/*check.c`) build with the
 real headers and hide this; declare what you use with `extern` (see the top of `xblamesh.c`,
 `xblamat.c`, `xblaleaf.c`) and grep the game build log for `implicit declaration` in new files.
+
+## XBLA runtime rooms: serve a room whole, and GE's opcodes are signed (D914)
+
+- **GE's GBI opcode macros are `s8`.** `G_ENDDL` is `(G_IMMFIRST-7)` = `(s8)0xB8`, so
+  `(uintptr_t)G_ENDDL << 24` sign-extends into a 64-bit Gfx word (`0xffffffffb8000000`) and
+  fast3d ends the list with D146 `unknown GBI opcode 0xffffffb8`. Port code that builds raw Gfx
+  words from GE's opcode macros casts through `uint8_t` first; `gSP*` macros mask and are safe.
+- **A served room loads whole or not at all.** `bgLoadRoomModelData` checks each part (Vtx,
+  primary, secondary) against what is left of its block on its own. The N64 file's rooms always
+  fit, but an HD room's Vtx can miss a first load's block (`memaGetLongestFree`) while its display
+  list still fits, and the room is then drawn with segment 0x0E = 0 (a fault at the D441 DRAM
+  base 0x90000000). Anything that replaces room data with something bigger must check the whole
+  size up front (`xblaLevelRoomNeed`) and size the room pool for it (`portRoomPoolScale`).
