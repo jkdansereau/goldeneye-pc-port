@@ -51,6 +51,11 @@ const char *xblapropsSource(int row);
  * segment's host base (the node's BaseAddr), used to resolve it. */
 void *xblapropsNodeGdl(const void *obj, const void *node, const void *orig, const void *base);
 
+/* 1 when model header `obj` draws its HD mesh: its nodes' N64 translucent
+ * (Secondary) lists are then skipped too -- the HD mesh carries its own
+ * translucent leaf. Call after xblapropsNodeGdl for the node. */
+int xblapropsModelIsHd(const void *obj);
+
 /* Root of the player's XBLA dump ("<dump>/files"), or NULL (port/src/xbla.c). */
 const char *xblaDumpFiles(void);
 
