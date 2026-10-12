@@ -34,6 +34,7 @@ extern void osSyncPrintf(const char *, ...);
 extern Gfx *skyRender(Gfx *gdl);
 extern void guMtxF2L(float mf[4][4], Mtx *m);
 extern void viGetZRange(f32 *zrange);
+extern char *getenv(const char *);
 
 struct bdVert { float x, y, z; int16_t s, t; uint8_t r, g, b, a; };
 
@@ -173,7 +174,10 @@ Gfx *portSkyRenderHook(Gfx *gdl)
         if (s_blob && memcmp(s_blob, "XBD1", 4) != 0)
             s_blob = NULL;
     }
-    if (s_blob)
+    /* Off by default (2026-10-12): on Dam the XBLA rooms already draw every
+     * mountain; the backdrop pass only added mis-textured bands over the sky
+     * and showed over level 3D in play.  GE_XBBD=1 draws it (to revisit). */
+    if (s_blob && getenv("GE_XBBD") && *getenv("GE_XBBD") == '1')
         gdl = backdropDraw(gdl, s_blob, s_size);
     return gdl;
 }
