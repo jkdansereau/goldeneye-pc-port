@@ -168,6 +168,10 @@ def key(t):
     return tuple(sorted(tuple(int(round(c / 2.0)) for c in p) for p in t['pos']))
 
 
+def cell(t):
+    return tuple(int(sum(p[k] for p in t['pos']) / 3.0 // 64) for k in range(3))
+
+
 def frac_uv(t, order):
     """UVs in vertex order `order`, relative to the first vertex's whole repeat."""
     u0, v0 = t['uv'][order[0]]
@@ -206,22 +210,43 @@ def main():
     of = load_offline(a.pccg, a.seg, a.emitlog, a.offline_flipv)
     print('runtime: %d textured tris; offline: %d (XBLA slot pictures only)' % (len(rt), len(of)))
 
+    matched, unmatched = match(rt, of)
+    print('matched %d of %d runtime tris by position (%d unmatched)' % (len(matched), len(rt), len(unmatched)))
+    if not matched:
+        return
+    report(matched)
+
+
+def match(rt, of):
+    """[(runtime tri, offline tri)], [unmatched runtime tris]"""
     idx = collections.defaultdict(list)
     for t in of:
         idx[key(t)].append(t)
-    matched, unmatched = [], 0
+    # A vertex rounded one unit apart lands in the neighbouring key bucket
+    # (the c/2 quantisation edge), so a key miss falls back to the offline
+    # triangles whose centroid shares a 64-unit cell or a neighbouring one.
+    cells = collections.defaultdict(list)
+    for t in of:
+        cells[cell(t)].append(t)
+    matched, unmatched = [], []
     for t in rt:
         c = idx.get(key(t))
-        best = min(c, key=lambda o: fit(t, o)[0]) if c else None
+        if not c:
+            cx, cy, cz = cell(t)
+            c = [o for dx in (-1, 0, 1) for dy in (-1, 0, 1) for dz in (-1, 0, 1)
+                 for o in cells.get((cx + dx, cy + dy, cz + dz), ())]
         # same place to within the decal lift (2 units) + rounding, per vertex
-        if best is not None and fit(t, best)[0] <= 3 * 3.0 ** 2:
-            matched.append((t, best))
+        c = [o for o in c if fit(t, o)[0] <= 3 * 3.0 ** 2]
+        # an overlay and its base share a place: prefer the same picture
+        same = [o for o in c if o['pic'] == t['pic']]
+        if same or c:
+            matched.append((t, min(same or c, key=lambda o: fit(t, o)[0])))
         else:
-            unmatched += 1
-    print('matched %d of %d runtime tris by position (%d unmatched)' % (len(matched), len(rt), unmatched))
-    if not matched:
-        return
+            unmatched.append(t)
+    return matched, unmatched
 
+
+def report(matched):
     npic = sum(1 for r, o in matched if r['pic'] != o['pic'])
     print('\npicture differs: %d (%.1f%%)' % (npic, 100.0 * npic / len(matched)))
 
