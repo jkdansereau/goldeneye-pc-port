@@ -2026,7 +2026,7 @@ the file-write tool for source files.
 
 ## XBLA material pass is shared (port/src/xblamat.c)
 
-`xbmBuild()` ports Dab's `gebeanstage.c` `build()` triangle passes (markBacked
+`port/src/xblamat.c` ports the triangle passes Dab's `gebeanstage.c` `build()` runs (markBacked
 gebeanstage.c:1794, markFights :1861, markDecals :2046, clampCutouts :2292)
 against `tools_pc/xbla/xbla_rooms/` (mesh/emit/decals). Check with
 `python tools_pc/xbla/xbmatcheck.py <default.bin> <uvscale>` (needs numpy +
@@ -2040,3 +2040,12 @@ back-facing pairs. On the Dam level that is 9/110444 triangles (all C=1/py=0,
 cosang ~= -1.0); the driver gates on the Dab rule (0 diffs) and reports the
 strict comparison informationally. float32 vs float64 shows no observable
 difference on Dam.
+
+## XBLA C files: the N64 headers shadow libc in the game build
+
+`include/stdlib.h` and `include/math.h` (the N64 decomp's) win over the host headers when a
+`port/src/*.c` file is built into the game, so `qsort`, `floorf`, `fabsf`, `sqrtf`, `roundf`,
+`realloc` etc. come out as implicit declarations. GCC happens to fall back to the built-in
+signatures for some of them, but not all. Host oracles (`tools_pc/xbla/*check.c`) build with the
+real headers and hide this; declare what you use with `extern` (see the top of `xblamesh.c`,
+`xblamat.c`, `xblaleaf.c`) and grep the game build log for `implicit declaration` in new files.

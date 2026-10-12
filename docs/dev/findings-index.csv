@@ -506,3 +506,5 @@ D908,OPEN,XBLA rooms: Dab's room-level N64 rule behind --n64keep-mode (dab keeps
 D911,OPEN,16 MB emulated DRAM: the 8 MB stage bank could not hold Dam's 3.9 MB room set with water; GE_BIGDRAM=1 moves the dyn vtx pool and heap end to +0xF00000 (PORT b…,OPEN (prototype commit 03afe14f; per-level automatic budget still owed)
 D912,OPEN,XBLA mountain patchwork:,OPEN (fix 797b6d16; maintainer:
 D913,OPEN,XBLA HD props: Dab's rigid whole-model replacement at runtime; one #ifdef PORT draw hook in modelRenderNodeDl swaps the node's list for the HD list (Rule-2 sig…,OPEN (prototype; maintainer by-eye owed)
+D914,OPEN,XBLA shared material layer in C —,OPEN (host oracles pass; runtime rooms = plan step 6)
+D915,OPEN,XBLA HD props on the shared material layer; N64 translucent Secondary lists left drawing over HD props (fix WIP).,OPEN (M1 by-eye passed except some crate labels black; Secondary fix unbuilt)
