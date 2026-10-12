@@ -82,7 +82,13 @@ def emit_room(seg, ri, P, UV, COL, ORD, slot_of_ord, texinfo, gain, flipv, n64pr
     # Same for the combiner (Dab gebeanstage.c:1380, 0xfc26a004 0x1ffc93fc):
     # Dam room 134's N64 head is untextured (shade only, FC FFFE7838), and
     # inheriting it drew its XBLA cliff + trees as flat vertex-colour white.
-    cc_w0, cc_w1 = 0xFC26A004, 0x1FFC93FC
+    # ...but cycle 1 TEXEL0 only (colour and alpha): Dab's word is GE's mip
+    # blend (TEXEL1-TEXEL0)*LOD_FRACTION+TEXEL0, and fast3d's LOD_FRACTION is
+    # 1.0 with TL_LOD off / distance-driven with it on, so XBLA surfaces showed
+    # tile 1 = the N64 slot dummy's mip, not the HD picture (textures that
+    # 'change size' as Bond moves).  Cycle 2 and the cut-out/blend alpha edits
+    # in set_state are unchanged.
+    cc_w0, cc_w1 = 0xFCFFFE04, 0xFFFCF3FC
     dl += struct.pack('>II', cc_w0, cc_w1)
     nv = len(vbase) // 16; nt = 0; dropped = 0; drop_tex = drop_st = drop_xyz = 0; alpha_swapped = False
 
