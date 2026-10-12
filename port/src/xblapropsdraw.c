@@ -31,6 +31,7 @@ extern void free(void *ptr);
 extern char *getenv(const char *name);
 extern int snprintf(char *str, size_t size, const char *format, ...);
 extern double floor(double);
+extern void *xblaArenaAlloc(size_t n);   /* xblaarena.c: >= 4 GiB, GBI-safe */
 
 #define XBP_MAXMODELS 64
 #define XBP_MAXPICS 32
@@ -87,7 +88,7 @@ static void *xbpPicture(const struct XbCaff *c, int ord)
     if (!px)
         return NULL;
     tn = texpackHostAdd(px, t.w, t.h);   /* px is owned by the host table from here */
-    standin = tn >= 0 ? (uint16_t *)malloc(32 * 32 * 2) : NULL;
+    standin = tn >= 0 ? (uint16_t *)xblaArenaAlloc(32 * 32 * 2) : NULL;
     if (!standin) {
         if (tn < 0)
             free(px);
@@ -149,11 +150,9 @@ static Gfx *xbpBuild(const char *filename, const Gfx *orig)
     xbcaffFree(&c);
 
     /* per batch of <= 4 tris: one G_VTX + one G_TRI4; per picture: 7 load commands */
-    vtx = (Vtx *)calloc((size_t)m.n * 3 + 1, sizeof(Vtx));
-    gdl = (Gfx *)calloc((size_t)m.n * 2 + (size_t)npics * 8 + 16, sizeof(Gfx));
+    vtx = (Vtx *)xblaArenaAlloc(((size_t)m.n * 3 + 1) * sizeof(Vtx));
+    gdl = (Gfx *)xblaArenaAlloc(((size_t)m.n * 2 + (size_t)npics * 8 + 16) * sizeof(Gfx));
     if (!vtx || !gdl) {
-        free(vtx);
-        free(gdl);
         xblapropsFreeMesh(&m);
         return NULL;
     }
@@ -218,7 +217,7 @@ static Gfx *xbpBuild(const char *filename, const Gfx *orig)
     }
     gSPEndDisplayList(g++);
     xblapropsFreeMesh(&m);
-    sysLogPrintf(LOG_NOTE, "xblaprops: %s -> HD (%u verts, %d pictures)", filename, (unsigned)nvtx, npics);
+    sysLogPrintf(LOG_NOTE, "xblaprops: %s -> HD (%u verts, %d pictures, gdl %p)", filename, (unsigned)nvtx, npics, (void *)gdl);
     return gdl;
 }
 

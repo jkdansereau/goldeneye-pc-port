@@ -2021,3 +2021,5 @@ carried over on purpose: the ibs table is first-wins (`setdefault`); prim 13 emi
 tris then all (0,2,3) tris (not interleaved); vertex colour bytes are A B G R. Writing the
 Python-side check via a shell heredoc that also pipes to `python -` hangs the tool shell; use
 the file-write tool for source files.
+
+- **Host buffers referenced from GBI words must live at or above 4 GiB (D913).** fast3d's `seg_addr()` passes a `w1` through untouched only when it is >= 4 GiB; anything lower is decoded as an N64 segment/DRAM/cart address. The port reserves only parts of the low 4 GiB (DRAM, cart, stacks), so plain host `malloc()` can return e.g. `0x71482268`, which then reads as garbage (XBLA prop stand-in tile -> AV in `gfx_tex_normalize_source`). Runtime-built vertices, display lists and texture images go through `xblaArenaAlloc()` (`port/src/xblaarena.c`, mapped at a 64 GiB+ hint). A headless run can pass by allocation luck; this crashed only on the maintainer's run.
