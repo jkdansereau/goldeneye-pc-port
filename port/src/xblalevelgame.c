@@ -260,6 +260,7 @@ static int rowFor(int stage)
 static void freeRooms(void)
 {
     int32_t r;
+    xblaBackdropSetRuntime(-1, NULL, 0, NULL);
     if (!s_rooms)
         return;
     for (r = 0; r < s_nrooms; r++) {
@@ -467,6 +468,7 @@ static int build(int row, u8 *bgname)
 
     diag = sqrtf((mx[0] - mn[0]) * (mx[0] - mn[0]) + (mx[1] - mn[1]) * (mx[1] - mn[1]) + (mx[2] - mn[2]) * (mx[2] - mn[2]));
     portXblaRoomsSetRuntime(s_rows[row].stage, n, diag);
+    xblaBackdropSetRuntime(s_rows[row].stage, bd.tris, bd.num, stand);   /* copied */
     sysLogPrintf(LOG_NOTE, "xblalevel: %s: %u tris, %d pictures (%d keyed), %d file tris in %d rooms; "
                  "backdrop %d (far %d), moved %d; %d rooms served (%d leaf tris, %d dropped), %d hidden, %d kept",
                  s_rows[row].dir, m.n, ntex, nkeyed, ft.n, n - 1, bd.num, d.farOff, d.moved,
@@ -488,7 +490,7 @@ out:
     if (d.listlen)
         xblvDealFree(&d, n);
     xbmGridFree(&bean);
-    xblvBackdropFree(&bd);   /* the backdrop is drawn by the offline blob path only, for now */
+    xblvBackdropFree(&bd);
     xblvFileFree(&f);
     free(ft.tri); free(ft.room);
     free(stand); free(alpha); free(soft); free(clampV); free(edgeOk); free(blendAll); free(blendAny);
