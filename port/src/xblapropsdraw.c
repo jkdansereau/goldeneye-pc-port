@@ -46,6 +46,8 @@ struct XbpModel {
     const void *obj;          /* ModelFileHeader */
     const void *firstnode;    /* the DL node that draws the HD mesh */
     int state;                /* 0 unbuilt, 1 built, -1 none / failed */
+    const char *name;
+    int secondaryLogged;
     Gfx *gdl;
     Gfx empty[1];
 };
@@ -334,6 +336,7 @@ void *xblapropsNodeGdl(const void *obj, const void *node, const void *origv, con
         e->state = -1;
         if (fn && xblapropsRow(fn) >= 0) {
             e->firstnode = node;
+            e->name = fn;
             e->gdl = xbpBuild(fn, orig);
             if (e->gdl) {
                 gSPEndDisplayList(&e->empty[0]);
@@ -344,4 +347,22 @@ void *xblapropsNodeGdl(const void *obj, const void *node, const void *origv, con
     if (e->state != 1)
         return NULL;
     return node == e->firstnode ? e->gdl : e->empty;
+}
+
+int xblapropsModelIsHd(const void *obj)
+{
+    int k;
+    if (!obj || s_on != 1)
+        return 0;
+    for (k = 0; k < s_nmodels; k++) {
+        struct XbpModel *e = &s_models[k];
+        if (e->obj == obj) {
+            if (e->state == 1 && !e->secondaryLogged) {
+                e->secondaryLogged = 1;
+                sysLogPrintf(LOG_NOTE, "xblaprops: %s: N64 translucent list skipped (HD)", e->name ? e->name : "?");
+            }
+            return e->state == 1;
+        }
+    }
+    return 0;
 }

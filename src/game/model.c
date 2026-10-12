@@ -4677,7 +4677,11 @@ void modelRenderNodeDl(ModelRenderData *renderdata, Model *model, ModelNode *nod
                 gSPDisplayList(renderdata->gdl++, rwdata->DisplayListCollisions.gdl);
 #endif
 
-                if (rodata->DisplayListCollisions.ModelType == 3 && rodata->DisplayListCollisions.Secondary)
+                if (rodata->DisplayListCollisions.ModelType == 3 && rodata->DisplayListCollisions.Secondary
+#ifdef PORT
+                    && !xblapropsModelIsHd(model->obj)   /* XBLA HD props: the HD mesh has its own translucent leaf */
+#endif
+                    )
                 {
                     modelApplyRenderModeType3(renderdata, FALSE);
                     gSPDisplayList(renderdata->gdl++, rodata->DisplayListCollisions.Secondary);
@@ -4689,7 +4693,11 @@ void modelRenderNodeDl(ModelRenderData *renderdata, Model *model, ModelNode *nod
         {
             union ModelRwData *rwdata = modelGetNodeRwData(model, node);
 
-            if (rwdata->DisplayListCollisions.gdl && rodata->DisplayListCollisions.ModelType == 4 && rodata->DisplayListCollisions.Secondary)
+            if (rwdata->DisplayListCollisions.gdl && rodata->DisplayListCollisions.ModelType == 4 && rodata->DisplayListCollisions.Secondary
+#ifdef PORT
+                && !xblapropsModelIsHd(model->obj)   /* XBLA HD props: the HD mesh has its own translucent leaf */
+#endif
+                )
             {
                 gSPSegment(renderdata->gdl++, SPSEGMENT_MODEL_COL1, osVirtualToPhysical(rodata->DisplayListCollisions.BaseAddr));
 
