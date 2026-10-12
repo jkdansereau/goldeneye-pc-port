@@ -387,3 +387,34 @@ using per-tri floor instead of the batch offset, split_fit seams. Then write
 a fix plan with checkable offline asserts (decode a room DL back to UVs and
 compare with XBLA UVs mod 1) before any game run. Long-term (plan Phase 1/4):
 Dab's runtime stage route replaces this offline path.
+
+### 2026-10-12 (next session) — mountain patchwork: code-level root cause + fix plan
+
+No game run; derived from code. **Cause (high confidence on mechanism,
+exact row counts UNVERIFIED at runtime):**
+
+1. GE's `texGetDepthAndSize` (`src/game/tex.c:330`) sizes the LOADBLOCK over
+   every LOD (`maxlod`). 63 of our 68 slot dummies carry a 6-level auto mip
+   chain (43 CI8, 20 CI4; 5 have none).
+2. fast3d's tri path normalises v by `tex_height = orig_size_bytes / line`
+   (`gfx_pc.cpp:3772`). The RC2 clip that trims that back to the SETTILESIZE
+   base height (`gfx_pc.cpp:1341`) only runs when `rdp.tex_lod` is set, and
+   emit forces G_TL_TILE, so XBLA slots keep the chain height: ~43 rows (CI8),
+   ~47 (CI4), 32 (no-mip) instead of the 32 emit assumes.
+3. emit re-centres s/t by whole repeats per G_VTX batch. With repeat (32) !=
+   normaliser (43/47) every integer offset is a different phase of the HD
+   picture, and the v scale differs by dummy class -> neighbouring batches /
+   ordinals show offset + differently scaled texture = the triangle patchwork.
+   Consistent with z-fight / far-plane / backdrop all ruled out.
+
+**Fix plan:**
+- F1 (port, fast3d, no Rule-2): extend the RC2 base-height clip to loads whose
+  texture has a pack replacement (the pack image is the base level; the mip
+  bytes are meaningless). Pack-off rendering byte-identical by construction.
+- F2 (tool, offline assert): `verify` computes each used slot's GE load rows
+  (tex.c size rules) and reports which would mis-normalise without F1; plus
+  the planned DL->UV decode vs XBLA UV mod 1 check.
+- F3 (check): one headless GE_QUITFRAME run with a GE_XBDBG print of
+  tex_width/tex_height for slot texnums (log only, no visual pass).
+- Alternative rejected: picking only no-mip 32x32 dummies (Dab's stand-ins
+  have no mips) — only 5 exist, 68 needed.
