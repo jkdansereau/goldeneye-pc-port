@@ -2004,3 +2004,11 @@ ground truth with the feature OFF (and record in the dump dir which switches
 were set), and before trusting a precision number, check that the hold-out's
 dims/format still look like the *source* data rather than the replacement.
 A 100 % score on a derived metric is a circularity smell, not a result.
+
+## XBLA CAFF/Xenos reader is shared (port/src/xblacaff.c)
+
+The CAFF container + Xenos texture decoder live in `port/src/xblacaff.c`
+(`xbcaff*` / `xbtex*`), oracle `tools_pc/xbla/{caff,x360tex}.py`. Check any change with
+`python tools_pc/xbla/xbcaffcheck.py <default.bin>` (needs numpy; builds the C side with
+mingw gcc). Quirk: writing C source from a Python/heredoc generator on Windows mangles
+`\0` and `'\'` escapes and emits CRLF; verify with `od -c` and `grep -c $'\r'`.
