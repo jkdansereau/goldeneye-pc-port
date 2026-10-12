@@ -23,7 +23,7 @@ struct XblvFile {
     int32_t nrooms;
     float (*pos)[3];       /* [nrooms] room position (Dab g_BgRooms[r].pos) */
     float (*bbmin)[3];     /* [nrooms] the room's box (Dab g_Rooms[r].bbmin/bbmax); */
-    float (*bbmax)[3];     /*   here: the extent of its file triangles (xblvFileFinish) */
+    float (*bbmax)[3];     /*   here: the extent of its file triangles (xblvFileAddTri) */
     int32_t *ntris;        /* [nrooms] file triangles per room */
     struct XbmGrid grid;   /* every file triangle, XBLV_ASSIGN_CELL; filed by room
                             * (Dab fileRoomTriangles: tgridAdd(g, v, room)) */
@@ -32,9 +32,12 @@ struct XblvFile {
 /* Allocates the per-room arrays (zeroed) and the grid. 1 on success. */
 int  xblvFileInit(struct XblvFile *f, int32_t nrooms);
 void xblvFileFree(struct XblvFile *f);
-/* One file triangle of room r (1 <= r < nrooms), world coordinates. */
+/* One file triangle of room r (1 <= r < nrooms), world coordinates; also
+ * extends the room's box (takeBackdrop's level extent is the rooms' boxes,
+ * not the grid's: xbmGridAdd skips the big triangles). */
 void xblvFileAddTri(struct XblvFile *f, int32_t r, const float v[3][3]);
-/* After every triangle: fills bbmin/bbmax (a room with none: min > max). */
+/* Kept for the call sequence: the boxes are accumulated in xblvFileAddTri;
+ * a room with nothing keeps min > max (1e30/-1e30). */
 void xblvFileFinish(struct XblvFile *f);
 
 /* Triangles that leave the rooms: the backdrop (Dab's `backdrop` array). */
@@ -52,6 +55,8 @@ int32_t xblvTakeBackdrop(struct XbmTri *tris, int32_t num, const struct XblvFile
 struct XblvDeal {
     int32_t *listlen;      /* [nrooms] triangles dealt to each room */
     int32_t **lists;       /* [nrooms] their indices into tris[], ascending (Dab build() :3192-3203) */
+    uint16_t *pre;         /* [num] the dealt room before the move step; pre[t] != tris[t].room
+                            * marks a moved (or farOff) triangle.  xblvDealFree releases d. */
     int32_t moved, farOff, nofogs;
 };
 
