@@ -38,16 +38,18 @@ static void dump(const char *dir, const char *nm, const void *p, size_t sz, size
     }
 }
 
-/* xblvHidden's fileTris(): room r's file triangles out of XblvFile's grid
- * (Dab re-walks the room's display lists; the grid is the same set, filed
- * once per triangle). */
+/* xblvHidden's fileTris(): room r's file triangles, every one as read (Dab
+ * re-walks the room's display lists, fileRoomTrianglesEach). Not the grid:
+ * xbmGridAdd skips a triangle spanning more than 4096 cells. */
+struct file_tris { int32_t n; int32_t *room; float *v; };
+
 static void file_tris_cb(void *ctx, int32_t r, void (*fn)(void *arg, const float v[3][3]), void *arg)
 {
-    const struct XblvFile *f = ctx;
+    const struct file_tris *ft = ctx;
 
-    for (int32_t i = 0; i < f->grid.numtri; i++)
-        if (f->grid.room[i] == r)
-            fn(arg, (const float (*)[3])(f->grid.tri + i * 9));
+    for (int32_t i = 0; i < ft->n; i++)
+        if (ft->room[i] == r)
+            fn(arg, (const float (*)[3])(ft->v + (size_t)i * 9));
 }
 
 int main(int argc, char **argv)
@@ -60,6 +62,7 @@ int main(int argc, char **argv)
     struct XblvDeal deal = { 0 };
     struct XbmGrid bean;
     uint8_t *hidden;
+    struct file_tris ft = { 0 };
     int32_t n, kept, taken, dealt, withtris, nhidden;
     FILE *rf;
 
@@ -122,12 +125,21 @@ int main(int argc, char **argv)
             fprintf(stderr, "bad triangle count\n");
             return 1;
         }
+        ft.room = malloc(sizeof(int32_t) * (ntris + 1));
+        ft.v = malloc(sizeof(float) * 9 * (ntris + 1));
+        if (!ft.room || !ft.v) {
+            fprintf(stderr, "out of memory\n");
+            return 1;
+        }
         for (int32_t i = 0; i < ntris; i++) {
             if (fread(&room, 4, 1, rf) != 1 || fread(v, 4, 9, rf) != 9) {
                 fprintf(stderr, "bad triangle %d\n", i);
                 return 1;
             }
             xblvFileAddTri(&f, room, (const float (*)[3])v);
+            ft.room[ft.n] = room;
+            memcpy(ft.v + (size_t)ft.n * 9, v, sizeof(v));
+            ft.n++;
         }
         xblvFileFinish(&f);
     }
@@ -145,7 +157,7 @@ int main(int argc, char **argv)
         return 1;
     }
     hidden = calloc(f.nrooms > 0 ? f.nrooms : 1, 1);
-    nhidden = xblvHidden(&f, &deal, &bean, file_tris_cb, &f, hidden);
+    nhidden = xblvHidden(&f, &deal, &bean, file_tris_cb, &ft, hidden);
 
     dealt = withtris = 0;
     for (int32_t r = 1; r < f.nrooms; r++) {
