@@ -25,6 +25,7 @@
 #include "xblarooms.h"
 #include "xblamat.h"
 #include "system.h"
+#include "envflag.h"
 
 /* the N64 headers shadow <math.h>/<stdio.h>/<stdlib.h> */
 extern void *malloc(size_t);
@@ -49,6 +50,13 @@ static uint32_t       s_size;
 static int            s_stage = -2;
 
 static uint32_t rd32(const uint8_t *p) { uint32_t v; memcpy(&v, p, 4); return v; }
+
+/* GE_XBBD=1 draws the backdrop; read once (per-frame hook, D302 class). */
+static int backdropWanted(void)
+{
+    const char *e = GE_ENVSTR("GE_XBBD");
+    return e && *e == '1';
+}
 
 /* The far-plane fit (D910) and the camera's turn as the modelview, for
  * vertices already eye-relative in file units scaled by ks. NULL when a
@@ -230,7 +238,7 @@ void xblaBackdropSetRuntime(int stage, const struct XbmTri *tris, int num, void 
     s_nrt = n;
     s_rtStage = stage;
     sysLogPrintf(LOG_NOTE, "xblabackdrop: stage %d: runtime backdrop, %d of %d triangles kept%s",
-                 stage, n, num, (getenv("GE_XBBD") && *getenv("GE_XBBD") == '1') ? ", drawn after the sky (GE_XBBD=1)" : ", not drawn (GE_XBBD=1 draws it)");
+                 stage, n, num, backdropWanted() ?", drawn after the sky (GE_XBBD=1)" : ", not drawn (GE_XBBD=1 draws it)");
 }
 
 static int bdRtFar(const void *a, const void *b)
@@ -351,15 +359,14 @@ Gfx *portSkyRenderHook(Gfx *gdl)
      * (below; M2 2026-10-12: broken polygons over the sky), GE_XBBD=1 draws
      * it. No offline blob draws for a runtime stage. */
     if (s_rtStage == stage) {
-        const char *e = getenv("GE_XBBD");
-        if (e && *e == '1')
+        if (backdropWanted())
             gdl = backdropDrawRt(gdl);
         return gdl;
     }
     /* Off by default (2026-10-12): on Dam the XBLA rooms already draw every
      * mountain; the backdrop pass only added mis-textured bands over the sky
      * and showed over level 3D in play.  GE_XBBD=1 draws it (to revisit). */
-    if (s_blob && getenv("GE_XBBD") && *getenv("GE_XBBD") == '1')
+    if (s_blob && backdropWanted())
         gdl = backdropDraw(gdl, s_blob, s_size);
     return gdl;
 }

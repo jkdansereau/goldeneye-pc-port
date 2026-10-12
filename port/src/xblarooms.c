@@ -20,6 +20,7 @@
 
 #include "pccg.h"
 #include "xblarooms.h"
+#include "envflag.h"
 
 extern int  snprintf(char *, size_t, const char *, ...);
 extern char *getenv(const char *);
@@ -147,7 +148,7 @@ void portXblaRoomsTickFar(void)
 
     /* GE_XBNOFAR=1: A/B switch, no far-plane raise (sky blow-up / depth-
      * precision check, 2026-10-12).  Inert when unset. */
-    if (portXblaRoomsActive() && !getenv("GE_XBNOFAR"))
+    if (portXblaRoomsActive() && !GE_ENVFLAG("GE_XBNOFAR"))   /* every tick: cached (D302) */
         want = portXblaRoomsMeshDiag() * 1.05f * get_room_data_float2();
     else
         want = 0.0f;
