@@ -75,7 +75,9 @@ def emit_room(seg, ri, P, UV, COL, ORD, slot_of_ord, texinfo, gain, flipv, n64pr
     dl += struct.pack('>II', 0xB6000000, 0x00003000)
     nv = len(vbase) // 16; nt = 0; dropped = 0; drop_tex = drop_st = drop_xyz = 0; alpha_swapped = False
 
-    DEC = np.zeros(len(ORD), bool) if decal is None else decal
+    # `decal` is a bit field: 1 = decal, 2 = the draw's material blend (Dab draw->blend)
+    _fl = np.zeros(len(ORD), int) if decal is None else np.asarray(decal).astype(int)
+    DEC = (_fl & 1) > 0; BLD = (_fl & 2) > 0
     LIFT = lift_vec(P) * DEC[:, None]
     cur = [False, False]    # (alpha cc mode, decal mode) currently in the DL; alpha: False/True(cut-out)/'blend'
 
@@ -183,7 +185,7 @@ def emit_room(seg, ri, P, UV, COL, ORD, slot_of_ord, texinfo, gain, flipv, n64pr
             dropped += 1; drop_tex += 1; continue
         if o in bd_ords:
             continue          # drawn from its own blob (backdrop.build_blob), not in a room
-        if tri_blended(texinfo[o], COL[k]):
+        if tri_blended(texinfo[o], COL[k], BLD[k]):
             blend[o].append(k); continue
         d = (dalpha if texinfo[o]['alpha'] else dopaque) if DEC[k] else (alpha if texinfo[o]['alpha'] else opaque)
         d[o].append(k)
@@ -261,11 +263,12 @@ SOFT_PERCENT = 1         # xblatex.c XBLATEX_SOFT_PERCENT: < 1% opaque texels = 
 BLEND_RM = 0x00504958    # G_RM_AA_ZB_XLU_SURF (both cycles)
 
 
-def tri_blended(info, col):
+def tri_blended(info, col, matblend=False):
     """Dab triFades() (+ soft pictures): drawn in the blended pass.  A soft
     picture always; a picture with alpha when a vertex alpha < FADE_ALPHA.
-    (His `blend` material half needs the material's render state: not ported.)"""
-    if info.get('soft'):
+    The material half is `matblend`: the draw's blend from the 0x1a/0x15 records
+    (mesh.xbla_mesh, gebean.c:3406-3419), per vertex in gebean.c:11114."""
+    if info.get('soft') or matblend:
         return True
     return bool(info['alpha']) and bool((col[:, 3] < FADE_ALPHA).any())
 
@@ -310,7 +313,9 @@ def cmd_emit(a):
     uvs, src, hits = level_uv_scale(Caff(path), a.level)
     print('uv scale 1/%d (%s, literals %s)' % (uvs, src, hits))
     wl = []
-    P, UV, COL, ORD, c = xbla_mesh(path, uvscale=uvs, water=wl)
+    bl = []
+    P, UV, COL, ORD, c = xbla_mesh(path, uvscale=uvs, water=wl, blends=bl)
+    BLEND = np.concatenate(bl) if bl else np.zeros(len(P), bool)
     WAT = np.concatenate(wl) if wl else np.zeros(len(P), bool)
     z = np.load(a.assign)
     room = z['room']
@@ -460,6 +465,10 @@ def cmd_emit(a):
     DECAL = np.zeros(len(P), bool)
     DECAL[placed] = mark_decals(P[placed], COL[placed], ORD[placed], alpha_of)
     print('decals marked: %d of %d placed tris' % (int(DECAL.sum()), len(placed)))
+    print('material-blend (0x1a/0x15) tris: %d of %d placed; by ordinal: %s; ordinal 0: %d of %d'
+          % (int(BLEND[placed].sum()), len(placed),
+             dict(collections.Counter(ORD[placed][BLEND[placed]].tolist()).most_common(10)),
+             int((BLEND[placed] & (ORD[placed] == 0)).sum()), int((ORD[placed] == 0).sum())))
     dg = collections.Counter((int(room[k]), int(ORD[k])) for k in np.nonzero(DECAL)[0])
     print('decal groups (room, ordinal -> slot): ' + ', '.join(
         '%s:%d' % (key, n) for key, n in dg.most_common(8)))
@@ -486,7 +495,7 @@ def cmd_emit(a):
                     report[ri] = dict(kept='n64', hidden=kt[1]); print('room', ri, 'HIDDEN (n64 backdrop,', kt, ')')
             continue
         Pk, UVk, Ck, Ok = P[sel], UV[sel], COL[sel].copy(), ORD[sel]
-        Pk, UVk, Ck, Ok, Dk = split_fit(Pk, UVk, Ck, Ok, texinfo, flag=DECAL[sel])
+        Pk, UVk, Ck, Ok, Dk = split_fit(Pk, UVk, Ck, Ok, texinfo, flag=DECAL[sel].astype(int) | (BLEND[sel].astype(int) << 1))
         gain = color_gain(rooms[ri]['C'], Ck[:, :, :3].reshape(-1, 3))
         fp = fs = None; kp = ks = (0, 0); v64 = b''
         # Dab (gebeanstage.c:3205-3242): a room Bean has geometry in keeps no N64

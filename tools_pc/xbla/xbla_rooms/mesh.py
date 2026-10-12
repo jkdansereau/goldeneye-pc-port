@@ -40,7 +40,7 @@ def material_texture(vals, cnt, st, pc, tarea, tname):
     return best if found else 0
 
 
-def xbla_mesh(path, draws=None, uvscale=1024, water=None):
+def xbla_mesh(path, draws=None, uvscale=1024, water=None, blends=None):
     """Rendergraph walk (same as xbla_spatial.xbla_triangles) but also returns UV + colour per vertex.
     Returns P[N,3,3] f64, UV[N,3,2] f64 (units of one texture repeat), COL[N,3,4] u8 (RGBA), ORD[N].
     With a `water` list, stride-36 draws are decoded too (Dab's ge-bean.md: a level's
@@ -60,6 +60,7 @@ def xbla_mesh(path, draws=None, uvscale=1024, water=None):
             continue
         ibs.setdefault(obj, (off, size, w))
     end = min(ub(st, 4), len(st)); pc = 0x24; vb = 0; tex = -1; inst = -1
+    passblend = 0; secend = 0; secblend = 0   # Dab gebean.c:3321-3358
     outP, outU, outC, outO = [], [], [], []
     cache = {}
 
@@ -89,6 +90,12 @@ def xbla_mesh(path, draws=None, uvscale=1024, water=None):
         steps += 1
         tag = ub(st, pc); size, typ = tag >> 16, (tag >> 8) & 0xff
         if size < 4 or pc + size > len(st): break
+        blend = secblend if (secend and pc < secend) else passblend     # gebean.c:3358
+        if typ == 0x1a and size >= 8:
+            # pass of what follows, low byte: 1 opaque, 2 blended, 3 both (0x15 sections)
+            passblend = int((ub(st, pc + 4) & 0xff) == 2); secend = 0; blend = passblend   # gebean.c:3406-3414
+        elif typ == 0x15 and size >= 12:
+            secend = ub(st, pc + 4); secblend = int((ub(st, pc + 8) & 0xff) == 2)   # gebean.c:3415-3419
         if typ == 0x16: pc = ub(st, pc + 8); continue
         if typ == 0x19: pc = ub(st, pc + 4); continue
         if typ == 0x1d: break
@@ -117,6 +124,7 @@ def xbla_mesh(path, draws=None, uvscale=1024, water=None):
                     ok = np.isfinite(P).all((1, 2)) & (np.abs(P) < 1e8).all((1, 2))
                     outP.append(P[ok]); outU.append(v[1][tri][ok]); outC.append(v[2][tri][ok])
                     outO.append(np.full(int(ok.sum()), tex if 0 <= tex < ntex else -1))
+                    if blends is not None: blends.append(np.full(int(ok.sum()), bool(blend)))
                     if draws is not None: draws.append(np.full(int(ok.sum()), pc))
                     if water is not None: water.append(np.full(int(ok.sum()), v[3]))
         pc += size
@@ -135,7 +143,7 @@ def split_fit(P, UV, COL, ORD, texinfo, lim=30000, depth=4, flag=None):
         sv = (uv[:, 1].max() - uv[:, 1].min() + 1) * info['h'] * 32
         return su <= 2 * lim and sv <= 2 * lim
     oP, oU, oC, oO, oF = [], [], [], [], []
-    fl = flag if flag is not None else np.zeros(len(P), bool)
+    fl = flag if flag is not None else np.zeros(len(P), int)
     stack = [(P[k], UV[k], COL[k].astype(float), ORD[k], 0, fl[k]) for k in range(len(P))]
     while stack:
         p, uv, c, o, d, f = stack.pop()
@@ -155,4 +163,4 @@ def split_fit(P, UV, COL, ORD, texinfo, lim=30000, depth=4, flag=None):
         r = (P, UV, COL, ORD)
         return r + (fl,) if flag is not None else r
     r = (np.array(oP), np.array(oU), np.clip(np.array(oC), 0, 255).astype(np.uint8), np.array(oO))
-    return r + (np.array(oF, bool),) if flag is not None else r
+    return r + (np.array(oF, int),) if flag is not None else r
