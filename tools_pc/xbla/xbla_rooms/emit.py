@@ -73,6 +73,12 @@ def emit_room(seg, ri, P, UV, COL, ORD, slot_of_ord, texinfo, gain, flipv, n64pr
     # XBLA winding does not follow the N64 convention per face (~20% of matched
     # faces are opposite), so draw both sides: G_CLEARGEOMETRYMODE CULL_FRONT|BACK
     dl += struct.pack('>II', 0xB6000000, 0x00003000)
+    # Dab gebeanstage.c:1400: XBLA room tris always draw depth-tested, written
+    # (AA_ZB_OPA_SURF 0x0c182078; cut-out 0x0c183078).  Dam's far-scenery N64
+    # rooms (5, 19, 22, 23, 35) carry 0x0c182048 (no Z_CMP/Z_UPD: painted first
+    # on the N64); inheriting it drew their XBLA mountains over near terrain.
+    rm_l = 0x0C182078
+    dl += struct.pack('>II', 0xB900031D, rm_l)
     nv = len(vbase) // 16; nt = 0; dropped = 0; drop_tex = drop_st = drop_xyz = 0; alpha_swapped = False
 
     # `decal` is a bit field: 1 = decal, 2 = the draw's material blend (Dab draw->blend)
@@ -496,7 +502,10 @@ def cmd_emit(a):
             continue
         Pk, UVk, Ck, Ok = P[sel], UV[sel], COL[sel].copy(), ORD[sel]
         Pk, UVk, Ck, Ok, Dk = split_fit(Pk, UVk, Ck, Ok, texinfo, flag=DECAL[sel].astype(int) | (BLEND[sel].astype(int) << 1))
-        gain = color_gain(rooms[ri]['C'], Ck[:, :, :3].reshape(-1, 3))
+        # Dab (ge-bean.md NOTES:9297/11713): the release's look is texel x baked
+        # vertex colour, unscaled.  The old N64-mean gain (--n64gain) saturated
+        # snow to flat white where it hit its 1.8 clamp (spawn walls, trees).
+        gain = color_gain(rooms[ri]['C'], Ck[:, :, :3].reshape(-1, 3)) if a.n64gain else [1.0, 1.0, 1.0]
         fp = fs = None; kp = ks = (0, 0); v64 = b''
         # Dab (gebeanstage.c:3205-3242): a room Bean has geometry in keeps no N64
         # triangle ('dab'); 'cover' is the earlier per-triangle hybrid keep.
