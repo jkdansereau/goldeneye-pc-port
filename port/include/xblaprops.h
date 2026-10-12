@@ -39,6 +39,16 @@ struct XbPropMesh {
 int xblapropsBuildMesh(const char *files, int row, struct XbPropMesh *out);
 void xblapropsFreeMesh(struct XbPropMesh *m);
 
+/* The row's XBLA source ("prop/damgatedoor"), or NULL. */
+const char *xblapropsSource(int row);
+
+/* Draw hook (port/src/xblapropsdraw.c): for model header `obj` and its
+ * display-list node `node` whose own list is `orig` (Gfx *), the list to draw
+ * instead -- the HD mesh on the model's first DL node, an empty list on its
+ * other DL nodes -- or NULL to keep the N64 list. Inert unless GE_XBPROPS=1
+ * and an XBLA dump is present. */
+void *xblapropsNodeGdl(const void *obj, const void *node, const void *orig);
+
 /* Root of the player's XBLA dump ("<dump>/files"), or NULL (port/src/xbla.c). */
 const char *xblaDumpFiles(void);
 

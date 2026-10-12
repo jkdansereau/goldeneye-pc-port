@@ -74,6 +74,11 @@ static double shaderUvScale(const struct XbCaff *c)
     return found;
 }
 
+const char *xblapropsSource(int row)
+{
+    return row >= 0 && row < NROWS ? s_rows[row].source : NULL;
+}
+
 int xblapropsBuildMesh(const char *files, int row, struct XbPropMesh *out)
 {
     const struct XbPropRow *r;
