@@ -15,7 +15,8 @@
  *   gcc -O1 -Iport/include -o xblevelcheck tools_pc/xbla/xblevelcheck.c \
  *       port/src/xblalevel.c port/src/xblamat.c port/src/xblamesh.c \
  *       port/src/xblacaff.c -lz -lm
- * Usage: xblevelcheck <default.bin> <uvscale> <rooms.bin> <outdir>
+ * Usage: xblevelcheck <default.bin> <uvscale> <rooms.bin> <outdir> [scale]
+ * (scale: the level row's Bean -> bg units, default 1 = Dam)
  */
 #include <stdint.h>
 #include <stdio.h>
@@ -67,9 +68,11 @@ int main(int argc, char **argv)
     FILE *rf;
 
     if (argc < 5) {
-        fprintf(stderr, "usage: %s <default.bin> <uvscale> <rooms.bin> <outdir>\n", argv[0]);
+        fprintf(stderr, "usage: %s <default.bin> <uvscale> <rooms.bin> <outdir> [scale]\n", argv[0]);
         return 2;
     }
+
+    const float scale = argc > 5 ? (float)atof(argv[5]) : 1.0f;
 
     if (!xbcaffOpen(&c, argv[1])) {
         fprintf(stderr, "cannot open CAFF\n");
@@ -85,7 +88,10 @@ int main(int argc, char **argv)
     for (int32_t i = 0; i < n; i++) {
         struct XbmTri *t = &tris[i];
 
-        memcpy(t->pos, m.pos[i], sizeof(t->pos));
+        // the level row's scale, as xblalevelgame.c build() applies it (offset 0: Dab's fits have none)
+        for (int32_t v = 0; v < 3; v++)
+            for (int32_t k = 0; k < 3; k++)
+                t->pos[v][k] = m.pos[i][v][k] * scale;
         memcpy(t->uv, m.uv[i], sizeof(t->uv));
         for (int32_t k = 0; k < 3; k++) {
             // xblamesh.h: col is R,G,B,A (file bytes are A B G R)

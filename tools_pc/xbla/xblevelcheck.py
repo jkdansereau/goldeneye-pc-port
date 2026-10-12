@@ -127,6 +127,8 @@ def main():
     a.add_argument('--pccg', required=True, help='pccg dir (manifest.csv + pccg.bin)')
     a.add_argument('--mesh', required=True, help='XBLA level default.bin')
     a.add_argument('--uvscale', type=float, required=True)
+    a.add_argument('--scale', type=float, default=1.0,
+                   help="the level row's Bean -> bg units (xblalevelgame.c s_rows; Dam 1, Facility 0.6410249)")
     a.add_argument('--seg', default='bg/bg_dam_all_p.seg', help='the bg seg name in the manifest')
     a.add_argument('--assign', default=None, help='offline analyze .npz (key room): informational')
     args, rest = a.parse_known_args()
@@ -154,7 +156,7 @@ def main():
         run_env = None
     rooms_bin = os.path.join(tmp, 'rooms.bin')
     write_rooms_bin(rooms_bin, seg, rooms)
-    out = subprocess.run([exe, args.mesh, repr(args.uvscale), rooms_bin, tmp],
+    out = subprocess.run([exe, args.mesh, repr(args.uvscale), rooms_bin, tmp, repr(args.scale)],
                          capture_output=True, text=True, env=run_env)
     if out.returncode:
         raise SystemExit('xblevelcheck.exe failed (rc %d) [exe %s, rooms %s]:\n%s\n%s' %
@@ -165,6 +167,8 @@ def main():
     # one rendergraph walk both sides share (water included, as the C's
     # XBMESH_WATER walk)
     P, UV, COL, ORD = xbla_mesh(args.mesh, uvscale=args.uvscale, water=[])[:4]
+    # the row scale, in float32 as the C applies it
+    P = (P.astype(np.float32) * np.float32(args.scale)).astype(P.dtype)
     n = len(P)
     Croom = np.fromfile(os.path.join(tmp, 'room.u16'), np.uint16).astype(np.int64)
     Cpre = np.fromfile(os.path.join(tmp, 'room_dealt.u16'), np.uint16).astype(np.int64)

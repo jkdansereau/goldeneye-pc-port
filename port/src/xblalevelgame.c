@@ -59,8 +59,13 @@ extern void obLoadBGFileBytesAtOffset(u8 *bgname, u8 *target, s32 offset, s32 le
 extern s32 lvlGetCurrentStageToLoad(void);
 
 /* The levels on the runtime route: stage, the release's level directory,
- * Dab's stage row scale/offset (gebeanstage.c levelRow) and his per-level UV
- * scale table (the fallback and cross-check for uvScaleOf). */
+ * Bean -> bg-file scale/offset and Dab's per-level UV scale table (the
+ * fallback and cross-check for uvScaleOf). Bean's files are GoldenEye's raw
+ * bg coordinates at one scale per level with no translation (Dab's ge-bean.md
+ * "Pairing"); his gebeanstagetable.h scale is to his conversion's units (raw
+ * / levelscale, re-centred), so ours = his scale x the decomp's levelscale
+ * (bg.c levelinfotable): Dam 4.280101153 x 0.23363999 = 1, Facility
+ * 0.531318270 x 1.20648 = 0.6410249. */
 static const struct {
     int stage;
     const char *dir;
@@ -69,6 +74,7 @@ static const struct {
     double uvscale;
 } s_rows[] = {
     { 33, "dam", 1.0f, { 0, 0, 0 }, 128.0 },
+    { 34, "facility", 0.6410249f, { 0, 0, 0 }, 256.0 },
 };
 
 /* A level's UVs are s16 in 1/N of a repeat. N is written only in the level's

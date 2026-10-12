@@ -18,6 +18,8 @@ picture space (v from the top).
 
 Usage: python xbroomdiff.py --runtime rt.xbrd --pccg <pccg dir> --emitlog emit.log
        [--seg bg/bg_dam_all_p.seg] [--offline-flipv]
+   or: python xbroomdiff.py --runtime rt.xbrd --mesh <level default.bin> --uvscale N [--scale S]
+       (a level the offline route never emitted: against the XBLA mesh, no draw state)
 """
 import argparse, collections, os, re, struct, sys
 
@@ -164,6 +166,18 @@ def load_offline(pccg, segname, emitlog, flipv):
     return tris
 
 
+def load_mesh(path, uvscale, scale):
+    """The source side for a level the offline route never emitted: the XBLA
+    mesh itself (water included, as the runtime's XBMESH_WATER walk), placed
+    by the level row's scale. No draw state (the mesh has none)."""
+    from mesh import xbla_mesh
+    P, UV, COL, ORD = xbla_mesh(path, uvscale=uvscale, water=[])[:4]
+    return [dict(room=-1, pos=[tuple(float(c) * scale for c in P[i][v]) for v in range(3)],
+                 uv=[tuple(float(c) for c in UV[i][v]) for v in range(3)],
+                 col=[tuple(int(c) for c in COL[i][v]) for v in range(3)], pic=int(ORD[i]), state=None)
+            for i in range(len(P))]
+
+
 def key(t):
     return tuple(sorted(tuple(int(round(c / 2.0)) for c in p) for p in t['pos']))
 
@@ -200,15 +214,26 @@ def vorder(a, b):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--runtime', required=True)
-    ap.add_argument('--pccg', required=True)
-    ap.add_argument('--emitlog', required=True)
+    ap.add_argument('--pccg')
+    ap.add_argument('--emitlog')
     ap.add_argument('--seg', default='bg/bg_dam_all_p.seg')
     ap.add_argument('--offline-flipv', action='store_true')
+    ap.add_argument('--mesh', help='compare against the XBLA mesh (default.bin) instead of an offline emit')
+    ap.add_argument('--uvscale', type=float, help='--mesh: the level UV scale (Dam 128, Facility 256)')
+    ap.add_argument('--scale', type=float, default=1.0, help='--mesh: the level row scale (xblalevelgame.c s_rows)')
     a = ap.parse_args()
 
     rt = load_runtime(a.runtime)
-    of = load_offline(a.pccg, a.seg, a.emitlog, a.offline_flipv)
-    print('runtime: %d textured tris; offline: %d (XBLA slot pictures only)' % (len(rt), len(of)))
+    if a.mesh:
+        if not a.uvscale:
+            ap.error('--mesh needs --uvscale')
+        of = load_mesh(a.mesh, a.uvscale, a.scale)
+        print('runtime: %d textured tris; mesh: %d' % (len(rt), len(of)))
+    else:
+        if not (a.pccg and a.emitlog):
+            ap.error('--pccg and --emitlog (or --mesh)')
+        of = load_offline(a.pccg, a.seg, a.emitlog, a.offline_flipv)
+        print('runtime: %d textured tris; offline: %d (XBLA slot pictures only)' % (len(rt), len(of)))
 
     matched, unmatched = match(rt, of)
     print('matched %d of %d runtime tris by position (%d unmatched)' % (len(matched), len(rt), len(unmatched)))
@@ -267,6 +292,8 @@ def report(matched):
                if max(abs(r['col'][i][k] - o['col'][j][k]) for i, j in enumerate(vorder(r, o)) for k in range(4)) > 2)
     print('vertex colour differs (> 2): %d (%.1f%%)' % (ncol, 100.0 * ncol / len(matched)))
 
+    if matched[0][1]['state'] is None:
+        return
     print('\ndraw state, field by field (runtime vs offline), most triangles first:')
     rows = []
     for f in matched[0][0]['state']:
