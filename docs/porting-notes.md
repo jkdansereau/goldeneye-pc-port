@@ -2023,3 +2023,20 @@ Python-side check via a shell heredoc that also pipes to `python -` hangs the to
 the file-write tool for source files.
 
 - **Host buffers referenced from GBI words must live at or above 4 GiB (D913).** fast3d's `seg_addr()` passes a `w1` through untouched only when it is >= 4 GiB; anything lower is decoded as an N64 segment/DRAM/cart address. The port reserves only parts of the low 4 GiB (DRAM, cart, stacks), so plain host `malloc()` can return e.g. `0x71482268`, which then reads as garbage (XBLA prop stand-in tile -> AV in `gfx_tex_normalize_source`). Runtime-built vertices, display lists and texture images go through `xblaArenaAlloc()` (`port/src/xblaarena.c`, mapped at a 64 GiB+ hint). A headless run can pass by allocation luck; this crashed only on the maintainer's run.
+
+## XBLA material pass is shared (port/src/xblamat.c)
+
+`xbmBuild()` ports Dab's `gebeanstage.c` `build()` triangle passes (markBacked
+gebeanstage.c:1794, markFights :1861, markDecals :2046, clampCutouts :2292)
+against `tools_pc/xbla/xbla_rooms/` (mesh/emit/decals). Check with
+`python tools_pc/xbla/xbmatcheck.py <default.bin> <uvscale>` (needs numpy +
+mingw gcc on PATH; builds `tools_pc/xbla/xbmatcheck.c`). Carried over on
+purpose: the grid cell-product is `long` where Dab keeps `s32`
+(`xblamat.c:65`) because the product can overflow s32 before the >4096 check.
+Known Dab-vs-Python delta: Dab's `decalOnOther`/`markDecals` keep back-to-back
+candidates (cosang <= -DECAL_COS) unless *both* triangles are culled
+(`backed||fights`), while the Python `decals.mark_decals` skips all
+back-facing pairs. On the Dam level that is 9/110444 triangles (all C=1/py=0,
+cosang ~= -1.0); the driver gates on the Dab rule (0 diffs) and reports the
+strict comparison informationally. float32 vs float64 shows no observable
+difference on Dam.
