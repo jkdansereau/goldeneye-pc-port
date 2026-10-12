@@ -36,6 +36,12 @@ extern void *xblaArenaAlloc(size_t n);   /* xblaarena.c: >= 4 GiB, GBI-safe */
 #define XBP_MAXMODELS 64
 #define XBP_MAXPICS 32
 
+/* picture classes (Dab xblatex.c): opaque = every texel alpha >= 0xF0;
+ * blended ("soft") = < 1% of texels opaque; cut-out = the rest */
+enum { XBP_OPAQUE, XBP_CUTOUT, XBP_BLEND };
+#define XBP_DECAL_DIST 0.75f   /* model units: plane distance for a decal */
+#define XBP_DECAL_LIFT 1.0f    /* lift along the decal's normal (Dab lifts level decals 2.0) */
+
 struct XbpModel {
     const void *obj;          /* ModelFileHeader */
     const void *firstnode;    /* the DL node that draws the HD mesh */
@@ -68,7 +74,7 @@ static const char *xbpFileName(const void *obj)
 
 /* Decode picture `ord`, serve it as a host image and return its 32x32
  * stand-in (registered to the host texnum), or NULL. */
-static void *xbpPicture(const struct XbCaff *c, int ord)
+static void *xbpPicture(const struct XbCaff *c, int ord, int *cls)
 {
     struct XbTex t;
     uint32_t cur = 0;
@@ -87,6 +93,12 @@ static void *xbpPicture(const struct XbCaff *c, int ord)
     px = xbtexDecode(t.gpu, t.gpulen, t.fmt, t.w, t.h, t.swap, t.mips);
     if (!px)
         return NULL;
+    {
+        size_t n = (size_t)t.w * (size_t)t.h, opq = 0, q;
+        for (q = 0; q < n; q++)
+            opq += px[4 * q + 3] >= 0xF0;
+        *cls = opq == n ? XBP_OPAQUE : opq * 100 < n ? XBP_BLEND : XBP_CUTOUT;
+    }
     tn = texpackHostAdd(px, t.w, t.h);   /* px is owned by the host table from here */
     standin = tn >= 0 ? (uint16_t *)xblaArenaAlloc(32 * 32 * 2) : NULL;
     if (!standin) {
@@ -116,6 +128,103 @@ static int tcFits(const struct XbPropMesh *m, uint32_t i, double bs, double bt)
     return 1;
 }
 
+static int xbpClass(const int *pord, const int *pcls, int npics, int tex)
+{
+    int k;
+    for (k = 0; k < npics; k++)
+        if (pord[k] == tex)
+            return pcls[k];
+    return XBP_OPAQUE;
+}
+
+/* Decals (Dab beanMarkDecals, simplified for small prop meshes): a triangle
+ * whose centre lies on another picture's triangle (same facing, within
+ * XBP_DECAL_DIST of its plane, inside it). The decal is the more
+ * transparent of the two (ties: the later one); it is lifted off its base
+ * along its normal and drawn after it with ZMODE_DEC, so labels and stencils
+ * on crates/boxes neither z-fight nor sink. Returns calloc'd flags or NULL. */
+static uint8_t *xbpMarkDecals(struct XbPropMesh *m, const int *pord, const int *pcls, int npics)
+{
+    uint8_t *decal = (uint8_t *)calloc(m->n ? m->n : 1, 1);
+    float (*nrm)[3] = (float (*)[3])malloc(sizeof(float) * 3 * (m->n ? m->n : 1));
+    float *dd = (float *)malloc(sizeof(float) * (m->n ? m->n : 1));
+    uint32_t i, j;
+    int q;
+
+    if (!decal || !nrm || !dd) {
+        free(nrm);
+        free(dd);
+        return decal;
+    }
+    for (i = 0; i < m->n; i++) {
+        const float *a = m->pos[i][0], *b = m->pos[i][1], *c = m->pos[i][2];
+        const float u0 = b[0] - a[0], u1 = b[1] - a[1], u2 = b[2] - a[2];
+        const float v0 = c[0] - a[0], v1 = c[1] - a[1], v2 = c[2] - a[2];
+        float nx = u1 * v2 - u2 * v1, ny = u2 * v0 - u0 * v2, nz = u0 * v1 - u1 * v0;
+        float l = nx * nx + ny * ny + nz * nz;
+        l = l > 0 ? 1.0f / __builtin_sqrtf(l) : 0;
+        nrm[i][0] = nx * l; nrm[i][1] = ny * l; nrm[i][2] = nz * l;
+        dd[i] = nrm[i][0] * a[0] + nrm[i][1] * a[1] + nrm[i][2] * a[2];
+    }
+    for (i = 0; i < m->n; i++) {
+        float ctr[3];
+        if (nrm[i][0] == 0 && nrm[i][1] == 0 && nrm[i][2] == 0)
+            continue;
+        for (q = 0; q < 3; q++)
+            ctr[q] = (m->pos[i][0][q] + m->pos[i][1][q] + m->pos[i][2][q]) / 3.0f;
+        for (j = 0; j < m->n && !decal[i]; j++) {
+            float e0[3], e1[3], e2[3], d00, d01, d11, d20, d21, den, bv, bw, dist;
+            int ci, cj;
+            if (j == i || m->tex[j] == m->tex[i])
+                continue;
+            if (nrm[i][0] * nrm[j][0] + nrm[i][1] * nrm[j][1] + nrm[i][2] * nrm[j][2] < 0.99f)
+                continue;
+            dist = nrm[j][0] * ctr[0] + nrm[j][1] * ctr[1] + nrm[j][2] * ctr[2] - dd[j];
+            if (dist > XBP_DECAL_DIST || dist < -XBP_DECAL_DIST)
+                continue;
+            for (q = 0; q < 3; q++) {
+                e0[q] = m->pos[j][1][q] - m->pos[j][0][q];
+                e1[q] = m->pos[j][2][q] - m->pos[j][0][q];
+                e2[q] = ctr[q] - m->pos[j][0][q];
+            }
+            d00 = e0[0] * e0[0] + e0[1] * e0[1] + e0[2] * e0[2];
+            d01 = e0[0] * e1[0] + e0[1] * e1[1] + e0[2] * e1[2];
+            d11 = e1[0] * e1[0] + e1[1] * e1[1] + e1[2] * e1[2];
+            d20 = e2[0] * e0[0] + e2[1] * e0[1] + e2[2] * e0[2];
+            d21 = e2[0] * e1[0] + e2[1] * e1[1] + e2[2] * e1[2];
+            den = d00 * d11 - d01 * d01;
+            if (den == 0)
+                continue;
+            bv = (d11 * d20 - d01 * d21) / den;
+            bw = (d00 * d21 - d01 * d20) / den;
+            if (bv < 0 || bw < 0 || bv + bw > 1)
+                continue;
+            ci = xbpClass(pord, pcls, npics, m->tex[i]);
+            cj = xbpClass(pord, pcls, npics, m->tex[j]);
+            if (ci > cj || (ci == cj && i > j))
+                decal[i] = 1;
+        }
+        if (decal[i])
+            for (q = 0; q < 3; q++) {
+                m->pos[i][q][0] += nrm[i][0] * XBP_DECAL_LIFT;
+                m->pos[i][q][1] += nrm[i][1] * XBP_DECAL_LIFT;
+                m->pos[i][q][2] += nrm[i][2] * XBP_DECAL_LIFT;
+            }
+    }
+    free(nrm);
+    free(dd);
+    return decal;
+}
+
+/* blended tris draw in pass 3 whatever their decal flag (no depth write);
+ * the rest: decals in pass 2, others in their class pass */
+static int xbpInPass(const uint8_t *decal, uint32_t i, int pass)
+{
+    if (pass == 3)
+        return 1;
+    return (decal && decal[i]) == (pass == 2);
+}
+
 static Gfx *xbpBuild(const char *filename, const Gfx *orig)
 {
     const char *files = xblaDumpFiles();
@@ -125,6 +234,8 @@ static Gfx *xbpBuild(const char *filename, const Gfx *orig)
     const int row = xblapropsRow(filename);
     int npics = 0, pord[XBP_MAXPICS], p;
     void *pstand[XBP_MAXPICS];
+    int pcls[XBP_MAXPICS];
+    uint8_t *decal;
     Gfx *gdl, *g;
     Vtx *vtx;
     size_t nvtx = 0;
@@ -143,16 +254,21 @@ static Gfx *xbpBuild(const char *filename, const Gfx *orig)
         for (p = 0; p < npics && pord[p] != m.tex[i]; p++) {}
         if (p == npics && npics < XBP_MAXPICS) {
             pord[npics] = m.tex[i];
-            pstand[npics] = m.tex[i] >= 0 ? xbpPicture(&c, m.tex[i]) : NULL;
+            pcls[npics] = XBP_OPAQUE;
+            pstand[npics] = m.tex[i] >= 0 ? xbpPicture(&c, m.tex[i], &pcls[npics]) : NULL;
             npics++;
         }
     }
     xbcaffFree(&c);
 
+    decal = xbpMarkDecals(&m, pord, pcls, npics);
+
     /* per batch of <= 4 tris: one G_VTX + one G_TRI4; per picture: 7 load commands */
     vtx = (Vtx *)xblaArenaAlloc(((size_t)m.n * 3 + 1) * sizeof(Vtx));
-    gdl = (Gfx *)xblaArenaAlloc(((size_t)m.n * 2 + (size_t)npics * 8 + 16) * sizeof(Gfx));
+    /* + per (pass, picture): 7 state + 7 texture-load commands */
+    gdl = (Gfx *)xblaArenaAlloc(((size_t)m.n * 2 + (size_t)npics * 4 * 16 + 16) * sizeof(Gfx));
     if (!vtx || !gdl) {
+        free(decal);
         xblapropsFreeMesh(&m);
         return NULL;
     }
@@ -173,6 +289,7 @@ static Gfx *xbpBuild(const char *filename, const Gfx *orig)
             for (k = 0; o && k < 4; k++)
                 sysLogPrintf(LOG_NOTE, "xblaprops:   gdl[%d] %016llx %016llx", k,
                              (unsigned long long)o[k].words.w0, (unsigned long long)o[k].words.w1);
+            free(decal);
             xblapropsFreeMesh(&m);
             sysLogPrintf(LOG_NOTE, "xblaprops: %s: no G_MTX before the first G_VTX; kept N64", filename);
             return NULL;
@@ -184,18 +301,41 @@ static Gfx *xbpBuild(const char *filename, const Gfx *orig)
     gDPSetTextureLOD(g++, G_TL_TILE);
     gSPTexture(g++, 0xFFFF, 0xFFFF, 0, G_TX_RENDERTILE, G_ON);
 
+    /* passes: 0 opaque, 1 cut-out, 2 decals (non-blended), 3 blended */
+    for (int pass = 0; pass < 4; pass++)
     for (p = 0; p < npics; p++) {
         uint32_t sel[4];
-        int ns = 0;
+        int ns = 0, any = 0;
         double bs = 0, bt = 0;
 
         if (!pstand[p])
             continue;   /* no picture: leave those tris out rather than draw garbage */
+        if (pass == 3 ? pcls[p] != XBP_BLEND : pcls[p] == XBP_BLEND || (pass < 2 && pcls[p] != pass))
+            continue;
+        for (i = 0; i < m.n && !any; i++)
+            any = m.tex[i] == pord[p] && xbpInPass(decal, i, pass);
+        if (!any)
+            continue;
+        /* render state: only the bits fast3d reads, so the node's fog
+         * (cycle-1 blender) and cycle type stay as the game set them.
+         * cut-out: CVG_X_ALPHA|ALPHA_CVG_SEL (alpha-tested edge);
+         * blended: cycle-2 blender CLR_MEM/1MA + FORCE_BL, no Z_UPD;
+         * decal: ZMODE_DEC. Every group sets all of them. */
+        {
+            const int cut = pcls[p] == XBP_CUTOUT, bl = pcls[p] == XBP_BLEND, dec = pass == 2;
+            gDPPipeSync(g++);
+            gSPSetOtherMode(g++, G_SETOTHERMODE_L, 12, 2, cut ? (CVG_X_ALPHA | ALPHA_CVG_SEL) : 0);
+            gSPSetOtherMode(g++, G_SETOTHERMODE_L, 20, 2, bl ? GBL_c2(0, 0, G_BL_CLR_MEM, 0) : GBL_c2(0, 0, G_BL_CLR_IN, 0));
+            gSPSetOtherMode(g++, G_SETOTHERMODE_L, 16, 2, bl ? GBL_c2(0, 0, 0, G_BL_1MA) : GBL_c2(0, 0, 0, G_BL_A_MEM));
+            gSPSetOtherMode(g++, G_SETOTHERMODE_L, 14, 1, bl ? FORCE_BL : 0);
+            gSPSetOtherMode(g++, G_SETOTHERMODE_L, 5, 1, bl ? 0 : Z_UPD);
+            gSPSetOtherMode(g++, G_SETOTHERMODE_L, 10, 2, dec ? ZMODE_DEC : ZMODE_OPA);
+        }
         gDPLoadTextureBlock(g++, pstand[p], G_IM_FMT_RGBA, G_IM_SIZ_16b, 32, 32, 0,
                             G_TX_WRAP, G_TX_WRAP, 5, 5, G_TX_NOLOD, G_TX_NOLOD);
         for (i = 0; i <= m.n; i++) {
             const int last = i == m.n;
-            if (!last && m.tex[i] != pord[p])
+            if (!last && (m.tex[i] != pord[p] || !xbpInPass(decal, i, pass)))
                 continue;
             if (ns && (last || ns == 4 || !tcFits(&m, i, bs, bt))) {
                 Vtx *bv = &vtx[nvtx];
@@ -234,8 +374,15 @@ static Gfx *xbpBuild(const char *filename, const Gfx *orig)
         }
     }
     gSPEndDisplayList(g++);
+    {
+        int nd = 0, k2, cls[3] = { 0, 0, 0 };
+        for (i = 0; decal && i < m.n; i++) nd += decal[i];
+        for (k2 = 0; k2 < npics; k2++) cls[pcls[k2]]++;
+        sysLogPrintf(LOG_NOTE, "xblaprops: %s -> HD (%u verts, %d pictures: %d opaque %d cut-out %d blended; %d decal tris)",
+                     filename, (unsigned)nvtx, npics, cls[0], cls[1], cls[2], nd);
+    }
+    free(decal);
     xblapropsFreeMesh(&m);
-    sysLogPrintf(LOG_NOTE, "xblaprops: %s -> HD (%u verts, %d pictures, gdl %p)", filename, (unsigned)nvtx, npics, (void *)gdl);
     return gdl;
 }
 
