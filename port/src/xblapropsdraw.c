@@ -12,8 +12,8 @@
  * (texpackHostAdd + texpackRegister). s/t are in stand-in texels (one repeat
  * = 32 texels = 1024 in s10.5), centred per batch by whole repeats.
  *
- * Inert unless GE_XBPROPS=1 (prototype gate; becomes the HD-props setting)
- * and a dump is present (xblaDumpFiles()).
+ * Inert unless the HD setting (Mod.XblaHd, or GE_XBPROPS) is on and a dump
+ * is present (xblaHdPropsWanted()).
  */
 #include <stdint.h>
 #include <string.h>
@@ -24,6 +24,7 @@
 #include "texpack.h"
 #include "xblacaff.h"
 #include "xblaprops.h"
+#include "xbla.h"
 #include "xblamat.h"
 #include "xblaleaf.h"
 #include "xblapics.h"
@@ -56,10 +57,8 @@ static int s_on = -1;
 
 static int xbpEnabled(void)
 {
-    if (s_on < 0) {
-        const char *e = getenv("GE_XBPROPS");
-        s_on = (e && *e == '1' && xblaDumpFiles()) ? 1 : 0;
-    }
+    if (s_on < 0)
+        s_on = xblaHdPropsWanted();
     return s_on;
 }
 

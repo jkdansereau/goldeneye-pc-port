@@ -809,6 +809,7 @@ static const struct { const char *key; double n64, port; } kVideoPresets[] = {
     { "Video.CrosshairPersistent",   0,   0 },   /* D436: aim mode only, as the N64 */
     { "Input.AimMode",               0,   0 },   /* N64 aim (D337) */
     { "Input.AimRange",              1,   0 },   /* N64 aim limits (D338) */
+    { "Mod.XblaHd",                  0,   1 },   /* XBLA HD level + props (D914), on only with a dump */
 };
 #define NUM_VIDEO_PRESETS ((int)(sizeof(kVideoPresets) / sizeof(kVideoPresets[0])))
 

@@ -24,8 +24,10 @@
 #endif
 
 #include "realzlib.h"  /* host zlib; src/game/zlib.h is the N64 stub */
+#include "platform.h"
 #include "system.h"
 #include "config.h"
+#include "portaddr.h"
 #include "xbla.h"
 #include "xblaprops.h"
 #include "xblacaff.h"
@@ -156,6 +158,16 @@ done:
 static char g_added[300];   /* chosen added-content dir */
 static char g_files[700];   /* <dump>/files */
 
+static int  g_initRan;              /* xblaInit() has searched for the dump */
+static int  cfgXblaHd = 1;          /* Mod.XblaHd: HD level + props when a dump is found */
+static char cfgXblaDump[512];       /* Mod.XblaDump: dump folder; empty = added-content/ */
+
+PD_CONSTRUCTOR static void xblaConfigInit(void)
+{
+    configRegisterInt("Mod.XblaHd", &cfgXblaHd, 0, 1);
+    configRegisterString("Mod.XblaDump", cfgXblaDump, sizeof(cfgXblaDump));
+}
+
 static int isDir(const char *p)
 {
     struct stat st;
@@ -239,7 +251,9 @@ static void writeReadme(const char *dir)
           "Then set Video.TexturePack = xbla in ge007.ini and start the game. The first start\r\n"
           "converts the textures into mods\\xbla\\textures (a few seconds); later starts reuse\r\n"
           "that cache until the files change. Nothing is uploaded or shipped, and nothing\r\n"
-          "happens at all unless you select the xbla pack.\r\n", f);
+          "happens at all unless you select the xbla pack.\r\n\r\n"
+          "The HD levels and objects (Options > Video > XBLA HD level, on by default) use the\r\n"
+          "same folder; Mod.XblaDump in ge007.ini can point at a dump somewhere else.\r\n", f);
     fclose(f);
 }
 
@@ -414,6 +428,7 @@ void xblaInit(void)
     char want[160], have[160];
     FILE *f;
 
+    g_initRan = 1;
     pp.val[0] = 0;
     configForEachOption(probeCb, &pp);
 
@@ -430,7 +445,16 @@ void xblaInit(void)
     }
     writeReadme(g_added);
 
-    found = findDump(g_added, 0, &archives);
+    /* Mod.XblaDump names the folder outright (the Bean folder or its files/);
+     * a wrong path falls back to the added-content/ search. */
+    if (cfgXblaDump[0]) {
+        found = dumpAt(cfgXblaDump);
+        if (!found)
+            sysLogPrintf(LOG_WARNING, "xbla: Mod.XblaDump '%s' holds no files/new + files/original; searching '%s'",
+                         cfgXblaDump, g_added);
+    }
+    if (!found)
+        found = findDump(g_added, 0, &archives);
     if (!found) {
         if (!strcmp(pp.val, XB_PACK))
             sysLogPrintf(LOG_WARNING, "xbla: Video.TexturePack=xbla but no XBLA dump (files/new + files/original) found in '%s'%s",
@@ -503,4 +527,50 @@ const char *xblaDumpFiles(void)
     if (e && *e)
         return e;
     return g_files[0] ? g_files : NULL;
+}
+
+/* -1 when the variable is unset or empty, else 0 for "0" and 1 otherwise. */
+static int envForce(const char *name)
+{
+    const char *e = getenv(name);
+    return (e && *e) ? (*e != '0') : -1;
+}
+
+int xblaHdOn(void)
+{
+    static int on = -1;
+    if (on < 0 && !g_initRan) {
+        sysLogPrintf(LOG_WARNING, "xbla: xblaHdOn() asked before xblaInit(); answering off, not cached");
+        return 0;
+    }
+    if (on < 0) {
+        const char *d = xblaDumpFiles();
+        on = cfgXblaHd && d != NULL;
+        sysLogPrintf(LOG_INFO, "xbla: HD level + props %s (Mod.XblaHd = %d, dump %s%s%s)", on ? "on" : "off",
+                     cfgXblaHd, d ? "'" : "not found", d ? d : "", d ? "'" : "");
+    }
+    return on;
+}
+
+int xblaHdRoomsWanted(void)
+{
+    static int logged;
+    const int f = envForce("GE_XBROOMS");
+    if (!(f >= 0 ? f : xblaHdOn()) || !xblaDumpFiles())
+        return 0;
+    /* The runtime rooms need the big layout's stage bank (portBigDram, set
+     * at boot); without it the stock rooms draw. */
+    if (!portBigDram()) {
+        if (!logged++)
+            sysLogPrintf(LOG_WARNING, "xbla: HD level needs the big memory layout (restart with the setting on, "
+                         "or unset GE_BIGDRAM=0); stock rooms drawn");
+        return 0;
+    }
+    return 1;
+}
+
+int xblaHdPropsWanted(void)
+{
+    const int f = envForce("GE_XBPROPS");
+    return (f >= 0 ? f : xblaHdOn()) && xblaDumpFiles() != NULL;
 }

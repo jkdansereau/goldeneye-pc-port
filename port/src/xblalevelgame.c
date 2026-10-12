@@ -43,6 +43,7 @@
 #include "xblalevel.h"
 #include "xblapics.h"
 #include "xblaprops.h"
+#include "xbla.h"
 #include "xblalevelgame.h"
 #include "xblarooms.h"
 
@@ -580,12 +581,11 @@ void xblaLevelLoad(void *bgname)
     int32_t r;
 
     if (stage != s_stage) {
-        const char *e = getenv("GE_XBROOMS");
         const int row = rowFor(stage);
         freeRooms();
         s_stage = stage;
         s_built = -1;
-        if (e && *e == '1' && row >= 0 && xblaDumpFiles())
+        if (row >= 0 && xblaHdRoomsWanted())
             s_built = build(row, (u8 *)bgname) ? 1 : -1;
     }
     if (s_built != 1)
@@ -606,8 +606,7 @@ void xblaLevelLoad(void *bgname)
 
 int xblaLevelRouteWanted(int stage)
 {
-    const char *e = getenv("GE_XBROOMS");
-    return e && *e == '1' && rowFor(stage) >= 0 && xblaDumpFiles() != NULL;
+    return rowFor(stage) >= 0 && xblaHdRoomsWanted();
 }
 
 int xblaLevelRoomNeed(int room)

@@ -18,6 +18,16 @@ extern "C" {
 
 void xblaInit(void);
 
+/* HD level + props (Mod.XblaHd, default on; Original N64 forces it off).
+ * Mod.XblaDump names the dump folder; empty = found in added-content/.
+ * xblaHdOn() is the boot value (setting on AND a dump found), read once:
+ * the memory layout (portBigDram) follows it, so a change applies after a
+ * restart. The Wanted checks let the prototype env vars override it
+ * (GE_XBROOMS / GE_XBPROPS: "0" off, anything else on). */
+int xblaHdOn(void);
+int xblaHdRoomsWanted(void);
+int xblaHdPropsWanted(void);
+
 #ifdef __cplusplus
 }
 #endif

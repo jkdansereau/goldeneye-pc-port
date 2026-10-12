@@ -52,6 +52,7 @@
 #include "platform.h"
 #include "system.h"
 #include "portaddr.h"
+#include "xbla.h"
 #include <stdlib.h>
 
 #if defined(PLATFORM_WINDOWS)
@@ -73,10 +74,12 @@ int portBigDram(void)
 {
     static int big = -1;
     if (big < 0) {
+        /* GE_BIGDRAM overrides ("0" off); else the XBLA HD setting decides
+         * (xblaHdOn: Mod.XblaHd and a dump; configLoad + xblaInit run first). */
         const char *e = getenv("GE_BIGDRAM");
-        big = (e && *e && *e != '0') ? 1 : 0;
-        if (big) sysLogPrintf(LOG_INFO, "dram: GE_BIGDRAM - heap end + vtx pool at +0x%lx (stage bank +8 MB)",
-                              (unsigned long)PORT_DRAM_BIG_TOP);
+        big = (e && *e) ? (*e != '0') : xblaHdOn();
+        if (big) sysLogPrintf(LOG_INFO, "dram: big layout (%s) - heap end + vtx pool at +0x%lx (stage bank +8 MB)",
+                              (e && *e) ? "GE_BIGDRAM" : "XBLA HD", (unsigned long)PORT_DRAM_BIG_TOP);
     }
     return big;
 }
