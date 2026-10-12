@@ -357,3 +357,33 @@ groups; set every state word Dab sets.
   only (Dab's word is GE's mip blend; fast3d's LOD_FRACTION made XBLA draw
   tile 1 = the slot dummy's mip). Remaining head variants (BB levels) are
   inert under TEXEL0-only.
+
+### 2026-10-12 wrap — state + where to start next session
+
+Branch `proto/xbla-rooms` @ HEAD (local). Run: `GE_BIGDRAM=1 GE_ROOMPOOL=24`.
+Fixed today (verified by frame dumps + maintainer): blue x-ray (room depth
+mode), white walls/bridge (room combiner), textures changing size (TEXEL1/mip),
+over-bright snow (gain=1). Backdrop off by default (`GE_XBBD=1`).
+
+**Still broken (maintainer 10-12, "looks pretty rough"):**
+1. Mountains don't line up: triangle patchwork of differently scaled/offset
+   texture on distant mountains. NOT z-fighting (source mesh has only 263 true
+   overlaps), NOT far-plane precision (`GE_XBNOFAR=1` no change), NOT
+   rooms 119/134 shift alone.
+2. Sky-gradient triangle cutting over the level at the first bridges
+   (intermittent). NOT far raise, NOT backdrop, NOT water.
+3. White spot on the ground by the tower (decal area).
+4. Water jitter (low priority).
+
+**Next session: stop visual passes.** Re-read Dab's pipeline end to end
+(`gebean.c` level path ~11220-11320, `gebeanstage.c` writeLeaf/batch/UV
+~1280-1520, `xblatex.c` bind) and diff it stage by stage against
+`tools_pc/xbla/xbla_rooms/{mesh,emit}.py`: UV scale + batch shift + flip
+math, stand-in tile size vs our slot dummy tile (32x32? mask/shift of the
+dummy's own G_SETTILE in the ROM — fast3d samples by the *dummy's* tile, the
+pack only swaps pixels), vertex format/order, clipping. Strong suspects for
+#1: our s/t unit vs the dummy tile's real size/mask (`slot_dims`), `--flipv`
+using per-tri floor instead of the batch offset, split_fit seams. Then write
+a fix plan with checkable offline asserts (decode a room DL back to UVs and
+compare with XBLA UVs mod 1) before any game run. Long-term (plan Phase 1/4):
+Dab's runtime stage route replaces this offline path.
