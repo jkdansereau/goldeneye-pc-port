@@ -1338,11 +1338,31 @@ static void import_texture(int i, int tile, bool importReplacement) {
      * which legitimately has extra rows -- the D74 sub-tile / Rare-logo case):
      * clip to the SETTILESIZE base-tile height. GL then builds correct mips
      * from a correct base image. */
-    if (g_fix_mip_textures && rdp.tex_lod &&
+    /* XBLA rooms: a pack-replaced texnum drawn with G_TL_TILE (the XBLA slot
+     * stand-ins) still uploads GE's whole mip chain (tex.c texGetDepthAndSize),
+     * so without the clip the tri path normalises v by ~43/47 rows instead of
+     * the 32-row base and every whole-repeat s/t shift lands at a different
+     * phase of the pack picture (Dam's mountain patchwork). The pack image IS
+     * the base level: clip it too. Pack-off rendering is unchanged. */
+    uint32_t clip_tag = 0;
+    const bool clip_pack_tile = !rdp.tex_lod &&
+        texpackLookup(texpackTexNumFor(loaded_texture.addr), &clip_tag);
+    if (g_fix_mip_textures && (rdp.tex_lod || clip_pack_tile) &&
         loaded_texture.line_size_bytes == loaded_texture.full_image_line_size_bytes) {
         const uint32_t row = rdp.texture_tile[tile].line_size_bytes;
         const uint32_t tile_h =
             ((uint32_t)(rdp.texture_tile[tile].lrt - rdp.texture_tile[tile].ult) >> 2) + 1;
+        if (clip_pack_tile) {   /* GE_XBDBG: one line per texnum (XBLA slot clip check) */
+            static const bool dbg = getenv("GE_XBDBG") != nullptr;
+            static uint8_t seen[4096];
+            const int tn = texpackTexNumFor(loaded_texture.addr);
+            if (dbg && tn >= 0 && tn < 4096 && !seen[tn]) {
+                seen[tn] = 1;
+                fprintf(stderr, "XBCLIP tn=%d tile=%d row=%u tile_h=%u size=%u -> rows %u\n", tn, tile, row,
+                        tile_h, loaded_texture.size_bytes, row ? (row * tile_h < loaded_texture.size_bytes ? tile_h
+                                                                     : loaded_texture.size_bytes / row) : 0);
+            }
+        }
         if (row && tile_h > 1) {
             uint32_t base_bytes = row * tile_h;
             if (siz == G_IM_SIZ_32b)
