@@ -648,7 +648,8 @@ static int buildBody(struct XbcBody *e, const char *filename, Gfx mtxcmd)
     double uvs;
     float maxuv = 0.0f;
     void *stand[64];
-    int ntex = 0;
+    int pcls[64];
+    int ntex = 0, alphaOn = 0;
 
     if (!files || !filename || filename[0] != 'C' || (len = strlen(filename)) < 3 || len - 2 >= sizeof(dir))
         return 0;
@@ -694,6 +695,7 @@ static int buildBody(struct XbcBody *e, const char *filename, Gfx mtxcmd)
         while (ntex < 64 && xbtexNext(&c, &cur, &tx)) {
             struct XblaPic pic;
             stand[ntex] = xblaPicFromTex(&tx, 0, 0, &pic) ? pic.stand : NULL;
+            pcls[ntex] = stand[ntex] ? pic.cls : XBLAPIC_OPAQUE;
             ntex++;
         }
     }
@@ -727,7 +729,7 @@ static int buildBody(struct XbcBody *e, const char *filename, Gfx mtxcmd)
     if (!e->sb || !e->vm || !e->vw || !e->tmpl)
         goto fail;
     {
-        int n = 0, pic, ncmd = 0, cap = 8 + ntri * 2 + ntex * 8;
+        int n = 0, pic, ncmd = 0, cap = 8 + ntri * 2 + ntex * 12;
         Gfx *g = (Gfx *)malloc(sizeof(Gfx) * (size_t)cap);
         if (!g)
             goto fail;
@@ -800,6 +802,14 @@ static int buildBody(struct XbcBody *e, const char *filename, Gfx mtxcmd)
             if (!any)
                 continue;
             gDPPipeSync(&g[ncmd++]);
+            /* D947: a cut-out (or translucent) picture alpha-tested at half,
+             * the node's render mode being opaque (hair cards) */
+            if ((pcls[pic] != XBLAPIC_OPAQUE) != alphaOn) {
+                alphaOn = pcls[pic] != XBLAPIC_OPAQUE;
+                gDPSetAlphaCompare(&g[ncmd++], alphaOn ? G_AC_THRESHOLD : G_AC_NONE);
+                if (alphaOn)
+                    gDPSetBlendColor(&g[ncmd++], 0, 0, 0, 0x80);
+            }
             {
                 /* gDPLoadTextureBlock is a statement macro writing several commands */
                 Gfx tmp[8], *tg = tmp, *qq;
@@ -819,6 +829,8 @@ static int buildBody(struct XbcBody *e, const char *filename, Gfx mtxcmd)
                     gSP1Triangle(&g[ncmd++], tt, tt + 1, tt + 2, 0);
             }
         }
+        if (alphaOn)
+            gDPSetAlphaCompare(&g[ncmd++], G_AC_NONE);
         gSPEndDisplayList(&g[ncmd++]);
         e->list = g;
         e->ncmd = ncmd;
@@ -948,6 +960,7 @@ static Gfx *buildHead(const char *filename, Gfx mtxcmd, int *outtris)
     float maxuv = 0.0f;
     double uvs;
     void *stand[64];
+    int pcls[64], alphaOn = 0;
     Gfx *g = NULL;
     Vtx *vtx = NULL;
 
@@ -978,13 +991,14 @@ static Gfx *buildHead(const char *filename, Gfx mtxcmd, int *outtris)
         while (ntex < 64 && xbtexNext(&c, &cur, &tx)) {
             struct XblaPic pic2;
             stand[ntex] = xblaPicFromTex(&tx, 0, 0, &pic2) ? pic2.stand : NULL;
+            pcls[ntex] = stand[ntex] ? pic2.cls : XBLAPIC_OPAQUE;
             ntex++;
         }
     }
     for (t = 0; t < m.n; t++)
         ntri += m.tex[t] >= 0 && m.tex[t] < ntex && stand[m.tex[t]] != NULL;
     vtx = (Vtx *)xblaArenaAlloc(sizeof(Vtx) * ((size_t)ntri * 3 + 1));
-    g = (Gfx *)xblaArenaAlloc(sizeof(Gfx) * ((size_t)ntri * 2 + (size_t)ntex * 8 + 16));
+    g = (Gfx *)xblaArenaAlloc(sizeof(Gfx) * ((size_t)ntri * 2 + (size_t)ntex * 12 + 16));
     if (!vtx || !g) {
         g = NULL;
         goto out;
@@ -1016,6 +1030,12 @@ static Gfx *buildHead(const char *filename, Gfx mtxcmd, int *outtris)
         if (n == first)
             continue;
         gDPPipeSync(&g[ncmd++]);
+        if ((pcls[pic] != XBLAPIC_OPAQUE) != alphaOn) {   /* D947 */
+            alphaOn = pcls[pic] != XBLAPIC_OPAQUE;
+            gDPSetAlphaCompare(&g[ncmd++], alphaOn ? G_AC_THRESHOLD : G_AC_NONE);
+            if (alphaOn)
+                gDPSetBlendColor(&g[ncmd++], 0, 0, 0, 0x80);
+        }
         {
             Gfx tmp[8], *tg = tmp, *qq;
             gDPLoadTextureBlock(tg++, stand[pic], G_IM_FMT_RGBA, G_IM_SIZ_16b, 32, 32, 0,
@@ -1031,6 +1051,8 @@ static Gfx *buildHead(const char *filename, Gfx mtxcmd, int *outtris)
                 gSP1Triangle(&g[ncmd++], tt, tt + 1, tt + 2, 0);
         }
     }
+    if (alphaOn)
+        gDPSetAlphaCompare(&g[ncmd++], G_AC_NONE);
     gSPEndDisplayList(&g[ncmd++]);
     *outtris = ntri;
     sysLogPrintf(LOG_NOTE, "xblachr: %s <- head/%s: %d triangles, rigid at scale %.3f, uv 1/%.0f (D945)",
