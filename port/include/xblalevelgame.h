@@ -38,5 +38,8 @@ void *xblaLevelRoomCull(void *gdl, int room);
 /* D922 (Dab geWaterTick): rebuild the water motion list from GoldenEye's
  * own water floats; per tick on the route */
 void xblaLevelTickWater(void);
+/* D923 (Dab closeDoorGaps): after GoldenEye's setup made its doors (lv.c,
+ * after proplvreset2), the rooms again with the doorways closed to the doors */
+void xblaLevelDoorsReady(void);
 
 #endif

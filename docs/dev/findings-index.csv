@@ -515,3 +515,4 @@ D919,FIXED,"XBLA HD rooms stopped bullets on railings, fences and grates:",FIXED
 D920,FIXED,XBLA model vertex layouts:,FIXED (oracles OK; by-eye owed)
 D921,FIXED,"XBLA HD rooms under GoldenEye's authored cameras (intro flyby, swirl, mission end):",FIXED (host checks; in-play look owed)
 D922,FIXED,XBLA HD water stood still:,FIXED (by-eye owed: Dam reservoir ripple)
+D923,FIXED,XBLA doorways a few units bigger than GoldenEye's doors (sky/void showing round them):,FIXED (synthetic check OK; by-eye owed)

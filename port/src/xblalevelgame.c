@@ -46,6 +46,7 @@
 #include "xbla.h"
 #include "xblalevelgame.h"
 #include "xblarooms.h"
+#include "xbladoors.h"
 
 /* The N64 include/stdlib.h and math.h shadow the host ones here. */
 extern void *malloc(size_t size);
@@ -433,135 +434,87 @@ static void dumpRooms(const char *path, const float (*pos)[3], void *const *stan
     sysLogPrintf(LOG_NOTE, "xblalevel: rooms dumped to %s", path);
 }
 
-static int build(int row, u8 *bgname)
-{
-    const char *files = xblaDumpFiles();
-    const int32_t n = g_MaxNumRooms;
-    char path[800];
-    struct XbCaff c;
-    struct XbMesh m;
+/* D923: phase A's outputs (the level's triangles with pictures, the
+ * pictures, the file's rooms), kept until the door pass has run */
+static struct {
+    int valid, row;
+    int32_t n, num, ntex, nkeyed;
+    uint32_t meshTris;
+    struct XbmTri *tris;
+    void **stand;
+    uint8_t *alpha, *soft, *clampV, *edgeOk, *waterPic;
+    int16_t *clampShift;
+    int32_t *edgeFirst, *edgeLast;
     struct XblvFile f;
     struct XlgFileTris ft;
+} s_keep;
+/* the file's own room sizes, restored for a room no longer served or hidden */
+static s32 (*s_fileSizes)[3];
+
+static void freeKeep(void)
+{
+    if (s_keep.valid || s_keep.tris) {
+        free(s_keep.tris); free(s_keep.stand); free(s_keep.alpha); free(s_keep.soft); free(s_keep.clampV);
+        free(s_keep.edgeOk); free(s_keep.waterPic); free(s_keep.clampShift); free(s_keep.edgeFirst); free(s_keep.edgeLast);
+        xblvFileFree(&s_keep.f);
+        free(s_keep.ft.tri); free(s_keep.ft.room); free(s_keep.ft.pfirst); free(s_keep.ft.pcount);
+    }
+    memset(&s_keep, 0, sizeof(s_keep));
+}
+
+/* D923: the geometry half of Dab's build() over phase A's kept outputs
+ * (s_keep): takeBackdrop, clampCutouts, closeDoorGaps (with doors), the
+ * bounds, grids, marks, deal and rooms. Run at load without doors (the room
+ * sizes are needed before GoldenEye's setup exists) and again by the door
+ * pass. Replaces the rooms and everything built from them. */
+static int geometry(const struct XbdDoorIn *doors, int32_t ndoors)
+{
+    const int row = s_keep.row;
+    const int32_t n = s_keep.n, ntex = s_keep.ntex, nkeyed = s_keep.nkeyed;
+    struct XblvFile f = s_keep.f;            /* read only: s_keep owns these */
+    struct XlgFileTris ft = s_keep.ft;
+    void **stand = s_keep.stand;
+    uint8_t *alpha = s_keep.alpha, *soft = s_keep.soft, *clampV = s_keep.clampV, *edgeOk = s_keep.edgeOk;
+    uint8_t *waterPic = s_keep.waterPic;
+    int16_t *clampShift = s_keep.clampShift;
+    int32_t *edgeFirst = s_keep.edgeFirst, *edgeLast = s_keep.edgeLast;
+    struct { uint32_t n; } m;
     struct XblvBackdrop bd;
     struct XblvDeal d;
     struct XbmGrid bean;
     struct XbmPics pics;
     struct XbmTri *tris = NULL;
-    void **stand = NULL;
-    uint8_t *waterPic = NULL;
-    uint8_t *alpha = NULL, *soft = NULL, *clampV = NULL, *edgeOk = NULL, *blendAll = NULL, *blendAny = NULL, *hidden = NULL;
-    int16_t *clampShift = NULL;
-    int32_t *edgeFirst = NULL, *edgeLast = NULL, *opa = NULL, *xlu = NULL;
-    int32_t num = 0, ntex = 0, t, r, i, dropped = 0, nserved = 0, nhidden = 0, nkeyed = 0, ntris = 0;
+    uint8_t *hidden = NULL;
+    int32_t *opa = NULL, *xlu = NULL;
+    int32_t num = s_keep.num, cap, t, r, i, dropped = 0, nserved = 0, nhidden = 0, ntris = 0, moved = 0, fillers = 0;
     float mn[3] = { 1e30f, 1e30f, 1e30f }, mx[3] = { -1e30f, -1e30f, -1e30f }, diag;
     int ok = 0;
 
-    memset(&c, 0, sizeof(c));
-    memset(&m, 0, sizeof(m));
-    memset(&f, 0, sizeof(f));
-    memset(&ft, 0, sizeof(ft));
+    m.n = s_keep.meshTris;
     memset(&bd, 0, sizeof(bd));
     memset(&d, 0, sizeof(d));
     memset(&bean, 0, sizeof(bean));
-
-    if (!files || n < 2)
+    freeRooms();
+    if (!s_keep.valid)
         return 0;
-    snprintf(path, sizeof(path), "%s/new/background/%s/default.bin", files, s_rows[row].dir);
-    if (!xbcaffOpen(&c, path)) {
-        sysLogPrintf(LOG_WARNING, "xblalevel: %s: no XBLA level at %s", s_rows[row].dir, path);
-        return 0;
-    }
-    if (!xbmeshBuild(&m, &c, uvScaleOf(&c, s_rows[row].uvscale, s_rows[row].dir), XBMESH_WATER) || m.n == 0)
-        goto out;
-
-    /* Dab collectTri: the level's triangles at the row's scale and offset */
-    tris = (struct XbmTri *)calloc(m.n + 1, sizeof(*tris));
+    cap = num + 1;
+    tris = (struct XbmTri *)malloc(sizeof(*tris) * (size_t)cap);
     if (!tris)
-        goto out;
-    for (i = 0; i < (int32_t)m.n; i++) {
-        struct XbmTri *x = &tris[num];
-        int v, k;
-        if (m.tex[i] < 0)
-            continue;
-        for (v = 0; v < 3; v++) {
-            for (k = 0; k < 3; k++)
-                x->pos[v][k] = m.pos[i][v][k] * s_rows[row].scale + s_rows[row].offset[k];
-            x->uv[v][0] = m.uv[i][v][0];
-            x->uv[v][1] = m.uv[i][v][1];
-            x->argb[v] = (uint32_t)m.col[i][v][3] << 24 | (uint32_t)m.col[i][v][0] << 16
-                       | (uint32_t)m.col[i][v][1] << 8 | m.col[i][v][2];
-        }
-        x->tex = (int16_t)m.tex[i];
-        x->blend = m.blend[i];
-        if (m.tex[i] + 1 > ntex)
-            ntex = m.tex[i] + 1;
-        num++;
-    }
-
-    /* D922: Dab's level->water (gebean.c:11044): a picture a stride-36 draw uses */
-    waterPic = (uint8_t *)calloc(ntex + 1, 1);
-    for (i = 0; waterPic && i < (int32_t)m.n; i++)
-        if (m.water[i] && m.tex[i] >= 0 && m.tex[i] < ntex)
-            waterPic[m.tex[i]] = 1;
-    if (!s_waterGdl)
-        s_waterGdl = (Gfx *)xblaArenaAlloc(sizeof(Gfx) * XLG_WATER_CMDS);
-    waterBuild();
-
-    /* pictures: Dab's texTile/texAlpha/texSoft + the edge alpha clampCutouts reads */
-    stand = (void **)calloc(ntex + 1, sizeof(*stand));
-    alpha = (uint8_t *)calloc(ntex + 1, 1); soft = (uint8_t *)calloc(ntex + 1, 1);
-    clampV = (uint8_t *)calloc(ntex + 1, 1); edgeOk = (uint8_t *)calloc(ntex + 1, 1);
-    blendAll = (uint8_t *)calloc(ntex + 1, 1); blendAny = (uint8_t *)calloc(ntex + 1, 1);
-    clampShift = (int16_t *)calloc(ntex + 1, sizeof(int16_t));
-    edgeFirst = (int32_t *)calloc(ntex + 1, sizeof(int32_t)); edgeLast = (int32_t *)calloc(ntex + 1, sizeof(int32_t));
-    if (!stand || !alpha || !soft || !clampV || !edgeOk || !blendAll || !blendAny || !clampShift || !edgeFirst || !edgeLast)
-        goto out;
-    memset(blendAll, 1, ntex + 1);
-    for (i = 0; i < num; i++) {
-        blendAll[tris[i].tex] &= tris[i].blend != 0;
-        blendAny[tris[i].tex] = 1;
-    }
-    {
-        struct XbTex tx;
-        uint32_t cur = 0;
-        int ord = 0;
-        while (xbtexNext(&c, &cur, &tx) && ord < ntex) {
-            struct XblaPic pic;
-            /* Dab beanTexBlendedOnly: every draw of it blended (glass panes
-             * not excluded: no glass-overlay test here; a pane has alpha of
-             * its own, which the key refuses) */
-            if (blendAny[ord] && xblaPicFromTex(&tx, blendAll[ord], 1, &pic)) {
-                stand[ord] = pic.stand;
-                alpha[ord] = pic.cls != XBLAPIC_OPAQUE;
-                soft[ord] = pic.cls == XBLAPIC_BLEND;
-                edgeOk[ord] = 1;
-                edgeFirst[ord] = pic.edgeFirst;
-                edgeLast[ord] = pic.edgeLast;
-                nkeyed += pic.keyed;
-            }
-            ord++;
-        }
-    }
-    /* a triangle whose picture would not decode is left out (as the props do) */
-    for (i = 0, t = 0; i < num; i++)
-        if (stand[tris[i].tex])
-            tris[t++] = tris[i];
-    num = t;
+        return 0;
+    memcpy(tris, s_keep.tris, sizeof(*tris) * (size_t)num);
+    memset(clampV, 0, (size_t)ntex + 1);
+    memset(clampShift, 0, sizeof(int16_t) * ((size_t)ntex + 1));
     memset(&pics, 0, sizeof(pics));
     pics.n = ntex;
     pics.alpha = alpha; pics.soft = soft; pics.clampV = clampV; pics.clampShift = clampShift;
     pics.edgeOk = edgeOk; pics.edgeFirst = edgeFirst; pics.edgeLast = edgeLast;
 
-    /* the level file's rooms */
-    ft.pfirst = (int32_t *)calloc((size_t)n + 1, sizeof(int32_t));
-    ft.pcount = (int32_t *)calloc((size_t)n + 1, sizeof(int32_t));
-    if (!xblvFileInit(&f, n) || !readFileRooms(bgname, &f, &ft))
-        goto out;
-
     /* Dab build() order: takeBackdrop, clampCutouts, (closeDoorGaps: not
      * ported), the mesh's bounds, the grids, the marks, the deal */
     num = xblvTakeBackdrop(tris, num, &f, &bd);
     xbmClampCutouts(tris, num, &pics);
+    if (ndoors > 0)
+        moved = xbdCloseDoorGaps(&tris, &num, &cap, doors, ndoors, &fillers);
     for (i = 0; i < num; i++) {
         int v, k;
         for (v = 0; v < 3; v++)
@@ -689,11 +642,180 @@ static int build(int row, u8 *bgname)
                 sysLogPrintf(LOG_NOTE, "xblalevel: room %d: %d dealt, %u vtx, %u+%u cmds",
                              r, d.listlen[r], s_rooms[r].nvtx, s_rooms[r].npri, s_rooms[r].nsec);
     }
+    if (ndoors > 0)
+        sysLogPrintf(LOG_NOTE, "xblalevel: %s: %d vertices pulled onto the edges of %d doors, %d reveals filled (D923)",
+                     s_rows[row].dir, moved, ndoors, fillers);
     ok = 1;
 
 out:
     if (!ok) {
         freeRooms();
+        sysLogPrintf(LOG_WARNING, "xblalevel: %s: could not build; the file's rooms are kept", s_rows[row].dir);
+    }
+    free(opa); free(xlu); free(hidden);
+    if (d.listlen)
+        xblvDealFree(&d, n);
+    xbmGridFree(&bean);
+    xblvBackdropFree(&bd);
+    free(tris);
+    (void)t;
+    return ok;
+}
+
+static int build(int row, u8 *bgname)
+{
+    const char *files = xblaDumpFiles();
+    const int32_t n = g_MaxNumRooms;
+    char path[800];
+    struct XbCaff c;
+    struct XbMesh m;
+    struct XblvFile f;
+    struct XlgFileTris ft;
+    struct XblvBackdrop bd;
+    struct XblvDeal d;
+    struct XbmGrid bean;
+    struct XbmPics pics;
+    struct XbmTri *tris = NULL;
+    void **stand = NULL;
+    uint8_t *waterPic = NULL;
+    uint8_t *alpha = NULL, *soft = NULL, *clampV = NULL, *edgeOk = NULL, *blendAll = NULL, *blendAny = NULL, *hidden = NULL;
+    int16_t *clampShift = NULL;
+    int32_t *edgeFirst = NULL, *edgeLast = NULL, *opa = NULL, *xlu = NULL;
+    int32_t num = 0, ntex = 0, t, r, i, dropped = 0, nserved = 0, nhidden = 0, nkeyed = 0, ntris = 0;
+    float mn[3] = { 1e30f, 1e30f, 1e30f }, mx[3] = { -1e30f, -1e30f, -1e30f }, diag;
+    int ok = 0;
+
+    memset(&c, 0, sizeof(c));
+    memset(&m, 0, sizeof(m));
+    memset(&f, 0, sizeof(f));
+    memset(&ft, 0, sizeof(ft));
+    memset(&bd, 0, sizeof(bd));
+    memset(&d, 0, sizeof(d));
+    memset(&bean, 0, sizeof(bean));
+
+    if (!files || n < 2)
+        return 0;
+    snprintf(path, sizeof(path), "%s/new/background/%s/default.bin", files, s_rows[row].dir);
+    if (!xbcaffOpen(&c, path)) {
+        sysLogPrintf(LOG_WARNING, "xblalevel: %s: no XBLA level at %s", s_rows[row].dir, path);
+        return 0;
+    }
+    if (!xbmeshBuild(&m, &c, uvScaleOf(&c, s_rows[row].uvscale, s_rows[row].dir), XBMESH_WATER) || m.n == 0)
+        goto out;
+
+    /* Dab collectTri: the level's triangles at the row's scale and offset */
+    tris = (struct XbmTri *)calloc(m.n + 1, sizeof(*tris));
+    if (!tris)
+        goto out;
+    for (i = 0; i < (int32_t)m.n; i++) {
+        struct XbmTri *x = &tris[num];
+        int v, k;
+        if (m.tex[i] < 0)
+            continue;
+        for (v = 0; v < 3; v++) {
+            for (k = 0; k < 3; k++)
+                x->pos[v][k] = m.pos[i][v][k] * s_rows[row].scale + s_rows[row].offset[k];
+            x->uv[v][0] = m.uv[i][v][0];
+            x->uv[v][1] = m.uv[i][v][1];
+            x->argb[v] = (uint32_t)m.col[i][v][3] << 24 | (uint32_t)m.col[i][v][0] << 16
+                       | (uint32_t)m.col[i][v][1] << 8 | m.col[i][v][2];
+        }
+        x->tex = (int16_t)m.tex[i];
+        x->blend = m.blend[i];
+        if (m.tex[i] + 1 > ntex)
+            ntex = m.tex[i] + 1;
+        num++;
+    }
+
+    /* D922: Dab's level->water (gebean.c:11044): a picture a stride-36 draw uses */
+    waterPic = (uint8_t *)calloc(ntex + 1, 1);
+    for (i = 0; waterPic && i < (int32_t)m.n; i++)
+        if (m.water[i] && m.tex[i] >= 0 && m.tex[i] < ntex)
+            waterPic[m.tex[i]] = 1;
+    if (!s_waterGdl)
+        s_waterGdl = (Gfx *)xblaArenaAlloc(sizeof(Gfx) * XLG_WATER_CMDS);
+    waterBuild();
+
+    /* pictures: Dab's texTile/texAlpha/texSoft + the edge alpha clampCutouts reads */
+    stand = (void **)calloc(ntex + 1, sizeof(*stand));
+    alpha = (uint8_t *)calloc(ntex + 1, 1); soft = (uint8_t *)calloc(ntex + 1, 1);
+    clampV = (uint8_t *)calloc(ntex + 1, 1); edgeOk = (uint8_t *)calloc(ntex + 1, 1);
+    blendAll = (uint8_t *)calloc(ntex + 1, 1); blendAny = (uint8_t *)calloc(ntex + 1, 1);
+    clampShift = (int16_t *)calloc(ntex + 1, sizeof(int16_t));
+    edgeFirst = (int32_t *)calloc(ntex + 1, sizeof(int32_t)); edgeLast = (int32_t *)calloc(ntex + 1, sizeof(int32_t));
+    if (!stand || !alpha || !soft || !clampV || !edgeOk || !blendAll || !blendAny || !clampShift || !edgeFirst || !edgeLast)
+        goto out;
+    memset(blendAll, 1, ntex + 1);
+    for (i = 0; i < num; i++) {
+        blendAll[tris[i].tex] &= tris[i].blend != 0;
+        blendAny[tris[i].tex] = 1;
+    }
+    {
+        struct XbTex tx;
+        uint32_t cur = 0;
+        int ord = 0;
+        while (xbtexNext(&c, &cur, &tx) && ord < ntex) {
+            struct XblaPic pic;
+            /* Dab beanTexBlendedOnly: every draw of it blended (glass panes
+             * not excluded: no glass-overlay test here; a pane has alpha of
+             * its own, which the key refuses) */
+            if (blendAny[ord] && xblaPicFromTex(&tx, blendAll[ord], 1, &pic)) {
+                stand[ord] = pic.stand;
+                alpha[ord] = pic.cls != XBLAPIC_OPAQUE;
+                soft[ord] = pic.cls == XBLAPIC_BLEND;
+                edgeOk[ord] = 1;
+                edgeFirst[ord] = pic.edgeFirst;
+                edgeLast[ord] = pic.edgeLast;
+                nkeyed += pic.keyed;
+            }
+            ord++;
+        }
+    }
+    /* a triangle whose picture would not decode is left out (as the props do) */
+    for (i = 0, t = 0; i < num; i++)
+        if (stand[tris[i].tex])
+            tris[t++] = tris[i];
+    num = t;
+    memset(&pics, 0, sizeof(pics));
+    pics.n = ntex;
+    pics.alpha = alpha; pics.soft = soft; pics.clampV = clampV; pics.clampShift = clampShift;
+    pics.edgeOk = edgeOk; pics.edgeFirst = edgeFirst; pics.edgeLast = edgeLast;
+
+    /* the level file's rooms */
+    ft.pfirst = (int32_t *)calloc((size_t)n + 1, sizeof(int32_t));
+    ft.pcount = (int32_t *)calloc((size_t)n + 1, sizeof(int32_t));
+    if (!xblvFileInit(&f, n) || !readFileRooms(bgname, &f, &ft))
+        goto out;
+
+    /* D923: phase A's outputs are kept for the door pass (xblaLevelDoorsReady),
+     * which runs the geometry again once GoldenEye's doors exist */
+    s_keep.valid = 1;
+    s_keep.row = row;
+    s_keep.n = n;
+    s_keep.num = num;
+    s_keep.ntex = ntex;
+    s_keep.nkeyed = nkeyed;
+    s_keep.meshTris = m.n;
+    s_keep.tris = tris; tris = NULL;
+    s_keep.stand = stand; stand = NULL;
+    s_keep.alpha = alpha; alpha = NULL;
+    s_keep.soft = soft; soft = NULL;
+    s_keep.clampV = clampV; clampV = NULL;
+    s_keep.clampShift = clampShift; clampShift = NULL;
+    s_keep.edgeOk = edgeOk; edgeOk = NULL;
+    s_keep.edgeFirst = edgeFirst; edgeFirst = NULL;
+    s_keep.edgeLast = edgeLast; edgeLast = NULL;
+    s_keep.waterPic = waterPic; waterPic = NULL;
+    s_keep.f = f; memset(&f, 0, sizeof(f));
+    s_keep.ft = ft; memset(&ft, 0, sizeof(ft));
+    if (!geometry(NULL, 0))
+        goto out;
+    ok = 1;
+
+out:
+    if (!ok) {
+        freeRooms();
+        freeKeep();
         sysLogPrintf(LOG_WARNING, "xblalevel: %s: could not build; the file's rooms are kept", s_rows[row].dir);
     }
     free(opa); free(xlu); free(hidden);
@@ -711,6 +833,8 @@ out:
     return ok;
 }
 
+static void applyRoomSizes(void);
+
 void xblaLevelLoad(void *bgname)
 {
     const int stage = (int)lvlGetCurrentStageToLoad();
@@ -719,6 +843,9 @@ void xblaLevelLoad(void *bgname)
     if (stage != s_stage) {
         const int row = rowFor(stage);
         freeRooms();
+        freeKeep();
+        free(s_fileSizes);
+        s_fileSizes = NULL;
         s_stage = stage;
         s_built = -1;
         if (row >= 0 && xblaHdRoomsWanted())
@@ -727,8 +854,27 @@ void xblaLevelLoad(void *bgname)
     if (s_built != 1)
         return;
     portXblaRoomsSetRuntime(stage, s_nrooms, -1.0f);   /* keep the marker on across reloads */
+    if (!s_fileSizes && (s_fileSizes = (s32 (*)[3])calloc((size_t)g_MaxNumRooms + 1, sizeof(*s_fileSizes))) != NULL)
+        for (r = 1; r < g_MaxNumRooms; r++) {
+            s_fileSizes[r][0] = g_BgRoomInfo[r].csize_point_index_binary;
+            s_fileSizes[r][1] = g_BgRoomInfo[r].csize_primary_DL_binary;
+            s_fileSizes[r][2] = g_BgRoomInfo[r].csize_secondary_DL_binary;
+        }
+    applyRoomSizes();
+}
+
+/* The served rooms' sizes into GoldenEye's room table (bgLoadRoomModelData
+ * reads them); a room neither served nor hidden gets the file's back */
+static void applyRoomSizes(void)
+{
+    int32_t r;
     for (r = 1; r < s_nrooms && r < g_MaxNumRooms; r++) {
         const struct XlgRoom *o = &s_rooms[r];
+        if (!o->served && !o->hidden && s_fileSizes) {
+            g_BgRoomInfo[r].csize_point_index_binary = s_fileSizes[r][0];
+            g_BgRoomInfo[r].csize_primary_DL_binary = s_fileSizes[r][1];
+            g_BgRoomInfo[r].csize_secondary_DL_binary = s_fileSizes[r][2];
+        }
         if (o->served) {
             g_BgRoomInfo[r].csize_point_index_binary = (s32)(o->nvtx * sizeof(Vtx));
             g_BgRoomInfo[r].csize_primary_DL_binary = (s32)((o->npri ? o->npri : 1) * sizeof(Gfx));
@@ -921,6 +1067,68 @@ void *xblaLevelRoomCull(void *gdlv, int room)
     if (s_cullOutside)
         gSPSetGeometryMode(gdl++, G_CULL_BACK);
     return gdl;
+}
+
+/* D923, after GoldenEye's setup has made its doors (lv.c, after proplvreset2;
+ * Dab collects them from the live prop lists, doorBoxes): every door's pad
+ * box, in file units (pads are world units = file units x the bg scale, as
+ * setupDoor's portal metric shows), and the way a sliding door moves
+ * (setupDoor's vector: along look for VERTICAL / FALLAWAY, along up for the
+ * other sliding kinds; a swinging, eye, iris or chair door does not slide).
+ * Then the geometry again with Dab's closeDoorGaps, before any room loads. */
+extern stagesetup g_CurrentSetup;
+extern s32 sizepropdef(struct PropDefHeaderRecord *pdef);
+
+void xblaLevelDoorsReady(void)
+{
+    const float scale = get_room_data_float2();
+    struct XbdDoorIn *doors = NULL;
+    PropDefHeaderRecord *pd;
+    int32_t nd = 0, cap = 0, k;
+
+    if (s_built != 1 || !s_keep.valid || (int)lvlGetCurrentStageToLoad() != s_stage || scale <= 0.0f)
+        return;
+    for (pd = (PropDefHeaderRecord *)g_CurrentSetup.propDefs; pd && pd->type != PROPDEF_END;
+         pd = &pd[sizepropdef(pd)]) {
+        const struct DoorRecord *door = (const struct DoorRecord *)pd;
+        const struct BoundPadRecord *pad;
+        struct XbdDoorIn *in;
+
+        if (pd->type != PROPDEF_DOOR || !door->prop || door->pad < 0 || !g_CurrentSetup.boundpads)
+            continue;
+        if (nd == cap) {
+            struct XbdDoorIn *g = (struct XbdDoorIn *)realloc(doors, sizeof(*g) * (size_t)(cap ? cap * 2 : 64));
+            if (!g)
+                break;
+            doors = g;
+            cap = cap ? cap * 2 : 64;
+        }
+        pad = &g_CurrentSetup.boundpads[door->pad];
+        in = &doors[nd++];
+        for (k = 0; k < 3; k++) {
+            in->pos[k] = pad->pos.f[k] / scale;
+            in->up[k] = pad->up.f[k];
+            in->look[k] = pad->look.f[k];
+            in->slide[k] = 0.0f;
+        }
+        in->lo[0] = pad->bbox.xmin / scale; in->hi[0] = pad->bbox.xmax / scale;
+        in->lo[1] = pad->bbox.ymin / scale; in->hi[1] = pad->bbox.ymax / scale;
+        in->lo[2] = pad->bbox.zmin / scale; in->hi[2] = pad->bbox.zmax / scale;
+        if (door->doorType == DOORTYPE_VERTICAL || door->doorType == DOORTYPE_FALLAWAY) {
+            for (k = 0; k < 3; k++)
+                in->slide[k] = pad->look.f[k] * (pad->bbox.zmax - pad->bbox.zmin);
+        } else if (door->doorType == DOORTYPE_SLIDING || door->doorType == DOORTYPE_FLEXI1
+                   || door->doorType == DOORTYPE_FLEXI2 || door->doorType == DOORTYPE_FLEXI3) {
+            for (k = 0; k < 3; k++)
+                in->slide[k] = pad->up.f[k] * (pad->bbox.ymin - pad->bbox.ymax);
+        }
+    }
+    if (nd > 0 && geometry(doors, nd))
+        applyRoomSizes();
+    else if (nd > 0)
+        s_built = -1;   /* geometry failed: freeRooms ran, the file's rooms draw */
+    free(doors);
+    freeKeep();
 }
 
 int xblaLevelRouteWanted(int stage)

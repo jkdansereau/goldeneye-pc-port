@@ -590,6 +590,14 @@ void lvlStageLoad(s32 stage)
     init_guards();
     bodiesReset(stage);
     proplvreset2(stage);
+#ifdef PORT
+    {
+        /* D923 (XBLA pre-approval): the HD rooms' doorways closed to GoldenEye's
+         * doors, now that setup has made them. No-op off the route. */
+        extern void xblaLevelDoorsReady(void);
+        xblaLevelDoorsReady();
+    }
+#endif
     alloc_explosion_smoke_casing_scorch_impact_buffers();
     alloc_shattered_window_pieces();
     sub_GAME_7F007290();
