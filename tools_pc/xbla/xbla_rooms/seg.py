@@ -68,14 +68,17 @@ def room_n64(seg):
 # the fallback and the cross-check.
 UV_TABLE = dict({k: 128 for k in ('dam', 'train')},
                 **{k: 256 for k in ('archives', 'bunker', 'bunker2', 'cavern', 'control', 'cradle', 'depot',
-                                    'facility', 'frigate', 'runway', 'statuepark', 'streets', 'surface')})
+                                    'facility', 'frigate', 'runway', 'statuepark', 'streets', 'surface')},
+                silo=512)
 _UV_LIT = {128: b'\x3c\x00\x00\x00', 256: b'\x3b\x80\x00\x00'}
 
 
 def level_uv_scale(c, level):
-    """-> (N, source, {N: aligned literal count}).  source: 'shader' (one
-    literal kind present), 'shader-none' (neither: 1/1024), 'table' (both
-    present), with ' MISMATCH(table N)' when the result and the table differ."""
+    """-> (N, source, {N: aligned literal count}).  Dab's rule (gebean.c
+    gebeanLevelOpen :10754-10783, port/src/xblalevelgame.c uvScaleOf): 1/128 when
+    its literal occurs >= 3 times and more often than 1/256's, else 1/256 when that
+    occurs >= 3 times, else 1/1024 -- Silo (no literal) 1/512.  source: 'shader',
+    'shader-none' or 'silo', with ' MISMATCH(table N)' when the table differs."""
     gpu = xs._pool(c, '.gpu')
     hits = {}
     for n, lit in _UV_LIT.items():
@@ -83,14 +86,15 @@ def level_uv_scale(c, level):
         while k >= 0:
             cnt += (k % 4 == 0); k = gpu.find(lit, k + 1)
         hits[n] = cnt
-    present = [n for n, v in hits.items() if v]
     table = UV_TABLE.get(level, 1024)
-    if len(present) == 1:
-        n, src = present[0], 'shader'
-    elif not present:
-        n, src = 1024, 'shader-none'
+    if hits[128] >= 3 and hits[128] > hits[256]:
+        n, src = 128, 'shader'
+    elif hits[256] >= 3:
+        n, src = 256, 'shader'
+    elif level == 'silo':
+        n, src = 512, 'silo'
     else:
-        n, src = table, 'table'
+        n, src = 1024, 'shader-none'
     if n != table:
         src += ' MISMATCH(table %d)' % table
     return n, src, hits

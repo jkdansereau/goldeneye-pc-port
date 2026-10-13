@@ -66,7 +66,9 @@ extern s32 lvlGetCurrentStageToLoad(void);
  * "Pairing"); his gebeanstagetable.h scale is to his conversion's units (raw
  * / levelscale, re-centred), so ours = his scale x the decomp's levelscale
  * (bg.c levelinfotable): Dam 4.280101153 x 0.23363999 = 1, Facility
- * 0.531318270 x 1.20648 = 0.6410249. */
+ * 0.531318270 x 1.20648 = 0.6410249. Every row agrees with 1 / the offline
+ * fit (tools_pc/xbla/xbla_levels.csv) to 0.07%; each passes xblevelcheck.py
+ * --scale. Stage = the decomp's LEVELID (Temple is cryp = LEVELID_EGYPT). */
 static const struct {
     int stage;
     const char *dir;
@@ -74,27 +76,50 @@ static const struct {
     float offset[3];
     double uvscale;
 } s_rows[] = {
+    { 20, "silo", 0.2906909f, { 0, 0, 0 }, 512.0 },
+    { 23, "control", 0.8064567f, { 0, 0, 0 }, 256.0 },
+    { 24, "archives", 0.5434775f, { 0, 0, 0 }, 256.0 },
+    { 25, "train", 0.1953121f, { 0, 0, 0 }, 128.0 },
+    { 26, "frigate", 0.3676527f, { 0, 0, 0 }, 256.0 },
+    { 28, "aztec", 0.5208272f, { 0, 0, 0 }, 1024.0 },
+    { 29, "streets", 0.4237299f, { 0, 0, 0 }, 256.0 },
+    { 30, "depot", 0.1760548f, { 0, 0, 0 }, 256.0 },
+    { 31, "complex", 0.3787843f, { 0, 0, 0 }, 1024.0 },
+    { 32, "temple", 0.2358523f, { 0, 0, 0 }, 1024.0 },
     { 33, "dam", 1.0f, { 0, 0, 0 }, 128.0 },
     { 34, "facility", 0.6410249f, { 0, 0, 0 }, 256.0 },
+    { 39, "cavern", 0.1344092f, { 0, 0, 0 }, 256.0 },
+    { 41, "cradle", 0.4310432f, { 0, 0, 0 }, 256.0 },
+    { 45, "library", 0.3787788f, { 0, 0, 0 }, 1024.0 },   /* Basement, Stack, Library: one bg (bg_ame) */
+    { 46, "library", 0.3787788f, { 0, 0, 0 }, 1024.0 },
+    { 48, "library", 0.3787788f, { 0, 0, 0 }, 1024.0 },
 };
 
 /* A level's UVs are s16 in 1/N of a repeat. N is written only in the level's
  * shaders (.gpu): a big-endian float literal 1/128 (3c000000) or 1/256
- * (3b800000), 4-aligned; neither = 1/1024; both = the table (Dab's ge-bean.md;
- * tools_pc/xbla/xbla_rooms/seg.py level_uv_scale, which the offline emit uses). */
+ * (3b800000), 4-aligned. Dab's rule (gebean.c gebeanLevelOpen :10754-10783):
+ * 1/128 when it occurs at least 3 times and more often than 1/256, else 1/256
+ * when that occurs at least 3 times, else 1/1024 - except Silo, which carries
+ * neither and is in 512ths (its signs run to half a repeat in 1024ths; his F3
+ * 20260926-224957). The table is a cross-check only (logged when it differs);
+ * tools_pc/xbla/xbla_rooms/seg.py level_uv_scale mirrors this. */
 static double uvScaleOf(const struct XbCaff *c, double table, const char *dir)
 {
     static const uint8_t lit[2][4] = { { 0x3C, 0, 0, 0 }, { 0x3B, 0x80, 0, 0 } };
-    static const double val[2] = { 128.0, 256.0 };
     size_t len = 0, o;
     const uint8_t *gpu = xbcaffPool(c, ".gpu", &len);
     int hits[2] = { 0, 0 }, k;
-    double n;
+    double n = 1024.0;
 
     for (o = 0; gpu && o + 4 <= len; o += 4)
         for (k = 0; k < 2; k++)
             hits[k] += memcmp(gpu + o, lit[k], 4) == 0;
-    n = (hits[0] > 0) != (hits[1] > 0) ? val[hits[0] > 0 ? 0 : 1] : (!hits[0] && !hits[1]) ? 1024.0 : table;
+    if (hits[0] >= 3 && hits[0] > hits[1])
+        n = 128.0;
+    else if (hits[1] >= 3)
+        n = 256.0;
+    else if (!strcmp(dir, "silo"))
+        n = 512.0;
     sysLogPrintf(n == table ? LOG_NOTE : LOG_WARNING, "xblalevel: %s: uv scale 1/%d (shader literals 1/128 x%d, 1/256 x%d; table 1/%d)",
                  dir, (int)n, hits[0], hits[1], (int)table);
     return n;
