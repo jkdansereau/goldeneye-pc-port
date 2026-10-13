@@ -253,6 +253,7 @@ int xblLeafWrite(struct XblLeaf *l, const struct XbmTri *tris, int32_t *list, in
         for (i = 0; i < num; i++) {
             const struct XbmTri *t = &tris[list[i]];
             const int clampv = t->tex >= 0 && p->pics->clampV[t->tex];
+            const int clampu = t->tex >= 0 && p->pics->clampU && p->pics->clampU[t->tex];   /* D938 */
             struct XblVtx rv[3];
             float lift[3];
             uint8_t idx[3];
@@ -318,7 +319,7 @@ int xblLeafWrite(struct XblLeaf *l, const struct XbmTri *tris, int32_t *list, in
             }
 
             if (!b.shifted) {
-                b.shiftu = floorf(t->uv[0][0]);
+                b.shiftu = clampu ? 0.0f : floorf(t->uv[0][0]);
                 b.shiftv = clampv ? p->pics->clampShift[t->tex] : floorf(t->uv[0][1]);
                 b.shifted = 1;
             }
@@ -353,7 +354,7 @@ int xblLeafWrite(struct XblLeaf *l, const struct XbmTri *tris, int32_t *list, in
                 /* outside this batch's texture window: start one centred on
                  * this triangle's UV middle (gebeanstage.c:1476-1490) */
                 batchFlush(l, &b);
-                b.shiftu = floorf(triUvMiddle(t, 0));
+                b.shiftu = clampu ? 0.0f : floorf(triUvMiddle(t, 0));
                 b.shiftv = clampv ? p->pics->clampShift[t->tex] : floorf(triUvMiddle(t, 1));
                 b.shifted = 1;
             }

@@ -128,6 +128,7 @@ static int xbpBlendedOnly(const struct XbPropMesh *m, int32_t ord)
  * when xbmClampCutouts says so */
 struct XbpBindCtx {
     void **stand;
+    const uint8_t *clampU;   /* D938: clamp cards sample s clamped too */
 };
 
 static int xbpBind(void *ctx, struct XblLeaf *l, int32_t tex, int clampV, int alpha)
@@ -138,7 +139,8 @@ static int xbpBind(void *ctx, struct XblLeaf *l, int32_t tex, int clampV, int al
     if (tex < 0)
         return 0;
     gDPLoadTextureBlock(g++, b->stand[tex], G_IM_FMT_RGBA, G_IM_SIZ_16b, 32, 32, 0,
-                        G_TX_WRAP, clampV ? G_TX_CLAMP : G_TX_WRAP, 5, 5, G_TX_NOLOD, G_TX_NOLOD);
+                        b->clampU && b->clampU[tex] ? G_TX_CLAMP : G_TX_WRAP, clampV ? G_TX_CLAMP : G_TX_WRAP,
+                        5, 5, G_TX_NOLOD, G_TX_NOLOD);
     for (q = tmp; q < g; q++)
         xblLeafEmit(l, (uintptr_t)q->words.w0, (uintptr_t)q->words.w1);
     return 0;
@@ -397,6 +399,8 @@ static Gfx *xbpBuild(const char *filename, const Gfx *orig, const void *obj, str
     int16_t clampShift[XBP_MAXPICS];
     int32_t edgeFirst[XBP_MAXPICS], edgeLast[XBP_MAXPICS];
     struct XbmPics pics;
+    uint8_t clampU[XBP_MAXPICS];
+    int ncards = 0;
     struct XbTex *texs = NULL;
     int ntexAll = 0;
     struct XbmGrid grid;
@@ -519,6 +523,40 @@ static Gfx *xbpBuild(const char *filename, const Gfx *orig, const void *obj, str
         xbmGridFree(&grid);
     }
     xbmClampCutouts(tris, ntri, &pics);
+    /* D938, Dab beanClampCards (gebean.c:7342): a cut-out picture laid once
+     * across its triangles - every UV within 0 to 1, a 64th of slack - is
+     * sampled clamped; repeating, the filter at a card's edge read the
+     * opposite edge (Jungle's vine tree: a row of vine tops as dark dashes
+     * under every card). Glass is left repeating. */
+    {
+        uint8_t inside[XBP_MAXPICS], used[XBP_MAXPICS];
+        const float slack = 1.0f / 64.0f;
+        int v, q;
+        memset(inside, 1, sizeof(inside));
+        memset(used, 0, sizeof(used));
+        memset(clampU, 0, sizeof(clampU));
+        for (i = 0; i < (uint32_t)ntri; i++) {
+            const int t = tris[i].tex;
+            if (t < 0 || t >= npics)
+                continue;
+            used[t] = 1;
+            for (v = 0; v < 3; v++)
+                for (q = 0; q < 2; q++)
+                    if (tris[i].uv[v][q] < -slack || tris[i].uv[v][q] > 1.0f + slack)
+                        inside[t] = 0;
+        }
+        for (p = 0; p < npics; p++) {
+            const int ord = pord[p];
+            const int glassp = m.glass && ord >= 0 && (uint32_t)ord < m.nglass && (m.glass[ord] & 1);
+            if (used[p] && inside[p] && alpha[p] && !glassp) {
+                clampU[p] = 1;
+                clampV[p] = 1;
+                clampShift[p] = 0;
+                ncards++;
+            }
+        }
+        pics.clampU = clampU;
+    }
     /* Dab gebeanstage.c:1595: translucent pictures and fading tris in the xlu leaf */
     for (i = 0; i < (uint32_t)ntri; i++) {
         if (xbmTexIsXlu(&pics, tris[i].tex) || xbmTriFades(&pics, &tris[i]))
@@ -530,6 +568,7 @@ static Gfx *xbpBuild(const char *filename, const Gfx *orig, const void *obj, str
     /* combiner TEXEL0 x SHADE (cycle 2 passes it) for every picture; render
      * mode as fields (propModes), so the node's fog blender stays */
     bc.stand = pstand;
+    bc.clampU = clampU;
     memset(&lp, 0, sizeof(lp));
     lp.pics = &pics;
     lp.propModes = 1;
@@ -604,6 +643,8 @@ static Gfx *xbpBuild(const char *filename, const Gfx *orig, const void *obj, str
                     e->nparts++;
                 }
             }
+            if (ncards && gdl)
+                sysLogPrintf(LOG_NOTE, "xblaprops: %s: %d cut-out pictures laid once, sampled clamped (D938)", filename, ncards);
             if (P.n && gdl)
                 sysLogPrintf(LOG_NOTE, "xblaprops: %s: %d moving parts (matrices %d %d %d %d...), %d triangles on them, %d across parts kept on the body, %d bones unhosted (D937)",
                              filename, P.n, P.mtx[0], P.n > 1 ? P.mtx[1] : -1, P.n > 2 ? P.mtx[2] : -1,

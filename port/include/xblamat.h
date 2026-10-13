@@ -34,6 +34,8 @@ struct XbmPics {
     uint8_t *edgeOk;      /* in: xblaTexImageEdgeAlpha() succeeded for the picture */
     int32_t *edgeFirst;   /* in: mean alpha of the first row */
     int32_t *edgeLast;    /* in: mean alpha of the last row */
+    uint8_t *clampU;      /* D938, optional (NULL none): u sampled clamped too - a prop's clamp
+                           * card (Dab beanClampCards); its batches keep u unshifted */
 };
 
 #define XBM_FADE_ALPHA 0xf0
