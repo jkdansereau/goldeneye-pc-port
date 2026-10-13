@@ -19484,6 +19484,7 @@ prerequisite for a meaningful dam gate, and is owed with Task 4.
 | D946 | **XBLA sky (D930) referenced its arena vertices / lists through osVirtualToPhysical, which truncates pointers >= 4 GiB: the sky read garbage (the head list faulted the same way); raw pointers now.** — full `## D946` entry at file tail | **FIXED** (Surface rc 0; sky by eye owed) |
 | D947 | **HD character cut-out pictures (hair cards) alpha-tested in the body / head lists; translucent ones too for now (Dab's translucent spans owed).** — full `## D947` entry at file tail | **PART** (behind GE_XBCHARS; by eye owed) |
 | D948 | **HD character skinning: each vertex of a Bean draw skinned once (keyed by draw + index - not buffer: draws with different palettes share buffers), greedy 16-vertex loads; ~65 us a body draw (was ~150), output identical.** — full `## D948` entry at file tail | **DONE** |
+| D949 | **Mod.XblaChars (ini / F10 'XBLA HD characters', restart): the HD characters as a preview setting, off by default and in both presets; GE_XBCHARS overrides.** — full `## D949` entry at file tail | **DONE** |
 
 ## D612: arena-start leg fixed; next arm64 truncation family is the D441 s32-held DRAM pointer slots — PARTIAL 2026-10-07 (macos branch)
 
@@ -22574,3 +22575,7 @@ Fully inert when unset (no read, no print, no behavior change).
 **What (`xblachr.c` buildBody / drawBody):** D944 wrote three vertices per triangle and skinned every one. Now each vertex of a Bean draw is kept once (keyed by its draw record and index, D935's per-triangle data) and skinned once a draw; each picture's triangles are packed greedily into loads of up to 16 of those vertices (GoldenEye's vertex buffer), each load's slots copied from the skinned vertices. **Trap (Dab ge-bean.md "Two traps"):** keyed by vertex buffer + index the first try gave a wrong body (camguard's first skinned extent jumped to y -965..1866): draws with different bone palettes share one buffer - a vertex is taken once per draw, never once per buffer.
 
 **Verified:** build clean; Jungle headless rc 0 with GE_XBCHARS=1 GE_XBCHRRIG=1: camguard 2483 unique vertices in 6595 loaded, first skinned extent x -144..421 y -410..290 z -402..403 - identical to D944's unshared draw; spicebond 3794 in 10107. Cost 63-67 us a body draw (was 142-155), ~21 us per 1000 unique vertices.
+
+## D949: `Mod.XblaChars` - the HD characters as a setting (preview, off by default)
+
+**What:** `Mod.XblaChars` (ini `[Mod] XblaChars`, F10 Video "XBLA HD characters", restart; default 0) turns D944-D948's characters on when the XBLA HD level setting is on and a dump is found (`xblaHdCharsWanted`, `port/src/xbla.c`); `GE_XBCHARS` overrides either way. Off in both video presets (Original N64 forces it off; Modern leaves it off) until the maintainer has looked. Verified: build clean; Jungle headless with neither the ini key nor the env builds no character (default off); with GE_XBCHARS=1 as D948.

@@ -541,3 +541,4 @@ D945,OPEN,"HD character heads (rigid, Dab GEBEAN_HEAD), including those GoldenEy
 D946,FIXED,"XBLA sky (D930) referenced its arena vertices / lists through osVirtualToPhysical, which truncates pointers >= 4 GiB:",FIXED (Surface rc 0; sky by eye owed)
 D947,OPEN,HD character cut-out pictures (hair cards) alpha-tested in the body / head lists; translucent ones too for now (Dab's translucent spans owed).,PART (behind GE_XBCHARS; by eye owed)
 D948,?,HD character skinning:,DONE
+D949,?,"Mod.XblaChars (ini / F10 'XBLA HD characters', restart):",DONE

@@ -27,6 +27,7 @@ void xblaInit(void);
 int xblaHdOn(void);
 int xblaHdRoomsWanted(void);
 int xblaHdPropsWanted(void);
+int xblaHdCharsWanted(void);   /* D949: Mod.XblaChars (GE_XBCHARS overrides) */
 
 #ifdef __cplusplus
 }

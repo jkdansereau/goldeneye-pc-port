@@ -27,6 +27,7 @@
 #include "xblaprops.h"
 #include "game/player.h"
 #include "xblapics.h"
+#include "xbla.h"
 #include "game/model.h"
 
 extern float fabsf(float);
@@ -588,7 +589,7 @@ static int s_charsOn = -1;
 static int charsWanted(void)
 {
     if (s_charsOn < 0)
-        s_charsOn = GE_ENVFLAG("GE_XBCHARS") && xblaDumpFiles() != NULL;
+        s_charsOn = xblaHdCharsWanted();   /* D949: Mod.XblaChars; GE_XBCHARS overrides */
     return s_charsOn;
 }
 

@@ -160,11 +160,13 @@ static char g_files[700];   /* <dump>/files */
 
 static int  g_initRan;              /* xblaInit() has searched for the dump */
 static int  cfgXblaHd = 1;          /* Mod.XblaHd: HD level + props when a dump is found */
+static int  cfgXblaChars = 0;       /* Mod.XblaChars: HD characters (D944-D949), off until seen by eye */
 static char cfgXblaDump[512];       /* Mod.XblaDump: dump folder; empty = added-content/ */
 
 PD_CONSTRUCTOR static void xblaConfigInit(void)
 {
     configRegisterInt("Mod.XblaHd", &cfgXblaHd, 0, 1);
+    configRegisterInt("Mod.XblaChars", &cfgXblaChars, 0, 1);
     configRegisterString("Mod.XblaDump", cfgXblaDump, sizeof(cfgXblaDump));
 }
 
@@ -550,6 +552,14 @@ int xblaHdOn(void)
                      cfgXblaHd, d ? "'" : "not found", d ? d : "", d ? "'" : "");
     }
     return on;
+}
+
+/* D949: HD characters - Mod.XblaChars with the HD setting on and a dump;
+ * GE_XBCHARS overrides */
+int xblaHdCharsWanted(void)
+{
+    const int f = envForce("GE_XBCHARS");
+    return (f >= 0 ? f : (cfgXblaChars && xblaHdOn())) && xblaDumpFiles() != NULL;
 }
 
 int xblaHdRoomsWanted(void)

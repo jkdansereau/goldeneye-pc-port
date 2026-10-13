@@ -266,6 +266,8 @@ static struct Row rows[] = {
     /* D914: XBLA HD level + props from the player's own dump; sets the
      * memory layout at start, so it applies after a restart. */
     { .key="Mod.XblaHd", .label="XBLA HD level", .kind=ROW_TOGGLE, .step=1, .names=kOnOff, .restart=1 },
+    /* D949: HD characters (preview, off by default) */
+    { .key="Mod.XblaChars", .label="XBLA HD characters", .kind=ROW_TOGGLE, .step=1, .names=kOnOff, .restart=1 },
     SEP(V4),
     { .key="Video.SafeAreaCrop", .label="Crop overscan", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },
     /* 1.0x..8.0x the authored distance (ini 100..800 %; 2.5x default).
@@ -2103,6 +2105,7 @@ static const struct { const char *key; double def; } kResetDefaults[] = {
     { "Video.TextureFilter",        1 },   /* = 1 (bilinear) */
     { "Video.Anisotropy",           4 },   /* = 4 */
     { "Mod.XblaHd",                 1 },   /* = 1 (on when a dump is found, D914) */
+    { "Mod.XblaChars",              0 },   /* = 0 (preview, D949) */
     { "Video.FovScale",            100 },  /* = 100 */
     { "Video.NativeWidescreen",      1 },  /* = 1 */
     { "Video.WidescreenAuto",        1 },  /* = 1 */
@@ -3873,6 +3876,7 @@ static const struct { const char *key, *help; } kRowHelp[] = {
     { "Game.HudScale", "Scales ammo, pickup text, dialogue and this menu." },
     { "Game.SkipIntro", "Skips the intro and opens the file select screen." },
     { "Mod.XblaHd", "Uses the Xbox Live Arcade HD level and objects from your own files in added-content. Applies after a restart." },
+    { "Mod.XblaChars", "Preview: draws characters with the Xbox Live Arcade HD models (needs XBLA HD level). Applies after a restart." },
     { "Game.AllUnlocked", "Unlocks all levels, 007 mode and every cheat." },
     { "Game.CheckUpdates", "Notifies you when a new version is available." },
     { "Game.MissionTimer", "Shows the mission elapsed time on screen (top-right, under the FPS readout)." },
