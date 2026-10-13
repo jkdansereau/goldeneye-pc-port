@@ -231,6 +231,12 @@ static int grow(struct XbMesh *m)
         void *q = realloc(m->bone, (size_t)nc * sizeof(*m->bone));
         if (!q) return 0;
         m->bone = (int16_t (*)[3])q;
+        q = realloc(m->bone4, (size_t)nc * sizeof(*m->bone4));
+        if (!q) return 0;
+        m->bone4 = (int16_t (*)[3][4])q;
+        q = realloc(m->weight4, (size_t)nc * sizeof(*m->weight4));
+        if (!q) return 0;
+        m->weight4 = (uint8_t (*)[3][4])q;
     }
     {
         void *q = realloc(m->vi, (size_t)nc * sizeof(*m->vi));
@@ -257,7 +263,7 @@ void xbmeshFree(struct XbMesh *m)
     free(m->mask); free(m->maskuv); free(m->maskalpha);
     free(m->draws);
     free(m->glass);
-    free(m->vbo); free(m->vi); free(m->sphere); free(m->bone);
+    free(m->vbo); free(m->vi); free(m->sphere); free(m->bone); free(m->bone4); free(m->weight4);
     memset(m, 0, sizeof(*m));
 }
 
@@ -732,6 +738,22 @@ int xbmeshBuild(struct XbMesh *m, const struct XbCaff *c, double uvscale, int fl
                                 b = pal[slot];
                         }
                         m->bone[m->n][v] = (int16_t)b;   /* remapped after the walk */
+                        {
+                            const uint8_t *r4 = gpu + voff + (size_t)tri[i][v] * stride;
+                            int j;
+                            for (j = 0; j < 4; j++) {
+                                int bj = -1, sj;
+                                uint32_t s4;
+                                if (stride == 28 || stride == 32 || stride == 36) {
+                                    s4 = ((uint32_t)r4[12 + 2 * j] << 8) | r4[13 + 2 * j];
+                                    sj = (s4 == 0xf000 || s4 / 3 >= 64) ? -1 : (int)(s4 / 3);
+                                    if (sj >= 0 && sj < numpal)
+                                        bj = pal[sj];
+                                }
+                                m->bone4[m->n][v][j] = (int16_t)bj;
+                                m->weight4[m->n][v][j] = stride == 36 ? r4[23 - j] : (uint8_t)(j == 0 ? 255 : 0);
+                            }
+                        }
                     }
                     if (sphere)
                         for (v = 0; v < 3; v++)
@@ -777,9 +799,14 @@ int xbmeshBuild(struct XbMesh *m, const struct XbCaff *c, double uvscale, int fl
         uint32_t i2;
         int v2;
         for (i2 = 0; numremap && i2 < m->n; i2++)
-            for (v2 = 0; v2 < 3; v2++)
+            for (v2 = 0; v2 < 3; v2++) {
+                int j2;
                 if (m->bone[i2][v2] >= 0 && m->bone[i2][v2] < numremap)
                     m->bone[i2][v2] = (int16_t)remap[m->bone[i2][v2]];
+                for (j2 = 0; j2 < 4; j2++)
+                    if (m->bone4[i2][v2][j2] >= 0 && m->bone4[i2][v2][j2] < numremap)
+                        m->bone4[i2][v2][j2] = (int16_t)remap[m->bone4[i2][v2][j2]];
+            }
     }
     /* D937, Dab beanReadPose: the skeleton's bind positions */
     m->nbones = 0;

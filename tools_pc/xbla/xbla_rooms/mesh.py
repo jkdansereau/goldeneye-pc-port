@@ -186,7 +186,7 @@ def _stream_insts(st, end):
 
 
 def xbla_mesh(path, draws=None, uvscale=1024, water=None, blends=None, model=False, atests=None, uv20=False, masks=None,
-              drawlist=None, glass=None, vbinfo=None, spheres=None, bones=None, pose=None):
+              drawlist=None, glass=None, vbinfo=None, spheres=None, bones=None, pose=None, skin=None):
     """Rendergraph walk (same as xbla_spatial.xbla_triangles) but also returns UV + colour per vertex.
     Returns P[N,3,3] f64, UV[N,3,2] f64 (units of one texture repeat), COL[N,3,4] u8 (RGBA), ORD[N].
     With a `water` list, stride-36 draws are decoded too (Dab's ge-bean.md: a level's
@@ -346,6 +346,20 @@ def xbla_mesh(path, draws=None, uvscale=1024, water=None, blends=None, model=Fal
                             pb = np.array([pal[x] if 0 <= x < len(pal) else -1 for x in slot.tolist()], np.int64)
                             bb = pb[tri[ok]]
                         bones.append(bb)
+                    if skin is not None:
+                        # D941: all four palette slots' bones and their weights per vertex
+                        b4 = np.full((int(ok.sum()), 3, 4), -1, np.int64)
+                        w4 = np.zeros((int(ok.sum()), 3, 4), np.int64); w4[:, :, 0] = 255
+                        if v[5] in (28, 32, 36):
+                            rw = v[4]
+                            for j in range(4):
+                                s4 = (rw[:, 12 + 2 * j].astype(np.int64) << 8) | rw[:, 13 + 2 * j]
+                                sl = np.where((s4 == 0xf000) | (s4 // 3 >= 64), -1, s4 // 3)
+                                pj = np.array([pal[x] if 0 <= x < len(pal) else -1 for x in sl.tolist()], np.int64)
+                                b4[:, :, j] = pj[tri[ok]]
+                                if v[5] == 36:
+                                    w4[:, :, j] = rw[:, 23 - j].astype(np.int64)[tri[ok]]
+                        skin.append((b4, w4))
                     if not model and inst >= 0:
                         # placed by the record's matrix, f32 in his order: x*m0 + y*m4 + z*m8 + m12
                         mx = insts[inst]; Pf = P.astype(np.float32)
@@ -372,6 +386,10 @@ def xbla_mesh(path, draws=None, uvscale=1024, water=None, blends=None, model=Fal
         pc += size
     if bones is not None and remap:
         for bb in bones:
+            ok2 = (bb >= 0) & (bb < len(remap))
+            bb[ok2] = np.array(remap, np.int64)[bb[ok2]]
+    if skin is not None and remap:
+        for bb, _ in skin:
             ok2 = (bb >= 0) & (bb < len(remap))
             bb[ok2] = np.array(remap, np.int64)[bb[ok2]]
     if pose is not None:

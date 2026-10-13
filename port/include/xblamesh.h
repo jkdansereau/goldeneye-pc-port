@@ -53,6 +53,11 @@ struct XbMesh {
      * bind positions (Dab beanReadPose: the 'pose' record's 52-byte entries,
      * the absolute bind at +12), nbones of them. */
     int16_t (*bone)[3];
+    /* D941: every vertex's four palette slots as remapped bones (-1 none) and
+     * their weights (Dab beanVertex: stride 36 weights at +23..+20; else 255
+     * on slot 0) - the skinned characters */
+    int16_t (*bone4)[3][4];
+    uint8_t (*weight4)[3][4];
     int nbones;
     float bind[32][3];
 };

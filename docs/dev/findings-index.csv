@@ -533,3 +533,4 @@ D937,OPEN,HD props' moving parts under their parts' matrices (Dab gebeanBuildRig
 D938,FIXED,HD prop clamp cards (Dab beanClampCards):,"FIXED (Jungle smoke: vine tree, palms, plant, crate clamped; by-eye owed)"
 D939,FIXED,Monitor programmes on HD props were never drawn (the hook gave the screen node an empty list):,FIXED (Facility door console:
 D940,FIXED,Monitor programmes fitted to the HD model's own screen where its case is not GoldenEye's shape (Dab beanScreenFit):,FIXED (Facility smoke matches Dab's numbers; by-eye owed)
+D941,?,Walker gives every vertex its four bones (palette + remap) and weights (C + mesh.py; oracle on all 419 files incl.,DONE (section 5 step 1)
