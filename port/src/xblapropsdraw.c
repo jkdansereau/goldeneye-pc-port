@@ -28,6 +28,7 @@
 #include "xblamat.h"
 #include "xblaleaf.h"
 #include "xblapics.h"
+#include "xblatexfix.h"
 
 extern void *malloc(size_t size);
 extern void *calloc(size_t n, size_t size);
@@ -36,6 +37,7 @@ extern char *getenv(const char *name);
 extern int snprintf(char *str, size_t size, const char *format, ...);
 extern double floor(double);
 extern float sqrtf(float);
+extern float floorf(float);
 extern float fabsf(float);
 extern void *xblaArenaAlloc(size_t n);   /* xblaarena.c: >= 4 GiB, GBI-safe */
 
@@ -65,6 +67,9 @@ struct XbpModel {
     Gfx *wrap;
     int wrapAt;
     int screenLogged;
+    /* D940: the programme's corners on the HD model's own screen, per part */
+    int screenfit;
+    float screenquad[4][4][3];
 };
 
 static struct XbpModel s_models[XBP_MAXMODELS];
@@ -347,7 +352,7 @@ static void xbpFindParts(const void *obj, int mtx, const struct XbPropMesh *m, s
 #define XBP_MAXSCREENS 4
 static const char kScreenPlaceholder[] = "_0x008C4635";
 
-struct XbpScreen { float origin[3], axis[3][3], lo[2], hi[2], size; int quad, corners; };
+struct XbpScreen { float origin[3], axis[3][3], lo[2], hi[2], size; int quad, corners, part, fit; float fitlo[2], fithi[2]; };
 
 static int xbpFindScreens(const void *obj, int bodymtx, struct XbpScreen *out)
 {
@@ -406,6 +411,8 @@ static int xbpFindScreens(const void *obj, int bodymtx, struct XbpScreen *out)
         sc->size = sc->hi[0] - sc->lo[0] > sc->hi[1] - sc->lo[1] ? sc->hi[0] - sc->lo[0] : sc->hi[1] - sc->lo[1];
         sc->quad = rd->DisplayListCollisions.numVertices == 4;
         sc->corners = 0;
+        sc->part = part;
+        sc->fit = 0;
         num++;
     }
     return num;
@@ -478,6 +485,305 @@ static int xbpScreenFace(const struct XbpScreen *screens, int n, float *pos)
         }
     }
     return 0;
+}
+
+
+/* D940, Dab gebean.c beanScreenFitPicture (:6826): the screen painted on a
+ * flat front - the dark patch of the picture under the quad's middle, flooded
+ * out from the texel there, taken back through the triangle's own mapping to
+ * the quad's plane. p = the triangle's plane coords, t = its UVs. */
+static int xbpScreenFitPicture(const struct XbTex *tex, const float p[3][2], const float t[3][2],
+                               float cu, float cv, float *lo, float *hi)
+{
+    float det, m[2][2], mi[2][2], cs, ct;
+    int w, h, x0, y0, minx, maxx, miny, maxy, limit, start, ok = 1, head = 0, tail = 0, r, c, a;
+    uint8_t *rgba, *seen;
+    int32_t *queue;
+
+    det = (p[1][0] - p[0][0]) * (p[2][1] - p[0][1]) - (p[2][0] - p[0][0]) * (p[1][1] - p[0][1]);
+    if (fabsf(det) < 1e-6f)
+        return 0;
+    {
+        const float a0 = (p[2][1] - p[0][1]) / det, b0 = -(p[2][0] - p[0][0]) / det;
+        const float c0 = -(p[1][1] - p[0][1]) / det, e0 = (p[1][0] - p[0][0]) / det;
+        for (r = 0; r < 2; r++) {
+            const float d1 = t[1][r] - t[0][r], d2 = t[2][r] - t[0][r];
+            m[r][0] = d1 * a0 + d2 * c0;
+            m[r][1] = d1 * b0 + d2 * e0;
+        }
+    }
+    det = m[0][0] * m[1][1] - m[0][1] * m[1][0];
+    if (fabsf(det) < 1e-12f)
+        return 0;
+    mi[0][0] = m[1][1] / det;
+    mi[0][1] = -m[0][1] / det;
+    mi[1][0] = -m[1][0] / det;
+    mi[1][1] = m[0][0] / det;
+    cs = t[0][0] + m[0][0] * (cu - p[0][0]) + m[0][1] * (cv - p[0][1]);
+    ct = t[0][1] + m[1][0] * (cu - p[0][0]) + m[1][1] * (cv - p[0][1]);
+
+    if (!tex->gpu || (rgba = xbtexDecode(tex->gpu, tex->gpulen, tex->fmt, tex->w, tex->h, tex->swap, tex->mips)) == NULL)
+        return 0;
+    w = tex->w;
+    h = tex->h;
+    xbtfBleedCutout(rgba, (uint32_t)w, (uint32_t)h);
+    /* Dab's rows are the picture's bottom first (beanDecodeTexture) */
+    for (r = 0; r < h / 2; r++)
+        for (c = 0; c < w * 4; c++) {
+            const uint8_t tmp = rgba[(size_t)r * w * 4 + c];
+            rgba[(size_t)r * w * 4 + c] = rgba[(size_t)(h - 1 - r) * w * 4 + c];
+            rgba[(size_t)(h - 1 - r) * w * 4 + c] = tmp;
+        }
+    seen = (uint8_t *)calloc((size_t)w * h, 1);
+    queue = (int32_t *)malloc((size_t)w * h * 2 * sizeof(int32_t));
+    if (!seen || !queue) {
+        free(rgba); free(seen); free(queue);
+        return 0;
+    }
+    x0 = (int)floorf(cs * w);
+    y0 = (int)floorf((1.0f - ct) * h);
+    minx = maxx = x0;
+    miny = maxy = y0;
+    {
+        const int wx = ((x0 % w) + w) % w, wy = ((y0 % h) + h) % h;
+        const uint8_t *px = &rgba[((size_t)wy * w + wx) * 4];
+        int dark = px[0] > px[1] ? px[0] : px[1];
+        dark = px[2] > dark ? px[2] : dark;
+        start = dark;
+    }
+    if (start > 96)   /* a screen is dark; the case round it is not */
+        ok = 0;
+    limit = start + 16;
+    queue[tail++] = x0;
+    queue[tail++] = y0;
+    seen[(size_t)(((y0 % h) + h) % h) * w + ((x0 % w) + w) % w] = 1;
+    while (ok && head < tail) {
+        static const int step[4][2] = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } };
+        const int x = queue[head++], y = queue[head++];
+        int k;
+        minx = x < minx ? x : minx;
+        maxx = x > maxx ? x : maxx;
+        miny = y < miny ? y : miny;
+        maxy = y > maxy ? y : maxy;
+        if (maxx - minx >= w - 1 || maxy - miny >= h - 1) {
+            ok = 0;
+            break;
+        }
+        for (k = 0; k < 4; k++) {
+            const int nx = x + step[k][0], ny = y + step[k][1];
+            const int wx = ((nx % w) + w) % w, wy = ((ny % h) + h) % h;
+            const uint8_t *px = &rgba[((size_t)wy * w + wx) * 4];
+            int lum = px[0] > px[1] ? px[0] : px[1];
+            lum = px[2] > lum ? px[2] : lum;
+            if (!seen[(size_t)wy * w + wx] && lum <= limit && tail + 2 <= w * h * 2) {
+                seen[(size_t)wy * w + wx] = 1;
+                queue[tail++] = nx;
+                queue[tail++] = ny;
+            }
+        }
+    }
+    free(rgba);
+    free(seen);
+    free(queue);
+    if (!ok)
+        return 0;
+    lo[0] = lo[1] = 1e30f;
+    hi[0] = hi[1] = -1e30f;
+    for (c = 0; c < 4; c++) {
+        const float s = (float)((c & 1) ? maxx + 1 : minx) / w - t[0][0];
+        const float tt = (1.0f - (float)((c & 2) ? maxy + 1 : miny) / h) - t[0][1];
+        for (a = 0; a < 2; a++) {
+            const float at = p[0][a] + mi[a][0] * s + mi[a][1] * tt;
+            lo[a] = at < lo[a] ? at : lo[a];
+            hi[a] = at > hi[a] ? at : hi[a];
+        }
+    }
+    return 1;
+}
+
+/* D940, Dab beanScreenFit (:7042): Bean's own screen on a monitor whose HD
+ * case is not GoldenEye's shape - Facility's wall console (consolesev2b: 594
+ * by 377 where GoldenEye's quad is 535 by 423, 20 higher) and Silo's banks of
+ * four: the programme goes where the HD model has its screen. The pane is a
+ * draw's flat triangles (within 1% of the quad's plane) joined by shared
+ * vertices from the one over the quad's middle; the whole front when that is
+ * more than 1.5 the quad (Silo's: the middle triangle's own extent), and the
+ * screen painted in the picture when even that is. Fitted only when it is a
+ * screen's size (0.5 to 1.5 the area, middle within a tenth of the size),
+ * and not where the placeholder (D939) or a recess is. */
+struct XbpFitVtx { uint32_t vbo, vi; float uvw[3], uv[2]; uint8_t pane; };
+
+static int xbpFitVtx(struct XbpFitVtx *vt, int *nv, int cap, uint32_t vbo, uint32_t vi)
+{
+    int k;
+    for (k = 0; k < *nv; k++)
+        if (vt[k].vbo == vbo && vt[k].vi == vi)
+            return k;
+    if (*nv >= cap)
+        return -1;
+    vt[*nv].vbo = vbo;
+    vt[*nv].vi = vi;
+    vt[*nv].pane = 0;
+    return (*nv)++;
+}
+
+static void xbpScreenFit(struct XbpScreen *sc, const char *filename, const struct XbmTri *tris, const int32_t *tmi,
+                         int ntri, const struct XbPropMesh *m, const int *pord, const struct XbTex *texs, int ntexAll)
+{
+    const float cu = (sc->lo[0] + sc->hi[0]) * 0.5f, cv = (sc->lo[1] + sc->hi[1]) * 0.5f;
+    const float area = (sc->hi[0] - sc->lo[0]) * (sc->hi[1] - sc->lo[1]), margin = sc->size * 0.01f;
+    uint32_t draws[256];
+    int ndraws = 0, pass, di, i, v, k, a;
+    struct XbpFitVtx *vt = (struct XbpFitVtx *)malloc(sizeof(*vt) * ((size_t)ntri * 3 + 1));
+    int32_t (*tv)[3] = (int32_t (*)[3])malloc(sizeof(*tv) * ((size_t)ntri + 1));
+    int settled = 0, placeholder = 0;
+
+    sc->fit = 0;
+    if (!vt || !tv || !sc->quad || sc->corners == 0xf || area <= 0.0f) {
+        free(vt); free(tv);
+        return;
+    }
+    for (i = 0; i < ntri; i++) {
+        const uint32_t d = m->draw[tmi[i]];
+        for (k = 0; k < ndraws && draws[k] != d; k++) {}
+        if (k == ndraws && ndraws < 256)
+            draws[ndraws++] = d;
+    }
+    /* every draw twice: the placeholder's first, then the rest for the pane */
+    for (pass = 0; pass < 2 && !settled && !placeholder; pass++)
+        for (di = 0; di < ndraws && !settled && !placeholder; di++) {
+            int nv = 0, nt = 0, seed = -1, isph = -1;
+            for (i = 0; i < ntri; i++) {
+                const int mi2 = tmi[i];
+                const int ord = pord[tris[i].tex];
+                if (m->draw[mi2] != draws[di])
+                    continue;
+                if (isph < 0)
+                    isph = texs && ord >= 0 && ord < ntexAll
+                           && !strncmp(texs[ord].aname, kScreenPlaceholder, sizeof(kScreenPlaceholder) - 1);
+                for (v = 0; v < 3; v++) {
+                    const int x = xbpFitVtx(vt, &nv, ntri * 3, m->vbo[mi2], m->vi[mi2][v]);
+                    const float *pp = tris[i].pos[v];
+                    tv[nt][v] = x;
+                    if (x < 0)
+                        continue;
+                    for (a = 0; a < 3; a++)
+                        vt[x].uvw[a] = (pp[0] - sc->origin[0]) * sc->axis[a][0] + (pp[1] - sc->origin[1]) * sc->axis[a][1]
+                                     + (pp[2] - sc->origin[2]) * sc->axis[a][2];
+                    vt[x].uv[0] = tris[i].uv[v][0];
+                    vt[x].uv[1] = tris[i].uv[v][1];
+                }
+                nt++;
+            }
+            if (isph != (pass == 0) || nt == 0)
+                continue;
+            if (isph) {
+                for (k = 0; k < nv && !placeholder; k++)
+                    if (vt[k].uvw[2] >= -sc->size * 0.05f && vt[k].uvw[2] <= sc->size * 0.05f
+                        && vt[k].uvw[0] >= sc->lo[0] - sc->size * 0.1f && vt[k].uvw[0] <= sc->hi[0] + sc->size * 0.1f
+                        && vt[k].uvw[1] >= sc->lo[1] - sc->size * 0.1f && vt[k].uvw[1] <= sc->hi[1] + sc->size * 0.1f)
+                        placeholder = 1;
+                continue;
+            }
+            for (i = 0; i < nt && seed < 0; i++) {
+                int flat = 1;
+                float e0, e1, e2;
+                const int *q = tv[i];
+                for (v = 0; v < 3; v++)
+                    if (q[v] < 0 || vt[q[v]].uvw[2] < -margin || vt[q[v]].uvw[2] > margin)
+                        flat = 0;
+                if (!flat)
+                    continue;
+                e0 = (vt[q[1]].uvw[0] - vt[q[0]].uvw[0]) * (cv - vt[q[0]].uvw[1]) - (vt[q[1]].uvw[1] - vt[q[0]].uvw[1]) * (cu - vt[q[0]].uvw[0]);
+                e1 = (vt[q[2]].uvw[0] - vt[q[1]].uvw[0]) * (cv - vt[q[1]].uvw[1]) - (vt[q[2]].uvw[1] - vt[q[1]].uvw[1]) * (cu - vt[q[1]].uvw[0]);
+                e2 = (vt[q[0]].uvw[0] - vt[q[2]].uvw[0]) * (cv - vt[q[2]].uvw[1]) - (vt[q[0]].uvw[1] - vt[q[2]].uvw[1]) * (cu - vt[q[2]].uvw[0]);
+                if ((e0 >= 0 && e1 >= 0 && e2 >= 0) || (e0 <= 0 && e1 <= 0 && e2 <= 0))
+                    seed = i;
+            }
+            if (seed >= 0) {
+                int grew = 1;
+                float lo[2] = { 1e30f, 1e30f }, hi[2] = { -1e30f, -1e30f }, fitarea;
+                for (v = 0; v < 3; v++)
+                    vt[tv[seed][v]].pane = 1;
+                while (grew) {   /* every flat triangle sharing a vertex with the pane is the pane */
+                    grew = 0;
+                    for (i = 0; i < nt; i++) {
+                        int flat = 1, touches = 0, all = 1;
+                        for (v = 0; v < 3; v++) {
+                            const int x = tv[i][v];
+                            if (x < 0 || vt[x].uvw[2] < -margin || vt[x].uvw[2] > margin) {
+                                flat = 0;
+                                break;
+                            }
+                            touches |= vt[x].pane;
+                            all &= vt[x].pane;
+                        }
+                        if (flat && touches && !all) {
+                            for (v = 0; v < 3; v++)
+                                vt[tv[i][v]].pane = 1;
+                            grew = 1;
+                        }
+                    }
+                }
+                for (k = 0; k < nv; k++)
+                    if (vt[k].pane)
+                        for (a = 0; a < 2; a++) {
+                            lo[a] = vt[k].uvw[a] < lo[a] ? vt[k].uvw[a] : lo[a];
+                            hi[a] = vt[k].uvw[a] > hi[a] ? vt[k].uvw[a] : hi[a];
+                        }
+                fitarea = (hi[0] - lo[0]) * (hi[1] - lo[1]);
+                if (fitarea > area * 1.5f) {   /* the whole front: the middle triangle's own extent */
+                    float slo[2] = { 1e30f, 1e30f }, shi[2] = { -1e30f, -1e30f };
+                    for (v = 0; v < 3; v++)
+                        for (a = 0; a < 2; a++) {
+                            const float x = vt[tv[seed][v]].uvw[a];
+                            slo[a] = x < slo[a] ? x : slo[a];
+                            shi[a] = x > shi[a] ? x : shi[a];
+                        }
+                    lo[0] = slo[0]; lo[1] = slo[1]; hi[0] = shi[0]; hi[1] = shi[1];
+                    fitarea = (hi[0] - lo[0]) * (hi[1] - lo[1]);
+                }
+                if (fitarea > area * 1.5f) {   /* the case's front with the screen painted on it */
+                    float pp[3][2], tt[3][2];
+                    int ok = 1;
+                    const int ord = pord[tris[0].tex];
+                    for (i = 0; i < ntri; i++)
+                        if (m->draw[tmi[i]] == draws[di])
+                            break;
+                    for (v = 0; v < 3; v++) {
+                        const int x = tv[seed][v];
+                        pp[v][0] = vt[x].uvw[0]; pp[v][1] = vt[x].uvw[1];
+                        tt[v][0] = vt[x].uv[0]; tt[v][1] = vt[x].uv[1];
+                    }
+                    (void)ord;
+                    ok = i < ntri && texs && pord[tris[i].tex] >= 0 && pord[tris[i].tex] < ntexAll;
+                    if (ok && xbpScreenFitPicture(&texs[pord[tris[i].tex]], (const float (*)[2])pp, (const float (*)[2])tt,
+                                                  cu, cv, lo, hi))
+                        fitarea = (hi[0] - lo[0]) * (hi[1] - lo[1]);
+                }
+                if (fitarea >= area * 0.5f && fitarea <= area * 1.5f
+                    && fabsf((lo[0] + hi[0]) * 0.5f - cu) <= sc->size * 0.1f
+                    && fabsf((lo[1] + hi[1]) * 0.5f - cv) <= sc->size * 0.1f) {
+                    sc->fit = 1;
+                    sc->fitlo[0] = lo[0]; sc->fitlo[1] = lo[1];
+                    sc->fithi[0] = hi[0]; sc->fithi[1] = hi[1];
+                }
+                sysLogPrintf(LOG_NOTE, "xblaprops: %s screen %d: the HD pane is %.0f..%.0f x %.0f..%.0f, GoldenEye's quad %.0f..%.0f x %.0f..%.0f%s (D940)",
+                             filename, sc->part, lo[0], hi[0], lo[1], hi[1], sc->lo[0], sc->hi[0], sc->lo[1], sc->hi[1],
+                             sc->fit ? ", programme fitted to the pane" : ", not a screen's size: left alone");
+                settled = 1;
+            }
+        }
+    free(vt);
+    free(tv);
+}
+
+/* D940: Dab beanScreenFit runs only on a rigid prop (no moving parts) */
+static int xbpNoParts(const void *obj, const struct XbPropMesh *m)
+{
+    struct XbpParts P;
+    xbpFindParts(obj, 0, m, &P);
+    return P.n == 0;
 }
 
 /* Dab xblaMeshNodeIsLiveScreen: one of parts 0 to 3 whose live list is the
@@ -712,6 +1018,35 @@ static Gfx *xbpBuild(const char *filename, const Gfx *orig, const void *obj, str
         if (nsc)
             sysLogPrintf(LOG_NOTE, "xblaprops: %s: %d monitor screens, %d placeholder vertices laid behind them as black backing, %d recess vertices pushed back (D939)",
                          filename, nsc, nbacking, nrecess);
+        /* D940: a rigid prop on the first matrix (Dab: numparts == 0 && mtx == 0) */
+        if (nsc && e && xbpListMtx(orig, NULL) == 0 && xbpNoParts(obj, &m)) {
+            const ModelFileHeader *hdr = (const ModelFileHeader *)obj;
+            for (sci = 0; sci < nsc; sci++) {
+                struct XbpScreen *sc = &screens[sci];
+                ModelNode *node;
+                const Vertex *vx;
+                int c, a2, k2;
+                xbpScreenFit(sc, filename, tris, tmi, ntri, &m, pord, texs, ntexAll);
+                if (!sc->fit || sc->part >= hdr->numSwitches || !(node = hdr->Switches[sc->part]))
+                    continue;
+                vx = (const Vertex *)xbpResolve(node->Data->DisplayListCollisions.Vertices, node->Data->DisplayListCollisions.BaseAddr);
+                for (c = 0; vx && c < 4; c++) {
+                    const float d[3] = { vx[c].coord.x - sc->origin[0], vx[c].coord.y - sc->origin[1], vx[c].coord.z - sc->origin[2] };
+                    float at[2];
+                    for (a2 = 0; a2 < 2; a2++) {
+                        const float on = d[0] * sc->axis[a2][0] + d[1] * sc->axis[a2][1] + d[2] * sc->axis[a2][2];
+                        const float frac = sc->hi[a2] > sc->lo[a2] ? (on - sc->lo[a2]) / (sc->hi[a2] - sc->lo[a2]) : 0.0f;
+                        at[a2] = sc->fitlo[a2] + frac * (sc->fithi[a2] - sc->fitlo[a2]);
+                    }
+                    /* a hundredth of the size in front of the HD screen: the depth test is the programme's */
+                    for (k2 = 0; k2 < 3; k2++)
+                        e->screenquad[sc->part][c][k2] = sc->origin[k2] + at[0] * sc->axis[0][k2] + at[1] * sc->axis[1][k2]
+                                                       + sc->size * 0.01f * sc->axis[2][k2];
+                }
+                if (vx)
+                    e->screenfit |= 1 << sc->part;
+            }
+        }
     }
     if (xbmGridBuild(&grid, tris, ntri)) {
         nb = xbmMarkBacked(tris, ntri, &grid, &pics);
@@ -941,6 +1276,28 @@ void *xblapropsNodeGdl(const void *obj, const void *node, const void *origv, con
         if (node == e->partnode[k] && e->partgdl[k])
             return e->partgdl[k];
     return e->empty;
+}
+
+void xblapropsScreenQuad(const void *obj, const void *node, void *verticesv)
+{
+    const ModelFileHeader *hdr = (const ModelFileHeader *)obj;
+    Vertex *vertices = (Vertex *)verticesv;
+    int k, part, c;
+    if (!obj || !node || !vertices || s_on != 1)
+        return;
+    for (k = 0; k < s_nmodels; k++) {
+        const struct XbpModel *e = &s_models[k];
+        if (e->obj != obj || e->state != 1 || !e->screenfit)
+            continue;
+        for (part = 0; part < 4 && part < hdr->numSwitches; part++)
+            if (hdr->Switches[part] == node && (e->screenfit & (1 << part)))
+                for (c = 0; c < 4; c++) {
+                    vertices[c].coord.x = (s16)floorf(e->screenquad[part][c][0] + 0.5f);
+                    vertices[c].coord.y = (s16)floorf(e->screenquad[part][c][1] + 0.5f);
+                    vertices[c].coord.z = (s16)floorf(e->screenquad[part][c][2] + 0.5f);
+                }
+        return;
+    }
 }
 
 int xblapropsModelIsHd(const void *obj)

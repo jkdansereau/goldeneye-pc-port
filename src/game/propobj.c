@@ -7088,6 +7088,15 @@ Gfx *process_monitor_animation_microcode(Model *model, ModelNode *node, MonitorR
         vertices[1] = rodata->DisplayListCollisions.Vertices[1];
         vertices[2] = rodata->DisplayListCollisions.Vertices[2];
         vertices[3] = rodata->DisplayListCollisions.Vertices[3];
+#ifdef PORT
+        /* D940 (XBLA HD props, pre-approved inert hook): where the HD model
+         * has its own screen, the programme's corners go there; a no-op for
+         * every model not drawn HD (port/src/xblapropsdraw.c) */
+        {
+            extern void xblapropsScreenQuad(const void *obj, const void *node, void *vertices);
+            xblapropsScreenQuad(model->obj, node, vertices);
+        }
+#endif
 
         if ((u32)screen->tconfig < 100) 
         {

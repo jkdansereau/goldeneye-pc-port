@@ -42,6 +42,9 @@ struct XbPropMesh {
     uint8_t *glass;         /* D934: XbMesh.glass (per picture ordinal), nglass of them */
     uint32_t nglass;
     int16_t (*bone)[3];     /* D937: each vertex's bone (XbMesh.bone), -1 none */
+    uint32_t *draw;         /* D940: each tri's draw record (XbMesh.draw), vertex buffer and */
+    uint32_t *vbo;          /*       vertex indices (XbMesh.vbo / vi): what joins a draw's */
+    uint32_t (*vi)[3];      /*       triangles (Dab beanScreenFit) */
     int nbones;
     float bind[32][3];      /* D937: the bones' bind positions in the N64 model's space (the row's fit) */
 };
@@ -64,6 +67,12 @@ void *xblapropsNodeGdl(const void *obj, const void *node, const void *orig, cons
  * (Secondary) lists are then skipped too -- the HD mesh carries its own
  * translucent leaf. Call after xblapropsNodeGdl for the node. */
 int xblapropsModelIsHd(const void *obj);
+
+/* D940 (Dab xblaMeshScreenQuad): a monitor's four screen corners, as the
+ * programme code has just copied them from the node (`vertices`, GE Vertex),
+ * moved onto the HD model's own screen when its pane is not GoldenEye's quad
+ * (Facility's wall console, Silo's banks of four). No-op otherwise. */
+void xblapropsScreenQuad(const void *obj, const void *node, void *vertices);
 
 /* Root of the player's XBLA dump ("<dump>/files"), or NULL (port/src/xbla.c). */
 const char *xblaDumpFiles(void);

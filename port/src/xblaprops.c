@@ -241,7 +241,11 @@ int xblapropsBuildMesh(const char *files, int row, struct XbPropMesh *out)
     out->tex = malloc(sizeof(*out->tex) * (m.n ? m.n : 1));
     out->blend = malloc(m.n ? m.n : 1);
     out->bone = malloc(sizeof(*out->bone) * (m.n ? m.n : 1));
-    if (!out->pos || !out->uv || !out->col || !out->tex || !out->blend || !out->bone) {
+    out->draw = malloc(sizeof(*out->draw) * (m.n ? m.n : 1));
+    out->vbo = malloc(sizeof(*out->vbo) * (m.n ? m.n : 1));
+    out->vi = malloc(sizeof(*out->vi) * (m.n ? m.n : 1));
+    if (!out->pos || !out->uv || !out->col || !out->tex || !out->blend || !out->bone
+        || !out->draw || !out->vbo || !out->vi) {
         xbmeshFree(&m);
         xblapropsFreeMesh(out);
         return -1;
@@ -283,6 +287,9 @@ int xblapropsBuildMesh(const char *files, int row, struct XbPropMesh *out)
         out->tex[j] = m.tex[i];
         out->blend[j] = m.blend[i];
         memcpy(out->bone[j], m.bone[i], sizeof(out->bone[j]));
+        out->draw[j] = m.draw[i];
+        out->vbo[j] = m.vbo[i];
+        memcpy(out->vi[j], m.vi[i], sizeof(out->vi[j]));
         j++;
     }
     out->n = j;
@@ -314,5 +321,6 @@ void xblapropsFreeMesh(struct XbPropMesh *m)
     free(m->draws);
     free(m->glass);
     free(m->bone);
+    free(m->draw); free(m->vbo); free(m->vi);
     memset(m, 0, sizeof(*m));
 }
