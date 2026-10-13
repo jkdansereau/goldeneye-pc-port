@@ -534,3 +534,4 @@ D938,FIXED,HD prop clamp cards (Dab beanClampCards):,"FIXED (Jungle smoke: vine 
 D939,FIXED,Monitor programmes on HD props were never drawn (the hook gave the screen node an empty list):,FIXED (Facility door console:
 D940,FIXED,Monitor programmes fitted to the HD model's own screen where its case is not GoldenEye's shape (Dab beanScreenFit):,FIXED (Facility smoke matches Dab's numbers; by-eye owed)
 D941,?,Walker gives every vertex its four bones (palette + remap) and weights (C + mesh.py; oracle on all 419 files incl.,DONE (section 5 step 1)
+D942,OPEN,"Bean pose bone names from the walker (asset 2's SKEL_/BEAN_ strings; C + mesh.py) and GoldenEye's character rig (Dab beanRigFromModel on the header/group tree,…",DONE (camguard / spicebond rigs complete; Natalya vs Dab's numbers owed)

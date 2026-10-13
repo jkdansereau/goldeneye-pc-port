@@ -74,6 +74,7 @@ int main(int argc, char **argv)
     dump(argv[3], "bone.i16", m.bone, 6, m.n);
     dump(argv[3], "bind.f32", m.bind, 12, (size_t)m.nbones);
     dump(argv[3], "bone4.i16", m.bone4, 24, m.n);
+    dump(argv[3], "bonenames.c32", m.bonename, 32, (size_t)m.nbonenames);
     dump(argv[3], "weight4.u8", m.weight4, 12, m.n);
     xbmeshFree(&m);
     xbcaffFree(&c);

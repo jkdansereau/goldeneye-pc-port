@@ -808,6 +808,31 @@ int xbmeshBuild(struct XbMesh *m, const struct XbCaff *c, double uvscale, int fl
                         m->bone4[i2][v2][j2] = (int16_t)remap[m->bone4[i2][v2][j2]];
             }
     }
+    /* D942, Dab beanLoad (:3986-4000): the pose bones' names - asset 2's
+     * .data pool (asset ids are 1-based), its SKEL_ / BEAN_ strings in order */
+    m->nbonenames = 0;
+    {
+        uint32_t fi;
+        for (fi = 0; fi < c->nf; fi++) {
+            size_t pl = 0, at = 0;
+            const uint8_t *pool;
+            if (c->files[fi].name != 2 || strcmp(xbcaffSectName(c, fi), ".data") != 0)
+                continue;
+            pool = xbcaffBlob(c, fi, &pl);
+            while (pool && at < pl && m->nbonenames < 32) {
+                const uint8_t *nul = (const uint8_t *)memchr(pool + at, 0, pl - at);
+                const size_t e2 = nul ? (size_t)(nul - pool) : pl;
+                if (nul && e2 - at > 5 && (!memcmp(pool + at, "SKEL_", 5) || !memcmp(pool + at, "BEAN_", 5))) {
+                    const size_t ln = e2 - at < 31 ? e2 - at : 31;
+                    memcpy(m->bonename[m->nbonenames], pool + at, ln);
+                    m->bonename[m->nbonenames][ln] = 0;
+                    m->nbonenames++;
+                }
+                at = e2 + 1;
+            }
+            break;
+        }
+    }
     /* D937, Dab beanReadPose: the skeleton's bind positions */
     m->nbones = 0;
     for (o = 0; o + 0x38 <= dlen; o += 4)

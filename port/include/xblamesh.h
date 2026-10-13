@@ -60,6 +60,10 @@ struct XbMesh {
     uint8_t (*weight4)[3][4];
     int nbones;
     float bind[32][3];
+    /* D942: the pose bones' names in pose order (Dab beanLoad: asset 2's .data
+     * string pool, its SKEL_ and BEAN_ strings), nbonenames of them */
+    char bonename[32][32];
+    int nbonenames;
 };
 
 struct XbDraw {

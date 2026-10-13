@@ -186,7 +186,8 @@ def _stream_insts(st, end):
 
 
 def xbla_mesh(path, draws=None, uvscale=1024, water=None, blends=None, model=False, atests=None, uv20=False, masks=None,
-              drawlist=None, glass=None, vbinfo=None, spheres=None, bones=None, pose=None, skin=None):
+              drawlist=None, glass=None, vbinfo=None, spheres=None, bones=None, pose=None, skin=None,
+              posenames=None):
     """Rendergraph walk (same as xbla_spatial.xbla_triangles) but also returns UV + colour per vertex.
     Returns P[N,3,3] f64, UV[N,3,2] f64 (units of one texture repeat), COL[N,3,4] u8 (RGBA), ORD[N].
     With a `water` list, stride-36 draws are decoded too (Dab's ge-bean.md: a level's
@@ -392,6 +393,16 @@ def xbla_mesh(path, draws=None, uvscale=1024, water=None, blends=None, model=Fal
         for bb, _ in skin:
             ok2 = (bb >= 0) & (bb < len(remap))
             bb[ok2] = np.array(remap, np.int64)[bb[ok2]]
+    if posenames is not None:
+        # D942, Dab beanLoad: asset 2's .data pool (asset ids 1-based), SKEL_ / BEAN_ strings in order
+        posenames[:] = []
+        for fi, f in enumerate(c.files):
+            if f[0] != 2 or not f[3] or c.sects[f[3] - 1][0] != '.data':
+                continue
+            for sname in c.blob(fi).split(b'\0'):
+                if len(posenames) < 32 and len(sname) > 5 and sname[:5] in (b'SKEL_', b'BEAN_'):
+                    posenames.append(sname[:31].decode('latin1'))
+            break
     if pose is not None:
         # D937, Dab beanReadPose: the skeleton's bind positions
         pose[:] = []

@@ -26,11 +26,11 @@ def main():
                                os.path.join(root, 'port', 'src', 'xblacaff.c'), '-lz', '-lm'])
     n = int(subprocess.check_output([exe, bin_, repr(scale), tmp] + ([str(2 | (4 if UV20 else 0))] if MODEL else [])).decode().split()[0])
     rd = lambda nm, dt, shp: np.fromfile(os.path.join(tmp, nm), dt).reshape(shp)
-    water, blends, draws, atests, masks, drawlist, vbinfo, spheres, bones, pose, skin = [], [], [], [], [], [], [], [], [], [], []
+    water, blends, draws, atests, masks, drawlist, vbinfo, spheres, bones, pose, skin, posenames = [], [], [], [], [], [], [], [], [], [], [], []
     import x360tex
     from caff import Caff
     glass = [0] * len(list(x360tex.read_textures(Caff(bin_))))
-    P, UV, COL, ORD, _ = mesh.xbla_mesh(bin_, draws=draws, uvscale=scale, water=None if MODEL else water, blends=blends, model=MODEL, atests=atests, uv20=UV20, masks=masks, drawlist=drawlist, glass=glass, vbinfo=vbinfo, spheres=spheres, bones=bones, pose=pose, skin=skin)
+    P, UV, COL, ORD, _ = mesh.xbla_mesh(bin_, draws=draws, uvscale=scale, water=None if MODEL else water, blends=blends, model=MODEL, atests=atests, uv20=UV20, masks=masks, drawlist=drawlist, glass=glass, vbinfo=vbinfo, spheres=spheres, bones=bones, pose=pose, skin=skin, posenames=posenames)
     cat = lambda L: np.concatenate(L) if L else np.zeros(0)
     W, B, D = cat(water).astype(np.uint8), cat(blends).astype(np.uint8), cat(draws).astype(np.uint32)
     A = cat(atests).astype(np.uint16)
@@ -67,6 +67,9 @@ def main():
     B4py = np.concatenate([x[0] for x in skin]).astype(np.int16) if skin else np.zeros((0, 3, 4), np.int16)
     W4py = np.concatenate([x[1] for x in skin]).astype(np.uint8) if skin else np.zeros((0, 3, 4), np.uint8)
     if B4.shape != B4py.shape or not np.array_equal(B4, B4py) or not np.array_equal(W4, W4py): bad.append('skin')
+    raw = open(os.path.join(tmp, 'bonenames.c32'), 'rb').read()
+    NM = [raw[k:k + 32].split(b'\0')[0].decode('latin1') for k in range(0, len(raw), 32)]
+    if NM != posenames: bad.append('posenames')
     if n:
         dp = np.abs(rd('pos.f32', '<f4', (n, 3, 3)) - P).max()
         du = np.abs(rd('uv.f32', '<f4', (n, 3, 2)) - UV).max()

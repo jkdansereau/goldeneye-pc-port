@@ -28,6 +28,7 @@
 #include "xblamat.h"
 #include "xblaleaf.h"
 #include "xblapics.h"
+#include "xblachr.h"
 #include "xblatexfix.h"
 
 extern void *malloc(size_t size);
@@ -1210,6 +1211,7 @@ void *xblapropsNodeGdl(const void *obj, const void *node, const void *origv, con
     struct XbpModel *e = NULL;
     int k;
 
+    xblaChrDebugNode(obj);   /* D942: GE_XBCHRRIG=1 logs a character's rig once */
     if (!obj || !xbpEnabled())
         return NULL;
     xbpRebindOnStageChange();
