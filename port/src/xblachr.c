@@ -27,6 +27,7 @@
 #include "xblaprops.h"
 #include "game/player.h"
 #include "xblapics.h"
+#include "game/model.h"
 
 extern float fabsf(float);
 extern int snprintf(char *, size_t, const char *, ...);
@@ -571,6 +572,8 @@ struct XbcBody {
     int mtxused[XBC_MAXMTX];
     const char *name;
     int logged;
+    int ishead;                /* D945: a separate head, rigid */
+    Gfx *headlist;
 };
 
 static struct XbcBody s_bodies[XBC_MAXBODIES];
@@ -925,6 +928,166 @@ static Gfx *drawBody(struct XbcBody *e, const Model *model)
     return list;
 }
 
+
+/* D945, Dab GEBEAN_HEAD (ge-bean.md "The mesh", "Heads"): a separate head is
+ * rigid - one matrix (the head model's own), vertices in the Bean head file's
+ * own space (origin at the neck joint, the file standing as it is) at Dab's
+ * head scale 0.213; drawn on the head model's first list node, its other
+ * nodes (glasses, hats, a second hair: Bean's head has them) nothing. Built
+ * once into the arena (a static list). Bond's heads have no Bean file (Dab
+ * leaves them out) and stay GoldenEye's. */
+static Gfx *buildHead(const char *filename, Gfx mtxcmd, int *outtris)
+{
+    const char *files = xblaDumpFiles();
+    char dir[64], path[512];
+    struct XbCaff c;
+    struct XbMesh m;
+    uint32_t t;
+    size_t len;
+    int k, ntex = 0, ntri = 0, pic, ncmd = 0, n = 0;
+    float maxuv = 0.0f;
+    double uvs;
+    void *stand[64];
+    Gfx *g = NULL;
+    Vtx *vtx = NULL;
+
+    *outtris = 0;
+    if (!files || !filename || filename[0] != 'C' || (len = strlen(filename)) < 3 || len - 2 >= sizeof(dir))
+        return NULL;
+    for (k = 0; k < (int)len - 2; k++)
+        dir[k] = (char)((filename[1 + k] >= 'A' && filename[1 + k] <= 'Z') ? filename[1 + k] + 32 : filename[1 + k]);
+    dir[len - 2] = 0;
+    snprintf(path, sizeof(path), "%s/new/head/%s/default.bin", files, dir);
+    memset(&c, 0, sizeof(c));
+    memset(&m, 0, sizeof(m));
+    if (!xbcaffOpen(&c, path))
+        return NULL;
+    if (!xbmeshBuild(&m, &c, 1.0, XBMESH_MODEL) || m.n == 0)
+        goto out;
+    for (t = 0; t < m.n; t++)
+        for (k = 0; k < 3; k++) {
+            const float a0 = m.uv[t][k][0] < 0 ? -m.uv[t][k][0] : m.uv[t][k][0];
+            const float a1 = m.uv[t][k][1] < 0 ? -m.uv[t][k][1] : m.uv[t][k][1];
+            maxuv = a0 > maxuv ? a0 : maxuv;
+            maxuv = a1 > maxuv ? a1 : maxuv;
+        }
+    uvs = maxuv <= 16500.0f ? 16384.0 : 32768.0;
+    {
+        struct XbTex tx;
+        uint32_t cur = 0;
+        while (ntex < 64 && xbtexNext(&c, &cur, &tx)) {
+            struct XblaPic pic2;
+            stand[ntex] = xblaPicFromTex(&tx, 0, 0, &pic2) ? pic2.stand : NULL;
+            ntex++;
+        }
+    }
+    for (t = 0; t < m.n; t++)
+        ntri += m.tex[t] >= 0 && m.tex[t] < ntex && stand[m.tex[t]] != NULL;
+    vtx = (Vtx *)xblaArenaAlloc(sizeof(Vtx) * ((size_t)ntri * 3 + 1));
+    g = (Gfx *)xblaArenaAlloc(sizeof(Gfx) * ((size_t)ntri * 2 + (size_t)ntex * 8 + 16));
+    if (!vtx || !g) {
+        g = NULL;
+        goto out;
+    }
+    g[ncmd++] = mtxcmd;
+    gDPPipeSync(&g[ncmd++]);
+    gDPSetCombineMode(&g[ncmd++], G_CC_MODULATERGBA, G_CC_PASS2);
+    gDPSetTextureLOD(&g[ncmd++], G_TL_TILE);
+    gSPTexture(&g[ncmd++], 0xFFFF, 0xFFFF, 0, G_TX_RENDERTILE, G_ON);
+    for (pic = 0; pic < ntex; pic++) {
+        int first = n, s;
+        for (t = 0; t < m.n; t++) {
+            int v;
+            if (m.tex[t] != pic || !stand[pic])
+                continue;
+            for (v = 0; v < 3; v++, n++) {
+                Vtx *o = &vtx[n];
+                const float su = (float)(m.uv[t][v][0] / uvs) * 1024.0f, sv = (float)(m.uv[t][v][1] / uvs) * 1024.0f;
+                for (k = 0; k < 3; k++) {
+                    const float p = m.pos[t][v][k] * XBC_HEAD_SCALE;
+                    o->v.ob[k] = (int16_t)(p < -32768.0f ? -32768.0f : p > 32767.0f ? 32767.0f : p);
+                }
+                o->v.flag = 0;
+                o->v.tc[0] = (int16_t)(su < -32768.0f ? -32768.0f : su > 32767.0f ? 32767.0f : su);
+                o->v.tc[1] = (int16_t)(sv < -32768.0f ? -32768.0f : sv > 32767.0f ? 32767.0f : sv);
+                o->v.cn[0] = o->v.cn[1] = o->v.cn[2] = o->v.cn[3] = 0xff;
+            }
+        }
+        if (n == first)
+            continue;
+        gDPPipeSync(&g[ncmd++]);
+        {
+            Gfx tmp[8], *tg = tmp, *qq;
+            gDPLoadTextureBlock(tg++, stand[pic], G_IM_FMT_RGBA, G_IM_SIZ_16b, 32, 32, 0,
+                                G_TX_WRAP, G_TX_WRAP, 5, 5, G_TX_NOLOD, G_TX_NOLOD);
+            for (qq = tmp; qq < tg; qq++)
+                g[ncmd++] = *qq;
+        }
+        for (s = first; s < n; s += XBC_BATCH) {
+            const int cnt = n - s < XBC_BATCH ? n - s : XBC_BATCH;
+            int tt;
+            gSPVertex(&g[ncmd++], &vtx[s], cnt, 0);   /* arena: the raw pointer (D946) */
+            for (tt = 0; tt + 3 <= cnt; tt += 3)
+                gSP1Triangle(&g[ncmd++], tt, tt + 1, tt + 2, 0);
+        }
+    }
+    gSPEndDisplayList(&g[ncmd++]);
+    *outtris = ntri;
+    sysLogPrintf(LOG_NOTE, "xblachr: %s <- head/%s: %d triangles, rigid at scale %.3f, uv 1/%.0f (D945)",
+                 filename, dir, ntri, (double)XBC_HEAD_SCALE, uvs);
+out:
+    xbmeshFree(&m);
+    xbcaffFree(&c);
+    return g;
+}
+
+/* D945: a grafted head's node - Bean's head (rigid) on the first head node
+ * drawn of each draw, nothing on the head's others; NULL (GoldenEye's own
+ * head) when the head has no Bean file */
+static void *headNodeGdl(const Model *model, const void *hh, const void *origv, const void *base, Gfx *empty)
+{
+    struct XbcBody *e = NULL;
+    static const void *lastHead;
+    static uintptr_t lastHeadKey;
+    uintptr_t key;
+    int i, bi;
+    Gfx cmd;
+
+    if (!hh)
+        return NULL;
+    for (i = 0; i < s_nbodies; i++)
+        if (s_bodies[i].obj == hh) {
+            e = &s_bodies[i];
+            break;
+        }
+    if (!e) {
+        if ((bi = bodyIndexOf(hh)) < 0 || s_nbodies >= XBC_MAXBODIES)
+            return NULL;
+        e = &s_bodies[s_nbodies++];
+        memset(e, 0, sizeof(*e));
+        e->obj = hh;
+        e->name = c_item_entries[bi].filename;
+        e->ishead = 1;
+    }
+    if (e->state == 0) {
+        int nt = 0;
+        e->state = -1;
+        if (listMtx(resolveList(origv, base), &cmd) >= 0 && (e->headlist = buildHead(e->name, cmd, &nt)) != NULL) {
+            gSPEndDisplayList(&empty[0]);
+            e->state = 1;
+        }
+    }
+    if (e->state != 1)
+        return NULL;
+    key = ((uintptr_t)g_GfxActiveBufferIndex << 1) ^ (uintptr_t)g_CurrentPlayer;
+    if (model != lastHead || key != lastHeadKey) {
+        lastHead = model;
+        lastHeadKey = key;
+        return e->headlist;
+    }
+    return empty;
+}
+
 void *xblaChrNodeGdl(const void *modelv, const void *nodev, const void *origv, const void *base)
 {
     const Model *model = (const Model *)modelv;
@@ -937,6 +1100,18 @@ void *xblaChrNodeGdl(const void *modelv, const void *nodev, const void *origv, c
 
     if (!model || !model->obj || !charsWanted())
         return NULL;
+    /* D945: a node under the head placeholder (opcode HEAD) belongs to the
+     * head GoldenEye grafts onto the body (modelAttachHead): the head's own
+     * header is in the placeholder's rwdata */
+    {
+        const ModelNode *up;
+        for (up = node ? node->Parent : NULL; up; up = up->Parent)
+            if ((up->Opcode & 0xff) == MODELNODE_OPCODE_HEAD)
+                break;
+        if (up)
+            return headNodeGdl(model, (const void *)((union ModelRwData *)modelGetNodeRwData((Model *)model, (ModelNode *)up))->HeadPlaceholder.ModelFileHeader,
+                               origv, base, empty);
+    }
     for (i = 0; i < s_nbodies; i++)
         if (s_bodies[i].obj == model->obj) {
             e = &s_bodies[i];
@@ -954,7 +1129,9 @@ void *xblaChrNodeGdl(const void *modelv, const void *nodev, const void *origv, c
     orig = resolveList(origv, base);
     mtx = listMtx(orig, &cmd);
     if (e->state == 0) {
+        int nt = 0;
         e->state = -1;
+        (void)nt;
         if (mtx >= 0 && buildBody(e, e->name, cmd)) {
             gSPEndDisplayList(&empty[0]);
             e->state = 1;
@@ -962,6 +1139,7 @@ void *xblaChrNodeGdl(const void *modelv, const void *nodev, const void *origv, c
     }
     if (e->state != 1)
         return NULL;
+
     /* the neck's own lists stay where Bean's head is left out */
     if (!e->hashead && mtx == e->neckmtx)
         return (void *)origv;

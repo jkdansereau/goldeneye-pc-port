@@ -537,3 +537,5 @@ D941,?,Walker gives every vertex its four bones (palette + remap) and weights (C
 D942,OPEN,"Bean pose bone names from the walker (asset 2's SKEL_/BEAN_ strings; C + mesh.py) and GoldenEye's character rig (Dab beanRigFromModel on the header/group tree,…",DONE (camguard / spicebond rigs complete; Natalya vs Dab's numbers owed)
 D943,OPEN,Character fit (Dab beanFitRig / beanFitBranch / beanFitPalette):,DONE (camguard / spicebond fit into the star pose; scale 0.216 vs Dab's 0.2130 open)
 D944,OPEN,"HD character bodies drawn skinned on the CPU (Dab's blended up-to-3-bone skin onto GoldenEye's pose, in the base joint's space, ring-buffered in the XBLA arena…","PART (Jungle smoke: camguard / spicebond skinned, compact; by eye owed)"
+D945,OPEN,"HD character heads (rigid, Dab GEBEAN_HEAD), including those GoldenEye grafts onto bodies (head-placeholder subtree; D944 had drawn them empty), behind GE_XBCH…",PART (Jungle: 3 heads built; by eye owed)
+D946,FIXED,"XBLA sky (D930) referenced its arena vertices / lists through osVirtualToPhysical, which truncates pointers >= 4 GiB:",FIXED (Surface rc 0; sky by eye owed)

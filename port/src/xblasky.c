@@ -136,7 +136,7 @@ static int buildList(struct XSkyList *l, const struct XbMesh *m, int tex, float 
     for (first = 0; first < nv; first += XSKY_BATCH) {
         const int c = nv - first < XSKY_BATCH ? nv - first : XSKY_BATCH;
         int t;
-        gSPVertex(g++, osVirtualToPhysical(&vtx[first]), c, 0);
+        gSPVertex(g++, &vtx[first], c, 0);   /* arena memory: the raw pointer (D946) */
         for (t = 0; t + 3 <= c; t += 3)
             gSP1Triangle(g++, t, t + 1, t + 2, 0);
     }
@@ -285,7 +285,7 @@ Gfx *xblaSkyRender(Gfx *gdl)
         /* the dome's u wraps round the horizon; nothing else repeats */
         gDPLoadTextureBlock(gdl++, l->stand, G_IM_FMT_RGBA, G_IM_SIZ_16b, 32, 32, 0,
                             i > 0 ? G_TX_CLAMP : G_TX_WRAP, G_TX_CLAMP, 5, 5, G_TX_NOLOD, G_TX_NOLOD);
-        gSPDisplayList(gdl++, osVirtualToPhysical(l->gdl));
+        gSPDisplayList(gdl++, l->gdl);   /* arena memory: the raw pointer (D946) */
     }
     gSPSetGeometryMode(gdl++, G_ZBUFFER);
     gDPPipeSync(gdl++);
