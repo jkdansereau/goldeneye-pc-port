@@ -126,6 +126,7 @@ void xbmeshFree(struct XbMesh *m)
     free(m->pos); free(m->uv); free(m->col); free(m->tex);
     free(m->blend); free(m->draw); free(m->water); free(m->atest);
     free(m->mask); free(m->maskuv); free(m->maskalpha);
+    free(m->draws);
     memset(m, 0, sizeof(*m));
 }
 
@@ -250,6 +251,7 @@ int xbmeshBuild(struct XbMesh *m, const struct XbCaff *c, double uvscale, int fl
     int masktexslot = 0;
     int inst = -1, passblend = 0, secblend = 0, ok = 0;
     int alphatest = 0, alpharef = 0; /* persist across draws (Dab gebean.c:3324-3325) */
+    uint32_t vs = 0;        /* D933: the last vertex shader record (Dab gebean.c:3401-3405) */
     size_t secend = 0;
     long steps = 0;
     /* Dab gebean.c:3521-3538: a level's instancing records (0x21, row-vector
@@ -321,7 +323,8 @@ int xbmeshBuild(struct XbMesh *m, const struct XbCaff *c, double uvscale, int fl
     }
     for (pass = model ? 1 : 0; pass < 2; pass++) {
     vb = 0; tex = -1; masktex = -1; masktexslot = 0; inst = -1;
-    passblend = secblend = 0; secend = 0; alphatest = alpharef = 0; steps = 0; numinsts = 0;
+    passblend = secblend = 0; secend = 0; alphatest = alpharef = 0; steps = 0; numinsts = 0; vs = 0;
+    m->ndraws = 0;
     pc = 0x24;
     while (pc + 4 <= end && steps < 200000) {
         uint32_t tag = ub(st, pc), size = tag >> 16, typ = (tag >> 8) & 0xff;
@@ -390,6 +393,27 @@ int xbmeshBuild(struct XbMesh *m, const struct XbCaff *c, double uvscale, int fl
                 }
                 h = (h + 1) & hmask;
             }
+        }
+        if (typ == 0x02)
+            vs = size >= 8 ? ub(st, pc + 4) : 0;
+        /* D933: Dab's draw list (gebean.c:3539-3569): a level keeps every
+         * draw (keepparts), a model pieces 0 and 1 */
+        if ((typ == 0x01 || typ == 0x30) && size >= 16
+            && (!model || typ == 0x01 || size < 20 || (int32_t)ub(st, pc + 16) <= 1)) {
+            if (m->ndraws == m->capdraws) {
+                const uint32_t nc = m->capdraws ? m->capdraws * 2 : 256;
+                struct XbDraw *nd = (struct XbDraw *)realloc(m->draws, (size_t)nc * sizeof(*nd));
+                if (!nd)
+                    goto out;
+                m->draws = nd;
+                m->capdraws = nc;
+            }
+            m->draws[m->ndraws].pc = (uint32_t)pc;
+            m->draws[m->ndraws].tex = (tex >= 0 && tex < (int64_t)ti.ntex) ? (int32_t)tex : -1;
+            m->draws[m->ndraws].vs = vs;
+            m->draws[m->ndraws].blend = (uint8_t)(blend != 0);
+            m->draws[m->ndraws].atest = (uint16_t)(alphatest ? 0x100 | alpharef : 0);
+            m->ndraws++;
         }
         if (typ == 0x2e && size >= 12) {
             vb = ub(st, pc + 8);

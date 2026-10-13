@@ -52,6 +52,21 @@ int main(int argc, char **argv)
     dump(argv[3], "mask.i32", m.mask, 4, m.n);
     dump(argv[3], "maskuv.f32", m.maskuv, 24, m.n);
     dump(argv[3], "maskalpha.u8", m.maskalpha, 3, m.n);
+    {
+        /* D933: the draw list as rows of 5 u32 (pc, tex, vs, blend, atest) */
+        uint32_t *rows = (uint32_t *)malloc((m.ndraws ? m.ndraws : 1) * 20);
+        uint32_t i;
+        for (i = 0; rows && i < m.ndraws; i++) {
+            rows[i * 5 + 0] = m.draws[i].pc;
+            rows[i * 5 + 1] = (uint32_t)m.draws[i].tex;
+            rows[i * 5 + 2] = m.draws[i].vs;
+            rows[i * 5 + 3] = m.draws[i].blend;
+            rows[i * 5 + 4] = m.draws[i].atest;
+        }
+        if (rows)
+            dump(argv[3], "drawlist.u32", rows, 20, m.ndraws);
+        free(rows);
+    }
     xbmeshFree(&m);
     xbcaffFree(&c);
     return 0;

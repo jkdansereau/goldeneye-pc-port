@@ -26,8 +26,8 @@ def main():
                                os.path.join(root, 'port', 'src', 'xblacaff.c'), '-lz', '-lm'])
     n = int(subprocess.check_output([exe, bin_, repr(scale), tmp] + ([str(2 | (4 if UV20 else 0))] if MODEL else [])).decode().split()[0])
     rd = lambda nm, dt, shp: np.fromfile(os.path.join(tmp, nm), dt).reshape(shp)
-    water, blends, draws, atests, masks = [], [], [], [], []
-    P, UV, COL, ORD, _ = mesh.xbla_mesh(bin_, draws=draws, uvscale=scale, water=None if MODEL else water, blends=blends, model=MODEL, atests=atests, uv20=UV20, masks=masks)
+    water, blends, draws, atests, masks, drawlist = [], [], [], [], [], []
+    P, UV, COL, ORD, _ = mesh.xbla_mesh(bin_, draws=draws, uvscale=scale, water=None if MODEL else water, blends=blends, model=MODEL, atests=atests, uv20=UV20, masks=masks, drawlist=drawlist)
     cat = lambda L: np.concatenate(L) if L else np.zeros(0)
     W, B, D = cat(water).astype(np.uint8), cat(blends).astype(np.uint8), cat(draws).astype(np.uint32)
     A = cat(atests).astype(np.uint16)
@@ -40,6 +40,10 @@ def main():
         sys.exit(1)
     bad = []
     dp = du = 0
+    # D933: Dab's draw list (pc, picture, vertex shader, blend, alpha test), triangles or not
+    DL = np.fromfile(os.path.join(tmp, 'drawlist.u32'), '<u4').reshape(-1, 5)
+    DLpy = np.array(drawlist, np.int64).reshape(-1, 5).astype(np.uint32)
+    if DL.shape != DLpy.shape or not np.array_equal(DL, DLpy): bad.append('drawlist')
     if n:
         dp = np.abs(rd('pos.f32', '<f4', (n, 3, 3)) - P).max()
         du = np.abs(rd('uv.f32', '<f4', (n, 3, 2)) - UV).max()
@@ -55,8 +59,9 @@ def main():
                                  ('mask.i32', '<i4', (n,), MT)):
             if not np.array_equal(rd(nm, dt, shp), ref):
                 bad.append(nm)
-    print('%s: tris=%d maxdP=%g maxdUV=%g water=%d blend=%d atest=%d mask=%d -> %s' %
+    print('%s: tris=%d maxdP=%g maxdUV=%g water=%d blend=%d atest=%d mask=%d draws=%d vs=%d -> %s' %
           (os.path.basename(os.path.dirname(bin_)), n, dp, du, int(W.sum()), int(B.sum()), int((A != 0).sum()), int((MT >= 0).sum()),
+           len(DL), len(set(DL[:, 2].tolist())) if len(DL) else 0,
            'FAIL ' + ','.join(bad) if bad else 'OK'))
     sys.exit(1 if bad else 0)
 

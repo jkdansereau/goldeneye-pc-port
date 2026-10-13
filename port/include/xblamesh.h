@@ -28,6 +28,19 @@ struct XbMesh {
     float (*maskuv)[3][2];
     uint8_t (*maskalpha)[3];
     uint32_t bufend;       /* .gpu offset past every draw's vertex + index buffer (Dab beanBuffersEnd) */
+    /* D933: every draw record in stream order, as Dab's walk keeps them
+     * (bm->draws: a level all, a model pieces 0 and 1), triangles or not -
+     * the placeholder pictures look along it for their neighbours */
+    struct XbDraw *draws;
+    uint32_t ndraws, capdraws;
+};
+
+struct XbDraw {
+    uint32_t pc;           /* stream offset of the draw record (= XbMesh.draw) */
+    int32_t tex;           /* picture ordinal, -1 none */
+    uint32_t vs;           /* the vertex shader record's word (0x02 +4): draws of one kind share it */
+    uint8_t blend;         /* 1 = blended pass */
+    uint16_t atest;        /* 0 off, else 0x100 | reference */
 };
 
 /* Walk the rendergraph of an opened CAFF. uvscale divides the s16 UVs.

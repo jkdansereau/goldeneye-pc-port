@@ -68,7 +68,10 @@ extern s32 lvlGetCurrentStageToLoad(void);
  * (bg.c levelinfotable): Dam 4.280101153 x 0.23363999 = 1, Facility
  * 0.531318270 x 1.20648 = 0.6410249. Every row agrees with 1 / the offline
  * fit (tools_pc/xbla/xbla_levels.csv) to 0.07%; each passes xblevelcheck.py
- * --scale. Stage = the decomp's LEVELID (Temple is cryp = LEVELID_EGYPT). */
+ * --scale. Statue, Runway, Jungle, Multi-Temple and Caves have no offline fit
+ * (D932): Dab's row x levelscale, which on every level equals the
+ * levelinfotable's last column / 100. Stage = the decomp's LEVELID (Temple
+ * is cryp = LEVELID_EGYPT; Multi-Temple dish = LEVELID_TEMPLE). */
 static const struct {
     int stage;
     const char *dir;
@@ -78,6 +81,7 @@ static const struct {
 } s_rows[] = {
     { 9, "bunker", 0.2314813f, { 0, 0, 0 }, 256.0 },
     { 20, "silo", 0.2906909f, { 0, 0, 0 }, 512.0 },
+    { 22, "statuepark", 0.0008010045f, { 0, 0, 0 }, 256.0 },
     { 23, "control", 0.8064567f, { 0, 0, 0 }, 256.0 },
     { 24, "archives", 0.5434775f, { 0, 0, 0 }, 256.0 },
     { 25, "train", 0.1953121f, { 0, 0, 0 }, 128.0 },
@@ -90,13 +94,17 @@ static const struct {
     { 32, "temple", 0.2358523f, { 0, 0, 0 }, 1024.0 },
     { 33, "dam", 1.0f, { 0, 0, 0 }, 128.0 },
     { 34, "facility", 0.6410249f, { 0, 0, 0 }, 256.0 },
+    { 35, "runway", 0.04553664f, { 0, 0, 0 }, 256.0 },
     { 36, "surface", 0.2260403f, { 0, 0, 0 }, 256.0 },    /* Surface, Surface 2: one bg (bg_sevx) */
+    { 37, "jungle", 0.06684589f, { 0, 0, 0 }, 1024.0 },
+    { 38, "multitemple", 1.470579f, { 0, 0, 0 }, 1024.0 }, /* Temple (MP), bg_dish */
     { 39, "cavern", 0.1344092f, { 0, 0, 0 }, 256.0 },
     { 41, "cradle", 0.4310432f, { 0, 0, 0 }, 256.0 },
     { 43, "surface", 0.2260403f, { 0, 0, 0 }, 256.0 },
     { 45, "library", 0.3787788f, { 0, 0, 0 }, 1024.0 },   /* Basement, Stack, Library: one bg (bg_ame) */
     { 46, "library", 0.3787788f, { 0, 0, 0 }, 1024.0 },
     { 48, "library", 0.3787788f, { 0, 0, 0 }, 1024.0 },
+    { 50, "caves", 0.1012346f, { 0, 0, 0 }, 1024.0 },     /* Caves (MP), bg_oat */
 };
 
 /* A level's UVs are s16 in 1/N of a repeat. N is written only in the level's
@@ -799,17 +807,39 @@ static int build(int row, u8 *bgname)
             maskUsed[tmask[i]] = 1;
     }
     {
-        struct XbTex tx;
+        struct XbTex tx, *texs = NULL;
         uint32_t cur = 0;
-        int ord = 0;
-        while (xbtexNext(&c, &cur, &tx) && ord < ntex) {
+        int ord = 0, ntexAll = 0;
+        /* D933: every picture header, for the placeholders' neighbours */
+        while (xbtexNext(&c, &cur, &tx))
+            ntexAll++;
+        texs = (struct XbTex *)calloc((size_t)ntexAll + 1, sizeof(*texs));
+        for (cur = 0; texs && ord < ntexAll && xbtexNext(&c, &cur, &texs[ord]); ord++)
+            ;
+        for (ord = 0; texs && ord < ntex && ord < ntexAll; ord++) {
             struct XblaPic pic;
+            int ph, sub = -1, got;
+            uint32_t paint = 0;
             /* Dab beanTexBlendedOnly: every draw of it blended (glass panes
              * not excluded: no glass-overlay test here; a pane has alpha of
              * its own, which the key refuses) */
             /* a mask picture only some draw's second (D925) loads too, not
              * blended-only (Dab beanTexBlendedOnly counts the draws' own) */
-            if ((blendAny[ord] || maskUsed[ord]) && xblaPicFromTex(&tx, blendAny[ord] && blendAll[ord], 1, &pic)) {
+            if (!blendAny[ord] && !maskUsed[ord])
+                continue;
+            /* D933: Rare's magenta placeholder takes a neighbour's picture or
+             * is painted (Dab beanBindTexture :4727-4752) */
+            ph = xblaPicPlaceholder(m.draws, m.ndraws, texs, ntexAll, ord, &sub, &paint);
+            if (ph && sub >= 0)
+                sysLogPrintf(LOG_NOTE, "xblalevel: %s: picture %d (%s) is the release's magenta placeholder, drawn with its neighbour %d (D933)",
+                             s_rows[row].dir, ord, texs[ord].name, sub);
+            else if (ph)
+                sysLogPrintf(LOG_NOTE, "xblalevel: %s: picture %d (%s) is the release's magenta placeholder, painted %06x (D933)",
+                             s_rows[row].dir, ord, texs[ord].name, (unsigned)paint);
+            got = ph ? xblaPicFromTexEx(&texs[ord], sub >= 0 ? &texs[sub] : NULL, sub >= 0 ? -1 : (int32_t)paint,
+                                        blendAny[ord] && blendAll[ord], 1, &pic)
+                     : xblaPicFromTex(&texs[ord], blendAny[ord] && blendAll[ord], 1, &pic);
+            if (got) {
                 stand[ord] = pic.stand;
                 alpha[ord] = pic.cls != XBLAPIC_OPAQUE;
                 soft[ord] = pic.cls == XBLAPIC_BLEND;
@@ -818,8 +848,8 @@ static int build(int row, u8 *bgname)
                 edgeLast[ord] = pic.edgeLast;
                 nkeyed += pic.keyed;
             }
-            ord++;
         }
+        free(texs);
     }
     /* D925, Dab gebean.c:11020-11036 + :11106-11115: an alpha-tested draw of
      * two pictures, one solid and one with alpha: the one with alpha is what

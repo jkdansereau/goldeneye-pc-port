@@ -35,4 +35,19 @@ int xblaPicFromTex(const struct XbTex *t, int blendedOnly, int flip, struct Xbla
  * them; not the CAFF file index). */
 int xblaPicLoad(const struct XbCaff *c, int ord, int blendedOnly, int flip, struct XblaPic *out);
 
+/* D933: picture t bound with src's pixels in its place (NULL: its own) and,
+ * when paint >= 0, every texel's RGB painted 0xRRGGBB (alpha kept); the key
+ * (blendedOnly) is t's own (Dab beanBindTexture :4727-4752). */
+int xblaPicFromTexEx(const struct XbTex *t, const struct XbTex *src, int32_t paint, int blendedOnly, int flip,
+                     struct XblaPic *out);
+
+/* D933, Dab beanTexIsPlaceholder / beanPlaceholderStandIn /
+ * beanPlaceholderColour (gebean.c:4321-4498): 1 when picture ordinal `ord`
+ * of `texs` (ntex, enumeration order) is Rare's flat magenta stand-in; then
+ * *standin is the ordinal whose picture it takes, or -1 and *paint the colour
+ * it is painted. `d` is the file's draw list (XbMesh.draws). */
+struct XbDraw;
+int xblaPicPlaceholder(const struct XbDraw *d, uint32_t nd, const struct XbTex *texs, int ntex, int ord,
+                       int *standin, uint32_t *paint);
+
 #endif

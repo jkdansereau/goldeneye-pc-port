@@ -8,12 +8,32 @@
 #include "texpack.h"
 #include "xblapics.h"
 #include "xblatexfix.h"
+#include "xblamesh.h"
 
 /* The N64 include/stdlib.h shadows the host one here (see pngread.c). */
 extern void free(void *ptr);
+extern void *calloc(size_t n, size_t sz);
 extern void *xblaArenaAlloc(size_t n);   /* xblaarena.c: >= 4 GiB, GBI-safe */
 
+static int picFrom(const struct XbTex *t, const struct XbTex *src, int32_t paint, int blendedOnly, int flip,
+                   struct XblaPic *out);
+
 int xblaPicFromTex(const struct XbTex *t, int blendedOnly, int flip, struct XblaPic *out)
+{
+    return picFrom(t, NULL, -1, blendedOnly, flip, out);
+}
+
+int xblaPicFromTexEx(const struct XbTex *t, const struct XbTex *src, int32_t paint, int blendedOnly, int flip,
+                     struct XblaPic *out)
+{
+    return picFrom(t, src, paint, blendedOnly, flip, out);
+}
+
+/* D933: picture t's pixels, or src's in its place (a placeholder's stand-in);
+ * paint >= 0 paints every texel's RGB 0xRRGGBB, alpha kept (Dab
+ * beanBindTexture :4727-4752: replaced, then painted, then keyed) */
+static int picFrom(const struct XbTex *t, const struct XbTex *src, int32_t paint, int blendedOnly, int flip,
+                   struct XblaPic *out)
 {
     uint8_t *px;
     uint16_t *standin;
@@ -22,6 +42,8 @@ int xblaPicFromTex(const struct XbTex *t, int blendedOnly, int flip, struct Xbla
     int tn, k, x, y;
 
     memset(out, 0, sizeof(*out));
+    if (src)
+        t = src;
     if (!t->gpu)
         return 0;
     px = xbtexDecode(t->gpu, t->gpulen, t->fmt, t->w, t->h, t->swap, t->mips);
@@ -32,6 +54,12 @@ int xblaPicFromTex(const struct XbTex *t, int blendedOnly, int flip, struct Xbla
 
     /* Dab gebean.c: the bleed at decode (:4299), then the key at bind (:4754) */
     xbtfBleedCutout(px, (uint32_t)t->w, (uint32_t)t->h);
+    if (paint >= 0)
+        for (q = 0; q < (size_t)t->w * (size_t)t->h; q++) {
+            px[4 * q + 0] = (uint8_t)(paint >> 16);
+            px[4 * q + 1] = (uint8_t)(paint >> 8);
+            px[4 * q + 2] = (uint8_t)paint;
+        }
     if (blendedOnly)
         out->keyed = xbtfKeyStencil(px, (int32_t)t->w, (int32_t)t->h);
     if (flip) {
@@ -85,4 +113,163 @@ int xblaPicLoad(const struct XbCaff *c, int ord, int blendedOnly, int flip, stru
         if (at++ == ord)
             return xblaPicFromTex(&t, blendedOnly, flip, out);
     return 0;
+}
+
+/* ---------------------------------------------------------------------------
+ * D933, Dab gebean.c:4321-4498: Rare's stand-in for art that was never made -
+ * a flat magenta square of 16 texels or fewer a side, which the unfinished
+ * release draws as it is (Jungle's fronds, five of Aztec's pictures, two of
+ * Depot's). A cut-out one takes a real cut-out neighbour's picture; anything
+ * else is painted the mean colour of its neighbours' pictures (grey with
+ * none). A neighbour is a draw before or after one of its own under the same
+ * vertex shader (the same kind of surface).
+ * ------------------------------------------------------------------------- */
+struct PicFacts { uint8_t done, ph, clear, ok; uint64_t sum[3], cnt; };
+
+static const struct PicFacts *facts(struct PicFacts *f, const struct XbTex *texs, int ord)
+{
+    struct PicFacts *x = &f[ord];
+    const struct XbTex *t = &texs[ord];
+    uint8_t *px;
+    size_t n, i, mag = 0;
+
+    if (x->done)
+        return x;
+    x->done = 1;
+    if (!t->gpu || (px = xbtexDecode(t->gpu, t->gpulen, t->fmt, t->w, t->h, t->swap, t->mips)) == NULL)
+        return x;
+    x->ok = 1;
+    xbtfBleedCutout(px, (uint32_t)t->w, (uint32_t)t->h);   /* as Dab's beanDecodeTexture */
+    n = (size_t)t->w * (size_t)t->h;
+    for (i = 0; i < n; i++) {
+        const int r = px[i * 4], g = px[i * 4 + 1], b = px[i * 4 + 2], a = px[i * 4 + 3];
+        mag += r >= g + 0x40 && b >= g + 0x40 && (r > b ? r - b : b - r) < 0x30;
+        x->clear |= a < 0x80;
+        if (a >= 0x80) {
+            x->sum[0] += (uint64_t)r;
+            x->sum[1] += (uint64_t)g;
+            x->sum[2] += (uint64_t)b;
+            x->cnt++;
+        }
+    }
+    x->ph = t->w > 0 && t->h > 0 && t->w <= 16 && t->h <= 16 && mag * 10 >= n * 9;
+    free(px);
+    return x;
+}
+
+/* Dab beanPlaceholderStandIn */
+static int standIn(const struct XbDraw *d, uint32_t nd, const struct XbTex *texs, int ntex,
+                   struct PicFacts *f, int t, int borrow)
+{
+    int best = -1, tested = 1, blended = 1, dir;
+    int64_t bestdist = INT64_MAX, di, k;
+
+    for (di = 0; di < (int64_t)nd; di++)
+        if (d[di].tex == t) {
+            tested &= d[di].atest != 0;
+            blended &= d[di].blend != 0;
+        }
+    /* a blended placeholder takes the stand-in of the placeholder drawn
+     * nearest it (Aztec's 53 by its 47) */
+    if (!tested && blended && borrow) {
+        for (di = 0; di < (int64_t)nd; di++) {
+            if (d[di].tex != t)
+                continue;
+            for (k = 0; k < (int64_t)nd; k++) {
+                const int ot = d[k].tex;
+                const int64_t dist = k > di ? k - di : di - k;
+                int st;
+                if (ot == t || ot < 0 || ot >= ntex || dist >= bestdist || !d[k].atest)
+                    continue;
+                if (facts(f, texs, ot)->ph && (st = standIn(d, nd, texs, ntex, f, ot, 0)) >= 0) {
+                    best = st;
+                    bestdist = dist;
+                }
+            }
+        }
+        return best;
+    }
+    if (!tested)
+        return -1;
+    for (di = 0; di < (int64_t)nd; di++) {
+        if (d[di].tex != t)
+            continue;
+        for (dir = -1; dir <= 1; dir += 2) {
+            for (k = di + dir; k >= 0 && k < (int64_t)nd && d[k].vs == d[di].vs; k += dir) {
+                const int nt = d[k].tex;
+                const int64_t dist = k > di ? k - di : di - k;
+                const struct PicFacts *x;
+                if (nt == t || nt < 0 || nt >= ntex || !d[k].atest || dist >= bestdist)
+                    continue;
+                x = facts(f, texs, nt);
+                if (x->ok && !x->ph && x->clear) {
+                    best = nt;
+                    bestdist = dist;
+                    break;
+                }
+            }
+        }
+    }
+    return best;
+}
+
+/* Dab beanPlaceholderColour */
+static uint32_t paintOf(const struct XbDraw *d, uint32_t nd, const struct XbTex *texs, int ntex,
+                        struct PicFacts *f, int t)
+{
+    uint64_t sum[3] = { 0, 0, 0 }, cnt = 0;
+    uint8_t *used = (uint8_t *)calloc((size_t)ntex + 1, 1);
+    int64_t di, k;
+    int dir;
+
+    if (!used)
+        return 0x808080;
+    for (di = 0; di < (int64_t)nd; di++) {
+        if (d[di].tex != t)
+            continue;
+        for (dir = -1; dir <= 1; dir += 2) {
+            for (k = di + dir; k >= 0 && k < (int64_t)nd && d[k].vs == d[di].vs; k += dir) {
+                const int nt = d[k].tex;
+                const struct PicFacts *x;
+                if (nt == t || nt < 0 || nt >= ntex || used[nt])
+                    continue;
+                used[nt] = 1;
+                x = facts(f, texs, nt);
+                if (x->ok && !x->ph) {
+                    sum[0] += x->sum[0];
+                    sum[1] += x->sum[1];
+                    sum[2] += x->sum[2];
+                    cnt += x->cnt;
+                    break;
+                }
+            }
+        }
+    }
+    free(used);
+    if (!cnt)
+        return 0x808080;
+    return (uint32_t)(sum[0] / cnt) << 16 | (uint32_t)(sum[1] / cnt) << 8 | (uint32_t)(sum[2] / cnt);
+}
+
+int xblaPicPlaceholder(const struct XbDraw *d, uint32_t nd, const struct XbTex *texs, int ntex, int ord,
+                       int *standin, uint32_t *paint)
+{
+    struct PicFacts *f;
+    int ph;
+
+    *standin = -1;
+    *paint = 0;
+    if (ord < 0 || ord >= ntex || texs[ord].w > 16 || texs[ord].h > 16)
+        return 0;
+    f = (struct PicFacts *)calloc((size_t)ntex, sizeof(*f));
+    if (!f)
+        return 0;
+    ph = facts(f, texs, ord)->ph;
+    if (ph) {
+        *standin = standIn(d, nd, texs, ntex, f, ord, 1);
+        if (*standin < 0)
+            *paint = paintOf(d, nd, texs, ntex, f, ord);
+    }
+    free(f);
+    return ph;
 }

@@ -121,7 +121,8 @@ def _stream_insts(st, end):
     return treevbs
 
 
-def xbla_mesh(path, draws=None, uvscale=1024, water=None, blends=None, model=False, atests=None, uv20=False, masks=None):
+def xbla_mesh(path, draws=None, uvscale=1024, water=None, blends=None, model=False, atests=None, uv20=False, masks=None,
+              drawlist=None):
     """Rendergraph walk (same as xbla_spatial.xbla_triangles) but also returns UV + colour per vertex.
     Returns P[N,3,3] f64, UV[N,3,2] f64 (units of one texture repeat), COL[N,3,4] u8 (RGBA), ORD[N].
     With a `water` list, stride-36 draws are decoded too (Dab's ge-bean.md: a level's
@@ -146,6 +147,7 @@ def xbla_mesh(path, draws=None, uvscale=1024, water=None, blends=None, model=Fal
     passblend = 0; secend = 0; secblend = 0   # Dab gebean.c:3321-3358
     alphatest = 0; alpharef = 0   # persist across draws (gebean.c:3324-3325)
     masktex = -1; maskslot = 0    # the material's other picture (gebean.c:3466-3477, D925)
+    vs = 0                        # D933: the last vertex shader record (gebean.c:3401-3405)
     outP, outU, outC, outO = [], [], [], []
     cache = {}
 
@@ -212,6 +214,11 @@ def xbla_mesh(path, draws=None, uvscale=1024, water=None, blends=None, model=Fal
                 insts.append(np.frombuffer(st, '>f4', count=16, offset=pc + 16).astype(np.float32))
                 inst = len(insts) - 1
         elif typ == 0x25: inst = -1
+        if typ == 0x02: vs = ub(st, pc + 4) if size >= 8 else 0
+        if (drawlist is not None and typ in (0x01, 0x30) and size >= 16
+                and (not model or typ == 0x01 or size < 20 or struct.unpack('>i', st[pc + 16:pc + 20])[0] <= 1)):
+            # D933: Dab's draw list (gebean.c:3539-3569): (pc, picture, vertex shader, blend, alpha test)
+            drawlist.append((pc, tex if 0 <= tex < ntex else -1, vs, int(bool(blend)), 0x100 | alpharef if alphatest else 0))
         if typ == 0x2e and size >= 12: vb = ub(st, pc + 8)
         elif typ == 0x2d and size >= 20:
             cnt = (size - 12) // 8
