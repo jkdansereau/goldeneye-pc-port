@@ -508,3 +508,4 @@ D912,OPEN,XBLA mountain patchwork:,OPEN (fix 797b6d16; maintainer:
 D913,OPEN,XBLA HD props: Dab's rigid whole-model replacement at runtime; one #ifdef PORT draw hook in modelRenderNodeDl swaps the node's list for the HD list (Rule-2 sig…,OPEN (prototype; maintainer by-eye owed)
 D914,OPEN,XBLA shared material layer in C —,OPEN (host oracles pass; runtime rooms = plan step 6)
 D915,OPEN,XBLA HD props on the shared material layer; N64 translucent Secondary lists left drawing over HD props (fix WIP).,OPEN (M1 by-eye passed except some crate labels black; Secondary fix unbuilt)
+D916,FIXED,"XBLA every-room stage made every chr in the view cone ""on screen"":",FIXED (inert off-route; maintainer re-test owed)

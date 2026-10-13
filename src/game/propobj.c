@@ -13710,7 +13710,15 @@ bool posIsOnScreen(PropRecord *prop, coord3d *pos, f32 arg2, bool arg3)
 
     while (roomnum >= 0)
     {
+#ifdef PORT
+        /* D916: chrs and players ask the portal walk on an XBLA stage (Dab
+         * func0f08e8ac); objects keep the drawn set. Identity off the stage. */
+        extern u8 portBgRoomWalkSeen(s32 roomID);
+        if (((prop->type == PROP_TYPE_CHR || prop->type == PROP_TYPE_VIEWER)
+                ? portBgRoomWalkSeen(roomnum) : getROOMID_isRendered(roomnum)) != 0)
+#else
         if (getROOMID_isRendered(roomnum) != 0)
+#endif
         {
             if (fogPositionIsVisibleThroughFog(pos, arg2) && (!arg3 || sub_GAME_7F054C58(pos, arg2)))
             {

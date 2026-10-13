@@ -2332,6 +2332,22 @@ u8 getROOMID_isRendered(s32 roomID)
     return g_BgRoomInfo[roomID].room_rendered;
 }
 
+#ifdef PORT
+/* D916 (Dab bgRoomIsPortalVisible / g_BgPortalSeen): on an XBLA stage D909
+ * adds every room to the draw list, which also made every chr in the view
+ * cone count as on screen (Facility: the 600-entry ModelHitEntry pool ran
+ * out, a guard's field_20 stayed NULL and chrTestHit faulted). The rooms the
+ * ordinary portal walk reached are noted before D909 adds the rest; chrs and
+ * players ask this instead. Without the stage marker it is
+ * getROOMID_isRendered. */
+static u8 s_XbWalkSeen[MAXROOMCOUNT];
+
+u8 portBgRoomWalkSeen(s32 roomID)
+{
+    return portXblaRoomsActive() ? s_XbWalkSeen[roomID] : g_BgRoomInfo[roomID].room_rendered;
+}
+#endif
+
 
 /*
  * Return butflags1 (confirmed u8)
@@ -5014,6 +5030,10 @@ void bgDetermineVisibleRooms(void)
      * the stage's xbla-rooms marker. */
     if (portXblaRoomsActive())
     {
+        /* D916: what the walk reached, before every room is added */
+        for (var_s0 = 0; var_s0 < MAXROOMCOUNT; var_s0++)
+            s_XbWalkSeen[var_s0] = g_BgRoomInfo[var_s0].room_rendered;
+
         xrmCam = bondviewGetCurrentPlayersPosition();
         for (var_s0 = 1; var_s0 < g_MaxNumRooms; var_s0++)
         {
