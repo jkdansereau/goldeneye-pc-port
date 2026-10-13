@@ -34,6 +34,10 @@ struct XbMesh {
  * shaders fetch one there: Dab gebean.c beanShaderUv20, xblaprops.c) */
 #define XBMESH_UV20 4
 int xbmeshBuild(struct XbMesh *m, const struct XbCaff *c, double uvscale, int flags);
+/* Dab gebean.c beanShaderUv20 (:3052): 1 when the file's own vertex shaders
+ * (the .gpu past `end`, XbMesh.bufend) fetch a UV, and no colour, at dword 4
+ * of a stride 20 vertex; then walk again with XBMESH_UV20 */
+int xbmeshShaderUv20(const struct XbCaff *c, uint32_t end);
 void xbmeshFree(struct XbMesh *m);
 
 #endif

@@ -702,6 +702,13 @@ static int build(int row, u8 *bgname)
     }
     if (!xbmeshBuild(&m, &c, uvScaleOf(&c, s_rows[row].uvscale, s_rows[row].dir), XBMESH_WATER) || m.n == 0)
         goto out;
+    /* D924: a level's stride 20 vertices carry a UV when its shaders say so
+     * (Dab bm->uv20 applies to a level as to any file) */
+    if (xbmeshShaderUv20(&c, m.bufend)) {
+        xbmeshFree(&m);
+        if (!xbmeshBuild(&m, &c, uvScaleOf(&c, s_rows[row].uvscale, s_rows[row].dir), XBMESH_WATER | XBMESH_UV20) || m.n == 0)
+            goto out;
+    }
 
     /* Dab collectTri: the level's triangles at the row's scale and offset */
     tris = (struct XbmTri *)calloc(m.n + 1, sizeof(*tris));

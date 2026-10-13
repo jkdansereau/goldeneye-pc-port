@@ -72,13 +72,14 @@ def xbla_mesh(path, draws=None, uvscale=1024, water=None, blends=None, model=Fal
             stride, off, size = ub(data, desc), ub(data, desc + 8), ub(data, desc + 12)
             ok36 = stride == 36 and water is not None
             okm = model and stride in (16, 20, 24, 28, 32, 36)
-            if (okm or (not model and (stride in (24, 32) or ok36))) and off + size <= len(gpu):
+            # a level's 16/20/28 read as Dab's beanVertex reads any file's (gebean.c:11092, D924)
+            if (okm or (not model and (stride in (16, 20, 24, 28, 32) or ok36))) and off + size <= len(gpu):
                 n = size // stride
                 raw = np.frombuffer(gpu, np.uint8, count=n * stride, offset=off).reshape(n, stride)
                 # model (Dab beanVertex): pos@0; 24 uv@16 col@20; 32 uv@24 col last 4;
                 # 28 uv@24 or col@24 (beanReadVb col28: byte 24 is 0xff on every vertex);
                 # 36 uv@28 col last 4; 20 col@16 no uv (uv20: uv@16 no col); 16 neither
-                if model:
+                if model or stride in (16, 20, 28):
                     p0 = 0
                     col28 = stride == 28 and bool((raw[:, 24] == 0xff).all())
                     u0 = {24: 16, 28: -1 if col28 else 24, 32: 24, 36: 28, 20: 16 if uv20 else -1}.get(stride, -1)

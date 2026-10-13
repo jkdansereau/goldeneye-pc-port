@@ -116,7 +116,7 @@ void xbmeshFree(struct XbMesh *m)
 int xbmeshBuild(struct XbMesh *m, const struct XbCaff *c, double uvscale, int flags)
 {
     const int water = (flags & XBMESH_WATER) != 0, model = (flags & XBMESH_MODEL) != 0;
-    const int uv20 = model && (flags & XBMESH_UV20) != 0;
+    const int uv20 = (flags & XBMESH_UV20) != 0;
     const uint8_t *data, *gpu, *st;
     size_t dlen, glen, slen, o, end, pc, cap2, hmask, h;
     struct XbTex t;
@@ -240,8 +240,10 @@ int xbmeshBuild(struct XbMesh *m, const struct XbCaff *c, double uvscale, int fl
             struct IbRow *row = NULL;
             if ((size_t)vb + 16 <= dlen) {
                 stride = ub(data, vb); voff = ub(data, vb + 8); vsize = ub(data, vb + 12);
+                /* a level's 16/20/28 are read as Dab's beanVertex reads any file's
+                 * (gebean.c:11092, D924); 24/32/36 by the level rules below */
                 if ((model ? (stride == 16 || stride == 20 || stride == 24 || stride == 28 || stride == 32 || stride == 36)
-                           : (stride == 24 || stride == 32 || (stride == 36 && water)))
+                           : (stride == 16 || stride == 20 || stride == 24 || stride == 28 || stride == 32 || (stride == 36 && water)))
                     && (uint64_t)voff + vsize <= glen) {
                     nv = vsize / stride; vok = 1;
                 }
@@ -256,7 +258,7 @@ int xbmeshBuild(struct XbMesh *m, const struct XbCaff *c, double uvscale, int fl
                 /* Dab gebean.c beanReadVb (:2688): a stride 28 vertex has one of
                  * a UV and a colour at +24; a colour's alpha byte is 0xff on
                  * every vertex, a UV's high byte is not */
-                int col28 = model && stride == 28;
+                int col28 = stride == 28;
                 for (q = 0; col28 && q < nv; q++)
                     if (gpu[voff + (size_t)q * 28 + 24] != 0xff)
                         col28 = 0;
@@ -292,10 +294,11 @@ int xbmeshBuild(struct XbMesh *m, const struct XbCaff *c, double uvscale, int fl
                      * uv@24 or colour@24, col28); 36: weights, uv@28, colour last 4;
                      * 20: colour@16, no uv (uv20: uv@16, no colour); 16: neither */
                     uint32_t p0 = (!model && stride == 36) ? 4 : 0;
-                    int u0 = model ? (stride == 24 ? 16 : stride == 28 ? (col28 ? -1 : 24) : stride == 32 ? 24
+                    const int mrule = model || stride == 16 || stride == 20 || stride == 28;
+                    int u0 = mrule ? (stride == 24 ? 16 : stride == 28 ? (col28 ? -1 : 24) : stride == 32 ? 24
                                       : stride == 36 ? 28 : stride == 20 && uv20 ? 16 : -1)
                                    : (stride == 36 ? 20 : 16);
-                    int c0 = model ? (stride == 24 ? 20 : stride == 32 || stride == 36 ? (int)stride - 4
+                    int c0 = mrule ? (stride == 24 ? 20 : stride == 32 || stride == 36 ? (int)stride - 4
                                       : stride == 28 ? (col28 ? 24 : -1) : stride == 20 && !uv20 ? 16 : -1)
                                    : (int)stride - 4;
                     if (tri[i][0] >= nv || tri[i][1] >= nv || tri[i][2] >= nv)
@@ -353,4 +356,32 @@ out:
     if (!ok)
         xbmeshFree(m);
     return ok;
+}
+
+/* Dab gebean.c beanShaderUv20() (:3052): whether the file's stride 20 vertices
+ * carry a UV where they usually carry a colour, as its own vertex shaders
+ * fetch them (the saloon car, Escort, ZIL and landmine). Each vertex fetch is
+ * 12 bytes, opcode 0 with bit 19 set; word 1 bits 16-21 name the format (6 =
+ * 8:8:8:8 colour, 25 = 16:16 UV), word 2 the stride and offset in dwords.
+ * A UV fetched at dword 4 of 5 and no colour there. */
+int xbmeshShaderUv20(const struct XbCaff *c, uint32_t end)
+{
+    size_t len = 0, at;
+    const uint8_t *g = xbcaffPool(c, ".gpu", &len);
+    int uv = 0;
+
+    if (!g || end == 0)
+        return 0;
+    for (at = (end + 3) & ~3u; at + 12 <= len; at += 4) {
+        const uint32_t w0 = ((uint32_t)g[at] << 24) | ((uint32_t)g[at + 1] << 16) | ((uint32_t)g[at + 2] << 8) | g[at + 3];
+        const uint32_t w1 = ((uint32_t)g[at + 4] << 24) | ((uint32_t)g[at + 5] << 16) | ((uint32_t)g[at + 6] << 8) | g[at + 7];
+        const uint32_t w2 = ((uint32_t)g[at + 8] << 24) | ((uint32_t)g[at + 9] << 16) | ((uint32_t)g[at + 10] << 8) | g[at + 11];
+        const uint32_t fmt = (w1 >> 16) & 63;
+        if ((w0 & 31) != 0 || !((w0 >> 19) & 1) || (w2 & 0x7fffffffu) != (4u << 8 | 5u))
+            continue;
+        if (fmt == 6)
+            return 0;
+        uv |= fmt == 25;
+    }
+    return uv;
 }
