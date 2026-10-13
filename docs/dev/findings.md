@@ -877,6 +877,7 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D632 | **Exit BSOD 0x119 recurred (2026-10-10) despite D344; the first minidump shows it fires in the kernel's process-exit GPU cleanup (`DXGPROCESS::Destroy` -> `DXGCONTEXT::DestroyContext` -> `VidSchTerminateHwQueue` -> `VidSchiDecrementHwQueueReference`, HAGS on), i.e. on the GL context the port leaves for the kernel to destroy** - `port/fast3d/gfx_sdl2.cpp`, `port/src/video.c`, `port/src/main.c`; full `## D632` entry at file tail | FIX BUILT 2026-10-10 (`fix/d632-exit-teardown`): the atexit handler deletes the GL context and window while the process is alive (only when the render thread parked). Not run-verified (game runs on hold); maintainer exit checks owed |
 | D636 | **Non-CI pack textures ARE fingerprint-keyed: the D617/D620 census only alt-row-swapped explicit-LOD textures, but the game swaps every texture (D149); swapping all gives 203 exact non-CI joins (was 17), and those overrule 30 picture-join picks (near-identical variants on the wrong texnum, e.g. 948/949, 35/36, 284/307)** - `tools_pc/texpack/rice_nonci.py`, `gehd_join.py nonci`, `gehd_join.csv` (+203 rows); full `## D636` entry at file tail | FIXED 2026-10-10 (`feat/texpack-fp`): exact join 256 CI + 203 non-CI = 459 texnums; local pack rebuilt exact-first (511 files) |
 | D637 | **Fingerprint fallback in the loader: a texture with no texture number is keyed by RiceCRC32 over its loaded texels and replaced from `<pack>/fp/GOLDENEYE#crc#fmt#siz...png` - brings in the menu/HUD font (188 glyphs, D635)** - `port/src/texpack.c`, `port/fast3d/gfx_pc.cpp`, `tools_pc/texpack/gehd_build.py --fp`; full `## D637` entry at file tail | BUILT 2026-10-10 (`feat/texpack-fp`); C CRC == Python on 80 ROM glyphs; not run-verified (game runs on hold) |
+| D950 | **XBLA texture importer marked experimental: `xblaInit` does nothing (no `added-content/` folder) unless the ini selects the xbla pack; README section titled experimental. XBLA work parked 2026-10-13.** | FIXED 2026-10-13 (`fix/v070-xbla-experimental`); headless-verified both paths |
 
 Phase 2 replaced the Phase-1 demo loop with the real `mainproc()` on real OS
 threads, compiled GE's real `src/sched.c`, and brought in PD's fast3d software
@@ -22059,3 +22060,20 @@ guide documents `fp/`.
 
 **Not covered yet:** paletted (CI) textures without a texture number (their
 emulator key also carries a palette CRC).
+
+## D950: XBLA texture importer marked experimental - inert unless the ini selects the xbla pack
+
+**Status:** FIXED 2026-10-13 on `fix/v070-xbla-experimental` (off `release/v0.7.0`); port-only.
+Headless-verified: from an empty folder with the pack unset, no `added-content/` folder is created and
+the log says `xbla: experimental importer off`; with `Video.TexturePack=xbla` the folder and its
+`WHAT GOES HERE.txt` are created as before.
+
+**Why.** The maintainer parked the XBLA / Dab parity work on 2026-10-13 and asked that XBLA stay
+experimental, hidden from the UI, in v0.7.0 (state: `docs/dev/XBLA-ROOMS.md` on `proto/xbla-rooms`).
+On `release/v0.7.0` the importer had no settings-menu row, but `xblaInit` created `added-content/` and
+its readme beside the game on every launch, so every player saw it.
+
+**Change.** `xblaInit` (`port/src/xbla.c`) returns before touching the disk unless
+`Video.TexturePack=xbla`. The README section is titled "(experimental)" and says that it is not in the
+settings menu, is switched on in the ini, and may break between builds. Nothing else changes: the
+importer, cache and pack path behave as before once the pack is selected.

@@ -5,7 +5,7 @@
  *
  * A texture pack is a directory of PNG files named <texture-number>.png
  * (e.g. 0234.png), selected by the Video.TexturePack ini option, which is a
- * sub-directory name under data/texpacks/. When a pack is selected, the
+ * mod name: mods/<name>/textures/ (legacy: data/texpacks/<name>/). When a pack is selected, the
  * renderer substitutes the pack's image for the ROM's decompressed texture
  * wherever that texture number is imported (port/fast3d/gfx_pc.cpp
  * import_texture). The game code stays at 1:1 fidelity: the only game-side
@@ -25,8 +25,8 @@
 extern "C" {
 #endif
 
-/* Select the pack directory ("" = packs disabled; "name" = data/texpacks/
- * name/). Safe to call once after configLoad (port/src/main.c). Logs the
+/* Select the pack ("" = packs disabled; "name" = mods/<name>/textures/,
+ * or legacy data/texpacks/<name>/). Safe to call once after configLoad (port/src/main.c). Logs the
  * result. */
 void texpackInit(const char *packName);
 

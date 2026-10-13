@@ -28,6 +28,7 @@
 #include "updatecheck.h"
 #include "fs.h"
 #include "romdata.h"
+#include "xbla.h"
 #include "rommod.h" /* mod-loader M1: --mod <name> */
 #include "dram.h"
 #include "video.h"
@@ -184,7 +185,8 @@ int main(int argc, char **argv)
     configLoad();
     videoApplySteamDeckPreset();
     updateCheckStart();   /* opt-in (Game.CheckUpdates, default off); no-op otherwise */
-    videoTexPackInit();   /* D615: HD texture packs (data/texpacks/<Video.TexturePack>/) */
+    xblaInit();           /* XBLA HD textures: added-content/ -> mods/xbla/textures (only if Video.TexturePack=xbla) */
+    videoTexPackInit();   /* D615: HD texture packs (mods/<Video.TexturePack>/textures/) */
     atexit(portAtExit);   /* persist config + window geometry on clean exit */
 
     /* 1a. D257: Game.AllUnlocked (default OFF; F10 'All unlocked' enables)
