@@ -1176,7 +1176,22 @@ void *xblaChrNodeGdl(const void *modelv, const void *nodev, const void *origv, c
             Gfx *g;
             lastModel = model;
             lastKey = key;
-            g = drawBody(e, model);
+            if (GE_ENVFLAG("GE_XBCHRRIG")) {
+                /* D944 cost: microseconds a skinned draw takes, every 600 draws */
+                static uint64_t total;
+                static uint32_t draws, verts;
+                const uint64_t t0 = sysGetMicroseconds();
+                g = drawBody(e, model);
+                total += sysGetMicroseconds() - t0;
+                verts += (uint32_t)e->nv;
+                if (++draws == 600) {
+                    sysLogPrintf(LOG_NOTE, "xblachr: skinning: %u draws, %.1f us a draw, %.2f us per 1000 vertices",
+                                 draws, (double)total / draws, (double)total * 1000.0 / (verts ? verts : 1));
+                    total = 0;
+                    draws = verts = 0;
+                }
+            } else
+                g = drawBody(e, model);
             return g ? (void *)g : (void *)origv;
         }
     }

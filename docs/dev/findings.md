@@ -22550,7 +22550,9 @@ Fully inert when unset (no read, no print, no behavior change).
 
 **Verified:** build clean; Jungle headless rc 0 with GE_XBCHARS=1 GE_XBCHRRIG=1: `CcamguardZ <- char/camguard: 2776 triangles skinned (Bean's head left out, N64 neck kept), scale 0.2157, uv 1/16384` - first skinned draw in the base joint's space x -144..421 y -410..290 z -402..403 (about 700 tall, head excluded, mid-stride); `CspicebondZ <- char/spicebond: 4480 triangles skinned (Bean's head drawn), uv 1/32768` - y -542..564 (about 1100 tall with the head): compact, nothing flung (a wrong matrix convention scatters by thousands). Off by default: not seen by eye.
 
-**Not yet (owed before it can be on by default):** cut-out / translucent pictures (hair, glasses: drawn under the node's own render mode, no alpha test of their own); separate head files (Dab GEBEAN_HEAD - heads stay N64 on headless bodies); Dab's neck seam work (beanSmoothNeckWeights, the collar under a foreign head, neck filler), sleeves; the knee/elbow look by eye; per-frame cost on the X220; Natalya's rig vs Dab's matrices; the 1.3% scale difference (D943).
+**Cost (GE_XBCHRRIG logs it every 600 draws):** Jungle on the dev box, 142-155 us a body draw, 14 us per 1000 vertices (camguard ~8.3k, spicebond ~13.4k vertices: three per triangle, no sharing) - ten guards in view ~1.5 ms a frame here; the X220 is owed, and skinning each shared vertex once (indexed loads) is the obvious saving (~3x).
+
+**Not yet (owed before it can be on by default):** cut-out / translucent pictures (D947: alpha-tested for now), separate heads (D945), Dab's neck seam work (beanSmoothNeckWeights, the collar under a foreign head, neck filler), sleeves; the knee/elbow look by eye; per-frame cost on the X220; Natalya's rig vs Dab's matrices; the 1.3% scale difference (D943).
 
 ## D945: HD character heads (rigid, Dab GEBEAN_HEAD) - including the heads GoldenEye grafts onto bodies
 
