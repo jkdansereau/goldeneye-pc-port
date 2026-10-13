@@ -30,6 +30,10 @@ float portXblaRoomsFarOwn(void);   /* D910: level's own far pre-raise; 0 if abse
  * fog for the level's own far under the raised one, as G_SETFOGLINE_EXT
  * floats. Returns gdl unchanged unless the far is raised. Gfx * as void *. */
 void *portXblaRoomsFogLine(void *gdl, int min, int max);
+/* D931: the same for geometry drawn at `depth` eye units per unit of the depth
+ * it really stands at (the backdrop, scaled towards the eye); emitted on any
+ * route stage, raised or not. */
+void *portXblaRoomsFogLineAt(void *gdl, int min, int max, float depth);
 int   portXbdbgOn(void);          /* D910 GE_XBDBG probe gate; 0 unless set */
 /* The runtime route (xblalevelgame.c) turns the stage's marker on without a
  * pccg blob; meshdiag < 0 keeps the value set before. */

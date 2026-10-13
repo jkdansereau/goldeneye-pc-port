@@ -523,3 +523,4 @@ D927,FIXED,"XBLA runtime route: 13 more levels (Silo, Control, Archives, Train, 
 D928,FIXED,XBLA route in 2-player split-screen crashed on the first frame:,FIXED (Facility 2P maxSlot 307 / Library 2P 367 run to quit; Dam 1P rc 0)
 D929,FIXED,"XBLA route gains Surface, Surface 2, Bunker, Bunker 2 (Dab table x levelscale, uv 1/256).",FIXED (Surface 2 / Frigate / Dam / Facility 2P / Surface / Bunkers rc 0; Bunkers xbroomdiff picture 0)
 D930,OPEN,XBLA HD route draws the release's own sky over Surface (Dab gebeansky.c:,"DONE (Surface rc 0, sky 2450 + 950 tris; C = Python on the sky file; by-eye owed)"
+D931,FIXED,"XBLA runtime backdrop was placed about the player's model position, not the eye (the M2 ""broken polygons over the sky""):","FIXED (A2 check: Surface 0.29 px, Dam 0.015 px, Bunker 0.011 px on screen, 0 s16 clamps; by-eye owed)"

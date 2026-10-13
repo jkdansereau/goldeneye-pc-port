@@ -144,20 +144,25 @@ float portXblaRoomsFarOwn(void)
  * / w with A = (f + n) / (f - n), B = 2fn / (f - n), which moved the fog. The
  * same fog at every w under the raised A', B' is fm' = fm B / B', fo' = fo + A
  * fm - A' fm'; the floats go out as G_SETFOGLINE_EXT after the s16 pair.
+ *
+ * D931: `depth` is the eye depth something is drawn at per unit of the depth
+ * it really stands at (1 for the rooms; less for the backdrop, drawn scaled
+ * towards the eye, Dab gebeanStageFogLine(k * scale)). Drawn at w' = c w,
+ * z/w' = A' - B' / (c w), so the same fog takes fm' = c fm B / B'. With the
+ * far not raised, A' = A and B' = B. Off the route: nothing emitted.
  */
-void *portXblaRoomsFogLine(void *gdlv, int min, int max)
+static Gfx *fogLineAt(Gfx *gdl, int min, int max, double depth)
 {
-    Gfx *gdl = (Gfx *)gdlv;
     f32 zr[2];
     double n, f, f2, a, b, a2, b2, m, o, m2;
     union { float f; uint32_t u; } fm, fo;
 
-    if (!s_farRaised || max <= min || !portXblaRoomsActive())
+    if (max <= min || depth <= 0.0 || !portXblaRoomsActive())
         return gdl;
     viGetZRange(zr);
     n = zr[0];
-    f = s_farOwn;
     f2 = zr[1];
+    f = s_farRaised ? s_farOwn : f2;
     if (f <= n || f2 <= n)
         return gdl;
     a = (f + n) / (f - n);
@@ -166,7 +171,7 @@ void *portXblaRoomsFogLine(void *gdlv, int min, int max)
     b2 = 2.0 * f2 * n / (f2 - n);
     m = 128000.0 / (max - min);
     o = (500.0 - min) * 256.0 / (max - min);
-    m2 = m * b / b2;
+    m2 = depth * m * b / b2;
     fm.f = (float)m2;
     fo.f = (float)(o + a * m - a2 * m2);
     gdl->words.w0 = (uintptr_t)OP_SETFOGLINE_EXT << 24;
@@ -176,6 +181,18 @@ void *portXblaRoomsFogLine(void *gdlv, int min, int max)
     gdl->words.w1 = fo.u;
     gdl++;
     return gdl;
+}
+
+void *portXblaRoomsFogLine(void *gdlv, int min, int max)
+{
+    if (!s_farRaised)
+        return gdlv;
+    return fogLineAt((Gfx *)gdlv, min, max, 1.0);
+}
+
+void *portXblaRoomsFogLineAt(void *gdlv, int min, int max, float depth)
+{
+    return fogLineAt((Gfx *)gdlv, min, max, depth);
 }
 
 /*
