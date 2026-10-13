@@ -28,6 +28,8 @@ static const char *const kSphere[] = { "_0x0E1C2BF5.tga.bin", "_0x081346B5.tga.b
                                        "_0x0C2BCE25.tga.bin", "_0x018248E5.tga.bin" };
 static const uint32_t kGeSamp[4] = { 0, 0, 1, 2 };
 
+static uint8_t rec0(const uint8_t *b, size_t o) { return b[o]; }
+
 static uint32_t ub(const uint8_t *b, size_t o)
 {
     return ((uint32_t)b[o] << 24) | ((uint32_t)b[o + 1] << 16) | ((uint32_t)b[o + 2] << 8) | b[o + 3];
@@ -226,6 +228,11 @@ static int grow(struct XbMesh *m)
     GROW(vbo, uint32_t)
     GROW(sphere, uint8_t)
     {
+        void *q = realloc(m->bone, (size_t)nc * sizeof(*m->bone));
+        if (!q) return 0;
+        m->bone = (int16_t (*)[3])q;
+    }
+    {
         void *q = realloc(m->vi, (size_t)nc * sizeof(*m->vi));
         if (!q) return 0;
         m->vi = (uint32_t (*)[3])q;
@@ -250,7 +257,7 @@ void xbmeshFree(struct XbMesh *m)
     free(m->mask); free(m->maskuv); free(m->maskalpha);
     free(m->draws);
     free(m->glass);
-    free(m->vbo); free(m->vi); free(m->sphere);
+    free(m->vbo); free(m->vi); free(m->sphere); free(m->bone);
     memset(m, 0, sizeof(*m));
 }
 
@@ -377,6 +384,10 @@ int xbmeshBuild(struct XbMesh *m, const struct XbCaff *c, double uvscale, int fl
     int alphatest = 0, alpharef = 0; /* persist across draws (Dab gebean.c:3324-3325) */
     uint32_t vs = 0;        /* D933: the last vertex shader record (Dab gebean.c:3401-3405) */
     int ownmat = 0;         /* D936: a material set since the vertex shader was (Dab :3404, :3434) */
+    uint8_t pal[64];        /* D937: the draw's bone palette (record 0x13, Dab :3508-3519) */
+    int numpal = 0;
+    uint16_t remap[64];     /* D937: palette number -> pose bone (record 0x12, Dab :3387-3398) */
+    int numremap = 0;
     size_t secend = 0;
     long steps = 0;
     /* Dab gebean.c:3521-3538: a level's instancing records (0x21, row-vector
@@ -454,6 +465,7 @@ int xbmeshBuild(struct XbMesh *m, const struct XbCaff *c, double uvscale, int fl
     for (pass = model ? 1 : 0; pass < 2; pass++) {
     vb = 0; tex = -1; masktex = -1; masktexslot = 0; inst = -1;
     passblend = secblend = 0; secend = 0; alphatest = alpharef = 0; steps = 0; numinsts = 0; vs = 0; ownmat = 0;
+    numpal = 0; numremap = 0;
     m->ndraws = 0;
     pc = 0x24;
     while (pc + 4 <= end && steps < 200000) {
@@ -529,6 +541,21 @@ int xbmeshBuild(struct XbMesh *m, const struct XbCaff *c, double uvscale, int fl
             ownmat = 0;
         } else if (typ == 0x2d && size >= 20) {
             ownmat = 1;
+        } else if (typ == 0x12 && size >= 12) {
+            uint32_t cnt = (uint32_t)((st[pc + 8] << 8) | st[pc + 9]), k2;
+            if (cnt > 64)
+                cnt = 64;
+            numremap = 0;
+            for (k2 = 0; k2 < cnt && pc + 12 + 8 * k2 + 2 <= slen; k2++)
+                remap[numremap++] = (uint16_t)((st[pc + 12 + 8 * k2] << 8) | st[pc + 12 + 8 * k2 + 1]);
+        } else if (typ == 0x13 && size >= 12) {
+            uint32_t cnt = (uint32_t)((st[pc + 8] << 8) | st[pc + 9]);
+            if (cnt > 64)
+                cnt = 64;
+            if (pc + 12 + cnt > slen)
+                cnt = 0;
+            memcpy(pal, st + pc + 12, cnt);
+            numpal = (int)cnt;
         }
         /* D933: Dab's draw list (gebean.c:3539-3569): a level keeps every
          * draw (keepparts), a model pieces 0 and 1 */
@@ -695,6 +722,17 @@ int xbmeshBuild(struct XbMesh *m, const struct XbCaff *c, double uvscale, int fl
                     if (istree)
                         treeUvs(gpu + voff, nv, stride, &tree, tri[i], m->pos[m->n], m->uv[m->n]);
                     m->sphere[m->n] = (uint8_t)sphere;
+                    for (v = 0; v < 3; v++) {
+                        int b = -1;
+                        if (stride == 28 || stride == 32 || stride == 36) {
+                            const uint32_t s16 = ((uint32_t)rec0(gpu + voff + (size_t)tri[i][v] * stride, 12) << 8)
+                                                 | rec0(gpu + voff + (size_t)tri[i][v] * stride, 13);
+                            const int slot = (s16 == 0xf000 || s16 / 3 >= 64) ? -1 : (int)(s16 / 3);
+                            if (slot >= 0 && slot < numpal)
+                                b = pal[slot];
+                        }
+                        m->bone[m->n][v] = (int16_t)b;   /* remapped after the walk */
+                    }
                     if (sphere)
                         for (v = 0; v < 3; v++)
                             sphereUv(&sp, gpu + voff + (size_t)tri[i][v] * stride, m->uv[m->n][v]);
@@ -734,6 +772,32 @@ int xbmeshBuild(struct XbMesh *m, const struct XbCaff *c, double uvscale, int fl
         pc += size;
     }
     }
+    /* D937: the file's (last) remap over every vertex's palette bone */
+    {
+        uint32_t i2;
+        int v2;
+        for (i2 = 0; numremap && i2 < m->n; i2++)
+            for (v2 = 0; v2 < 3; v2++)
+                if (m->bone[i2][v2] >= 0 && m->bone[i2][v2] < numremap)
+                    m->bone[i2][v2] = (int16_t)remap[m->bone[i2][v2]];
+    }
+    /* D937, Dab beanReadPose: the skeleton's bind positions */
+    m->nbones = 0;
+    for (o = 0; o + 0x38 <= dlen; o += 4)
+        if (!memcmp(data + o, "pose\0\0\0\0", 8)) {
+            uint32_t cnt = ub(data, o + 0x18), ent = ub(data, o + 0x34), b;
+            if (cnt > 32)
+                cnt = 32;
+            for (b = 0; b < cnt && (uint64_t)ent + 52ull * b + 52 <= dlen; b++) {
+                int a2;
+                for (a2 = 0; a2 < 3; a2++) {
+                    const uint32_t bits = ub(data, ent + 52 * b + 12 + 4 * a2);
+                    memcpy(&m->bind[b][a2], &bits, 4);
+                }
+                m->nbones = (int)b + 1;
+            }
+            break;
+        }
     ok = 1;
 out:
     free(insts);

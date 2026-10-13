@@ -39,6 +39,9 @@ extern void *xblaArenaAlloc(size_t n);   /* xblaarena.c: >= 4 GiB, GBI-safe */
 
 #define XBP_MAXMODELS 256   /* every xblaproptable.h row (184), kept across levels */
 #define XBP_MAXPICS 32
+#define XBP_MAXPARTS 8      /* D937: moving parts with a list of their own */
+#define XBP_MAXNODES 1024
+extern s32 modelFindNodeMtxIndex(ModelNode *node, s32 arg1);
 
 
 struct XbpModel {
@@ -49,6 +52,13 @@ struct XbpModel {
     int secondaryLogged;
     Gfx *gdl;
     Gfx empty[1];
+    /* D937: the model's own moving parts - the DL node that loads each part's
+     * matrix draws that part's HD triangles (found again by matrix on a new
+     * level's header) */
+    int nparts;
+    int partmtx[XBP_MAXPARTS];
+    const void *partnode[XBP_MAXPARTS];
+    Gfx *partgdl[XBP_MAXPARTS];
 };
 
 static struct XbpModel s_models[XBP_MAXMODELS];
@@ -134,7 +144,247 @@ static int xbpBind(void *ctx, struct XblLeaf *l, int32_t tex, int clampV, int al
     return 0;
 }
 
-static Gfx *xbpBuild(const char *filename, const Gfx *orig)
+
+/* D937 helpers -------------------------------------------------------------- */
+
+/* a model list address as the node holds it (segment 5 into the file) */
+static const Gfx *xbpResolve(const void *gv, const void *base)
+{
+    const uintptr_t v = (uintptr_t)gv;
+    return (v >> 24) == 0x05 && v < 0x10000000u && base ? (const Gfx *)((const uint8_t *)base + (v & 0x00FFFFFEu))
+                                                         : (const Gfx *)gv;
+}
+
+/* the matrix a list loads first, before its first G_VTX (Dab
+ * beanWalkListMatrices: the index is the G_MTX offset / one matrix); -1 none */
+static int xbpListMtx(const Gfx *o, Gfx *cmd)
+{
+    int k;
+    for (k = 0; o && k < 64; k++) {
+        const uint32_t op = (uint32_t)(o[k].words.w0 >> 24);
+        if (op == 0x01) {
+            if (cmd)
+                *cmd = o[k];
+            return (int)(((uint32_t)o[k].words.w1 & 0xffffffu) / 64u);
+        }
+        if (op == 0x04 || op == 0xB8)
+            break;
+    }
+    return -1;
+}
+
+static int xbpNodes(const void *obj, ModelNode **out, int max)
+{
+    const ModelFileHeader *hdr = (const ModelFileHeader *)obj;
+    ModelNode *n = hdr ? hdr->RootNode : NULL;
+    int c = 0;
+    while (n && c < max) {
+        out[c++] = n;
+        if (n->Child)
+            n = n->Child;
+        else {
+            while (n && !n->Next)
+                n = n->Parent;
+            if (n)
+                n = n->Next;
+        }
+    }
+    return c;
+}
+
+/* the first DL node whose list loads matrix `mtx` (and that command) */
+static ModelNode *xbpHostNode(ModelNode **nodes, int nn, int mtx, Gfx *cmd)
+{
+    int k;
+    for (k = 0; k < nn; k++)
+        if ((nodes[k]->Opcode & 0xff) == MODELNODE_OPCODE_DLCOLLISION) {
+            const union ModelRoData *rd = nodes[k]->Data;
+            if (xbpListMtx(xbpResolve(rd->DisplayListCollisions.Primary, rd->DisplayListCollisions.BaseAddr), cmd) == mtx)
+                return nodes[k];
+        }
+    return NULL;
+}
+
+struct XbpParts {
+    int n, unhosted;
+    int mtx[XBP_MAXPARTS];
+    float origin[XBP_MAXPARTS][3];
+    const void *node[XBP_MAXPARTS];
+    Gfx cmd[XBP_MAXPARTS];
+    int bonepart[32];   /* 0 the body, else part index + 1 */
+};
+
+static void xbpTakeBone(struct XbpParts *P, ModelNode **nodes, int nn, int b, int pm, const float at[3])
+{
+    int k;
+    Gfx cmd;
+    ModelNode *host;
+    for (k = 0; k < P->n; k++)
+        if (P->mtx[k] == pm) {
+            P->bonepart[b] = k + 1;
+            return;
+        }
+    if (P->n >= XBP_MAXPARTS || (host = xbpHostNode(nodes, nn, pm, &cmd)) == NULL) {
+        P->unhosted++;
+        return;
+    }
+    P->mtx[P->n] = pm;
+    P->origin[P->n][0] = at[0];
+    P->origin[P->n][1] = at[1];
+    P->origin[P->n][2] = at[2];
+    P->node[P->n] = host;
+    P->cmd[P->n] = cmd;
+    P->bonepart[b] = ++P->n;
+}
+
+/* Dab gebeanBuildRigid :7436-7600. A bone of Bean's mesh that stands where
+ * the model has a group node of its own under the body's matrix is that
+ * node's: the military truck's four wheels (bones 6-9, each wheel's centre)
+ * are its parts 1-4, which the game rolls and steers by their matrices. On
+ * the part's axle line (x within 350 - GoldenEye's rear wheel nodes stand a
+ * third of the way in) and within 25 across it. And a part that hangs from a
+ * part (the tank's barrel under its turret): the node's place is its origin
+ * plus each parent group's up to the body's, and the nearest bone within 100
+ * takes it. GoldenEye has no held-position nodes (Dab's helicopter rotors). */
+static void xbpFindParts(const void *obj, int mtx, const struct XbPropMesh *m, struct XbpParts *P)
+{
+    static ModelNode *nodes[XBP_MAXNODES];
+    const ModelFileHeader *hdr = (const ModelFileHeader *)obj;
+    const int nn = xbpNodes(obj, nodes, XBP_MAXNODES);
+    int b, k;
+
+    memset(P, 0, sizeof(*P));
+    for (b = 0; b < m->nbones && b < 32; b++) {
+        const float *at = m->bind[b];
+        for (k = 0; k < nn; k++) {
+            ModelNode *g = nodes[k];
+            const union ModelRoData *rd = g->Data;
+            float d[3];
+            int pm;
+            if ((g->Opcode & 0xff) != MODELNODE_OPCODE_GROUP)
+                continue;
+            pm = rd->Group.MatrixID0;
+            if (pm == mtx || pm < 0 || pm >= hdr->numMatrices || !g->Parent || modelFindNodeMtxIndex(g->Parent, 0) != mtx)
+                continue;
+            d[0] = at[0] - rd->Group.Origin.x;
+            d[1] = at[1] - rd->Group.Origin.y;
+            d[2] = at[2] - rd->Group.Origin.z;
+            if (d[1] * d[1] + d[2] * d[2] < 25.0f * 25.0f && d[0] * d[0] < 350.0f * 350.0f) {
+                float o[3];
+                o[0] = rd->Group.Origin.x;
+                o[1] = rd->Group.Origin.y;
+                o[2] = rd->Group.Origin.z;
+                xbpTakeBone(P, nodes, nn, b, pm, o);
+                break;
+            }
+        }
+    }
+    for (b = 0; b < m->nbones && b < 32; b++) {
+        const float *at = m->bind[b];
+        float best = 100.0f * 100.0f, bo[3] = { 0, 0, 0 };
+        int bpm = -1;
+        if (P->bonepart[b])
+            continue;
+        for (k = 0; k < nn; k++) {
+            ModelNode *g = nodes[k], *up;
+            const union ModelRoData *rd = g->Data;
+            float place[3], dist;
+            int pm, walked = 0;
+            if ((g->Opcode & 0xff) != MODELNODE_OPCODE_GROUP)
+                continue;
+            pm = rd->Group.MatrixID0;
+            if (pm == mtx || pm < 0 || pm >= hdr->numMatrices || !g->Parent || modelFindNodeMtxIndex(g->Parent, 0) == mtx)
+                continue;
+            place[0] = rd->Group.Origin.x;
+            place[1] = rd->Group.Origin.y;
+            place[2] = rd->Group.Origin.z;
+            for (up = g->Parent; up && walked < 64; up = up->Parent, walked++) {
+                const int t = up->Opcode & 0xff;
+                if (t == MODELNODE_OPCODE_GROUP) {
+                    if (up->Data->Group.MatrixID0 == mtx)
+                        break;
+                    place[0] += up->Data->Group.Origin.x;
+                    place[1] += up->Data->Group.Origin.y;
+                    place[2] += up->Data->Group.Origin.z;
+                } else if (t == MODELNODE_OPCODE_HEADER || t == MODELNODE_OPCODE_LOD || t == MODELNODE_OPCODE_SWITCH
+                           || t == MODELNODE_OPCODE_HEAD) {
+                    up = NULL;
+                    break;
+                }
+            }
+            if (!up || (up->Opcode & 0xff) != MODELNODE_OPCODE_GROUP || up->Data->Group.MatrixID0 != mtx)
+                continue;
+            dist = (at[0] - place[0]) * (at[0] - place[0]) + (at[1] - place[1]) * (at[1] - place[1])
+                 + (at[2] - place[2]) * (at[2] - place[2]);
+            if (dist < best) {
+                best = dist;
+                bpm = pm;
+                bo[0] = place[0]; bo[1] = place[1]; bo[2] = place[2];
+            }
+        }
+        if (bpm >= 0)
+            xbpTakeBone(P, nodes, nn, b, bpm, bo);
+    }
+}
+
+/* after a level change the header is another one: each part's DL node again,
+ * by the matrix its list loads */
+static void xbpBindPartNodes(struct XbpModel *e, const void *obj)
+{
+    static ModelNode *nodes[XBP_MAXNODES];
+    const int nn = xbpNodes(obj, nodes, XBP_MAXNODES);
+    int k;
+    for (k = 0; k < e->nparts; k++)
+        e->partnode[k] = xbpHostNode(nodes, nn, e->partmtx[k], NULL);
+}
+
+/* one HD list: its own G_MTX, the opaque leaf, the translucent leaf */
+static Gfx *xbpEmit(struct XbmTri *tris, int32_t *opa, int nopa, int32_t *xlu, int nxlu, struct XblLeafParams *lp,
+                    const Gfx *mtxcmd, int32_t *dropped, int *nvtx)
+{
+    struct XblLeaf lo, lx;
+    Gfx head[8], *h = head, *gdl, *g;
+    Vtx *vtx;
+
+    xblLeafInit(&lo);
+    xblLeafInit(&lx);
+    lp->xlu = 0;
+    xblLeafWrite(&lo, tris, opa, nopa, lp, dropped);
+    lp->xlu = 1;
+    xblLeafWrite(&lx, tris, xlu, nxlu, lp, dropped);
+    if (lo.oom || lx.oom || lo.ncmd + lx.ncmd == 0) {
+        xblLeafFree(&lo);
+        xblLeafFree(&lx);
+        return NULL;
+    }
+    *h++ = *mtxcmd;
+    gDPPipeSync(h++);
+    gDPSetTextureLOD(h++, G_TL_TILE);
+    gSPTexture(h++, 0xFFFF, 0xFFFF, 0, G_TX_RENDERTILE, G_ON);
+    gdl = (Gfx *)xblaArenaAlloc(((size_t)(h - head) + (size_t)lo.ncmd + (size_t)lx.ncmd + 1) * sizeof(Gfx));
+    vtx = (Vtx *)xblaArenaAlloc(((size_t)lo.nvtx + (size_t)lx.nvtx + 1) * sizeof(Vtx));
+    if (!gdl || !vtx) {
+        xblLeafFree(&lo);
+        xblLeafFree(&lx);
+        return NULL;
+    }
+    memcpy(gdl, head, (size_t)(h - head) * sizeof(Gfx));
+    g = gdl + (h - head);
+    if (lo.ncmd) {
+        xblLeafToGfx(&lo, (uintptr_t (*)[2])g, (struct XblVtx *)vtx);
+        g += lo.ncmd - 1;
+    }
+    if (lx.ncmd)
+        xblLeafToGfx(&lx, (uintptr_t (*)[2])g, (struct XblVtx *)vtx + lo.nvtx);
+    else
+        gSPEndDisplayList(g);
+    *nvtx += lo.nvtx + lx.nvtx;
+    xblLeafFree(&lo);
+    xblLeafFree(&lx);
+    return gdl;
+}
+
+static Gfx *xbpBuild(const char *filename, const Gfx *orig, const void *obj, struct XbpModel *e)
 {
     const char *files = xblaDumpFiles();
     struct XbPropMesh m;
@@ -151,6 +401,7 @@ static Gfx *xbpBuild(const char *filename, const Gfx *orig)
     int ntexAll = 0;
     struct XbmGrid grid;
     struct XbmTri *tris;
+    int32_t *tmi = NULL;
     int32_t *opa, *xlu, nopa = 0, nxlu = 0, ntri = 0, dropped = 0, nb = 0, nf = 0, nd = 0;
     struct XblLeaf lo, lx;
     struct XblLeafParams lp;
@@ -239,8 +490,9 @@ static Gfx *xbpBuild(const char *filename, const Gfx *orig)
     tris = (struct XbmTri *)calloc(m.n + 1, sizeof(*tris));
     opa = (int32_t *)malloc(sizeof(int32_t) * (m.n + 1));
     xlu = (int32_t *)malloc(sizeof(int32_t) * (m.n + 1));
-    if (!tris || !opa || !xlu) {
-        free(tris); free(opa); free(xlu);
+    tmi = (int32_t *)malloc(sizeof(int32_t) * (m.n + 1));
+    if (!tris || !opa || !xlu || !tmi) {
+        free(tris); free(opa); free(xlu); free(tmi);
         xblapropsFreeMesh(&m);
         return NULL;
     }
@@ -257,6 +509,7 @@ static Gfx *xbpBuild(const char *filename, const Gfx *orig)
                        | (uint32_t)m.col[i][v][1] << 8 | m.col[i][v][2];
         t->tex = (int16_t)p;
         t->blend = m.blend[i];
+        tmi[ntri] = (int32_t)i;
         ntri++;
     }
     if (xbmGridBuild(&grid, tris, ntri)) {
@@ -288,72 +541,90 @@ static Gfx *xbpBuild(const char *filename, const Gfx *orig)
     }
     lp.bind = xbpBind;
     lp.ctx = &bc;
-    xblLeafInit(&lo);
-    xblLeafInit(&lx);
-    xblLeafWrite(&lo, tris, opa, nopa, &lp, &dropped);
-    lp.xlu = 1;
-    xblLeafWrite(&lx, tris, xlu, nxlu, &lp, &dropped);
-    free(tris); free(opa); free(xlu);
-
-    /* the node's own G_MTX: the first one in its N64 list, before its first
-     * G_VTX (GE lists often open with the 0xC0 texture command, so it is not
-     * always command 0). Without it the HD mesh drew under the previous
-     * object's matrix: wrong place and scale. No G_MTX found -> no HD. */
     {
-        const Gfx *o = orig;
-        int k, found = 0;
-        for (k = 0; o && k < 64; k++) {
-            const uint32_t op = (uint32_t)(o[k].words.w0 >> 24);
-            if (op == 0x01) { *h++ = o[k]; found = 1; break; }
-            if (op == 0x04 || op == 0xB8) break;   /* G_VTX / G_ENDDL first: none */
+        /* D937: the body under the node's own G_MTX (the first one in its N64
+         * list, before its first G_VTX - GE lists often open with the 0xC0
+         * texture command; without it the HD mesh drew under the previous
+         * object's matrix), each moving part under its own node's */
+        Gfx bodycmd;
+        const int bodymtx = xbpListMtx(orig, &bodycmd);
+        struct XbpParts P;
+        uint8_t *tp = (uint8_t *)calloc((size_t)ntri + 1, 1);
+        int32_t *so = (int32_t *)malloc(sizeof(int32_t) * ((size_t)ntri + 1));
+        int32_t *sx = (int32_t *)malloc(sizeof(int32_t) * ((size_t)ntri + 1));
+        int grp, nvtx = 0, mixed = 0, partTris = 0;
+        int k;
+
+        memset(&P, 0, sizeof(P));
+        if (bodymtx >= 0 && tp && so && sx && obj)
+            xbpFindParts(obj, bodymtx, &m, &P);
+        for (i = 0; P.n && i < (uint32_t)ntri; i++) {
+            const int16_t *bn = m.bone[tmi[i]];
+            int pv[3], v;
+            for (v = 0; v < 3; v++)
+                pv[v] = bn[v] >= 0 && bn[v] < 32 ? P.bonepart[bn[v]] : 0;
+            if (pv[0] == pv[1] && pv[1] == pv[2] && pv[0]) {
+                tp[i] = (uint8_t)pv[0];
+                partTris++;
+                /* in the part's node's own space, which its matrix carries */
+                for (v = 0; v < 3; v++)
+                    for (k = 0; k < 3; k++)
+                        tris[i].pos[v][k] -= P.origin[pv[0] - 1][k];
+            } else
+                mixed += pv[0] || pv[1] || pv[2];
         }
-        if (!found || lo.oom || lx.oom || lo.ncmd + lx.ncmd == 0) {
-            for (k = 0; !found && o && k < 4; k++)
+        if (bodymtx < 0) {
+            for (k = 0; orig && k < 4; k++)
                 sysLogPrintf(LOG_NOTE, "xblaprops:   gdl[%d] %016llx %016llx", k,
-                             (unsigned long long)o[k].words.w0, (unsigned long long)o[k].words.w1);
-            sysLogPrintf(LOG_NOTE, "xblaprops: %s: %s; kept N64", filename,
-                         found ? "leaf build failed" : "no G_MTX before the first G_VTX");
-            xblLeafFree(&lo);
-            xblLeafFree(&lx);
+                             (unsigned long long)orig[k].words.w0, (unsigned long long)orig[k].words.w1);
+            sysLogPrintf(LOG_NOTE, "xblaprops: %s: no G_MTX before the first G_VTX; kept N64", filename);
+            gdl = NULL;
+        } else {
+            gdl = NULL;
+            for (grp = 0; grp <= P.n && tp && so && sx; grp++) {
+                int nso = 0, nsx = 0;
+                Gfx *one;
+                for (i = 0; i < (uint32_t)nopa; i++)
+                    if (tp[opa[i]] == grp)
+                        so[nso++] = opa[i];
+                for (i = 0; i < (uint32_t)nxlu; i++)
+                    if (tp[xlu[i]] == grp)
+                        sx[nsx++] = xlu[i];
+                one = xbpEmit(tris, so, nso, sx, nsx, &lp, grp ? &P.cmd[grp - 1] : &bodycmd, &dropped, &nvtx);
+                if (grp == 0) {
+                    gdl = one;
+                    if (!gdl) {
+                        sysLogPrintf(LOG_NOTE, "xblaprops: %s: leaf build failed; kept N64", filename);
+                        break;
+                    }
+                } else if (e && e->nparts < XBP_MAXPARTS) {
+                    e->partmtx[e->nparts] = P.mtx[grp - 1];
+                    e->partnode[e->nparts] = P.node[grp - 1];
+                    e->partgdl[e->nparts] = one ? one : NULL;
+                    e->nparts++;
+                }
+            }
+            if (P.n && gdl)
+                sysLogPrintf(LOG_NOTE, "xblaprops: %s: %d moving parts (matrices %d %d %d %d...), %d triangles on them, %d across parts kept on the body, %d bones unhosted (D937)",
+                             filename, P.n, P.mtx[0], P.n > 1 ? P.mtx[1] : -1, P.n > 2 ? P.mtx[2] : -1,
+                             P.n > 3 ? P.mtx[3] : -1, partTris, mixed, P.unhosted);
+        }
+        free(tp); free(so); free(sx);
+        free(tris); free(opa); free(xlu); free(tmi);
+        if (!gdl) {
             xblapropsFreeMesh(&m);
             return NULL;
         }
-    }
-    gDPPipeSync(h++);
-    gDPSetTextureLOD(h++, G_TL_TILE);
-    gSPTexture(h++, 0xFFFF, 0xFFFF, 0, G_TX_RENDERTILE, G_ON);
-
-    /* head + opaque leaf (its G_ENDDL overwritten) + translucent leaf */
-    gdl = (Gfx *)xblaArenaAlloc(((size_t)(h - head) + (size_t)lo.ncmd + (size_t)lx.ncmd + 1) * sizeof(Gfx));
-    vtx = (Vtx *)xblaArenaAlloc(((size_t)lo.nvtx + (size_t)lx.nvtx + 1) * sizeof(Vtx));
-    if (!gdl || !vtx) {
-        xblLeafFree(&lo);
-        xblLeafFree(&lx);
+        {
+            int k2, cls[3] = { 0, 0, 0 };
+            for (k2 = 0; k2 < npics; k2++) cls[pcls[k2]]++;
+            sysLogPrintf(LOG_NOTE, "xblaprops: %s -> HD (%d verts, uv 1/%.0f, %d pictures: %d opaque %d cut-out %d blended; "
+                         "%d decal %d backed %d fights, %d opaque + %d translucent tris, %d dropped)",
+                         filename, nvtx, m.uvscale, npics, cls[0], cls[1], cls[2], nd, nb, nf, nopa, nxlu, dropped);
+        }
         xblapropsFreeMesh(&m);
-        return NULL;
+        return gdl;
     }
-    memcpy(gdl, head, (size_t)(h - head) * sizeof(Gfx));
-    g = gdl + (h - head);
-    if (lo.ncmd) {
-        xblLeafToGfx(&lo, (uintptr_t (*)[2])g, (struct XblVtx *)vtx);
-        g += lo.ncmd - 1;
-    }
-    if (lx.ncmd)
-        xblLeafToGfx(&lx, (uintptr_t (*)[2])g, (struct XblVtx *)vtx + lo.nvtx);
-    else
-        gSPEndDisplayList(g);
-
-    {
-        int k2, cls[3] = { 0, 0, 0 };
-        for (k2 = 0; k2 < npics; k2++) cls[pcls[k2]]++;
-        sysLogPrintf(LOG_NOTE, "xblaprops: %s -> HD (%d verts, uv 1/%.0f, %d pictures: %d opaque %d cut-out %d blended; "
-                     "%d decal %d backed %d fights, %d opaque + %d translucent tris, %d dropped)",
-                     filename, lo.nvtx + lx.nvtx, m.uvscale, npics, cls[0], cls[1], cls[2], nd, nb, nf, nopa, nxlu, dropped);
-    }
-    xblLeafFree(&lo);
-    xblLeafFree(&lx);
-    xblapropsFreeMesh(&m);
-    return gdl;
 }
 
 void *xblapropsNodeGdl(const void *obj, const void *node, const void *origv, const void *base)
@@ -379,6 +650,7 @@ void *xblapropsNodeGdl(const void *obj, const void *node, const void *origv, con
                 e = &s_models[k];
                 e->obj = obj;
                 e->firstnode = node;
+                xbpBindPartNodes(e, obj);   /* D937 */
                 break;
             }
     }
@@ -395,7 +667,8 @@ void *xblapropsNodeGdl(const void *obj, const void *node, const void *origv, con
         if (fn && xblapropsRow(fn) >= 0) {
             e->firstnode = node;
             e->name = fn;
-            e->gdl = xbpBuild(fn, orig);
+            e->nparts = 0;
+            e->gdl = xbpBuild(fn, orig, obj, e);
             if (e->gdl) {
                 gSPEndDisplayList(&e->empty[0]);
                 e->state = 1;
@@ -404,7 +677,12 @@ void *xblapropsNodeGdl(const void *obj, const void *node, const void *origv, con
     }
     if (e->state != 1)
         return NULL;
-    return node == e->firstnode ? e->gdl : e->empty;
+    if (node == e->firstnode)
+        return e->gdl;
+    for (k = 0; k < e->nparts; k++)   /* D937: a moving part's node draws its HD part */
+        if (node == e->partnode[k] && e->partgdl[k])
+            return e->partgdl[k];
+    return e->empty;
 }
 
 int xblapropsModelIsHd(const void *obj)

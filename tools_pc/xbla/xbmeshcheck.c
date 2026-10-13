@@ -71,6 +71,8 @@ int main(int argc, char **argv)
     dump(argv[3], "vbo.u32", m.vbo, 4, m.n);
     dump(argv[3], "vi.u32", m.vi, 12, m.n);
     dump(argv[3], "sphere.u8", m.sphere, 1, m.n);
+    dump(argv[3], "bone.i16", m.bone, 6, m.n);
+    dump(argv[3], "bind.f32", m.bind, 12, (size_t)m.nbones);
     xbmeshFree(&m);
     xbcaffFree(&c);
     return 0;

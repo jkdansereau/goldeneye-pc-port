@@ -529,3 +529,4 @@ D933,OPEN,"XBLA level walk keeps Dab's draw list (C + mesh.py, oracle on 24 leve
 D934,FIXED,XBLA picture names were one asset off (CAFF asset ids are 1-based; Dab caffAssetName reads entry asset - 1):,FIXED (C = Python on 339 files; census old vs new; by-eye owed)
 D935,FIXED,Dab's per-file vertex fixes for HD props:,FIXED (host check + C harness on the real builder:
 D936,FIXED,"Sphere-mapped HD prop draws (no UV of their own, a material of their own:",FIXED (C = Python on 339 files; by-eye owed)
+D937,OPEN,HD props' moving parts under their parts' matrices (Dab gebeanBuildRigid):,DONE (C = Python on 339 files; Dam smoke 4 parts / 480 tris; by-eye owed)

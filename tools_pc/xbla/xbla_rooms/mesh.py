@@ -186,7 +186,7 @@ def _stream_insts(st, end):
 
 
 def xbla_mesh(path, draws=None, uvscale=1024, water=None, blends=None, model=False, atests=None, uv20=False, masks=None,
-              drawlist=None, glass=None, vbinfo=None, spheres=None):
+              drawlist=None, glass=None, vbinfo=None, spheres=None, bones=None, pose=None):
     """Rendergraph walk (same as xbla_spatial.xbla_triangles) but also returns UV + colour per vertex.
     Returns P[N,3,3] f64, UV[N,3,2] f64 (units of one texture repeat), COL[N,3,4] u8 (RGBA), ORD[N].
     With a `water` list, stride-36 draws are decoded too (Dab's ge-bean.md: a level's
@@ -213,6 +213,7 @@ def xbla_mesh(path, draws=None, uvscale=1024, water=None, blends=None, model=Fal
     masktex = -1; maskslot = 0    # the material's other picture (gebean.c:3466-3477, D925)
     vs = 0                        # D933: the last vertex shader record (gebean.c:3401-3405)
     ownmat = 0                    # D936: a material set since the vertex shader was (gebean.c:3404, :3434)
+    pal = b''; remap = []         # D937: bone palette (0x13) and remap (0x12), gebean.c:3387-3398, :3508-3519
     outP, outU, outC, outO = [], [], [], []
     cache = {}
 
@@ -281,6 +282,13 @@ def xbla_mesh(path, draws=None, uvscale=1024, water=None, blends=None, model=Fal
         elif typ == 0x25: inst = -1
         if typ == 0x02: vs = ub(st, pc + 4) if size >= 8 else 0; ownmat = 0
         elif typ == 0x2d and size >= 20: ownmat = 1
+        elif typ == 0x12 and size >= 12:
+            cnt = min(struct.unpack('>H', st[pc + 8:pc + 10])[0], 64)
+            remap = [struct.unpack('>H', st[pc + 12 + 8 * k:pc + 14 + 8 * k])[0] for k in range(cnt) if pc + 12 + 8 * k + 2 <= len(st)]
+        elif typ == 0x13 and size >= 12:
+            cnt = min(struct.unpack('>H', st[pc + 8:pc + 10])[0], 64)
+            if pc + 12 + cnt > len(st): cnt = 0
+            pal = bytes(st[pc + 12:pc + 12 + cnt])
         if (drawlist is not None and typ in (0x01, 0x30) and size >= 16
                 and (not model or typ == 0x01 or size < 20 or struct.unpack('>i', st[pc + 16:pc + 20])[0] <= 1)):
             # D933: Dab's draw list (gebean.c:3539-3569): (pc, picture, vertex shader, blend, alpha test)
@@ -329,6 +337,15 @@ def xbla_mesh(path, draws=None, uvscale=1024, water=None, blends=None, model=Fal
                         sp = _sphere_frame(v[4], tri)
                         U = np.array([[_sphere_uv(sp, v[4][k]) for k in t3] for t3 in tri[ok]], np.float64).reshape(-1, 3, 2)
                     if spheres is not None: spheres.append(np.full(int(ok.sum()), int(bool(sph))))
+                    if bones is not None:
+                        # D937: each vertex's palette bone (remapped after the walk)
+                        bb = np.full((int(ok.sum()), 3), -1, np.int64)
+                        if v[5] in (28, 32, 36):
+                            s16 = (v[4][:, 12].astype(np.int64) << 8) | v[4][:, 13]
+                            slot = np.where((s16 == 0xf000) | (s16 // 3 >= 64), -1, s16 // 3)
+                            pb = np.array([pal[x] if 0 <= x < len(pal) else -1 for x in slot.tolist()], np.int64)
+                            bb = pb[tri[ok]]
+                        bones.append(bb)
                     if not model and inst >= 0:
                         # placed by the record's matrix, f32 in his order: x*m0 + y*m4 + z*m8 + m12
                         mx = insts[inst]; Pf = P.astype(np.float32)
@@ -353,6 +370,20 @@ def xbla_mesh(path, draws=None, uvscale=1024, water=None, blends=None, model=Fal
                         else:
                             masks.append((np.full(cnt_ok, -1), np.zeros((cnt_ok, 3, 2)), np.zeros((cnt_ok, 3), np.uint8)))
         pc += size
+    if bones is not None and remap:
+        for bb in bones:
+            ok2 = (bb >= 0) & (bb < len(remap))
+            bb[ok2] = np.array(remap, np.int64)[bb[ok2]]
+    if pose is not None:
+        # D937, Dab beanReadPose: the skeleton's bind positions
+        pose[:] = []
+        at = data.find(b'pose\0\0\0\0')
+        while at >= 0 and at % 4: at = data.find(b'pose\0\0\0\0', at + 1)
+        if at >= 0 and at + 0x38 <= len(data):
+            cnt = min(ub(data, at + 0x18), 32); ent = ub(data, at + 0x34)
+            for b in range(cnt):
+                if ent + 52 * b + 52 > len(data): break
+                pose.append(struct.unpack('>3f', data[ent + 52 * b + 12:ent + 52 * b + 24]))
     cat = lambda L, s: np.concatenate(L) if L else np.zeros(s)
     return cat(outP, (0, 3, 3)), cat(outU, (0, 3, 2)), cat(outC, (0, 3, 4)).astype(np.uint8), cat(outO, (0,)).astype(int), c
 

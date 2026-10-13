@@ -240,7 +240,8 @@ int xblapropsBuildMesh(const char *files, int row, struct XbPropMesh *out)
     out->col = malloc(sizeof(*out->col) * (m.n ? m.n : 1));
     out->tex = malloc(sizeof(*out->tex) * (m.n ? m.n : 1));
     out->blend = malloc(m.n ? m.n : 1);
-    if (!out->pos || !out->uv || !out->col || !out->tex || !out->blend) {
+    out->bone = malloc(sizeof(*out->bone) * (m.n ? m.n : 1));
+    if (!out->pos || !out->uv || !out->col || !out->tex || !out->blend || !out->bone) {
         xbmeshFree(&m);
         xblapropsFreeMesh(out);
         return -1;
@@ -281,9 +282,15 @@ int xblapropsBuildMesh(const char *files, int row, struct XbPropMesh *out)
         }
         out->tex[j] = m.tex[i];
         out->blend[j] = m.blend[i];
+        memcpy(out->bone[j], m.bone[i], sizeof(out->bone[j]));
         j++;
     }
     out->n = j;
+    /* D937: the bones' bind positions through the row's fit, as the vertices */
+    out->nbones = m.nbones;
+    for (q = 0; q < m.nbones && q < 32; q++)
+        for (k = 0; k < 3; k++)
+            out->bind[q][k] = ((float)r->sign[k] * m.bind[q][r->perm[k]] - r->beanc[k]) * r->scale + r->n64c[k];
     if (ndrop || nfix)
         sysLogPrintf(LOG_NOTE, "xblaprops: %s: %u triangles left out, %u vertex colours mended (D935, Dab's fixes)",
                      r->source, (unsigned)ndrop, (unsigned)nfix);
@@ -306,5 +313,6 @@ void xblapropsFreeMesh(struct XbPropMesh *m)
     free(m->blend);
     free(m->draws);
     free(m->glass);
+    free(m->bone);
     memset(m, 0, sizeof(*m));
 }

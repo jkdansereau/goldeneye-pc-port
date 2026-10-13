@@ -47,6 +47,14 @@ struct XbMesh {
     /* D936: 1 = a sphere-mapped model draw's triangle; its uv is Dab's sphere
      * lookup in picture units (not divided by uvscale) */
     uint8_t *sphere;
+    /* D937: each vertex's bone (Dab gebean.c:7823-7827): its first palette
+     * slot (strides 28/32/36) through the draw's bone palette (record 0x13)
+     * and the file's remap (0x12, the last one); -1 none. And the skeleton's
+     * bind positions (Dab beanReadPose: the 'pose' record's 52-byte entries,
+     * the absolute bind at +12), nbones of them. */
+    int16_t (*bone)[3];
+    int nbones;
+    float bind[32][3];
 };
 
 struct XbDraw {
