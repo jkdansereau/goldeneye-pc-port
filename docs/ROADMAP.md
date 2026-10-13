@@ -273,10 +273,13 @@ Background research lives in the maintainer's local notes (gitignored):
 
 ### 5c. Enhanced visuals (optional; after feature-complete)
 
-The XBLA/Nightdive-style "new look". The Dam rooms geometry prototype
-started 2026-10-11 on unmerged local branch `proto/xbla-rooms`
-(`docs/dev/XBLA-ROOMS.md`); nothing else in this section has started in this
-repo.
+The XBLA/Nightdive-style "new look". The XBLA / Dab parity work (HD level
+rooms, props, skies, backdrop and a character preview, D903–D949) is on the
+unmerged branch `proto/xbla-rooms`. **It was parked on 2026-10-13 and stays
+experimental** until the remaining work is done. The parked state, the open
+regressions and the resume steps are at the top of `docs/dev/XBLA-ROOMS.md`.
+Only the XBLA texture importer is on `release/v0.7.0`, and it is not shown in
+the UI.
 An outside fork has a large Original/Enhanced/Remaster render-mode stack
 (see *Community forks* below). Adopting any of it is its own decision and
 needs Rule-2 review.
@@ -294,6 +297,8 @@ needs Rule-2 review.
 | Animation smoothing (keyframe slerp) | post-1.0 | **Decided 2026-10-01:** after 1.0; our own opt-in implementation (default OFF; the Original N64 preset restores the N64 look); thepont's fork is reference only. |
 | F10 background blur + GUI-only texture filtering | post-1.0 | **Backlogged 2026-10-04 (maintainer): visual nice-to-have after 1.0.** Design done (local `MENU-BLUR-GUIFILTER-DESIGN.md`, ready Sonnet prompts in its §4). Blur: fast3d already decodes PD's framebuffer EXT opcodes and has the 16-tap kernel; only an emitter is missing (`port/fast3d/gbiex.h`); capture once on open (live capture too costly on HD 3000, D481). GUI filter: `Video.GuiTextNearest` point-samples texrects only. Port-only, default off. |
 | XBLA: ship the `Ump_setupdamZ` MP-setup asset to make 2P Dam playable | open (2026-10-11) | D909, D909-2P | The D909 552-slot room-matrix heap path is proven at init (`GE_XRMDEBUG` + the `GE_FORCE2P` harness: `players=2 wanted=552 cap=552 heap=yes`), but the 2P Dam gameplay tail (end-of-run `maxSlot > 300`) is unverified: the retail asset set has no `Ump_setupdamZ` (Dam is the 1P-only MP stage; the decomp source `assets/obseg/setup/Ump_setupdamZ.c` exists but the asset build excludes it, faithful to the ROM, which never ships 2P Dam). Forcing 2P Dam (`GE_FORCE2P=1`) segfaults post-init in `proplvreset2` — faithful behaviour for that config, not a port bug. Ship the asset as a pccg manifest row (compile from the decomp source). |
+| XBLA HD characters: bodies show exploding / glitching polygons (heads fine) | open (maintainer by-eye 2026-10-13, Dam) | D944-D949 | Preview only (`Mod.XblaChars`, default off). Bodies load; skinned body triangles spike. The same run logs 20× `D146: unknown GBI opcode 0xf9 … ending DL` at one arena address right after the first character loads. First suspect D948 (greedy 16-vertex loads); A/B against the D944/D945 build. Not diagnosed. |
+| XBLA Dam: invisible geometry around the central gates is back | open (maintainer by-eye 2026-10-13) | D923, D929-D940 | A regression of an earlier fix. Holes and whole walls are missing in the space between the two gates; the gates themselves render. First lead: the route's hidden-room rule (`xblvHidden`; Dam logs "4 hidden") taking the between-gates room for backdrop. Also, two loads of the same level logged different leaf-triangle counts (112564 / 112568). Not diagnosed. |
 
 ### 5d. Extras (nice to have)
 

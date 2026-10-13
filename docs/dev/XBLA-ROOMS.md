@@ -1,5 +1,59 @@
 # XBLA level geometry in the PC port: Dam room spike (offline data route)
 
+## Status: PARKED 2026-10-13 (read this first)
+
+The XBLA / Dab parity work (sessions 1–7, D903–D949) is parked so that work can
+go to v0.6.0 releases and GitHub issues. It stays experimental until the
+remaining work below is finished.
+
+**Where it lives.** It is all on `proto/xbla-rooms`, the only local XBLA branch
+(Forgejo has the same tip). The one worktree is `<repos>/gh-fullhist-wt-xblgame`,
+with a built exe in `build-pc/`. Every older task branch is on Forgejo under
+`backup/xbla-2026-10-13/*`; all are ancestors of the tip. The gitignored notes
+(parity map, plans, next-session prompts S5–S8, a HANDOFF snapshot) and the
+scratch scripts are on the orphan Forgejo branch `backup/xbla-notes-2026-10-13`,
+and the notes are also in the main checkout's `docs/dev/notes/`. The bulky,
+ROM-derived files from the removed `wt-xblarooms` worktree are local only, at
+`<repos>/ge-port-reference/xbla-parking-2026-10-13/`: the offline-emit pccg
+reference that `xbroomdiff.py` diffs against, captures, the `mods/xblarooms`
+build and the input recording.
+
+**What is built.** HD level rooms on 23 of 24 XBLA level folders (all but
+endofgamejungle) through the runtime route; HD props with materials,
+glass and sphere maps, moving parts and monitor programmes; HD skies (Surface);
+the eye-relative backdrop; and water motion. Settings: `[Mod] XblaHd`
+(default 1 when a dump is found), `XblaDump`, and `XblaChars` (preview, default 0).
+The maintainer saw Dam on 2026-10-13: "mostly good".
+
+**Open regressions** (maintainer by-eye 2026-10-13; leads are in
+`docs/dev/notes/PROMPT-NEXT-SESSION-XBLA-S8.md`, "MAINTAINER BY-EYE"):
+1. HD character bodies explode or glitch (heads are fine). The run logged 20×
+   `D146 unknown GBI opcode 0xf9 … ending DL` at one arena address. First
+   suspect: D948.
+2. Dam: walls and holes are missing between the two central gates, while the
+   gates themselves render. First lead: the hidden-room rule (`xblvHidden`).
+   Leaf-triangle counts also differed between two loads of the same level.
+
+**Remaining parity work, in order:** section 6, first-person guns; character
+polish (neck seams, translucent hair, Natalya's rig, the 1.3% scale gap);
+section 4 leftovers (reflection pass, tinted pane); section 7, archive unpack
+(LZMA SDK) and Community Edition. The by-eye list from session 7 is still owed
+(S8 prompt).
+
+**Before any of this reaches a release branch:**
+- `Mod.XblaHd` must default to 0 and the F10 rows must be marked experimental
+  or hidden.
+- The 8 `src/game` files carry `#ifdef PORT` hooks (`bg.c`, `bgroomtrans.c`,
+  `dyn.c`, `model.c`, `propobj.c`, `bgfog.c`, `lv.c`, `boss.c`; about 600
+  lines). Each needs its Rule-2 entry checked; the XBLA pre-approval covers
+  inert hooks only (D909 every-room gate sign-off still open).
+- The golden comparison is owed for D940's stock-path call.
+- The OPEN and PART rows for D903–D947 in `findings-index.csv` need closing out.
+
+**How to resume.** Use the S8 prompt. Fix the two regressions first, then the
+guns. Smoke runs need the dump; the HANDOFF gotcha applies: a stray
+`GE_XBLADUMP=<placeholder>` silently turns the route off.
+
 Tool: `tools_pc/xbla/xbla_rooms.py` (`analyze`, `emit`; numpy + PIL; all paths are arguments).
 Nothing from the XBLA dump or the ROM is stored in the repo. No game-code or port-layer edit was needed.
 
