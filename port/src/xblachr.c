@@ -573,6 +573,9 @@ struct XbcBody {
     const char *name;
     int logged;
     int ishead;                /* D945: a separate head, rigid */
+    int nu;                    /* D948: unique vertices (skinned once a draw) */
+    int32_t *bsrc;             /* each batch vertex's unique vertex */
+    float (*skinned)[3];
     Gfx *headlist;
 };
 
@@ -721,38 +724,52 @@ static int buildBody(struct XbcBody *e, const char *filename, Gfx mtxcmd)
         tsk[t] = keep ? dom : -1;
         ntri += keep;
     }
-    e->nv = ntri * 3;
-    e->sb = (float (*)[3])malloc(sizeof(*e->sb) * (e->nv + 1));
-    e->vm = (uint8_t (*)[3])malloc(sizeof(*e->vm) * (e->nv + 1));
-    e->vw = (float (*)[3])malloc(sizeof(*e->vw) * (e->nv + 1));
-    e->tmpl = (Vtx *)calloc(e->nv + 1, sizeof(Vtx));
-    if (!e->sb || !e->vm || !e->vw || !e->tmpl)
-        goto fail;
+    /* D948: each vertex of a Bean draw once (its draw + index, D935), skinned
+     * once a draw; triangles packed greedily into loads of up to 16 of them */
     {
-        int n = 0, pic, ncmd = 0, cap = 8 + ntri * 2 + ntex * 12;
-        Gfx *g = (Gfx *)malloc(sizeof(Gfx) * (size_t)cap);
-        if (!g)
+        const uint32_t hcap = 1u << 15;
+        uint32_t *hkey = (uint32_t *)malloc(sizeof(uint32_t) * hcap * 2);
+        int32_t *hval = (int32_t *)malloc(sizeof(int32_t) * hcap);
+        float (*uvU)[2] = (float (*)[2])malloc(sizeof(*uvU) * ((size_t)ntri * 3 + 1));
+        int32_t (*tu)[3] = (int32_t (*)[3])malloc(sizeof(*tu) * ((size_t)ntri + 1));
+        int32_t *tpic = (int32_t *)malloc(sizeof(int32_t) * ((size_t)ntri + 1));
+        int nt = 0;
+        e->sb = (float (*)[3])malloc(sizeof(*e->sb) * ((size_t)ntri * 3 + 1));
+        e->vm = (uint8_t (*)[3])malloc(sizeof(*e->vm) * ((size_t)ntri * 3 + 1));
+        e->vw = (float (*)[3])malloc(sizeof(*e->vw) * ((size_t)ntri * 3 + 1));
+        e->bsrc = (int32_t *)malloc(sizeof(int32_t) * ((size_t)ntri * 3 + 1));
+        if (!hkey || !hval || !uvU || !tu || !tpic || !e->sb || !e->vm || !e->vw || !e->bsrc) {
+            free(hkey); free(hval); free(uvU); free(tu); free(tpic);
             goto fail;
-        g[ncmd++] = mtxcmd;
-        /* the base matrix: the node's own G_MTX with the base's slot */
-        g[0].words.w1 = (g[0].words.w1 & ~(uintptr_t)0xffffff) | (uintptr_t)(e->basemtx * 64);
-        gDPPipeSync(&g[ncmd++]);
-        gDPSetCombineMode(&g[ncmd++], G_CC_MODULATERGBA, G_CC_PASS2);
-        gDPSetTextureLOD(&g[ncmd++], G_TL_TILE);
-        gSPTexture(&g[ncmd++], 0xFFFF, 0xFFFF, 0, G_TX_RENDERTILE, G_ON);
-        for (pic = 0; pic < ntex; pic++) {
-            int first = n, any = 0, s;
-            for (t = 0; t < m.n; t++) {
-                int v;
-                if (tsk[t] < 0 || m.tex[t] != pic)
-                    continue;
-                any = 1;
-                for (v = 0; v < 3; v++, n++) {
-                    float mw[4];
+        }
+        memset(hval, 0xff, sizeof(int32_t) * hcap);
+        e->nu = 0;
+        if ((uint32_t)ntri * 3 >= hcap / 2) {
+            free(hkey); free(hval); free(uvU); free(tu); free(tpic);
+            goto fail;
+        }
+        for (t = 0; t < m.n; t++) {
+            int v;
+            if (tsk[t] < 0)
+                continue;
+            for (v = 0; v < 3; v++) {
+                /* a vertex once per DRAW, not per buffer: draws with different palettes share
+                 * a buffer (Dab ge-bean.md "Two traps") */
+                const uint32_t kb = m.draw[t], ki = m.vi[t][v];
+                uint32_t h = ((kb * 2654435761u) ^ (ki * 40503u)) & (hcap - 1);
+                while (hval[h] >= 0 && !(hkey[h * 2] == kb && hkey[h * 2 + 1] == ki))
+                    h = (h + 1) & (hcap - 1);
+                if (hval[h] < 0) {
+                    const int n = e->nu++;
+                    float mw[4], sum = 0.0f;
                     int mm[4], nm = 0, j, q;
-                    float sum = 0.0f;
+                    hkey[h * 2] = kb;
+                    hkey[h * 2 + 1] = ki;
+                    hval[h] = n;
                     for (k = 0; k < 3; k++)
                         e->sb[n][k] = m.pos[t][v][k] * e->rig.scale;
+                    uvU[n][0] = (float)(m.uv[t][v][0] / uvs);
+                    uvU[n][1] = (float)(m.uv[t][v][1] / uvs);
                     /* Dab :10410-10470: bones naming a joint, merged by matrix,
                      * the three heaviest, renormalised */
                     for (j = 0; j < 4; j++) {
@@ -789,55 +806,122 @@ static int buildBody(struct XbcBody *e, const char *filename, Gfx mtxcmd)
                         if (j < nm && mm[j] >= 0 && mm[j] < XBC_MAXMTX)
                             e->mtxused[mm[j]] = 1;
                     }
-                    {
-                        Vtx *o = &e->tmpl[n];
-                        const float u = (float)(m.uv[t][v][0] / uvs), w2 = (float)(m.uv[t][v][1] / uvs);
-                        const float su = u * 1024.0f, sv = w2 * 1024.0f;
-                        o->v.tc[0] = (int16_t)(su < -32768.0f ? -32768.0f : su > 32767.0f ? 32767.0f : su);
-                        o->v.tc[1] = (int16_t)(sv < -32768.0f ? -32768.0f : sv > 32767.0f ? 32767.0f : sv);
-                        o->v.cn[0] = o->v.cn[1] = o->v.cn[2] = o->v.cn[3] = 0xff;   /* white: the pictures carry the colour */
+                }
+                tu[nt][v] = hval[h];
+            }
+            tpic[nt++] = m.tex[t];
+        }
+        {
+            int nb = 0, pic, ncmd = 0, cap = 8 + ntri * 2 + ntex * 12, i2;
+            Gfx *g = (Gfx *)malloc(sizeof(Gfx) * (size_t)cap);
+            if (!g) {
+                free(hkey); free(hval); free(uvU); free(tu); free(tpic);
+                goto fail;
+            }
+            g[ncmd++] = mtxcmd;
+            /* the base matrix: the node's own G_MTX with the base's slot */
+            g[0].words.w1 = (g[0].words.w1 & ~(uintptr_t)0xffffff) | (uintptr_t)(e->basemtx * 64);
+            gDPPipeSync(&g[ncmd++]);
+            gDPSetCombineMode(&g[ncmd++], G_CC_MODULATERGBA, G_CC_PASS2);
+            gDPSetTextureLOD(&g[ncmd++], G_TL_TILE);
+            gSPTexture(&g[ncmd++], 0xFFFF, 0xFFFF, 0, G_TX_RENDERTILE, G_ON);
+            for (pic = 0; pic < ntex; pic++) {
+                int any = 0, i;
+                for (i = 0; i < nt && !any; i++)
+                    any = tpic[i] == pic;
+                if (!any)
+                    continue;
+                gDPPipeSync(&g[ncmd++]);
+                /* D947: a cut-out (or translucent) picture alpha-tested at half,
+                 * the node's render mode being opaque (hair cards) */
+                if ((pcls[pic] != XBLAPIC_OPAQUE) != alphaOn) {
+                    alphaOn = pcls[pic] != XBLAPIC_OPAQUE;
+                    gDPSetAlphaCompare(&g[ncmd++], alphaOn ? G_AC_THRESHOLD : G_AC_NONE);
+                    if (alphaOn)
+                        gDPSetBlendColor(&g[ncmd++], 0, 0, 0, 0x80);
+                }
+                {
+                    /* gDPLoadTextureBlock is a statement macro writing several commands */
+                    Gfx tmp[8], *tg = tmp, *qq;
+                    gDPLoadTextureBlock(tg++, stand[pic], G_IM_FMT_RGBA, G_IM_SIZ_16b, 32, 32, 0,
+                                        G_TX_WRAP, G_TX_WRAP, 5, 5, G_TX_NOLOD, G_TX_NOLOD);
+                    for (qq = tmp; qq < tg; qq++)
+                        g[ncmd++] = *qq;
+                }
+                /* greedy loads: a batch's own vertices (up to 16), then its triangles */
+                i = 0;
+                while (i < nt) {
+                    int slot[16], nslot = 0, start = nb, ttri[64][3], ntt = 0, v;
+                    for (; i < nt; i++) {
+                        int need = 0, at[3];
+                        if (tpic[i] != pic)
+                            continue;
+                        for (v = 0; v < 3; v++) {
+                            int s2;
+                            at[v] = -1;
+                            for (s2 = 0; s2 < nslot; s2++)
+                                if (slot[s2] == tu[i][v])
+                                    at[v] = s2;
+                            if (at[v] < 0) {
+                                int dup = 0, w2;
+                                for (w2 = 0; w2 < v; w2++)
+                                    dup |= tu[i][w2] == tu[i][v] && at[w2] < 0;
+                                need += !dup;
+                            }
+                        }
+                        if (nslot + need > 16 || ntt == 64)
+                            break;
+                        for (v = 0; v < 3; v++) {
+                            int s2;
+                            for (s2 = 0, at[v] = -1; s2 < nslot; s2++)
+                                if (slot[s2] == tu[i][v])
+                                    at[v] = s2;
+                            if (at[v] < 0) {
+                                slot[nslot] = tu[i][v];
+                                e->bsrc[nb++] = tu[i][v];
+                                at[v] = nslot++;
+                            }
+                        }
+                        ttri[ntt][0] = at[0];
+                        ttri[ntt][1] = at[1];
+                        ttri[ntt][2] = at[2];
+                        ntt++;
                     }
+                    if (!ntt)
+                        break;
+                    /* w1 is the batch's first vertex here; rebased onto the draw's buffer */
+                    gSPVertex(&g[ncmd], (uintptr_t)start, nslot, 0);
+                    g[ncmd].words.w1 = (uintptr_t)start;
+                    ncmd++;
+                    for (i2 = 0; i2 < ntt; i2++)
+                        gSP1Triangle(&g[ncmd++], ttri[i2][0], ttri[i2][1], ttri[i2][2], 0);
                 }
             }
-            if (!any)
-                continue;
-            gDPPipeSync(&g[ncmd++]);
-            /* D947: a cut-out (or translucent) picture alpha-tested at half,
-             * the node's render mode being opaque (hair cards) */
-            if ((pcls[pic] != XBLAPIC_OPAQUE) != alphaOn) {
-                alphaOn = pcls[pic] != XBLAPIC_OPAQUE;
-                gDPSetAlphaCompare(&g[ncmd++], alphaOn ? G_AC_THRESHOLD : G_AC_NONE);
-                if (alphaOn)
-                    gDPSetBlendColor(&g[ncmd++], 0, 0, 0, 0x80);
+            if (alphaOn)
+                gDPSetAlphaCompare(&g[ncmd++], G_AC_NONE);
+            gSPEndDisplayList(&g[ncmd++]);
+            e->list = g;
+            e->ncmd = ncmd;
+            e->nv = nb;
+            e->tmpl = (Vtx *)calloc((size_t)nb + 1, sizeof(Vtx));
+            e->skinned = (float (*)[3])malloc(sizeof(*e->skinned) * ((size_t)e->nu + 1));
+            if (!e->tmpl || !e->skinned) {
+                free(hkey); free(hval); free(uvU); free(tu); free(tpic);
+                goto fail;
             }
-            {
-                /* gDPLoadTextureBlock is a statement macro writing several commands */
-                Gfx tmp[8], *tg = tmp, *qq;
-                gDPLoadTextureBlock(tg++, stand[pic], G_IM_FMT_RGBA, G_IM_SIZ_16b, 32, 32, 0,
-                                    G_TX_WRAP, G_TX_WRAP, 5, 5, G_TX_NOLOD, G_TX_NOLOD);
-                for (qq = tmp; qq < tg; qq++)
-                    g[ncmd++] = *qq;
-            }
-            for (s = first; s < n; s += XBC_BATCH) {
-                const int cnt = n - s < XBC_BATCH ? n - s : XBC_BATCH;
-                int tt;
-                /* w1 is the vertex index here; rebased onto the draw's buffer */
-                gSPVertex(&g[ncmd], (uintptr_t)s, cnt, 0);
-                g[ncmd].words.w1 = (uintptr_t)s;
-                ncmd++;
-                for (tt = 0; tt + 3 <= cnt; tt += 3)
-                    gSP1Triangle(&g[ncmd++], tt, tt + 1, tt + 2, 0);
+            for (i2 = 0; i2 < nb; i2++) {
+                Vtx *o = &e->tmpl[i2];
+                const float su = uvU[e->bsrc[i2]][0] * 1024.0f, sv = uvU[e->bsrc[i2]][1] * 1024.0f;
+                o->v.tc[0] = (int16_t)(su < -32768.0f ? -32768.0f : su > 32767.0f ? 32767.0f : su);
+                o->v.tc[1] = (int16_t)(sv < -32768.0f ? -32768.0f : sv > 32767.0f ? 32767.0f : sv);
+                o->v.cn[0] = o->v.cn[1] = o->v.cn[2] = o->v.cn[3] = 0xff;   /* white: the pictures carry the colour */
             }
         }
-        if (alphaOn)
-            gDPSetAlphaCompare(&g[ncmd++], G_AC_NONE);
-        gSPEndDisplayList(&g[ncmd++]);
-        e->list = g;
-        e->ncmd = ncmd;
+        free(hkey); free(hval); free(uvU); free(tu); free(tpic);
     }
-    sysLogPrintf(LOG_NOTE, "xblachr: %s <- char/%s: %d triangles skinned (%s), scale %.4f, uv 1/%.0f, %d list commands (D944)",
+    sysLogPrintf(LOG_NOTE, "xblachr: %s <- char/%s: %d triangles skinned (%s), scale %.4f, uv 1/%.0f, %d unique vertices in %d loaded, %d list commands (D944, D948)",
                  filename, dir, ntri, e->hashead ? "Bean's head drawn" : "Bean's head left out, N64 neck kept",
-                 (double)e->rig.scale, uvs, e->ncmd);
+                 (double)e->rig.scale, uvs, e->nu, e->nv, e->ncmd);
     free(tsk);
     xbmeshFree(&m);
     xbcaffFree(&c);
@@ -907,7 +991,7 @@ static Gfx *drawBody(struct XbcBody *e, const Model *model)
     if (!vtx || !list)
         return NULL;
     memcpy(vtx, e->tmpl, sizeof(Vtx) * (size_t)e->nv);
-    for (i = 0; i < e->nv; i++) {
+    for (i = 0; i < e->nu; i++) {
         float out[3] = { 0, 0, 0 };
         for (j = 0; j < 3; j++) {
             const int mx = e->vm[i][j];
@@ -923,11 +1007,17 @@ static Gfx *drawBody(struct XbcBody *e, const Model *model)
                 out[k] += w * (loc[0] * q[mx][0][k] + loc[1] * q[mx][1][k] + loc[2] * q[mx][2][k] + q[mx][3][k]);
         }
         for (k = 0; k < 3; k++) {
-            vtx[i].v.ob[k] = (int16_t)(out[k] < -32768.0f ? -32768.0f : out[k] > 32767.0f ? 32767.0f : out[k]);
+            e->skinned[i][k] = out[k];
             lo[k] = out[k] < lo[k] ? out[k] : lo[k];
             hi[k] = out[k] > hi[k] ? out[k] : hi[k];
         }
     }
+    /* D948: each batch vertex from its unique vertex */
+    for (i = 0; i < e->nv; i++)
+        for (k = 0; k < 3; k++) {
+            const float o2 = e->skinned[e->bsrc[i]][k];
+            vtx[i].v.ob[k] = (int16_t)(o2 < -32768.0f ? -32768.0f : o2 > 32767.0f ? 32767.0f : o2);
+        }
     if (!e->logged && GE_ENVFLAG("GE_XBCHRRIG")) {
         e->logged = 1;
         sysLogPrintf(LOG_NOTE, "xblachr: %s: first skinned draw, in the base joint's space: x %.0f..%.0f y %.0f..%.0f z %.0f..%.0f (D944)",
@@ -1183,7 +1273,7 @@ void *xblaChrNodeGdl(const void *modelv, const void *nodev, const void *origv, c
                 const uint64_t t0 = sysGetMicroseconds();
                 g = drawBody(e, model);
                 total += sysGetMicroseconds() - t0;
-                verts += (uint32_t)e->nv;
+                verts += (uint32_t)e->nu;
                 if (++draws == 600) {
                     sysLogPrintf(LOG_NOTE, "xblachr: skinning: %u draws, %.1f us a draw, %.2f us per 1000 vertices",
                                  draws, (double)total / draws, (double)total * 1000.0 / (verts ? verts : 1));

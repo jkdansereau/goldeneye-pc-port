@@ -19483,6 +19483,7 @@ prerequisite for a meaningful dam gate, and is owed with Task 4.
 | D945 | **HD character heads (rigid, Dab GEBEAN_HEAD), including those GoldenEye grafts onto bodies (head-placeholder subtree; D944 had drawn them empty), behind GE_XBCHARS=1.** — full `## D945` entry at file tail | **PART** (Jungle: 3 heads built; by eye owed) |
 | D946 | **XBLA sky (D930) referenced its arena vertices / lists through osVirtualToPhysical, which truncates pointers >= 4 GiB: the sky read garbage (the head list faulted the same way); raw pointers now.** — full `## D946` entry at file tail | **FIXED** (Surface rc 0; sky by eye owed) |
 | D947 | **HD character cut-out pictures (hair cards) alpha-tested in the body / head lists; translucent ones too for now (Dab's translucent spans owed).** — full `## D947` entry at file tail | **PART** (behind GE_XBCHARS; by eye owed) |
+| D948 | **HD character skinning: each vertex of a Bean draw skinned once (keyed by draw + index - not buffer: draws with different palettes share buffers), greedy 16-vertex loads; ~65 us a body draw (was ~150), output identical.** — full `## D948` entry at file tail | **DONE** |
 
 ## D612: arena-start leg fixed; next arm64 truncation family is the D441 s32-held DRAM pointer slots — PARTIAL 2026-10-07 (macos branch)
 
@@ -22567,3 +22568,9 @@ Fully inert when unset (no read, no print, no behavior change).
 ## D947: HD character cut-out pictures alpha-tested (hair cards)
 
 **What (`xblachr.c`, bodies D944 and heads D945):** a body / head list draws under the node's own render mode, which is opaque, so a picture with alpha of its own (Bean's hair cards; a translucent one) drew its clear texels solid. Each picture now carries its class (`xblaPicFromTex`), and the list turns the threshold alpha test on (`G_AC_THRESHOLD`, blend alpha 0x80) for a cut-out or translucent picture and off again for an opaque one, off at the list's end. A translucent picture (glasses) is alpha-tested too for now - a stand-in for Dab's translucent spans, still owed. Verified: build clean; Jungle headless rc 0 with GE_XBCHARS=1. By-eye owed with D944/D945.
+
+## D948: HD character skinning - each vertex of a Bean draw skinned once (indexed loads)
+
+**What (`xblachr.c` buildBody / drawBody):** D944 wrote three vertices per triangle and skinned every one. Now each vertex of a Bean draw is kept once (keyed by its draw record and index, D935's per-triangle data) and skinned once a draw; each picture's triangles are packed greedily into loads of up to 16 of those vertices (GoldenEye's vertex buffer), each load's slots copied from the skinned vertices. **Trap (Dab ge-bean.md "Two traps"):** keyed by vertex buffer + index the first try gave a wrong body (camguard's first skinned extent jumped to y -965..1866): draws with different bone palettes share one buffer - a vertex is taken once per draw, never once per buffer.
+
+**Verified:** build clean; Jungle headless rc 0 with GE_XBCHARS=1 GE_XBCHRRIG=1: camguard 2483 unique vertices in 6595 loaded, first skinned extent x -144..421 y -410..290 z -402..403 - identical to D944's unshared draw; spicebond 3794 in 10107. Cost 63-67 us a body draw (was 142-155), ~21 us per 1000 unique vertices.
