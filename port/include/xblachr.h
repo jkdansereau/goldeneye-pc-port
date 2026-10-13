@@ -25,7 +25,23 @@ struct XbcRig {
     int hasrest[XBC_MAXMTX];
     float rest[XBC_MAXMTX][3];
     int badlimb, badcount, missing;   /* why not, for the log */
+    /* D943, the fit (Dab beanFitRig / beanFitPalette): each bone's turn onto
+     * the rig, its linear map (turn + stretch, or the branch fit), the figure's
+     * scale, and per matrix the palette entry (3 rows of 4) that takes a Bean
+     * vertex (at the rig's scale) into that matrix's own space */
+    float rot[XBC_SK_COUNT][3][3];
+    float lin[XBC_SK_COUNT][3][3];
+    float scale;
+    int haspal[XBC_MAXMTX];
+    float pal[XBC_MAXMTX][12];
 };
+
+/* Dab beanBoneNameIs: a pose bone's name is the joint's, or the joint's with a
+ * suffix of '_' 'W' 'P' 'R' 'E' only. -1 when it is none of them. */
+int xblaChrSkelOf(const char *name);
+
+/* Dab beanFitRig (+ beanFitPalette): from Bean's bind per joint. 1 on success. */
+int xblaChrFit(struct XbcRig *rig, const float bind[XBC_SK_COUNT][3], const int *havebind);
 
 /* Dab beanRigFromModel for a character body header (ModelFileHeader *): 1 when
  * every joint was found. */
