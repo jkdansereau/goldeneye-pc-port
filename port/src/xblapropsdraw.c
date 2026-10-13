@@ -35,6 +35,7 @@ extern void free(void *ptr);
 extern char *getenv(const char *name);
 extern int snprintf(char *str, size_t size, const char *format, ...);
 extern double floor(double);
+extern float sqrtf(float);
 extern void *xblaArenaAlloc(size_t n);   /* xblaarena.c: >= 4 GiB, GBI-safe */
 
 #define XBP_MAXMODELS 256   /* every xblaproptable.h row (184), kept across levels */
@@ -59,6 +60,10 @@ struct XbpModel {
     int partmtx[XBP_MAXPARTS];
     const void *partnode[XBP_MAXPARTS];
     Gfx *partgdl[XBP_MAXPARTS];
+    /* D939: the HD body and a live screen's programme on the same node */
+    Gfx *wrap;
+    int wrapAt;
+    int screenLogged;
 };
 
 static struct XbpModel s_models[XBP_MAXMODELS];
@@ -329,6 +334,118 @@ static void xbpFindParts(const void *obj, int mtx, const struct XbPropMesh *m, s
     }
 }
 
+
+/* D939, Dab gebean.c beanFindScreens / beanScreenBacking (:6626-6760):
+ * GoldenEye draws a monitor's programme on the list of model part 0 to 3
+ * (propobj.c, the screen node's live list replaced each frame). Bean's mesh
+ * marks the same screen with a placeholder picture, a black and white spiral
+ * that lies on GoldenEye's quad to within a unit - the two fought. It stays
+ * as the screen's backing: laid flat 2% of the screen's size behind the
+ * quad, where the programme always wins, and black, which shows through a
+ * programme that is not opaque. */
+#define XBP_MAXSCREENS 4
+static const char kScreenPlaceholder[] = "_0x008C4635";
+
+struct XbpScreen { float origin[3], axis[3][3], lo[2], hi[2], size; };
+
+static int xbpFindScreens(const void *obj, int bodymtx, struct XbpScreen *out)
+{
+    const ModelFileHeader *hdr = (const ModelFileHeader *)obj;
+    int part, num = 0;
+
+    for (part = 0; hdr && part < 4 && part < hdr->numSwitches; part++) {
+        ModelNode *node = hdr->Switches ? hdr->Switches[part] : NULL;
+        const union ModelRoData *rd;
+        const Vertex *vx;
+        struct XbpScreen *sc = &out[num];
+        float c[4][3], e[3], f[3], *n = sc->axis[2], len, size;
+        int i, k, a;
+
+        if (!node || (node->Opcode & 0xff) != MODELNODE_OPCODE_DLCOLLISION)
+            continue;
+        rd = node->Data;
+        vx = (const Vertex *)xbpResolve(rd->DisplayListCollisions.Vertices, rd->DisplayListCollisions.BaseAddr);
+        if (!vx || rd->DisplayListCollisions.numVertices < 4
+            || xbpListMtx(xbpResolve(rd->DisplayListCollisions.Primary, rd->DisplayListCollisions.BaseAddr), NULL) != bodymtx)
+            continue;
+        for (i = 0; i < 4; i++) {
+            c[i][0] = vx[i].coord.x;
+            c[i][1] = vx[i].coord.y;
+            c[i][2] = vx[i].coord.z;
+        }
+        for (k = 0; k < 3; k++) {
+            e[k] = c[1][k] - c[0][k];
+            f[k] = c[2][k] - c[0][k];
+        }
+        /* drawn (0 1 2) (0 2 3) with the back culled: the side it is seen from */
+        n[0] = e[1] * f[2] - e[2] * f[1];
+        n[1] = e[2] * f[0] - e[0] * f[2];
+        n[2] = e[0] * f[1] - e[1] * f[0];
+        len = sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+        size = sqrtf(e[0] * e[0] + e[1] * e[1] + e[2] * e[2]);
+        if (len < 1.0f || size < 1.0f)
+            continue;
+        for (k = 0; k < 3; k++) {
+            n[k] /= len;
+            sc->axis[0][k] = e[k] / size;
+            sc->origin[k] = c[0][k];
+        }
+        sc->axis[1][0] = n[1] * sc->axis[0][2] - n[2] * sc->axis[0][1];
+        sc->axis[1][1] = n[2] * sc->axis[0][0] - n[0] * sc->axis[0][2];
+        sc->axis[1][2] = n[0] * sc->axis[0][1] - n[1] * sc->axis[0][0];
+        for (a = 0; a < 2; a++) {
+            sc->lo[a] = sc->hi[a] = 0.0f;
+            for (i = 1; i < 4; i++) {
+                const float at = (c[i][0] - c[0][0]) * sc->axis[a][0] + (c[i][1] - c[0][1]) * sc->axis[a][1]
+                               + (c[i][2] - c[0][2]) * sc->axis[a][2];
+                sc->lo[a] = at < sc->lo[a] ? at : sc->lo[a];
+                sc->hi[a] = at > sc->hi[a] ? at : sc->hi[a];
+            }
+        }
+        sc->size = sc->hi[0] - sc->lo[0] > sc->hi[1] - sc->lo[1] ? sc->hi[0] - sc->lo[0] : sc->hi[1] - sc->lo[1];
+        num++;
+    }
+    return num;
+}
+
+/* Dab beanScreenBacking: a placeholder vertex on a screen (5% of its size
+ * off the plane, 10% past its edges) goes onto the plane 2% behind it */
+static int xbpScreenBacking(const struct XbpScreen *screens, int n, float *pos)
+{
+    int i, k;
+    for (i = 0; i < n; i++) {
+        const struct XbpScreen *sc = &screens[i];
+        const float d[3] = { pos[0] - sc->origin[0], pos[1] - sc->origin[1], pos[2] - sc->origin[2] };
+        const float u = d[0] * sc->axis[0][0] + d[1] * sc->axis[0][1] + d[2] * sc->axis[0][2];
+        const float v = d[0] * sc->axis[1][0] + d[1] * sc->axis[1][1] + d[2] * sc->axis[1][2];
+        const float w = d[0] * sc->axis[2][0] + d[1] * sc->axis[2][1] + d[2] * sc->axis[2][2];
+        const float margin = sc->size * 0.1f;
+        if (w >= -sc->size * 0.05f && w <= sc->size * 0.05f
+            && u >= sc->lo[0] - margin && u <= sc->hi[0] + margin
+            && v >= sc->lo[1] - margin && v <= sc->hi[1] + margin) {
+            const float back = w + sc->size * 0.02f;
+            for (k = 0; k < 3; k++)
+                pos[k] -= sc->axis[2][k] * back;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* Dab xblaMeshNodeIsLiveScreen: one of parts 0 to 3 whose live list is the
+ * one the programme wrote this frame, not its own */
+static int xbpLiveScreen(const void *obj, const void *nodev, const void *origv)
+{
+    const ModelFileHeader *hdr = (const ModelFileHeader *)obj;
+    const ModelNode *node = (const ModelNode *)nodev;
+    int part;
+    for (part = 0; hdr && hdr->Switches && part < 4 && part < hdr->numSwitches; part++)
+        if (hdr->Switches[part] == node)
+            return (node->Opcode & 0xff) == MODELNODE_OPCODE_DLCOLLISION
+                && origv && origv != (const void *)node->Data->DisplayListCollisions.Primary;
+    return 0;
+}
+
 /* after a level change the header is another one: each part's DL node again,
  * by the matrix its list loads */
 static void xbpBindPartNodes(struct XbpModel *e, const void *obj)
@@ -400,7 +517,7 @@ static Gfx *xbpBuild(const char *filename, const Gfx *orig, const void *obj, str
     int32_t edgeFirst[XBP_MAXPICS], edgeLast[XBP_MAXPICS];
     struct XbmPics pics;
     uint8_t clampU[XBP_MAXPICS];
-    int ncards = 0;
+    int ncards = 0, nbacking = 0;
     struct XbTex *texs = NULL;
     int ntexAll = 0;
     struct XbmGrid grid;
@@ -474,7 +591,6 @@ static Gfx *xbpBuild(const char *filename, const Gfx *orig, const void *obj, str
             npics++;
         }
     }
-    free(texs);
     xbcaffFree(&c);
 
     /* the material layer (xblamat, Dab's passes) over the pictured tris;
@@ -515,6 +631,27 @@ static Gfx *xbpBuild(const char *filename, const Gfx *orig, const void *obj, str
         t->blend = m.blend[i];
         tmi[ntri] = (int32_t)i;
         ntri++;
+    }
+    /* D939: Bean's screen placeholder as the screens' backing */
+    if (obj) {
+        struct XbpScreen screens[XBP_MAXSCREENS];
+        const int nsc = xbpFindScreens(obj, xbpListMtx(orig, NULL), screens);
+        int v;
+        for (i = 0; nsc && i < (uint32_t)ntri; i++) {
+            const int ord = pord[tris[i].tex];
+            int moved = 0;
+            if (!texs || ord < 0 || ord >= ntexAll || strncmp(texs[ord].aname, kScreenPlaceholder, sizeof(kScreenPlaceholder) - 1))
+                continue;
+            for (v = 0; v < 3; v++)
+                if (xbpScreenBacking(screens, nsc, tris[i].pos[v])) {
+                    tris[i].argb[v] = 0xff000000u;
+                    moved++;
+                }
+            nbacking += moved;
+        }
+        if (nsc)
+            sysLogPrintf(LOG_NOTE, "xblaprops: %s: %d monitor screens, %d placeholder vertices laid behind them as black backing (D939)",
+                         filename, nsc, nbacking);
     }
     if (xbmGridBuild(&grid, tris, ntri)) {
         nb = xbmMarkBacked(tris, ntri, &grid, &pics);
@@ -651,7 +788,7 @@ static Gfx *xbpBuild(const char *filename, const Gfx *orig, const void *obj, str
                              P.n > 3 ? P.mtx[3] : -1, partTris, mixed, P.unhosted);
         }
         free(tp); free(so); free(sx);
-        free(tris); free(opa); free(xlu); free(tmi);
+        free(tris); free(opa); free(xlu); free(tmi); free(texs);
         if (!gdl) {
             xblapropsFreeMesh(&m);
             return NULL;
@@ -718,6 +855,26 @@ void *xblapropsNodeGdl(const void *obj, const void *node, const void *origv, con
     }
     if (e->state != 1)
         return NULL;
+    /* D939: a live screen draws the game's programme; on the body's node,
+     * after the HD body (a small list per call, a ring of four so the render
+     * worker never reads one being rewritten) */
+    if (xbpLiveScreen(obj, node, origv)) {
+        Gfx *w;
+        if (!e->screenLogged) {
+            e->screenLogged = 1;
+            sysLogPrintf(LOG_NOTE, "xblaprops: %s: a monitor programme drawn on its screen node%s (D939)",
+                         e->name ? e->name : "?", node == e->firstnode ? ", after the HD body" : "");
+        }
+        if (node != e->firstnode)
+            return NULL;
+        if (!e->wrap && (e->wrap = (Gfx *)xblaArenaAlloc(4 * 3 * sizeof(Gfx))) == NULL)
+            return e->gdl;
+        w = e->wrap + 3 * (e->wrapAt++ & 3);
+        gSPDisplayList(&w[0], e->gdl);
+        gSPDisplayList(&w[1], origv);
+        gSPEndDisplayList(&w[2]);
+        return w;
+    }
     if (node == e->firstnode)
         return e->gdl;
     for (k = 0; k < e->nparts; k++)   /* D937: a moving part's node draws its HD part */
