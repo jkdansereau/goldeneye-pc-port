@@ -20,6 +20,7 @@ struct XbMesh {
     uint32_t *draw;        /* stream offset (pc) of the draw record */
     uint8_t *water;        /* 1 = stride-36 vertex buffer */
     uint16_t *atest;       /* alpha test: 0 off, else 0x100 | reference (0x0c 0x60/0x64) */
+    uint32_t bufend;       /* .gpu offset past every draw's vertex + index buffer (Dab beanBuffersEnd) */
 };
 
 /* Walk the rendergraph of an opened CAFF. uvscale divides the s16 UVs.

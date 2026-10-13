@@ -45,19 +45,20 @@ int xblapropsRow(const char *filename)
     return -1;
 }
 
-/* Dab gebean.c beanShaderUvScale(): every vertex shader scales the fetched
- * s16 UV by a literal 1/2^k; one value in the file, or 0 (none / two). Dab
- * scans past the vertex + index buffers; over the whole pool gives the same
- * single value on Dam's props (tools_pc/xbla/xbpropcheck.py prints it). */
-static double shaderUvScale(const struct XbCaff *c)
+/* Dab gebean.c beanShaderUvScale() (:3001): every vertex shader scales the
+ * fetched s16 UV by a literal 1/2^k; one value in the file, or 0 (none / two).
+ * Only the .gpu past the vertex + index buffers (end = XbMesh.bufend, Dab's
+ * beanBuffersEnd) is the shaders'; a file whose .gpu ends with its buffers
+ * has none (end 0 -> 0, the measure stands). */
+static double shaderUvScale(const struct XbCaff *c, uint32_t end)
 {
     size_t len = 0, at;
     const uint8_t *g = xbcaffPool(c, ".gpu", &len);
     double found = 0.0;
 
-    if (!g)
+    if (!g || end == 0)
         return 0.0;
-    for (at = 0; at + 4 <= len; at += 4) {
+    for (at = (end + 3) & ~3u; at + 4 <= len; at += 4) {
         const uint32_t w = ((uint32_t)g[at] << 24) | ((uint32_t)g[at + 1] << 16) | ((uint32_t)g[at + 2] << 8) | g[at + 3];
         float f;
         double r, p;
@@ -147,16 +148,15 @@ int xblapropsBuildMesh(const char *files, int row, struct XbPropMesh *out)
         return -1;
     /* Dab gebean.c:4018-4025: the measure, then the shaders' literal when
      * they carry one. The mesh is walked once in raw s16 units and divided
-     * after. Gas plant swing door: the whole-pool scan reads 16384 and 32768
-     * (no single value) and the old 1/1024 fallback tiled it 16x; Dab's
-     * measure says 16384. */
+     * after. Gas plant swing door: a whole-pool scan read 16384 and 32768
+     * (no single value) and the old 1/1024 fallback tiled it 16x. */
     memset(&m, 0, sizeof(m));
     if (!xbmeshBuild(&m, &c, 1.0, XBMESH_MODEL)) {
         xbcaffFree(&c);
         return -1;
     }
     {
-        const double shader = shaderUvScale(&c);
+        const double shader = shaderUvScale(&c, m.bufend);
         out->uvscale = shader > 0.0 ? shader : measureUvScale(&m, &c);
         for (i = 0; i < m.n; i++)
             for (q = 0; q < 3; q++)

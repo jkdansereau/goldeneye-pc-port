@@ -205,6 +205,25 @@ int xbmeshBuild(struct XbMesh *m, const struct XbCaff *c, double uvscale, int fl
         if (typ == 0x1d)
             break;
         if (typ == 0x17 && size >= 12 && ub(st, pc + 4) == 2) { pc = ub(st, pc + 8); continue; }
+        /* Dab gebean.c beanBuffersEnd (:2960) over the draws his walk records
+         * (:3539-3550: instanced too, pieces 0 and 1): his shaders follow. */
+        if ((typ == 0x01 || typ == 0x30) && size >= 16 && (typ == 0x01 || size < 20 || (int32_t)ub(st, pc + 16) <= 1)) {
+            uint32_t eib = ub(st, pc + 12);
+            if ((size_t)vb + 16 <= dlen) {
+                uint32_t es = ub(data, vb), eo = ub(data, vb + 8), ez = ub(data, vb + 12);
+                if (es >= 16 && (uint64_t)eo + ez <= glen && eo + ez / es * es > m->bufend)
+                    m->bufend = eo + ez / es * es;
+            }
+            h = (eib * 2654435761u) & hmask;
+            while (tab[h].w) {
+                if (tab[h].obj == eib) {
+                    if (tab[h].off + tab[h].size > m->bufend)
+                        m->bufend = tab[h].off + tab[h].size;
+                    break;
+                }
+                h = (h + 1) & hmask;
+            }
+        }
         if (typ == 0x2e && size >= 12) {
             vb = ub(st, pc + 8);
         } else if (typ == 0x21) {
