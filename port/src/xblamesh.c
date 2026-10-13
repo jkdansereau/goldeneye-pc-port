@@ -16,6 +16,7 @@ extern void *realloc(void *ptr, size_t size);
 extern void free(void *ptr);
 extern float sqrtf(float);
 extern float atan2f(float, float);
+extern float fabsf(float);
 
 #define XBMESH_MAXINSTS 256   /* Dab gebean.c BEAN_MAXINSTS */
 #define XBMESH_MAXTREEVBS 32  /* Dab gebeanLevelTriangles treevbs[32] */
@@ -46,6 +47,120 @@ struct TexInfo {
     uint32_t *area;
     char (*name)[128];
 };
+
+/* D936, Dab gebean.c beanDrawIsSphereMapped / beanSphereFrame / beanSphereUv
+ * (:6394-6519): a model's draw with no UV (stride 16, or 20 with a colour)
+ * under a material of its own is sphere-mapped - the round reflection map
+ * looked up by the normal (Silo's satellite panels, the saloon car's
+ * windows, the Yale key). The renderer has no texgen for these, so each
+ * vertex takes where its normal would land for a viewer square to the draw,
+ * the surface spread across the middle of the map; kept within the disc.
+ * f32 as his C. Normal: three signed 10-bit fields at +12. */
+struct XbSphere { float t[3], b[3], c[3], reach, spread; };
+
+static void sphereNormal(const uint8_t *rec, float n[3])
+{
+    const uint32_t w = ub(rec, 12);
+    int i;
+    for (i = 0; i < 3; i++) {
+        int v = (int)((w >> (10 * i)) & 1023);
+        if (v & 512)
+            v -= 1024;
+        n[i] = (float)v / 511.0f;
+    }
+}
+
+static void spherePos(const uint8_t *rec, float p[3])
+{
+    int a;
+    for (a = 0; a < 3; a++) {
+        uint32_t bits = ub(rec, 4 * a);
+        memcpy(&p[a], &bits, 4);
+    }
+}
+
+static void sphereFrame(const uint8_t *vbuf, uint32_t nv, uint32_t stride, uint32_t (*tri)[3], uint32_t ntri,
+                        struct XbSphere *sp)
+{
+    float n[3] = { 0, 0, 0 }, lo[3] = { 1e30f, 1e30f, 1e30f }, hi[3] = { -1e30f, -1e30f, -1e30f };
+    float up[3] = { 0, 1, 0 }, ref[3] = { 0, 0, 0 }, len;
+    int count = 0, k;
+    uint32_t i;
+
+    for (i = 0; i < ntri * 3; i++) {
+        const uint32_t vi = tri[i / 3][i % 3];
+        float p[3], nr[3], side;
+        /* a triangle with any vertex past the buffer is left out whole, as
+         * the walk leaves it out (Dab skips the vertex alone) */
+        if (tri[i / 3][0] >= nv || tri[i / 3][1] >= nv || tri[i / 3][2] >= nv)
+            continue;
+        spherePos(vbuf + (size_t)vi * stride, p);
+        sphereNormal(vbuf + (size_t)vi * stride, nr);
+        if (count == 0) {
+            ref[0] = nr[0]; ref[1] = nr[1]; ref[2] = nr[2];
+        }
+        side = nr[0] * ref[0] + nr[1] * ref[1] + nr[2] * ref[2] < 0.0f ? -1.0f : 1.0f;
+        for (k = 0; k < 3; k++) {
+            n[k] += nr[k] * side;
+            lo[k] = p[k] < lo[k] ? p[k] : lo[k];
+            hi[k] = p[k] > hi[k] ? p[k] : hi[k];
+        }
+        count++;
+    }
+    len = sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+    sp->spread = 0.2f;
+    if (count == 0 || len < 0.5f * (float)count) {
+        n[0] = 0.0f; n[1] = 0.0f; n[2] = 1.0f;
+        sp->spread = 0.0f;
+    } else {
+        for (k = 0; k < 3; k++)
+            n[k] /= len;
+    }
+    if (fabsf(n[1]) > 0.9f) {
+        up[1] = 0.0f;
+        up[2] = 1.0f;
+    }
+    sp->t[0] = up[1] * n[2] - up[2] * n[1];
+    sp->t[1] = up[2] * n[0] - up[0] * n[2];
+    sp->t[2] = up[0] * n[1] - up[1] * n[0];
+    len = sqrtf(sp->t[0] * sp->t[0] + sp->t[1] * sp->t[1] + sp->t[2] * sp->t[2]);
+    for (k = 0; k < 3; k++)
+        sp->t[k] /= len;
+    sp->b[0] = n[1] * sp->t[2] - n[2] * sp->t[1];
+    sp->b[1] = n[2] * sp->t[0] - n[0] * sp->t[2];
+    sp->b[2] = n[0] * sp->t[1] - n[1] * sp->t[0];
+    sp->reach = 0.0f;
+    for (k = 0; k < 3 && count > 0; k++) {
+        sp->c[k] = (lo[k] + hi[k]) * 0.5f;
+        if ((hi[k] - lo[k]) * 0.5f > sp->reach)
+            sp->reach = (hi[k] - lo[k]) * 0.5f;
+    }
+    if (sp->reach <= 0.0f) {
+        sp->spread = 0.0f;
+        sp->reach = 1.0f;
+    }
+}
+
+static void sphereUv(const struct XbSphere *sp, const uint8_t *rec, float uv[2])
+{
+    float p[3], nr[3], d[3], s, w, r;
+    int k;
+    spherePos(rec, p);
+    sphereNormal(rec, nr);
+    for (k = 0; k < 3; k++)
+        d[k] = (p[k] - sp->c[k]) / sp->reach;
+    s = 0.45f * (nr[0] * sp->t[0] + nr[1] * sp->t[1] + nr[2] * sp->t[2])
+        + sp->spread * (d[0] * sp->t[0] + d[1] * sp->t[1] + d[2] * sp->t[2]);
+    w = 0.45f * (nr[0] * sp->b[0] + nr[1] * sp->b[1] + nr[2] * sp->b[2])
+        + sp->spread * (d[0] * sp->b[0] + d[1] * sp->b[1] + d[2] * sp->b[2]) + sp->spread * 0.5f;
+    r = sqrtf(s * s + w * w);
+    if (r > 0.45f) {
+        s *= 0.45f / r;
+        w *= 0.45f / r;
+    }
+    uv[0] = 0.5f + s;
+    uv[1] = 0.5f - w;
+}
 
 static uint32_t texArea(const struct TexInfo *ti, int64_t t)
 {
@@ -109,6 +224,7 @@ static int grow(struct XbMesh *m)
     GROW(atest, uint16_t)
     GROW(mask, int32_t)
     GROW(vbo, uint32_t)
+    GROW(sphere, uint8_t)
     {
         void *q = realloc(m->vi, (size_t)nc * sizeof(*m->vi));
         if (!q) return 0;
@@ -134,7 +250,7 @@ void xbmeshFree(struct XbMesh *m)
     free(m->mask); free(m->maskuv); free(m->maskalpha);
     free(m->draws);
     free(m->glass);
-    free(m->vbo); free(m->vi);
+    free(m->vbo); free(m->vi); free(m->sphere);
     memset(m, 0, sizeof(*m));
 }
 
@@ -260,6 +376,7 @@ int xbmeshBuild(struct XbMesh *m, const struct XbCaff *c, double uvscale, int fl
     int inst = -1, passblend = 0, secblend = 0, ok = 0;
     int alphatest = 0, alpharef = 0; /* persist across draws (Dab gebean.c:3324-3325) */
     uint32_t vs = 0;        /* D933: the last vertex shader record (Dab gebean.c:3401-3405) */
+    int ownmat = 0;         /* D936: a material set since the vertex shader was (Dab :3404, :3434) */
     size_t secend = 0;
     long steps = 0;
     /* Dab gebean.c:3521-3538: a level's instancing records (0x21, row-vector
@@ -336,7 +453,7 @@ int xbmeshBuild(struct XbMesh *m, const struct XbCaff *c, double uvscale, int fl
     }
     for (pass = model ? 1 : 0; pass < 2; pass++) {
     vb = 0; tex = -1; masktex = -1; masktexslot = 0; inst = -1;
-    passblend = secblend = 0; secend = 0; alphatest = alpharef = 0; steps = 0; numinsts = 0; vs = 0;
+    passblend = secblend = 0; secend = 0; alphatest = alpharef = 0; steps = 0; numinsts = 0; vs = 0; ownmat = 0;
     m->ndraws = 0;
     pc = 0x24;
     while (pc + 4 <= end && steps < 200000) {
@@ -407,8 +524,12 @@ int xbmeshBuild(struct XbMesh *m, const struct XbCaff *c, double uvscale, int fl
                 h = (h + 1) & hmask;
             }
         }
-        if (typ == 0x02)
+        if (typ == 0x02) {
             vs = size >= 8 ? ub(st, pc + 4) : 0;
+            ownmat = 0;
+        } else if (typ == 0x2d && size >= 20) {
+            ownmat = 1;
+        }
         /* D933: Dab's draw list (gebean.c:3539-3569): a level keeps every
          * draw (keepparts), a model pieces 0 and 1 */
         if ((typ == 0x01 || typ == 0x30) && size >= 16
@@ -514,6 +635,12 @@ int xbmeshBuild(struct XbMesh *m, const struct XbCaff *c, double uvscale, int fl
                     uint32_t i0 = IDX(0);
                     for (i = 0; i < ntri; i++) { tri[i][0] = i0; tri[i][1] = IDX(i+1); tri[i][2] = IDX(i+2); }
                 }
+                /* D936: Dab beanDrawIsSphereMapped, models only (his rigid build) */
+                const int sphere = model && ownmat && tex >= 0 && tex < (int64_t)ti.ntex
+                                   && (stride == 16 || (stride == 20 && !uv20));
+                struct XbSphere sp;
+                if (sphere)
+                    sphereFrame(gpu + voff, nv, stride, tri, ntri, &sp);
                 for (i = 0; i < ntri; i++) {
                     float P[3][3];
                     int v, a, good = 1;
@@ -567,6 +694,10 @@ int xbmeshBuild(struct XbMesh *m, const struct XbCaff *c, double uvscale, int fl
                     }
                     if (istree)
                         treeUvs(gpu + voff, nv, stride, &tree, tri[i], m->pos[m->n], m->uv[m->n]);
+                    m->sphere[m->n] = (uint8_t)sphere;
+                    if (sphere)
+                        for (v = 0; v < 3; v++)
+                            sphereUv(&sp, gpu + voff + (size_t)tri[i][v] * stride, m->uv[m->n][v]);
                     if (mx) {
                         for (v = 0; v < 3; v++) {
                             const float x = m->pos[m->n][v][0], y = m->pos[m->n][v][1], z = m->pos[m->n][v][2];

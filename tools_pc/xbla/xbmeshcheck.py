@@ -26,11 +26,11 @@ def main():
                                os.path.join(root, 'port', 'src', 'xblacaff.c'), '-lz', '-lm'])
     n = int(subprocess.check_output([exe, bin_, repr(scale), tmp] + ([str(2 | (4 if UV20 else 0))] if MODEL else [])).decode().split()[0])
     rd = lambda nm, dt, shp: np.fromfile(os.path.join(tmp, nm), dt).reshape(shp)
-    water, blends, draws, atests, masks, drawlist, vbinfo = [], [], [], [], [], [], []
+    water, blends, draws, atests, masks, drawlist, vbinfo, spheres = [], [], [], [], [], [], [], []
     import x360tex
     from caff import Caff
     glass = [0] * len(list(x360tex.read_textures(Caff(bin_))))
-    P, UV, COL, ORD, _ = mesh.xbla_mesh(bin_, draws=draws, uvscale=scale, water=None if MODEL else water, blends=blends, model=MODEL, atests=atests, uv20=UV20, masks=masks, drawlist=drawlist, glass=glass, vbinfo=vbinfo)
+    P, UV, COL, ORD, _ = mesh.xbla_mesh(bin_, draws=draws, uvscale=scale, water=None if MODEL else water, blends=blends, model=MODEL, atests=atests, uv20=UV20, masks=masks, drawlist=drawlist, glass=glass, vbinfo=vbinfo, spheres=spheres)
     cat = lambda L: np.concatenate(L) if L else np.zeros(0)
     W, B, D = cat(water).astype(np.uint8), cat(blends).astype(np.uint8), cat(draws).astype(np.uint32)
     A = cat(atests).astype(np.uint16)
@@ -54,6 +54,9 @@ def main():
                          np.fromfile(os.path.join(tmp, 'vi.u32'), '<u4').reshape(-1, 3)], 1).astype(np.int64)
     VBpy = np.concatenate(vbinfo) if vbinfo else np.zeros((0, 4), np.int64)
     if VB.shape != VBpy.shape or not np.array_equal(VB, VBpy): bad.append('vbinfo')
+    SP = np.fromfile(os.path.join(tmp, 'sphere.u8'), np.uint8)
+    SPpy = np.concatenate(spheres).astype(np.uint8) if spheres else np.zeros(0, np.uint8)
+    if not np.array_equal(SP, SPpy): bad.append('sphere')
     if n:
         dp = np.abs(rd('pos.f32', '<f4', (n, 3, 3)) - P).max()
         du = np.abs(rd('uv.f32', '<f4', (n, 3, 2)) - UV).max()
@@ -69,9 +72,9 @@ def main():
                                  ('mask.i32', '<i4', (n,), MT)):
             if not np.array_equal(rd(nm, dt, shp), ref):
                 bad.append(nm)
-    print('%s: tris=%d maxdP=%g maxdUV=%g water=%d blend=%d atest=%d mask=%d draws=%d vs=%d glass=%d tinted=%d -> %s' %
+    print('%s: tris=%d maxdP=%g maxdUV=%g water=%d blend=%d atest=%d mask=%d draws=%d vs=%d glass=%d tinted=%d sphere=%d -> %s' %
           (os.path.basename(os.path.dirname(bin_)), n, dp, du, int(W.sum()), int(B.sum()), int((A != 0).sum()), int((MT >= 0).sum()),
-           len(DL), len(set(DL[:, 2].tolist())) if len(DL) else 0, int((GL & 1).sum()), int(((GL & 2) > 0).sum()),
+           len(DL), len(set(DL[:, 2].tolist())) if len(DL) else 0, int((GL & 1).sum()), int(((GL & 2) > 0).sum()), int(SP.sum()),
            'FAIL ' + ','.join(bad) if bad else 'OK'))
     sys.exit(1 if bad else 0)
 

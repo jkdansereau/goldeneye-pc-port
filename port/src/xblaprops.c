@@ -107,7 +107,7 @@ static double measureUvScale(const struct XbMesh *m, const struct XbCaff *c)
         drawn[tx] = 1;
         for (v = 0; v < 3; v++)
             for (k = 0; k < 2; k++) {
-                const float u = fabsf(m->uv[i][v][k]);
+                const float u = m->sphere[i] ? 0.0f : fabsf(m->uv[i][v][k]);   /* D936: a sphere draw has no UV of its own */
                 if (u > biggest[tx])
                     biggest[tx] = u;
             }
@@ -230,7 +230,8 @@ int xblapropsBuildMesh(const char *files, int row, struct XbPropMesh *out)
         for (i = 0; i < m.n; i++)
             for (q = 0; q < 3; q++)
                 for (k = 0; k < 2; k++)
-                    m.uv[i][q][k] = (float)(m.uv[i][q][k] / out->uvscale);
+                    if (!m.sphere[i])   /* D936: sphere UVs are in picture units already */
+                        m.uv[i][q][k] = (float)(m.uv[i][q][k] / out->uvscale);
     }
     xbcaffFree(&c);
 

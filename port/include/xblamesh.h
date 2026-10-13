@@ -44,6 +44,9 @@ struct XbMesh {
      * (gebean.c beanVertexColourFixes / UvFixes / Drops :6255-6380) */
     uint32_t *vbo;
     uint32_t (*vi)[3];
+    /* D936: 1 = a sphere-mapped model draw's triangle; its uv is Dab's sphere
+     * lookup in picture units (not divided by uvscale) */
+    uint8_t *sphere;
 };
 
 struct XbDraw {

@@ -40,6 +40,70 @@ def material_texture(vals, cnt, st, pc, tarea, tname):
     return best if found else 0
 
 
+def _sphere_frame(raw, tri):
+    """D936, Dab gebean.c beanSphereFrame (:6418), f32 as his C, over every
+    vertex of the draw's triangles (raw = the buffer's records)."""
+    f32 = np.float32
+    nv = len(raw)
+    n = [f32(0)] * 3; lo = [f32(1e30)] * 3; hi = [f32(-1e30)] * 3
+    up = [f32(0), f32(1), f32(0)]; ref = [f32(0)] * 3; count = 0
+    for vi in tri.reshape(-1).tolist():
+        if vi >= nv: continue
+        p, nr = _sphere_vtx(raw[vi])
+        if count == 0: ref = list(nr)
+        side = f32(-1) if f32(f32(nr[0] * ref[0] + nr[1] * ref[1]) + nr[2] * ref[2]) < 0 else f32(1)
+        for k in range(3):
+            n[k] = f32(n[k] + f32(nr[k] * side))
+            lo[k] = p[k] if p[k] < lo[k] else lo[k]
+            hi[k] = p[k] if p[k] > hi[k] else hi[k]
+        count += 1
+    ln = f32(np.sqrt(f32(f32(f32(n[0] * n[0]) + f32(n[1] * n[1])) + f32(n[2] * n[2]))))
+    spread = f32(0.2)
+    if count == 0 or ln < f32(0.5) * f32(count):
+        n = [f32(0), f32(0), f32(1)]; spread = f32(0)
+    else:
+        n = [f32(x / ln) for x in n]
+    if abs(n[1]) > f32(0.9): up = [f32(0), f32(0), f32(1)]
+    t = [f32(up[1] * n[2] - up[2] * n[1]), f32(up[2] * n[0] - up[0] * n[2]), f32(up[0] * n[1] - up[1] * n[0])]
+    ln = f32(np.sqrt(f32(f32(f32(t[0] * t[0]) + f32(t[1] * t[1])) + f32(t[2] * t[2]))))
+    t = [f32(x / ln) for x in t]
+    b = [f32(n[1] * t[2] - n[2] * t[1]), f32(n[2] * t[0] - n[0] * t[2]), f32(n[0] * t[1] - n[1] * t[0])]
+    reach = f32(0); c = [f32(0)] * 3
+    for k in range(3):
+        if count == 0: break
+        c[k] = f32(f32(lo[k] + hi[k]) * f32(0.5))
+        if f32(f32(hi[k] - lo[k]) * f32(0.5)) > reach: reach = f32(f32(hi[k] - lo[k]) * f32(0.5))
+    if reach <= 0: spread = f32(0); reach = f32(1)
+    return t, b, c, reach, spread
+
+
+def _sphere_vtx(rec):
+    f32 = np.float32
+    p = [f32(x) for x in np.frombuffer(rec[0:12].tobytes(), '>f4')]
+    w = struct.unpack('>I', rec[12:16].tobytes())[0]
+    nr = []
+    for i in range(3):
+        v = (w >> (10 * i)) & 1023
+        if v & 512: v -= 1024
+        nr.append(f32(f32(v) / f32(511)))
+    return p, nr
+
+
+def _sphere_uv(sp, rec):
+    """D936, Dab beanSphereUv (:6499)."""
+    f32 = np.float32
+    t, b, c, reach, spread = sp
+    p, nr = _sphere_vtx(rec)
+    d = [f32(f32(p[k] - c[k]) / reach) for k in range(3)]
+    dot = lambda a, e: f32(f32(f32(a[0] * e[0]) + f32(a[1] * e[1])) + f32(a[2] * e[2]))
+    s = f32(f32(f32(0.45) * dot(nr, t)) + f32(spread * dot(d, t)))
+    w = f32(f32(f32(f32(0.45) * dot(nr, b)) + f32(spread * dot(d, b))) + f32(spread * f32(0.5)))
+    r = f32(np.sqrt(f32(f32(s * s) + f32(w * w))))
+    if r > f32(0.45):
+        s = f32(s * f32(f32(0.45) / r)); w = f32(w * f32(f32(0.45) / r))
+    return f32(f32(0.5) + s), f32(f32(0.5) - w)
+
+
 def _tree_measure(raw):
     """Dab gebean.c beanTreeMeasure (:10863), f32/f64 as his C: axis = f64 running
     sum of the f32 x/z over the buffer / count; radius = mean distance of the
@@ -122,7 +186,7 @@ def _stream_insts(st, end):
 
 
 def xbla_mesh(path, draws=None, uvscale=1024, water=None, blends=None, model=False, atests=None, uv20=False, masks=None,
-              drawlist=None, glass=None, vbinfo=None):
+              drawlist=None, glass=None, vbinfo=None, spheres=None):
     """Rendergraph walk (same as xbla_spatial.xbla_triangles) but also returns UV + colour per vertex.
     Returns P[N,3,3] f64, UV[N,3,2] f64 (units of one texture repeat), COL[N,3,4] u8 (RGBA), ORD[N].
     With a `water` list, stride-36 draws are decoded too (Dab's ge-bean.md: a level's
@@ -148,6 +212,7 @@ def xbla_mesh(path, draws=None, uvscale=1024, water=None, blends=None, model=Fal
     alphatest = 0; alpharef = 0   # persist across draws (gebean.c:3324-3325)
     masktex = -1; maskslot = 0    # the material's other picture (gebean.c:3466-3477, D925)
     vs = 0                        # D933: the last vertex shader record (gebean.c:3401-3405)
+    ownmat = 0                    # D936: a material set since the vertex shader was (gebean.c:3404, :3434)
     outP, outU, outC, outO = [], [], [], []
     cache = {}
 
@@ -214,7 +279,8 @@ def xbla_mesh(path, draws=None, uvscale=1024, water=None, blends=None, model=Fal
                 insts.append(np.frombuffer(st, '>f4', count=16, offset=pc + 16).astype(np.float32))
                 inst = len(insts) - 1
         elif typ == 0x25: inst = -1
-        if typ == 0x02: vs = ub(st, pc + 4) if size >= 8 else 0
+        if typ == 0x02: vs = ub(st, pc + 4) if size >= 8 else 0; ownmat = 0
+        elif typ == 0x2d and size >= 20: ownmat = 1
         if (drawlist is not None and typ in (0x01, 0x30) and size >= 16
                 and (not model or typ == 0x01 or size < 20 or struct.unpack('>i', st[pc + 16:pc + 20])[0] <= 1)):
             # D933: Dab's draw list (gebean.c:3539-3569): (pc, picture, vertex shader, blend, alpha test)
@@ -257,6 +323,12 @@ def xbla_mesh(path, draws=None, uvscale=1024, water=None, blends=None, model=Fal
                         Pf = P.astype(np.float32)
                         U = np.array([_tree_uvs(tree, v[5], t3, p3) for t3, p3 in zip(tri[ok], Pf)],
                                      np.float64).reshape(-1, 3, 2)
+                    # D936: a sphere-mapped model draw (Dab beanDrawIsSphereMapped): UVs from the normals
+                    sph = model and ownmat and 0 <= tex < ntex and (v[5] == 16 or (v[5] == 20 and not uv20))
+                    if sph:
+                        sp = _sphere_frame(v[4], tri)
+                        U = np.array([[_sphere_uv(sp, v[4][k]) for k in t3] for t3 in tri[ok]], np.float64).reshape(-1, 3, 2)
+                    if spheres is not None: spheres.append(np.full(int(ok.sum()), int(bool(sph))))
                     if not model and inst >= 0:
                         # placed by the record's matrix, f32 in his order: x*m0 + y*m4 + z*m8 + m12
                         mx = insts[inst]; Pf = P.astype(np.float32)

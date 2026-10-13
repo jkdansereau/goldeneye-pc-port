@@ -528,3 +528,4 @@ D932,OPEN,"XBLA route gains Statue, Runway, Jungle, Multi-Temple and Caves:","DO
 D933,OPEN,"XBLA level walk keeps Dab's draw list (C + mesh.py, oracle on 24 levels); Rare's magenta placeholder pictures take a neighbour's picture or are painted (Dab be…",DONE (C = Python placeholder oracle on 24 levels; Aztec/Jungle smokes; by-eye owed)
 D934,FIXED,XBLA picture names were one asset off (CAFF asset ids are 1-based; Dab caffAssetName reads entry asset - 1):,FIXED (C = Python on 339 files; census old vs new; by-eye owed)
 D935,FIXED,Dab's per-file vertex fixes for HD props:,FIXED (host check + C harness on the real builder:
+D936,FIXED,"Sphere-mapped HD prop draws (no UV of their own, a material of their own:",FIXED (C = Python on 339 files; by-eye owed)
