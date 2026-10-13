@@ -116,6 +116,10 @@ static int s_stage = -2;         /* stage the build below is for */
 static int s_built;              /* 1 built, -1 failed / not on the route */
 static int s_nrooms;
 static struct XlgRoom *s_rooms;
+/* D919: the 32-bit stand-in addresses of the cut-out and translucent
+ * pictures (Dab texHasAlpha || texIsXlu), which bullets pass */
+static uint32_t *s_passTiles;
+static int s_npass;
 static uintptr_t s_end[2] = { (uintptr_t)(uint8_t)G_ENDDL << 24, 0 };   /* G_ENDDL is (s8)0xB8: no sign extension */
 
 /* -------------------------------------------------------------------------
@@ -293,6 +297,9 @@ static void freeRooms(void)
 {
     int32_t r;
     xblaBackdropSetRuntime(-1, NULL, 0, NULL);
+    free(s_passTiles);
+    s_passTiles = NULL;
+    s_npass = 0;
     if (!s_rooms)
         return;
     for (r = 0; r < s_nrooms; r++) {
@@ -547,6 +554,15 @@ static int build(int row, u8 *bgname)
     diag = sqrtf((mx[0] - mn[0]) * (mx[0] - mn[0]) + (mx[1] - mn[1]) * (mx[1] - mn[1]) + (mx[2] - mn[2]) * (mx[2] - mn[2]));
     portXblaRoomsSetRuntime(s_rows[row].stage, n, diag);
     xblaBackdropSetRuntime(s_rows[row].stage, bd.tris, bd.num, stand);   /* copied */
+    {
+        int32_t pk;
+        s_passTiles = (uint32_t *)malloc(sizeof(*s_passTiles) * (ntex + 1));
+        s_npass = 0;
+        for (pk = 0; s_passTiles && pk < ntex; pk++)
+            if (stand[pk] && alpha[pk])
+                s_passTiles[s_npass++] = (uint32_t)(uintptr_t)stand[pk];
+        sysLogPrintf(LOG_NOTE, "xblalevel: %s: %d cut-out/translucent pictures pass bullets (D919)", s_rows[row].dir, s_npass);
+    }
     if (getenv("GE_XBROOMSDUMP") && *getenv("GE_XBROOMSDUMP"))
         dumpRooms(getenv("GE_XBROOMSDUMP"), (const float (*)[3])f.pos, stand, ntex);
     sysLogPrintf(LOG_NOTE, "xblalevel: %s: %u tris, %d pictures (%d keyed), %d file tris in %d rooms; "
@@ -608,6 +624,23 @@ void xblaLevelLoad(void *bgname)
             g_BgRoomInfo[r].csize_secondary_DL_binary = 0;
         }
     }
+}
+
+/* D919, Dab gebeanStageTilePassesShots (gebeanstage.c:4136): whether a served
+ * room's G_SETTIMG (its w1, the picture's 32-bit stand-in address) loads a
+ * cut-out or translucent picture. GoldenEye's bullets test a room's primary
+ * list only and its railings, fences and grates are not in it, so they never
+ * stopped a shot; the HD rooms draw them as cut-outs in the opaque leaf. */
+int xblaLevelTilePassesShots(unsigned int w1)
+{
+    int i;
+
+    if (s_built != 1 || (int)lvlGetCurrentStageToLoad() != s_stage || !w1)
+        return 0;
+    for (i = 0; i < s_npass; i++)
+        if (s_passTiles[i] == w1)
+            return 1;
+    return 0;
 }
 
 int xblaLevelRouteWanted(int stage)

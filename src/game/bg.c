@@ -3509,6 +3509,13 @@ bool bgTestRayIntersectionInRoom(coord3d *from, coord3d *to, coord3d *dir, RoomV
     #define BGCMD(g) (*((u8 *) (g)))
 #endif
 #ifdef PORT
+    /* D919 (Dab bgTriPassesShots, bg.c:4842): on an XBLA stage a bullet passes
+     * a served room's cut-out / translucent picture, as GoldenEye's railings
+     * (never in a room's primary list) never stopped one. 0 off the route. */
+    extern int xblaLevelTilePassesShots(unsigned int w1);
+    #define BGPASSES(t) (BGCMD(t) == G_SETTIMG && xblaLevelTilePassesShots((u32)(t)->words.w1))
+#endif
+#ifdef PORT
     /* D154: this room-geometry ray/hit-test is an unported N64 GBI parser --
      * raw ((u8*)gdl)[k] / ((u32*)gdl)[i] byte/word indexing assumes the 8-byte
      * N64 Gfx, but the room DL here is the 16-byte PC Gfx (D85 bgWidenRoomGdl +
@@ -3672,7 +3679,11 @@ bool bgTestRayIntersectionInRoom(coord3d *from, coord3d *to, coord3d *dir, RoomV
                         if (dist);
 
                         // Texture 0x4FD is used for the light shafts that come through windows in Archives.
+#ifdef PORT
+                        if ((score < bestScore) && (texnum != 0x4FD) && !BGPASSES(tcmd))
+#else
                         if ((score < bestScore) && (texnum != 0x4FD))
+#endif
                         {
                             bestScore = score;
                             hitthing->hitpos.x = hitbuf.hitpos.x;
@@ -3853,7 +3864,11 @@ bool bgTestRayIntersectionInRoom(coord3d *from, coord3d *to, coord3d *dir, RoomV
 
                                 if ((score || dist));
 
+#ifdef PORT
+                                if ((score < bestScore) && (texnum != 0x4FD) && !BGPASSES(tcmd))
+#else
                                 if ((score < bestScore) && (texnum != 0x4FD))
+#endif
                                 {
                                     bestScore = score;
                                     hitthing->hitpos.x = hitbuf.hitpos.x;
@@ -3888,6 +3903,11 @@ bool bgTestRayIntersectionInRoom(coord3d *from, coord3d *to, coord3d *dir, RoomV
     }
 #ifdef PORT
     #undef BGCMD
+    #undef BGPASSES
+    /* D919: a ray that met only passing tiles hit nothing (hitthing unset) */
+    if (found && bestScore == 0x7FFFFFFF && portXblaRoomsActive()) {
+        found = 0;
+    }
 #endif
 
     return found;

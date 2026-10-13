@@ -25,4 +25,8 @@ int xblaLevelRouteWanted(int stage);
  * whole; 0 when the room is not served. */
 int xblaLevelRoomNeed(int room);
 
+/* D919: 1 when a served room's G_SETTIMG w1 loads a cut-out or translucent
+ * picture (a bullet passes it, as GoldenEye's railings never stopped one). */
+int xblaLevelTilePassesShots(unsigned int w1);
+
 #endif
