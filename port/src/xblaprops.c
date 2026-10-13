@@ -17,6 +17,7 @@ extern void free(void *ptr);
 extern int snprintf(char *str, size_t size, const char *format, ...);
 extern double log2(double);
 extern double floor(double);
+extern float fabsf(float);
 
 struct XbPropRow {
     const char *file, *source;
@@ -74,6 +75,54 @@ static double shaderUvScale(const struct XbCaff *c)
     return found;
 }
 
+/* Dab gebean.c beanMeasureUvScale() (:2856): over the pictures drawn, each
+ * one's largest |UV| in raw s16 units (a picture of 4 texels or fewer is an
+ * untextured span's and is skipped); the answer is the smallest power of two
+ * from 1024 to 32768 within a quarter of the median of those. m is raw
+ * (built with uvscale 1). */
+static double measureUvScale(const struct XbMesh *m, const struct XbCaff *c)
+{
+    enum { MAXT = 256 };
+    float biggest[MAXT];
+    uint8_t drawn[MAXT], tiny[MAXT];
+    float sorted[MAXT];
+    struct XbTex t;
+    uint32_t cursor = 0, i;
+    int n = 0, ord = 0, a, b;
+    unsigned scale;
+
+    memset(biggest, 0, sizeof(biggest));
+    memset(drawn, 0, sizeof(drawn));
+    memset(tiny, 0, sizeof(tiny));
+    while (ord < MAXT && xbtexNext(c, &cursor, &t))
+        tiny[ord++] = (uint32_t)t.w * t.h <= 4;
+    for (i = 0; i < m->n; i++) {
+        const int32_t tx = m->tex[i];
+        int v, k;
+        if (tx < 0 || tx >= MAXT || tiny[tx])
+            continue;
+        drawn[tx] = 1;
+        for (v = 0; v < 3; v++)
+            for (k = 0; k < 2; k++) {
+                const float u = fabsf(m->uv[i][v][k]);
+                if (u > biggest[tx])
+                    biggest[tx] = u;
+            }
+    }
+    for (a = 0; a < MAXT; a++) {
+        if (!drawn[a])
+            continue;
+        for (b = n++; b > 0 && sorted[b - 1] > biggest[a]; b--)
+            sorted[b] = sorted[b - 1];
+        sorted[b] = biggest[a];
+    }
+    if (n == 0)
+        return 32768.0;
+    for (scale = 1024; scale < 32768 && scale * 1.25f < sorted[(n - 1) / 2]; scale *= 2)
+        ;
+    return (double)scale;
+}
+
 const char *xblapropsSource(int row)
 {
     return row >= 0 && row < NROWS ? s_rows[row].source : NULL;
@@ -96,13 +145,23 @@ int xblapropsBuildMesh(const char *files, int row, struct XbPropMesh *out)
     memset(&c, 0, sizeof(c));
     if (!xbcaffOpen(&c, path))
         return -1;
-    out->uvscale = shaderUvScale(&c);
-    if (out->uvscale <= 0.0)
-        out->uvscale = 1024.0;   /* TODO: Dab's beanMeasureUvScale fallback */
+    /* Dab gebean.c:4018-4025: the measure, then the shaders' literal when
+     * they carry one. The mesh is walked once in raw s16 units and divided
+     * after. Gas plant swing door: the whole-pool scan reads 16384 and 32768
+     * (no single value) and the old 1/1024 fallback tiled it 16x; Dab's
+     * measure says 16384. */
     memset(&m, 0, sizeof(m));
-    if (!xbmeshBuild(&m, &c, out->uvscale, XBMESH_MODEL)) {
+    if (!xbmeshBuild(&m, &c, 1.0, XBMESH_MODEL)) {
         xbcaffFree(&c);
         return -1;
+    }
+    {
+        const double shader = shaderUvScale(&c);
+        out->uvscale = shader > 0.0 ? shader : measureUvScale(&m, &c);
+        for (i = 0; i < m.n; i++)
+            for (q = 0; q < 3; q++)
+                for (k = 0; k < 2; k++)
+                    m.uv[i][q][k] = (float)(m.uv[i][q][k] / out->uvscale);
     }
     xbcaffFree(&c);
 

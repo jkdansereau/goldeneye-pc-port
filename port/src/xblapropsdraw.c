@@ -283,9 +283,9 @@ static Gfx *xbpBuild(const char *filename, const Gfx *orig)
     {
         int k2, cls[3] = { 0, 0, 0 };
         for (k2 = 0; k2 < npics; k2++) cls[pcls[k2]]++;
-        sysLogPrintf(LOG_NOTE, "xblaprops: %s -> HD (%d verts, %d pictures: %d opaque %d cut-out %d blended; "
+        sysLogPrintf(LOG_NOTE, "xblaprops: %s -> HD (%d verts, uv 1/%.0f, %d pictures: %d opaque %d cut-out %d blended; "
                      "%d decal %d backed %d fights, %d opaque + %d translucent tris, %d dropped)",
-                     filename, lo.nvtx + lx.nvtx, npics, cls[0], cls[1], cls[2], nd, nb, nf, nopa, nxlu, dropped);
+                     filename, lo.nvtx + lx.nvtx, m.uvscale, npics, cls[0], cls[1], cls[2], nd, nb, nf, nopa, nxlu, dropped);
     }
     xblLeafFree(&lo);
     xblLeafFree(&lx);
