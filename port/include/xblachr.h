@@ -51,4 +51,12 @@ const char *xblaChrSkelName(int sk);
 /* GE_XBCHRRIG=1: the first time a character header is drawn, its rig is logged. */
 void xblaChrDebugNode(const void *obj);
 
+/* D944: the list to draw for a character body's DL node (model.c): the body
+ * skinned (on the first node drawn), nothing (its other nodes), the node's own
+ * list (the neck under a separate head), or NULL - not an HD body. Off unless
+ * GE_XBCHARS=1. */
+void *xblaChrNodeGdl(const void *model, const void *node, const void *orig, const void *base);
+/* 1 when header obj draws as an HD body: its N64 translucent lists are skipped */
+int xblaChrModelIsHd(const void *obj);
+
 #endif

@@ -25,6 +25,8 @@
 #include "xblacaff.h"
 #include "xblamesh.h"
 #include "xblaprops.h"
+#include "game/player.h"
+#include "xblapics.h"
 
 extern float fabsf(float);
 extern int snprintf(char *, size_t, const char *, ...);
@@ -523,4 +525,472 @@ static void fitCheck(const char *filename, struct XbcRig *rig)
                  (double)lo[2], (double)hi[2], unskinned);
     xbmeshFree(&m);
     xbcaffFree(&c);
+}
+
+/* ------------------------------------------------------------------------- *
+ * D944 - HD character bodies drawn skinned (section 5 step 5; Dab gebeanBuild
+ * :9701 for bodies + his xblamesh.c skinning). Bean's mesh, fitted onto the
+ * rig (D943), is skinned on the CPU each time the body is drawn: a vertex
+ * keeps up to three of its bones that name a rig joint, merged where two share
+ * a matrix, renormalised (Dab :10410-10470); per matrix m, Q_m = RP[m] x
+ * inverse(RP[base]) from the model's own pose (render_pos, fixed-point Mtx by
+ * the time the lists draw: chr.c bondviewTransformManyPosToViewMatrix), and a
+ * vertex v_base = sum w (pal_m . v) Q_m, in the base joint's own space - which
+ * keeps it within s16 - under the base matrix, loaded the way the model's own
+ * lists load theirs (segment 3). A body GoldenEye draws with a separate head
+ * (hasHead 0, Dab GEBEAN_BODY) leaves Bean's head out (triangles whose
+ * dominant joint is the neck) and keeps its N64 neck lists; one with its head
+ * built in (GEBEAN_BODY_WITH_HEAD) draws Bean's and its N64 neck lists go.
+ * Every other list node of the body draws nothing. Off unless GE_XBCHARS=1
+ * (unseen by eye).
+ * ------------------------------------------------------------------------- */
+extern void guMtxL2F(float mf[4][4], Mtx *m);
+extern void *xblaArenaAlloc(size_t n);
+extern void *malloc(size_t);
+extern void *calloc(size_t, size_t);
+extern void free(void *);
+extern u8 g_GfxActiveBufferIndex;
+
+#define XBC_MAXBODIES 96
+#define XBC_RING (24u << 20)   /* a few frames of skinned bodies, reused round */
+#define XBC_BATCH 15           /* vertices a load: five triangles */
+
+struct XbcBody {
+    const void *obj;
+    int state;                 /* 0 unbuilt, 1 built, -1 none */
+    int hashead, basemtx, neckmtx;
+    struct XbcRig rig;
+    int nv;                    /* 3 per triangle */
+    float (*sb)[3];            /* Bean position at the rig's scale */
+    uint8_t (*vm)[3];          /* matrices */
+    float (*vw)[3];            /* weights */
+    Vtx *tmpl;                 /* uv + colour; positions written per draw */
+    Gfx *list;                 /* G_VTX words point into tmpl (rebased per draw) */
+    int ncmd;
+    int nmtx;
+    int mtxused[XBC_MAXMTX];
+    const char *name;
+    int logged;
+};
+
+static struct XbcBody s_bodies[XBC_MAXBODIES];
+static int s_nbodies;
+static uint8_t *s_ring;
+static size_t s_ringAt;
+static int s_charsOn = -1;
+
+static int charsWanted(void)
+{
+    if (s_charsOn < 0)
+        s_charsOn = GE_ENVFLAG("GE_XBCHARS") && xblaDumpFiles() != NULL;
+    return s_charsOn;
+}
+
+static void *ringAlloc(size_t n)
+{
+    n = (n + 15) & ~(size_t)15;
+    if (!s_ring && (s_ring = (uint8_t *)xblaArenaAlloc(XBC_RING)) == NULL)
+        return NULL;
+    if (n > XBC_RING)
+        return NULL;
+    if (s_ringAt + n > XBC_RING)
+        s_ringAt = 0;
+    s_ringAt += n;
+    return s_ring + s_ringAt - n;
+}
+
+static int bodyIndexOf(const void *obj)
+{
+    int i;
+    for (i = 0; i < BODIES_MAX; i++)
+        if ((const void *)c_item_entries[i].header == obj)
+            return i;
+    return -1;
+}
+
+/* the matrix a list loads first, before its first G_VTX; -1 none (as D937) */
+static int listMtx(const Gfx *o, Gfx *cmd)
+{
+    int k;
+    for (k = 0; o && k < 64; k++) {
+        const uint32_t op = (uint32_t)(o[k].words.w0 >> 24);
+        if (op == 0x01) {
+            if (cmd)
+                *cmd = o[k];
+            return (int)(((uint32_t)o[k].words.w1 & 0xffffffu) / 64u);
+        }
+        if (op == 0x04 || op == 0xB8)
+            break;
+    }
+    return -1;
+}
+
+static const Gfx *resolveList(const void *gv, const void *base)
+{
+    const uintptr_t v = (uintptr_t)gv;
+    return (v >> 24) == 0x05 && v < 0x10000000u && base ? (const Gfx *)((const uint8_t *)base + (v & 0x00FFFFFEu))
+                                                         : (const Gfx *)gv;
+}
+
+static int buildBody(struct XbcBody *e, const char *filename, Gfx mtxcmd)
+{
+    const char *files = xblaDumpFiles();
+    char dir[64], path[512];
+    struct XbCaff c;
+    struct XbMesh m;
+    float bind[XBC_SK_COUNT][3];
+    int havebind[XBC_SK_COUNT], b, k, ntri = 0, keep, *tsk = NULL, sk[64];
+    uint32_t t;
+    size_t len;
+    double uvs;
+    float maxuv = 0.0f;
+    void *stand[64];
+    int ntex = 0;
+
+    if (!files || !filename || filename[0] != 'C' || (len = strlen(filename)) < 3 || len - 2 >= sizeof(dir))
+        return 0;
+    for (k = 0; k < (int)len - 2; k++)
+        dir[k] = (char)((filename[1 + k] >= 'A' && filename[1 + k] <= 'Z') ? filename[1 + k] + 32 : filename[1 + k]);
+    dir[len - 2] = 0;
+    /* Dab leaves out Bean's broken bodies (blueman, bluewoman, greyman: the release's own) */
+    if (!strcmp(dir, "blueman") || !strcmp(dir, "bluewoman") || !strcmp(dir, "greyman"))
+        return 0;
+    snprintf(path, sizeof(path), "%s/new/char/%s/default.bin", files, dir);
+    memset(&c, 0, sizeof(c));
+    memset(&m, 0, sizeof(m));
+    if (!xbcaffOpen(&c, path))
+        return 0;
+    if (!xbmeshBuild(&m, &c, 1.0, XBMESH_MODEL) || m.n == 0 || !xblaChrRig(e->obj, &e->rig))
+        goto fail;
+    memset(havebind, 0, sizeof(havebind));
+    for (b = 0; b < m.nbones && b < 32; b++)
+        sk[b] = b < m.nbonenames ? xblaChrSkelOf(m.bonename[b]) : -1;
+    for (b = 0; b < m.nbones && b < 32; b++)
+        if (sk[b] >= 0) {
+            memcpy(bind[sk[b]], m.bind[b], sizeof(bind[0]));
+            havebind[sk[b]] = 1;
+        }
+    if (!xblaChrFit(&e->rig, (const float (*)[3])bind, havebind))
+        goto fail;
+    e->basemtx = e->rig.mtx[XBC_SK_BASE];
+    e->neckmtx = e->rig.mtx[XBC_SK_NECK];
+    /* Dab: the UV scale is not in the file - 1/16384 when the largest UV is at
+     * most ~16404, else 1/32768 (ge-bean.md "Two traps") */
+    for (t = 0; t < m.n; t++)
+        for (k = 0; k < 3; k++) {
+            const float a0 = m.uv[t][k][0] < 0 ? -m.uv[t][k][0] : m.uv[t][k][0];
+            const float a1 = m.uv[t][k][1] < 0 ? -m.uv[t][k][1] : m.uv[t][k][1];
+            maxuv = a0 > maxuv ? a0 : maxuv;
+            maxuv = a1 > maxuv ? a1 : maxuv;
+        }
+    uvs = maxuv <= 16500.0f ? 16384.0 : 32768.0;
+    /* pictures as the props bind them (top row first, v as is) */
+    {
+        struct XbTex tx;
+        uint32_t cur = 0;
+        while (ntex < 64 && xbtexNext(&c, &cur, &tx)) {
+            struct XblaPic pic;
+            stand[ntex] = xblaPicFromTex(&tx, 0, 0, &pic) ? pic.stand : NULL;
+            ntex++;
+        }
+    }
+    /* each triangle's dominant joint (Dab :10096-10140) and the ones kept */
+    tsk = (int *)malloc(sizeof(int) * (m.n + 1));
+    if (!tsk)
+        goto fail;
+    for (t = 0; t < m.n; t++) {
+        float total[XBC_SK_COUNT];
+        int v, j, dom = -1;
+        memset(total, 0, sizeof(total));
+        for (v = 0; v < 3; v++)
+            for (j = 0; j < 4; j++) {
+                const int bn = m.bone4[t][v][j];
+                if (bn >= 0 && bn < 32 && sk[bn] >= 0 && m.weight4[t][v][j])
+                    total[sk[bn]] += m.weight4[t][v][j];
+            }
+        for (j = 0; j < XBC_SK_COUNT; j++)
+            if (total[j] > 0.0f && (dom < 0 || total[j] > total[dom]))
+                dom = j;
+        keep = dom >= 0 && m.tex[t] >= 0 && m.tex[t] < ntex && stand[m.tex[t]]
+               && (e->hashead || dom != XBC_SK_NECK);
+        tsk[t] = keep ? dom : -1;
+        ntri += keep;
+    }
+    e->nv = ntri * 3;
+    e->sb = (float (*)[3])malloc(sizeof(*e->sb) * (e->nv + 1));
+    e->vm = (uint8_t (*)[3])malloc(sizeof(*e->vm) * (e->nv + 1));
+    e->vw = (float (*)[3])malloc(sizeof(*e->vw) * (e->nv + 1));
+    e->tmpl = (Vtx *)calloc(e->nv + 1, sizeof(Vtx));
+    if (!e->sb || !e->vm || !e->vw || !e->tmpl)
+        goto fail;
+    {
+        int n = 0, pic, ncmd = 0, cap = 8 + ntri * 2 + ntex * 8;
+        Gfx *g = (Gfx *)malloc(sizeof(Gfx) * (size_t)cap);
+        if (!g)
+            goto fail;
+        g[ncmd++] = mtxcmd;
+        /* the base matrix: the node's own G_MTX with the base's slot */
+        g[0].words.w1 = (g[0].words.w1 & ~(uintptr_t)0xffffff) | (uintptr_t)(e->basemtx * 64);
+        gDPPipeSync(&g[ncmd++]);
+        gDPSetCombineMode(&g[ncmd++], G_CC_MODULATERGBA, G_CC_PASS2);
+        gDPSetTextureLOD(&g[ncmd++], G_TL_TILE);
+        gSPTexture(&g[ncmd++], 0xFFFF, 0xFFFF, 0, G_TX_RENDERTILE, G_ON);
+        for (pic = 0; pic < ntex; pic++) {
+            int first = n, any = 0, s;
+            for (t = 0; t < m.n; t++) {
+                int v;
+                if (tsk[t] < 0 || m.tex[t] != pic)
+                    continue;
+                any = 1;
+                for (v = 0; v < 3; v++, n++) {
+                    float mw[4];
+                    int mm[4], nm = 0, j, q;
+                    float sum = 0.0f;
+                    for (k = 0; k < 3; k++)
+                        e->sb[n][k] = m.pos[t][v][k] * e->rig.scale;
+                    /* Dab :10410-10470: bones naming a joint, merged by matrix,
+                     * the three heaviest, renormalised */
+                    for (j = 0; j < 4; j++) {
+                        const int bn = m.bone4[t][v][j], w = m.weight4[t][v][j];
+                        int mx, at = -1;
+                        if (bn < 0 || bn >= 32 || sk[bn] < 0 || !w)
+                            continue;
+                        mx = e->rig.mtx[sk[bn]];
+                        for (q = 0; q < nm; q++)
+                            if (mm[q] == mx)
+                                at = q;
+                        if (at >= 0)
+                            mw[at] += (float)w;
+                        else {
+                            mm[nm] = mx;
+                            mw[nm++] = (float)w;
+                        }
+                    }
+                    for (j = 0; j < nm; j++)
+                        for (q = j + 1; q < nm; q++)
+                            if (mw[q] > mw[j]) {
+                                const float tw = mw[j];
+                                const int tm = mm[j];
+                                mw[j] = mw[q]; mm[j] = mm[q];
+                                mw[q] = tw; mm[q] = tm;
+                            }
+                    if (nm > 3)
+                        nm = 3;
+                    for (j = 0; j < nm; j++)
+                        sum += mw[j];
+                    for (j = 0; j < 3; j++) {
+                        e->vm[n][j] = (uint8_t)(j < nm ? mm[j] : (nm ? mm[0] : e->basemtx));
+                        e->vw[n][j] = j < nm && sum > 0.0f ? mw[j] / sum : (j == 0 && nm == 0 ? 1.0f : 0.0f);
+                        if (j < nm && mm[j] >= 0 && mm[j] < XBC_MAXMTX)
+                            e->mtxused[mm[j]] = 1;
+                    }
+                    {
+                        Vtx *o = &e->tmpl[n];
+                        const float u = (float)(m.uv[t][v][0] / uvs), w2 = (float)(m.uv[t][v][1] / uvs);
+                        const float su = u * 1024.0f, sv = w2 * 1024.0f;
+                        o->v.tc[0] = (int16_t)(su < -32768.0f ? -32768.0f : su > 32767.0f ? 32767.0f : su);
+                        o->v.tc[1] = (int16_t)(sv < -32768.0f ? -32768.0f : sv > 32767.0f ? 32767.0f : sv);
+                        o->v.cn[0] = o->v.cn[1] = o->v.cn[2] = o->v.cn[3] = 0xff;   /* white: the pictures carry the colour */
+                    }
+                }
+            }
+            if (!any)
+                continue;
+            gDPPipeSync(&g[ncmd++]);
+            {
+                /* gDPLoadTextureBlock is a statement macro writing several commands */
+                Gfx tmp[8], *tg = tmp, *qq;
+                gDPLoadTextureBlock(tg++, stand[pic], G_IM_FMT_RGBA, G_IM_SIZ_16b, 32, 32, 0,
+                                    G_TX_WRAP, G_TX_WRAP, 5, 5, G_TX_NOLOD, G_TX_NOLOD);
+                for (qq = tmp; qq < tg; qq++)
+                    g[ncmd++] = *qq;
+            }
+            for (s = first; s < n; s += XBC_BATCH) {
+                const int cnt = n - s < XBC_BATCH ? n - s : XBC_BATCH;
+                int tt;
+                /* w1 is the vertex index here; rebased onto the draw's buffer */
+                gSPVertex(&g[ncmd], (uintptr_t)s, cnt, 0);
+                g[ncmd].words.w1 = (uintptr_t)s;
+                ncmd++;
+                for (tt = 0; tt + 3 <= cnt; tt += 3)
+                    gSP1Triangle(&g[ncmd++], tt, tt + 1, tt + 2, 0);
+            }
+        }
+        gSPEndDisplayList(&g[ncmd++]);
+        e->list = g;
+        e->ncmd = ncmd;
+    }
+    sysLogPrintf(LOG_NOTE, "xblachr: %s <- char/%s: %d triangles skinned (%s), scale %.4f, uv 1/%.0f, %d list commands (D944)",
+                 filename, dir, ntri, e->hashead ? "Bean's head drawn" : "Bean's head left out, N64 neck kept",
+                 (double)e->rig.scale, uvs, e->ncmd);
+    free(tsk);
+    xbmeshFree(&m);
+    xbcaffFree(&c);
+    return 1;
+fail:
+    free(tsk);
+    xbmeshFree(&m);
+    xbcaffFree(&c);
+    return 0;
+}
+
+static int inv4(const float a[4][4], float o[4][4])
+{
+    float inv[16], det;
+    const float *m = &a[0][0];
+    int i;
+    inv[0] = m[5] * m[10] * m[15] - m[5] * m[11] * m[14] - m[9] * m[6] * m[15] + m[9] * m[7] * m[14] + m[13] * m[6] * m[11] - m[13] * m[7] * m[10];
+    inv[4] = -m[4] * m[10] * m[15] + m[4] * m[11] * m[14] + m[8] * m[6] * m[15] - m[8] * m[7] * m[14] - m[12] * m[6] * m[11] + m[12] * m[7] * m[10];
+    inv[8] = m[4] * m[9] * m[15] - m[4] * m[11] * m[13] - m[8] * m[5] * m[15] + m[8] * m[7] * m[13] + m[12] * m[5] * m[11] - m[12] * m[7] * m[9];
+    inv[12] = -m[4] * m[9] * m[14] + m[4] * m[10] * m[13] + m[8] * m[5] * m[14] - m[8] * m[6] * m[13] - m[12] * m[5] * m[10] + m[12] * m[6] * m[9];
+    inv[1] = -m[1] * m[10] * m[15] + m[1] * m[11] * m[14] + m[9] * m[2] * m[15] - m[9] * m[3] * m[14] - m[13] * m[2] * m[11] + m[13] * m[3] * m[10];
+    inv[5] = m[0] * m[10] * m[15] - m[0] * m[11] * m[14] - m[8] * m[2] * m[15] + m[8] * m[3] * m[14] + m[12] * m[2] * m[11] - m[12] * m[3] * m[10];
+    inv[9] = -m[0] * m[9] * m[15] + m[0] * m[11] * m[13] + m[8] * m[1] * m[15] - m[8] * m[3] * m[13] - m[12] * m[1] * m[11] + m[12] * m[3] * m[9];
+    inv[13] = m[0] * m[9] * m[14] - m[0] * m[10] * m[13] - m[8] * m[1] * m[14] + m[8] * m[2] * m[13] + m[12] * m[1] * m[10] - m[12] * m[2] * m[9];
+    inv[2] = m[1] * m[6] * m[15] - m[1] * m[7] * m[14] - m[5] * m[2] * m[15] + m[5] * m[3] * m[14] + m[13] * m[2] * m[7] - m[13] * m[3] * m[6];
+    inv[6] = -m[0] * m[6] * m[15] + m[0] * m[7] * m[14] + m[4] * m[2] * m[15] - m[4] * m[3] * m[14] - m[12] * m[2] * m[7] + m[12] * m[3] * m[6];
+    inv[10] = m[0] * m[5] * m[15] - m[0] * m[7] * m[13] - m[4] * m[1] * m[15] + m[4] * m[3] * m[13] + m[12] * m[1] * m[7] - m[12] * m[3] * m[5];
+    inv[14] = -m[0] * m[5] * m[14] + m[0] * m[6] * m[13] + m[4] * m[1] * m[14] - m[4] * m[2] * m[13] - m[12] * m[1] * m[6] + m[12] * m[2] * m[5];
+    inv[3] = -m[1] * m[6] * m[11] + m[1] * m[7] * m[10] + m[5] * m[2] * m[11] - m[5] * m[3] * m[10] - m[9] * m[2] * m[7] + m[9] * m[3] * m[6];
+    inv[7] = m[0] * m[6] * m[11] - m[0] * m[7] * m[10] - m[4] * m[2] * m[11] + m[4] * m[3] * m[10] + m[8] * m[2] * m[7] - m[8] * m[3] * m[6];
+    inv[11] = -m[0] * m[5] * m[11] + m[0] * m[7] * m[9] + m[4] * m[1] * m[11] - m[4] * m[3] * m[9] - m[8] * m[1] * m[7] + m[8] * m[3] * m[5];
+    inv[15] = m[0] * m[5] * m[10] - m[0] * m[6] * m[9] - m[4] * m[1] * m[10] + m[4] * m[2] * m[9] + m[8] * m[1] * m[6] - m[8] * m[2] * m[5];
+    det = m[0] * inv[0] + m[1] * inv[4] + m[2] * inv[8] + m[3] * inv[12];
+    if (det > -1e-20f && det < 1e-20f)
+        return 0;
+    for (i = 0; i < 16; i++)
+        (&o[0][0])[i] = inv[i] / det;
+    return 1;
+}
+
+/* the body's list for this draw: its vertices skinned to the instance's pose */
+static Gfx *drawBody(struct XbcBody *e, const Model *model)
+{
+    static float q[XBC_MAXMTX][4][4];
+    float rb[4][4], ib[4][4], rm[4][4];
+    const int nm = model->obj->numMatrices < XBC_MAXMTX ? model->obj->numMatrices : XBC_MAXMTX;
+    Vtx *vtx;
+    Gfx *list;
+    int i, j, k, r;
+    float lo[3] = { 1e30f, 1e30f, 1e30f }, hi[3] = { -1e30f, -1e30f, -1e30f };
+
+    if (!model->render_pos || e->basemtx < 0 || e->basemtx >= nm)
+        return NULL;
+    guMtxL2F(rb, (Mtx *)&model->render_pos[e->basemtx]);
+    if (!inv4((const float (*)[4])rb, ib))
+        return NULL;
+    for (i = 0; i < nm; i++) {
+        if (!e->mtxused[i] || !e->rig.haspal[i])
+            continue;
+        guMtxL2F(rm, (Mtx *)&model->render_pos[i]);
+        for (r = 0; r < 4; r++)
+            for (j = 0; j < 4; j++)
+                q[i][r][j] = rm[r][0] * ib[0][j] + rm[r][1] * ib[1][j] + rm[r][2] * ib[2][j] + rm[r][3] * ib[3][j];
+    }
+    vtx = (Vtx *)ringAlloc(sizeof(Vtx) * (size_t)e->nv);
+    list = (Gfx *)ringAlloc(sizeof(Gfx) * (size_t)e->ncmd);
+    if (!vtx || !list)
+        return NULL;
+    memcpy(vtx, e->tmpl, sizeof(Vtx) * (size_t)e->nv);
+    for (i = 0; i < e->nv; i++) {
+        float out[3] = { 0, 0, 0 };
+        for (j = 0; j < 3; j++) {
+            const int mx = e->vm[i][j];
+            const float w = e->vw[i][j];
+            const float *pal;
+            float loc[3];
+            if (w <= 0.0f || mx >= nm || !e->rig.haspal[mx])
+                continue;
+            pal = e->rig.pal[mx];
+            for (r = 0; r < 3; r++)
+                loc[r] = pal[r * 4] * e->sb[i][0] + pal[r * 4 + 1] * e->sb[i][1] + pal[r * 4 + 2] * e->sb[i][2] + pal[r * 4 + 3];
+            for (k = 0; k < 3; k++)
+                out[k] += w * (loc[0] * q[mx][0][k] + loc[1] * q[mx][1][k] + loc[2] * q[mx][2][k] + q[mx][3][k]);
+        }
+        for (k = 0; k < 3; k++) {
+            vtx[i].v.ob[k] = (int16_t)(out[k] < -32768.0f ? -32768.0f : out[k] > 32767.0f ? 32767.0f : out[k]);
+            lo[k] = out[k] < lo[k] ? out[k] : lo[k];
+            hi[k] = out[k] > hi[k] ? out[k] : hi[k];
+        }
+    }
+    if (!e->logged && GE_ENVFLAG("GE_XBCHRRIG")) {
+        e->logged = 1;
+        sysLogPrintf(LOG_NOTE, "xblachr: %s: first skinned draw, in the base joint's space: x %.0f..%.0f y %.0f..%.0f z %.0f..%.0f (D944)",
+                     e->name, (double)lo[0], (double)hi[0], (double)lo[1], (double)hi[1], (double)lo[2], (double)hi[2]);
+    }
+    memcpy(list, e->list, sizeof(Gfx) * (size_t)e->ncmd);
+    for (i = 0; i < e->ncmd; i++)
+        if ((uint32_t)(list[i].words.w0 >> 24) == 0x04)   /* G_VTX: index -> this draw's buffer */
+            list[i].words.w1 = (uintptr_t)(vtx + (size_t)list[i].words.w1);
+    return list;
+}
+
+void *xblaChrNodeGdl(const void *modelv, const void *nodev, const void *origv, const void *base)
+{
+    const Model *model = (const Model *)modelv;
+    const ModelNode *node = (const ModelNode *)nodev;
+    struct XbcBody *e = NULL;
+    static Gfx empty[1];
+    const Gfx *orig;
+    Gfx cmd;
+    int i, bi, mtx;
+
+    if (!model || !model->obj || !charsWanted())
+        return NULL;
+    for (i = 0; i < s_nbodies; i++)
+        if (s_bodies[i].obj == model->obj) {
+            e = &s_bodies[i];
+            break;
+        }
+    if (!e) {
+        if ((bi = bodyIndexOf(model->obj)) < 0 || s_nbodies >= XBC_MAXBODIES)
+            return NULL;
+        e = &s_bodies[s_nbodies++];
+        memset(e, 0, sizeof(*e));
+        e->obj = model->obj;
+        e->name = c_item_entries[bi].filename;
+        e->hashead = c_item_entries[bi].hasHead;
+    }
+    orig = resolveList(origv, base);
+    mtx = listMtx(orig, &cmd);
+    if (e->state == 0) {
+        e->state = -1;
+        if (mtx >= 0 && buildBody(e, e->name, cmd)) {
+            gSPEndDisplayList(&empty[0]);
+            e->state = 1;
+        }
+    }
+    if (e->state != 1)
+        return NULL;
+    /* the neck's own lists stay where Bean's head is left out */
+    if (!e->hashead && mtx == e->neckmtx)
+        return (void *)origv;
+    /* the whole body on the first list node drawn of each draw of the model:
+     * a new draw is another model, another master list half (every frame) or
+     * another player (split screen) */
+    {
+        static const void *lastModel;
+        static uintptr_t lastKey;
+        const uintptr_t key = ((uintptr_t)g_GfxActiveBufferIndex << 1) ^ (uintptr_t)g_CurrentPlayer;
+        if (model != lastModel || key != lastKey) {
+            Gfx *g;
+            lastModel = model;
+            lastKey = key;
+            g = drawBody(e, model);
+            return g ? (void *)g : (void *)origv;
+        }
+    }
+    (void)node;
+    return empty;
+}
+
+int xblaChrModelIsHd(const void *obj)
+{
+    int i;
+    if (!obj || s_charsOn != 1)
+        return 0;
+    for (i = 0; i < s_nbodies; i++)
+        if (s_bodies[i].obj == obj)
+            return s_bodies[i].state == 1;
+    return 0;
 }

@@ -32,6 +32,7 @@
 #include "envflag.h"   /* cached getenv for hot-path probes */
 #ifdef PORT
 #include "xblaprops.h"
+#include "xblachr.h"   /* D944 */
 #endif
 #endif
 
@@ -4670,7 +4671,11 @@ void modelRenderNodeDl(ModelRenderData *renderdata, Model *model, ModelNode *nod
                  * no dump, no fitted row) keeps the N64 list. Draw-only:
                  * matrices, collision and animation stay the model's own. */
                 {
-                    Gfx *hd = (Gfx *)xblapropsNodeGdl(model->obj, node, rwdata->DisplayListCollisions.gdl, rodata->DisplayListCollisions.BaseAddr);
+                    /* D944: an HD character body (port/src/xblachr.c) first */
+                    extern void *xblaChrNodeGdl(const void *model, const void *node, const void *orig, const void *base);
+                    Gfx *hd = (Gfx *)xblaChrNodeGdl(model, node, rwdata->DisplayListCollisions.gdl, rodata->DisplayListCollisions.BaseAddr);
+                    if (!hd)
+                        hd = (Gfx *)xblapropsNodeGdl(model->obj, node, rwdata->DisplayListCollisions.gdl, rodata->DisplayListCollisions.BaseAddr);
                     gSPDisplayList(renderdata->gdl++, hd ? hd : rwdata->DisplayListCollisions.gdl);
                 }
 #else
@@ -4680,6 +4685,7 @@ void modelRenderNodeDl(ModelRenderData *renderdata, Model *model, ModelNode *nod
                 if (rodata->DisplayListCollisions.ModelType == 3 && rodata->DisplayListCollisions.Secondary
 #ifdef PORT
                     && !xblapropsModelIsHd(model->obj)   /* XBLA HD props: the HD mesh has its own translucent leaf */
+                    && !xblaChrModelIsHd(model->obj)     /* D944: nor an HD body */
 #endif
                     )
                 {
@@ -4696,6 +4702,7 @@ void modelRenderNodeDl(ModelRenderData *renderdata, Model *model, ModelNode *nod
             if (rwdata->DisplayListCollisions.gdl && rodata->DisplayListCollisions.ModelType == 4 && rodata->DisplayListCollisions.Secondary
 #ifdef PORT
                 && !xblapropsModelIsHd(model->obj)   /* XBLA HD props: the HD mesh has its own translucent leaf */
+                && !xblaChrModelIsHd(model->obj)     /* D944: nor an HD body */
 #endif
                 )
             {
