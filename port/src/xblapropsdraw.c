@@ -36,6 +36,7 @@ extern char *getenv(const char *name);
 extern int snprintf(char *str, size_t size, const char *format, ...);
 extern double floor(double);
 extern float sqrtf(float);
+extern float fabsf(float);
 extern void *xblaArenaAlloc(size_t n);   /* xblaarena.c: >= 4 GiB, GBI-safe */
 
 #define XBP_MAXMODELS 256   /* every xblaproptable.h row (184), kept across levels */
@@ -346,7 +347,7 @@ static void xbpFindParts(const void *obj, int mtx, const struct XbPropMesh *m, s
 #define XBP_MAXSCREENS 4
 static const char kScreenPlaceholder[] = "_0x008C4635";
 
-struct XbpScreen { float origin[3], axis[3][3], lo[2], hi[2], size; };
+struct XbpScreen { float origin[3], axis[3][3], lo[2], hi[2], size; int quad, corners; };
 
 static int xbpFindScreens(const void *obj, int bodymtx, struct XbpScreen *out)
 {
@@ -403,6 +404,8 @@ static int xbpFindScreens(const void *obj, int bodymtx, struct XbpScreen *out)
             }
         }
         sc->size = sc->hi[0] - sc->lo[0] > sc->hi[1] - sc->lo[1] ? sc->hi[0] - sc->lo[0] : sc->hi[1] - sc->lo[1];
+        sc->quad = rd->DisplayListCollisions.numVertices == 4;
+        sc->corners = 0;
         num++;
     }
     return num;
@@ -423,6 +426,51 @@ static int xbpScreenBacking(const struct XbpScreen *screens, int n, float *pos)
         if (w >= -sc->size * 0.05f && w <= sc->size * 0.05f
             && u >= sc->lo[0] - margin && u <= sc->hi[0] + margin
             && v >= sc->lo[1] - margin && v <= sc->hi[1] + margin) {
+            const float back = w + sc->size * 0.02f;
+            for (k = 0; k < 3; k++)
+                pos[k] -= sc->axis[2][k] * back;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* Dab beanScreenRecesses (:7279): which corners of a screen a vertex of
+ * Bean's own (not the placeholder) lies on, in its plane, within 1% */
+static void xbpScreenCorners(struct XbpScreen *sc, const float *pos)
+{
+    const float d[3] = { pos[0] - sc->origin[0], pos[1] - sc->origin[1], pos[2] - sc->origin[2] };
+    const float u = d[0] * sc->axis[0][0] + d[1] * sc->axis[0][1] + d[2] * sc->axis[0][2];
+    const float v = d[0] * sc->axis[1][0] + d[1] * sc->axis[1][1] + d[2] * sc->axis[1][2];
+    const float w = d[0] * sc->axis[2][0] + d[1] * sc->axis[2][1] + d[2] * sc->axis[2][2];
+    const float margin = sc->size * 0.01f;
+    int c;
+    if (w < -margin || w > margin)
+        return;
+    for (c = 0; c < 4; c++) {
+        const float cu = (c == 1 || c == 2) ? sc->hi[0] : sc->lo[0];
+        const float cv = c >= 2 ? sc->hi[1] : sc->lo[1];
+        if (fabsf(u - cu) <= margin && fabsf(v - cv) <= margin)
+            sc->corners |= 1 << c;
+    }
+}
+
+/* Dab beanScreenFace (:6797): on a screen whose node is the quad alone and
+ * that Bean's model has a recess on all four corners of, a vertex of Bean's
+ * own within 1% of the plane and of the edges is the recess's back - laid 2%
+ * behind as the backing is (Dam's modem box's back quad fought the screen) */
+static int xbpScreenFace(const struct XbpScreen *screens, int n, float *pos)
+{
+    int i, k;
+    for (i = 0; i < n; i++) {
+        const struct XbpScreen *sc = &screens[i];
+        const float d[3] = { pos[0] - sc->origin[0], pos[1] - sc->origin[1], pos[2] - sc->origin[2] };
+        const float u = d[0] * sc->axis[0][0] + d[1] * sc->axis[0][1] + d[2] * sc->axis[0][2];
+        const float v = d[0] * sc->axis[1][0] + d[1] * sc->axis[1][1] + d[2] * sc->axis[1][2];
+        const float w = d[0] * sc->axis[2][0] + d[1] * sc->axis[2][1] + d[2] * sc->axis[2][2];
+        const float margin = sc->size * 0.01f;
+        if (sc->quad && sc->corners == 0xf && w >= -margin && w <= margin
+            && u >= sc->lo[0] - margin && u <= sc->hi[0] + margin && v >= sc->lo[1] - margin && v <= sc->hi[1] + margin) {
             const float back = w + sc->size * 0.02f;
             for (k = 0; k < 3; k++)
                 pos[k] -= sc->axis[2][k] * back;
@@ -636,12 +684,24 @@ static Gfx *xbpBuild(const char *filename, const Gfx *orig, const void *obj, str
     if (obj) {
         struct XbpScreen screens[XBP_MAXSCREENS];
         const int nsc = xbpFindScreens(obj, xbpListMtx(orig, NULL), screens);
-        int v;
+        int v, sci, nrecess = 0;
+        /* which screens have a recess of Bean's behind them */
+        for (i = 0; nsc && i < (uint32_t)ntri; i++) {
+            const int ord = pord[tris[i].tex];
+            if (texs && ord >= 0 && ord < ntexAll && !strncmp(texs[ord].aname, kScreenPlaceholder, sizeof(kScreenPlaceholder) - 1))
+                continue;
+            for (v = 0; v < 3; v++)
+                for (sci = 0; sci < nsc; sci++)
+                    xbpScreenCorners(&screens[sci], tris[i].pos[v]);
+        }
         for (i = 0; nsc && i < (uint32_t)ntri; i++) {
             const int ord = pord[tris[i].tex];
             int moved = 0;
-            if (!texs || ord < 0 || ord >= ntexAll || strncmp(texs[ord].aname, kScreenPlaceholder, sizeof(kScreenPlaceholder) - 1))
+            if (!texs || ord < 0 || ord >= ntexAll || strncmp(texs[ord].aname, kScreenPlaceholder, sizeof(kScreenPlaceholder) - 1)) {
+                for (v = 0; v < 3; v++)
+                    nrecess += xbpScreenFace(screens, nsc, tris[i].pos[v]);
                 continue;
+            }
             for (v = 0; v < 3; v++)
                 if (xbpScreenBacking(screens, nsc, tris[i].pos[v])) {
                     tris[i].argb[v] = 0xff000000u;
@@ -650,8 +710,8 @@ static Gfx *xbpBuild(const char *filename, const Gfx *orig, const void *obj, str
             nbacking += moved;
         }
         if (nsc)
-            sysLogPrintf(LOG_NOTE, "xblaprops: %s: %d monitor screens, %d placeholder vertices laid behind them as black backing (D939)",
-                         filename, nsc, nbacking);
+            sysLogPrintf(LOG_NOTE, "xblaprops: %s: %d monitor screens, %d placeholder vertices laid behind them as black backing, %d recess vertices pushed back (D939)",
+                         filename, nsc, nbacking, nrecess);
     }
     if (xbmGridBuild(&grid, tris, ntri)) {
         nb = xbmMarkBacked(tris, ntri, &grid, &pics);
