@@ -26,6 +26,10 @@ int   portXblaRoomsCount(void);   /* N64 room count from the marker; 0 if absent
 float portXblaRoomsMeshDiag(void);/* XBLA mesh bbox diagonal, file units; 0 if absent */
 void  portXblaRoomsTickFar(void); /* Dab gebeanStageTickFar(), marker-driven */
 float portXblaRoomsFarOwn(void);   /* D910: level's own far pre-raise; 0 if absent/unraised */
+/* D918 (Dab gebeanStageFogFactor): after gSPFogPosition(min, max), the same
+ * fog for the level's own far under the raised one, as G_SETFOGLINE_EXT
+ * floats. Returns gdl unchanged unless the far is raised. Gfx * as void *. */
+void *portXblaRoomsFogLine(void *gdl, int min, int max);
 int   portXbdbgOn(void);          /* D910 GE_XBDBG probe gate; 0 unless set */
 /* The runtime route (xblalevelgame.c) turns the stage's marker on without a
  * pccg blob; meshdiag < 0 keeps the value set before. */

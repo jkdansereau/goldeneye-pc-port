@@ -510,3 +510,4 @@ D914,OPEN,XBLA shared material layer in C —,OPEN (host oracles pass; runtime r
 D915,OPEN,XBLA HD props on the shared material layer; N64 translucent Secondary lists left drawing over HD props (fix WIP).,OPEN (M1 by-eye passed except some crate labels black; Secondary fix unbuilt)
 D916,FIXED,"XBLA every-room stage made every chr in the view cone ""on screen"":",FIXED (inert off-route; maintainer re-test owed)
 D917,OPEN,"XBLA every-room stage can overrun the N64-sized master display list (-mgfx, unchecked gdl++) into the half the render worker is drawing:","OPEN (fix in, unconfirmed:"
+D918,FIXED,XBLA far raise (D909) moved GoldenEye's fog:,FIXED (inert off-route; exact on host check; by-eye owed)

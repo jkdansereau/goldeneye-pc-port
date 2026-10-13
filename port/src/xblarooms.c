@@ -21,6 +21,8 @@
 #include "pccg.h"
 #include "xblarooms.h"
 #include "envflag.h"
+#define OP_SETFOGLINE_EXT 0x4b      /* port/fast3d/gbiex.h G_SETFOGLINE_EXT */
+#define OP_FOGLINE_OFFSET 0x1       /* G_FOGLINE_OFFSET_EXT */
 
 extern int  snprintf(char *, size_t, const char *, ...);
 extern char *getenv(const char *);
@@ -132,6 +134,48 @@ float portXblaRoomsFarOwn(void)
     if (!portXblaRoomsActive())
         return 0.0f;
     return s_farOwn;
+}
+
+/*
+ * D918, Dab gebeanStageFogFactor (gebeanstage.c:3400): GoldenEye's fog is a
+ * line in the projected depth, fog = z/w * fm + fo, which gSPFogPosition(min,
+ * max) sets for the projection's own near/far: fm = 128000 / (max - min), fo =
+ * (500 - min) * 256 / (max - min). Raising the far (D909) changes z(w) = A - B
+ * / w with A = (f + n) / (f - n), B = 2fn / (f - n), which moved the fog. The
+ * same fog at every w under the raised A', B' is fm' = fm B / B', fo' = fo + A
+ * fm - A' fm'; the floats go out as G_SETFOGLINE_EXT after the s16 pair.
+ */
+void *portXblaRoomsFogLine(void *gdlv, int min, int max)
+{
+    Gfx *gdl = (Gfx *)gdlv;
+    f32 zr[2];
+    double n, f, f2, a, b, a2, b2, m, o, m2;
+    union { float f; uint32_t u; } fm, fo;
+
+    if (!s_farRaised || max <= min || !portXblaRoomsActive())
+        return gdl;
+    viGetZRange(zr);
+    n = zr[0];
+    f = s_farOwn;
+    f2 = zr[1];
+    if (f <= n || f2 <= n)
+        return gdl;
+    a = (f + n) / (f - n);
+    b = 2.0 * f * n / (f - n);
+    a2 = (f2 + n) / (f2 - n);
+    b2 = 2.0 * f2 * n / (f2 - n);
+    m = 128000.0 / (max - min);
+    o = (500.0 - min) * 256.0 / (max - min);
+    m2 = m * b / b2;
+    fm.f = (float)m2;
+    fo.f = (float)(o + a * m - a2 * m2);
+    gdl->words.w0 = (uintptr_t)OP_SETFOGLINE_EXT << 24;
+    gdl->words.w1 = fm.u;
+    gdl++;
+    gdl->words.w0 = ((uintptr_t)OP_SETFOGLINE_EXT << 24) | OP_FOGLINE_OFFSET;
+    gdl->words.w1 = fo.u;
+    gdl++;
+    return gdl;
 }
 
 /*

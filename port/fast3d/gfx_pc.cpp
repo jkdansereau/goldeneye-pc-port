@@ -140,7 +140,8 @@ static struct RSP {
     bool lights_changed;
 
     uint32_t geometry_mode;
-    int16_t fog_mul, fog_offset;
+    /* G_MW_FOG's s16 pair, or G_SETFOGLINE_EXT's floats (D918) */
+    float fog_mul, fog_offset;
 
     uint32_t extra_geometry_mode;
 
@@ -5689,6 +5690,20 @@ static void gfx_run_dl(Gfx* cmd) {
             case G_SETDEPTHBIAS_EXT:
                 rdp.depth_bias = (int16_t)(int32_t)cmd->words.w1;
                 break;
+            case G_SETFOGLINE_EXT: {
+                union {
+                    uint32_t u;
+                    float f;
+                } line;
+
+                line.u = (uint32_t)cmd->words.w1;
+                if (C0(0, 1)) {
+                    rsp.fog_offset = line.f;
+                } else {
+                    rsp.fog_mul = line.f;
+                }
+                break;
+            }
             case G_SETSUBPIXELOFFSET_EXT: {
                 gfx_dp_set_subpixel_offset(C0(0, 16), C1(0, 16));
                 break;

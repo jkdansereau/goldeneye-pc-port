@@ -739,6 +739,16 @@ Gfx *fogSetRenderFogColor(Gfx *gdl, s32 arg1)
         gSPFogPosition(gdl++, g_CurrentEnvironment.DifferenceFromFarIntensity, g_CurrentEnvironment.FarIntensity);
     }
 
+#ifdef PORT
+    /* D918 (Dab env.c:523, gebeanStageFogFactor): on an XBLA stage whose far
+     * is raised (D909), the same fog for the level's own far, as floats.
+     * Returns gdl unchanged everywhere else. */
+    {
+        extern void *portXblaRoomsFogLine(void *gdl, int min, int max);
+        gdl = (Gfx *)portXblaRoomsFogLine(gdl, g_CurrentEnvironment.DifferenceFromFarIntensity, g_CurrentEnvironment.FarIntensity);
+    }
+#endif
+
     gSPSetGeometryMode(gdl++, G_FOG);
     gDPSetAlphaDither(gdl++, G_AD_NOISE);
 

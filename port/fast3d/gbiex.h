@@ -41,6 +41,13 @@
 /* Dab's G_SETDEPTHBIAS_EXT (perfect-dark-dabs-mod gfx_pc.cpp:4422): w1 = s16 push away
  * from the eye in depth-buffer steps; XBLA mesh leaves only. 0x48: free in GE's GBI. */
 #define G_SETDEPTHBIAS_EXT         0x48
+/* Dab's G_SETFOGLINE_EXT (gbiex.h:404, gfx_pc.cpp:4432): gSPFogFactor()'s line
+ * (fog = z/w * mul + offset) as a float, one half per command: w0 bit 0 set =
+ * the offset, clear = the multiplier; w1 = the f32. For the XBLA far raise
+ * (D918), where the s16 pair cannot hold the corrected line. 0x4b: free in
+ * GE's GBI. Dab's linear bit (fog at the eye depth) is not ported. */
+#define G_SETFOGLINE_EXT           0x4b
+#define G_FOGLINE_OFFSET_EXT       0x1
 
 /* Extra geometry/aspect bits used by the PD ucode (dead for GE). */
 #define G_ASPECT_LEFT_EXT          0x00000010
