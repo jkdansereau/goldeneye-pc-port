@@ -122,7 +122,7 @@ def _stream_insts(st, end):
 
 
 def xbla_mesh(path, draws=None, uvscale=1024, water=None, blends=None, model=False, atests=None, uv20=False, masks=None,
-              drawlist=None):
+              drawlist=None, glass=None):
     """Rendergraph walk (same as xbla_spatial.xbla_triangles) but also returns UV + colour per vertex.
     Returns P[N,3,3] f64, UV[N,3,2] f64 (units of one texture repeat), COL[N,3,4] u8 (RGBA), ORD[N].
     With a `water` list, stride-36 draws are decoded too (Dab's ge-bean.md: a level's
@@ -132,7 +132,7 @@ def xbla_mesh(path, draws=None, uvscale=1024, water=None, blends=None, model=Fal
     c = Caff(path)
     data, gpu, st = xs._pool(c, '.data'), xs._pool(c, '.gpu'), xs._pool(c, '.stream')
     texs = list(x360tex.read_textures(c)); ntex = len(texs)
-    tarea = [t['w'] * t['h'] for t in texs]; tname = [t['name'] for t in texs]
+    tarea = [t['w'] * t['h'] for t in texs]; tname = [t['aname'] for t in texs]   # D934: Dab's names
     ub = lambda b, o: struct.unpack('>I', b[o:o + 4])[0]
     ibs = {}
     for o in range(0, len(data) - 16, 4):
@@ -228,6 +228,12 @@ def xbla_mesh(path, draws=None, uvscale=1024, water=None, blends=None, model=Fal
             for k in range(cnt):
                 if vals[k] != tex and masktex < 0:
                     masktex = vals[k]; maskslot = ub(st, pc + 16 + 8 * k) >> 16
+            if glass is not None and blend and 0 <= tex < ntex and tname[tex] not in _GLASS:
+                # D934 (Dab gebean.c:3479): a pane under one of the shared maps, in the blended pass
+                for k in range(cnt):
+                    nm = tname[vals[k]] if 0 <= vals[k] < ntex else ''
+                    if nm in _GLASS:
+                        glass[tex] |= 1 | (2 if nm in ('_0x00B5FD45.bin', '_0x00B5FD45.bmp.bin') else 0)
         elif typ in (0x01, 0x30) and size >= 16:
             # a model's instanced draw is drawn as it is (Dab reads insts only in gebeanLevelTriangles)
             prim, count, ib = ub(st, pc + 4), ub(st, pc + 8), ub(st, pc + 12)

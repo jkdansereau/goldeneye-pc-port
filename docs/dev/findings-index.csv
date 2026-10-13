@@ -526,3 +526,4 @@ D930,OPEN,XBLA HD route draws the release's own sky over Surface (Dab gebeansky.
 D931,FIXED,"XBLA runtime backdrop was placed about the player's model position, not the eye (the M2 ""broken polygons over the sky""):","FIXED (A2 check: Surface 0.29 px, Dam 0.015 px, Bunker 0.011 px on screen, 0 s16 clamps; by-eye owed)"
 D932,OPEN,"XBLA route gains Statue, Runway, Jungle, Multi-Temple and Caves:","DONE (smokes rc 0, 2P for the MP-only two; xbroomdiff on three; by-eye owed)"
 D933,OPEN,"XBLA level walk keeps Dab's draw list (C + mesh.py, oracle on 24 levels); Rare's magenta placeholder pictures take a neighbour's picture or are painted (Dab be…",DONE (C = Python placeholder oracle on 24 levels; Aztec/Jungle smokes; by-eye owed)
+D934,FIXED,XBLA picture names were one asset off (CAFF asset ids are 1-based; Dab caffAssetName reads entry asset - 1):,FIXED (C = Python on 339 files; census old vs new; by-eye owed)

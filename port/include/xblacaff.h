@@ -44,6 +44,13 @@ const uint8_t *xbcaffPool(const struct XbCaff *c, const char *sect, size_t *len)
 struct XbTex {
     uint32_t index;        /* file index of the 112-byte "texture" header */
     char name[128];        /* last path component, '\' -> '/'; "asset<N>" if nameless */
+    /* D934: the picture's own asset name as Dab's caffAssetName reads it
+     * (gebean.c:2492): asset ids are 1-based, the name is the table's entry
+     * asset - 1. `name` above takes entry `asset` - the next asset's name -
+     * and stays as it is for the XBLA texture-map guard (xbla.c, the map's
+     * name column was written from it); the walker's name rules (glass
+     * overlays, sphere maps) use this one. "" when there is none. */
+    char aname[128];
     int fmt, swap, w, h, mips;
     const uint8_t *gpu;    /* texel bytes (points into the CAFF), NULL if none */
     size_t gpulen;

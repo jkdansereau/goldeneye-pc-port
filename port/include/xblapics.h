@@ -37,9 +37,11 @@ int xblaPicLoad(const struct XbCaff *c, int ord, int blendedOnly, int flip, stru
 
 /* D933: picture t bound with src's pixels in its place (NULL: its own) and,
  * when paint >= 0, every texel's RGB painted 0xRRGGBB (alpha kept); the key
- * (blendedOnly) is t's own (Dab beanBindTexture :4727-4752). */
+ * (blendedOnly) is t's own (Dab beanBindTexture :4727-4752). D934: glass = the
+ * decoded picture is a glass pane (XbMesh.glass bit 0): all-opaque texels
+ * take alpha 119 (Dab :4256-4273); the caller leaves blendedOnly off for it. */
 int xblaPicFromTexEx(const struct XbTex *t, const struct XbTex *src, int32_t paint, int blendedOnly, int flip,
-                     struct XblaPic *out);
+                     int glass, struct XblaPic *out);
 
 /* D933, Dab beanTexIsPlaceholder / beanPlaceholderStandIn /
  * beanPlaceholderColour (gebean.c:4321-4498): 1 when picture ordinal `ord`

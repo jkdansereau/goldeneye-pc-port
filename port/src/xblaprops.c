@@ -201,6 +201,12 @@ int xblapropsBuildMesh(const char *files, int row, struct XbPropMesh *out)
         out->blend[i] = m.blend[i];
     }
     out->n = m.n;
+    out->draws = m.draws;   /* D933: kept for the placeholders */
+    out->ndraws = m.ndraws;
+    m.draws = NULL;
+    out->glass = m.glass;   /* D934 */
+    out->nglass = m.nglass;
+    m.glass = NULL;
     xbmeshFree(&m);
     return (int)out->n;
 }
@@ -212,5 +218,7 @@ void xblapropsFreeMesh(struct XbPropMesh *m)
     free(m->col);
     free(m->tex);
     free(m->blend);
+    free(m->draws);
+    free(m->glass);
     memset(m, 0, sizeof(*m));
 }

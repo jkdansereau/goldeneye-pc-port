@@ -67,6 +67,7 @@ int main(int argc, char **argv)
             dump(argv[3], "drawlist.u32", rows, 20, m.ndraws);
         free(rows);
     }
+    dump(argv[3], "glass.u8", m.glass, 1, m.nglass);
     xbmeshFree(&m);
     xbcaffFree(&c);
     return 0;

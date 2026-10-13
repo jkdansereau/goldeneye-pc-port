@@ -16,24 +16,24 @@ extern void *calloc(size_t n, size_t sz);
 extern void *xblaArenaAlloc(size_t n);   /* xblaarena.c: >= 4 GiB, GBI-safe */
 
 static int picFrom(const struct XbTex *t, const struct XbTex *src, int32_t paint, int blendedOnly, int flip,
-                   struct XblaPic *out);
+                   int glass, struct XblaPic *out);
 
 int xblaPicFromTex(const struct XbTex *t, int blendedOnly, int flip, struct XblaPic *out)
 {
-    return picFrom(t, NULL, -1, blendedOnly, flip, out);
+    return picFrom(t, NULL, -1, blendedOnly, flip, 0, out);
 }
 
 int xblaPicFromTexEx(const struct XbTex *t, const struct XbTex *src, int32_t paint, int blendedOnly, int flip,
-                     struct XblaPic *out)
+                     int glass, struct XblaPic *out)
 {
-    return picFrom(t, src, paint, blendedOnly, flip, out);
+    return picFrom(t, src, paint, blendedOnly, flip, glass, out);
 }
 
 /* D933: picture t's pixels, or src's in its place (a placeholder's stand-in);
  * paint >= 0 paints every texel's RGB 0xRRGGBB, alpha kept (Dab
  * beanBindTexture :4727-4752: replaced, then painted, then keyed) */
 static int picFrom(const struct XbTex *t, const struct XbTex *src, int32_t paint, int blendedOnly, int flip,
-                   struct XblaPic *out)
+                   int glass, struct XblaPic *out)
 {
     uint8_t *px;
     uint16_t *standin;
@@ -52,6 +52,16 @@ static int picFrom(const struct XbTex *t, const struct XbTex *src, int32_t paint
     out->w = t->w;
     out->h = t->h;
 
+    /* D934, Dab gebean.c:4256-4273: every glass pane that kept its alpha has
+     * it at a flat 119; one that went to DXT1 lost it (Frigate's speedboat
+     * windscreen drew as a solid sheet) and takes 119 */
+    if (glass) {
+        int opaque = 1;
+        for (q = 0; opaque && q < (size_t)t->w * (size_t)t->h; q++)
+            opaque = px[4 * q + 3] == 0xff;
+        for (q = 0; opaque && q < (size_t)t->w * (size_t)t->h; q++)
+            px[4 * q + 3] = 119;
+    }
     /* Dab gebean.c: the bleed at decode (:4299), then the key at bind (:4754) */
     xbtfBleedCutout(px, (uint32_t)t->w, (uint32_t)t->h);
     if (paint >= 0)

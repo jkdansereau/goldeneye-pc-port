@@ -98,9 +98,8 @@ static const char *xbpFileName(const void *obj)
 }
 
 /* Dab beanTexBlendedOnly (gebean.c:4510): every tri of picture `ord` is in
- * the release's blended pass.  His glass-pane exclusion is not ported (our
- * walker has no glass-overlay test); a pane has alpha of its own, which the
- * key refuses anyway. */
+ * the release's blended pass.  His glass-pane exclusion (D934) is applied by
+ * the caller (XbPropMesh.glass). */
 static int xbpBlendedOnly(const struct XbPropMesh *m, int32_t ord)
 {
     uint32_t i;
@@ -148,6 +147,8 @@ static Gfx *xbpBuild(const char *filename, const Gfx *orig)
     int16_t clampShift[XBP_MAXPICS];
     int32_t edgeFirst[XBP_MAXPICS], edgeLast[XBP_MAXPICS];
     struct XbmPics pics;
+    struct XbTex *texs = NULL;
+    int ntexAll = 0;
     struct XbmGrid grid;
     struct XbmTri *tris;
     int32_t *opa, *xlu, nopa = 0, nxlu = 0, ntri = 0, dropped = 0, nb = 0, nf = 0, nd = 0;
@@ -167,15 +168,49 @@ static Gfx *xbpBuild(const char *filename, const Gfx *orig)
         xblapropsFreeMesh(&m);
         return NULL;
     }
+    {
+        /* D933: every picture header, for the placeholders' neighbours */
+        struct XbTex tx;
+        uint32_t cur = 0;
+        while (xbtexNext(&c, &cur, &tx))
+            ntexAll++;
+        texs = (struct XbTex *)calloc((size_t)ntexAll + 1, sizeof(*texs));
+        for (cur = 0, p = 0; texs && p < ntexAll && xbtexNext(&c, &cur, &texs[p]); p++)
+            ;
+    }
     for (i = 0; i < m.n; i++) {
         for (p = 0; p < npics && pord[p] != m.tex[i]; p++) {}
         if (p == npics && npics < XBP_MAXPICS) {
             pord[npics] = m.tex[i];
             struct XblaPic pic;
+            int ph = 0, sub = -1, got = 0;
+            uint32_t paint = 0;
             pcls[npics] = XBLAPIC_OPAQUE;
             pstand[npics] = NULL;
-            /* props bind top row first, v as is (no flip) */
-            if (m.tex[i] >= 0 && xblaPicLoad(&c, m.tex[i], xbpBlendedOnly(&m, m.tex[i]), 0, &pic)) {
+            /* D933: Rare's magenta placeholder takes a neighbour's picture or
+             * is painted (Dab beanBindTexture :4727-4752) */
+            if (m.tex[i] >= 0 && texs && m.tex[i] < ntexAll) {
+                ph = xblaPicPlaceholder(m.draws, m.ndraws, texs, ntexAll, m.tex[i], &sub, &paint);
+                if (ph && sub >= 0)
+                    sysLogPrintf(LOG_NOTE, "xblaprops: %s: picture %d is the release's magenta placeholder, drawn with its neighbour %d (D933)",
+                                 filename, m.tex[i], sub);
+                else if (ph)
+                    sysLogPrintf(LOG_NOTE, "xblaprops: %s: picture %d is the release's magenta placeholder, painted %06x (D933)",
+                                 filename, m.tex[i], (unsigned)paint);
+            }
+            /* props bind top row first, v as is (no flip). D934: a glass pane
+             * is never keyed and takes alpha 119 when it has none */
+            if (m.tex[i] >= 0 && texs && m.tex[i] < ntexAll) {
+                const int dec = ph && sub >= 0 ? sub : m.tex[i];
+                const int glass = m.glass && (uint32_t)dec < m.nglass && (m.glass[dec] & 1);
+                const int keyable = xbpBlendedOnly(&m, m.tex[i]) && !(m.glass && (uint32_t)m.tex[i] < m.nglass && (m.glass[m.tex[i]] & 1));
+                got = xblaPicFromTexEx(&texs[m.tex[i]], ph && sub >= 0 ? &texs[sub] : NULL, ph && sub < 0 ? (int32_t)paint : -1,
+                                       keyable, 0, glass, &pic);
+                if (glass)
+                    sysLogPrintf(LOG_NOTE, "xblaprops: %s: picture %d is a glass pane%s (D934)", filename, dec,
+                                 (m.glass[dec] & 2) ? ", tinted" : "");
+            }
+            if (got) {
                 pstand[npics] = pic.stand;
                 pcls[npics] = pic.cls;
                 if (pic.keyed)
@@ -184,6 +219,7 @@ static Gfx *xbpBuild(const char *filename, const Gfx *orig)
             npics++;
         }
     }
+    free(texs);
     xbcaffFree(&c);
 
     /* the material layer (xblamat, Dab's passes) over the pictured tris;

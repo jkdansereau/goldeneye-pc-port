@@ -27,6 +27,7 @@ int xblapropsRow(const char *filename);
  * <files>/new/<source>/default.bin. Positions are model space (first list's
  * matrix), UVs in repeats, colours RGBA with Dab's opaque-black = no-colour
  * rule applied. Returns triangle count, or -1 (no file / bad CAFF). */
+struct XbDraw;
 struct XbPropMesh {
     uint32_t n;
     float (*pos)[3][3];
@@ -36,6 +37,10 @@ struct XbPropMesh {
     uint8_t *blend;
     double uvscale;    /* from the model's vertex-shader literal (Dab beanShaderUvScale) */
     int uv20;          /* stride 20 vertices carry a UV, not a colour (Dab beanShaderUv20) */
+    struct XbDraw *draws;   /* D933: the walker's draw list (XbMesh.draws), for the placeholders */
+    uint32_t ndraws;
+    uint8_t *glass;         /* D934: XbMesh.glass (per picture ordinal), nglass of them */
+    uint32_t nglass;
 };
 int xblapropsBuildMesh(const char *files, int row, struct XbPropMesh *out);
 void xblapropsFreeMesh(struct XbPropMesh *m);

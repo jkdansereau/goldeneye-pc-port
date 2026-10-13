@@ -203,6 +203,14 @@ int xbtexNext(const struct XbCaff *c, uint32_t *cursor, struct XbTex *t)
                     s = nm + k + 1;
             snprintf(t->name, sizeof(t->name), "%s", s);
         }
+        t->aname[0] = 0;
+        if (c->files[i].name && (nm = xbcaffName(c, c->files[i].name - 1)) != NULL) {
+            s = nm;
+            for (k = 0; nm[k]; k++)
+                if (nm[k] == '/' || nm[k] == '\\')
+                    s = nm + k + 1;
+            snprintf(t->aname, sizeof(t->aname), "%s", s);
+        }
         *cursor = i + 1;
         return 1;
     }

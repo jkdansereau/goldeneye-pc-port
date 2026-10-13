@@ -127,6 +127,7 @@ void xbmeshFree(struct XbMesh *m)
     free(m->blend); free(m->draw); free(m->water); free(m->atest);
     free(m->mask); free(m->maskuv); free(m->maskalpha);
     free(m->draws);
+    free(m->glass);
     memset(m, 0, sizeof(*m));
 }
 
@@ -281,10 +282,15 @@ int xbmeshBuild(struct XbMesh *m, const struct XbCaff *c, double uvscale, int fl
         ti.name = (char (*)[128])calloc(n ? n : 1, 128);
         if (!ti.area || !ti.name)
             goto out;
+        free(m->glass);
+        m->glass = (uint8_t *)calloc(ti.ntex ? ti.ntex : 1, 1);
+        m->nglass = ti.ntex;
+        if (!m->glass)
+            goto out;
         n = 0;
         while (xbtexNext(c, &cur, &t)) {
             ti.area[n] = (uint32_t)t.w * (uint32_t)t.h;
-            memcpy(ti.name[n], t.name, 128);
+            memcpy(ti.name[n], t.aname, 128);   /* D934: Dab's names (glass, sphere maps) */
             ti.name[n][127] = 0;
             n++;
         }
@@ -430,6 +436,14 @@ int xbmeshBuild(struct XbMesh *m, const struct XbCaff *c, double uvscale, int fl
                         masktexslot = (int)(ub(st, pc + 16 + 8 * k) >> 16);
                     }
                 }
+                /* D934 (Dab :3479): glass - a pane under one of the shared
+                 * maps, in the blended pass */
+                if (blend && tex >= 0 && tex < (int64_t)ti.ntex && !inSet(kGlass, 6, texName(&ti, tex)))
+                    for (k = 0; k < (int)((size - 12) / 8); k++) {
+                        const char *nm = texName(&ti, ub(st, pc + 12 + 8 * k));
+                        if (inSet(kGlass, 6, nm))
+                            m->glass[tex] |= (uint8_t)(1 | ((!strcmp(nm, "_0x00B5FD45.bin") || !strcmp(nm, "_0x00B5FD45.bmp.bin")) ? 2 : 0));
+                    }
             }
         } else if ((typ == 0x01 || typ == 0x30) && size >= 16) {
             /* a model's instanced draw is drawn as it is (Dab reads insts only

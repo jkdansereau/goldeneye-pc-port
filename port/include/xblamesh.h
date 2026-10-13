@@ -33,6 +33,12 @@ struct XbMesh {
      * the placeholder pictures look along it for their neighbours */
     struct XbDraw *draws;
     uint32_t ndraws, capdraws;
+    /* D934, Dab gebean.c:3479-3489: per picture ordinal (nglass = every
+     * picture), bit 0 a glass pane - a blended-pass material's picture with
+     * one of the shared glass-overlay maps among its entries; bit 1 that map
+     * is the window's reflection map (a tinted pane) */
+    uint8_t *glass;
+    uint32_t nglass;
 };
 
 struct XbDraw {

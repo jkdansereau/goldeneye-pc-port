@@ -809,7 +809,7 @@ static int build(int row, u8 *bgname)
     {
         struct XbTex tx, *texs = NULL;
         uint32_t cur = 0;
-        int ord = 0, ntexAll = 0;
+        int ord = 0, ntexAll = 0, nglass = 0;
         /* D933: every picture header, for the placeholders' neighbours */
         while (xbtexNext(&c, &cur, &tx))
             ntexAll++;
@@ -836,9 +836,16 @@ static int build(int row, u8 *bgname)
             else if (ph)
                 sysLogPrintf(LOG_NOTE, "xblalevel: %s: picture %d (%s) is the release's magenta placeholder, painted %06x (D933)",
                              s_rows[row].dir, ord, texs[ord].name, (unsigned)paint);
-            got = ph ? xblaPicFromTexEx(&texs[ord], sub >= 0 ? &texs[sub] : NULL, sub >= 0 ? -1 : (int32_t)paint,
-                                        blendAny[ord] && blendAll[ord], 1, &pic)
-                     : xblaPicFromTex(&texs[ord], blendAny[ord] && blendAll[ord], 1, &pic);
+            {
+                /* D934: a glass pane (Dab :3479) is never keyed (beanTexBlendedOnly
+                 * :4514) and takes alpha 119 when it has none (:4264) */
+                const int dec = ph && sub >= 0 ? sub : ord;
+                const int glass = m.glass && (uint32_t)dec < m.nglass && (m.glass[dec] & 1);
+                const int keyable = blendAny[ord] && blendAll[ord] && !(m.glass && (uint32_t)ord < m.nglass && (m.glass[ord] & 1));
+                got = xblaPicFromTexEx(&texs[ord], ph && sub >= 0 ? &texs[sub] : NULL, ph && sub < 0 ? (int32_t)paint : -1,
+                                       keyable, 1, glass, &pic);
+                nglass += glass;
+            }
             if (got) {
                 stand[ord] = pic.stand;
                 alpha[ord] = pic.cls != XBLAPIC_OPAQUE;
@@ -849,6 +856,9 @@ static int build(int row, u8 *bgname)
                 nkeyed += pic.keyed;
             }
         }
+        if (nglass)
+            sysLogPrintf(LOG_NOTE, "xblalevel: %s: %d glass pane pictures (D934: not keyed, alpha 119 where they have none)",
+                         s_rows[row].dir, nglass);
         free(texs);
     }
     /* D925, Dab gebean.c:11020-11036 + :11106-11115: an alpha-tested draw of
