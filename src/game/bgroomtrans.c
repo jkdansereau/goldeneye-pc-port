@@ -74,6 +74,17 @@ static s32 s_roomMtxCap = AMT300;
 
 #define roomMtxCap() s_roomMtxCap
 
+/* D928: the two matrix arrays go into GBI words (gSPMatrix), and fast3d's
+ * seg_addr() passes a pointer through untouched only at or above 4 GiB; plain
+ * malloc() can land below it and is then read as an N64 address (a 2P cache
+ * at 0x69e100b0 was rebased image-relative to 0x169e100b0 and faulted). So
+ * they come from the XBLA arena (xblaarena.c: >= 4 GiB, zeroed, never freed),
+ * as every other runtime-built GBI source on the route does. The float
+ * storage is made on every route stage, also when the slots stay static (1P
+ * Dam is 276 slots): before, it existed only once the cache grew, so the
+ * float matrices never ran in 1P. */
+extern void *xblaArenaAlloc(unsigned long long n);
+
 static void roomMtxEnsureCap(s32 wanted)
 {
     u8 *st;
@@ -82,24 +93,41 @@ static void roomMtxEnsureCap(s32 wanted)
     Mtxf *mf;
     u8 *fl;
 
-    if (wanted <= s_roomMtxCap)
+    if (wanted < s_roomMtxCap)
+        wanted = s_roomMtxCap;
+    if (wanted == s_roomMtxCap)
+    {
+        if (s_roomMtxIsFloat)
+            return;
+        mf = (Mtxf *)xblaArenaAlloc(wanted * sizeof(Mtxf));
+        fl = (u8 *)malloc(wanted);
+        if (!mf || !fl)
+            return;                /* no float path; the s32 pack runs as before */
+        memset(fl, 0, wanted);
+        s_roomMatricesFloat = mf;
+        s_roomMtxIsFloat = fl;
         return;
+    }
     st = (u8 *)malloc(wanted);
     ri = (s32 *)malloc(wanted * sizeof(s32));
     ro = (s32 *)malloc(wanted * sizeof(s32));
-    m = (Mtx *)malloc(wanted * sizeof(Mtx));
-    mf = (Mtxf *)malloc(wanted * sizeof(Mtxf));
+    m = (Mtx *)xblaArenaAlloc(wanted * sizeof(Mtx));
+    mf = (Mtxf *)xblaArenaAlloc(wanted * sizeof(Mtxf));
     fl = (u8 *)malloc(wanted);
     if (!st || !ri || !ro || !m || !mf || !fl)
-        return;                    /* keep the static AMT300 cache */
+        return;                    /* keep the current cache */
     /* carry over the live slots; the new tail is initialized by the
      * initializeRoomData reset loop (its bound is roomMtxCap()) */
     memcpy(st, s_roomStatusFlags, s_roomMtxCap);
     memcpy(ri, s_roomIndices, s_roomMtxCap * sizeof(s32));
     memcpy(ro, s_roomOwners, s_roomMtxCap * sizeof(s32));
     memcpy(m, s_roomMatrices, s_roomMtxCap * sizeof(Mtx));
-    memset(mf, 0, wanted * sizeof(Mtxf));
     memset(fl, 0, wanted);
+    if (s_roomMatricesFloat)
+    {
+        memcpy(mf, s_roomMatricesFloat, s_roomMtxCap * sizeof(Mtxf));
+        memcpy(fl, s_roomMtxIsFloat, s_roomMtxCap);
+    }
     s_roomStatusFlags = st;
     s_roomIndices = ri;
     s_roomOwners = ro;
