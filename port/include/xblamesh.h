@@ -39,6 +39,11 @@ struct XbMesh {
      * is the window's reflection map (a tinted pane) */
     uint8_t *glass;
     uint32_t nglass;
+    /* D935: each triangle's vertex buffer (its .gpu offset) and its three
+     * vertices' indices in it - what Dab's per-file vertex fixes are keyed by
+     * (gebean.c beanVertexColourFixes / UvFixes / Drops :6255-6380) */
+    uint32_t *vbo;
+    uint32_t (*vi)[3];
 };
 
 struct XbDraw {

@@ -26,11 +26,11 @@ def main():
                                os.path.join(root, 'port', 'src', 'xblacaff.c'), '-lz', '-lm'])
     n = int(subprocess.check_output([exe, bin_, repr(scale), tmp] + ([str(2 | (4 if UV20 else 0))] if MODEL else [])).decode().split()[0])
     rd = lambda nm, dt, shp: np.fromfile(os.path.join(tmp, nm), dt).reshape(shp)
-    water, blends, draws, atests, masks, drawlist = [], [], [], [], [], []
+    water, blends, draws, atests, masks, drawlist, vbinfo = [], [], [], [], [], [], []
     import x360tex
     from caff import Caff
     glass = [0] * len(list(x360tex.read_textures(Caff(bin_))))
-    P, UV, COL, ORD, _ = mesh.xbla_mesh(bin_, draws=draws, uvscale=scale, water=None if MODEL else water, blends=blends, model=MODEL, atests=atests, uv20=UV20, masks=masks, drawlist=drawlist, glass=glass)
+    P, UV, COL, ORD, _ = mesh.xbla_mesh(bin_, draws=draws, uvscale=scale, water=None if MODEL else water, blends=blends, model=MODEL, atests=atests, uv20=UV20, masks=masks, drawlist=drawlist, glass=glass, vbinfo=vbinfo)
     cat = lambda L: np.concatenate(L) if L else np.zeros(0)
     W, B, D = cat(water).astype(np.uint8), cat(blends).astype(np.uint8), cat(draws).astype(np.uint32)
     A = cat(atests).astype(np.uint16)
@@ -49,6 +49,11 @@ def main():
     if DL.shape != DLpy.shape or not np.array_equal(DL, DLpy): bad.append('drawlist')
     GL = np.fromfile(os.path.join(tmp, 'glass.u8'), np.uint8)
     if not np.array_equal(GL, np.array(glass, np.uint8)): bad.append('glass')
+    # D935: per triangle (vertex buffer .gpu offset, three vertex indices)
+    VB = np.concatenate([np.fromfile(os.path.join(tmp, 'vbo.u32'), '<u4').reshape(-1, 1),
+                         np.fromfile(os.path.join(tmp, 'vi.u32'), '<u4').reshape(-1, 3)], 1).astype(np.int64)
+    VBpy = np.concatenate(vbinfo) if vbinfo else np.zeros((0, 4), np.int64)
+    if VB.shape != VBpy.shape or not np.array_equal(VB, VBpy): bad.append('vbinfo')
     if n:
         dp = np.abs(rd('pos.f32', '<f4', (n, 3, 3)) - P).max()
         du = np.abs(rd('uv.f32', '<f4', (n, 3, 2)) - UV).max()

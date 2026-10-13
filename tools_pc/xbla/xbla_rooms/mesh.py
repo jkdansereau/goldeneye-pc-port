@@ -122,7 +122,7 @@ def _stream_insts(st, end):
 
 
 def xbla_mesh(path, draws=None, uvscale=1024, water=None, blends=None, model=False, atests=None, uv20=False, masks=None,
-              drawlist=None, glass=None):
+              drawlist=None, glass=None, vbinfo=None):
     """Rendergraph walk (same as xbla_spatial.xbla_triangles) but also returns UV + colour per vertex.
     Returns P[N,3,3] f64, UV[N,3,2] f64 (units of one texture repeat), COL[N,3,4] u8 (RGBA), ORD[N].
     With a `water` list, stride-36 draws are decoded too (Dab's ge-bean.md: a level's
@@ -186,7 +186,7 @@ def xbla_mesh(path, draws=None, uvscale=1024, water=None, blends=None, model=Fal
                     rgba = np.stack([col[:, 3], col[:, 2], col[:, 1], col[:, 0]], 1)
                 else:
                     rgba = np.full((n, 4), 255, np.uint8)
-                r = (pos, uv, rgba, (not model) and stride == 36, raw, stride)
+                r = (pos, uv, rgba, (not model) and stride == 36, raw, stride, off)
         cache[desc] = r
         return r
 
@@ -266,6 +266,9 @@ def xbla_mesh(path, draws=None, uvscale=1024, water=None, blends=None, model=Fal
                     outO.append(np.full(int(ok.sum()), tex if 0 <= tex < ntex else -1))
                     if blends is not None: blends.append(np.full(int(ok.sum()), bool(blend)))
                     if draws is not None: draws.append(np.full(int(ok.sum()), pc))
+                    if vbinfo is not None:
+                        # D935: vertex buffer .gpu offset + the three vertex indices (Dab's per-file fixes)
+                        vbinfo.append(np.concatenate([np.full((int(ok.sum()), 1), v[6], np.int64), tri[ok].astype(np.int64)], 1))
                     if water is not None: water.append(np.full(int(ok.sum()), v[3]))
                     if atests is not None: atests.append(np.full(int(ok.sum()), 0x100 | alpharef if alphatest else 0))
                     if masks is not None:

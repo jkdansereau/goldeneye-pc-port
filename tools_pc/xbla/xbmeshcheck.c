@@ -68,6 +68,8 @@ int main(int argc, char **argv)
         free(rows);
     }
     dump(argv[3], "glass.u8", m.glass, 1, m.nglass);
+    dump(argv[3], "vbo.u32", m.vbo, 4, m.n);
+    dump(argv[3], "vi.u32", m.vi, 12, m.n);
     xbmeshFree(&m);
     xbcaffFree(&c);
     return 0;

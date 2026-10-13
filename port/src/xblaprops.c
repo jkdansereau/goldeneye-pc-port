@@ -9,6 +9,7 @@
 #include "xblacaff.h"
 #include "xblamesh.h"
 #include "xblaprops.h"
+#include "system.h"
 
 /* The N64 include/stdlib.h shadows the host one here (see pngread.c). */
 extern void *malloc(size_t size);
@@ -18,6 +19,7 @@ extern int snprintf(char *str, size_t size, const char *format, ...);
 extern double log2(double);
 extern double floor(double);
 extern float fabsf(float);
+extern float floorf(float);
 
 struct XbPropRow {
     const char *file, *source;
@@ -129,13 +131,56 @@ const char *xblapropsSource(int row)
     return row >= 0 && row < NROWS ? s_rows[row].source : NULL;
 }
 
+/* D935, Dab gebean.c:6255-6380: what the release's HD props got wrong, mended
+ * where the release's own data is still there (the Community Edition's copy
+ * carries the mended one). By file, vertex buffer (.gpu offset) and vertex.
+ * Colours: Bunker 2's cell door white where GoldenEye's is dark grey; the
+ * wooden table's legs opaque black, meant black, which the "opaque black is
+ * no colour" rule below turned white. UVs (raw s16): the stool's seat rim
+ * quad 3% short at one end and a 32nd over at the other. Drops (a triangle
+ * touching the range is not drawn): Silo's four-screen consoles' spiral quads
+ * over GoldenEye's monitor screens; Dam's modem box screen and the gate
+ * switch's two lamps, grey cards in front of GoldenEye's monitor programme
+ * (the modem's green text, the lamp the gate's AI turns red and green). */
+static const struct { const char *source; uint32_t vboff; uint16_t first, last; uint32_t old, fix; } kColourFixes[] = {
+    { "prop/doorprison1", 0, 0, 5, 0xffffffffu, 0xff4a4a4au },
+    { "prop/doorprison1", 0, 6, 7, 0xffffffffu, 0xff666666u },
+    { "prop/doorprison1", 0, 8, 9, 0xffffffffu, 0xff4a4a4au },
+    { "prop/doorprison1", 0, 10, 11, 0xffffffffu, 0xff666666u },
+    { "prop/woodentable1", 0, 0, 67, 0xff000000u, 0xff292929u },
+};
+static const struct { const char *source; uint32_t vboff; uint16_t vi; int16_t old[2], fix[2]; } kUvFixes[] = {
+    { "prop/stool1", 0, 40, { -8191, 15455 }, { -7936, 16384 } },
+    { "prop/stool1", 0, 41, { 0, 15455 }, { 0, 16384 } },
+    { "prop/stool1", 0, 42, { 0, 8191 }, { 0, 8192 } },
+    { "prop/stool1", 0, 43, { -8192, 8192 }, { -7936, 8192 } },
+};
+static const struct { const char *source; uint32_t vboff; uint16_t first, last; } kDrops[] = {
+    { "prop/console2", 0, 118, 133 },
+    { "prop/console3", 0, 118, 133 },
+    { "prop/modembox", 1264, 0, 3 },
+    { "prop/doorpanel", 1160, 0, 7 },
+};
+#define XBP_NFIX(a) (int)(sizeof(a) / sizeof((a)[0]))
+
+static int xbpDropped(const char *src, uint32_t vbo, const uint32_t vi[3])
+{
+    int f, v;
+    for (f = 0; f < XBP_NFIX(kDrops); f++)
+        if (kDrops[f].vboff == vbo && !strcmp(src, kDrops[f].source))
+            for (v = 0; v < 3; v++)
+                if (vi[v] >= kDrops[f].first && vi[v] <= kDrops[f].last)
+                    return 1;
+    return 0;
+}
+
 int xblapropsBuildMesh(const char *files, int row, struct XbPropMesh *out)
 {
     const struct XbPropRow *r;
     struct XbCaff c;
     struct XbMesh m;
     char path[800];
-    uint32_t i;
+    uint32_t i, j, ndrop = 0, nfix = 0;
     int q, k;
 
     memset(out, 0, sizeof(*out));
@@ -165,6 +210,20 @@ int xblapropsBuildMesh(const char *files, int row, struct XbPropMesh *out)
         }
         out->uv20 = 1;
     }
+    /* D935: the UV fixes, on the raw s16 UVs (Dab beanFixVertexUv compares
+     * uv * uvscale rounded) - before the measure, as his are read with the
+     * vertices */
+    for (i = 0; i < m.n; i++)
+        for (q = 0; q < 3; q++)
+            for (k = 0; k < XBP_NFIX(kUvFixes); k++)
+                if (kUvFixes[k].vboff == m.vbo[i] && kUvFixes[k].vi == m.vi[i][q]
+                    && (int32_t)floorf(m.uv[i][q][0] + 0.5f) == kUvFixes[k].old[0]
+                    && (int32_t)floorf(m.uv[i][q][1] + 0.5f) == kUvFixes[k].old[1]
+                    && !strcmp(r->source, kUvFixes[k].source)) {
+                    m.uv[i][q][0] = kUvFixes[k].fix[0];
+                    m.uv[i][q][1] = kUvFixes[k].fix[1];
+                    break;
+                }
     {
         const double shader = shaderUvScale(&c, m.bufend);
         out->uvscale = shader > 0.0 ? shader : measureUvScale(&m, &c);
@@ -185,22 +244,48 @@ int xblapropsBuildMesh(const char *files, int row, struct XbPropMesh *out)
         xblapropsFreeMesh(out);
         return -1;
     }
-    for (i = 0; i < m.n; i++) {
+    for (i = 0, j = 0; i < m.n; i++) {
+        if (xbpDropped(r->source, m.vbo[i], m.vi[i])) {   /* D935 */
+            ndrop++;
+            continue;
+        }
         for (q = 0; q < 3; q++) {
             for (k = 0; k < 3; k++)
-                out->pos[i][q][k] = ((float)r->sign[k] * m.pos[i][q][r->perm[k]] - r->beanc[k]) * r->scale + r->n64c[k];
-            out->uv[i][q][0] = m.uv[i][q][0];
-            out->uv[i][q][1] = m.uv[i][q][1];
-            memcpy(out->col[i][q], m.col[i][q], 4);
+                out->pos[j][q][k] = ((float)r->sign[k] * m.pos[i][q][r->perm[k]] - r->beanc[k]) * r->scale + r->n64c[k];
+            out->uv[j][q][0] = m.uv[i][q][0];
+            out->uv[j][q][1] = m.uv[i][q][1];
+            memcpy(out->col[j][q], m.col[i][q], 4);
+            /* D935: the colour fixes first (Dab beanFixVertexColour), on
+             * 0xAARRGGBB */
+            {
+                const uint8_t *cc = out->col[j][q];
+                const uint32_t argb = (uint32_t)cc[3] << 24 | (uint32_t)cc[0] << 16 | (uint32_t)cc[1] << 8 | cc[2];
+                for (k = 0; k < XBP_NFIX(kColourFixes); k++)
+                    if (kColourFixes[k].vboff == m.vbo[i] && m.vi[i][q] >= kColourFixes[k].first
+                        && m.vi[i][q] <= kColourFixes[k].last && argb == kColourFixes[k].old
+                        && !strcmp(r->source, kColourFixes[k].source)) {
+                        const uint32_t f = kColourFixes[k].fix;
+                        out->col[j][q][0] = (uint8_t)(f >> 16);
+                        out->col[j][q][1] = (uint8_t)(f >> 8);
+                        out->col[j][q][2] = (uint8_t)f;
+                        out->col[j][q][3] = (uint8_t)(f >> 24);
+                        nfix++;
+                        break;
+                    }
+            }
             /* Dab ("Opaque black vertex colour is no colour"): the release
              * leaves props' colour stream opaque black; it means white */
-            if (!out->col[i][q][0] && !out->col[i][q][1] && !out->col[i][q][2] && out->col[i][q][3] == 255)
-                out->col[i][q][0] = out->col[i][q][1] = out->col[i][q][2] = 255;
+            if (!out->col[j][q][0] && !out->col[j][q][1] && !out->col[j][q][2] && out->col[j][q][3] == 255)
+                out->col[j][q][0] = out->col[j][q][1] = out->col[j][q][2] = 255;
         }
-        out->tex[i] = m.tex[i];
-        out->blend[i] = m.blend[i];
+        out->tex[j] = m.tex[i];
+        out->blend[j] = m.blend[i];
+        j++;
     }
-    out->n = m.n;
+    out->n = j;
+    if (ndrop || nfix)
+        sysLogPrintf(LOG_NOTE, "xblaprops: %s: %u triangles left out, %u vertex colours mended (D935, Dab's fixes)",
+                     r->source, (unsigned)ndrop, (unsigned)nfix);
     out->draws = m.draws;   /* D933: kept for the placeholders */
     out->ndraws = m.ndraws;
     m.draws = NULL;

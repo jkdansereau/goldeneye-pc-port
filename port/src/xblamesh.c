@@ -108,6 +108,12 @@ static int grow(struct XbMesh *m)
     GROW(water, uint8_t)
     GROW(atest, uint16_t)
     GROW(mask, int32_t)
+    GROW(vbo, uint32_t)
+    {
+        void *q = realloc(m->vi, (size_t)nc * sizeof(*m->vi));
+        if (!q) return 0;
+        m->vi = (uint32_t (*)[3])q;
+    }
     {
         void *q = realloc(m->maskuv, (size_t)nc * sizeof(*m->maskuv));
         if (!q) return 0;
@@ -128,6 +134,7 @@ void xbmeshFree(struct XbMesh *m)
     free(m->mask); free(m->maskuv); free(m->maskalpha);
     free(m->draws);
     free(m->glass);
+    free(m->vbo); free(m->vi);
     memset(m, 0, sizeof(*m));
 }
 
@@ -570,6 +577,10 @@ int xbmeshBuild(struct XbMesh *m, const struct XbCaff *c, double uvscale, int fl
                     m->tex[m->n] = (tex >= 0 && tex < (int64_t)ti.ntex) ? (int32_t)tex : -1;
                     m->blend[m->n] = (uint8_t)(blend != 0);
                     m->draw[m->n] = (uint32_t)pc;
+                    m->vbo[m->n] = voff;
+                    m->vi[m->n][0] = tri[i][0];
+                    m->vi[m->n][1] = tri[i][1];
+                    m->vi[m->n][2] = tri[i][2];
                     m->water[m->n] = (uint8_t)(!model && stride == 36);
                     m->atest[m->n] = (uint16_t)(alphatest ? 0x100 | alpharef : 0);
                     m->mask[m->n] = -1;
