@@ -518,3 +518,4 @@ D922,FIXED,XBLA HD water stood still:,FIXED (by-eye owed: Dam reservoir ripple)
 D923,FIXED,XBLA doorways a few units bigger than GoldenEye's doors (sky/void showing round them):,FIXED (synthetic check OK; by-eye owed)
 D924,FIXED,XBLA level walk dropped every stride 16/20/28 draw (24/32/36 only); Dab reads them with beanVertex (colour or UV per uv20/col28).,FIXED (oracles OK)
 D925,FIXED,XBLA two-picture alpha-tested level draws:,FIXED (Cradle 36 / Surface 14 candidates; neither on the route yet)
+D926,FIXED,"XBLA level walk: instanced draws (record 0x21 world matrices, Dab gebean.c:3521) placed by their matrix, and the buffers any instanced draw uses (trees:","FIXED (Surface +9828 tris, Bunker / Bunker 2 +780; neither on the route yet)"

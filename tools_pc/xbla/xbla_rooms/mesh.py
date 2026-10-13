@@ -40,6 +40,87 @@ def material_texture(vals, cnt, st, pc, tarea, tname):
     return best if found else 0
 
 
+def _tree_measure(raw):
+    """Dab gebean.c beanTreeMeasure (:10863), f32/f64 as his C: axis = f64 running
+    sum of the f32 x/z over the buffer / count; radius = mean distance of the
+    vertices within 1 of the foot."""
+    f = np.frombuffer(raw[:, 0:12].tobytes(), '>f4').reshape(len(raw), 3).astype(np.float32)
+    n = len(f)
+    ymin = np.float32(1e30)
+    sx = sz = 0.0
+    for x, y, z in f.tolist():
+        sx += x; sz += z
+        if np.float32(y) < ymin: ymin = np.float32(y)
+    ax = np.float32(sx / n) if n else np.float32(0)
+    az = np.float32(sz / n) if n else np.float32(0)
+    rsum = 0.0; rn = 0
+    lim = np.float32(ymin + np.float32(1))
+    for x, y, z in f.tolist():
+        if np.float32(y) < lim:
+            dx = np.float32(np.float32(x) - ax); dz = np.float32(np.float32(z) - az)
+            rsum += float(np.sqrt(np.float32(dx * dx + dz * dz))); rn += 1
+    rad = np.float32(rsum / rn) if rn and rsum > 0 else np.float32(50)
+    return f, ax, az, rad, ymin
+
+
+def _tree_uvs(tree, stride, idx, pos):
+    """Dab gebean.c beanTreeUvs (:10909) for one triangle: idx its 3 indices, pos its
+    3 positions before any instance matrix (f32). Returns UV[3,2] f32."""
+    f, ax, az, rad, ymin = tree
+    nv = len(f)
+    uv = np.zeros((3, 2), np.float32)
+    dist = lambda i: np.sqrt(np.float32(np.float32(f[i, 0] - ax) ** 2 + np.float32(f[i, 2] - az) ** 2))
+    if stride == 20:
+        for k in range(3):
+            card = int(idx[k]) & ~3
+            if card + 3 >= nv: continue
+            near0 = np.float32(dist(card) + dist(card + 1)); near1 = np.float32(dist(card + 2) + dist(card + 3))
+            uv[k, 0] = 1 if ((int(idx[k]) & 2) != 0) == bool(near1 < near0) else 0   # base = pair nearer the trunk
+            uv[k, 1] = 0 if int(idx[k]) & 1 else 1
+        return uv
+    tile = np.float32(2 * 2 * np.pi * float(rad))
+    onaxis = [False] * 3; lo = np.float32(1); hi = np.float32(0)
+    for k in range(3):
+        dx = np.float32(pos[k, 0] - ax); dz = np.float32(pos[k, 2] - az)
+        onaxis[k] = bool(np.float32(dx * dx + dz * dz) < np.float32(np.float32(rad * rad) * np.float32(0.0625)))
+        uv[k, 0] = 0 if onaxis[k] else np.float32(float(np.arctan2(dz, dx)) / (2 * np.pi) + 0.5)
+        uv[k, 1] = np.float32(ymin - pos[k, 1]) / tile
+        if not onaxis[k]:
+            lo = min(lo, uv[k, 0]); hi = max(hi, uv[k, 0])
+    s = np.float32(0); n = 0
+    for k in range(3):   # across the seam, carry the low side round
+        if not onaxis[k]:
+            if np.float32(hi - lo) > 0.5 and uv[k, 0] < 0.5: uv[k, 0] += np.float32(1)
+            s = np.float32(s + uv[k, 0]); n += 1
+    for k in range(3):   # the cone's tip: under the middle of its own face
+        if onaxis[k]: uv[k, 0] = np.float32(s / np.float32(n)) if n else 0
+    return uv
+
+
+def _stream_insts(st, end):
+    """Pass 0 of the walk (Dab gebean.c:3521-3538 + gebeanLevelTriangles' treevbs):
+    the vertex buffers drawn under an instancing record 0x21, in first-seen order
+    (at most 32). Same flow control as xbla_mesh."""
+    ub = lambda b, o: struct.unpack('>I', b[o:o + 4])[0]
+    pc = 0x24; vb = 0; inst = -1; numinsts = 0; treevbs = []; steps = 0
+    while pc + 4 <= end and steps < 200000:
+        steps += 1
+        tag = ub(st, pc); size, typ = tag >> 16, (tag >> 8) & 0xff
+        if size < 4 or pc + size > len(st): break
+        if typ == 0x16: pc = ub(st, pc + 8); continue
+        if typ == 0x19: pc = ub(st, pc + 4); continue
+        if typ == 0x1d: break
+        if typ == 0x17 and size >= 12 and ub(st, pc + 4) == 2: pc = ub(st, pc + 8); continue
+        if typ == 0x21 and size >= 80:
+            if numinsts < 256: inst = numinsts; numinsts += 1
+        elif typ == 0x25: inst = -1
+        if typ == 0x2e and size >= 12: vb = ub(st, pc + 8)
+        elif typ in (0x01, 0x30) and size >= 16 and inst >= 0:
+            if vb not in treevbs and len(treevbs) < 32: treevbs.append(vb)
+        pc += size
+    return treevbs
+
+
 def xbla_mesh(path, draws=None, uvscale=1024, water=None, blends=None, model=False, atests=None, uv20=False, masks=None):
     """Rendergraph walk (same as xbla_spatial.xbla_triangles) but also returns UV + colour per vertex.
     Returns P[N,3,3] f64, UV[N,3,2] f64 (units of one texture repeat), COL[N,3,4] u8 (RGBA), ORD[N].
@@ -60,6 +141,8 @@ def xbla_mesh(path, draws=None, uvscale=1024, water=None, blends=None, model=Fal
             continue
         ibs.setdefault(obj, (off, size, w))
     end = min(ub(st, 4), len(st)); pc = 0x24; vb = 0; tex = -1; inst = -1
+    treevbs = [] if model else _stream_insts(st, end)
+    insts = []   # 0x21 row-vector world matrices, translation last (Dab gebean.c:3521)
     passblend = 0; secend = 0; secblend = 0   # Dab gebean.c:3321-3358
     alphatest = 0; alpharef = 0   # persist across draws (gebean.c:3324-3325)
     masktex = -1; maskslot = 0    # the material's other picture (gebean.c:3466-3477, D925)
@@ -124,9 +207,12 @@ def xbla_mesh(path, draws=None, uvscale=1024, water=None, blends=None, model=Fal
         if typ == 0x19: pc = ub(st, pc + 4); continue
         if typ == 0x1d: break
         if typ == 0x17 and size >= 12 and ub(st, pc + 4) == 2: pc = ub(st, pc + 8); continue
-        if typ == 0x2e and size >= 12: vb = ub(st, pc + 8)
-        elif typ == 0x21: inst = 1
+        if typ == 0x21 and size >= 80:
+            if len(insts) < 256:
+                insts.append(np.frombuffer(st, '>f4', count=16, offset=pc + 16).astype(np.float32))
+                inst = len(insts) - 1
         elif typ == 0x25: inst = -1
+        if typ == 0x2e and size >= 12: vb = ub(st, pc + 8)
         elif typ == 0x2d and size >= 20:
             cnt = (size - 12) // 8
             vals = [ub(st, pc + 12 + 8 * k) for k in range(cnt)]
@@ -135,7 +221,8 @@ def xbla_mesh(path, draws=None, uvscale=1024, water=None, blends=None, model=Fal
             for k in range(cnt):
                 if vals[k] != tex and masktex < 0:
                     masktex = vals[k]; maskslot = ub(st, pc + 16 + 8 * k) >> 16
-        elif typ in (0x01, 0x30) and size >= 16 and inst < 0:
+        elif typ in (0x01, 0x30) and size >= 16:
+            # a model's instanced draw is drawn as it is (Dab reads insts only in gebeanLevelTriangles)
             prim, count, ib = ub(st, pc + 4), ub(st, pc + 8), ub(st, pc + 12)
             v = getvb(vb); row = ibs.get(ib)
             if v is not None and row and count >= 3 and count * row[2] <= row[1]:
@@ -150,7 +237,19 @@ def xbla_mesh(path, draws=None, uvscale=1024, water=None, blends=None, model=Fal
                     tri = tri[(tri < len(v[0])).all(1)]
                     P = v[0][tri]
                     ok = np.isfinite(P).all((1, 2)) & (np.abs(P) < 1e8).all((1, 2))
-                    outP.append(P[ok]); outU.append(v[1][tri][ok]); outC.append(v[2][tri][ok])
+                    U = v[1][tri][ok]; P = P[ok]
+                    if not model and v[5] in (20, 28) and vb in treevbs:
+                        # D926: a tree's UVs are made from its geometry (Dab beanTreeUvs)
+                        tree = _tree_measure(v[4])
+                        Pf = P.astype(np.float32)
+                        U = np.array([_tree_uvs(tree, v[5], t3, p3) for t3, p3 in zip(tri[ok], Pf)],
+                                     np.float64).reshape(-1, 3, 2)
+                    if not model and inst >= 0:
+                        # placed by the record's matrix, f32 in his order: x*m0 + y*m4 + z*m8 + m12
+                        mx = insts[inst]; Pf = P.astype(np.float32)
+                        x, y, z = Pf[:, :, 0], Pf[:, :, 1], Pf[:, :, 2]
+                        P = np.stack([((x * mx[a] + y * mx[4 + a]) + z * mx[8 + a]) + mx[12 + a] for a in range(3)], 2).astype(np.float64)
+                    outP.append(P); outU.append(U); outC.append(v[2][tri][ok])
                     outO.append(np.full(int(ok.sum()), tex if 0 <= tex < ntex else -1))
                     if blends is not None: blends.append(np.full(int(ok.sum()), bool(blend)))
                     if draws is not None: draws.append(np.full(int(ok.sum()), pc))

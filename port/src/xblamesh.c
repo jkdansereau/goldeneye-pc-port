@@ -14,6 +14,12 @@ extern void *malloc(size_t size);
 extern void *calloc(size_t n, size_t size);
 extern void *realloc(void *ptr, size_t size);
 extern void free(void *ptr);
+extern float sqrtf(float);
+extern float atan2f(float, float);
+
+#define XBMESH_MAXINSTS 256   /* Dab gebean.c BEAN_MAXINSTS */
+#define XBMESH_MAXTREEVBS 32  /* Dab gebeanLevelTriangles treevbs[32] */
+#define XBMESH_PI 3.14159265358979323846
 
 static const char *const kGlass[] = { "_0x059B9F65.tga.bin", "_0x00B5FD45.bin", "_0x00B5FD45.bmp.bin",
                                       "_0x03B30B95.tga.bin", "_0x018952E5.tga.bin", "_0x0F0BCEB5.tga.bin" };
@@ -123,6 +129,112 @@ void xbmeshFree(struct XbMesh *m)
     memset(m, 0, sizeof(*m));
 }
 
+/* Dab gebean.c:10848-10969 (beanTreeMeasure / beanTreeDistance / beanTreeUvs).
+ * A tree's buffers carry no UVs: its branch cards (stride 20) and its trunk
+ * (stride 28) have them made from the geometry. A card is four vertices of its
+ * own, two at the trunk and two at the tip; the branch picture has its base at
+ * u 1. The trunk is wrapped once round its axis, the bark's 1:2 picture keeping
+ * its shape. Float/double mix as his (mesh.py mirrors it in f32). */
+struct XbTree {
+    float axis[2]; /* the buffer's middle in plan: the trunk's axis */
+    float radius;  /* the trunk's, at its foot */
+    float ymin;
+};
+
+static float rf(const uint8_t *p)
+{
+    uint32_t b = ub(p, 0);
+    float f;
+    memcpy(&f, &b, 4);
+    return f;
+}
+
+static void treeMeasure(const uint8_t *g, uint32_t nv, uint32_t stride, struct XbTree *t)
+{
+    double sum[2] = { 0, 0 }, rsum = 0;
+    int rn = 0;
+    uint32_t i;
+
+    t->ymin = 1e30f;
+    for (i = 0; i < nv; i++) {
+        const uint8_t *p = g + (size_t)i * stride;
+        sum[0] += rf(p);
+        sum[1] += rf(p + 8);
+        if (rf(p + 4) < t->ymin)
+            t->ymin = rf(p + 4);
+    }
+    t->axis[0] = nv ? (float)(sum[0] / nv) : 0;
+    t->axis[1] = nv ? (float)(sum[1] / nv) : 0;
+    for (i = 0; i < nv; i++) {
+        const uint8_t *p = g + (size_t)i * stride;
+        if (rf(p + 4) < t->ymin + 1) {
+            const float dx = rf(p) - t->axis[0];
+            const float dz = rf(p + 8) - t->axis[1];
+            rsum += sqrtf(dx * dx + dz * dz);
+            rn++;
+        }
+    }
+    t->radius = rn && rsum > 0 ? (float)(rsum / rn) : 50;
+}
+
+static float treeDistance(const uint8_t *g, uint32_t stride, const struct XbTree *t, uint32_t i)
+{
+    const uint8_t *p = g + (size_t)i * stride;
+    const float dx = rf(p) - t->axis[0];
+    const float dz = rf(p + 8) - t->axis[1];
+    return sqrtf(dx * dx + dz * dz);
+}
+
+/* pos: the triangle's positions before any instance matrix */
+static void treeUvs(const uint8_t *g, uint32_t nv, uint32_t stride, const struct XbTree *t,
+                    const uint32_t idx[3], float pos[3][3], float uv[3][2])
+{
+    int k;
+    if (stride == 20) {
+        for (k = 0; k < 3; k++) {
+            const uint32_t card = idx[k] & ~3u;
+            float near0, near1;
+            if (card + 3 >= nv) {
+                uv[k][0] = uv[k][1] = 0;
+                continue;
+            }
+            near0 = treeDistance(g, stride, t, card) + treeDistance(g, stride, t, card + 1);
+            near1 = treeDistance(g, stride, t, card + 2) + treeDistance(g, stride, t, card + 3);
+            /* the pair nearer the trunk is the branch's base */
+            uv[k][0] = ((idx[k] & 2) != 0) == (near1 < near0) ? 1.0f : 0.0f;
+            uv[k][1] = (idx[k] & 1) ? 0.0f : 1.0f;
+        }
+    } else {
+        const float tile = (float)(2 * 2 * XBMESH_PI * t->radius); /* one picture's height */
+        int onaxis[3], n = 0;
+        float lo = 1, hi = 0, sum = 0;
+        for (k = 0; k < 3; k++) {
+            const float dx = pos[k][0] - t->axis[0];
+            const float dz = pos[k][2] - t->axis[1];
+            onaxis[k] = dx * dx + dz * dz < t->radius * t->radius * 0.0625f;
+            uv[k][0] = onaxis[k] ? 0.0f : (float)(atan2f(dz, dx) / (2 * XBMESH_PI) + 0.5f);
+            uv[k][1] = (t->ymin - pos[k][1]) / tile;
+            if (!onaxis[k]) {
+                lo = uv[k][0] < lo ? uv[k][0] : lo;
+                hi = uv[k][0] > hi ? uv[k][0] : hi;
+            }
+        }
+        /* across the seam, carry the low side round */
+        for (k = 0; k < 3; k++) {
+            if (!onaxis[k]) {
+                if (hi - lo > 0.5f && uv[k][0] < 0.5f)
+                    uv[k][0] += 1;
+                sum += uv[k][0];
+                n++;
+            }
+        }
+        /* the cone's tip is on the axis: under the middle of its own face */
+        for (k = 0; k < 3; k++)
+            if (onaxis[k])
+                uv[k][0] = n ? sum / n : 0;
+    }
+}
+
 int xbmeshBuild(struct XbMesh *m, const struct XbCaff *c, double uvscale, int flags)
 {
     const int water = (flags & XBMESH_WATER) != 0, model = (flags & XBMESH_MODEL) != 0;
@@ -140,6 +252,14 @@ int xbmeshBuild(struct XbMesh *m, const struct XbCaff *c, double uvscale, int fl
     int alphatest = 0, alpharef = 0; /* persist across draws (Dab gebean.c:3324-3325) */
     size_t secend = 0;
     long steps = 0;
+    /* Dab gebean.c:3521-3538: a level's instancing records (0x21, row-vector
+     * world matrices, translation last) and gebeanLevelTriangles' treevbs:
+     * the buffers any instanced draw uses (its first copy is drawn without
+     * one), walked first (pass 0) */
+    float (*insts)[16] = NULL;
+    int numinsts = 0, pass;
+    uint32_t treevbs[XBMESH_MAXTREEVBS];
+    int numtreevbs = 0;
 
     memset(m, 0, sizeof(*m));
     memset(&ti, 0, sizeof(ti));
@@ -194,6 +314,14 @@ int xbmeshBuild(struct XbMesh *m, const struct XbCaff *c, double uvscale, int fl
     end = slen >= 8 ? ub(st, 4) : 0;
     if (end > slen)
         end = slen;
+    if (!model) {
+        insts = (float (*)[16])calloc(XBMESH_MAXINSTS, sizeof(*insts));
+        if (!insts)
+            goto out;
+    }
+    for (pass = model ? 1 : 0; pass < 2; pass++) {
+    vb = 0; tex = -1; masktex = -1; masktexslot = 0; inst = -1;
+    passblend = secblend = 0; secend = 0; alphatest = alpharef = 0; steps = 0; numinsts = 0;
     pc = 0x24;
     while (pc + 4 <= end && steps < 200000) {
         uint32_t tag = ub(st, pc), size = tag >> 16, typ = (tag >> 8) & 0xff;
@@ -218,6 +346,32 @@ int xbmeshBuild(struct XbMesh *m, const struct XbCaff *c, double uvscale, int fl
         if (typ == 0x1d)
             break;
         if (typ == 0x17 && size >= 12 && ub(st, pc + 4) == 2) { pc = ub(st, pc + 8); continue; }
+        if (typ == 0x21 && size >= 80) {
+            /* a world matrix for the draws that follow, until a 0x25 puts the
+             * identity back: {constant block, 0, 0, then 16 floats} */
+            if (numinsts < XBMESH_MAXINSTS) {
+                int k;
+                if (insts)
+                    for (k = 0; k < 16; k++)
+                        insts[numinsts][k] = rf(st + pc + 16 + k * 4);
+                inst = numinsts++;
+            }
+        } else if (typ == 0x25) {
+            inst = -1;
+        }
+        if (pass == 0) {
+            if (typ == 0x2e && size >= 12) {
+                vb = ub(st, pc + 8);
+            } else if ((typ == 0x01 || typ == 0x30) && size >= 16 && inst >= 0) {
+                int i, known = 0;
+                for (i = 0; i < numtreevbs; i++)
+                    known |= treevbs[i] == vb;
+                if (!known && numtreevbs < XBMESH_MAXTREEVBS)
+                    treevbs[numtreevbs++] = vb;
+            }
+            pc += size;
+            continue;
+        }
         /* Dab gebean.c beanBuffersEnd (:2960) over the draws his walk records
          * (:3539-3550: instanced too, pieces 0 and 1): his shaders follow. */
         if ((typ == 0x01 || typ == 0x30) && size >= 16 && (typ == 0x01 || size < 20 || (int32_t)ub(st, pc + 16) <= 1)) {
@@ -239,10 +393,6 @@ int xbmeshBuild(struct XbMesh *m, const struct XbCaff *c, double uvscale, int fl
         }
         if (typ == 0x2e && size >= 12) {
             vb = ub(st, pc + 8);
-        } else if (typ == 0x21) {
-            inst = 1;
-        } else if (typ == 0x25) {
-            inst = -1;
         } else if (typ == 0x2d && size >= 20) {
             tex = materialTexture((int)((size - 12) / 8), st, pc, &ti);
             masktex = -1;
@@ -257,7 +407,12 @@ int xbmeshBuild(struct XbMesh *m, const struct XbCaff *c, double uvscale, int fl
                     }
                 }
             }
-        } else if ((typ == 0x01 || typ == 0x30) && size >= 16 && inst < 0) {
+        } else if ((typ == 0x01 || typ == 0x30) && size >= 16) {
+            /* a model's instanced draw is drawn as it is (Dab reads insts only
+             * in gebeanLevelTriangles) */
+            const float *mx = (!model && inst >= 0) ? insts[inst] : NULL;
+            int istree = 0;
+            struct XbTree tree;
             uint32_t prim = ub(st, pc + 4), count = ub(st, pc + 8), ib = ub(st, pc + 12);
             uint32_t stride = 0, voff = 0, vsize = 0, nv = 0;
             int vok = 0;
@@ -287,6 +442,12 @@ int xbmeshBuild(struct XbMesh *m, const struct XbCaff *c, double uvscale, int fl
                     if (gpu[voff + (size_t)q * 28 + 24] != 0xff)
                         col28 = 0;
                 uint32_t (*tri)[3];
+                if (!model && (stride == 20 || stride == 28)) {
+                    for (q = 0; q < (uint32_t)numtreevbs; q++)
+                        istree |= treevbs[q] == vb;
+                    if (istree)
+                        treeMeasure(gpu + voff, nv, stride, &tree);
+                }
                 const uint8_t *ip = gpu + row->off;
 #define IDX(i) (row->w == 4 ? ub(ip, (size_t)(i) * 4) : (uint32_t)((ip[(size_t)(i) * 2] << 8) | ip[(size_t)(i) * 2 + 1]))
                 if (prim == 4) ntri = count / 3;
@@ -359,6 +520,15 @@ int xbmeshBuild(struct XbMesh *m, const struct XbCaff *c, double uvscale, int fl
                             memset(m->col[m->n][v], 255, 4);
                         }
                     }
+                    if (istree)
+                        treeUvs(gpu + voff, nv, stride, &tree, tri[i], m->pos[m->n], m->uv[m->n]);
+                    if (mx) {
+                        for (v = 0; v < 3; v++) {
+                            const float x = m->pos[m->n][v][0], y = m->pos[m->n][v][1], z = m->pos[m->n][v][2];
+                            for (a = 0; a < 3; a++)
+                                m->pos[m->n][v][a] = x * mx[a] + y * mx[4 + a] + z * mx[8 + a] + mx[12 + a];
+                        }
+                    }
                     m->tex[m->n] = (tex >= 0 && tex < (int64_t)ti.ntex) ? (int32_t)tex : -1;
                     m->blend[m->n] = (uint8_t)(blend != 0);
                     m->draw[m->n] = (uint32_t)pc;
@@ -383,8 +553,10 @@ int xbmeshBuild(struct XbMesh *m, const struct XbCaff *c, double uvscale, int fl
         }
         pc += size;
     }
+    }
     ok = 1;
 out:
+    free(insts);
     free(tab);
     free(ti.area);
     free(ti.name);
