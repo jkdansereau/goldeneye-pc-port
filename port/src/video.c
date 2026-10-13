@@ -495,14 +495,16 @@ f32 portRoomPoolScale(void)
     }
 
     /* XBLA runtime route (D914): every room of the HD level is drawn and its
-     * rooms are many times the file's, so the route takes the GE_ROOMPOOL
-     * cap (boss.c clamps it to the STAGE bank minus 128 KB). */
+     * rooms are many times the file's, so the route takes what the STAGE
+     * bank can give (boss.c clamps it, keeping the level load's headroom and
+     * the display list halves). D929: 64x, not 32x - Frigate's rooms are
+     * 7836 KB against 32 x its 225 KB -ma. */
     {
         extern s32 g_StageNum;
         extern int xblaLevelRouteWanted(int stage);
 
         if (xblaLevelRouteWanted(g_StageNum)) {
-            return 32.0f;
+            return 64.0f;
         }
     }
 

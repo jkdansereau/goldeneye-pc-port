@@ -76,11 +76,13 @@ static const struct {
     float offset[3];
     double uvscale;
 } s_rows[] = {
+    { 9, "bunker", 0.2314813f, { 0, 0, 0 }, 256.0 },
     { 20, "silo", 0.2906909f, { 0, 0, 0 }, 512.0 },
     { 23, "control", 0.8064567f, { 0, 0, 0 }, 256.0 },
     { 24, "archives", 0.5434775f, { 0, 0, 0 }, 256.0 },
     { 25, "train", 0.1953121f, { 0, 0, 0 }, 128.0 },
     { 26, "frigate", 0.3676527f, { 0, 0, 0 }, 256.0 },
+    { 27, "bunker2", 0.2314817f, { 0, 0, 0 }, 256.0 },
     { 28, "aztec", 0.5208272f, { 0, 0, 0 }, 1024.0 },
     { 29, "streets", 0.4237299f, { 0, 0, 0 }, 256.0 },
     { 30, "depot", 0.1760548f, { 0, 0, 0 }, 256.0 },
@@ -88,8 +90,10 @@ static const struct {
     { 32, "temple", 0.2358523f, { 0, 0, 0 }, 1024.0 },
     { 33, "dam", 1.0f, { 0, 0, 0 }, 128.0 },
     { 34, "facility", 0.6410249f, { 0, 0, 0 }, 256.0 },
+    { 36, "surface", 0.2260403f, { 0, 0, 0 }, 256.0 },    /* Surface, Surface 2: one bg (bg_sevx) */
     { 39, "cavern", 0.1344092f, { 0, 0, 0 }, 256.0 },
     { 41, "cradle", 0.4310432f, { 0, 0, 0 }, 256.0 },
+    { 43, "surface", 0.2260403f, { 0, 0, 0 }, 256.0 },
     { 45, "library", 0.3787788f, { 0, 0, 0 }, 1024.0 },   /* Basement, Stack, Library: one bg (bg_ame) */
     { 46, "library", 0.3787788f, { 0, 0, 0 }, 1024.0 },
     { 48, "library", 0.3787788f, { 0, 0, 0 }, 1024.0 },
@@ -951,6 +955,18 @@ static void applyRoomSizes(void)
             g_BgRoomInfo[r].csize_primary_DL_binary = (s32)sizeof(Gfx);
             g_BgRoomInfo[r].csize_secondary_DL_binary = 0;
         }
+    }
+    /* D929: D909 keeps every room resident, so the room pool (boss.c, sized
+     * before this build) must hold them all at once */
+    {
+        extern u32 g_CurentMaMallocValue;
+        int64_t need = 0;
+        for (r = 1; r < g_MaxNumRooms; r++)
+            need += g_BgRoomInfo[r].csize_point_index_binary + g_BgRoomInfo[r].csize_primary_DL_binary
+                  + g_BgRoomInfo[r].csize_secondary_DL_binary;
+        sysLogPrintf(need > (int64_t)g_CurentMaMallocValue ? LOG_WARNING : LOG_NOTE,
+                     "xblalevel: stage %d: every room %d KB, room pool %d KB", s_stage,
+                     (int)(need / 1024), (int)(g_CurentMaMallocValue / 1024));
     }
 }
 

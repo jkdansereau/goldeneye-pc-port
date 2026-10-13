@@ -78,6 +78,36 @@ s32 portDynGfxReserve(void)
     }
     return portGfxHalfN64() * PORT_GFX_XBLA_SCALE * 2;
 }
+
+/* D929: what an XBLA stage leaves in the STAGE bank for the level load after
+ * the room pool and the display list halves (boss.c, dynInitMemory). The
+ * route's 32x pool used to stop 128 KB short of the bank, which starved
+ * lvlStageLoad on a stage whose pool reached the cap (Surface 2: 563 KB setup
+ * allocation, 273 KB left -> memp OOM hang before the first frame). Keep what
+ * the N64's own bank would leave the load - this bank minus everything above
+ * the N64 heap end (n64stubs.c: +0x2F4400; D95 and the big layout raised it),
+ * the authored -ma pool and the N64-sized halves - plus 1 MB for PC's wider
+ * structs. Measured: Surface 2's load takes 1459 KB of 1701, Frigate's 1782
+ * of 1946 (boss.c logs what is left after the load). Called by boss.c with
+ * the authored -ma before it scales the pool; 128 KB off the route and as the
+ * floor. */
+static s32 s_portStageHeadroom = 0x20000;
+
+s32 portDynStageHeadroom(s32 maAuthored)
+{
+    const s32 extra = (s32)(PORT_DRAM_BIG_TOP - 0x2F4400UL);
+    s32 left;
+
+    s_portStageHeadroom = 0x20000;
+    if (!xblaLevelRouteWanted(g_StageNum) || !portBigDram()) {
+        return s_portStageHeadroom;
+    }
+    left = mempGetBankSizeLeft(MEMPOOL_STAGE) - extra - maAuthored - portGfxHalfN64() * 2 + 0x100000;
+    if (left > s_portStageHeadroom) {
+        s_portStageHeadroom = left;
+    }
+    return s_portStageHeadroom;
+}
 #endif
 
 char membars_string1[] = ">>>>>>>>>>>>>>>>>>>>>>>>>";
@@ -108,16 +138,16 @@ void dynInitMemory(void) {
     {
         s32 gfxHalf = g_GfxSizesByPlayerCount[getPlayerCount() - 1] * ((s32)sizeof(Gfx) / 8);
         /* D917: x8 on an XBLA stage, halved until both halves fit the bank
-         * with boss.c's 128 KB headroom to spare (never an OOM hang) */
+         * with the level load's headroom to spare (D929; never an OOM hang) */
         if (xblaLevelRouteWanted(g_StageNum)) {
-            s32 left = mempGetBankSizeLeft(MEMPOOL_STAGE) - 0x20000;
+            s32 left = mempGetBankSizeLeft(MEMPOOL_STAGE) - s_portStageHeadroom;
             s32 k = PORT_GFX_XBLA_SCALE;
             while (k > 1 && gfxHalf * k * 2 > left) {
                 k >>= 1;
             }
             gfxHalf *= k;
-            sysLogPrintf(LOG_INFO, "dyn: XBLA stage %d: master display list %d KB per half (x%d), stage bank left %d KB",
-                         (s32)g_StageNum, gfxHalf / 1024, k, (left + 0x20000) / 1024);
+            sysLogPrintf(LOG_INFO, "dyn: XBLA stage %d: master display list %d KB per half (x%d), stage bank left %d KB, %d KB kept for the level load",
+                         (s32)g_StageNum, gfxHalf / 1024, k, (left + s_portStageHeadroom) / 1024, s_portStageHeadroom / 1024);
         }
         s_portGfxWarned = 0;
         g_GfxBuffers[0] = mempAllocBytesInBank(gfxHalf * 2, MEMPOOL_STAGE);

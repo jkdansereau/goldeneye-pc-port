@@ -513,10 +513,19 @@ void bossMainloop(void)
                 /* D917: an XBLA stage's larger display list halves come out
                  * of the bank after the room pool (dyn.c); keep room for them */
                 extern s32 portDynGfxReserve(void);
+                /* D929: on the route, the level load keeps what the console
+                 * layout leaves it (dyn.c) plus 128 KB for what is allocated
+                 * between the pool and the halves; 128 KB elsewhere */
+                extern s32 portDynStageHeadroom(s32 maAuthored);
+                s32 headroom = portDynStageHeadroom(g_CurentMaMallocValue);
+                if (portDynGfxReserve()) {
+                    headroom += 0x20000;
+                }
                 scaled = (u32)(((s64)g_CurentMaMallocValue * (s64)(scale * 4.0f) + 3) / 4);
-                avail = mempGetBankSizeLeft(MEMPOOL_STAGE) - 0x20000 - portDynGfxReserve();
-                if ((s32)scaled > avail && avail >= (s32)g_CurentMaMallocValue) {
-                    scaled = (u32)avail;
+                avail = mempGetBankSizeLeft(MEMPOOL_STAGE) - headroom - portDynGfxReserve();
+                if ((s32)scaled > avail) {
+                    /* never past the bank: the authored pool at worst (D929) */
+                    scaled = avail >= (s32)g_CurentMaMallocValue ? (u32)avail : g_CurentMaMallocValue;
                 }
                 g_CurentMaMallocValue = scaled;
             }
@@ -578,6 +587,16 @@ void bossMainloop(void)
         dynInitMemory();
         joyCheckStatusThreadSafe();
         lvlStageLoad(g_StageNum);
+#ifdef PORT
+        {
+            /* D929: what the level load left in the STAGE bank (XBLA route) */
+            extern s32 portDynGfxReserve(void);
+            if (portDynGfxReserve()) {
+                osSyncPrintf("D929: stage %d: STAGE bank after level load %d KB left\n",
+                             (s32)g_StageNum, (s32)(mempGetBankSizeLeft(MEMPOOL_STAGE) / 1024));
+            }
+        }
+#endif
         viInitBuffers();
         debmenuRefresh();
         waitForNextFrame();
