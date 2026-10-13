@@ -49,6 +49,9 @@ int main(int argc, char **argv)
     dump(argv[3], "draw.u32", m.draw, 4, m.n);
     dump(argv[3], "water.u8", m.water, 1, m.n);
     dump(argv[3], "atest.u16", m.atest, 2, m.n);
+    dump(argv[3], "mask.i32", m.mask, 4, m.n);
+    dump(argv[3], "maskuv.f32", m.maskuv, 24, m.n);
+    dump(argv[3], "maskalpha.u8", m.maskalpha, 3, m.n);
     xbmeshFree(&m);
     xbcaffFree(&c);
     return 0;

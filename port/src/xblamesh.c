@@ -101,6 +101,15 @@ static int grow(struct XbMesh *m)
     GROW(draw, uint32_t)
     GROW(water, uint8_t)
     GROW(atest, uint16_t)
+    GROW(mask, int32_t)
+    {
+        void *q = realloc(m->maskuv, (size_t)nc * sizeof(*m->maskuv));
+        if (!q) return 0;
+        m->maskuv = (float (*)[3][2])q;
+        q = realloc(m->maskalpha, (size_t)nc * sizeof(*m->maskalpha));
+        if (!q) return 0;
+        m->maskalpha = (uint8_t (*)[3])q;
+    }
 #undef GROW
     m->cap = nc;
     return 1;
@@ -110,6 +119,7 @@ void xbmeshFree(struct XbMesh *m)
 {
     free(m->pos); free(m->uv); free(m->col); free(m->tex);
     free(m->blend); free(m->draw); free(m->water); free(m->atest);
+    free(m->mask); free(m->maskuv); free(m->maskalpha);
     memset(m, 0, sizeof(*m));
 }
 
@@ -124,6 +134,8 @@ int xbmeshBuild(struct XbMesh *m, const struct XbCaff *c, double uvscale, int fl
     struct IbRow *tab = NULL;
     uint32_t cur = 0, vb = 0;
     int64_t tex = -1;
+    int64_t masktex = -1;   /* Dab gebean.c:3466-3477: the material's other picture */
+    int masktexslot = 0;
     int inst = -1, passblend = 0, secblend = 0, ok = 0;
     int alphatest = 0, alpharef = 0; /* persist across draws (Dab gebean.c:3324-3325) */
     size_t secend = 0;
@@ -233,6 +245,18 @@ int xbmeshBuild(struct XbMesh *m, const struct XbCaff *c, double uvscale, int fl
             inst = -1;
         } else if (typ == 0x2d && size >= 20) {
             tex = materialTexture((int)((size - 12) / 8), st, pc, &ti);
+            masktex = -1;
+            masktexslot = 0;
+            {
+                int k;
+                for (k = 0; k < (int)((size - 12) / 8); k++) {
+                    const uint32_t t = ub(st, pc + 12 + 8 * k);
+                    if ((int64_t)t != tex && masktex < 0) {
+                        masktex = t;
+                        masktexslot = (int)(ub(st, pc + 16 + 8 * k) >> 16);
+                    }
+                }
+            }
         } else if ((typ == 0x01 || typ == 0x30) && size >= 16 && inst < 0) {
             uint32_t prim = ub(st, pc + 4), count = ub(st, pc + 8), ib = ub(st, pc + 12);
             uint32_t stride = 0, voff = 0, vsize = 0, nv = 0;
@@ -340,6 +364,17 @@ int xbmeshBuild(struct XbMesh *m, const struct XbCaff *c, double uvscale, int fl
                     m->draw[m->n] = (uint32_t)pc;
                     m->water[m->n] = (uint8_t)(!model && stride == 36);
                     m->atest[m->n] = (uint16_t)(alphatest ? 0x100 | alpharef : 0);
+                    m->mask[m->n] = -1;
+                    if (!model && alphatest && stride == 32 && masktexslot == 1 && masktex >= 0
+                        && masktex < (int64_t)ti.ntex && m->tex[m->n] >= 0) {
+                        m->mask[m->n] = (int32_t)masktex;
+                        for (v = 0; v < 3; v++) {
+                            rec = gpu + voff + (size_t)tri[i][v] * stride;
+                            m->maskuv[m->n][v][0] = (float)((double)(int16_t)((rec[20] << 8) | rec[21]) / uvscale);
+                            m->maskuv[m->n][v][1] = (float)((double)(int16_t)((rec[22] << 8) | rec[23]) / uvscale);
+                            m->maskalpha[m->n][v] = rec[24];   /* the blend word's alpha byte (A B G R) */
+                        }
+                    }
                     m->n++;
                 }
                 free(tri);

@@ -20,6 +20,13 @@ struct XbMesh {
     uint32_t *draw;        /* stream offset (pc) of the draw record */
     uint8_t *water;        /* 1 = stride-36 vertex buffer */
     uint16_t *atest;       /* alpha test: 0 off, else 0x100 | reference (0x0c 0x60/0x64) */
+    /* D925 (Dab gebean.c:11020): a level's alpha-tested stride-32 draw whose
+     * material holds a second picture in slot 1: that picture, read with the
+     * second UV set (+20), alpha from the blend word (+24); -1 none. The
+     * caller swaps to it when the picture is solid and the mask cut out. */
+    int32_t *mask;
+    float (*maskuv)[3][2];
+    uint8_t (*maskalpha)[3];
     uint32_t bufend;       /* .gpu offset past every draw's vertex + index buffer (Dab beanBuffersEnd) */
 };
 

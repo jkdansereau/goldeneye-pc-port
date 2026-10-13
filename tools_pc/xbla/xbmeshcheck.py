@@ -26,11 +26,14 @@ def main():
                                os.path.join(root, 'port', 'src', 'xblacaff.c'), '-lz', '-lm'])
     n = int(subprocess.check_output([exe, bin_, repr(scale), tmp] + ([str(2 | (4 if UV20 else 0))] if MODEL else [])).decode().split()[0])
     rd = lambda nm, dt, shp: np.fromfile(os.path.join(tmp, nm), dt).reshape(shp)
-    water, blends, draws, atests = [], [], [], []
-    P, UV, COL, ORD, _ = mesh.xbla_mesh(bin_, draws=draws, uvscale=scale, water=None if MODEL else water, blends=blends, model=MODEL, atests=atests, uv20=UV20)
+    water, blends, draws, atests, masks = [], [], [], [], []
+    P, UV, COL, ORD, _ = mesh.xbla_mesh(bin_, draws=draws, uvscale=scale, water=None if MODEL else water, blends=blends, model=MODEL, atests=atests, uv20=UV20, masks=masks)
     cat = lambda L: np.concatenate(L) if L else np.zeros(0)
     W, B, D = cat(water).astype(np.uint8), cat(blends).astype(np.uint8), cat(draws).astype(np.uint32)
     A = cat(atests).astype(np.uint16)
+    MT = np.concatenate([x[0] for x in masks]).astype(np.int32) if masks else np.zeros(0, np.int32)
+    MU = np.concatenate([x[1] for x in masks]) if masks else np.zeros((0, 3, 2))
+    MA = np.concatenate([x[2] for x in masks]).astype(np.uint8) if masks else np.zeros((0, 3), np.uint8)
     if MODEL: W = np.zeros(len(P), np.uint8)
     if n != len(P):
         print('COUNT MISMATCH: C %d vs py %d' % (n, len(P)))
@@ -42,13 +45,18 @@ def main():
         du = np.abs(rd('uv.f32', '<f4', (n, 3, 2)) - UV).max()
         if dp > 1e-4: bad.append('P')
         if du > 1e-4: bad.append('UV')
+        mk = MT >= 0   # mask UV / alpha only mean something where there is a mask
+        if mk.any():
+            if np.abs(rd('maskuv.f32', '<f4', (n, 3, 2))[mk] - MU[mk]).max() > 1e-4: bad.append('maskuv')
+            if not np.array_equal(rd('maskalpha.u8', np.uint8, (n, 3))[mk], MA[mk]): bad.append('maskalpha')
         for nm, dt, shp, ref in (('col.u8', np.uint8, (n, 3, 4), COL), ('tex.i32', '<i4', (n,), ORD),
                                  ('blend.u8', np.uint8, (n,), B), ('draw.u32', '<u4', (n,), D),
-                                 ('water.u8', np.uint8, (n,), W), ('atest.u16', '<u2', (n,), A)):
+                                 ('water.u8', np.uint8, (n,), W), ('atest.u16', '<u2', (n,), A),
+                                 ('mask.i32', '<i4', (n,), MT)):
             if not np.array_equal(rd(nm, dt, shp), ref):
                 bad.append(nm)
-    print('%s: tris=%d maxdP=%g maxdUV=%g water=%d blend=%d atest=%d -> %s' %
-          (os.path.basename(os.path.dirname(bin_)), n, dp, du, int(W.sum()), int(B.sum()), int((A != 0).sum()),
+    print('%s: tris=%d maxdP=%g maxdUV=%g water=%d blend=%d atest=%d mask=%d -> %s' %
+          (os.path.basename(os.path.dirname(bin_)), n, dp, du, int(W.sum()), int(B.sum()), int((A != 0).sum()), int((MT >= 0).sum()),
            'FAIL ' + ','.join(bad) if bad else 'OK'))
     sys.exit(1 if bad else 0)
 

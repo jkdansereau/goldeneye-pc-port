@@ -40,7 +40,7 @@ def material_texture(vals, cnt, st, pc, tarea, tname):
     return best if found else 0
 
 
-def xbla_mesh(path, draws=None, uvscale=1024, water=None, blends=None, model=False, atests=None, uv20=False):
+def xbla_mesh(path, draws=None, uvscale=1024, water=None, blends=None, model=False, atests=None, uv20=False, masks=None):
     """Rendergraph walk (same as xbla_spatial.xbla_triangles) but also returns UV + colour per vertex.
     Returns P[N,3,3] f64, UV[N,3,2] f64 (units of one texture repeat), COL[N,3,4] u8 (RGBA), ORD[N].
     With a `water` list, stride-36 draws are decoded too (Dab's ge-bean.md: a level's
@@ -62,6 +62,7 @@ def xbla_mesh(path, draws=None, uvscale=1024, water=None, blends=None, model=Fal
     end = min(ub(st, 4), len(st)); pc = 0x24; vb = 0; tex = -1; inst = -1
     passblend = 0; secend = 0; secblend = 0   # Dab gebean.c:3321-3358
     alphatest = 0; alpharef = 0   # persist across draws (gebean.c:3324-3325)
+    masktex = -1; maskslot = 0    # the material's other picture (gebean.c:3466-3477, D925)
     outP, outU, outC, outO = [], [], [], []
     cache = {}
 
@@ -100,7 +101,7 @@ def xbla_mesh(path, draws=None, uvscale=1024, water=None, blends=None, model=Fal
                     rgba = np.stack([col[:, 3], col[:, 2], col[:, 1], col[:, 0]], 1)
                 else:
                     rgba = np.full((n, 4), 255, np.uint8)
-                r = (pos, uv, rgba, (not model) and stride == 36)
+                r = (pos, uv, rgba, (not model) and stride == 36, raw, stride)
         cache[desc] = r
         return r
 
@@ -130,6 +131,10 @@ def xbla_mesh(path, draws=None, uvscale=1024, water=None, blends=None, model=Fal
             cnt = (size - 12) // 8
             vals = [ub(st, pc + 12 + 8 * k) for k in range(cnt)]
             tex = material_texture(vals, cnt, st, pc, tarea, tname)
+            masktex = -1; maskslot = 0
+            for k in range(cnt):
+                if vals[k] != tex and masktex < 0:
+                    masktex = vals[k]; maskslot = ub(st, pc + 16 + 8 * k) >> 16
         elif typ in (0x01, 0x30) and size >= 16 and inst < 0:
             prim, count, ib = ub(st, pc + 4), ub(st, pc + 8), ub(st, pc + 12)
             v = getvb(vb); row = ibs.get(ib)
@@ -151,6 +156,15 @@ def xbla_mesh(path, draws=None, uvscale=1024, water=None, blends=None, model=Fal
                     if draws is not None: draws.append(np.full(int(ok.sum()), pc))
                     if water is not None: water.append(np.full(int(ok.sum()), v[3]))
                     if atests is not None: atests.append(np.full(int(ok.sum()), 0x100 | alpharef if alphatest else 0))
+                    if masks is not None:
+                        # D925 (Dab gebean.c:11027): alpha-tested level stride 32, second picture in slot 1
+                        cnt_ok = int(ok.sum())
+                        if (not model) and alphatest and v[5] == 32 and maskslot == 1 and 0 <= masktex < ntex and 0 <= tex < ntex:
+                            rw = v[4][tri[ok]]
+                            muv = np.frombuffer(rw[:, :, 20:24].tobytes(), '>i2').reshape(cnt_ok, 3, 2).astype(np.float64) / float(uvscale)
+                            masks.append((np.full(cnt_ok, masktex), muv, rw[:, :, 24].copy()))
+                        else:
+                            masks.append((np.full(cnt_ok, -1), np.zeros((cnt_ok, 3, 2)), np.zeros((cnt_ok, 3), np.uint8)))
         pc += size
     cat = lambda L, s: np.concatenate(L) if L else np.zeros(s)
     return cat(outP, (0, 3, 3)), cat(outU, (0, 3, 2)), cat(outC, (0, 3, 4)).astype(np.uint8), cat(outO, (0,)).astype(int), c

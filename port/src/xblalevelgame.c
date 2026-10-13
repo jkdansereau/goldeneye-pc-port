@@ -677,7 +677,8 @@ static int build(int row, u8 *bgname)
     struct XbmPics pics;
     struct XbmTri *tris = NULL;
     void **stand = NULL;
-    uint8_t *waterPic = NULL;
+    uint8_t *waterPic = NULL, *maskUsed = NULL;
+    int32_t *tmask = NULL, *tsrc = NULL, nmask = 0;
     uint8_t *alpha = NULL, *soft = NULL, *clampV = NULL, *edgeOk = NULL, *blendAll = NULL, *blendAny = NULL, *hidden = NULL;
     int16_t *clampShift = NULL;
     int32_t *edgeFirst = NULL, *edgeLast = NULL, *opa = NULL, *xlu = NULL;
@@ -712,7 +713,9 @@ static int build(int row, u8 *bgname)
 
     /* Dab collectTri: the level's triangles at the row's scale and offset */
     tris = (struct XbmTri *)calloc(m.n + 1, sizeof(*tris));
-    if (!tris)
+    tmask = (int32_t *)malloc(sizeof(int32_t) * (m.n + 1));   /* D925: m.mask per kept tri */
+    tsrc = (int32_t *)malloc(sizeof(int32_t) * (m.n + 1));
+    if (!tris || !tmask || !tsrc)
         goto out;
     for (i = 0; i < (int32_t)m.n; i++) {
         struct XbmTri *x = &tris[num];
@@ -731,6 +734,10 @@ static int build(int row, u8 *bgname)
         x->blend = m.blend[i];
         if (m.tex[i] + 1 > ntex)
             ntex = m.tex[i] + 1;
+        tmask[num] = m.mask ? m.mask[i] : -1;
+        tsrc[num] = i;
+        if (tmask[num] + 1 > ntex)
+            ntex = tmask[num] + 1;
         num++;
     }
 
@@ -753,9 +760,14 @@ static int build(int row, u8 *bgname)
     if (!stand || !alpha || !soft || !clampV || !edgeOk || !blendAll || !blendAny || !clampShift || !edgeFirst || !edgeLast)
         goto out;
     memset(blendAll, 1, ntex + 1);
+    maskUsed = (uint8_t *)calloc(ntex + 1, 1);
+    if (!maskUsed)
+        goto out;
     for (i = 0; i < num; i++) {
         blendAll[tris[i].tex] &= tris[i].blend != 0;
         blendAny[tris[i].tex] = 1;
+        if (tmask[i] >= 0)
+            maskUsed[tmask[i]] = 1;
     }
     {
         struct XbTex tx;
@@ -766,7 +778,9 @@ static int build(int row, u8 *bgname)
             /* Dab beanTexBlendedOnly: every draw of it blended (glass panes
              * not excluded: no glass-overlay test here; a pane has alpha of
              * its own, which the key refuses) */
-            if (blendAny[ord] && xblaPicFromTex(&tx, blendAll[ord], 1, &pic)) {
+            /* a mask picture only some draw's second (D925) loads too, not
+             * blended-only (Dab beanTexBlendedOnly counts the draws' own) */
+            if ((blendAny[ord] || maskUsed[ord]) && xblaPicFromTex(&tx, blendAny[ord] && blendAll[ord], 1, &pic)) {
                 stand[ord] = pic.stand;
                 alpha[ord] = pic.cls != XBLAPIC_OPAQUE;
                 soft[ord] = pic.cls == XBLAPIC_BLEND;
@@ -778,6 +792,27 @@ static int build(int row, u8 *bgname)
             ord++;
         }
     }
+    /* D925, Dab gebean.c:11020-11036 + :11106-11115: an alpha-tested draw of
+     * two pictures, one solid and one with alpha: the one with alpha is what
+     * the test cuts out, read with its own UV set, and its alpha is the blend
+     * word's (Surface's fence shadow on the snow bank; whole bank black when
+     * drawn as the snow) */
+    for (i = 0; i < num; i++) {
+        const int32_t mk = tmask[i], src = tsrc[i];
+        int v;
+        if (mk < 0 || mk >= ntex || !stand[tris[i].tex] || !stand[mk] || alpha[tris[i].tex] || !alpha[mk])
+            continue;
+        tris[i].tex = (int16_t)mk;
+        for (v = 0; v < 3; v++) {
+            tris[i].uv[v][0] = m.maskuv[src][v][0];
+            tris[i].uv[v][1] = m.maskuv[src][v][1];
+            tris[i].argb[v] = (tris[i].argb[v] & 0x00ffffffu) | ((uint32_t)m.maskalpha[src][v] << 24);
+        }
+        nmask++;
+    }
+    if (nmask)
+        sysLogPrintf(LOG_NOTE, "xblalevel: %s: %d triangles drawn with their draw's mask picture (D925)", s_rows[row].dir, nmask);
+
     /* a triangle whose picture would not decode is left out (as the props do) */
     for (i = 0, t = 0; i < num; i++)
         if (stand[tris[i].tex])
@@ -833,6 +868,7 @@ out:
     xblvFileFree(&f);
     free(ft.tri); free(ft.room); free(ft.pfirst); free(ft.pcount);
     free(stand); free(alpha); free(soft); free(clampV); free(edgeOk); free(blendAll); free(blendAny); free(waterPic);
+    free(maskUsed); free(tmask); free(tsrc);
     free(clampShift); free(edgeFirst); free(edgeLast);
     free(tris);
     xbmeshFree(&m);
