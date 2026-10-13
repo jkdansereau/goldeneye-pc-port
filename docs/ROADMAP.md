@@ -273,13 +273,20 @@ Background research lives in the maintainer's local notes (gitignored):
 
 ### 5c. Enhanced visuals (optional; after feature-complete)
 
-The XBLA/Nightdive-style "new look". None of it has started in this repo.
+The XBLA/Nightdive-style "new look". The XBLA / Dab parity work (HD level
+rooms, props, skies, backdrop and a character preview, D903–D949) is on the
+unmerged branch `proto/xbla-rooms`. **It was parked on 2026-10-13 and stays
+experimental** so that work can go to v0.6.0 releases and GitHub issues.
+Maintainer: XBLA code may stay in v0.7.0, but it is hidden from the UI until the
+remaining work is done. Parked state, open regressions and resume steps: the top
+of `docs/dev/XBLA-ROOMS.md` on that branch.
 An outside fork has a large Original/Enhanced/Remaster render-mode stack
 (see *Community forks* below). Adopting any of it is its own decision and
 needs Rule-2 review.
 
 | Item | Status | Notes |
 |---|---|---|
+| XBLA / Dab parity: HD level rooms, props, skies, characters, first-person guns | **parked 2026-10-13, experimental** | The texture importer is on `release/v0.7.0`, hidden from the UI and inert unless the ini selects it (D950). Everything else is on `proto/xbla-rooms` (worktree `gh-fullhist-wt-xblgame`; older branches on Forgejo under `backup/xbla-2026-10-13/*`). Two open by-eye regressions: character bodies explode, and Dam's between-gates walls are missing. Before a release merge: `Mod.XblaHd` defaults to 0, the UI is marked experimental, the `src/game` `#ifdef PORT` hooks go through Rule-2 review, and the D940 golden is run. |
 | Post-process chain: FXAA/SMAA, bloom, depth of field, colour grade/LUT, CRT filter, brightness/gamma, colourblind filters, SSAO | post-1.0 | Build the framebuffer pass once. Every effect defaults OFF. **Decided 2026-10-01:** after 1.0; our own opt-in implementation (default OFF; the Original N64 preset restores the N64 look); thepont's fork is reference only. |
 | Near-full fog reveal (D503): far objects about 97% fogged show as faint silhouettes with straight room-clip edges on 32-bit output (e.g. Surface's dish) | verify | **Snap landed 2026-10-04** (cutoff 247, not derived from measured vertex fog); dish residual = (C) widescreen frustum, moved to the §3 D222 row; by-eye pass across levels owed. **Decided 2026-10-03 (maintainer): option (a)**, snap fog at or above ~97% to full fog (port-only, fast3d vertex fog). Option (b) (N64 16-bit colour/dither output) stays a candidate for the Original N64 bundle. Measurements: findings D503. |
 | Render scale / supersampling, integer scaling, "authentic 320×240" mode | post-1.0 | **Decided 2026-10-01:** after 1.0; our own opt-in implementation (default OFF; the Original N64 preset restores the N64 look); thepont's fork is reference only. |
