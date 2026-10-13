@@ -345,7 +345,13 @@ Gfx *portSkyRenderHook(Gfx *gdl)
 {
     int stage = (int)lvlGetCurrentStageToLoad();
 
-    gdl = skyRender(gdl);
+    /* D930: the release's own sky where Dab draws it (xblasky.c), else
+     * GoldenEye's */
+    {
+        extern Gfx *xblaSkyRender(Gfx *gdl);
+        Gfx *hd = xblaSkyRender(gdl);
+        gdl = hd ? hd : skyRender(gdl);
+    }
     if (stage != s_stage) {
         char name[32];
 

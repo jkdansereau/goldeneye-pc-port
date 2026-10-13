@@ -522,3 +522,4 @@ D926,FIXED,"XBLA level walk: instanced draws (record 0x21 world matrices, Dab ge
 D927,FIXED,"XBLA runtime route: 13 more levels (Silo, Control, Archives, Train, Frigate, Aztec, Streets, Depot, Complex, Temple, Caverns, Cradle, Library + Basement/Stack)…",FIXED (xblevelcheck ALL PASS x15; smokes rc 0; by-eye owed)
 D928,FIXED,XBLA route in 2-player split-screen crashed on the first frame:,FIXED (Facility 2P maxSlot 307 / Library 2P 367 run to quit; Dam 1P rc 0)
 D929,FIXED,"XBLA route gains Surface, Surface 2, Bunker, Bunker 2 (Dab table x levelscale, uv 1/256).",FIXED (Surface 2 / Frigate / Dam / Facility 2P / Surface / Bunkers rc 0; Bunkers xbroomdiff picture 0)
+D930,OPEN,XBLA HD route draws the release's own sky over Surface (Dab gebeansky.c:,"DONE (Surface rc 0, sky 2450 + 950 tris; C = Python on the sky file; by-eye owed)"
