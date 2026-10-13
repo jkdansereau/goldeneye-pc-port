@@ -510,8 +510,11 @@ void bossMainloop(void)
             u32 scaled;
 
             if (scale < 0.9999f || scale > 1.0001f) {
+                /* D917: an XBLA stage's larger display list halves come out
+                 * of the bank after the room pool (dyn.c); keep room for them */
+                extern s32 portDynGfxReserve(void);
                 scaled = (u32)(((s64)g_CurentMaMallocValue * (s64)(scale * 4.0f) + 3) / 4);
-                avail = mempGetBankSizeLeft(MEMPOOL_STAGE) - 0x20000;
+                avail = mempGetBankSizeLeft(MEMPOOL_STAGE) - 0x20000 - portDynGfxReserve();
                 if ((s32)scaled > avail && avail >= (s32)g_CurentMaMallocValue) {
                     scaled = (u32)avail;
                 }

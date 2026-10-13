@@ -47,6 +47,37 @@ s32 g_VtxSizesByPlayerCount[] = {0x10000, 0x18000, 0x20000, 0x28000};
 #define PORT_VTX_POOL ((u8 *)(uintptr_t)(PORT_DRAM_V1_BASE + (portBigDram() ? PORT_DRAM_BIG_TOP : PORT_DRAM_N64_TOP)))
 static s32 s_portVtxN64Budget;
 static s32 s_portVtxWarned;   /* 1 = past the N64 budget logged, 2 = past the port pool logged */
+/* D917: master display list halves on an XBLA HD stage (Dab gfxmemory.c
+ * GFX_POOL_SCALE 8). D909 draws every room, and every object in them within
+ * fog, so a busy view can emit more GBI than the N64-sized half, and the bare
+ * `gdl++` runs on into the other half, which the render worker may still be
+ * drawing (a frame mixing two frames, or drawn under the wrong matrices).
+ * The scale steps down to what the STAGE bank holds; boss.c reserves it
+ * before the room pool takes the bank. */
+#include "system.h"
+#include "xblalevelgame.h"
+extern s32 g_StageNum;
+#define PORT_GFX_XBLA_SCALE 8
+static s32 s_portGfxWarned;
+
+static s32 portGfxHalfN64(void)
+{
+    s32 half = g_GfxSizesByPlayerCount[getPlayerCount() - 1];
+    if (tokenFind(1, "-mgfx")) {
+        half = strtol(tokenFind(1, "-mgfx"), NULL, 0) * 1024;
+    }
+    return half * ((s32)sizeof(Gfx) / 8);
+}
+
+/* Bytes the XBLA stage's x8 halves take from the STAGE bank; 0 off the route
+ * (stock path unchanged). boss.c keeps them out of the room pool. */
+s32 portDynGfxReserve(void)
+{
+    if (!xblaLevelRouteWanted(g_StageNum)) {
+        return 0;
+    }
+    return portGfxHalfN64() * PORT_GFX_XBLA_SCALE * 2;
+}
 #endif
 
 char membars_string1[] = ">>>>>>>>>>>>>>>>>>>>>>>>>";
@@ -76,6 +107,19 @@ void dynInitMemory(void) {
      * targets, so g_VtxBuffers is left alone. */
     {
         s32 gfxHalf = g_GfxSizesByPlayerCount[getPlayerCount() - 1] * ((s32)sizeof(Gfx) / 8);
+        /* D917: x8 on an XBLA stage, halved until both halves fit the bank
+         * with boss.c's 128 KB headroom to spare (never an OOM hang) */
+        if (xblaLevelRouteWanted(g_StageNum)) {
+            s32 left = mempGetBankSizeLeft(MEMPOOL_STAGE) - 0x20000;
+            s32 k = PORT_GFX_XBLA_SCALE;
+            while (k > 1 && gfxHalf * k * 2 > left) {
+                k >>= 1;
+            }
+            gfxHalf *= k;
+            sysLogPrintf(LOG_INFO, "dyn: XBLA stage %d: master display list %d KB per half (x%d), stage bank left %d KB",
+                         (s32)g_StageNum, gfxHalf / 1024, k, (left + 0x20000) / 1024);
+        }
+        s_portGfxWarned = 0;
         g_GfxBuffers[0] = mempAllocBytesInBank(gfxHalf * 2, MEMPOOL_STAGE);
         g_GfxBuffers[1] = (g_GfxBuffers[0] + gfxHalf);
         g_GfxBuffers[2] = (g_GfxBuffers[1] + gfxHalf);
@@ -120,6 +164,16 @@ Gfx *dynGetMasterDisplayList(void) {
 }
 
 s32 dynGetFreeGfx2(Gfx *gdl) {
+#ifdef PORT
+    /* D917 (Dab gfxCheckGfxPool): boss.c asks this at the end of each frame;
+     * report the stage's first overrun of the master display list. */
+    if (gdl > (Gfx*)g_GfxBuffers[g_GfxActiveBufferIndex + 1] && !s_portGfxWarned) {
+        s_portGfxWarned = 1;
+        sysLogPrintf(LOG_ERROR, "dyn: stage %d overran the master display list: %d commands past a %d command half",
+                     (s32)g_StageNum, (s32)(gdl - (Gfx*)g_GfxBuffers[g_GfxActiveBufferIndex + 1]),
+                     (s32)((Gfx*)g_GfxBuffers[1] - (Gfx*)g_GfxBuffers[0]));
+    }
+#endif
     return (Gfx*)g_GfxBuffers[g_GfxActiveBufferIndex + 1] - gdl;
 }
 
