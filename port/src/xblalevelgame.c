@@ -271,20 +271,77 @@ static void fileTrisOf(void *ctx, int32_t r, void (*fn)(void *arg, const float v
  * Pictures and leaves
  * ------------------------------------------------------------------------- */
 
-struct XlgBind { void **stand; };
+struct XlgBind { void **stand; const uint8_t *water; };
 
-static void bindStandin(void *ctx, struct XblLeaf *l, int32_t tex, int clampV, int alpha)
+/* D922, Dab gewater.c: GoldenEye's moving water (1508 Caverns, 1511 Dam) on
+ * the release's water pictures. GoldenEye's own tick (unk_092E50.c
+ * sub_GAME_7F092E50) moves tile 0's origin in quarter texels (wrapping at 256
+ * = two repeats of its 32-texel picture), keeps tile 1 at +90/+150 and swings
+ * the LOD fraction round sin(phase); our stand-ins are 32x32, the same units,
+ * so the motion is read from GoldenEye's own three floats, not re-simulated.
+ * Only the motion is taken (Dab): the leaf's render mode and culling stay.
+ * One list, in the arena (GBI-safe), rebuilt each tick and called by every
+ * water picture's bind. */
+extern f32 flt_CODE_bss_80079E80, flt_CODE_bss_80079E84, flt_CODE_bss_80079E88;
+extern void *xblaArenaAlloc(size_t n);   /* xblaarena.c: >= 4 GiB, GBI-safe */
+extern float sinf(float);
+#define XLG_WATER_CMDS 16
+static Gfx *s_waterGdl;
+
+static void waterBuild(void)
+{
+    Gfx *gdl = s_waterGdl;
+    const s32 s = (s32)flt_CODE_bss_80079E80, t = (s32)flt_CODE_bss_80079E84;
+    const s32 s1 = (s + 90) & 0xff, t1 = (t + 150) & 0xff;
+    const s32 lodfrac = (s32)(sinf(flt_CODE_bss_80079E88) * 127.0f + 128.0f);
+
+    if (!gdl)
+        return;
+    /* the lower right keeps the tile its own size (GoldenEye leaves 0, which
+     * only its RDP wraps; the renderer reads the size off it) */
+    gDPSetTileSize(gdl++, 0, s, t, s + ((32 - 1) << 2), t + ((32 - 1) << 2));
+    gDPSetTileSize(gdl++, 1, s1, t1, s1 + ((32 - 1) << 2), t1 + ((32 - 1) << 2));
+    gDPSetPrimColor(gdl++, 0, lodfrac, 0xff, 0xff, 0xff, 0xff);
+    gDPSetTextureDetail(gdl++, G_TD_CLAMP);
+    gDPSetTextureFilter(gdl++, G_TF_BILERP);
+    gDPSetCombineLERP(gdl++, TEXEL1, TEXEL0, PRIM_LOD_FRAC, TEXEL0, TEXEL1, TEXEL0, PRIM_LOD_FRAC, TEXEL0,
+                      COMBINED, 0, SHADE, 0, COMBINED, 0, SHADE, 0);
+    gDPSetTextureLOD(gdl++, G_TL_TILE);
+    gDPSetCycleType(gdl++, G_CYC_2CYCLE);
+    gSPEndDisplayList(gdl++);
+}
+
+/* bg.c, each tick on the route (Dab lv.c:2490 geWaterTick) */
+void xblaLevelTickWater(void)
+{
+    if (s_built == 1 && (int)lvlGetCurrentStageToLoad() == s_stage)
+        waterBuild();
+}
+
+static int bindStandin(void *ctx, struct XblLeaf *l, int32_t tex, int clampV, int alpha)
 {
     const struct XlgBind *b = (const struct XlgBind *)ctx;
     Gfx tmp[8], *g = tmp, *q;
     if (tex < 0 || !b->stand[tex])
-        return;
+        return 0;
     /* Dab gebeanstage.c:1430: the tile on, full scale, per picture */
     xblLeafEmit(l, alpha ? 0xBB002801u : 0xBB003001u, 0xFFFFFFFFu);
     gDPLoadTextureBlock(g++, b->stand[tex], G_IM_FMT_RGBA, G_IM_SIZ_16b, 32, 32, 0,
                         G_TX_WRAP, clampV ? G_TX_CLAMP : G_TX_WRAP, 5, 5, G_TX_NOLOD, G_TX_NOLOD);
     for (q = tmp; q < g; q++)
         xblLeafEmit(l, (uintptr_t)q->words.w0, (uintptr_t)q->words.w1);
+    if (!b->water || !b->water[tex] || !s_waterGdl)
+        return 0;
+    /* D922: tile 1 the same picture at the same place (Dab xblastage.c:661),
+     * then the water's motion */
+    g = tmp;
+    gDPSetTile(g++, G_IM_FMT_RGBA, G_IM_SIZ_16b, ((32 * G_IM_SIZ_16b_LINE_BYTES) + 7) >> 3, 0, 1, 0,
+               clampV ? G_TX_CLAMP : G_TX_WRAP, 5, G_TX_NOLOD, G_TX_WRAP, 5, G_TX_NOLOD);
+    gDPSetTileSize(g++, 1, 0, 0, (32 - 1) << G_TEXTURE_IMAGE_FRAC, (32 - 1) << G_TEXTURE_IMAGE_FRAC);
+    gSPDisplayList(g++, s_waterGdl);
+    for (q = tmp; q < g; q++)
+        xblLeafEmit(l, (uintptr_t)q->words.w0, (uintptr_t)q->words.w1);
+    return 1;
 }
 
 /* GoldenEye's fog LUT keys (DL_LUT_PRIMARY_ADDFOG / _SECONDARY_ADDFOG):
@@ -391,6 +448,7 @@ static int build(int row, u8 *bgname)
     struct XbmPics pics;
     struct XbmTri *tris = NULL;
     void **stand = NULL;
+    uint8_t *waterPic = NULL;
     uint8_t *alpha = NULL, *soft = NULL, *clampV = NULL, *edgeOk = NULL, *blendAll = NULL, *blendAny = NULL, *hidden = NULL;
     int16_t *clampShift = NULL;
     int32_t *edgeFirst = NULL, *edgeLast = NULL, *opa = NULL, *xlu = NULL;
@@ -439,6 +497,15 @@ static int build(int row, u8 *bgname)
             ntex = m.tex[i] + 1;
         num++;
     }
+
+    /* D922: Dab's level->water (gebean.c:11044): a picture a stride-36 draw uses */
+    waterPic = (uint8_t *)calloc(ntex + 1, 1);
+    for (i = 0; waterPic && i < (int32_t)m.n; i++)
+        if (m.water[i] && m.tex[i] >= 0 && m.tex[i] < ntex)
+            waterPic[m.tex[i]] = 1;
+    if (!s_waterGdl)
+        s_waterGdl = (Gfx *)xblaArenaAlloc(sizeof(Gfx) * XLG_WATER_CMDS);
+    waterBuild();
 
     /* pictures: Dab's texTile/texAlpha/texSoft + the edge alpha clampCutouts reads */
     stand = (void **)calloc(ntex + 1, sizeof(*stand));
@@ -541,6 +608,7 @@ static int build(int row, u8 *bgname)
                 opa[no++] = k;
         }
         bc.stand = stand;
+        bc.water = waterPic;
         memset(&lp, 0, sizeof(lp));
         lp.pics = &pics;
         lp.origin = f.pos[r];
@@ -582,6 +650,10 @@ static int build(int row, u8 *bgname)
             if (stand[pk] && alpha[pk])
                 s_passTiles[s_npass++] = (uintptr_t)stand[pk];
         sysLogPrintf(LOG_NOTE, "xblalevel: %s: %d cut-out/translucent pictures pass bullets (D919)", s_rows[row].dir, s_npass);
+        for (pk = 0, t = 0; waterPic && pk < ntex; pk++)
+            t += waterPic[pk] && stand[pk] != NULL;
+        sysLogPrintf(LOG_NOTE, "xblalevel: %s: %d water pictures take GoldenEye's moving water (D922)%s", s_rows[row].dir, t,
+                     s_waterGdl ? "" : " - no arena, still");
     }
     /* D921: the shell (primary-list tris per room) and room boxes, kept */
     if (ft.pfirst && ft.pcount) {
@@ -631,7 +703,7 @@ out:
     xblvBackdropFree(&bd);
     xblvFileFree(&f);
     free(ft.tri); free(ft.room); free(ft.pfirst); free(ft.pcount);
-    free(stand); free(alpha); free(soft); free(clampV); free(edgeOk); free(blendAll); free(blendAny);
+    free(stand); free(alpha); free(soft); free(clampV); free(edgeOk); free(blendAll); free(blendAny); free(waterPic);
     free(clampShift); free(edgeFirst); free(edgeLast);
     free(tris);
     xbmeshFree(&m);

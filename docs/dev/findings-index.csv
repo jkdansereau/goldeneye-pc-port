@@ -514,3 +514,4 @@ D918,FIXED,XBLA far raise (D909) moved GoldenEye's fog:,FIXED (inert off-route; 
 D919,FIXED,"XBLA HD rooms stopped bullets on railings, fences and grates:",FIXED (inert off-route; in-play check owed)
 D920,FIXED,XBLA model vertex layouts:,FIXED (oracles OK; by-eye owed)
 D921,FIXED,"XBLA HD rooms under GoldenEye's authored cameras (intro flyby, swirl, mission end):",FIXED (host checks; in-play look owed)
+D922,FIXED,XBLA HD water stood still:,FIXED (by-eye owed: Dam reservoir ripple)

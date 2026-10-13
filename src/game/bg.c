@@ -1235,6 +1235,7 @@ void bgRoomVisibilityRelated(void)
                             || cammode == CAMERAMODE_SWIRL || cammode == CAMERAMODE_POSEND,
                             xbView ? (const float (*)[4])xbView->m : NULL,
                             xbProj ? (const float (*)[4])xbProj->m : NULL, get_room_data_float2());
+        xblaLevelTickWater();   /* D922 */
     }
 #endif
     bgDetermineVisibleRooms();

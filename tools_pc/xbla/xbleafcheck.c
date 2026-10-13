@@ -23,11 +23,12 @@
 
 #define CELL 4096.0f
 
-static void bindNone(void *ctx, struct XblLeaf *l, int32_t tex, int clampV, int alpha)
+static int bindNone(void *ctx, struct XblLeaf *l, int32_t tex, int clampV, int alpha)
 {
     (void)ctx; (void)alpha;
     /* the room form: GE texture word + texnum (fits 32 bits) */
     xblLeafEmit(l, 0xc0080003u | (clampV ? 0x00100000u : 0), tex >= 0 ? 0x10000u + (uint32_t)tex : 0xffffu);
+    return 0;
 }
 
 static int cellOf(const struct XbmTri *t, int axis)

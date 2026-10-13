@@ -309,7 +309,8 @@ int xblLeafWrite(struct XblLeaf *l, const struct XbmTri *tris, int32_t *list, in
                 }
                 curbacked = xbmTriCulled(t);
 
-                p->bind(p->ctx, l, t->tex, clampv, alpha);
+                if (p->bind(p->ctx, l, t->tex, clampv, alpha))
+                    curalpha = -1;   /* the binder set its own combiner (water): ours again next */
                 ss = ts = XBL_TILE_SCALE;
                 if (p->scale)
                     p->scale(p->ctx, t->tex, &ss, &ts);

@@ -35,5 +35,8 @@ int xblaLevelTilePassesShots(unsigned long long w1);
 void xblaLevelTickCamera(int authored, const float view[4][4], const float proj[4][4], float scale);
 /* D921: before a served room's primary list, its culling (Gfx * as void *) */
 void *xblaLevelRoomCull(void *gdl, int room);
+/* D922 (Dab geWaterTick): rebuild the water motion list from GoldenEye's
+ * own water floats; per tick on the route */
+void xblaLevelTickWater(void);
 
 #endif

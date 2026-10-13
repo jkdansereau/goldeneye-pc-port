@@ -121,17 +121,18 @@ struct XbpBindCtx {
     void **stand;
 };
 
-static void xbpBind(void *ctx, struct XblLeaf *l, int32_t tex, int clampV, int alpha)
+static int xbpBind(void *ctx, struct XblLeaf *l, int32_t tex, int clampV, int alpha)
 {
     const struct XbpBindCtx *b = (const struct XbpBindCtx *)ctx;
     Gfx tmp[8], *g = tmp, *q;
     (void)alpha;
     if (tex < 0)
-        return;
+        return 0;
     gDPLoadTextureBlock(g++, b->stand[tex], G_IM_FMT_RGBA, G_IM_SIZ_16b, 32, 32, 0,
                         G_TX_WRAP, clampV ? G_TX_CLAMP : G_TX_WRAP, 5, 5, G_TX_NOLOD, G_TX_NOLOD);
     for (q = tmp; q < g; q++)
         xblLeafEmit(l, (uintptr_t)q->words.w0, (uintptr_t)q->words.w1);
+    return 0;
 }
 
 static Gfx *xbpBuild(const char *filename, const Gfx *orig)

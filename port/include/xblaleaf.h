@@ -46,7 +46,9 @@ struct XblLeafParams {
     uint32_t ccAlpha[2];     /* combiner for pictures with alpha and the whole xlu leaf */
     /* Bind picture tex (<0 none) for the triangles that follow: append the
      * commands with xblLeafEmit. clampV: t is clamped (xbmClampCutouts). */
-    void (*bind)(void *ctx, struct XblLeaf *l, int32_t tex, int clampV, int alpha);
+    /* returns nonzero when it also set its own combiner (the leaf re-emits
+     * its own before the next picture; D922 water) */
+    int (*bind)(void *ctx, struct XblLeaf *l, int32_t tex, int clampV, int alpha);
     /* s/t units per UV of one for picture tex; NULL = XBL_TILE_SCALE both */
     void (*scale)(void *ctx, int32_t tex, float *ss, float *ts);
     void *ctx;
