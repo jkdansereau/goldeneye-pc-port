@@ -1224,6 +1224,18 @@ void bgRoomVisibilityRelated(void)
      * bbox diagonal (Dab gebeanStageTickFar), every tick before the portal
      * walk.  No-op without the marker. */
     portXblaRoomsTickFar();
+    /* D921 (Dab gebeanStageTickCamera): GoldenEye's own cameras (intro flyby,
+     * swirl, mission end) can stand outside the level; the HD rooms then cull
+     * back faces. No-op off the route. */
+    if (portXblaRoomsActive())
+    {
+        Mtxf *xbView = camGetWorldToScreenMtxf();
+        Mtxf *xbProj = currentPlayerGetProjectionMatrixF();
+        xblaLevelTickCamera(cammode == CAMERAMODE_INTRO || cammode == CAMERAMODE_FADESWIRL
+                            || cammode == CAMERAMODE_SWIRL || cammode == CAMERAMODE_POSEND,
+                            xbView ? (const float (*)[4])xbView->m : NULL,
+                            xbProj ? (const float (*)[4])xbProj->m : NULL, get_room_data_float2());
+    }
 #endif
     bgDetermineVisibleRooms();
 }
@@ -3058,6 +3070,10 @@ Gfx *bgRenderRoomPrimary(Gfx *gdl, s32 room_index)
             gdl = applyRoomMatrixToDisplayList(gdl, room_index);
 
             gSPSegment(gdl++, SPSEGMENT_BG_VTX, OS_K0_TO_PHYSICAL(g_BgRoomInfo[room_index].vertices));
+#ifdef PORT
+            /* D921: a served XBLA room's culling (Dab bg.c:3883); unchanged otherwise */
+            gdl = (Gfx *)xblaLevelRoomCull(gdl, room_index);
+#endif
             gSPDisplayList(gdl++, OS_K0_TO_PHYSICAL(g_BgRoomInfo[room_index].ptr_expanded_mapping_info));
 
             // Set the room's state to "loaded"

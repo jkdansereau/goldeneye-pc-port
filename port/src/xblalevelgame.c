@@ -120,6 +120,14 @@ static struct XlgRoom *s_rooms;
  * texHasAlpha || texIsXlu), which bullets pass */
 static uintptr_t *s_passTiles;
 static int s_npass;
+/* D921: GoldenEye's own level as a shell (Dab gebeanstage.c shellTri/
+ * shellFirst/shellCount: each room's primary-list triangles, file units) and
+ * the room boxes, kept past the build for the authored-camera cull test */
+static float (*s_shellTri)[3][3];
+static int32_t *s_shellFirst, *s_shellCount, s_shellRooms;
+static float (*s_shellMin)[3], (*s_shellMax)[3];
+static int s_cullOutside;
+static int s_firstTickLogged = -1;
 static uintptr_t s_end[2] = { (uintptr_t)(uint8_t)G_ENDDL << 24, 0 };   /* G_ENDDL is (s8)0xB8: no sign extension */
 
 /* -------------------------------------------------------------------------
@@ -130,6 +138,7 @@ struct XlgFileTris {
     float (*tri)[3][3];
     int32_t *room;
     int32_t n, cap;
+    int32_t *pfirst, *pcount;   /* [g_MaxNumRooms] each room's primary-list tris (Dab's shell, xlutoo 0) */
 };
 
 static uint32_t be32(const uint8_t *p)
@@ -234,8 +243,13 @@ static int readFileRooms(u8 *bgname, struct XblvFile *f, struct XlgFileTris *ft)
         for (pass = 0; pass < 2; pass++) {
             const u32 off = pass ? rd->pSecMappingBin : rd->pPriMappingBin;
             const s32 cs = pass ? g_BgRoomInfo[r].csize_secondary_DL_binary : g_BgRoomInfo[r].csize_primary_DL_binary;
+            const int32_t first = ft->n;
             if (readBlob(bgname, off, cs, packed, gbuf, &glen))
                 walkDl(gbuf, glen, vbuf, vlen, pos, r, f, ft);
+            if (pass == 0 && ft->pfirst) {
+                ft->pfirst[r] = first;
+                ft->pcount[r] = ft->n - first;
+            }
         }
     }
     free(packed); free(vbuf); free(gbuf);
@@ -300,6 +314,10 @@ static void freeRooms(void)
     free(s_passTiles);
     s_passTiles = NULL;
     s_npass = 0;
+    free(s_shellTri); free(s_shellFirst); free(s_shellCount); free(s_shellMin); free(s_shellMax);
+    s_shellTri = NULL; s_shellFirst = s_shellCount = NULL; s_shellMin = s_shellMax = NULL;
+    s_shellRooms = 0;
+    s_cullOutside = 0;
     if (!s_rooms)
         return;
     for (r = 0; r < s_nrooms; r++) {
@@ -468,6 +486,8 @@ static int build(int row, u8 *bgname)
     pics.edgeOk = edgeOk; pics.edgeFirst = edgeFirst; pics.edgeLast = edgeLast;
 
     /* the level file's rooms */
+    ft.pfirst = (int32_t *)calloc((size_t)n + 1, sizeof(int32_t));
+    ft.pcount = (int32_t *)calloc((size_t)n + 1, sizeof(int32_t));
     if (!xblvFileInit(&f, n) || !readFileRooms(bgname, &f, &ft))
         goto out;
 
@@ -563,6 +583,28 @@ static int build(int row, u8 *bgname)
                 s_passTiles[s_npass++] = (uintptr_t)stand[pk];
         sysLogPrintf(LOG_NOTE, "xblalevel: %s: %d cut-out/translucent pictures pass bullets (D919)", s_rows[row].dir, s_npass);
     }
+    /* D921: the shell (primary-list tris per room) and room boxes, kept */
+    if (ft.pfirst && ft.pcount) {
+        int32_t sr, total = 0, at = 0;
+        for (sr = 1; sr < n; sr++)
+            total += ft.pcount[sr];
+        s_shellTri = (float (*)[3][3])malloc(sizeof(*s_shellTri) * ((size_t)total + 1));
+        s_shellFirst = (int32_t *)calloc((size_t)n + 1, sizeof(int32_t));
+        s_shellCount = (int32_t *)calloc((size_t)n + 1, sizeof(int32_t));
+        s_shellMin = (float (*)[3])malloc(sizeof(*s_shellMin) * ((size_t)n + 1));
+        s_shellMax = (float (*)[3])malloc(sizeof(*s_shellMax) * ((size_t)n + 1));
+        if (s_shellTri && s_shellFirst && s_shellCount && s_shellMin && s_shellMax) {
+            for (sr = 1; sr < n; sr++) {
+                s_shellFirst[sr] = at;
+                s_shellCount[sr] = ft.pcount[sr];
+                memcpy(s_shellTri[at], ft.tri[ft.pfirst[sr]], sizeof(*s_shellTri) * (size_t)ft.pcount[sr]);
+                at += ft.pcount[sr];
+                memcpy(s_shellMin[sr], f.bbmin[sr], sizeof(s_shellMin[sr]));
+                memcpy(s_shellMax[sr], f.bbmax[sr], sizeof(s_shellMax[sr]));
+            }
+            s_shellRooms = n;
+        }
+    }
     if (getenv("GE_XBROOMSDUMP") && *getenv("GE_XBROOMSDUMP"))
         dumpRooms(getenv("GE_XBROOMSDUMP"), (const float (*)[3])f.pos, stand, ntex);
     sysLogPrintf(LOG_NOTE, "xblalevel: %s: %u tris, %d pictures (%d keyed), %d file tris in %d rooms; "
@@ -588,7 +630,7 @@ out:
     xbmGridFree(&bean);
     xblvBackdropFree(&bd);
     xblvFileFree(&f);
-    free(ft.tri); free(ft.room);
+    free(ft.tri); free(ft.room); free(ft.pfirst); free(ft.pcount);
     free(stand); free(alpha); free(soft); free(clampV); free(edgeOk); free(blendAll); free(blendAny);
     free(clampShift); free(edgeFirst); free(edgeLast);
     free(tris);
@@ -642,6 +684,171 @@ int xblaLevelTilePassesShots(unsigned long long w1)
         if ((unsigned long long)s_passTiles[i] == w1)
             return 1;
     return 0;
+}
+
+/* ---- D921: Dab gebeanStageTickCamera / CullsBackFaces (gebeanstage.c:606-822) */
+
+static float dot3f(const float *a, const float *b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+
+static int normalize3f(float *v)
+{
+    const float len = sqrtf(dot3f(v, v));
+    if (len < 1e-6f)
+        return 0;
+    v[0] /= len; v[1] /= len; v[2] /= len;
+    return 1;
+}
+
+static int rayHitsBox(const float *o, const float *inv, const float *mn, const float *mx, float best)
+{
+    float t0 = 0.0f, t1 = best;
+    int k;
+    for (k = 0; k < 3; k++) {
+        float a = (mn[k] - o[k]) * inv[k], b = (mx[k] - o[k]) * inv[k];
+        if (a > b) { const float t = a; a = b; b = t; }
+        t0 = a > t0 ? a : t0;
+        t1 = b < t1 ? b : t1;
+        if (t0 > t1)
+            return 0;
+    }
+    return 1;
+}
+
+/* The nearest of GoldenEye's triangles along the ray: 0 none, 1 its front,
+ * -1 its back (det > 0: the side G_CULL_BACK keeps) */
+static int shellRay(const float *o, const float *d)
+{
+    float inv[3], best = 1e9f;
+    int facing = 0, k;
+    int32_t r, i;
+
+    for (k = 0; k < 3; k++)
+        inv[k] = 1.0f / (d[k] != 0.0f ? d[k] : 1e-9f);
+    for (r = 1; r < s_shellRooms; r++) {
+        if (s_shellCount[r] == 0 || !rayHitsBox(o, inv, s_shellMin[r], s_shellMax[r], best))
+            continue;
+        for (i = s_shellFirst[r]; i < s_shellFirst[r] + s_shellCount[r]; i++) {
+            const float (*v)[3] = s_shellTri[i];
+            float e1[3], e2[3], p[3], q[3], s[3], det, u, w, t;
+            for (k = 0; k < 3; k++) {
+                e1[k] = v[1][k] - v[0][k];
+                e2[k] = v[2][k] - v[0][k];
+            }
+            p[0] = d[1] * e2[2] - d[2] * e2[1];
+            p[1] = d[2] * e2[0] - d[0] * e2[2];
+            p[2] = d[0] * e2[1] - d[1] * e2[0];
+            det = dot3f(e1, p);
+            if (det > -1e-6f && det < 1e-6f)
+                continue;
+            for (k = 0; k < 3; k++)
+                s[k] = o[k] - v[0][k];
+            u = dot3f(s, p) / det;
+            if (u < 0.0f || u > 1.0f)
+                continue;
+            q[0] = s[1] * e1[2] - s[2] * e1[1];
+            q[1] = s[2] * e1[0] - s[0] * e1[2];
+            q[2] = s[0] * e1[1] - s[1] * e1[0];
+            w = dot3f(d, q) / det;
+            if (w < 0.0f || u + w > 1.0f)
+                continue;
+            t = dot3f(e2, q) / det;
+            if (t > 1.0f && t < best) {
+                best = t;
+                facing = det > 0.0f ? 1 : -1;
+            }
+        }
+    }
+    return facing;
+}
+
+/* Per tick (bg.c, after the far raise). GoldenEye's authored cameras (intro
+ * flyby, swirl, mission end) can stand outside the level, which it draws
+ * culled; when two thirds of an 8 x 6 ray grid meets the back of
+ * GoldenEye's own level, the camera is outside and the HD rooms cull back
+ * faces too. GE deltas from Dab: the camera comes from the world-to-camera
+ * matrix (GE has no cam_pos/look/up), whose input is file units x the bg
+ * scale; tan(fov) from the projection's diagonal (aspect included). */
+void xblaLevelTickCamera(int authored, const float view[4][4], const float proj[4][4], float scale)
+{
+    float inv[3][3], det, o[3], right[3], up[3], look[3], tx, ty;
+    const float (*m)[4] = view;
+    int x, y, k, hits = 0, backs = 0;
+    static int logged;
+    const int was = s_cullOutside;
+
+    s_cullOutside = 0;
+    if (!authored || s_built != 1 || (int)lvlGetCurrentStageToLoad() != s_stage || !s_shellTri
+        || !view || !proj || scale <= 0.0f || proj[0][0] == 0.0f || proj[1][1] == 0.0f)
+        return;
+    /* row vectors: cam = world * M + T, so world = (cam - T) * M^-1 */
+    det = m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
+        + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+    if (det > -1e-12f && det < 1e-12f)
+        return;
+    inv[0][0] = (m[1][1] * m[2][2] - m[1][2] * m[2][1]) / det;
+    inv[0][1] = (m[0][2] * m[2][1] - m[0][1] * m[2][2]) / det;
+    inv[0][2] = (m[0][1] * m[1][2] - m[0][2] * m[1][1]) / det;
+    inv[1][0] = (m[1][2] * m[2][0] - m[1][0] * m[2][2]) / det;
+    inv[1][1] = (m[0][0] * m[2][2] - m[0][2] * m[2][0]) / det;
+    inv[1][2] = (m[0][2] * m[1][0] - m[0][0] * m[1][2]) / det;
+    inv[2][0] = (m[1][0] * m[2][1] - m[1][1] * m[2][0]) / det;
+    inv[2][1] = (m[0][1] * m[2][0] - m[0][0] * m[2][1]) / det;
+    inv[2][2] = (m[0][0] * m[1][1] - m[0][1] * m[1][0]) / det;
+    for (k = 0; k < 3; k++) {
+        o[k] = -(m[3][0] * inv[0][k] + m[3][1] * inv[1][k] + m[3][2] * inv[2][k]) / scale;
+        right[k] = inv[0][k];
+        up[k] = inv[1][k];
+        look[k] = -inv[2][k];   /* the camera looks down -z */
+    }
+    if (!normalize3f(right) || !normalize3f(up) || !normalize3f(look))
+        return;
+    ty = 1.0f / proj[1][1];
+    tx = 1.0f / proj[0][0];
+    if (tx < 0.0f) tx = -tx;
+    if (ty < 0.0f) ty = -ty;
+    for (y = 0; y < 6; y++) {
+        for (x = 0; x < 8; x++) {
+            const float sx = ((x + 0.5f) / 8 * 2.0f - 1.0f) * tx;
+            const float sy = ((y + 0.5f) / 6 * 2.0f - 1.0f) * ty;
+            float d[3];
+            int f;
+            for (k = 0; k < 3; k++)
+                d[k] = look[k] + right[k] * sx + up[k] * sy;
+            normalize3f(d);
+            f = shellRay(o, d);
+            if (f) {
+                hits++;
+                backs += f < 0;
+            }
+        }
+    }
+    /* two thirds of what the camera sees being the back of GoldenEye's level
+     * is outside it; from inside, a back face is only ever a seam */
+    s_cullOutside = hits >= 8 && backs * 3 >= hits * 2;
+    if (s_firstTickLogged != s_stage) {
+        s_firstTickLogged = s_stage;
+        sysLogPrintf(LOG_NOTE, "xblalevel: first authored-camera tick: %d of 48 rays hit the level, %d backs -> %s",
+                     hits, backs, s_cullOutside ? "outside" : "inside");
+    } else if (s_cullOutside != was && logged < 16) {
+        logged++;
+        sysLogPrintf(LOG_NOTE, "xblalevel: authored camera %s the level (%d of 48 rays hit, %d backs): HD rooms %s",
+                     s_cullOutside ? "outside" : "inside", hits, backs, s_cullOutside ? "cull back faces" : "draw both sides");
+    }
+}
+
+/* bg.c, before a room's primary list: a served room's opaque leaf leaves its
+ * solid pictures' culling to this (Dab bg.c:3883 / writeLeaf curcull -1) */
+void *xblaLevelRoomCull(void *gdlv, int room)
+{
+    Gfx *gdl = (Gfx *)gdlv;
+
+    if (s_built != 1 || room <= 0 || room >= s_nrooms || (int)lvlGetCurrentStageToLoad() != s_stage
+        || !s_rooms[room].served)
+        return gdl;
+    gSPClearGeometryMode(gdl++, G_CULL_FRONT | G_CULL_BACK);
+    if (s_cullOutside)
+        gSPSetGeometryMode(gdl++, G_CULL_BACK);
+    return gdl;
 }
 
 int xblaLevelRouteWanted(int stage)

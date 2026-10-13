@@ -513,3 +513,4 @@ D917,OPEN,"XBLA every-room stage can overrun the N64-sized master display list (
 D918,FIXED,XBLA far raise (D909) moved GoldenEye's fog:,FIXED (inert off-route; exact on host check; by-eye owed)
 D919,FIXED,"XBLA HD rooms stopped bullets on railings, fences and grates:",FIXED (inert off-route; in-play check owed)
 D920,FIXED,XBLA model vertex layouts:,FIXED (oracles OK; by-eye owed)
+D921,FIXED,"XBLA HD rooms under GoldenEye's authored cameras (intro flyby, swirl, mission end):",FIXED (host checks; in-play look owed)

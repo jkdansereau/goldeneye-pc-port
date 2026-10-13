@@ -192,10 +192,12 @@ int xblLeafWrite(struct XblLeaf *l, const struct XbmTri *tris, int32_t *list, in
     const int xlu = p->xlu;
     struct batch b;
     int32_t curtex = -2, curdecal = -1, curalpha = -1, curnofog = 0, curbacked = -1;
-    /* Dab starts at -1 (the room's culling) for the solid pictures; GE's
-     * offline rooms draw both sides (XBLA winding vs the N64's), so the leaf
-     * clears both first and a two-faced sheet turns back-culling on */
-    int32_t curcull = 0;
+    /* Dab starts at -1 (the room's culling) for the solid pictures: a room
+     * leaf leaves them to bg.c's per-room cull (D921, xblaLevelRoomCull: both
+     * sides from inside the level, backs culled when an authored camera is
+     * outside it). A prop leaf clears both first (the model's own state). A
+     * two-faced sheet turns back-culling on either way. */
+    int32_t curcull = p->propModes ? 0 : -1;
     int32_t numfights = 0, i, side;
     float ss = XBL_TILE_SCALE, ts = XBL_TILE_SCALE;
 
@@ -227,7 +229,8 @@ int xblLeafWrite(struct XblLeaf *l, const struct XbmTri *tris, int32_t *list, in
         renderMode(l, p, xlu ? (p->rmodes ? p->rmodes[XBL_RM_XLU] : RM_XLU)
                              : (p->rmodes ? p->rmodes[XBL_RM_SOLID] : RM_SOLID));
     }
-    xblLeafEmit(l, (uintptr_t)OP_CLEARGEOMETRYMODE << 24, CULL_FRONT | CULL_BACK);
+    if (p->propModes)
+        xblLeafEmit(l, (uintptr_t)OP_CLEARGEOMETRYMODE << 24, CULL_FRONT | CULL_BACK);
 
     /* Side 0 is every triangle, side 1 the backs of those that fight another
      * face back to back (xbmMarkFights): culled to their backs and pushed away

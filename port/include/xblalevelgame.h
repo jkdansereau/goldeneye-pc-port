@@ -29,4 +29,11 @@ int xblaLevelRoomNeed(int room);
  * picture (a bullet passes it, as GoldenEye's railings never stopped one). */
 int xblaLevelTilePassesShots(unsigned long long w1);
 
+/* D921 (Dab gebeanStageTickCamera): per tick; authored = GoldenEye's own
+ * camera (intro, swirl, mission end). view = world-to-camera (row vectors,
+ * file units x scale), proj = the projection. */
+void xblaLevelTickCamera(int authored, const float view[4][4], const float proj[4][4], float scale);
+/* D921: before a served room's primary list, its culling (Gfx * as void *) */
+void *xblaLevelRoomCull(void *gdl, int room);
+
 #endif
