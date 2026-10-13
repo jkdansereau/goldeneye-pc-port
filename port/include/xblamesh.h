@@ -30,6 +30,9 @@ struct XbMesh {
  * Dab's model vertex layouts (strides 16-36, beanVertex) instead of the level's. */
 #define XBMESH_WATER 1
 #define XBMESH_MODEL 2
+/* with XBMESH_MODEL: stride 20 carries a UV at +16, not a colour (the file's
+ * shaders fetch one there: Dab gebean.c beanShaderUv20, xblaprops.c) */
+#define XBMESH_UV20 4
 int xbmeshBuild(struct XbMesh *m, const struct XbCaff *c, double uvscale, int flags);
 void xbmeshFree(struct XbMesh *m);
 

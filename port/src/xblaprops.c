@@ -76,6 +76,34 @@ static double shaderUvScale(const struct XbCaff *c, uint32_t end)
     return found;
 }
 
+/* Dab gebean.c beanShaderUv20() (:3052): whether the file's stride 20 vertices
+ * carry a UV where they usually carry a colour, as its own vertex shaders
+ * fetch them (the saloon car, Escort, ZIL and landmine). Each vertex fetch is
+ * 12 bytes, opcode 0 with bit 19 set; word 1 bits 16-21 name the format (6 =
+ * 8:8:8:8 colour, 25 = 16:16 UV), word 2 the stride and offset in dwords.
+ * A UV fetched at dword 4 of 5 and no colour there. */
+static int shaderUv20(const struct XbCaff *c, uint32_t end)
+{
+    size_t len = 0, at;
+    const uint8_t *g = xbcaffPool(c, ".gpu", &len);
+    int uv = 0;
+
+    if (!g || end == 0)
+        return 0;
+    for (at = (end + 3) & ~3u; at + 12 <= len; at += 4) {
+        const uint32_t w0 = ((uint32_t)g[at] << 24) | ((uint32_t)g[at + 1] << 16) | ((uint32_t)g[at + 2] << 8) | g[at + 3];
+        const uint32_t w1 = ((uint32_t)g[at + 4] << 24) | ((uint32_t)g[at + 5] << 16) | ((uint32_t)g[at + 6] << 8) | g[at + 7];
+        const uint32_t w2 = ((uint32_t)g[at + 8] << 24) | ((uint32_t)g[at + 9] << 16) | ((uint32_t)g[at + 10] << 8) | g[at + 11];
+        const uint32_t fmt = (w1 >> 16) & 63;
+        if ((w0 & 31) != 0 || !((w0 >> 19) & 1) || (w2 & 0x7fffffffu) != (4u << 8 | 5u))
+            continue;
+        if (fmt == 6)
+            return 0;
+        uv |= fmt == 25;
+    }
+    return uv;
+}
+
 /* Dab gebean.c beanMeasureUvScale() (:2856): over the pictures drawn, each
  * one's largest |UV| in raw s16 units (a picture of 4 texels or fewer is an
  * untextured span's and is skipped); the answer is the smallest power of two
@@ -154,6 +182,16 @@ int xblapropsBuildMesh(const char *files, int row, struct XbPropMesh *out)
     if (!xbmeshBuild(&m, &c, 1.0, XBMESH_MODEL)) {
         xbcaffFree(&c);
         return -1;
+    }
+    /* stride 20 UVs (Dab's uv20 is read before the vertices; ours needs the
+     * walk's buffer end first, so the four files that have it walk twice) */
+    if (shaderUv20(&c, m.bufend)) {
+        xbmeshFree(&m);
+        if (!xbmeshBuild(&m, &c, 1.0, XBMESH_MODEL | XBMESH_UV20)) {
+            xbcaffFree(&c);
+            return -1;
+        }
+        out->uv20 = 1;
     }
     {
         const double shader = shaderUvScale(&c, m.bufend);

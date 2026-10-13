@@ -1,9 +1,11 @@
 """Compare port/src/xblamesh.c against mesh.xbla_mesh().
-Usage: python xbmeshcheck.py <default.bin> <uvscale> [path-to-xbmeshcheck-exe]
+Usage: python xbmeshcheck.py <default.bin> <uvscale> [path-to-xbmeshcheck-exe] [--model [--uv20]]
 Builds the exe with gcc (mingw64 on PATH) if not given. Needs numpy."""
 import os, subprocess, sys, tempfile
 MODEL = '--model' in sys.argv
 if MODEL: sys.argv.remove('--model')
+UV20 = '--uv20' in sys.argv   # with --model: stride 20 UVs (XBMESH_UV20)
+if UV20: sys.argv.remove('--uv20')
 import numpy as np
 here = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, here)
@@ -22,10 +24,10 @@ def main():
         subprocess.check_call(['gcc', '-O1', '-I' + os.path.join(root, 'port', 'include'), '-o', exe,
                                os.path.join(here, 'xbmeshcheck.c'), os.path.join(root, 'port', 'src', 'xblamesh.c'),
                                os.path.join(root, 'port', 'src', 'xblacaff.c'), '-lz', '-lm'])
-    n = int(subprocess.check_output([exe, bin_, repr(scale), tmp] + (['2'] if MODEL else [])).decode().split()[0])
+    n = int(subprocess.check_output([exe, bin_, repr(scale), tmp] + ([str(2 | (4 if UV20 else 0))] if MODEL else [])).decode().split()[0])
     rd = lambda nm, dt, shp: np.fromfile(os.path.join(tmp, nm), dt).reshape(shp)
     water, blends, draws, atests = [], [], [], []
-    P, UV, COL, ORD, _ = mesh.xbla_mesh(bin_, draws=draws, uvscale=scale, water=None if MODEL else water, blends=blends, model=MODEL, atests=atests)
+    P, UV, COL, ORD, _ = mesh.xbla_mesh(bin_, draws=draws, uvscale=scale, water=None if MODEL else water, blends=blends, model=MODEL, atests=atests, uv20=UV20)
     cat = lambda L: np.concatenate(L) if L else np.zeros(0)
     W, B, D = cat(water).astype(np.uint8), cat(blends).astype(np.uint8), cat(draws).astype(np.uint32)
     A = cat(atests).astype(np.uint16)

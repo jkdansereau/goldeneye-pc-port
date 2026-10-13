@@ -116,9 +116,9 @@ static int s_stage = -2;         /* stage the build below is for */
 static int s_built;              /* 1 built, -1 failed / not on the route */
 static int s_nrooms;
 static struct XlgRoom *s_rooms;
-/* D919: the 32-bit stand-in addresses of the cut-out and translucent
- * pictures (Dab texHasAlpha || texIsXlu), which bullets pass */
-static uint32_t *s_passTiles;
+/* D919: the stand-in addresses of the cut-out and translucent pictures (Dab
+ * texHasAlpha || texIsXlu), which bullets pass */
+static uintptr_t *s_passTiles;
 static int s_npass;
 static uintptr_t s_end[2] = { (uintptr_t)(uint8_t)G_ENDDL << 24, 0 };   /* G_ENDDL is (s8)0xB8: no sign extension */
 
@@ -556,11 +556,11 @@ static int build(int row, u8 *bgname)
     xblaBackdropSetRuntime(s_rows[row].stage, bd.tris, bd.num, stand);   /* copied */
     {
         int32_t pk;
-        s_passTiles = (uint32_t *)malloc(sizeof(*s_passTiles) * (ntex + 1));
+        s_passTiles = (uintptr_t *)malloc(sizeof(*s_passTiles) * (ntex + 1));
         s_npass = 0;
         for (pk = 0; s_passTiles && pk < ntex; pk++)
             if (stand[pk] && alpha[pk])
-                s_passTiles[s_npass++] = (uint32_t)(uintptr_t)stand[pk];
+                s_passTiles[s_npass++] = (uintptr_t)stand[pk];
         sysLogPrintf(LOG_NOTE, "xblalevel: %s: %d cut-out/translucent pictures pass bullets (D919)", s_rows[row].dir, s_npass);
     }
     if (getenv("GE_XBROOMSDUMP") && *getenv("GE_XBROOMSDUMP"))
@@ -627,18 +627,19 @@ void xblaLevelLoad(void *bgname)
 }
 
 /* D919, Dab gebeanStageTilePassesShots (gebeanstage.c:4136): whether a served
- * room's G_SETTIMG (its w1, the picture's 32-bit stand-in address) loads a
+ * room's G_SETTIMG (its w1: the served rooms are native Gfx, so the picture's
+ * full stand-in address in the >= 4 GiB arena) loads a
  * cut-out or translucent picture. GoldenEye's bullets test a room's primary
  * list only and its railings, fences and grates are not in it, so they never
  * stopped a shot; the HD rooms draw them as cut-outs in the opaque leaf. */
-int xblaLevelTilePassesShots(unsigned int w1)
+int xblaLevelTilePassesShots(unsigned long long w1)
 {
     int i;
 
     if (s_built != 1 || (int)lvlGetCurrentStageToLoad() != s_stage || !w1)
         return 0;
     for (i = 0; i < s_npass; i++)
-        if (s_passTiles[i] == w1)
+        if ((unsigned long long)s_passTiles[i] == w1)
             return 1;
     return 0;
 }

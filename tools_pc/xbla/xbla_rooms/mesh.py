@@ -40,7 +40,7 @@ def material_texture(vals, cnt, st, pc, tarea, tname):
     return best if found else 0
 
 
-def xbla_mesh(path, draws=None, uvscale=1024, water=None, blends=None, model=False, atests=None):
+def xbla_mesh(path, draws=None, uvscale=1024, water=None, blends=None, model=False, atests=None, uv20=False):
     """Rendergraph walk (same as xbla_spatial.xbla_triangles) but also returns UV + colour per vertex.
     Returns P[N,3,3] f64, UV[N,3,2] f64 (units of one texture repeat), COL[N,3,4] u8 (RGBA), ORD[N].
     With a `water` list, stride-36 draws are decoded too (Dab's ge-bean.md: a level's
@@ -75,12 +75,14 @@ def xbla_mesh(path, draws=None, uvscale=1024, water=None, blends=None, model=Fal
             if (okm or (not model and (stride in (24, 32) or ok36))) and off + size <= len(gpu):
                 n = size // stride
                 raw = np.frombuffer(gpu, np.uint8, count=n * stride, offset=off).reshape(n, stride)
-                # model (Dab beanVertex): pos@0; 24 uv@16 col@20; 28/32 uv@24 (col last 4, 28 none);
-                # 36 uv@28 col last 4; 20 col@16 no uv; 16 neither
+                # model (Dab beanVertex): pos@0; 24 uv@16 col@20; 32 uv@24 col last 4;
+                # 28 uv@24 or col@24 (beanReadVb col28: byte 24 is 0xff on every vertex);
+                # 36 uv@28 col last 4; 20 col@16 no uv (uv20: uv@16 no col); 16 neither
                 if model:
                     p0 = 0
-                    u0 = {24: 16, 28: 24, 32: 24, 36: 28}.get(stride, -1)
-                    c0 = {24: 20, 32: 28, 36: 32, 20: 16}.get(stride, -1)
+                    col28 = stride == 28 and bool((raw[:, 24] == 0xff).all())
+                    u0 = {24: 16, 28: -1 if col28 else 24, 32: 24, 36: 28, 20: 16 if uv20 else -1}.get(stride, -1)
+                    c0 = {24: 20, 28: 24 if col28 else -1, 32: 28, 36: 32, 20: -1 if uv20 else 16}.get(stride, -1)
                 else:
                     p0, u0 = (4, 20) if stride == 36 else (0, 16)
                     c0 = stride - 4

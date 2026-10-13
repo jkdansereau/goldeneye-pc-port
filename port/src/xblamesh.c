@@ -116,6 +116,7 @@ void xbmeshFree(struct XbMesh *m)
 int xbmeshBuild(struct XbMesh *m, const struct XbCaff *c, double uvscale, int flags)
 {
     const int water = (flags & XBMESH_WATER) != 0, model = (flags & XBMESH_MODEL) != 0;
+    const int uv20 = model && (flags & XBMESH_UV20) != 0;
     const uint8_t *data, *gpu, *st;
     size_t dlen, glen, slen, o, end, pc, cap2, hmask, h;
     struct XbTex t;
@@ -252,6 +253,13 @@ int xbmeshBuild(struct XbMesh *m, const struct XbCaff *c, double uvscale, int fl
             }
             if (vok && row && count >= 3 && (uint64_t)count * row->w <= row->size) {
                 uint32_t ntri = 0, i, q;
+                /* Dab gebean.c beanReadVb (:2688): a stride 28 vertex has one of
+                 * a UV and a colour at +24; a colour's alpha byte is 0xff on
+                 * every vertex, a UV's high byte is not */
+                int col28 = model && stride == 28;
+                for (q = 0; col28 && q < nv; q++)
+                    if (gpu[voff + (size_t)q * 28 + 24] != 0xff)
+                        col28 = 0;
                 uint32_t (*tri)[3];
                 const uint8_t *ip = gpu + row->off;
 #define IDX(i) (row->w == 4 ? ub(ip, (size_t)(i) * 4) : (uint32_t)((ip[(size_t)(i) * 2] << 8) | ip[(size_t)(i) * 2 + 1]))
@@ -280,12 +288,15 @@ int xbmeshBuild(struct XbMesh *m, const struct XbCaff *c, double uvscale, int fl
                     const uint8_t *rec;
                     /* level: pos@0 uv@16 (stride 36 water: pos@4 uv@20), colour last 4.
                      * model (Dab gebean.c beanVertex): pos@0; 24: uv@16 colour@20;
-                     * 28/32: palette slots, normal@20, uv@24, colour last 4 (28: none);
-                     * 36: weights, uv@28, colour last 4; 20: colour@16, no uv; 16: neither */
+                     * 28/32: palette slots, normal@20, uv@24, colour last 4 (28: one of
+                     * uv@24 or colour@24, col28); 36: weights, uv@28, colour last 4;
+                     * 20: colour@16, no uv (uv20: uv@16, no colour); 16: neither */
                     uint32_t p0 = (!model && stride == 36) ? 4 : 0;
-                    int u0 = model ? (stride == 24 ? 16 : stride == 28 || stride == 32 ? 24 : stride == 36 ? 28 : -1)
+                    int u0 = model ? (stride == 24 ? 16 : stride == 28 ? (col28 ? -1 : 24) : stride == 32 ? 24
+                                      : stride == 36 ? 28 : stride == 20 && uv20 ? 16 : -1)
                                    : (stride == 36 ? 20 : 16);
-                    int c0 = model ? (stride == 24 ? 20 : stride == 32 || stride == 36 ? (int)stride - 4 : stride == 20 ? 16 : -1)
+                    int c0 = model ? (stride == 24 ? 20 : stride == 32 || stride == 36 ? (int)stride - 4
+                                      : stride == 28 ? (col28 ? 24 : -1) : stride == 20 && !uv20 ? 16 : -1)
                                    : (int)stride - 4;
                     if (tri[i][0] >= nv || tri[i][1] >= nv || tri[i][2] >= nv)
                         continue;

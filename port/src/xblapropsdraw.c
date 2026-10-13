@@ -37,7 +37,7 @@ extern int snprintf(char *str, size_t size, const char *format, ...);
 extern double floor(double);
 extern void *xblaArenaAlloc(size_t n);   /* xblaarena.c: >= 4 GiB, GBI-safe */
 
-#define XBP_MAXMODELS 64
+#define XBP_MAXMODELS 256   /* every xblaproptable.h row (184), kept across levels */
 #define XBP_MAXPICS 32
 
 
@@ -54,6 +54,32 @@ struct XbpModel {
 static struct XbpModel s_models[XBP_MAXMODELS];
 static int s_nmodels;
 static int s_on = -1;
+static int s_bindStage = -1;
+extern s32 lvlGetCurrentStageToLoad(void);
+
+/* A model header and its nodes live in the stage's memory, so another level
+ * can put a different prop file at the same address. The HD list depends only
+ * on the file (its G_MTX is a segment address), so on a stage change every
+ * built entry is unbound and found again by file name; unbuilt ones go. */
+static void xbpRebindOnStageChange(void)
+{
+    const int stage = (int)lvlGetCurrentStageToLoad();
+    int k, n = 0;
+
+    if (stage == s_bindStage)
+        return;
+    s_bindStage = stage;
+    for (k = 0; k < s_nmodels; k++) {
+        if (s_models[k].state != 1)
+            continue;
+        s_models[k].obj = NULL;
+        s_models[k].firstnode = NULL;
+        s_models[n++] = s_models[k];
+    }
+    for (k = n; k < s_nmodels; k++)
+        memset(&s_models[k], 0, sizeof(s_models[k]));
+    s_nmodels = n;
+}
 
 static int xbpEnabled(void)
 {
@@ -305,8 +331,20 @@ void *xblapropsNodeGdl(const void *obj, const void *node, const void *origv, con
 
     if (!obj || !xbpEnabled())
         return NULL;
+    xbpRebindOnStageChange();
     for (k = 0; k < s_nmodels; k++)
         if (s_models[k].obj == obj) { e = &s_models[k]; break; }
+    if (!e) {
+        /* a file built on an earlier level: bind this level's header to it */
+        const char *fn = xbpFileName(obj);
+        for (k = 0; fn && k < s_nmodels; k++)
+            if (!s_models[k].obj && s_models[k].name && !strcmp(s_models[k].name, fn)) {
+                e = &s_models[k];
+                e->obj = obj;
+                e->firstnode = node;
+                break;
+            }
+    }
     if (!e) {
         if (s_nmodels >= XBP_MAXMODELS)
             return NULL;

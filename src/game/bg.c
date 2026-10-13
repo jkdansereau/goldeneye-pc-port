@@ -3512,8 +3512,8 @@ bool bgTestRayIntersectionInRoom(coord3d *from, coord3d *to, coord3d *dir, RoomV
     /* D919 (Dab bgTriPassesShots, bg.c:4842): on an XBLA stage a bullet passes
      * a served room's cut-out / translucent picture, as GoldenEye's railings
      * (never in a room's primary list) never stopped one. 0 off the route. */
-    extern int xblaLevelTilePassesShots(unsigned int w1);
-    #define BGPASSES(t) (BGCMD(t) == G_SETTIMG && xblaLevelTilePassesShots((u32)(t)->words.w1))
+    extern int xblaLevelTilePassesShots(unsigned long long w1);
+    #define BGPASSES(t) (BGCMD(t) == G_SETTIMG && xblaLevelTilePassesShots((unsigned long long)(t)->words.w1))
 #endif
 #ifdef PORT
     /* D154: this room-geometry ray/hit-test is an unported N64 GBI parser --

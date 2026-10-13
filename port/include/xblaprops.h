@@ -35,6 +35,7 @@ struct XbPropMesh {
     int32_t *tex;      /* picture ordinal, -1 none */
     uint8_t *blend;
     double uvscale;    /* from the model's vertex-shader literal (Dab beanShaderUvScale) */
+    int uv20;          /* stride 20 vertices carry a UV, not a colour (Dab beanShaderUv20) */
 };
 int xblapropsBuildMesh(const char *files, int row, struct XbPropMesh *out);
 void xblapropsFreeMesh(struct XbPropMesh *m);
