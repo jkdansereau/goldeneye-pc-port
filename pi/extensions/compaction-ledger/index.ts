@@ -88,21 +88,24 @@ function truncate(s: string, n: number): string {
 }
 
 function digestMessages(messages: Msg[], capChars: number): string {
+  // D957 R20d: keep the NEWEST messages that fit and elide the oldest (the
+  // previous version kept the oldest and dropped the most recent work).
   const lines: string[] = [];
   let budget = capChars;
-  for (const m of messages) {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i];
     const role = m?.role ?? "unknown";
     let text = contentText(m?.content).replace(/\s+/g, " ").trim();
     if (role === "toolResult" || m?.toolName) text = truncate(text, 400);
     const line = `[${role}] ${text}`.trim();
     if (budget - line.length - 1 < 0 && lines.length > 0) {
-      lines.unshift(`[... ${messages.length - lines.length} earlier messages elided ...]`);
+      lines.push(`[... ${i + 1} earlier messages elided ...]`);
       break;
     }
     budget -= line.length + 1;
     lines.push(line);
   }
-  return lines.join("\n");
+  return lines.reverse().join("\n");
 }
 
 function buildLedgerPrompt(
@@ -169,12 +172,8 @@ export default function (pi: ExtensionAPI): void {
   pi.registerCommand("compact-ledger", {
     description: "Compact now with the evidence-ledger summary prompt (usage: /compact-ledger [extra instruction])",
     handler: async (args: string, ctx: ExtensionContext) => {
-      const instructions = [
-        EVIDENCE_LEDGER_PROMPT,
-        args ? `Additional user instruction: ${args}` : "",
-      ]
-        .filter(Boolean)
-        .join("\n");
+      // buildLedgerPrompt appends EVIDENCE_LEDGER_PROMPT itself (D957 R20d: it was sent twice)
+      const instructions = args ? `Additional user instruction: ${args}` : "";
       ctx.compact({
         customInstructions: instructions,
         onError: (err) => {

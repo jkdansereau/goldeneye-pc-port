@@ -51,6 +51,7 @@
 #include "bg.h"
 #include "bondview.h"
 #include "port_math.h"
+#include "portaddr.h"
 #include "system.h"   /* D583: sysLogPrintf (Game Mode drops stderr) */
 #include "math_ceil.h"
 #include "interpportal.h"
@@ -190,7 +191,11 @@ static void ip_obj_add(IpSnap *s, Model *m, PropRecord *prop, int group, int gro
     for (i = 0; i < s->obj_n; i++) {
         if (s->obj[i].model == m) { return; }     /* already listed (a child drawn on its own too) */
     }
-    if (s->obj_n >= IP_MAXOBJ) { return; }
+    if (s->obj_n >= IP_MAXOBJ) {
+        static int warned = 0;   /* D957 Q5: the tail is dropped (drawn exact); say so once */
+        if (!warned) { warned = 1; sysLogPrintf(LOG_WARNING, "D955: more than %d on-screen model instances; the rest draw without blending", IP_MAXOBJ); }
+        return;
+    }
     o = &s->obj[s->obj_n++];
     o->render_pos = m->render_pos;
     o->model = m;
@@ -210,7 +215,10 @@ static void ip_obj_children(IpSnap *s, PropRecord *prop, int group, int depth)
 {
     PropRecord *c;
     if (depth > 2) { return; }
-    for (c = prop->child; c != NULL; c = c->next) {
+    int guard = 0;
+    /* D957 R1: the list is newest-first through ->prev (porting-notes D48);
+     * `guard` bounds a corrupt chain. */
+    for (c = prop->child; c != NULL && guard < 64; c = c->prev, guard++) {
         if ((c->type == PROP_TYPE_OBJ || c->type == PROP_TYPE_WEAPON || c->type == PROP_TYPE_DOOR) && c->obj != NULL) {
             ip_obj_add(s, c->obj->model, c, group, 0);
         }
@@ -231,6 +239,16 @@ static void ip_snapshot_objs(IpSnap *s)
     s->obj_n = 0;
     s_objPoolLo = (uintptr_t) g_VtxBuffers[half];
     s_objPoolHi = (uintptr_t) g_VtxBuffers[half + 1];
+    {   /* D957 R11: the PORT_N64PTR / u32 pointer fields in bondview2.c assume the
+         * vtx/matrix pool lies in the 32-bit window (D500 puts it at 0x70xxxxxx);
+         * say so once if a platform ever breaks that. */
+        static int warned = 0;
+        if (!warned && ((s_objPoolLo - (uintptr_t) PORT_ADDR_BASE) >= (uintptr_t) PORT_ADDR_WINDOW ||
+                        (s_objPoolHi - (uintptr_t) PORT_ADDR_BASE) > (uintptr_t) PORT_ADDR_WINDOW || s_objPoolLo > s_objPoolHi)) {
+            warned = 1;
+            sysLogPrintf(LOG_WARNING, "D957: vtx pool %p..%p is outside the N64 address window", (void *) s_objPoolLo, (void *) s_objPoolHi);
+        }
+    }
     s->origin[0] = p->current_model_pos.f[0];
     s->origin[1] = p->current_model_pos.f[1];
     s->origin[2] = p->current_model_pos.f[2];
@@ -274,6 +292,14 @@ static void ip_snapshot_cam(IpSnap *s, const void *dl)
     s->obj_n = 0;
     s->obj_serial = ++s_objSerial;
     if (p == NULL || p->projmatrix == NULL || p->field_10E0 == NULL || getPlayerCount() != 1) {
+        return;
+    }
+    /* D957 R4: both blocks must lie in the vtx/matrix pool; on frames that did
+     * not render the world they are stale (the renderer also checks finiteness). */
+    if ((uintptr_t) p->projmatrix < (uintptr_t) g_VtxBuffers[0] ||
+        (uintptr_t) p->projmatrix + sizeof(s->cam_proj) > (uintptr_t) g_VtxBuffers[2] ||
+        (uintptr_t) p->field_10E0 < (uintptr_t) g_VtxBuffers[0] ||
+        (uintptr_t) p->field_10E0 + sizeof(s->cam_room) > (uintptr_t) g_VtxBuffers[2]) {
         return;
     }
     memcpy(s->cam_proj, p->projmatrix, sizeof(s->cam_proj));
@@ -1485,7 +1511,7 @@ int interpPortalScissor(uint32_t seg14, float rl, float rt, float rr, float rb,
     if (*or_ <= *ol || *ob <= *ot) { s_cnt_unreached++; return 2; }
     s_cnt_replace++;
     if ((s_cnt_replace % 4000) == 1) {
-        fprintf(stderr, "D578 PORTAL stats: replaced=%u replays=%u fullview=%u gatefail=%u noroom=%u unreached=%u nocam=%u nosnap=%u\n",
+        sysLogPrintf(LOG_NOTE, "D578 PORTAL stats: replaced=%u replays=%u fullview=%u gatefail=%u noroom=%u unreached=%u nocam=%u nosnap=%u",
                 s_cnt_replace, s_cnt_replays, s_cnt_fullview, s_cnt_gatefail, s_cnt_noroom, s_cnt_unreached, s_cnt_nocam, s_cnt_nosnap);
     }
     return 1;

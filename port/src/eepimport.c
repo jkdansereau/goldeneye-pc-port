@@ -118,16 +118,44 @@ int geEepImportEmulatorSave(const char *path)
         sysLogPrintf(LOG_ERROR, "eep: cannot write backup %s; save left unconverted", backup);
         return 0;
     }
-    fwrite(orig, 1, EEP_SIZE, bf);
-    fclose(bf);
-
-    fp = fopen(path, "wb");
-    if (!fp) {
-        sysLogPrintf(LOG_ERROR, "eep: cannot write %s; backup kept at %s", path, backup);
-        return 0;
+    /* D957 R8: prove the backup is complete before the original is touched. */
+    {
+        size_t wrote = fwrite(orig, 1, EEP_SIZE, bf);
+        int closed = fclose(bf);
+        if (wrote != EEP_SIZE || closed != 0) {
+            sysLogPrintf(LOG_ERROR, "eep: backup %s incomplete (disk full?); save left unconverted", backup);
+            remove(backup);
+            return 0;
+        }
     }
-    fwrite(buf, 1, EEP_SIZE, fp);
-    fclose(fp);
+
+    /* Write the converted save beside the original and rename over it, so no
+     * failure leaves zero good copies. */
+    {
+        char tmp[1100];
+        snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+        fp = fopen(tmp, "wb");
+        if (!fp) {
+            sysLogPrintf(LOG_ERROR, "eep: cannot write %s; backup kept at %s", tmp, backup);
+            return 0;
+        }
+        {
+            size_t wrote = fwrite(buf, 1, EEP_SIZE, fp);
+            int closed = fclose(fp);
+            if (wrote != EEP_SIZE || closed != 0) {
+                sysLogPrintf(LOG_ERROR, "eep: converted save write failed; original and backup %s kept", backup);
+                remove(tmp);
+                return 0;
+            }
+        }
+#if defined(_WIN32)
+        remove(path);   /* rename() will not replace on Windows; the backup is verified above */
+#endif
+        if (rename(tmp, path) != 0) {
+            sysLogPrintf(LOG_ERROR, "eep: cannot replace %s; converted copy at %s, backup %s", path, tmp, backup);
+            return 0;
+        }
+    }
 
     sysLogPrintf(LOG_INFO, "eep: imported emulator save (%d regions converted, backup %s)",
                  converted, backup);

@@ -514,7 +514,7 @@ int portAddrIsMapped(const void *p)
         return 1;
     if (v - (uintptr_t)PORT_DRAM_K0_BASE < (uintptr_t)PORT_DRAM_SIZE)
         return 1;
-    if (mappedAtCartBase && v - (uintptr_t)CART_BASE <
+    if (mappedAtCartBase && v - (uintptr_t)CART_HOST < /* D957 R14: host base, not N64 base */
             (uintptr_t)romSize + pcmodelsTotalSize() + pccgTotalSize())
         return 1;
     return 0;

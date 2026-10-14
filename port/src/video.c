@@ -1143,9 +1143,7 @@ int videoInit(void)
      * path tops out ~75 fps there, so default VSync off. An ini that has the
      * key (any user choice, or a prior run) is never touched. */
     {
-        const char *gs = getenv("GAMESCOPE_WAYLAND_DISPLAY");
-        const char *sd = getenv("SteamDeck");
-        const int gamescope = (gs && *gs) || (sd && !strcmp(sd, "1"));
+        const int gamescope = videoIsGamescope();
         if (gamescope && !configIntKeyWasLoaded("Video.VSync")) {
             cfgVSync = 0;
             configSave();   /* configLoad already wrote VSync=1 for this fresh ini */
@@ -1707,6 +1705,21 @@ void videoUpdateNativeResolution(s32 w, s32 h)
     gfx_current_native_viewport.width = w;
     gfx_current_native_viewport.height = h;
     gfx_current_native_aspect = (float)w / (float)h;
+}
+
+extern u32 osTvType;   /* port/src/libultra.c; 0 = PAL, 1 = NTSC, 2 = MPAL (60 Hz) */
+int videoIsPal(void) { return osTvType == 0; }
+
+/* D957 Q18: gamescope / Steam Deck Game Mode detection, shared with gfx_pc.cpp. */
+int videoIsGamescope(void)
+{
+    static int cached = -1;
+    if (cached < 0) {
+        const char *gs = getenv("GAMESCOPE_WAYLAND_DISPLAY");
+        const char *sd = getenv("SteamDeck");
+        cached = ((gs && *gs) || (sd && !strcmp(sd, "1"))) ? 1 : 0;
+    }
+    return cached;
 }
 
 u32 videoGetFrameCount(void)   { return frames; }

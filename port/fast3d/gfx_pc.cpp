@@ -51,8 +51,6 @@ uintptr_t gfxFramebuffer;
 #define SCALE_4_8(VAL_) ((VAL_)*0x11)
 #define SCALE_8_4(VAL_) ((VAL_) / 0x11)
 #define SCALE_3_8(VAL_) ((VAL_)*0x24)
-#define SCALE_2_8(VAL_) ((VAL_)*0x55)
-#define SCALE_8_3(VAL_) ((VAL_) / 0x24)
 
 // SCREEN_WIDTH and SCREEN_HEIGHT are defined in the headerfile
 #define HALF_SCREEN_WIDTH (SCREEN_WIDTH / 2.f)
@@ -391,7 +389,11 @@ static void gfx_flush(void) {
  * the GL version, so every pair ever created is remembered in $S/ge007.shaders
  * and compiled at the top of the first gfx_run (and again after a filter change
  * clears the pool). Output-identical; GE_NOSHADERWARM=1 turns it off. */
-#define SHADERWARM_HEADER "ge007-shaders v1"
+/* D957 R10: bump the revision whenever the (shader_id0, shader_id1) layout or
+ * the combiner->GLSL mapping changes, so a list written by another build is
+ * discarded instead of feeding foreign ids into shader creation. (v1 lists
+ * are rebuilt once on first run.) */
+#define SHADERWARM_HEADER "ge007-shaders v2"
 #define SHADERWARM_MAX 1024
 static bool s_shader_warm_pending = true;
 static int s_shader_list_state = 0; /* 0 = not opened, 1 = writable, -1 = disabled */
@@ -1584,7 +1586,8 @@ static void import_texture(int i, int tile, bool importReplacement) {
      * CI-source -> ci8 route fire?) for the first imports, so a same-seed
      * A/B shows whether the two platforms pick the same importer for the
      * same tile. Diagnostic-only, inert unless GE_TEXIMP2 is set. */
-    if (getenv("GE_TEXIMP2"))
+    static const bool s_teximp2 = getenv("GE_TEXIMP2") != nullptr;   /* D957 R2: cached; this runs per texture change */
+    if (s_teximp2)
     {
         static int n_teximp2 = 0;
         if (n_teximp2++ < 64)
@@ -1725,6 +1728,7 @@ static int s_interp_mode = INTERP_OFF;     /* per pass */
 static float s_interp_alpha = 1.0f;        /* blend factor of the current pass */
 static bool s_interp_record = false;       /* record this pass's raw matrices */
 static bool s_interp_have_prev = false;
+static bool s_fb_engaged = false;   /* D957 Q11: file scope so gfx_interp_reset can clear it */
 static uintptr_t s_interp_next_geo = 0;
 static std::unordered_map<uint64_t, std::vector<InterpMtx>> s_interp_prev, s_interp_cur;
 static std::unordered_map<uint64_t, std::vector<uint8_t>> s_interp_taken;   /* per pass */
@@ -1793,6 +1797,8 @@ static uintptr_t s_interp_corr_key = 0;   /* geo key the corr was measured on (0
 extern "C" void viGetZRange(float* zrange);
 
 extern "C" u32 videoGetFrameCount(void);   /* port/src/video.c */
+extern "C" int videoIsGamescope(void);   /* port/src/video.c (D957 Q18) */
+extern "C" int videoIsPal(void);         /* port/src/video.c (D957 Q12) */
 extern "C" float portNativeAspect(void);    /* port/src/video.c (D334) */
 extern "C" int current_menu;               /* game front-end state */
 #define GE_MENU_RUN_STAGE 11
@@ -2340,7 +2346,6 @@ static void gfx_interp_matrix_body(float matrix[4][4], bool proj, bool load) {
              * only above HARD (hysteresis release at 70%) go fully exact. */
             const float softDeg = GE_ENVF("GE_INTERPFALLBACK_DEG", 1.5f);
             const float hardDeg = GE_ENVF("GE_INTERPFALLBACK_HARD", 8.0f);
-            static bool s_fb_engaged = false;
             if (perTick > hardDeg) {
                 s_fb_engaged = true;
             } else if (meas && perTick < hardDeg * 0.7f) {
@@ -2386,8 +2391,8 @@ static void gfx_interp_matrix_body(float matrix[4][4], bool proj, bool load) {
                 }
                 static int fblog = 0;
                 if (fblog++ < 8 || fblog % 120 == 0) {
-                    fprintf(stderr,
-                            "D578 FALLBACK frame %u alpha=%.2f cam offset %.2f (%.1f deg/tick) -> exact presents\n",
+                    sysLogPrintf(LOG_NOTE, /* D957 Q13: stderr is dropped in Game Mode */
+                            "D578 FALLBACK frame %u alpha=%.2f cam offset %.2f (%.1f deg/tick) -> exact presents",
                             (unsigned)videoGetFrameCount(), s_interp_alpha, off, perTick);
                 }
             }
@@ -2500,6 +2505,18 @@ static bool gfx_mat4_inverse(const float in[4][4], float out[4][4]) {
     return true;
 }
 
+/* D957 R4: every element finite (NaN/Inf slip through magnitude gates). */
+static bool gfx_mat4_finite(const float m[4][4]) {
+    for (int i = 0; i < 4; i++) {
+        for (int j = 0; j < 4; j++) {
+            if (!std::isfinite(m[i][j])) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 /* gSPSegment(SPSEGMENT_BG_DL): the world part of the pass begins. */
 static void gfx_pcam_arm(void) {
     s_pcam_armed = false;
@@ -2514,7 +2531,7 @@ static void gfx_pcam_arm(void) {
     float P[4][4], R[4][4], Rinv[4][4];
     gfx_decode_mtx_words(pw, P);
     gfx_decode_mtx_words(rw, R);
-    if (!gfx_mat4_inverse(R, Rinv)) {
+    if (!gfx_mat4_finite(P) || !gfx_mat4_finite(R) || !gfx_mat4_inverse(R, Rinv)) {
         return;
     }
     if (s_pcam_conv == 0) {
@@ -2526,11 +2543,23 @@ static void gfx_pcam_arm(void) {
             const float sc = fmaxf(fabsf(L[0][0]) + fabsf(L[0][1]) + fabsf(L[0][2]), 1e-6f);
             ok = fabsf(L[0][3]) < 1e-3f * sc && fabsf(L[1][3]) < 1e-3f * sc && fabsf(L[2][3]) < 1e-3f * sc &&
                  fabsf(L[3][3] - 1.0f) < 1e-2f;
-            sysLogPrintf(LOG_NOTE, "D954 prop camera: convention check %s (R*P^-1 last column %.4g %.4g %.4g %.4g)",
-                         ok ? "ok" : "FAILED -> disabled", L[0][3], L[1][3], L[2][3], L[3][3]);
+            /* D957 R5: one bad frame (a stale snapshot) must not disable the
+             * feature for the run; give up only after 8 failed checks. */
+            static int s_pcam_fail = 0;
+            if (ok || ++s_pcam_fail >= 8 || s_pcam_fail == 1) {
+                sysLogPrintf(LOG_NOTE, "D954 prop camera: convention check %s (R*P^-1 last column %.4g %.4g %.4g %.4g)",
+                             ok ? "ok" : (s_pcam_fail >= 8 ? "FAILED -> disabled" : "failed, will retry"),
+                             L[0][3], L[1][3], L[2][3], L[3][3]);
+            }
+            if (!ok && s_pcam_fail >= 8) {
+                s_pcam_conv = -1;
+            }
+        } else {
+            ok = false;
         }
-        s_pcam_conv = ok ? 1 : -1;
-        if (!ok) {
+        if (ok) {
+            s_pcam_conv = 1;
+        } else {
             return;
         }
     }
@@ -2617,7 +2646,7 @@ static bool s_obj_have_prev = false;
 static bool s_obj_frame = false;                 /* s_obj holds this frame */
 static unsigned s_obj_cnt_frames = 0, s_obj_cnt_noprev = 0, s_obj_cnt_origin = 0, s_obj_cnt_inst = 0,
                 s_obj_cnt_grp_blend = 0, s_obj_cnt_grp_exact = 0, s_obj_cnt_loads = 0, s_obj_cnt_loads_blend = 0,
-                s_obj_cnt_unkeyed = 0, s_obj_cnt_gate = 0, s_obj_cnt_static = 0;
+                s_obj_cnt_unkeyed = 0, s_obj_cnt_gate = 0, s_obj_cnt_static = 0, s_obj_cnt_overlap = 0;
 static float s_obj_res_sum = 0.0f, s_obj_res_max = 0.0f, s_obj_step_max = 0.0f;
 
 static bool interp_obj_off(void) {
@@ -2637,7 +2666,9 @@ static bool gfx_obj_plausible(const float a[4][4], const float b[4][4], float* s
     }
     dt = sqrtf(dt);
     *stepOut = dt;
-    if (dt > GE_ENVF("GE_INTERPOBJ_STEP", 120.0f)) {
+    /* D957 R3: written so a NaN fails every test (NaN compares false). */
+    if (!(dt <= GE_ENVF("GE_INTERPOBJ_STEP", 120.0f))) {
+        *stepOut = 0.0f;
         return false;
     }
     for (int i = 0; i < 3; i++) {
@@ -2647,11 +2678,11 @@ static bool gfx_obj_plausible(const float a[4][4], const float b[4][4], float* s
             lb += b[i][j] * b[i][j];
             d += a[i][j] * b[i][j];
         }
-        if (la < 1e-12f || lb < 1e-12f) {
+        if (!(la >= 1e-12f) || !(lb >= 1e-12f)) {
             return false;
         }
         const float r = sqrtf(la / lb);
-        if (r < 0.8f || r > 1.25f || d / sqrtf(la * lb) < 0.82f) {   /* ~35 deg, scale jump */
+        if (!(r >= 0.8f && r <= 1.25f && d / sqrtf(la * lb) >= 0.82f)) {   /* ~35 deg, scale jump */
             return false;
         }
     }
@@ -2684,6 +2715,10 @@ static void gfx_obj_frame_begin(void) {
         return;
     }
     gfx_matrix_mul(L, R, Pinv);
+    if (!gfx_mat4_finite(L)) {   /* D957 R4 */
+        s_obj_have_prev = false;
+        return;
+    }
     s_obj_cnt_frames++;
     s_obj.resize(n);
     for (int i = 0; i < n; i++) {
@@ -2705,6 +2740,25 @@ static void gfx_obj_frame_begin(void) {
         }
     }
     std::sort(s_obj.begin(), s_obj.end(), [](const ObjInst& x, const ObjInst& y) { return x.lo < y.lo; });
+    /* D957 R3: gfx_obj_find assumes disjoint blocks. A stale render_pos that
+     * passed the game-side range test can overlap a real instance's block;
+     * neither can be trusted, so neither is matched (their loads draw exact). */
+    {
+        uintptr_t maxHi = 0;
+        ObjInst* owner = nullptr;
+        for (ObjInst& o : s_obj) {
+            const uintptr_t origHi = o.hi;
+            if (owner != nullptr && o.lo < maxHi) {
+                o.hi = o.lo;
+                owner->hi = owner->lo;
+                s_obj_cnt_overlap++;
+            }
+            if (origHi > maxHi) {
+                maxHi = origHi;
+                owner = &o;
+            }
+        }
+    }
     s_obj_cnt_inst += (unsigned)n;
     s_obj_frame = true;
 
@@ -2880,20 +2934,7 @@ static void gfx_sp_matrix(uint8_t parameters, const int32_t* addr) {
         memset(matrix, 0, sizeof(matrix));
         matrix[0][0] = matrix[1][1] = matrix[2][2] = matrix[3][3] = 1.0f;
     } else
-#ifndef GBI_FLOATS
-    // Original GBI where fixed point matrices are used
-    for (int i = 0; i < 4; i++) {
-        for (int j = 0; j < 4; j += 2) {
-            int32_t int_part = addr[i * 2 + j / 2];
-            uint32_t frac_part = addr[8 + i * 2 + j / 2];
-            matrix[i][j] = (int32_t)((int_part & 0xffff0000) | (frac_part >> 16)) / 65536.0f;
-            matrix[i][j + 1] = (int32_t)((int_part << 16) | (frac_part & 0xffff)) / 65536.0f;
-        }
-    }
-#else
-    // For a modified GBI where fixed point values are replaced with floats
-    memcpy(matrix, addr, sizeof(matrix));
-#endif
+    gfx_decode_mtx_words((const int32_t*)addr, matrix);   /* D957 Q1: one decode (fixed point or GBI_FLOATS) */
 
     /* D954: a plain-perspective load inside the world part of a blend pass. */
     const bool pcam = s_pcam_armed && !addr_bad && (parameters & G_MTX_PROJECTION) && (parameters & G_MTX_LOAD) &&
@@ -3800,7 +3841,7 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
          * both faces of Cradle's translucent two-faced catwalk walls (maintainer
          * Deck A/B: "oldcull" fixed it). */
         bool hcull = any_w_neg;
-        if (!any_w_neg || hcull) {
+        {   /* D957 Q15: was `if (!any_w_neg || hcull)`, always true */
             float dx1, dy1, dx2, dy2, cross;
             if (hcull) {
                 dx1 = dy1 = dx2 = dy2 = 0.0f;
@@ -4159,7 +4200,7 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
                      * G_LIGHTING before drawing these particle billboards -
                      * it relies on whatever last set it. If lighting is ON
                      * here, cn[]'s authored RGBA tint is misread as a normal
-                     * vector (gfx_pc.cpp:1301-1346) and SHADE becomes a
+                     * vector (the D-label comment above this block) and SHADE becomes a
                      * scene-light color instead of red/orange, which would
                      * explain a state-dependent purple/blue that a synthetic
                      * scripted repro (M-90) might not reproduce. */
@@ -6289,7 +6330,7 @@ static void gfx_frame_body(Gfx* commands, bool emit_overlay, Gfx** overlay_io, u
      * a 16:9 TV shows black around 4:3 video), so clear those to black --
      * otherwise a blanket no-clear leaks stale game pixels into the bars (the
      * file-select regression). Depth is not cleared here either: the game emits
-     * G_CLEAR_DEPTH_EXT when it needs a depth reset (line 5536), exactly as on
+     * G_CLEAR_DEPTH_EXT when it needs a depth reset (see gfx_dp_set_scissor), exactly as on
      * N64, and the original port cleared color-only.
      */
     {
@@ -6510,6 +6551,9 @@ extern "C" void gfx_interp_reset(void) {
     s_interp_prev.clear();
     s_interp_cur.clear();
     s_interp_mode = INTERP_OFF;
+    s_fb_engaged = false;        /* D957 Q11 */
+    s_obj_prev.clear();          /* D957 Q7: D955 pose history */
+    s_obj_have_prev = false;
 }
 
 /* Draw one game frame `n` times; pass i blends its matrices at alphas[i]
@@ -6751,7 +6795,8 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n, int ba
             const double passUs =
                 (double)std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - tick_t0).count() /
                 (double)(i + 1);
-            if (passUs * (double)(n + 1) > 0.75 * 16667.0) {
+            const double tickUs = videoIsPal() ? 20000.0 : 16667.0;   /* D957 Q12: 50 Hz tick on PAL */
+            if (passUs * (double)(n + 1) > 0.75 * tickUs) {
                 s_interp_clamp_req = 0.0f;
                 s_interp_cnt_soft_skipped++;
             }
@@ -6906,7 +6951,7 @@ extern "C" void gfx_interp_present(int slot, int vsync) {
      * PC VRR fix relied on it). */
     static int s_gamescope = -1;
     if (s_gamescope < 0) {
-        s_gamescope = getenv("GAMESCOPE_WAYLAND_DISPLAY") != NULL || getenv("SteamDeck") != NULL;
+        s_gamescope = videoIsGamescope();   /* D957 Q18: one detection, in video.c */
     }
     if (vsync && !s_gamescope) {
         gfx_opengl_interp_sync();

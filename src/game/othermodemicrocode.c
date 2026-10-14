@@ -369,7 +369,11 @@ void texSelect(Gfx **gdlptr, struct sImageTableEntry *tconfig, u32 arg2, s32 arg
             texLoad((s32 *)tconfig, NULL);
         }
 
-        aa = PORT_N64PTR(u16, tconfig->index); /* MACOS-ADDR-WINDOW/M2: index holds the pool address */
+#ifdef PORT
+        aa = PORT_N64PTR(u16, tconfig->index); /* MACOS-ADDR-WINDOW/M2: index holds the pool address (D957 R12: N64 keeps PHYS_TO_K0) */
+#else
+        aa = PHYS_TO_K0(tconfig->index);
+#endif
         tex = texFindInPool((aa)[-4], NULL);
 
         if (tconfig->level == 0)

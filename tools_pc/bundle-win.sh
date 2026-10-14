@@ -101,6 +101,17 @@ if [ ! -d "$OUT/licenses/SDL2" ]; then
   mkdir -p "$OUT/licenses/SDL2"
   cp tools_pc/dist/SDL2-LICENSE.txt "$OUT/licenses/SDL2/LICENSE.txt"
 fi
+if [ ! -d "$OUT/licenses/zlib" ]; then   # D957 R18: in-tree fallback, as for SDL2
+  mkdir -p "$OUT/licenses/zlib"
+  cp tools_pc/dist/ZLIB-LICENSE.txt "$OUT/licenses/zlib/LICENSE.txt"
+fi
+# D957 R18: libwinpthread and mingw-w64 have no in-tree fallback. Say so loudly
+# rather than ship a download that silently lacks a bundled library's text.
+for l in libwinpthread mingw-w64; do
+  if [ ! -d "$OUT/licenses/$l" ]; then
+    echo "WARNING: no license text for bundled '$l' (no \$MINGW/share/licenses/$l); check the package before release" >&2
+  fi
+done
 
 # --- save converter (D492): emulator .eep <-> port .eep, stdlib-only -----
 mkdir -p "$OUT/tools"

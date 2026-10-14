@@ -1349,7 +1349,12 @@ extern "C" void gfx_opengl_interp_show(int slot) {
     glReadBuffer(GL_COLOR_ATTACHMENT0);
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
     /* The slot's own size: one stored before a window resize can still be pending (D583 ring). */
-    glBlitFramebuffer(0, 0, (GLint)s_islot_tw[slot], (GLint)s_islot_th[slot], 0, 0, (GLint)s_islot_tw[slot], (GLint)s_islot_th[slot],
+    /* D957 R22: a slot recorded at the old size is scaled to the current
+     * window size (last stored) instead of sitting in a corner of an
+     * uncleared back buffer. */
+    const GLint dw = (s_islot_w != 0) ? (GLint)s_islot_w : (GLint)s_islot_tw[slot];
+    const GLint dh = (s_islot_h != 0) ? (GLint)s_islot_h : (GLint)s_islot_th[slot];
+    glBlitFramebuffer(0, 0, (GLint)s_islot_tw[slot], (GLint)s_islot_th[slot], 0, 0, dw, dh,
                       GL_COLOR_BUFFER_BIT, GL_NEAREST);
     gfx_opengl_interp_restore_binding();
 }
@@ -1389,6 +1394,8 @@ static int gfx_opengl_create_framebuffer() {
     return i;
 }
 
+void gfx_opengl_clear_framebuffer(bool clear_color, bool clear_depth);
+
 static void gfx_opengl_update_framebuffer_parameters(int fb_id, uint32_t width, uint32_t height, uint32_t msaa_level,
                                                      bool opengl_invert_y, bool render_target, bool has_depth_buffer,
                                                      bool can_extract_depth) {
@@ -1410,6 +1417,14 @@ static void gfx_opengl_update_framebuffer_parameters(int fb_id, uint32_t width, 
             msaa_level = (uint32_t)maxSamples;
         }
     }
+
+    /* D957 R21: (re)allocated attachments are GL-undefined, and since D579 the
+     * port no longer clears every frame (N64 VRAM persists), so any region the
+     * game does not draw would show driver garbage after a resize / fullscreen /
+     * MSAA change. Clear once, right after the (re)allocation. */
+    const bool reallocated = gfx_framebuffers_enabled && fb_id != 0 &&
+        (fb.width != width || fb.height != height || fb.msaa_level != msaa_level ||
+         (has_depth_buffer && !fb.has_depth_buffer));
 
     if (gfx_framebuffers_enabled) {
         glBindFramebuffer(GL_FRAMEBUFFER, fb.fbo);
@@ -1444,6 +1459,10 @@ static void gfx_opengl_update_framebuffer_parameters(int fb_id, uint32_t width, 
                 glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, fb.rbo);
             } else if (fb.has_depth_buffer && !has_depth_buffer) {
                 glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, 0);
+            }
+
+            if (reallocated) {
+                gfx_opengl_clear_framebuffer(true, has_depth_buffer);
             }
         }
     } else {

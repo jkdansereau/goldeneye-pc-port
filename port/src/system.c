@@ -139,9 +139,11 @@ static int    g_logFileTried  = 0;
 
 static void sysLogCloseFile(void)
 {
+    /* D957 R20c: flush only. Another thread may still be logging while exit()
+     * runs the atexit handlers; closing the FILE and NULLing the global under
+     * it is a use-after-free. libc closes the stream itself at process end. */
     if (g_logFile) {
-        fclose(g_logFile);
-        g_logFile = NULL;
+        fflush(g_logFile);
     }
 }
 
@@ -404,7 +406,10 @@ const char *sysGetExeDir(void)
  */
 const char *sysResolvePath(const char *path)
 {
-    static char out[1024];
+    /* D957 R23: per-thread result buffer (callers on the config, EEPROM,
+     * sidecar and converter threads used to share one). Valid until the
+     * next call on the same thread. */
+    static _Thread_local char out[1024];
 #if defined(PLATFORM_WINDOWS)
     static char exedir[1024] = "";
     if (!exedir[0]) {
@@ -423,7 +428,18 @@ const char *sysResolvePath(const char *path)
 #if defined(PLATFORM_WINDOWS)
         snprintf(out, sizeof(out), "%s\\%s", exedir, path + 3);
 #else
-        snprintf(out, sizeof(out), "./%s", path + 3);
+        {
+            /* D957 R24: the real exe dir, as documented and as on Windows. It
+             * used to be CWD-relative, so a Finder / Steam launch (CWD "/" or
+             * ~) never saw files next to the executable via "$E/". Callers
+             * list "./" themselves as the CWD fallback. */
+            static _Thread_local char pexe[1024];
+            getExeDir(pexe, sizeof(pexe));
+            if (pexe[0])
+                snprintf(out, sizeof(out), "%s/%s", pexe, path + 3);
+            else
+                snprintf(out, sizeof(out), "./%s", path + 3);
+        }
 #endif
         return out;
     }

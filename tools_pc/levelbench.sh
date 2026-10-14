@@ -44,7 +44,18 @@ while [ $# -gt 0 ]; do
 done
 [ $# -ge 1 ] || { echo "usage: $0 [options] <level> [ENV=VAL ...]" >&2; exit 2; }
 LVL=$1; shift
-case ${LVL,,} in
+# D957 R16: stock macOS ships neither md5sum nor timeout. Fall back to md5 /
+# shasum, and to gtimeout or no wrapper (GE_QUITFRAME still ends the run).
+_md5() {
+    if command -v md5sum >/dev/null 2>&1; then md5sum "$1" | cut -c1-8
+    elif command -v md5 >/dev/null 2>&1; then md5 -q "$1" | cut -c1-8
+    else shasum "$1" | cut -c1-8; fi
+}
+TMO=()
+if command -v timeout >/dev/null 2>&1; then TMO=(timeout $((SECS + 90)))
+elif command -v gtimeout >/dev/null 2>&1; then TMO=(gtimeout $((SECS + 90))); fi
+# D957 R16: bash 3.2 (stock macOS) has no ${var,,}; tr is portable.
+case $(printf '%s' "$LVL" | tr '[:upper:]' '[:lower:]') in
     dam) LVL=33;; facility) LVL=34;; runway) LVL=35;; surface1) LVL=36;;
     bunker1) LVL=09;; silo) LVL=20;; frigate) LVL=26;; surface2) LVL=43;;
     bunker2) LVL=27;; statue) LVL=22;; archives) LVL=24;; streets) LVL=29;;
@@ -89,7 +100,7 @@ if [ "$GSCOPE" = 1 ]; then
 fi
 {
     echo "level=$LVL secs=$SECS script=$SCRIPT gamescope=$GSCOPE exe=$EXE"
-    echo "binary md5=$(md5sum "$EXE" | cut -c1-8)"
+    echo "binary md5=$(_md5 "$EXE")"
     echo "extra env: $*"
     echo "GE_INPUTSCRIPT=$INPUT"
 } > "$OUT/run.txt"
@@ -103,7 +114,7 @@ if [ -n "$REC" ]; then
         echo "level=$LVL"
         echo "secs=$SECS"
         echo "seed=${GE_RSEED:-0123456789abcdef}"
-        echo "binary_md5=$(md5sum "$EXE" | cut -c1-8)"
+        echo "binary_md5=$(_md5 "$EXE")"
         echo "recorded=$(date +%Y-%m-%dT%H:%M:%S)"
         echo "script=none"
     } > "$REC.meta"
@@ -114,7 +125,7 @@ if [ -n "$DUMP" ]; then
 fi
 echo "input env: ${IENV[*]}" >> "$OUT/run.txt"
 env GE_QUITFRAME=$((SECS * 60)) "${IENV[@]}" "$@" \
-    timeout $((SECS + 90)) "${CMD[@]}" > "$OUT/stdout.txt" 2>&1
+    ${TMO[@]+"${TMO[@]}"} "${CMD[@]}" > "$OUT/stdout.txt" 2>&1
 RC=$?
 echo "exit=$RC" >> "$OUT/run.txt"
 
