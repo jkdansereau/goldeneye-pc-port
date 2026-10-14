@@ -193,7 +193,8 @@ cp tools_pc/d43_emit.py tools_pc/d69_emit.py tools_pc/d88_emit.py tools_pc/d88_p
 cp scripts/filelist.u.csv "$PREP/vendor/scripts/"
 cp assets/obseg/file_resource_table.inc.c "$PREP/vendor/assets/obseg/"
 # BSD cp has no --parents; cpio -pdm recreates the relative paths.
-find assets -iname 'modelfileheader.inc.c' -print | cpio -pdm "$PREP/vendor" 2>/dev/null
+# D957: cpio refuses to extract through a symlinked destination (/tmp -> /private/tmp on macOS), so hand it the physical path.
+find assets -iname 'modelfileheader.inc.c' -print | cpio -pdm "$(cd "$PREP/vendor" && pwd -P)" 2>/dev/null
 nmh="$(find "$PREP/vendor/assets" -iname 'modelfileheader.inc.c' | wc -l | tr -d ' ')"
 echo "    + prepare-assets/ (emit scripts + $nmh model headers)"
 [ "$nmh" -gt 400 ] || { echo "error: prepare-assets vendored only $nmh model headers - expected ~512" >&2; exit 1; }
