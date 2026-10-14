@@ -270,7 +270,12 @@ stage_workdir() {
   cp "$ROOT/data/ge007.$ROMID.z64" "$d/data/" &&
   cp -r "$ROOT/data/pccg-$ROMID" "$ROOT/data/pcmodels-$ROMID" "$d/data/" &&
   cp "$CANON_EEP" "$d/data/ge007.eep" &&
-  printf '[Window]\nWidth = 640\nHeight = 480\n' > "$d/data/ge007.ini"
+  # Video.DeckPresetApplied: the D283 Steam Deck preset would otherwise switch
+  # a fresh ini to fullscreen 1280x800 on a Deck, and no frame would compare.
+  printf '[Window]\nWidth = 640\nHeight = 480\n[Video]\nDeckPresetApplied = 1\n' > "$d/data/ge007.ini" &&
+  # VERIFY_INI_EXTRA: extra ini lines for an option-specific gate (D578:
+  # '[Video]\nFpsCap = 120\nVSync = 0'); the goldens are captured without it.
+  { [ -z "${VERIFY_INI_EXTRA:-}" ] || printf '%b\n' "$VERIFY_INI_EXTRA" >> "$d/data/ge007.ini"; }
 }
 # EXIT only (D534): INT/TERM just exit, which fires EXIT.
 CUR_CAPDIR=""
@@ -407,9 +412,13 @@ except Exception:
           # golden's frame stems don't line up with this run's --dump window
           # (goldens are captured at GOLDEN_DUMP; a
           # sweep using a different stride has nothing to compare against
-          # rather than a real regression). Only exit 1 is a verdict fail.
+          # rather than a real regression). exit 3 = a frame was captured at a
+          # different size than its golden (e.g. the Deck dumping 1280x800
+          # against 640x480 goldens): nothing was compared, so it is a fail,
+          # never a pass. Exits 1 and 3 are verdict fails.
           case "$fexit" in
             1) status=REGRESSION; note="framediff vs $gdir" ;;
+            3) status=REGRESSION; note="frame size differs from golden $gdir (not compared)" ;;
             2) note="golden frame stems don't match --dump window ($dump) for $gdir" ;;
           esac
           local tolpct; tolpct=$(golden_tolpct_for "$name")

@@ -18,10 +18,17 @@ void gfx_sdl_make_context_current(void);
 void gfx_sdl_release_context(void);
 /* D344: finish queued GL work and unbind the context (render thread, quit). */
 void gfx_sdl_park_for_exit(void);
+/* D632: delete the GL context + window (host thread, exit, render parked). */
+void gfx_sdl_teardown_for_exit(void);
 
 /* Refresh the cached drawable size after a window resize (called by the
  * host thread's event pump). */
 void gfx_sdl_update_cached_size(void);
+
+/* D578: display refresh rate (Hz) of the window; poll on the host thread,
+ * read anywhere. 0 = unknown. */
+void gfx_sdl_poll_refresh_rate(void);
+int gfx_sdl_get_refresh_rate(void);
 
 #ifdef __cplusplus
 }

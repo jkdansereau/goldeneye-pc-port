@@ -9,6 +9,9 @@
 #include "gfx_screen_config.h"
 #include "input.h"
 #include "ge007_icon.h"
+#if defined(__APPLE__)
+#include <OpenGL/OpenGL.h>   /* D952: CGL swap interval */
+#endif
 
 extern "C" void videoRequestQuit(const char *why);   // port/src/video.c (D344)
 extern "C" void inputRequestRescan(void);   // port/src/input.c (D450)
@@ -18,6 +21,34 @@ static SDL_GLContext ctx;
 static SDL_Renderer* renderer;
 static int sdl_to_lus_table[512];
 static bool vsync_enabled = true;
+
+/* D952: macOS swap interval through CGL, not SDL. SDL3's Cocoa GL VSync makes
+ * SDL_GL_SwapWindow wait, with no timeout, for a tick from the CVDisplayLink it
+ * starts when the context is created. On some first launches of a never-seen
+ * binary that display link never starts (no CVDisplayLink thread in the hung
+ * process), so the first swap blocks forever: no frame, a black window. SDL's
+ * own interval stays 0 (its swap never waits) and CGL's kCGLCPSwapInterval does
+ * the VSync inside flushBuffer, as SDL2 did on macOS. Must be called with the
+ * context current (both callers are: init on the host thread, live config on
+ * the render thread). */
+#if defined(__APPLE__)
+static int s_cglSwapInterval = 0;
+static bool gfx_sdl_apply_swap_interval(int interval) {
+    SDL_GL_SetSwapInterval(0);
+    CGLContextObj cgl = CGLGetCurrentContext();
+    GLint v = interval ? 1 : 0;
+    if (!cgl || CGLSetParameter(cgl, kCGLCPSwapInterval, &v) != kCGLNoError) {
+        return false;
+    }
+    s_cglSwapInterval = v;
+    {
+        GLint back = -1;
+        CGLGetParameter(cgl, kCGLCPSwapInterval, &back);
+        sysLogPrintf(LOG_INFO, "SDL: swap interval %d via CGL (read back %d)", (int)v, (int)back);
+    }
+    return true;
+}
+#endif
 // OTRTODO: These are redundant. Info can be queried from SDL.
 static int window_width = DESIRED_SCREEN_WIDTH;
 static int window_height = DESIRED_SCREEN_HEIGHT;
@@ -61,8 +92,24 @@ static void gfx_sdl_set_fullscreen_flag(int32_t mode) {
     }
 }
 
+/* D639: set once a resolution is picked explicitly (gfx_sdl_set_closest_resolution). */
+static bool exclusive_mode_chosen = false;
+
 static void set_fullscreen(bool on, bool call_callback) {
     fullscreen_state = on;
+    /* D639: exclusive fullscreen switches the monitor to the window's display
+     * mode; with none set, SDL derives it from the current WINDOW size, so a
+     * 1440x1080 window asked the monitor for ~1440x1080 instead of its desktop
+     * resolution (seen with NVIDIA "OpenGL present method = Prefer native").
+     * Unless a resolution was picked explicitly, use the desktop mode of the
+     * display the window is on. */
+    if (on && fullscreen_flag == SDL_WINDOW_FULLSCREEN && !exclusive_mode_chosen) {
+        SDL_DisplayMode dm;
+        const int disp = SDL_GetWindowDisplayIndex(wnd);
+        if (SDL_GetDesktopDisplayMode(disp >= 0 ? disp : 0, &dm) == 0 && dm.w > 0 && dm.h > 0) {
+            SDL_SetWindowDisplayMode(wnd, &dm);
+        }
+    }
     SDL_SetWindowFullscreen(wnd, on ? fullscreen_flag : 0);
     if (call_callback && on_fullscreen_changed_callback) {
         on_fullscreen_changed_callback(on);
@@ -86,6 +133,16 @@ static void gfx_sdl_get_active_window_refresh_rate(uint32_t* refresh_rate) {
     *refresh_rate = mode.refresh_rate;
 }
 
+// D581 (#151): SDL lists the OS primary display first (X11 RandR primary,
+// Windows MONITORINFOF_PRIMARY, macOS main display), so display 0 IS the
+// primary. The original bug was centring with display 0's size as absolute
+// coordinates, ignoring its position; callers now use its global bounds.
+// Not "the display containing (0,0)": on X11 the primary can sit right of a
+// secondary at the origin (the #151 layout; verified on KDE X11, 2026-10-13).
+static int primary_display_index() {
+    return 0;
+}
+
 static void gfx_sdl_init(const struct GfxWindowInitSettings *set) {
     window_width = set->width;
     window_height = set->height;
@@ -94,11 +151,15 @@ static void gfx_sdl_init(const struct GfxWindowInitSettings *set) {
     if (!set->allow_hidpi) {
         // HiDPI control, if available
         SDL_SetHint(SDL_HINT_VIDEO_HIGHDPI_DISABLED, "1");
-#if defined(PLATFORM_WIN32) && defined(SDL_HINT_WINDOWS_DPI_AWARENESS)
-        // if HiDPI is disabled, declare ourselves DPI aware to get 1:1 window size on Windows
-        SDL_SetHint(SDL_HINT_WINDOWS_DPI_AWARENESS, "permonitor");
-#endif
     }
+#endif
+#if defined(_WIN32) && defined(SDL_HINT_WINDOWS_DPI_AWARENESS)   /* PD used PLATFORM_WIN32, never defined here */
+    // Always declare per-monitor DPI awareness on Windows so the window and
+    // fullscreen surfaces are 1:1 with physical pixels. Without it, a scaled
+    // display (e.g. 3840x2160 at 125%) hands the game a 3072x1728 surface and
+    // stretches it (soft picture) -- this used to be set only when HiDPI was
+    // disabled. Width/Height in the ini are physical pixels either way.
+    SDL_SetHint(SDL_HINT_WINDOWS_DPI_AWARENESS, "permonitorv2");
 #endif
 
     // D566: the port never takes text input, so never ask for an on-screen
@@ -116,7 +177,7 @@ static void gfx_sdl_init(const struct GfxWindowInitSettings *set) {
     // behaviour, and 4:3 so the pointer maps onto the render with no letterbox.
     if (window_width <= 0 || window_height <= 0) {
         SDL_DisplayMode dm;
-        if (SDL_GetDesktopDisplayMode(0, &dm) == 0 && dm.w > 0 && dm.h > 0) {
+        if (SDL_GetDesktopDisplayMode(primary_display_index(), &dm) == 0 && dm.w > 0 && dm.h > 0) {
             int maxw = (int)(dm.w * 0.85);
             int maxh = (int)(dm.h * 0.85);
             if (maxw * 3 > maxh * 4) { window_height = maxh; window_width = maxh * 4 / 3; }
@@ -142,10 +203,15 @@ static void gfx_sdl_init(const struct GfxWindowInitSettings *set) {
     }
 
     if (set->centered) {
-        SDL_DisplayMode mode = {};
-        SDL_GetCurrentDisplayMode(0, &mode);
-        posX = mode.w / 2 - window_width / 2;
-        posY = mode.h / 2 - window_height / 2;
+        // centre on the primary display, in global desktop coordinates
+        SDL_Rect b = { 0, 0, 0, 0 };
+        if (SDL_GetDisplayBounds(primary_display_index(), &b) != 0 || b.w <= 0 || b.h <= 0) {
+            SDL_DisplayMode mode = {};
+            SDL_GetCurrentDisplayMode(0, &mode);
+            b.x = 0; b.y = 0; b.w = mode.w; b.h = mode.h;
+        }
+        posX = b.x + b.w / 2 - window_width / 2;
+        posY = b.y + b.h / 2 - window_height / 2;
     }
 
     if (set->fullscreen_is_exclusive) {
@@ -232,7 +298,11 @@ static void gfx_sdl_init(const struct GfxWindowInitSettings *set) {
     }
 
     SDL_GL_MakeCurrent(wnd, ctx);
+#if defined(__APPLE__)
+    gfx_sdl_apply_swap_interval(1);   /* D952 */
+#else
     SDL_GL_SetSwapInterval(1);
+#endif
 
     // D550: window / taskbar icon = the project mark (generated by
     // tools_pc/make_icon.py into ge007_icon.h; R,G,B,A byte order per
@@ -309,16 +379,24 @@ static void get_centered_positions_native(int32_t width, int32_t height, int32_t
     const int disp_idx = SDL_GetWindowDisplayIndex(wnd);
     SDL_DisplayMode mode = {};
     SDL_GetDesktopDisplayMode(disp_idx, &mode);
-    *posX = mode.w / 2 - width / 2;
-    *posY = mode.h / 2 - height / 2;
+    SDL_Rect b = { 0, 0, 0, 0 };   /* D581: the display's desktop offset */
+    if (disp_idx < 0 || SDL_GetDisplayBounds(disp_idx, &b) != 0) { b.x = 0; b.y = 0; }
+    *posX = b.x + mode.w / 2 - width / 2;
+    *posY = b.y + mode.h / 2 - height / 2;
 }
 
 static void gfx_sdl_get_centered_positions(int32_t width, int32_t height, int32_t *posX, int32_t *posY) {
     const int disp_idx = SDL_GetWindowDisplayIndex(wnd);
-    SDL_DisplayMode mode = {};
-    SDL_GetCurrentDisplayMode(disp_idx, &mode);
-    *posX = mode.w / 2 - width / 2;
-    *posY = mode.h / 2 - height / 2;
+    /* D581: centre on the window's display in global coordinates (its bounds
+     * carry the desktop offset; the mode size alone lands on the leftmost). */
+    SDL_Rect b = { 0, 0, 0, 0 };
+    if (disp_idx < 0 || SDL_GetDisplayBounds(disp_idx, &b) != 0 || b.w <= 0 || b.h <= 0) {
+        SDL_DisplayMode mode = {};
+        SDL_GetCurrentDisplayMode(disp_idx < 0 ? 0 : disp_idx, &mode);
+        b.x = 0; b.y = 0; b.w = mode.w; b.h = mode.h;
+    }
+    *posX = b.x + b.w / 2 - width / 2;
+    *posY = b.y + b.h / 2 - height / 2;
 }
 
 static void gfx_sdl_set_closest_resolution(int32_t width, int32_t height, bool should_center) {
@@ -326,6 +404,7 @@ static void gfx_sdl_set_closest_resolution(int32_t width, int32_t height, bool s
     const int disp_idx = SDL_GetWindowDisplayIndex(wnd);
     SDL_DisplayMode closest = {};
     if (SDL_GetClosestDisplayMode(disp_idx, &mode, &closest)) {
+        exclusive_mode_chosen = true;   /* D639: an explicit pick wins over the desktop mode */
         SDL_SetWindowDisplayMode(wnd, &closest);
         SDL_SetWindowSize(wnd, closest.w, closest.h);
         if (should_center) {
@@ -348,6 +427,12 @@ static void gfx_sdl_get_dimensions(uint32_t* width, uint32_t* height, int32_t* p
 }
 
 static void gfx_sdl_handle_events(void) {
+#if defined(__APPLE__)
+    /* AppKit requires event polling on the process main thread. The host
+     * loop in videoPumpEvents owns the complete SDL queue, so the scheduler
+     * render thread must not call SDL_PollEvent on macOS. */
+    return;
+#else
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
         switch (event.type) {
@@ -402,6 +487,7 @@ static void gfx_sdl_handle_events(void) {
                 break;
         }
     }
+#endif
 }
 
 /* The window/context are created on the host main thread, but the game's
@@ -431,6 +517,25 @@ extern "C" void gfx_sdl_park_for_exit(void) {
     }
 }
 
+/* D632: host thread, at exit, after the render thread has parked (context
+ * unbound everywhere, GPU drained by gfx_sdl_park_for_exit). Delete the GL
+ * context and the window while the process is still alive, so the driver
+ * retires its hardware queues through the normal path. Left alone, they are
+ * destroyed by the kernel inside process teardown (DXGPROCESS::Destroy ->
+ * DXGCONTEXT::DestroyContext -> VidSchTerminateHwQueue), which is exactly
+ * where the 0x119 bugcheck of 2026-10-10 fired (minidump, HAGS on). */
+extern "C" void gfx_sdl_teardown_for_exit(void) {
+    if (ctx) {
+        SDL_GL_MakeCurrent(NULL, NULL);   // host never holds it after init; harmless
+        SDL_GL_DeleteContext(ctx);
+        ctx = NULL;
+    }
+    if (wnd) {
+        SDL_DestroyWindow(wnd);
+        wnd = NULL;
+    }
+}
+
 /* Release the GL context from the calling (host main) thread. WGL only allows
  * a context to be current on one thread at a time, and while another thread
  * still holds it, wglMakeContextCurrent fails with "The requested resource is
@@ -445,6 +550,21 @@ extern "C" void gfx_sdl_release_context(void) {
 /* The host thread owns SDL event pumping (see videoPumpEvents); when it sees
  * a window resize it calls this to refresh the cached drawable size that
  * fast3d uses for scaling. */
+/* D578: refresh rate of the window's display, polled on the host thread
+ * (SDL video calls belong there) and read by the render thread. 0 = unknown. */
+static SDL_atomic_t s_refresh_hz;
+
+extern "C" void gfx_sdl_poll_refresh_rate(void) {
+    SDL_DisplayMode mode;
+    const int idx = wnd ? SDL_GetWindowDisplayIndex(wnd) : -1;
+    const int hz = (idx >= 0 && SDL_GetCurrentDisplayMode(idx, &mode) == 0) ? mode.refresh_rate : 0;
+    SDL_AtomicSet(&s_refresh_hz, hz);
+}
+
+extern "C" int gfx_sdl_get_refresh_rate(void) {
+    return SDL_AtomicGet(&s_refresh_hz);
+}
+
 extern "C" void gfx_sdl_update_cached_size(void) {
     if (wnd) {
         SDL_GL_GetDrawableSize(wnd, &window_width, &window_height);
@@ -546,11 +666,19 @@ static void gfx_sdl_set_window_title(const char *title) {
 }
 
 static int gfx_sdl_get_swap_interval(void) {
+#if defined(__APPLE__)
+    return s_cglSwapInterval;   /* D952 */
+#else
     return SDL_GL_GetSwapInterval();
+#endif
 }
 
 static bool gfx_sdl_set_swap_interval(int interval) {
+#if defined(__APPLE__)
+    const bool success = gfx_sdl_apply_swap_interval(interval);   /* D952 */
+#else
     const bool success = SDL_GL_SetSwapInterval(interval) >= 0;
+#endif
     vsync_enabled = success && (interval != 0);
     if (!success) {
         sysLogPrintf(LOG_WARNING, "SDL: failed to set vsync %d: %s", interval, SDL_GetError());
