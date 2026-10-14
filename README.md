@@ -375,4 +375,4 @@ is covered by [`NOTICE`](NOTICE), not by that license.
 
 ---
 
-*v0.6.0 · 2026-10-13 · <a href="https://github.com/jkdansereau/goldeneye-pc-port/releases">Releases</a>*
+*v0.6.0 · 2026-10-14 · <a href="https://github.com/jkdansereau/goldeneye-pc-port/releases">Releases</a>*

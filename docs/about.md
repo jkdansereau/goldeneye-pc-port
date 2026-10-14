@@ -16,7 +16,7 @@ description: Release history, how the GoldenEye 007 PC port was made, how it wor
 
 The full notes for each version are on the [Releases page](https://github.com/jkdansereau/goldeneye-pc-port/releases).
 
-- **2026-10-13** — **v0.6.0** ([release notes](https://github.com/jkdansereau/goldeneye-pc-port/releases/tag/v0.6.0)):
+- **2026-10-14** — **v0.6.0** ([release notes](https://github.com/jkdansereau/goldeneye-pc-port/releases/tag/v0.6.0)):
   - **Frame rates above 60.** `Video.FpsCap` now offers 90, 120, 144, 165 and
     240, and an **Auto** setting (the new default on fresh installs) that
     matches your display's refresh rate, up to 240. Frames between game ticks are blended from the
