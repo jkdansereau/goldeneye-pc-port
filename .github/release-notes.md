@@ -77,6 +77,8 @@ The [user guide](https://github.com/jkdansereau/goldeneye-pc-port/blob/v0.6.0/do
 - The Cradle catwalk shadow flicker, and stale pixels beside the widescreen picture on front-end screens.
 - Sound and text pointer checks that rejected valid pointers (#108, with italoarruda).
 - The Linux/macOS update check failing on a large response.
+- Importing an emulator save now confirms its backup was fully written before it replaces your save, and writes the converted save to a temporary file first, so a full disk can no longer leave you without a good copy.
+- If the audio device can't be reopened (a headset unplugged, for instance), the game keeps trying every two seconds instead of staying silent until restart.
 - F10 slider labels being cut off at HUD scale 150.
 
 ### Changed
