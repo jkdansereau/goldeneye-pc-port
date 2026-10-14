@@ -86,7 +86,9 @@ sed -e "s|@VERSION@|${VERSION}|g" \
 cp NOTICE  "$OUT/licenses/NOTICE"
 cp LICENSE "$OUT/licenses/LICENSE-port-MIT.txt"
 [ -f port/fast3d/LICENSE.txt ] && cp port/fast3d/LICENSE.txt "$OUT/licenses/LICENSE-fast3d.txt"
-for l in SDL2 zlib gcc-libs libwinpthread mingw-w64; do
+# D957 R18: the MSYS2 package names are libwinpthread / winpthreads and
+# mingw-w64-libraries / mingw-w64-crt (the bare `mingw-w64` never existed).
+for l in SDL2 zlib gcc-libs libwinpthread winpthreads mingw-w64 mingw-w64-libraries mingw-w64-crt; do
   [ -d "$MINGW/share/licenses/$l" ] && cp -r "$MINGW/share/licenses/$l" "$OUT/licenses/$l"
 done
 # Some MSYS2 installs (CI's) have no share/licenses dir for gcc-libs or SDL2;
@@ -105,13 +107,14 @@ if [ ! -d "$OUT/licenses/zlib" ]; then   # D957 R18: in-tree fallback, as for SD
   mkdir -p "$OUT/licenses/zlib"
   cp tools_pc/dist/ZLIB-LICENSE.txt "$OUT/licenses/zlib/LICENSE.txt"
 fi
-# D957 R18: libwinpthread and mingw-w64 have no in-tree fallback. Say so loudly
-# rather than ship a download that silently lacks a bundled library's text.
-for l in libwinpthread mingw-w64; do
-  if [ ! -d "$OUT/licenses/$l" ]; then
-    echo "WARNING: no license text for bundled '$l' (no \$MINGW/share/licenses/$l); check the package before release" >&2
-  fi
-done
+# D957 R18: libwinpthread and the mingw-w64 runtime have no in-tree fallback.
+# Say so loudly rather than ship a download that silently lacks their texts.
+if [ ! -d "$OUT/licenses/libwinpthread" ] && [ ! -d "$OUT/licenses/winpthreads" ]; then
+  echo "WARNING: no license text for the bundled libwinpthread (checked $MINGW/share/licenses/{libwinpthread,winpthreads}); check the package before release" >&2
+fi
+if ! ls -d "$OUT"/licenses/mingw-w64* >/dev/null 2>&1; then
+  echo "WARNING: no mingw-w64 runtime license text (checked $MINGW/share/licenses/mingw-w64*); check the package before release" >&2
+fi
 
 # --- save converter (D492): emulator .eep <-> port .eep, stdlib-only -----
 mkdir -p "$OUT/tools"
