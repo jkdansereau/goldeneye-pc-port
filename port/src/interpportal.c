@@ -163,13 +163,28 @@ typedef struct IpSchedTask {        /* mirror of OSScTask (src/sched.h) up to `l
 
 extern s32 getPlayerCount(void);
 extern PropRecord *g_OnScreenPropList[];
+extern u8 *g_VtxBuffers[3];
+extern u8 g_GfxActiveBufferIndex;
+
+/* D956: this frame's half of the vtx/matrix pool (dyn.c). boss.c swaps the
+ * halves before it sends the task, so the frame just built used the other. */
+static uintptr_t s_objPoolLo, s_objPoolHi;
 
 /* D955: add one model instance to the snapshot. */
 static void ip_obj_add(IpSnap *s, Model *m, PropRecord *prop, int group, int group_is_rigid)
 {
     IpObjInst *o;
+    uintptr_t rp;
     int i;
     if (m == NULL || m->render_pos == NULL || m->obj == NULL || m->obj->numMatrices <= 0) {
+        return;
+    }
+    /* D956: render_pos is only written when the model is drawn; an on-screen
+     * prop that was not drawn this frame (Surface 1's exit fade) keeps stale
+     * slot contents, which the renderer would read as matrices (Deck crash,
+     * address = float bits). Keep only blocks inside this frame's half. */
+    rp = (uintptr_t) m->render_pos;
+    if (rp < s_objPoolLo || rp + (uintptr_t) m->obj->numMatrices * sizeof(Mtx) > s_objPoolHi) {
         return;
     }
     for (i = 0; i < s->obj_n; i++) {
@@ -212,7 +227,10 @@ static void ip_snapshot_objs(IpSnap *s)
 {
     int i, k, group = 0;
     struct player *p = g_CurrentPlayer;
+    const int half = g_GfxActiveBufferIndex ^ 1;
     s->obj_n = 0;
+    s_objPoolLo = (uintptr_t) g_VtxBuffers[half];
+    s_objPoolHi = (uintptr_t) g_VtxBuffers[half + 1];
     s->origin[0] = p->current_model_pos.f[0];
     s->origin[1] = p->current_model_pos.f[1];
     s->origin[2] = p->current_model_pos.f[2];

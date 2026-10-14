@@ -2663,6 +2663,10 @@ static bool gfx_obj_plausible(const float a[4][4], const float b[4][4], float* s
 static void gfx_obj_frame_begin(void) {
     s_obj.clear();
     s_obj_frame = false;
+    if (interp_obj_off()) {   /* D956: the kill switch must not read render_pos either */
+        s_obj_have_prev = false;
+        return;
+    }
     const IpObjInst* in = nullptr;
     float origin[3];
     unsigned serial = 0;

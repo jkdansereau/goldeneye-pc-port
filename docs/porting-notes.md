@@ -2020,3 +2020,31 @@ GE loads two projections per view: `field_10E0` = perspective * lookat for rooms
 ## D46. GE models are matrix-skinned; every view matrix is relative to the current room's origin (D955)
 
 Chrs and objects load per-joint matrices from `model->render_pos` through segment 3 (`gSPSegment(3, render_pos)` in `subdraw`); the vertices are the model file's shared static arrays, so per-object identity lives in the matrix block, not in vertex buffers (interpolate matrices, keyed by (Model*, joint); never by draw ordinal, which shifts with LOD, weapons, hats and decals). Those matrices have the camera baked in, and every view matrix (rooms, props, the lookat in `field_10E0`) is relative to `current_model_pos`, the current ROOM's origin, which jumps at a room change: anything that compares matrices across ticks must rebase by the camera delta and treat a room change as a discontinuity.
+
+## D47. A pointer the game thread snapshots for the render worker must be proven fresh, not just in range (D956, D957)
+
+`model->render_pos` is written only when the model is drawn; an on-screen prop that was not drawn this frame keeps old slot contents (D956: the Deck crashed decoding float bits as an address). "Points into this frame's half of the dyn pool" is necessary but not sufficient: the halves alternate, so a block last drawn an even number of frames ago passes and now holds unrelated data. Prefer render-side proof (the frame's DL actually loaded that block) over game flags such as `PROPFLAG_ONSCREEN`, and treat non-finite floats from such a block as untrusted (NaN passes every `<`/`>` gate).
+
+## D48. GE prop child lists are newest-first: walk `->prev` (D957)
+
+`chrpropReparent` (`chrprop.c`) makes `host->child` the newest child and chains older siblings through `prev`; the head's `next` is NULL. Every game walk uses `child = child->prev` (`propobj.c:1021`). A port-layer walk with `->next` sees only the newest child.
+
+## D49. Kill switches guard the first read, and hot-path probes cache their getenv (D956, D957)
+
+`GE_INTERPOBJ_OFF` skipped the blend but still decoded `render_pos`, so it would not have avoided the D956 crash: check a switch before the first read of the data it guards. A debug probe's `getenv()` inside `import_texture()` (runs on every texture change) recreates the D250 ~50% render-thread cost: cache it in a static, and grep new `getenv(` calls in `port/fast3d` before each release.
+
+## D50. Port tables filled by a per-frame render hook need a valid flag and a reset (D957)
+
+If game code reads a port-side table that a render-time hook fills (D466's room table, read by AI in `propsTick`, which runs before `bgLevelRender`), the first tick after a level load or a live toggle reads the previous contents. Give the table a valid flag, reset it on level load and on activation, and fall back to the game's own value until the first store.
+
+## D51. Convert-then-overwrite must prove the backup before touching the original (D957)
+
+A save converter that writes `x.bak` and then truncates `x` must check the backup write and close (disk full, permissions) and should write the result to a temp file and rename it, so no failure leaves zero good copies.
+
+## D52. A shared N64 fallback macro is identity only where the original was a plain cast (D957)
+
+`#define PORT_N64PTR(T, x) ((T *)(x))` in a file's `#else` keeps the N64 build byte-identical only at sites that were already plain casts. Replacing `PHYS_TO_K0(x)` (or any other conversion) with it silently changes the N64 build (D957 R12, `texSelect`). When a game line needs a different PC expression, `#ifdef PORT` the line and keep the original in `#else`. Related: build every "is this mapped" test from the same base-aware constants the mapping used (`CART_HOST`, not `CART_BASE`), and give target-side scripts a stated list of required POSIX tools (stock macOS has no `timeout` or `md5sum` and ships bash 3.2).
+
+## D53. Dropping a per-frame clear makes every render target's lifetime your problem (D957)
+
+D579 removed the port's per-frame color clear to match persistent N64 VRAM. That is only correct while the targets really persist: FBOs reallocated on resize / fullscreen / MSAA change (`glTexImage2D(..., NULL)`) and the default framebuffer after a swap hold undefined contents. Clear once after every (re)allocation. Related: helpers that return one static buffer (`sysResolvePath`) must not be called from more than one thread; and agent role files rot like code, so grep them when a probe family is retired.
