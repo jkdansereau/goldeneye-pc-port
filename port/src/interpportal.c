@@ -147,11 +147,17 @@ typedef struct {
     float origin[3];
     unsigned obj_serial;
     unsigned obj_seq;                     /* D958: seqlock over cam_* / obj*: odd while the game thread writes */
+    unsigned snap_seq;                    /* D965 (P5): seqlock over the portal part (dl .. d_bbox) */
 } IpSnap;
+
+/* D965 (P5): the portal part of a slot is everything before cam_ok; the
+ * render thread replays from a private copy of it (interpPortalPassBegin). */
+#define IP_SNAP_PORTAL_BYTES __builtin_offsetof(IpSnap, cam_ok)   /* the N64 include path shadows <stddef.h> */
 
 static IpSnap s_ring[RP_SLOTS];
 static int s_ringNext;
 static const IpSnap *S;             /* snapshot of the frame being drawn (render thread) */
+static IpSnap s_snapCopy;           /* D965: render-thread copy of S's portal part */
 static const IpSnap *SC;            /* D954: same frame, camera matrices (valid or not for the replay) */
 static unsigned s_snapSerial;
 static unsigned s_objSerial;        /* D955: one per sent frame (cam snapshot) */
@@ -334,7 +340,19 @@ static void ip_snapshot_cam_body(IpSnap *s, const void *dl)
     ip_snapshot_objs(s);
 }
 
+static void ip_snapshot_body(IpSnap *s, const void *dl);
+/* D965 (P5): same seqlock as D958's ip_snapshot_cam, over the portal part:
+ * the slot is rewritten when the same display list comes back while a late
+ * interpolated pass may still be replaying it. */
 static void ip_snapshot(IpSnap *s, const void *dl)
+{
+    __atomic_store_n(&s->snap_seq, s->snap_seq + 1, __ATOMIC_RELAXED);   /* odd */
+    __atomic_thread_fence(__ATOMIC_RELEASE);
+    ip_snapshot_body(s, dl);
+    __atomic_store_n(&s->snap_seq, s->snap_seq + 1, __ATOMIC_RELEASE);   /* even */
+}
+
+static void ip_snapshot_body(IpSnap *s, const void *dl)
 {
     struct player *p = g_CurrentPlayer;
     int i, n;
@@ -1307,7 +1325,19 @@ void interpPortalPassBegin(const void *dl)
     S = NULL;
     SC = NULL;
     for (i = 0; i < RP_SLOTS; i++) {
-        if (s_ring[i].valid && s_ring[i].dl == dl) { S = &s_ring[i]; break; }
+        const IpSnap *src = &s_ring[i];
+        unsigned seq;
+        if (!src->valid || src->dl != dl) { continue; }
+        /* D965 (P5): replay from a consistent private copy; a slot being
+         * rewritten right now counts as no snapshot for this pass. */
+        seq = __atomic_load_n(&src->snap_seq, __ATOMIC_ACQUIRE);
+        if (seq & 1) { break; }
+        memcpy(&s_snapCopy, src, IP_SNAP_PORTAL_BYTES);
+        __atomic_thread_fence(__ATOMIC_ACQUIRE);
+        if (__atomic_load_n(&src->snap_seq, __ATOMIC_RELAXED) == seq && s_snapCopy.valid && s_snapCopy.dl == dl) {
+            S = &s_snapCopy;
+        }
+        break;
     }
     for (i = 0; i < RP_SLOTS; i++) {
         if (s_ring[i].cam_ok && s_ring[i].dl == dl) { SC = &s_ring[i]; break; }

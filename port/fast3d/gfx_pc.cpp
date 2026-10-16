@@ -798,6 +798,15 @@ static bool gfx_texture_cache_lookup(int i, const TextureCacheKey& key) {
     if (gfx_texture_cache.map.size() >= TEXTURE_CACHE_MAX_SIZE) {
         // Remove the texture that was least recently used
         it = gfx_texture_cache.lru.front().it;
+        /* D965 (P9): the other tile may still be bound to the node being
+         * erased; drop that binding (as gfx_texture_cache_delete does) so the
+         * next draw re-imports instead of reading a freed node. */
+        for (int j = 0; j < 2; j++) {
+            if (rendering_state.textures[j] == &*it) {
+                rendering_state.textures[j] = nullptr;
+                rdp.textures_changed[j] = true;
+            }
+        }
         gfx_texture_cache.free_texture_ids.push_back(it->second.texture_id);
         gfx_texture_cache.map.erase(it);
         gfx_texture_cache.lru.pop_front();

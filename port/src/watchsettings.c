@@ -26,6 +26,7 @@ extern void musicTrack1ApplySeqpVol(u16 volume);
 extern u16 musicTrack1GetVolume(void);
 extern u16 get_mTrack2Vol(void);
 extern void fileBuildWriteNewSave(u32 folder);
+extern s32 fileGetSaveFlagDoReset_any_folder(void);
 extern void set_cur_player_look_vertical_inverted(u32 value);
 extern int inputControlScheme(void);   /* D513: 0 Modern, 1 Original */
 extern int inputPadLookInvert(void);   /* D645 */
@@ -670,7 +671,13 @@ void watchSettingsGameTick(void)
          * and default to it. (D442 removed the old boot-time BLANKSAVEDATA
          * patch, so a fresh eeprom does reach this.)
          * frontFolder() re-checks, so an explicit chooser pick is respected. */
-        if (!stageActive() && frontFolder() < FOLDER1) {
+        /* D965 (P6): saves[] is only read from the EEPROM by the legal
+         * screen's fileValidateSaves(); before that it is all zero (no folder
+         * valid, none flagged for reset) and the build below can do nothing
+         * ("unavailable"). After the read every invalid folder carries the
+         * reset flag, which is also what fileBuildWriteNewSave() needs, so
+         * wait for it instead of spending the one-shot early. */
+        if (!stageActive() && frontFolder() < FOLDER1 && fileGetSaveFlagDoReset_any_folder() >= 0) {
             static int wsAutoInitTried = 0;
             if (!wsAutoInitTried) {
                 wsAutoInitTried = 1;
