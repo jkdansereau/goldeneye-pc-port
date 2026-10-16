@@ -22264,4 +22264,6 @@ Three items logged during the v0.6.0 review and playtest (ROADMAP section 8) tha
 
 **P9 (latent, texture cache).** `gfx_texture_cache_lookup`'s LRU eviction erased the front node without checking whether the other tile was still bound to it; a draw before that tile's next import read the freed node. The eviction now clears such a binding and marks the tile changed (as `gfx_texture_cache_delete` does). Pending draws are already flushed before any import, so the texture id reuse stays safe.
 
-**Verification (Windows).** Builds clean; `settings_cycle.sh` PASS; `verify.sh` bunker1 / dam PASS; levelbench above. Deck / Mac / Linux not yet run on this build.
+**Verification (Windows).** Builds clean; `settings_cycle.sh` PASS; `verify.sh` bunker1 / dam PASS; levelbench above.
+
+**Steam Deck (Game Mode via deckrunner, 90 Hz, release-recipe build of f6ec2a7d, md5 1cbde847; now also the maintainer's shortcut binary).** Settings cycle PASS; Surface 1 / Bunker 1 fight / Bunker 1 100 s replay / Dam / Facility / Jungle turn / Cradle all rc 0, orderly quit, no crash log; every portal summary `nosnap 0` (34 windows); gaps over 20 ms only in the replay (4, 2 dropped slots, as on the D963 build). The Bunker 1 fight showed 9 gaps of 12-20 ms (D963 build: 0), none over 20 ms, 0 dropped. Slow-frame counts were far lower than the D963 Deck run (warm shader cache in the test folder), so not attributed to these fixes. X220: settings cycle PASS (interpolation not engaged there).
