@@ -1372,18 +1372,34 @@ extern "C" void gfx_opengl_interp_store(int slot, uint32_t width, uint32_t heigh
     }
     if (width != s_islot_tw[slot] || height != s_islot_th[slot]) {
         /* D583: each slot is sized on its first store at a new window size, so
-         * slots a mode never uses (5-8 below 240 Hz) never take VRAM. */
-        GLint prevTex = 0;
-        glGetIntegerv(GL_TEXTURE_BINDING_2D, &prevTex);   /* fast3d caches its bindings */
-        glBindTexture(GL_TEXTURE_2D, s_islot_tex[slot]);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, (GLsizei)width, (GLsizei)height, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-        glBindFramebuffer(GL_FRAMEBUFFER, s_islot_fbo[slot]);
-        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, s_islot_tex[slot], 0);
-        glBindTexture(GL_TEXTURE_2D, (GLuint)prevTex);
-        s_islot_tw[slot] = width;
-        s_islot_th[slot] = height;
+         * slots a mode never uses (5-8 below 240 Hz) never take VRAM.
+         * D962: a 120 Hz tick fills 2 slots and keeps up to 2 more waiting, so
+         * create and clear slots 0-3 together on the first store at a size.
+         * A 32 MB texture at 4K first touched by the first present stalled it
+         * ~80 ms at every level start. */
+        const int first = (slot < 4) ? 0 : slot;
+        const int last = (slot < 4) ? 3 : slot;
+        for (int k = first; k <= last; k++) {
+            if (width == s_islot_tw[k] && height == s_islot_th[k]) {
+                continue;
+            }
+            GLint prevTex = 0;
+            glGetIntegerv(GL_TEXTURE_BINDING_2D, &prevTex);   /* fast3d caches its bindings */
+            glBindTexture(GL_TEXTURE_2D, s_islot_tex[k]);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, (GLsizei)width, (GLsizei)height, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+            glBindFramebuffer(GL_FRAMEBUFFER, s_islot_fbo[k]);
+            glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, s_islot_tex[k], 0);
+            if (k != slot) {
+                glDisable(GL_SCISSOR_TEST);
+                glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+                glClear(GL_COLOR_BUFFER_BIT);   /* commit the storage now */
+            }
+            glBindTexture(GL_TEXTURE_2D, (GLuint)prevTex);
+            s_islot_tw[k] = width;
+            s_islot_th[k] = height;
+        }
     }
     s_islot_w = width;
     s_islot_h = height;
