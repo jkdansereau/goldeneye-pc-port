@@ -35,7 +35,7 @@ while [ $# -gt 0 ]; do
 done
 [ -d "$DIR/data" ] || { echo "no data/ in $DIR"; exit 2; }
 if [ -z "$EXE" ]; then
-    for c in ge007.x86_64.exe ge007.x86_64 ge007.arm64; do [ -f "$DIR/$c" ] && { EXE=$c; break; }; done
+    for c in ge007.x86_64.exe ge007.x86_64 ge007.aarch64 ge007.arm64; do [ -f "$DIR/$c" ] && { EXE=$c; break; }; done
 fi
 [ -n "$EXE" ] && [ -f "$DIR/$EXE" ] || { echo "no game binary in $DIR"; exit 2; }
 PY=$(command -v python3 || command -v python) || { echo "python not found"; exit 2; }
