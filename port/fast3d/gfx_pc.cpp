@@ -364,10 +364,28 @@ extern "C" void gfx_tick_counts(unsigned* batches, unsigned* tris, unsigned* tex
     s_tick_batches = s_tick_tris = s_tick_texloads = s_tick_texmiss = s_tick_dynbytes = 0;
     s_tick_texns = 0;
 }
+/* D958: GL cost counters live in gfx_opengl.cpp; import hitches (>2 ms) are tallied here. */
+extern "C" void gfx_gl_tick_counts(unsigned* shN, unsigned* shUs, unsigned* upN, unsigned* upUs);
+extern "C" unsigned gfx_gl_upload_serial(unsigned* w, unsigned* h);
+static unsigned s_tick_bigimpN = 0, s_tick_bigimpMaxUs = 0, s_tick_bigimpW = 0, s_tick_bigimpH = 0;
+extern "C" void gfx_tick_counts2(unsigned* shN, unsigned* shUs, unsigned* upN, unsigned* upUs,
+                                 unsigned* bigImpN, unsigned* bigImpUs, unsigned* bigImpW, unsigned* bigImpH) {
+    gfx_gl_tick_counts(shN, shUs, upN, upUs);
+    *bigImpN = s_tick_bigimpN; *bigImpUs = s_tick_bigimpMaxUs; *bigImpW = s_tick_bigimpW; *bigImpH = s_tick_bigimpH;
+    s_tick_bigimpN = s_tick_bigimpMaxUs = s_tick_bigimpW = s_tick_bigimpH = 0;
+}
 struct TickTexTimer {   /* D583 SLOW line: time inside import_texture (all exits) */
     std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
+    unsigned w0 = 0, h0 = 0, up0 = gfx_gl_upload_serial(&w0, &h0);
     ~TickTexTimer() {
-        s_tick_texns += (uint64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count();
+        const uint64_t ns = (uint64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count();
+        s_tick_texns += ns;
+        if (ns > 2000000) {   /* D958: >2 ms import; size = last upload made inside this import (0x0 if none) */
+            unsigned w, h, us = (unsigned)(ns / 1000);
+            const bool up = gfx_gl_upload_serial(&w, &h) != up0;
+            s_tick_bigimpN++;
+            if (us > s_tick_bigimpMaxUs) { s_tick_bigimpMaxUs = us; s_tick_bigimpW = up ? w : 0; s_tick_bigimpH = up ? h : 0; }
+        }
     }
 };
 
@@ -2027,7 +2045,8 @@ static float interp_fast_turn_deg(void) {
  * kept as the large-turn backstop; this supersedes it for moderate turns.
  *
  * Default ON; GE_INTERPFALLBACK_OFF=1 disables it (pre-fix behaviour, for A/B).
- * Threshold GE_INTERPFALLBACK_DEG (default 1.5 deg PER TICK, alpha-normalised).
+ * Thresholds are PER TICK, alpha-normalised: GE_INTERPFALLBACK_DEG (softening,
+ * off by default since D958, below) and GE_INTERPFALLBACK_HARD (exact).
  *
  * Alpha-normalisation (cap-fb run 1): comparing the raw blended-vs-exact
  * offset to a fixed threshold is pacing-sensitive -- the present lands at a
@@ -2036,6 +2055,14 @@ static float interp_fast_turn_deg(void) {
  * threshold fired only intermittently on a ~2.5 deg/tick turn (holes kept
  * showing on the ON segment, frames 3519+). Dividing by (1-alpha) makes the
  * threshold mean the per-tick view turn, pacing-independent. */
+/* D958: turn softening (alphas pulled toward 1 above GE_INTERPFALLBACK_DEG)
+ * is off by default: its uneven in-between spacing (e.g. 0.75 / 1.0) showed as
+ * a double image while turning at 120 Hz (maintainer playtest), and the REACH
+ * test now handles the undrawn-room holes it was hiding (Dam turn A/B: 643
+ * softened frames -> 15 exact, 0 REACH skipped, 0 flicker hits).
+ * GE_INTERPFALLBACK_DEG=1.5 restores it; the exact fallback above
+ * GE_INTERPFALLBACK_HARD is unchanged. */
+#define INTERP_SOFT_DEG_DEFAULT 1000.0f
 static int interp_fallback_on(void) {
     static int on = -1;
     if (on < 0) {
@@ -2281,7 +2308,7 @@ static void gfx_interp_matrix_body(float matrix[4][4], bool proj, bool load) {
                      * fully exact only above the hard limit (the larger of
                      * the fast-turn gate and GE_INTERPFALLBACK_HARD). The
                      * old 6 deg cliff was the real turn-exact trigger. */
-                    const float softDeg = GE_ENVF("GE_INTERPFALLBACK_DEG", 1.5f);
+                    const float softDeg = GE_ENVF("GE_INTERPFALLBACK_DEG", INTERP_SOFT_DEG_DEFAULT);
                     const float hardLim = fmaxf(interp_fast_turn_deg(), GE_ENVF("GE_INTERPFALLBACK_HARD", 8.0f));
                     if (tickDeg > hardLim) {
                         s_interp_fast = true;
@@ -2318,9 +2345,9 @@ static void gfx_interp_matrix_body(float matrix[4][4], bool proj, bool load) {
             /* D578 (tunnel holes, step d): total blended-vs-exact offset on
              * the projection (the camera turn the modelview gate cannot see).
              * Normalised by (1-alpha) it is the per-tick view turn, pacing-
-             * independent. Hysteresis (cap-fb2 -> cap-fb3): the fallback
-             * engages at GE_INTERPFALLBACK_DEG (default 1.5 deg/tick) and
-             * releases only below 0.5, so a turn stays in exact presents for
+             * independent. Hysteresis (cap-fb2 -> cap-fb3): the exact fallback
+             * engages at GE_INTERPFALLBACK_HARD and releases only below 70% of
+             * it (see the two-level note below), so a turn stays in exact presents for
              * its whole duration -- the engage/disengage boundary cannot
              * alternate widened-blended / exact frames mid-turn (the distant
              * flicker of cap-fb2), and the far-clip corner-cut cannot show
@@ -2339,12 +2366,12 @@ static void gfx_interp_matrix_body(float matrix[4][4], bool proj, bool load) {
             }
             /* Two-level (D578 follow-up, Deck 90 Hz: 9-64% of frames went
              * exact on ordinary stick turns): between GE_INTERPFALLBACK_DEG
-             * (1.5) and GE_INTERPFALLBACK_HARD (default 8 deg/tick, a genuine
+             * (was 1.5; off by default since D958) and GE_INTERPFALLBACK_HARD (default 8 deg/tick, a genuine
              * cut/flick) the frame is re-run with its alphas pulled toward 1
              * so the blended offset equals the threshold-level offset that
              * showed no holes (still moves smoothly, just less of the step);
              * only above HARD (hysteresis release at 70%) go fully exact. */
-            const float softDeg = GE_ENVF("GE_INTERPFALLBACK_DEG", 1.5f);
+            const float softDeg = GE_ENVF("GE_INTERPFALLBACK_DEG", INTERP_SOFT_DEG_DEFAULT);
             const float hardDeg = GE_ENVF("GE_INTERPFALLBACK_HARD", 8.0f);
             if (perTick > hardDeg) {
                 s_fb_engaged = true;
@@ -2432,6 +2459,7 @@ static float s_pcam_P[4][4];                 /* frame's plain perspective, decod
 static float s_pcam_fix[4][4];               /* P * R^-1 * Rb */
 static float s_pcam_unfixed[4][4];           /* what the last corrected load would have been */
 static int s_pcam_conv = 0;                  /* 0 unchecked, 1 ok, -1 failed (disabled) */
+static int s_pcam_fail = 0;                  /* failed convention checks since the last re-arm (D958 P10) */
 static unsigned s_pcam_cnt_pass = 0, s_pcam_cnt_load = 0, s_pcam_cnt_nosnap = 0, s_pcam_cnt_gun = 0;
 static float s_pcam_deg_sum = 0.0f, s_pcam_deg_max = 0.0f;
 
@@ -2545,7 +2573,6 @@ static void gfx_pcam_arm(void) {
                  fabsf(L[3][3] - 1.0f) < 1e-2f;
             /* D957 R5: one bad frame (a stale snapshot) must not disable the
              * feature for the run; give up only after 8 failed checks. */
-            static int s_pcam_fail = 0;
             if (ok || ++s_pcam_fail >= 8 || s_pcam_fail == 1) {
                 sysLogPrintf(LOG_NOTE, "D954 prop camera: convention check %s (R*P^-1 last column %.4g %.4g %.4g %.4g)",
                              ok ? "ok" : (s_pcam_fail >= 8 ? "FAILED -> disabled" : "failed, will retry"),
@@ -2567,7 +2594,7 @@ static void gfx_pcam_arm(void) {
     float Rb[4][4];
     memcpy(Rb, R, sizeof(Rb));
     gfx_interp_matrix(Rb, true, true);
-    if (s_interp_alpha >= 1.0f || !memcmp(Rb, R, sizeof(Rb))) {
+    if (s_interp_alpha >= 1.0f || !gfx_mat4_finite(Rb) || !memcmp(Rb, R, sizeof(Rb))) {   /* D958: NaN-blind memcmp */
         return;   /* exact pass (or no partner): nothing to correct */
     }
     float tmp[4][4];
@@ -3960,6 +3987,22 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
     }
     if (use_blur) {
         cc_options |= (uint64_t)SHADER_OPT_BLUR;
+    }
+    /* D958: a cut-out (CVG_X_ALPHA) pass that writes depth must not leave
+     * half-transparent pixels in the depth buffer: where two billboards (the
+     * Surface trees) overlap, the nearer one's faint fringe/mip pixels wrote
+     * depth but showed almost nothing, so the farther one was cut by an
+     * invisible strip. Keep texels >= 0.5 as opaque, discard the rest.
+     * GE_TEXEDGE_ZOPAQUE=0 restores the D266 behaviour for A/B. */
+    {
+        static int zo = -1;
+        if (zo < 0) {
+            const char* e = getenv("GE_TEXEDGE_ZOPAQUE");
+            zo = (e != nullptr && e[0] == '0') ? 0 : 1;
+        }
+        if (zo && texture_edge && depth_update && depth_test && !use_noise) {
+            cc_options |= (uint64_t)SHADER_OPT_ZUPD_EDGE;
+        }
     }
 
     // If we are not using alpha, clear the alpha components of the combiner as they have no effect
@@ -6554,6 +6597,12 @@ extern "C" void gfx_interp_reset(void) {
     s_fb_engaged = false;        /* D957 Q11 */
     s_obj_prev.clear();          /* D957 Q7: D955 pose history */
     s_obj_have_prev = false;
+    /* D958 P10: the D954 convention-disable is a circuit breaker, not a
+     * process-lifetime latch: retry the 8-check window after a reset. */
+    if (s_pcam_conv < 0) {
+        s_pcam_conv = 0;
+    }
+    s_pcam_fail = 0;
 }
 
 /* Draw one game frame `n` times; pass i blends its matrices at alphas[i]
@@ -6924,7 +6973,7 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n, int ba
         }
     }
     {
-        const float softDeg = GE_ENVF("GE_INTERPFALLBACK_DEG", 1.5f);
+        const float softDeg = GE_ENVF("GE_INTERPFALLBACK_DEG", INTERP_SOFT_DEG_DEFAULT);
         s_interp_next_req = s_interp_turn_max > softDeg ? softDeg / s_interp_turn_max : 1.0f;
     }
     s_interp_hid_n = 0;

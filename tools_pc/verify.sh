@@ -310,6 +310,7 @@ run_one() {
     [ -n "$quitframe" ] && export GE_QUITFRAME="$quitframe"
     [ -n "$script" ] && export GE_INPUTSCRIPT="$script"
     export GE_RSEED="$GOLDEN_SEED"
+    unset GE_DETERM GE_DETERM_TRACE   # D958: goldens assume default wall-clock timing (Dam phase re-base)
     export GE_FAKE_DECK=0   # the D283 Deck preset forces 1280x800 fullscreen over the pinned ini
     exec "$EXE" "-level_$num" ) >"$capdir/run.log" 2>&1 &
   local gamepid=$!

@@ -68,6 +68,7 @@ extern int gfx_interp_body_runs(void);
 extern void gfx_interp_trigger_counts(unsigned* turn, unsigned* clamp, unsigned* set, unsigned* room);
 extern int gfx_interp_tick(Gfx *commands, const float *alphas, int n, int base);
 extern void gfx_tick_counts(unsigned *batches, unsigned *tris, unsigned *texloads, unsigned *texmiss, unsigned *dynbytes, unsigned *texus);   /* D583 SLOW line */
+extern void gfx_tick_counts2(unsigned *shN, unsigned *shUs, unsigned *upN, unsigned *upUs, unsigned *bigN, unsigned *bigUs, unsigned *bigW, unsigned *bigH);   /* D958 */
 extern void videoSyncSplitScreen(void); /* D416 */
 
 /* ------------------------------------------------------------------------ */
@@ -309,6 +310,7 @@ static void portHeartbeatCheck(void)
 static void *portTickThread(void *arg)
 {
     (void)arg;
+    sysThreadRaisePriority("tick", 2);   /* D959 */
     for (;;) {
         /* GE_DETERM (§D117, M-52 2nd attempt): retrace generation lives in
          * osRecvMesg() now (see there) -- synchronous with the sole
@@ -421,6 +423,10 @@ static void *portThreadWrapper(void *arg)
         for (;;) sysSleep(1000000);
         return NULL;
     }
+    /* D959: scheduler (2), main (3), audio (4); not rmon / crash. */
+    if (pt->id == 2) sysThreadRaisePriority("sched", 1);
+    else if (pt->id == 3) sysThreadRaisePriority("main", 1);
+    else if (pt->id == 4) sysThreadRaisePriority("audio", 1);
 
     pt->entry(pt->arg);
     imThreadExitRelease();   /* D152: don't leak an OS_IM_NONE section on exit */
@@ -1695,6 +1701,8 @@ static void portRenderGfxTaskInterp(Gfx *dl, uint64_t viUs, int hz)
     s_qLen += filled;
     unsigned tkB = 0, tkT = 0, tkX = 0, tkM = 0, tkD = 0, tkU = 0;
     gfx_tick_counts(&tkB, &tkT, &tkX, &tkM, &tkD, &tkU);
+    unsigned tkShN = 0, tkShUs = 0, tkUpN = 0, tkUpUs = 0, tkBigN = 0, tkBigUs = 0, tkBigW = 0, tkBigH = 0;
+    gfx_tick_counts2(&tkShN, &tkShUs, &tkUpN, &tkUpUs, &tkBigN, &tkBigUs, &tkBigW, &tkBigH);   /* D958: shader/upload/slow-import cost */
     if (filled > 0) {
         /* Capped: a shader prewarm or level-load frame (50-100 ms) is not a
          * draw time, and learning it held ~40 ms of latency for seconds. */
@@ -1704,9 +1712,10 @@ static void portRenderGfxTaskInterp(Gfx *dl, uint64_t viUs, int hz)
              * (dS > 1 tick, a large submit delay) or slow to draw here. */
             static int s_slowLog = 0;
             if (s_slowLog++ < 300)
-                sysLogPrintf(LOG_NOTE, "D583 SLOW frame %d: dS %lld us, submit delay %lld us (game %lld, blocked by us %lld, pickup %lld), draw %.0f us (%d passes, %u batches, %u tris, %u texture lookups: %u misses, %u dyn-hash bytes, %u us in import)",
+                sysLogPrintf(LOG_NOTE, "D583 SLOW frame %d: dS %lld us, submit delay %lld us (game %lld, blocked by us %lld, pickup %lld), draw %.0f us (%d passes, %u batches, %u tris, %u texture lookups: %u misses, %u dyn-hash bytes, %u us in import), shaders %u (%u us), uploads %u (%u us), slow imports %u (max %u us %ux%u)",
                              g_framesRendered + 1, (long long)(S - s_ipPrevS), (long long)(A - S), (long long)gameUs,
-                             (long long)blockUs, (long long)pickUs, drew, gfx_interp_body_runs(), tkB, tkT, tkX, tkM, tkD, tkU);
+                             (long long)blockUs, (long long)pickUs, drew, gfx_interp_body_runs(), tkB, tkT, tkX, tkM, tkD, tkU,
+                             tkShN, tkShUs, tkUpN, tkUpUs, tkBigN, tkBigUs, tkBigW, tkBigH);
         }
         if (drew > 0.4 * (double)tick) drew = 0.4 * (double)tick;
         s_ipDrawPk = drew > s_ipDrawPk ? drew : s_ipDrawPk - 0.05 * (s_ipDrawPk - drew);
@@ -1926,6 +1935,7 @@ static void portInterpPresentBeforeDraw(uint64_t viUs)
 static void *portRenderWorker(void *arg)
 {
     (void)arg;
+    sysThreadRaisePriority("render", 2);   /* D959 */
     for (;;) {
         int presentDue = 0;
         pthread_mutex_lock(&s_rwLock);

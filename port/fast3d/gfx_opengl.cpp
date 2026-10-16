@@ -6,8 +6,10 @@
 #include <map>
 #include <unordered_map>
 #include <vector>
+#include <algorithm>
 
 #include <SDL.h>
+#include <chrono>
 
 #ifndef _LANGUAGE_C
 #define _LANGUAGE_C
@@ -242,7 +244,24 @@ static void append_formula(char* buf, size_t* len, uint8_t c[2][4], bool do_sing
     }
 }
 
+/* D958: SLOW-line GL cost counters (shader build, texture upload), read + reset by gfx_tick_counts2(). */
+static unsigned s_gl_shN = 0, s_gl_upN = 0, s_gl_upW = 0, s_gl_upH = 0;
+static uint64_t s_gl_shNs = 0, s_gl_upNs = 0;
+struct GlCostTimer {
+    unsigned* n; uint64_t* ns; std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
+    GlCostTimer(unsigned* n_, uint64_t* ns_) : n(n_), ns(ns_) {}
+    ~GlCostTimer() { (*n)++; *ns += (uint64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count(); }
+};
+extern "C" void gfx_gl_tick_counts(unsigned* shN, unsigned* shUs, unsigned* upN, unsigned* upUs) {
+    static unsigned s_upN_last = 0;   /* s_gl_upN is a running count (import snapshots it): report the delta */
+    *shN = s_gl_shN; *shUs = (unsigned)(s_gl_shNs / 1000); *upN = s_gl_upN - s_upN_last; *upUs = (unsigned)(s_gl_upNs / 1000);
+    s_upN_last = s_gl_upN;
+    s_gl_shN = 0; s_gl_shNs = 0; s_gl_upNs = 0;
+}
+extern "C" unsigned gfx_gl_upload_serial(unsigned* w, unsigned* h) { *w = s_gl_upW; *h = s_gl_upH; return s_gl_upN; }
+
 static struct ShaderProgram* gfx_opengl_create_and_load_new_shader(uint64_t shader_id0, uint32_t shader_id1) {
+    GlCostTimer gl_cost_timer(&s_gl_shN, &s_gl_shNs);   /* D958 */
     struct CCFeatures cc_features = { 0 };
     gfx_cc_get_features(shader_id0, shader_id1, &cc_features);
 
@@ -558,6 +577,10 @@ static struct ShaderProgram* gfx_opengl_create_and_load_new_shader(uint64_t shad
         if (cc_features.opt_noise) {
             append_line(fs_buf, &fs_len,
                         "    if (texel.a < ((random(vec3(floor(gl_FragCoord.xy * noise_scale), float(frame_count))) + 1.0) / 2.0)) discard;");
+        } else if (cc_features.opt_zupd_edge) {
+            /* D958: depth-writing cut-out -> binary. */
+            append_line(fs_buf, &fs_len, "    if (texel.a < 0.5) discard;");
+            append_line(fs_buf, &fs_len, "    texel.a = 1.0;");
         } else if (cc_features.opt_alpha_threshold) {
             append_line(fs_buf, &fs_len, "    if (texel.a < 1.0 / 256.0) discard;");
         } else {
@@ -728,9 +751,46 @@ static void gfx_opengl_clear_shaders(void) {
     shader_program_pool.clear();
 }
 
+/* D958: texture names come from a pool generated in bulk. Single glGenTextures
+ * calls blocked for 20-86 ms a few times per level load on the NVIDIA driver
+ * (the next call took microseconds): the in-play hitches. The first request
+ * (boot / menu) generates enough for the whole texture cache, which recycles
+ * names through free_texture_ids. */
 static GLuint gfx_opengl_new_texture(void) {
-    GLuint ret;
-    glGenTextures(1, &ret);
+    static std::vector<GLuint> s_pool;
+    if (s_pool.empty()) {
+        static bool first = true;
+        const GLsizei n = first ? 1280 : 256;
+        const auto t0 = std::chrono::steady_clock::now();
+        s_pool.resize((size_t)n);
+        glGenTextures(n, s_pool.data());
+        /* A failed bulk call leaves zeros (binding 0 is legal: untextured, no
+         * error); fall back to single calls for those, say so once. */
+        int zeros = 0;
+        for (GLuint& name : s_pool) {
+            if (name == 0) {
+                zeros++;
+                glGenTextures(1, &name);
+            }
+        }
+        if (zeros > 0) {
+            static bool warned = false;
+            if (!warned) {
+                warned = true;
+                sysLogPrintf(LOG_WARNING, "D958: bulk glGenTextures returned %d zero names (GL error 0x%x); regenerated singly",
+                             zeros, (unsigned)glGetError());
+            }
+        }
+        const long long us =
+            (long long)std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count();
+        if (first || us > 2000) {
+            sysLogPrintf(LOG_NOTE, "D958: generated %d texture names in %lld us", (int)n, us);
+        }
+        first = false;
+        std::reverse(s_pool.begin(), s_pool.end());   /* hand out in ascending order */
+    }
+    const GLuint ret = s_pool.back();
+    s_pool.pop_back();
     return ret;
 }
 
@@ -746,6 +806,8 @@ static void gfx_opengl_select_texture(int tile, GLuint texture_id, bool linear_f
 }
 
 static void gfx_opengl_upload_texture(const uint8_t* rgba32_buf, uint32_t width, uint32_t height, bool gen_mipmaps) {
+    GlCostTimer gl_cost_timer(&s_gl_upN, &s_gl_upNs);   /* D958 */
+    s_gl_upW = width; s_gl_upH = height;
 #ifdef PORT
     /* GE_TEXDUMP: PPM-dump every uploaded texture (first N) for B2/D161 triage.
      * D250: this runs on every texture upload -- cache the getenv() like the
