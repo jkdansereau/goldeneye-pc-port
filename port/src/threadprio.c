@@ -16,7 +16,7 @@
  *   Linux    per-thread nice -10 / -5; needs RLIMIT_NICE or CAP_SYS_NICE,
  *            otherwise refused and logged (SteamOS / desktop default)
  *
- * GE_THREADPRIO=0 leaves every thread at the default (A/B).
+ * Off by default (D961); GE_THREADPRIO=1 turns it on.
  */
 
 #include "platform.h"
@@ -42,9 +42,12 @@ extern char *getenv(const char *name);
 
 void sysThreadRaisePriority(const char *role, int level)
 {
+    /* Opt-in (GE_THREADPRIO=1) since D961: the stalls this was written for
+     * were the unowned Windows timer resolution, fixed at the root in
+     * sysSleep(); the priority raise had no measured benefit and has not been
+     * run on Deck / Mac / Linux. */
     const char *e = getenv("GE_THREADPRIO");
-    if (e != NULL && e[0] == '0') {
-        sysLogPrintf(LOG_NOTE, "D959: GE_THREADPRIO=0, %s thread at default priority", role);
+    if (e == NULL || e[0] != '1') {
         return;
     }
 #if defined(PLATFORM_WINDOWS)

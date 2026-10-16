@@ -882,6 +882,8 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D957 | **v0.6.0 code review (2026-10-14): attached props walked the wrong way (R1), uncached getenv on every texture change (R2), stale-snapshot hardening (R3-R5); pass 2: D466 table reset (R7), save-import backup (R8), audio/shader-list/latent items (R9-R11); pass 3: N64-build edit in texSelect (R12), macOS cart check (R14), tooling/CI/licensing (R15-R18); pass 4: framebuffers not cleared after re-create (R21), shared path buffer (R23); review complete, quality items** — full `## D957` entry at file tail | OPEN (ROADMAP §8) |
 | D958 | **v0.6.0 Windows playtest: render-thread crash reading `render_pos = -1` (D956 pool gate overflowed), Surface tree billboard strip (depth-writing cut-out kept faint texels), hitch/ghosting data** — full `## D958` entry at file tail | FIX WRITTEN 2026-10-14 (port-only; maintainer replay owed) |
 | D959 | **Stutter / haze at 120 Hz under CPU load from another program:** render, tick and game threads ran at default scheduling priority; a late render pickup blocked the game thread and stretched the tick. Raised one step (Windows HIGHEST / ABOVE_NORMAL, macOS QoS user-interactive, Linux nice when permitted); `GE_THREADPRIO=0` A/B. | FIX WRITTEN 2026-10-15 (port-only; maintainer A/B owed) |
+| D960 | **Mid-frame shader compiles on a fresh install (8-45 ms hitches while playing):** the pre-warm list is built up per install, so every first-seen combiner compiled during play (Bunker playtest 2026-10-16: one 43 ms compile = dropped slots + stretched tick). A baked-in seed (`port/fast3d/shader_seed.inc`, the union of the sweep lists plus a ZUPD_EDGE twin) is merged into the pre-warm set. | FIXED 2026-10-16 (port-only) |
+| D961 | **120 fps slowdown / haze that alt-tab fixes (Windows):** the game never requested a timer resolution (SDL_Init VIDEO only, plain `Sleep`), so the tick thread, render worker and present spin loop slept 15.6 ms steps unless another program (browser, Discord) held the system timer at 1 ms. `sysSleep` now requests 1 ms (`timeBeginPeriod`), opts out of process power throttling, and sleeps on a high-resolution waitable timer. D959 thread priority becomes opt-in (`GE_THREADPRIO=1`). | FIXED 2026-10-16, maintainer: "mostly" smooth (port-only) |
 
 Phase 2 replaced the Phase-1 demo loop with the real `mainproc()` on real OS
 threads, compiled GE's real `src/sched.c`, and brought in PD's fast3d software
@@ -22195,3 +22197,17 @@ Maintainer, Deck, 90 fps (2026-10-13): guards and doors smooth.
 **Considered, not done.** A high-resolution waitable timer for the present wait: the wait already sleeps only to 2 ms before the present and then spins (`portRenderWorker`), so timer granularity is not the lever; priority is.
 
 **Verification.** Windows build links; Linux path `-fsyntax-only` clean with the CMake include path (WSL Ubuntu-24.04, gcc-14); macOS not compiled here. Owed: maintainer A/B with the LLM load (`GE_THREADPRIO=0` vs default, compare the cadence `>20` / dropped counts and the game-side pickup max), a Deck run (expect the "not permitted" line and unchanged behaviour), a macOS build.
+
+## D960
+
+**Symptom.** Bunker playtest 2026-10-16 (Windows, 120 Hz): frame 4027 spent 43 ms compiling one shader; the window around it shows dropped slots, 12-20 ms gaps and a stretched tick. The pre-warm list (`$S/ge007.shaders`) is per install, so a fresh install compiles each first-seen combiner mid-frame.
+
+**Fix.** `port/fast3d/shader_seed.inc`: every id seen in the accumulated sweep lists (60) plus the ZUPD_EDGE twin of the one other texture-edge combiner, merged into the pre-warm set in `gfx_shader_list_open`. With an empty list a start compiles 61 at load (70 ms in the load frame) and no combiner compiled during play in a 20 s Bunker run. Ids outside the seed still compile once and are remembered.
+
+## D961
+
+**Symptom.** Maintainer: slowdown and haze at 120 fps that alt-tab fixes. Log: render-worker pickup delays of 77-226 ms with game <2 ms, draw <1 ms, swap <3 ms (not a swap or draw cost).
+
+**Cause (code-verified, not timing-proven).** No `timeBeginPeriod` anywhere in `port/`, `SDL_Init(SDL_INIT_VIDEO)` only, `sysSleep` = `Sleep()`. `NtQueryTimerResolution` on the playtest machine read 1 ms current / 0.5 ms finest while the game ran, held by other programs; without one, `Sleep(1)` is 15.6 ms. The tick thread sleeps in <=4 ms chunks, the render worker and the present spin loop in 1 ms steps.
+
+**Fix.** `port/src/system.c`: `sysTimerInitOnce` (`timeBeginPeriod(1)`, `SetProcessInformation` ProcessPowerThrottling with EXECUTION_SPEED | IGNORE_TIMER_RESOLUTION cleared), `sysSleep` on a per-thread `CREATE_WAITABLE_TIMER_HIGH_RESOLUTION` timer with the old whole-ms rounding, `Sleep` fallback. D959 thread priority is now opt-in (`GE_THREADPRIO=1`): no measured benefit, never run on Deck/Mac/Linux. Maintainer after the build: "mostly" smooth; a small start-of-level stall remains (first present, 81 ms; not fixed).
