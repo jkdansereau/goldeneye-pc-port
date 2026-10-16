@@ -418,6 +418,11 @@ static int s_shader_list_state = 0; /* 0 = not opened, 1 = writable, -1 = disabl
 static std::string s_shader_list_path;
 static std::set<std::pair<uint64_t, uint32_t>> s_shader_list_known;
 
+/* D960: baked-in seed, so a fresh install does not compile each first-seen combiner mid-frame. */
+static const struct { uint64_t id0; uint32_t id1; } s_shader_seed[] = {
+#include "shader_seed.inc"
+};
+
 static bool gfx_shader_list_open(void) {
     if (s_shader_list_state == 0) {
         s_shader_list_state = -1;
@@ -448,6 +453,9 @@ static bool gfx_shader_list_open(void) {
             }
             fprintf(f, "%s\n", SHADERWARM_HEADER);
             fclose(f);
+        }
+        for (const auto& e : s_shader_seed) {
+            s_shader_list_known.insert(std::make_pair(e.id0, e.id1));
         }
         s_shader_list_state = 1;
     }
