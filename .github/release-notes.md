@@ -13,9 +13,9 @@
 
 ## Highlights
 
-- **Frame rates above 60.** Pick 90, 120, 144, 165 or 240, or **Auto** to match your display (up to 240). The game still runs at its original speed; the extra frames are blended between its ticks, for the camera, the level, the sky, and the guards, doors and objects moving in it. A rework of f1zz1ec0ke's #137.
+- **120 fps and beyond.** Pick 90, 120, 144, 165 or 240, or **Auto** to match your display (up to 240). The game still runs at its original speed; the extra frames are blended between its ticks, for the camera, the level, the sky, and the guards, doors and objects moving in it. A rework of f1zz1ec0ke's #137.
 - **macOS on Apple Silicon (experimental).** A new download for M1 and later Macs, based on danturn's #95. Tested on one M3 Mac so far; reports are welcome.
-- **Original controls are now original (#145, #149).** With *Control style* set to Original, your pad behaves as an N64 controller, and *Invert look* works in every original style.
+- **Original control style (#145, #149).** With *Control style* set to Original, your pad behaves as an N64 controller, and *Invert look* works in every original style.
 - **Fixes:** geometry vanishing up close (#150), the first launch opening on the wrong monitor (#151), the end-credits crash on Linux and macOS (#152) and a crash when a guard spawns with a hat (#153, #156).
 - **Also:** an optional mission timer (#144), the file-select crest fixed (#146), and a fix for a Windows blue screen on exit.
 
@@ -51,13 +51,13 @@ curl -L https://github.com/jkdansereau/goldeneye-pc-port/releases/download/v<ver
 
 Without Terminal: after macOS blocks the first launch, open System Settings → Privacy & Security and click **Open Anyway** next to the `ge007.aarch64` message.
 
-The [user guide](https://github.com/jkdansereau/goldeneye-pc-port/blob/v0.6.0/docs/user-guide.md) covers controls, settings, emulator saves and troubleshooting.
+The [user guide](https://github.com/jkdansereau/goldeneye-pc-port/blob/v<version>/docs/user-guide.md) covers controls, settings, emulator saves and troubleshooting.
 
 ## What's new
 
 ### Added
 
-- **Frame rate cap:** Auto, 90, 120, 144, 165 and 240 join 30 and 60 (F10 → *Video*). Auto is the default on fresh installs; an existing `ge007.ini` keeps its value. Above 60 the extra frames are blended between game ticks (no effect on a 60 Hz display): the camera, the level and the sky, and each guard, door and object along its own motion. This adds one tick of latency; a fast camera turn or a big change on screen shows a full frame instead. The *Original N64* display mode keeps 60.
+- **Frame rate cap:** Auto, 90, 120, 144, 165 and 240 join 30 and 60 (F10 → *Video*). Auto is the default on fresh installs; an existing `ge007.ini` keeps its value. Above 60, the extra frames are blended between game ticks: the camera, the level and the sky, and each guard, door and object along its own motion. This adds one tick of latency and has no effect on a 60 Hz display. A fast camera turn or a big change on screen shows a full frame instead. The *Original N64* display mode keeps 60.
 - **macOS Apple Silicon download** (experimental), plus source builds with Homebrew's GNU `gcc`.
 - **Original control style as an N64 controller:** every press sends the real N64 button in levels, menus, the watch and the tank. Default layout: South = A, West = B, right trigger = Z, left trigger / RB = R, LB = L, right stick = C-buttons. Each button can be moved per player in `ge007.ini` (`Input.N64Pad.A = a`, ...), and `Input.N64StickFeel` picks the N64's linear stick range.
 - **Mission timer** (#144): an optional always-visible timer, off by default.
@@ -69,7 +69,6 @@ The [user guide](https://github.com/jkdansereau/goldeneye-pc-port/blob/v0.6.0/do
 - With a wider *Field of view*, objects in fog (such as the windows on Surface) no longer flicker or vanish while you turn, and models keep their detail out to the normal distance.
 - The first launch opening on the wrong monitor (#151).
 - A crash during the end credits on Linux and macOS (#152).
-- macOS: a black window that never started the game when it was launched while the display was asleep.
 - A crash when a guard spawns wearing a hat (#153, #156).
 - The file-select crest drawing on a dark square (#146).
 - *Invert look* now works in every original control style and stays in sync with the watch's *Look up/down* (#145).
@@ -92,7 +91,7 @@ The [user guide](https://github.com/jkdansereau/goldeneye-pc-port/blob/v0.6.0/do
 
 | Issue | Workaround |
 |---|---|
-| On the Steam Deck at 90 fps, firefights in the centre of Bunker 1 and 2 can drop a few fps, and Jungle can feel slightly less smooth | Set the frame cap to 60 for those levels |
+| On the Steam Deck at 90 fps, firefights in the centre of Bunker 1 and 2 can drop several fps, and Jungle can feel slightly less smooth | Set the frame cap to 60 for those levels |
 | Cradle's turret explosions may draw wrongly | None yet |
 | On Windows, the picture can look hazy for a moment after alt-tabbing back | It settles on its own |
 | PAL and JP ROMs aren't supported yet | Use the US (NTSC-U) ROM |
@@ -102,7 +101,7 @@ The full list is the [known-issues table](https://github.com/jkdansereau/goldene
 
 ## Tested on
 
-The release downloads themselves, from a fresh folder with only the ROM: all 21 solo levels on Windows (at 120 fps), the Steam Deck (Desktop and Game Mode, at 90), macOS on Apple Silicon, and a 2011 Linux laptop with Intel HD 3000 graphics (at 60).
+Each download was tested from a fresh folder with only the ROM: a first launch, then all 21 solo levels, on Windows (120 fps), the Steam Deck (Desktop and Game Mode, 90 fps), macOS on Apple Silicon, and a Linux laptop with Intel HD 3000 graphics (60 fps).
 
 ## Thanks
 
@@ -119,4 +118,4 @@ gh attestation verify <file> --repo jkdansereau/goldeneye-pc-port         # buil
 
 ---
 
-Built on the [GoldenEye 007 decompilation](https://github.com/n64decomp/007) and modelled on the [Perfect Dark PC port](https://github.com/fgsfdsfgs/perfect_dark). A non-commercial fan project, not affiliated with any rights holder. Developed with AI coding agents directed by one maintainer; see [About the project](https://github.com/jkdansereau/goldeneye-pc-port/blob/v0.6.0/docs/about.md#how-it-was-made).
+Built on the [GoldenEye 007 decompilation](https://github.com/n64decomp/007) and modelled on the [Perfect Dark PC port](https://github.com/fgsfdsfgs/perfect_dark). A non-commercial fan project, not affiliated with any rights holder. Developed with AI coding agents directed by one maintainer; see [About the project](https://github.com/jkdansereau/goldeneye-pc-port/blob/v<version>/docs/about.md#how-it-was-made).

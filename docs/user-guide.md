@@ -35,36 +35,39 @@ controls, every setting and file, and fixes for common problems.
 | Start               | `Enter` / `Tab`          | Start         |
 | Options overlay     | `F10`                    | Select        |
 
-The keyboard defaults are a GEPD-style layout. The controller layout matches
-Rare's Xbox 1.1 (Jinx) button roles; the other Xbox styles (1.2 Christmas,
-1.3 Frost, 1.4 Elektra, which swap the stick roles) are selectable under
-*Controller* (pick a player first, then *Layout presets*). PlayStation and Nintendo controllers
-show their own button names in the menus.
+The keyboard defaults follow the GEPD layout. The controller layout matches the
+button roles of Rare's Xbox style 1.1 (Jinx). The other Xbox styles (1.2
+Christmas, 1.3 Frost and 1.4 Elektra, which swap the stick roles) are under
+*Controller*: pick a player first, then *Layout presets*. PlayStation and
+Nintendo controllers show their own button names in the menus.
 
-**Control style:** *Controller → Control style* (named after the watch's own
-setting, with **Extended**, after Perfect Dark's "Ext", for the port's controls) picks how the
-game's controller style (the watch's 1.1–1.4 selector) is treated. **Extended**
-(the default) keeps the port's feel and fixes the style itself, so the watch's
-selector has no effect. **Original** stops the port from touching the style:
-pick 1.1, 1.2, 1.3 or 1.4 on the watch (or in the multiplayer setup) and it
-behaves as on the N64, and the Controller page then offers the game's own
-styles ("Controller style", 1.1 Honey to 2.4 Goodhead, saved in the Bond file
-like the watch's) instead of the layout presets, which apply in Extended only. Buttons are passed
-through as the N64's buttons, so 1.3 and 1.4 move fire and aim exactly as the
-console does. The 2.x dual-controller styles run faithfully too: the game
-reads their second stick from the next controller slot, which the port does not
-map yet (a second pad assigned to that slot should provide it, untested), so with
-one pad pick a 1.x style. Saves made with earlier builds may hold 1.2 (the port wrote its
-forced style back into the save), so when you switch to the Original control style, pick
-your style on the watch once.
+**Control style** (*Controller → Control style*) decides what happens to the
+game's own controller style, the 1.1 to 1.4 selector on the watch.
 
-In the Original control style the pad is a strict virtual N64 controller in
-every context (stage, menus, watch, tank): each press sends the native N64
-button and the game decides what it means (so *B* uses a door or reloads, as
-on the console). Default layout, remappable per player in the ini
-(`Input.N64Pad.<Button>`, `Input.N64Pad2..4` for players 2-4; up to two pad
-buttons each) and with `Input.N64StickFeel` (1 = linear +/-80 stick with a
-small dead centre, 0 = the Extended deadzone):
+- **Extended** (the default) uses the port's layout. The watch's selector has
+  no effect.
+- **Original** leaves the style to the game. Pick 1.1, 1.2, 1.3 or 1.4 on the
+  watch (or in the multiplayer setup) and the pad behaves as it does on the
+  N64. The Controller page then lists the game's own styles (1.1 Honey to 2.4
+  Goodhead, saved in the Bond file like the watch's) instead of the layout
+  presets, which only apply in Extended.
+
+In Original, buttons are passed through as the N64's buttons, so 1.3 and 1.4
+move fire and aim the way the console does. The 2.x dual-controller styles work
+too, but the game reads their second stick from the next controller slot, which
+the port doesn't map yet. A second pad assigned to that slot should provide it
+(untested), so with one pad pick a 1.x style. Saves made with earlier builds
+may hold style 1.2, because the port used to write its forced style back into
+the save. When you switch to Original, pick your style on the watch once.
+
+In the Original control style your pad acts as a virtual N64 controller in
+every context (levels, menus, the watch and the tank). Each press sends the
+real N64 button and the game decides what it means, so *B* uses a door or
+reloads, as on the console. The default layout is below. You can remap it per
+player in the ini (`Input.N64Pad.<Button>`, and `Input.N64Pad2` to
+`Input.N64Pad4` for players 2 to 4, up to two pad buttons each).
+`Input.N64StickFeel` picks the stick range: 1 is a linear +/-80 range with a
+small dead centre, 0 uses the Extended deadzone.
 
 | Pad | N64 | Pad | N64 |
 |---|---|---|---|
@@ -74,16 +77,16 @@ small dead centre, 0 = the Extended deadzone):
 | Left trigger / RB | R | Start | Start |
 | LB | L | Back | PC options overlay |
 
-**Rebinding:** *Key Bindings* in the options overlay rebinds the
-keyboard and mouse (one list: movement, then actions). Controller buttons are
-rebindable per controller under *Controller* (pick a player first): set *Layout presets* to
-*Custom*, select an action and press a pad button (tap B or Esc to cancel,
-hold B to bind B itself, hold Back to clear; Y clears the selected slot).
-Each action takes up to two buttons. Menus always keep A/X accept and B/Y
+**Rebinding.** *Key Bindings* in the options overlay rebinds the keyboard and
+mouse (one list: movement, then actions). Controller buttons are rebound per
+controller under *Controller*: pick a player first, set *Layout presets* to
+*Custom*, select an action and press a pad button. Tap B or Esc to cancel, hold
+B to bind B itself, hold Back to clear, and Y clears the selected slot. Each
+action takes up to two buttons. Menus always keep A/X to accept and B/Y to
 cancel, so you can't lock yourself out. There is no warning yet when two
-actions share a button, and the Xbox release's "left stick aims the
-crosshair" and "D-pad copies the left stick" behaviors are not reproduced
-(here the right stick aims and the D-pad strafes, as on the N64).
+actions share a button. The Xbox release's "left stick aims the crosshair" and
+"D-pad copies the left stick" behaviors aren't reproduced: the right stick aims
+and the D-pad strafes, as on the N64.
 
 **Split-screen:** pick Multiplayer from the main menu. With one controller,
 keyboard/mouse is player 1 and the controller is player 2; with two or more
@@ -92,11 +95,10 @@ changes this). A controller unplugged mid-match keeps its player when
 plugged back in.
 
 **Options overlay with a controller** (also how it works on the Deck):
-**Select** opens it, the D-pad or left stick moves between rows and
-left/right adjusts the selected value, **A** opens a page or toggles a row,
+**Select** opens it. The D-pad or left stick moves between rows, and
+left/right adjusts the selected value. **A** opens a page or toggles a row,
 **B** goes back one page (and closes from the top), and **Start** (or Select
-again) closes. With a keyboard, use `F10`, the arrow keys, Enter and
-Backspace.
+again) closes. With a keyboard, use `F10`, the arrow keys, Enter and Backspace.
 
 
 ## Feature list
@@ -111,8 +113,8 @@ Backspace.
   between *Modern* and *Original N64* (it reads *Custom* once you edit a setting it covers),
   and *Aspect ratio → Original* shows the exact 4:3 frame.
 - **A steady 60 fps**, with VSync and a frame cap (30 or 60), including on
-  the low-end GPUs I test on.
-- **Frame rates above 60:** 90, 120, 144, 165 or 240 fps, or **Auto** to match
+  low-end GPUs.
+- **120 fps and up:** 90, 120, 144, 165 or 240 fps, or **Auto** to match
   your display (up to 240). Extra frames are blended between game ticks (the game still runs at
   its original rate), at the cost of one tick of latency. It has no effect on
   a 60 Hz display, and the *Original N64* preset keeps 60. See
@@ -225,9 +227,10 @@ To check which file you have, compute its SHA-1: on Windows,
 
 **Download:** `goldeneye-pc-port-<version>-macos-arm64.tar.gz` from the release
 page, for Apple Silicon (M1 or later), macOS 14 or newer. It bundles SDL2 and the
-C++ runtime, so Homebrew is not needed. The app is experimental and **not
+C++ runtime, so Homebrew is not needed. The build is experimental and **not
 signed with an Apple Developer ID or notarized**, so Gatekeeper blocks it when
-it comes from a download. Unpack it, then run `xattr -dr com.apple.quarantine <folder>` in Terminal once, before the first launch:
+it comes from a download. Unpack it, then run this once in Terminal before the
+first launch:
 
 ```sh
 xattr -dr com.apple.quarantine goldeneye-pc-port-<version>-macos-arm64
@@ -245,10 +248,10 @@ Privacy & Security, scroll down to the message about `ge007.aarch64` and click
 **Open Anyway** (macOS 15 removed the old right-click → Open bypass).
 
 Then set up `data/` with your ROM as in the package README and run
-`./ge007.aarch64` from that folder in Terminal. If you launch it first, the process
-stalls before the window appears (it never reached `main` in my test; that is
-most likely Gatekeeper, and clearing the flag afterwards did not unstick that
-copy), so re-extract the archive and clear the flag before launching. I have run
+`./ge007.aarch64` from that folder in Terminal. If you launch it before
+clearing the quarantine flag, it can hang before a window appears (most likely
+Gatekeeper), and clearing the flag afterwards doesn't fix that copy. In that
+case, extract the archive again, clear the flag and then launch. I have run
 the package on one M3 Mac only, so test reports (what Mac, what macOS, what
 happened) are very welcome.
 

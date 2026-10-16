@@ -17,7 +17,7 @@ description: Release history, how the GoldenEye 007 PC port was made, how it wor
 The full notes for each version are on the [Releases page](https://github.com/jkdansereau/goldeneye-pc-port/releases).
 
 - **2026-10-14** — **v0.6.0** ([release notes](https://github.com/jkdansereau/goldeneye-pc-port/releases/tag/v0.6.0)):
-  - **Frame rates above 60.** `Video.FpsCap` now offers 90, 120, 144, 165 and
+  - **120 fps and up.** `Video.FpsCap` now offers 90, 120, 144, 165 and
     240, and an **Auto** setting (the new default on fresh installs) that
     matches your display's refresh rate, up to 240. Frames between game ticks are blended from the
     previous and current frame; the game still simulates at its original
@@ -35,9 +35,8 @@ The full notes for each version are on the [Releases page](https://github.com/jk
     the first launch opening on the wrong monitor (#151), a crash in the end
     credits on Linux and macOS (#152), a crash when a guard spawns with a hat (#153, #156), a
     sound/text pointer check that rejected valid pointers (#108), a Cradle
-    catwalk shadow flicker, stale pixels beside the widescreen picture on
-    front-end screens, and a black window on macOS when the game was started
-    with the display asleep.
+    catwalk shadow flicker, and stale pixels beside the widescreen picture on
+    front-end screens.
   - **Original controls (#145, #149):** with *Control style* set to Original,
     a gamepad now behaves as an N64 controller (South = A, West = B, the game
     decides what each does), and *Invert look* works in every original style.
@@ -69,8 +68,8 @@ The full notes for each version are on the [Releases page](https://github.com/jk
   - **Fewer crashes and glitches:** a multiplayer crash with the crouched
     rifle, rockets passing through the ground, and broken geometry around
     Aztec's shuttle.
-  - **A steady 60 fps on low-end GPUs** (tested on an Intel HD 3000 laptop),
-    with lighter first-launch defaults on Atom/Celeron-class graphics.
+  - **Runs well on low-end GPUs**, with lighter first-launch defaults on
+    Atom/Celeron-class graphics.
   - **Emulator saves load directly:** copy a 1964 or Project64 save in as
     `data/ge007.eep` and it is converted on first launch.
   - Also: more audio, video and control settings (master volume, audio device,
@@ -90,15 +89,15 @@ The full notes for each version are on the [Releases page](https://github.com/jk
 
 ## Status in detail
 
-**Fully playable, with a small set of known caveats.** All 20 solo missions
-and the end-of-campaign credits load, render and run crash-free. For v0.6.0
-the release downloads themselves were tested on Windows, Steam Deck (Desktop
-and Game Mode), macOS on Apple Silicon and a 2011 Linux laptop: a fresh
-folder with only the ROM, a first launch, then all 21 solo levels. The new frame-rate path and the listed fixes were also checked by
-playing on Windows and the Steam Deck. The full campaign was last played end
-to end, at Agent difficulty on Windows, Linux and the Deck, for v0.4.0.
-Split-screen was played live in 2P on every multiplayer map and in 4P on
-Temple.
+**Fully playable, with a few known caveats.** All 20 solo missions and the
+end-of-campaign credits load, render and run without crashing. For v0.6.0 the
+release downloads themselves were tested on Windows, Steam Deck (Desktop and
+Game Mode), macOS on Apple Silicon and a 2011 Linux laptop, each from a fresh
+folder with only the ROM: a first launch, then all 21 solo levels. The new
+frame-rate path and the listed fixes were also checked by playing on Windows
+and the Steam Deck. The full campaign was last played end to end, at Agent
+difficulty on Windows, Linux and the Deck, for v0.4.0. Split-screen was played
+live in 2P on every multiplayer map and in 4P on Temple.
 
 **Known issues:** see the **[known-issues table](ROADMAP.md#known-issues)**
 (what you'll notice, impact, workarounds). The short version: NTSC-U ROMs
@@ -113,13 +112,14 @@ than other levels.
 > those are not repaired; if you used it on an older build, keep a backup of
 > `data/ge007.eep`.
 
-What a release installs (no networking unless you turn on the opt-in update check, which is off by default and makes one HTTPS request to GitHub per launch; no telemetry, no ROM or game assets)
-and how faithfully the port tracks the original game's logic:
-[Security](security.md) and [fidelity](fidelity.md) status.
-The binaries are not code-signed; from v0.5.0 on each release artifact also
-carries a GitHub build-provenance attestation you can check with
-`gh attestation verify <file> --repo jkdansereau/goldeneye-pc-port`
-(see [SECURITY.md](../.github/SECURITY.md)).
+For what a release installs and sends (no networking unless you turn on the
+update check, which is off by default and makes one HTTPS request to GitHub per
+launch; no telemetry; no ROM or game assets), and for how closely the port
+tracks the original game's logic, see [Security](security.md) and
+[Fidelity](fidelity.md). The binaries are not code-signed. From v0.5.0 on, each
+release file also carries a GitHub build-provenance attestation you can check
+with `gh attestation verify <file> --repo jkdansereau/goldeneye-pc-port` (see
+[SECURITY.md](../.github/SECURITY.md)).
 
 ## How it was made
 
@@ -175,24 +175,33 @@ models used, and the harnesses that drove them:
 ## How it works
 
 The game code in `src/` is the decompilation's, and its control flow is the
-reference we preserve. Everything that would touch N64 hardware is redirected into
-`port/`: a **software RSP** (`port/fast3d/`, adapted from the Perfect Dark
-port) that interprets the graphics command stream (the GBI display list)
-the game builds each frame and
-emits OpenGL, bypassing the RDP; libultra OS shims (`port/src/libultra.c`,
-game threads as real host threads) that let the game's own scheduler run,
-with the software RSP on its own render thread as the RSP was its own chip;
-and SDL2/OpenGL/filesystem backends for video, audio, input and storage.
-Every port change inside `src/` is gated behind `#ifdef PORT` and
-documented. They are few in kind, all narrow in scope: mechanical 32→64-bit
-pointer/struct fixes (the pointer-width transition touches many structs, so
-there are a lot of them), a few maintainer-approved timing fixes where
-per-frame N64 code ran too fast at the PC's 60 fps (for example sniper zoom
-and turret fire), the opt-in *All unlocked* hook, and env-gated diagnostic
-probes tied to the bug catalogue (off by default, no behavior change). Where it diverges from the Perfect Dark port: GoldenEye's N64
-serialized asset formats are converted in a separate step rather than
-fixed up at load time — on first start for a download, or by the offline
-Python converters in `tools_pc/` for a source build. Full detail:
+reference, so we keep it as it is. Everything that would touch N64 hardware is
+redirected into `port/`:
+
+- **A software RSP** (`port/fast3d/`, adapted from the Perfect Dark port). It
+  interprets the graphics command stream (the GBI display list) the game
+  builds each frame and emits OpenGL, bypassing the RDP. It runs on its own
+  render thread, as the RSP was its own chip.
+- **libultra OS shims** (`port/src/libultra.c`). The game's threads run as real
+  host threads, so the game's own scheduler works unchanged.
+- **SDL2, OpenGL and filesystem backends** for video, audio, input and
+  storage.
+
+Every port change inside `src/` is gated behind `#ifdef PORT` and documented.
+There are few kinds of change and each is narrow:
+
+- mechanical 32→64-bit pointer and struct fixes (there are many, because the
+  change in pointer width touches many structs);
+- a few maintainer-approved timing fixes where per-frame N64 code ran too fast
+  at the PC's 60 fps (for example sniper zoom and turret fire);
+- the opt-in *All unlocked* hook;
+- environment-variable diagnostic probes tied to the bug catalogue (off by
+  default, no behavior change).
+
+Where it differs from the Perfect Dark port: GoldenEye's serialized N64 asset
+formats are converted in a separate step rather than fixed up at load time.
+That step runs on first start for a download, or through the offline Python
+converters in `tools_pc/` for a source build. Full detail:
 [`docs/internals.md`](internals.md) and
 [`docs/porting-notes.md`](porting-notes.md).
 

@@ -37,6 +37,11 @@ for accepted versions and hashes.
 > high host base (`PORT_ADDR_BASE`, set automatically); Windows and Linux builds
 > are unaffected. The x86_64 macOS path (Julio C. Rocha, #88) is still in the
 > tree but was never verified on Intel hardware.
+>
+> A download's minimum macOS version is the highest `minos` among the
+> libraries it bundles; `package-macos.sh` measures it and writes it into the
+> download's README. CI builds on macOS 14, so releases say "macOS 14 or
+> newer". A local build on a newer macOS reports that version instead.
 
 | Need | Windows (MSYS2 MINGW64) | Debian/Ubuntu | macOS (Homebrew) |
 |------|------------------------|---------------|------------------|

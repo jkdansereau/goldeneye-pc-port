@@ -469,6 +469,8 @@ D954,FIXED,"Doors and guards flicker at 90 fps, not at 60:","FIXED 2026-10-13 (p
 D955,FIXED,"Objects (props, doors, guards) moved at the 60 Hz tick inside a 90 Hz picture:","FIXED 2026-10-13 (port-only, gfx_pc.cpp + interpportal.c; sky pass; maintainer Deck-confirmed)"
 D956,FIXED,Crash at Surface 1 -> Bunker 1 on the Deck at 90 fps:,"FIXED 2026-10-14 (port-only, interpportal.c + gfx_pc.cpp; maintainer Deck-confirmed Surface 1 -> Bunker 1)"
 D957,OPEN,v0.6.0 code review (2026-10-14):,OPEN (ROADMAP §8)
+D958,OPEN,v0.6.0 Windows playtest:,FIX WRITTEN 2026-10-14 (port-only; maintainer replay owed)
+D959,OPEN,Stutter / haze at 120 Hz under CPU load from another program:,FIX WRITTEN 2026-10-15 (port-only; maintainer A/B owed)
 D607,OPEN,Address model unified into one header:,DONE 2026-10-07 (macos branch; Windows identity gate:
 D608,FIXED,D34 ANIM_DATA_x re-basing guard in assets/animationtable_data.h was __x86_64__-only:,"FIXED 2026-10-07 (macos branch; mechanical guard widening, arm64 link clean)"
 D609,FIXED,macOS arm64 SIGKILL at exec:,"FIXED 2026-10-07 (macos branch; probe-confirmed; arm64 keeps the 4 GiB pagezero, floor 11.0)"

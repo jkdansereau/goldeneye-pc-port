@@ -5,15 +5,16 @@
 <h1 align="center">GoldenEye 007 PC Port</h1>
 
 <p align="center">
-  The original Nintendo 64 GoldenEye 007 (1997) as a native game for Windows,
-  Linux, Steam Deck and macOS (Apple Silicon).
+  The 1997 Nintendo 64 classic, running natively on modern PCs: widescreen,
+  high frame rates and modern controls on Windows, Linux, Steam Deck and macOS
+  (Apple Silicon).
 </p>
 
 The GoldenEye 007 PC Port is a native port built from the game's own
 reconstructed source code (the [GoldenEye 007 decompilation](https://github.com/n64decomp/007)),
 in the same family as the [Perfect Dark PC port](https://github.com/fgsfdsfgs/perfect_dark).
 It is not an emulator: the game is compiled for your PC and runs from your own
-ROM, with native widescreen, 60 fps or more (up to 240 on fast displays),
+ROM, with native widescreen, 120 fps and beyond (up to 240 on fast displays),
 mouse and keyboard or a modern controller, split-screen for up to 4 players,
 and an in-game options menu.
 
@@ -52,8 +53,8 @@ original game assets. You need your own GoldenEye 007 ROM (US version) to play.*
   20.04+, Debian 11+, Fedora 32+, SteamOS). SDL2 is bundled.
 - **macOS (experimental):** an Apple Silicon Mac (M1 or later) on macOS 14 or
   newer.
-- **Graphics:** OpenGL 3.0 (practically any PC GPU from the last fifteen
-  years). A 2011 laptop with Intel HD 3000 graphics holds 60 fps.
+- **Graphics:** a GPU that supports OpenGL 3.0: Intel HD 3000 graphics (2011)
+  or better. 
 - **Input:** keyboard and mouse, or an Xbox, PlayStation, Switch or other
   SDL-supported controller; split-screen needs one controller per extra player.
 
@@ -100,39 +101,48 @@ styles, rebinding and split-screen.
 
 ## What this port offers
 
-- **Real 60 fps, not a speed hack.** The game's logic counts time in 60 Hz
-  ticks. On the N64 it only drew a frame every 2–3 ticks (20–30 fps); here it
-  draws every tick, so you get 60 fps with the game, physics and AI running
-  at the N64's own speed. There is no CPU overclock or frame-skip patch involved,
-  and the few spots in the game that behaved differently at one tick per frame
-  are fixed to match the N64. Above 60 (90 to 240, or Auto), extra
-  frames are blended between ticks for smoothness, at the cost of one tick of
-  latency.
-- **Aiming that doesn't feel floaty.** *Aim style* picks the behavior.
-  **Centered** pins the crosshair in the middle, and the mouse or the right
-  stick turns the camera directly, like a modern shooter. **Original** keeps
-  the N64's crosshair that moves a little before the camera follows. The stick
-  has separate horizontal and vertical sensitivity, separate deadzones for each
-  stick, look smoothing and a trigger threshold. The mouse has raw input, an aim
-  curve, smoothing, and separate turn and aim-mode sensitivities.
-- **Dual analog and mouse and keyboard, built in.** No emulator remapping. The
-  right stick looks, the triggers fire and aim, and every button is rebindable,
-  for the keyboard, the mouse and each controller. Rare's Xbox control styles are
-  presets. If you want the N64 exactly, the **Original** control style turns the
-  pad into a strict virtual N64 controller.
-- **The whole game.** All 20 solo missions and the credits, with every
-  difficulty, 007 mode and the cheats, plus split-screen multiplayer for up to
-  4 players. Your emulator saves (1964, Project64) load directly.
-- **Faithful by construction.** It is the game's own reconstructed source
-  compiled natively, not an emulator and not a remake, so levels, guards and
-  weapons behave the way the N64 cartridge does. The few changes to game code
-  either keep that N64 behavior where the PC would otherwise differ (frame
-  rate, widescreen, compiler) or are opt-in extras, and the **Original N64**
-  display preset switches every visual improvement off at once.
-- **Modern display options:** native widescreen and ultrawide at any aspect ratio, high
-  resolutions, MSAA, adjustable FOV and draw distance, and HUD scaling.
+- **120 fps and up, at original speed.** The game counts time in 60 Hz
+  ticks. On the N64 it drew a frame only every 2 or 3 ticks (20 to 30 fps).
+  Here it draws every tick, so you get 60 fps while the game, physics and AI
+  run at the N64's speed. A few spots that behaved differently with one tick
+  per frame are fixed to match the N64. On a faster display (90 to 240 fps, or
+  Auto), the extra frames are blended between ticks, so 120 fps and beyond
+  look smooth, at the cost of one tick of latency. A 60 Hz display shows 60.
+- **Two aim styles.** *Aim style* (F10 → *Mouse*) applies to every aim input,
+  the mouse and the sticks alike. **Centered** keeps the crosshair in the
+  middle and turns the camera directly, like a modern shooter. **Original**
+  keeps the N64's crosshair, which moves a little before the camera follows;
+  *Aim range* sets how far it travels. The game's own *Auto-aim*, *Aim control*
+  and *Look ahead* options are still there, as on the N64.
+- **Mouse and keyboard.** Raw input, separate horizontal and vertical
+  sensitivity, smoothing, invert look and an optional crosshair pointer in the
+  menus. The aim curve and separate turn and aim-mode speeds are in
+  `ge007.ini`. Every action can be rebound under *Key Bindings*.
+- **Modern controller support.** A dual-stick layout with separate left and
+  right stick deadzones, horizontal and vertical look sensitivity, look
+  smoothing, southpaw, a trigger threshold, invert look and Rumble Pak
+  vibration. Xbox, PlayStation and Nintendo pads show their own button names.
+  In split-screen each player has their own pad settings and bindings.
+- **Control styles.** *Control style* decides how your pad maps to the game.
+  **Extended** (the default) is the port's own layout, with presets for the
+  Xbox release's styles (1.1 Jinx, 1.2 Christmas, 1.3 Frost, 1.4 Elektra) or
+  your own custom bindings. **Original** makes the pad a virtual N64
+  controller: you pick the game's own styles (1.1 Honey to 2.4 Goodhead, per
+  player) and every press reaches the game as the real N64 button. The
+  [user guide](docs/user-guide.md#controls) has the details.
+- **Single-player, multiplayer and cheats.** Every mission and difficulty,
+  007 mode, the cheats and split-screen for up to 4 players. Your emulator
+  saves (1964, Project64) load directly.
+- **Faithful to the N64 game.** It is the game's own reconstructed source
+  code, compiled natively: not an emulator and not a remake. Levels, guards and
+  weapons behave the way they do on the cartridge. The few changes to the game
+  code either keep N64 behavior where a PC would otherwise differ (frame rate,
+  widescreen, compiler) or are opt-in extras. The **Original N64** display
+  preset turns every visual improvement off at once.
+- **Display options:** native widescreen and ultrawide at any aspect ratio,
+  high resolutions, MSAA, adjustable FOV and draw distance, and HUD scaling.
 - **Windows, Linux, Steam Deck and (experimental) macOS** from one download
-  page, with an in-game options menu on F10 or the pad's Select button.
+  page, with an options menu on F10 or the pad's Select button.
 
 Bots, online play, mod support and PAL/JP ROMs are on the
 [Roadmap](#roadmap).
@@ -298,9 +308,9 @@ This port is a thin layer on a large amount of other people's work.
 
 **Methodology**
 
-- Chris Lewis, [*"Decompiling a Nintendo 64 Game in 84 Days"*](https://blog.chrislewis.au/decompiling-a-nintendo-64-game-in-84-days/) (the Snowboard
-  Kids decompilation write-up), the agent-workflow practices in
-  [`docs/dev-process.md`](docs/dev-process.md) are adapted from it.
+- Chris Lewis, [*"Decompiling a Nintendo 64 Game in 84 Days"*](https://blog.chrislewis.au/decompiling-a-nintendo-64-game-in-84-days/),
+  a write-up of the Snowboard Kids decompilation. The agent workflow in
+  [`docs/dev-process.md`](docs/dev-process.md) is adapted from it.
 
 **Contributors**
 
@@ -311,8 +321,8 @@ This port is a thin layer on a large amount of other people's work.
 
 **Consultation**
 
-- **f1zz1ec0ke** ([GitHub](https://github.com/f1zz1ec0ke)): LLM consultation on model
-  tuning, agent harnesses, and agentic strategy throughout the port's development
+- **f1zz1ec0ke** ([GitHub](https://github.com/f1zz1ec0ke)): advice on model
+  tuning, agent harnesses and agent strategy throughout the port's development
   (and the author of the #137 frame-interpolation design noted above).
 
 The models and tools used to develop the port are listed in
@@ -344,7 +354,11 @@ release, is useless without a ROM you supply.
 
 Textures, audio, models, level data and in-game text are extracted from a ROM
 *you already own*, on *your* machine, the first time you start the game. The
-port has no network access unless you turn on the opt-in *Check for updates* option (`Game.CheckUpdates`, off by default). When on, it makes one HTTPS request per launch to GitHub's releases API to look for a newer release (GitHub sees the request and your IP, as with any web request), never downloads or installs anything, and never uploads anything.
+port has no network access unless you turn on the *Check for updates* option
+(`Game.CheckUpdates`, off by default). When it is on, the game makes one HTTPS
+request per launch to GitHub's releases API to look for a newer release. GitHub
+sees the request and your IP address, as with any web request. The game never
+downloads or installs anything and never uploads anything.
 
 ### This repository
 
@@ -352,10 +366,6 @@ The repository is a fork of the public
 [GoldenEye 007 decompilation](https://github.com/n64decomp/007) and inherits
 its contents (see [`NOTICE`](NOTICE) for what that includes). The few
 port-specific edits inside the decompiled code are marked `#ifdef PORT`.
-
-The project mark / favicon is original *generated* art -- a generic version
-of the game's default aim cross (a circle with N/S/E/W lines crossing its
-edge), no game screenshots or logos in it.
 
 ### Your part
 

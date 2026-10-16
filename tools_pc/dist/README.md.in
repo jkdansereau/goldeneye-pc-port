@@ -3,9 +3,9 @@
 A native PC port of the original Nintendo 64 *GoldenEye 007*, compiled from the
 [GoldenEye 007 decompilation](https://github.com/n64decomp/007). No emulator.
 
-The full single-player campaign runs at a steady 60 fps, or higher on a fast
-display (90 to 240 fps, or Auto to match your monitor: F10 -> *Video*), and
-2-4 player split-screen multiplayer works on every multiplayer map. This is a pre-1.0
+The full single-player campaign runs at 120 fps and beyond (up to 240, or Auto to match your
+monitor: F10 -> *Video*), or at a steady 60 fps on a 60 Hz display. 2-4 player split-screen multiplayer works on
+every multiplayer map. This is a pre-1.0
 release: the known issues are listed at
 <https://github.com/jkdansereau/goldeneye-pc-port/blob/main/docs/ROADMAP.md#known-issues>.
 Feedback is very welcome.

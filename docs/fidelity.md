@@ -21,9 +21,9 @@ against the project's own ground-truth manifest (the CMake build
 compiles the libultra and libultrare audio sets, the gu matrix helpers,
 and `io/vitbl.c` only — no silent gaps, no silent duplicates). The
 full game-logic audit was not re-run in this pass; recent `src/game`
-edits on the release branch are finding-gated (for example the D519
-front-end options work, and a model-c scripted-camera clamp removal
-that returned those files to pure decompilation). The full engineering
+edits on the release branch are tied to the finding log (for example the D519
+front-end options work, and the removal of a scripted-camera clamp, which
+returned those files to the plain decompilation). The full engineering
 record behind each item is in the project's finding log
 ([`docs/dev/findings.md`](https://github.com/jkdansereau/goldeneye-pc-port/blob/main/docs/dev/findings.md)).
 

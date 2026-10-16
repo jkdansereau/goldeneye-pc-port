@@ -1936,6 +1936,8 @@ A render worker that must post "task done" after drawing must not swap (a blocki
 
 ## D28. A "fall back to exact" gate on a per-tick rate needs a graded response, not a cliff (D578)
 
+**Revised (D958):** grading by pulling the in-between alphas toward 1 spaces a tick's images unevenly (0.75 / 1.0), which reads as a double image at 120 Hz; even spacing matters more than a smaller blended offset. Fix the hole at its source (REACH) and keep only a hard exact cutoff. Check that your motion metric sees the alphas actually drawn.
+
 A fallback that turns interpolation off for the whole frame above a low threshold (1.5 deg/tick view turn) fired on ordinary stick turns (9-64% of frames on a 90 Hz Deck). Prefer pulling the blend alphas toward 1 in proportion to threshold/measured (bounded offset, still smooth) and reserve full fallback for genuine cuts. Also: the display list references live game memory, so deferring a draw past SP/DP done is unsafe without copying every referenced buffer.
 
 A second, unscaled cliff hid behind the first: the modelview 6 deg/tick gate set "exact" directly, so softening the projection check changed nothing. When softening a fallback, grep every writer of the fallback flag. Also: a per-pass cost estimate must divide by passes actually drawn (discarded restarts included) and clamp single outliers, or one exact restart collapses the pass budget (D578).
@@ -1986,6 +1988,8 @@ On the Deck (Game Mode: stderr is dropped, so instruments must go to ge007.log v
 
 ## D41. A long frame time on one render thread is not draw cost until you line presents up against draws (D583)
 
+**Also (D958):** a "slow texture import" may be the driver, not your decode: one `glGenTextures(1, ...)` blocked 20-86 ms a few times per level load on NVIDIA while the next call took microseconds. Time GL object creation separately from decode, and generate names in bulk outside the draw path.
+
 Before optimising a "slow" interpolated frame, check what its time contains: with one worker that both draws and presents, a frame's measured draw includes nothing but work, yet the presents queued behind it go out late by up to the whole draw, and the symptom (uneven 8/14 ms gap pairs at full present rate) looks exactly like an over-budget pass. Profile on-CPU time (`perf` works on SteamOS, `perf_event_paranoid` 2 is enough for your own process) and rule out the GPU clock (QAM Manual GPU Clock) before touching batching; then log each draw's start/end next to each present's due/late time (`GE_INTERPLOG=<n>`). On the Deck in Game Mode, gamescope only shows windows Steam launched: a harness started over ssh runs hidden and throttled, so launch through a Steam shortcut (`tools_pc/deckrunner.sh`).
 ## D42.. Combiner alpha only reaches the framebuffer through the blender: no FORCE_BL, no blend (D414)
 
@@ -2023,7 +2027,7 @@ Chrs and objects load per-joint matrices from `model->render_pos` through segmen
 
 ## D47. A pointer the game thread snapshots for the render worker must be proven fresh, not just in range (D956, D957)
 
-`model->render_pos` is written only when the model is drawn; an on-screen prop that was not drawn this frame keeps old slot contents (D956: the Deck crashed decoding float bits as an address). "Points into this frame's half of the dyn pool" is necessary but not sufficient: the halves alternate, so a block last drawn an even number of frames ago passes and now holds unrelated data. Prefer render-side proof (the frame's DL actually loaded that block) over game flags such as `PROPFLAG_ONSCREEN`, and treat non-finite floats from such a block as untrusted (NaN passes every `<`/`>` gate).
+`model->render_pos` is written only when the model is drawn; an on-screen prop that was not drawn this frame keeps old slot contents (D956: the Deck crashed decoding float bits as an address). "Points into this frame's half of the dyn pool" is necessary but not sufficient: the halves alternate, so a block last drawn an even number of frames ago passes and now holds unrelated data. Prefer render-side proof (the frame's DL actually loaded that block) over game flags such as `PROPFLAG_ONSCREEN`, and treat non-finite floats from such a block as untrusted (NaN passes every `<`/`>` gate). Write the range test as `p >= lo && p < hi && (hi - p) / size >= n`, never `p + n * size > hi`: a pointer of -1 (or a sign-extended 0xffffffff after widening) wraps the sum and passes (D958). A serial bumped once before the writes is not a seqlock; bump odd before and even after with release/acquire, and fill an array entry before publishing the count.
 
 ## D48. GE prop child lists are newest-first: walk `->prev` (D957)
 

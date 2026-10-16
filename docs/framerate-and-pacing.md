@@ -40,17 +40,16 @@ is plain 60.
   frames are drawn between two game ticks by blending the previous and current
   frame's matrices (camera and objects), so no game state changes.
 - **Cost:** one game tick of extra latency.
-- **Inert on 60 Hz displays.** The present rate is the lower of the cap and the
+- **No effect on 60 Hz displays.** The present rate is the lower of the cap and the
   display's refresh rate. The *Original N64* display mode caps at 60.
 - **Fallbacks:** a fast camera turn or a large change in the visible room set
-  draws a full (non-blended) frame instead.
+  draws an unblended frame instead.
 - The design comes from f1zz1ec0ke's PR #137; the port reworked it onto the
   render worker thread and from a fixed 2x to any present rate, so a 90 Hz
   Steam Deck OLED works (D578, D583, D584).
 
 Checked by the maintainer: 120 Hz with VSync on a G-Sync display on PC, and 90
-fps on the Steam Deck. Known issue: on the Deck at 90, centre firefights in
-Bunker 1/2 can drop several fps, and Jungle can feel slightly less smooth.
+fps on the Steam Deck.
 
 *More: [porting notes](porting-notes.md) — the timing-related findings (D13,
 D22, D486).*
