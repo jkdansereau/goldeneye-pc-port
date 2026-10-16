@@ -9,6 +9,8 @@
 #                + scripted-fire smoke on -level_09 (GE_INPUTSCRIPT MLB1/MLB0,
 #                  the D595/D597 regression) + exit-path check (rc 0 through
 #                  GE_QUITFRAME, "quit requested" log line, no ge007.crash.log)
+#                + settings_cycle.sh: every F10 value row stepped + restored on a
+#                  throwaway copy of the game dir (D963)
 #   deck HOST    queue 21 levelbench jobs through deckrunner (Steam shortcut must
 #                be running on the Deck), crash-free + clean-quit + fps summary.
 #                Pixel compare is SKIPPED (deck goldens 640x480 vs 1280x800 dumps).
@@ -79,6 +81,14 @@ gate_win() {
     else
         row win "fire smoke / exit path -level_09" FAIL "${v#FAIL:}"
     fi
+    echo "== win: settings cycle (every F10 value row, level 09)"
+    if [ $DRY = 1 ]; then
+        echo "+ $ROOT/tools_pc/settings_cycle.sh --dir $d 09"; rc=0
+    else
+        "$ROOT/tools_pc/settings_cycle.sh" --dir "$d" 09 > "$OUT/win-settings.txt" 2>&1; rc=$?
+    fi
+    if [ $rc = 0 ]; then row win "settings cycle (apply/restore/no rebuild/no slow frame)" PASS ""
+    else row win "settings cycle (apply/restore/no rebuild/no slow frame)" FAIL "rc $rc, see win-settings.txt"; fi
 }
 
 gate_mac() {

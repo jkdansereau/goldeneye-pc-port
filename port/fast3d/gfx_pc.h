@@ -56,6 +56,7 @@ struct TextureCacheValue {
     uint32_t texture_id;
     uint8_t cms, cmt;
     bool linear_filter;
+    uint32_t sampler_gen;   /* D963: sampler params last set at this generation */
 
     std::list<struct TextureCacheMapIter>::iterator lru_location;
 };

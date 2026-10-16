@@ -760,6 +760,11 @@ static struct ColorCombiner* gfx_lookup_or_create_color_combiner(const ColorComb
     return &prev_combiner->second;
 }
 
+/* D963: bumped when a global sampler setting (anisotropy) changes, so every
+ * cached texture re-applies its sampler parameters on its next bind instead of
+ * the whole cache (and every shader) being thrown away. */
+static uint32_t s_sampler_gen = 0;
+
 void gfx_texture_cache_clear() {
     gfx_flush();
     for (const auto& entry : gfx_texture_cache.map) {
@@ -809,6 +814,7 @@ static bool gfx_texture_cache_lookup(int i, const TextureCacheKey& key) {
     it = gfx_texture_cache.map.insert(std::make_pair(key, TextureCacheValue())).first;
     TextureCacheNode* node = &*it;
     node->second.texture_id = texture_id;
+    node->second.sampler_gen = s_sampler_gen;
     node->second.lru_location = gfx_texture_cache.lru.insert(gfx_texture_cache.lru.end(), { it });
 
     gfx_rapi->select_texture(i, texture_id, false);
@@ -4150,9 +4156,11 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
             if (rendering_state.textures[i]) {
                 bool linear_filter = (rdp.other_mode_h & (3U << G_MDSFT_TEXTFILT)) != G_TF_POINT;
                 if (linear_filter != rendering_state.textures[i]->second.linear_filter ||
-                    cms != rendering_state.textures[i]->second.cms || cmt != rendering_state.textures[i]->second.cmt) {
+                    cms != rendering_state.textures[i]->second.cms || cmt != rendering_state.textures[i]->second.cmt ||
+                    rendering_state.textures[i]->second.sampler_gen != s_sampler_gen) {
                     gfx_flush();
                     gfx_rapi->set_sampler_parameters(i, linear_filter, cms, cmt, rdp.tex_lod);
+                    rendering_state.textures[i]->second.sampler_gen = s_sampler_gen;
                     rendering_state.textures[i]->second.linear_filter = linear_filter;
                     rendering_state.textures[i]->second.cms = cms;
                     rendering_state.textures[i]->second.cmt = cmt;
@@ -7041,6 +7049,13 @@ extern "C" void gfx_set_mipmap_filter(enum MipmapFilteringMode mode) {
     gfx_rapi->set_mipmap_filter(mode);
 }
 
+/* D963: the texture-filter option sets both modes; one reset, not two. */
+extern "C" void gfx_set_texture_filters(enum FilteringMode mode, enum MipmapFilteringMode mip) {
+    reset_texture_state();
+    gfx_rapi->set_texture_filter(mode);
+    gfx_rapi->set_mipmap_filter(mip);
+}
+
 extern "C" void gfx_set_fix_mip_textures(int on) { g_fix_mip_textures = !!on; }
 
 extern "C" void gfx_set_detail_base_tile(int on) { g_detail_base_tile = !!on; }
@@ -7049,7 +7064,12 @@ extern "C" void gfx_set_detail_base_tile(int on) { g_detail_base_tile = !!on; }
  * port layer. Clamp to [1, GL max] so a stale ini value can't feed an invalid
  * GL_TEXTURE_MAX_ANISOTROPY. 1 = isotropic (driver default). */
 extern "C" void gfx_set_anisotropy_level(int level) {
-    reset_texture_state();
+    /* D963: anisotropy is sampler state only (no shader or texel depends on
+     * it). It used to run reset_texture_state() -- the whole texture cache and
+     * every shader rebuilt on each F10 slider step. Now cached textures pick
+     * the new level up through set_sampler_parameters on their next bind. */
+    gfx_flush();
+    ++s_sampler_gen;
     int max = gfx_rapi->get_max_anisotropy_level ? gfx_rapi->get_max_anisotropy_level() : 1;
     if (max < 1) max = 1;
     if (level < 1) level = 1;

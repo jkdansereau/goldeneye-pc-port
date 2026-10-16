@@ -201,6 +201,7 @@ static int g_pqCount = 0;
 static uint64_t g_lastFrameUs = 0;
 static uint64_t g_lastHeartbeatUs = 0;
 static int g_framesRendered = 0;
+int portFramesRendered(void) { return g_framesRendered; }   /* D963: settings-cycle log stamps (= D583 SLOW numbering - 1) */
 
 /* Forward decls: the VI retrace registration lives further down. */
 static OSMesgQueue *g_viRetraceMQ = NULL;
@@ -1093,9 +1094,11 @@ static u8 g_contConnected = 0x1; /* controller 0 connected */
  * That module owns the keyboard/mouse/gamepad -> N64 mapping and the
  * mouse-look -> C-button bridge; this just marshals its output into the
  * OSContPad / OSContStatus arrays joy.c reads via osContGetReadData(). */
+extern void optionsSettingsCycleTick(void);   /* D963 (optionsoverlay.c) */
 static void contSnapshotFromKeyboard(void)
 {
     inputUpdate();
+    optionsSettingsCycleTick();   /* D963: GE_SETTINGSCYCLE harness (inert unless set) */
 
     const s32 mask = inputConnectedMask();
     g_contConnected = (u8)mask;

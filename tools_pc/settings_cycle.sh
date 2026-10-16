@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# settings_cycle.sh -- settings regression test (D963). Boots one solo level,
+# lets the game walk every F10 value row through the real overlay path
+# (GE_SETTINGSCYCLE, port/src/optionsoverlay.c), then checks the log with
+# settings_cycle_report.py: every row changes and is restored, live video keys
+# reach the render thread, no shader rebuild outside the texture filter, no
+# slow frame over the draw budget, no crash, orderly quit.
+#
+# Runs on a THROWAWAY COPY of the game dir (exe, DLLs, data/) so the cycled
+# values and save-file rows never touch your own ge007.ini / ge007.eep.
+#
+#   settings_cycle.sh [options] [level] [ENV=VAL ...]   (level default 09)
+#     --dir DIR        game dir holding the exe + data/ (default: build-pc)
+#     --exe NAME       binary inside DIR (default: ge007.x86_64[.exe])
+#     --stepms N       ms between steps (default 100)
+#     --window         also cycle the fullscreen rows (takes over the screen)
+#     --budget-ms N    slow-frame draw budget (default 50)
+#     --keep           keep the work dir (default: removed on PASS)
+# Exit 0 = PASS, 1 = FAIL, 2 = setup error. Results + log in <work>/.
+set -u
+HERE=$(cd "$(dirname "$0")" && pwd)
+DIR=$HERE/../build-pc; EXE=; STEPMS=100; WINDOW=0; BUDGET=50; KEEP=0; LVL=09; XENV=()
+while [ $# -gt 0 ]; do
+    case $1 in
+        --dir) DIR=$2; shift 2;;
+        --exe) EXE=$2; shift 2;;
+        --stepms) STEPMS=$2; shift 2;;
+        --window) WINDOW=1; shift;;
+        --budget-ms) BUDGET=$2; shift 2;;
+        --keep) KEEP=1; shift;;
+        -h|--help) sed -n '2,20p' "$0"; exit 0;;
+        *=*) XENV+=("$1"); shift;;
+        *) LVL=$1; shift;;
+    esac
+done
+[ -d "$DIR/data" ] || { echo "no data/ in $DIR"; exit 2; }
+if [ -z "$EXE" ]; then
+    for c in ge007.x86_64.exe ge007.x86_64 ge007.arm64; do [ -f "$DIR/$c" ] && { EXE=$c; break; }; done
+fi
+[ -n "$EXE" ] && [ -f "$DIR/$EXE" ] || { echo "no game binary in $DIR"; exit 2; }
+PY=$(command -v python3 || command -v python) || { echo "python not found"; exit 2; }
+
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/ge007-setcycle.XXXXXX") || exit 2
+cp "$DIR/$EXE" "$WORK/" || exit 2
+for f in "$DIR"/*.dll "$DIR"/*.so* "$DIR"/*.dylib; do [ -f "$f" ] && cp "$f" "$WORK/"; done
+mkdir -p "$WORK/data"
+# The game data (ROM, sidecars, ini, save), without old logs.
+( cd "$DIR/data" && for f in *; do
+      case $f in *.log) continue;; esac
+      cp -r "$f" "$WORK/data/"
+  done )
+
+ENVS=(GE_SETTINGSCYCLE=12000 "GE_SETTINGSCYCLE_STEPMS=$STEPMS" GE_SETTINGSCYCLE_QUIT=1
+      GE_QUITFRAME=36000)   # 10 min backstop; the walk quits itself when done
+[ "$WINDOW" = 1 ] && ENVS+=(GE_SETTINGSCYCLE_WINDOW=1)
+ENVS+=(${XENV[@]+"${XENV[@]}"})
+TMO=(); command -v timeout >/dev/null 2>&1 && TMO=(timeout 700)
+echo "settings_cycle: level $LVL, step ${STEPMS} ms, work dir $WORK"
+( cd "$WORK" && env "${ENVS[@]}" ${TMO[@]+"${TMO[@]}"} "./$EXE" "-level_$LVL" > stdout.txt 2>&1 )
+RC=$?
+LOG=$WORK/data/ge007.log
+[ -f "$LOG" ] || LOG=$WORK/stdout.txt
+echo "game exit $RC"
+[ -f "$WORK/ge007.crash.log" ] && { echo "!!! CRASH LOG: $WORK/ge007.crash.log"; KEEP=1; }
+"$PY" "$HERE/settings_cycle_report.py" "$LOG" --draw-budget-ms "$BUDGET" | tee "$WORK/report.txt"
+RES=${PIPESTATUS[0]}
+[ "$RC" != 0 ] && RES=1
+if [ "$RES" = 0 ] && [ "$KEEP" = 0 ]; then rm -rf "$WORK"; else echo "kept: $WORK"; fi
+exit "$RES"

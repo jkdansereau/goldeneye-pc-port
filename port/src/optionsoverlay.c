@@ -1826,6 +1826,132 @@ static void rowAdjust(struct Row *r, int dir)
     }
 }
 
+/* ---- D963: settings-cycle regression harness ------------------------------
+ * GE_SETTINGSCYCLE=<ms since SDL init> walks every F10 value row (toggle,
+ * enum, slider, frame cap, MSAA) through rowAdjust -- the same path as a
+ * left/right press -- one step every GE_SETTINGSCYCLE_STEPMS (default 100),
+ * logs each value with the render frame number, then puts the original value
+ * back. tools_pc/settings_cycle.sh runs it on a throwaway copy of the game dir
+ * and checks: every row changed and restored, live video keys reached the
+ * render thread, no crash, clean quit, and which row any slow frame or shader
+ * rebuild followed. Window-mode rows (fullscreen) only with
+ * GE_SETTINGSCYCLE_WINDOW=1; resolution, output device, bindings and action
+ * rows are never touched. GE_SETTINGSCYCLE_QUIT=1 quits (orderly, D344) 2 s
+ * after the walk. Diagnostic only: inert unless the env var is set. */
+extern int portFramesRendered(void);
+static SDL_SpinLock s_ovLock;   /* tentative: defined with the input handler below */
+static int    s_scState = -1;        /* -1 unread, 0 off, 1 running, 2 done */
+static Uint32 s_scNext = 0, s_scStepMs = 100;
+static int    s_scWindow = 0, s_scQuit = 0;   /* _QUIT: orderly quit 2 s after the walk */
+static int    s_scRow = -1, s_scSteps = 0, s_scChanged = 0, s_scDir = 1, s_scRestore = 0;
+static double s_scOrig = 0.0, s_scPrev = 0.0;
+static int    s_scRows = 0, s_scNoChange = 0, s_scBadRestore = 0;
+
+static int scRowEligible(const struct Row *r)
+{
+    if (!r->found) return 0;
+    switch (r->kind) {
+    case ROW_TOGGLE: case ROW_SLIDER: case ROW_ENUM: case ROW_MSAA: case ROW_FPSCAP: break;
+    default: return 0;
+    }
+    if (!s_scWindow && (!strcmp(r->key, "Video.Fullscreen") || !strcmp(r->key, "Video.FullscreenMode")))
+        return 0;
+    if (!rowSchemeOk(r)) {
+        /* Hidden in the current control scheme (D516); the port re-asserts the
+         * value every poll there, so stepping it tests nothing. */
+        sysLogPrintf(LOG_INFO, "SETCYCLE skip %s (not shown in this control scheme)", r->key);
+        return 0;
+    }
+    return 1;
+}
+
+static void settingsCycleStepLocked(void)
+{
+    if (s_scState == 2) return;
+    if (s_scRow >= 0 && !s_scRestore) {
+        struct Row *r = &rows[s_scRow];
+        const int maxSteps = (r->kind == ROW_SLIDER) ? 3 : 8;
+        rowAdjust(r, s_scDir);
+        optionsAdjustCommitPending();
+        double v = rowGet(r);
+        if (v != s_scPrev) s_scChanged++;
+        /* A slider already at its top end: walk down instead. */
+        if (r->kind == ROW_SLIDER && s_scSteps == 0 && v == s_scOrig && s_scDir > 0) s_scDir = -1;
+        s_scSteps++;
+        sysLogPrintf(LOG_INFO, "SETCYCLE step %s = %g frame %d", r->key, v, portFramesRendered());
+        s_scPrev = v;
+        /* Enums / toggles stop once they wrap back to the start value. */
+        if (s_scSteps >= maxSteps || (r->kind != ROW_SLIDER && v == s_scOrig && s_scSteps > 0))
+            s_scRestore = 1;
+        return;
+    }
+    if (s_scRow >= 0 && s_scRestore) {
+        struct Row *r = &rows[s_scRow];
+        rowSet(r, s_scOrig);
+        optionsAdjustCommitPending();
+        double v = rowGet(r);
+        int ok = (v == s_scOrig);
+        s_scRows++;
+        if (!s_scChanged) s_scNoChange++;
+        if (!ok) s_scBadRestore++;
+        sysLogPrintf(ok && s_scChanged ? LOG_INFO : LOG_WARNING,
+                     "SETCYCLE row %s: changed %d of %d steps, restore %s (orig %g now %g) frame %d",
+                     r->key, s_scChanged, s_scSteps, ok ? "ok" : "FAIL", s_scOrig, v, portFramesRendered());
+        /* Settle before the next row so deferred work (the texture-filter
+         * rebuild waits VCFG_FILTER_SETTLE_MS) is logged inside this row. */
+        s_scRow = -s_scRow - 2;   /* encoded "finished row" */
+        s_scNext = SDL_GetTicks() + 4 * s_scStepMs;
+        return;
+    }
+    if (s_scRow < -1) s_scRow = -s_scRow - 2;   /* resume the walk after the finished row */
+    /* Next eligible row. */
+    int i = s_scRow + 1;
+    while (i < NUM_ROWS && !scRowEligible(&rows[i])) i++;
+    if (i >= NUM_ROWS) {
+        s_scState = 2;
+        s_scNext = SDL_GetTicks() + 2000;
+        sysLogPrintf(s_scNoChange || s_scBadRestore ? LOG_WARNING : LOG_INFO,
+                     "SETCYCLE done: %d rows, %d unchanged, %d restore failures, frame %d",
+                     s_scRows, s_scNoChange, s_scBadRestore, portFramesRendered());
+        return;
+    }
+    s_scRow = i;
+    s_scSteps = 0; s_scChanged = 0; s_scDir = 1; s_scRestore = 0;
+    s_scOrig = s_scPrev = rowGet(&rows[i]);
+    sysLogPrintf(LOG_INFO, "SETCYCLE begin %s = %g frame %d", rows[i].key, s_scOrig, portFramesRendered());
+}
+
+void optionsSettingsCycleTick(void)
+{
+    if (s_scState == 0) return;
+    if (s_scState == 2) {
+        if (s_scQuit && (Sint32)(SDL_GetTicks() - s_scNext) >= 0) {
+            s_scQuit = 0;
+            videoRequestQuit("SETCYCLE done");
+        }
+        return;
+    }
+    if (s_scState < 0) {
+        const char *e = getenv("GE_SETTINGSCYCLE");
+        if (!e || atoi(e) <= 0) { s_scState = 0; return; }
+        s_scNext = (Uint32)atoi(e);
+        const char *st = getenv("GE_SETTINGSCYCLE_STEPMS");
+        if (st && atoi(st) > 0) s_scStepMs = (Uint32)atoi(st);
+        s_scWindow = getenv("GE_SETTINGSCYCLE_WINDOW") != NULL;
+        s_scQuit = getenv("GE_SETTINGSCYCLE_QUIT") != NULL;
+        s_scState = 1;
+        sysLogPrintf(LOG_INFO, "SETCYCLE armed: start %u ms, step %u ms, window rows %s",
+                     (unsigned)s_scNext, (unsigned)s_scStepMs, s_scWindow ? "on" : "off");
+    }
+    Uint32 now = SDL_GetTicks();
+    if ((Sint32)(now - s_scNext) < 0) return;
+    s_scNext = now + s_scStepMs;
+    if (!s_inited) overlayInit();
+    SDL_AtomicLock(&s_ovLock);
+    settingsCycleStepLocked();
+    SDL_AtomicUnlock(&s_ovLock);
+}
+
 static s32 bodyWidth(const char *str);
 /* ---- PD dropdown (menuitemDropdownRender / menugfxDrawDropdownBackground) ----
  * Rows that choose one value from a list (enum, anti-aliasing, resolution,

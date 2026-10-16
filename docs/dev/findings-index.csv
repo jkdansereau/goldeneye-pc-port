@@ -474,6 +474,7 @@ D959,OPEN,Stutter / haze at 120 Hz under CPU load from another program:,FIX WRIT
 D960,FIXED,Mid-frame shader compiles on a fresh install (8-45 ms hitches while playing):,FIXED 2026-10-16 (port-only)
 D961,FIXED,120 fps slowdown / haze that alt-tab fixes (Windows):,"FIXED 2026-10-16, maintainer:"
 D962,?,"81 ms stall at LAUNCH (frame 2 of the process, first interpolated present, while the title/boot frames show):",NOT CONFIRMED 2026-10-16:
+D963,FIXED,F10 anisotropic / texture-filter changes lag the game:,FIXED 2026-10-16 (port-only; Windows A/B + settings cycle PASS + verify.sh dam/facility/depot; maintainer feel check owed; Deck/Mac/Linux not run)
 D607,OPEN,Address model unified into one header:,DONE 2026-10-07 (macos branch; Windows identity gate:
 D608,FIXED,D34 ANIM_DATA_x re-basing guard in assets/animationtable_data.h was __x86_64__-only:,"FIXED 2026-10-07 (macos branch; mechanical guard widening, arm64 link clean)"
 D609,FIXED,macOS arm64 SIGKILL at exec:,"FIXED 2026-10-07 (macos branch; probe-confirmed; arm64 keeps the 4 GiB pagezero, floor 11.0)"

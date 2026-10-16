@@ -866,6 +866,19 @@ int videoPresetIsActive(int which)
 enum { VCFG_VSYNC = 1, VCFG_FPS = 2, VCFG_FILTER = 4,
        VCFG_FOV = 8, VCFG_ANISO = 16, VCFG_CROP = 32 };
 static SDL_atomic_t liveCfgDirty;
+/* D963: a texture-filter change still rebuilds the texture cache and shaders,
+ * so it is applied once the option has been left alone for this long (one
+ * rebuild while stepping through the choices, not one per step). */
+#define VCFG_FILTER_SETTLE_MS 150
+static SDL_atomic_t liveCfgFilterTicks;
+
+static void videoMarkLiveCfg(int mask)
+{
+    int old;
+    do {
+        old = SDL_AtomicGet(&liveCfgDirty);
+    } while (!SDL_AtomicCAS(&liveCfgDirty, old, old | mask));
+}
 
 /* D211/D212: push the port-only image knobs where they apply. FovScale is a
  * plain float the game re-reads each frame; anisotropy goes to fast3d. */
@@ -879,18 +892,15 @@ static void videoApplyImageOptions(void)
 static void videoApplyTexFilter(void)
 {
     /* Trilinear option (playtest 2026-10-03): value 3 = bilinear + generated mips. */
+    /* D963: one texture-state reset per change (was one per call, two). */
     if (cfgTexFilter == 3) {
-        gfx_set_texture_filter(FILTER_TRILINEAR);
-        gfx_set_mipmap_filter(MIPMAP_LINEAR);
+        gfx_set_texture_filters(FILTER_TRILINEAR, MIPMAP_LINEAR);
     } else if (cfgTexFilter >= 2) {
-        gfx_set_texture_filter(FILTER_THREE_POINT);
-        gfx_set_mipmap_filter(MIPMAP_LINEAR);
+        gfx_set_texture_filters(FILTER_THREE_POINT, MIPMAP_LINEAR);
     } else if (cfgTexFilter == 1) {
-        gfx_set_texture_filter(FILTER_LINEAR);
-        gfx_set_mipmap_filter(MIPMAP_LINEAR);
+        gfx_set_texture_filters(FILTER_LINEAR, MIPMAP_LINEAR);
     } else {
-        gfx_set_texture_filter(FILTER_NONE);
-        gfx_set_mipmap_filter(MIPMAP_NEAREST);
+        gfx_set_texture_filters(FILTER_NONE, MIPMAP_NEAREST);
     }
 }
 
@@ -906,11 +916,11 @@ void videoRequestLiveConfigForKey(const char *key)
     else if (!strcmp(key, "Video.Anisotropy"))      mask = VCFG_ANISO;
     else if (!strcmp(key, "Video.SafeAreaCrop"))    mask = VCFG_CROP;
     /* Video.AspectMode is read every frame in videoStartFrame: no dirty bit. */
+    if (mask & VCFG_FILTER) {
+        SDL_AtomicSet(&liveCfgFilterTicks, (int)SDL_GetTicks());
+    }
     if (mask) {
-        int old;
-        do {
-            old = SDL_AtomicGet(&liveCfgDirty);
-        } while (!SDL_AtomicCAS(&liveCfgDirty, old, old | mask));
+        videoMarkLiveCfg(mask);
     }
 }
 
@@ -1419,6 +1429,11 @@ void videoStartFrame(void)
     gfx_sdl_make_context_current();
 
     int dirty = SDL_AtomicSet(&liveCfgDirty, 0);
+    if ((dirty & VCFG_FILTER) &&
+        (Uint32)SDL_GetTicks() - (Uint32)SDL_AtomicGet(&liveCfgFilterTicks) < VCFG_FILTER_SETTLE_MS) {
+        videoMarkLiveCfg(VCFG_FILTER);   /* D963: still being stepped; retry next frame */
+        dirty &= ~VCFG_FILTER;
+    }
     if (dirty) {
         if (dirty & VCFG_VSYNC) wmAPI->set_swap_interval(cfgVSync ? 1 : 0);
         if (dirty & VCFG_FILTER) videoApplyTexFilter();

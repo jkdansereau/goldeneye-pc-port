@@ -53,6 +53,7 @@ void gfx_interp_trigger_counts(unsigned* turn, unsigned* clamp, unsigned* set, u
 void gfx_interp_present(int slot, int vsync);
 void gfx_set_texture_filter(enum FilteringMode mode);
 void gfx_set_mipmap_filter(enum MipmapFilteringMode mode);
+void gfx_set_texture_filters(enum FilteringMode mode, enum MipmapFilteringMode mip);  /* D963: both, one reset */
 void gfx_set_fix_mip_textures(int on);
 void gfx_set_detail_base_tile(int on);  /* D236: sample the base image of a DETAIL binding */
 void gfx_set_wrap_fix(int on);
