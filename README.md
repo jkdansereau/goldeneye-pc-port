@@ -54,7 +54,7 @@ original game assets. You need your own GoldenEye 007 ROM (US version) to play.*
 - **macOS (experimental):** an Apple Silicon Mac (M1 or later) on macOS 14 or
   newer.
 - **Graphics:** a GPU that supports OpenGL 3.0: Intel HD 3000 graphics (2011)
-  or better. 
+  or better.
 - **Input:** keyboard and mouse, or an Xbox, PlayStation, Switch or other
   SDL-supported controller; split-screen needs one controller per extra player.
 
