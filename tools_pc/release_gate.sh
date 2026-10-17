@@ -43,6 +43,10 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$MODE" ] || { sed -n 2,6p "$0" >&2; exit 2; }
 [ -n "$OUT" ] || OUT="$ROOT/scratch/release-gate-$(date +%Y%m%d-%H%M%S)"
+# D968: levelbench.sh cd's into --dir before creating --out, so a relative OUT
+# lands under the build dir and judge_summary then reads a path that never
+# existed (the fire-smoke row judged "FAIL:no summary" on a run that passed).
+OUT=$(realpath "$OUT")
 LEVELS="33 34 35 36 09 20 26 43 27 22 24 29 30 25 37 23 39 41 28 32 54"
 FIRE='1500:START;6000:MLB1;14000:MLB0'
 SSHO=${GE_GATE_SSH_OPTS:-}

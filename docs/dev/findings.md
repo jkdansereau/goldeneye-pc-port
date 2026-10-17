@@ -22303,3 +22303,17 @@ The pinned runs are byte-identical to each other; the unpinned runs are not. `GE
 **Fix (tooling only).** `settings_cycle_report.py` gives the rows already exempted from the rebuild check (`REBUILD_OK`) their own draw budget, `--rebuild-budget-ms` (default 500). A genuine stall on that row still fails.
 
 **Note for the release notes.** The rebuild hitch is real user-facing behaviour: changing Texture filter in F10 costs ~300 ms once on this machine. D963's 150 ms settle window means stepping through all four values costs one rebuild, not four.
+
+## D968 (2026-10-17, tooling). `release_gate.sh win` reported `FAIL:no summary` for the fire-smoke row on a run that passed.
+**Symptom:** the full win gate on `candidate/v0.6.0-d957` came back `OVERALL: 1 FAIL` with
+`win | fire smoke / exit path -level_09 | FAIL | no summary`, while the levelbench output
+printed `exit=0` and a clean `video: quit requested (GE_QUITFRAME)`.
+**Cause:** `release_gate.sh` passed `--out "$OUT/win-fire"` with a relative `OUT`.
+`levelbench.sh` `cd`s into `--dir` before `mkdir -p "$OUT"`, so the results went to
+`build-pc/scratch/gate/win-fire/` while `judge_summary` read
+`scratch/gate/win-fire/summary.txt`. The row judged a path that never existed.
+**Fix:** `OUT=$(realpath "$OUT")` in `release_gate.sh` immediately after the default.
+Re-run: `build-pc/scratch/gate/win-fire2/summary.txt` -> exit=0, clean quit -> PASS.
+**Note:** this class of failure (harness path mismatch) is invisible in the gate table - a
+FAIL with "no summary" is a harness bug, not a game bug, and the gate should never be
+signed off on it.
