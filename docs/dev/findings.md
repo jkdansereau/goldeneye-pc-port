@@ -891,7 +891,7 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D966 | **The golden sweep flags 9 levels on a >60 Hz machine:** the gate ini left `Video.FpsCap` at the shipped Auto default, so D578 interpolation ran the sweep at 120 presents/s and the sim state at a given game-frame stem stopped reproducing the goldens (which are 60 Hz stems). Part of the same run was also contention (five builds in flight). `verify.sh` / `capture_p7.sh` now pin `FpsCap = 60`. | FIXED 2026-10-17 (tooling only; 21/21 PASS sequential, GPU idle; blended-path goldens still owed) |
 | D967 | **`settings_cycle.sh` FAILs on `Video.TextureFilter` (296 ms frame, budget 50 ms):** a filter change legitimately rebuilds the shader set + texture cache (D963), and the report applied one flat draw budget to every row. Rebuild-allowed rows now get `--rebuild-budget-ms` (default 500). | FIXED 2026-10-17 (tooling only) |
 | D968 | **`release_gate.sh win` reported `FAIL:no summary` for the fire-smoke row on a passing run:** `levelbench.sh` cd's into `--dir` before creating a relative `--out`, so the gate judged a path that never existed. `OUT` is now `realpath`-ed in `release_gate.sh`. | FIXED 2026-10-17 (tooling only) |
-Phase 2 replaced the Phase-1 demo loop with the real `mainproc()` on real OS
+| D969 | **a copied `ge007.x86_64.exe` exits 127 with no output:** the Windows binary needs `SDL2.dll` and `libwinpthread-1.dll` next to it (the gate never sees this because the exe stays in `build-pc/`). Release zips must ship both. | NOTED 2026-10-17 (packaging) |Phase 2 replaced the Phase-1 demo loop with the real `mainproc()` on real OS
 threads, compiled GE's real `src/sched.c`, and brought in PD's fast3d software
 RSP (`port/fast3d/`). The boot path now runs: ROM map → DRAM reserve → video
 init → mainThread (real pthread) → bossEntry → bossInitMainthreadData through
@@ -22317,3 +22317,8 @@ Re-run: `build-pc/scratch/gate/win-fire2/summary.txt` -> exit=0, clean quit -> P
 **Note:** this class of failure (harness path mismatch) is invisible in the gate table - a
 FAIL with "no summary" is a harness bug, not a game bug, and the gate should never be
 signed off on it.
+## D969
+**Symptom:** (2026-10-17, tooling) a copy of `ge007.x86_64.exe` run outside its build dir exits 127 printing nothing.
+**Cause:** the Windows binary's loader search finds its DLLs next to the exe. `SDL2.dll` and `libwinpthread-1.dll` are both required; with only `SDL2.dll` present the process dies silently with rc 127. `libgcc_s_seh-1.dll` and `zlib1.dll` sit in the build dir too but a 300-frame level run works without them (the relevant code is statically linked). The gate never notices this because `verify.sh` keeps `$EXE` in `build-pc/` and only changes the CWD.
+**Fix:** `tools_pc/coldlaunch.sh` (new, P17 harness) copies every `*.dll` from the build dir into its staged work dir.
+**Note for release packaging:** the Windows zip must ship `ge007.x86_64.exe`, `SDL2.dll` and `libwinpthread-1.dll` in the same directory (and shipping `zlib1.dll`/`libgcc_s_seh-1.dll` costs nothing and removes the risk if the link changes).

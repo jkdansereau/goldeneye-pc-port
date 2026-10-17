@@ -480,6 +480,7 @@ D965,FIXED,"Three v0.6.0 review/playtest items fixed instead of deferred (ROADMA
 D966,FIXED,The golden sweep flags 9 levels on a >60 Hz machine:,"FIXED 2026-10-17 (tooling only; 21/21 PASS sequential, GPU idle; blended-path goldens still owed)"
 D967,FIXED,"settings_cycle.sh FAILs on Video.TextureFilter (296 ms frame, budget 50 ms):",FIXED 2026-10-17 (tooling only)
 D968,FIXED,release_gate.sh win reported FAIL:no summary for the fire-smoke row on a passing run:,FIXED 2026-10-17 (tooling only)
+D969,?,a copied ge007.x86_64.exe exits 127 with no output:,NOTED 2026-10-17 (packaging)
 D607,OPEN,Address model unified into one header:,DONE 2026-10-07 (macos branch; Windows identity gate:
 D608,FIXED,D34 ANIM_DATA_x re-basing guard in assets/animationtable_data.h was __x86_64__-only:,"FIXED 2026-10-07 (macos branch; mechanical guard widening, arm64 link clean)"
 D609,FIXED,macOS arm64 SIGKILL at exec:,"FIXED 2026-10-07 (macos branch; probe-confirmed; arm64 keeps the 4 GiB pagezero, floor 11.0)"
