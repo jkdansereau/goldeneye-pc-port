@@ -890,7 +890,7 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D965 | **Three v0.6.0 review/playtest items fixed instead of deferred (ROADMAP P5, P6, P9):** P5 portal replay read the live ring slot while the game thread could rewrite it (now a seqlock + private copy, D958 pattern); P6 the fresh-install `blank file 1 unavailable` warning (D354 fallback ran before the EEPROM was read; now waits for it); P9 texture-cache LRU eviction left the other tile bound to the erased node (binding dropped, as `gfx_texture_cache_delete` does). | FIXED 2026-10-16 (port-only; Windows levelbench / settings cycle / verify.sh PASS) |
 | D966 | **The golden sweep flags 9 levels on a >60 Hz machine:** the gate ini left `Video.FpsCap` at the shipped Auto default, so D578 interpolation ran the sweep at 120 presents/s and the sim state at a given game-frame stem stopped reproducing the goldens (which are 60 Hz stems). Part of the same run was also contention (five builds in flight). `verify.sh` / `capture_p7.sh` now pin `FpsCap = 60`. | FIXED 2026-10-17 (tooling only; 21/21 PASS sequential, GPU idle; blended-path goldens still owed) |
 | D967 | **`settings_cycle.sh` FAILs on `Video.TextureFilter` (296 ms frame, budget 50 ms):** a filter change legitimately rebuilds the shader set + texture cache (D963), and the report applied one flat draw budget to every row. Rebuild-allowed rows now get `--rebuild-budget-ms` (default 500). | FIXED 2026-10-17 (tooling only) |
-
+| D968 | **`release_gate.sh win` reported `FAIL:no summary` for the fire-smoke row on a passing run:** `levelbench.sh` cd's into `--dir` before creating a relative `--out`, so the gate judged a path that never existed. `OUT` is now `realpath`-ed in `release_gate.sh`. | FIXED 2026-10-17 (tooling only) |
 Phase 2 replaced the Phase-1 demo loop with the real `mainproc()` on real OS
 threads, compiled GE's real `src/sched.c`, and brought in PD's fast3d software
 RSP (`port/fast3d/`). The boot path now runs: ROM map → DRAM reserve → video
@@ -22304,8 +22304,8 @@ The pinned runs are byte-identical to each other; the unpinned runs are not. `GE
 
 **Note for the release notes.** The rebuild hitch is real user-facing behaviour: changing Texture filter in F10 costs ~300 ms once on this machine. D963's 150 ms settle window means stepping through all four values costs one rebuild, not four.
 
-## D968 (2026-10-17, tooling). `release_gate.sh win` reported `FAIL:no summary` for the fire-smoke row on a run that passed.
-**Symptom:** the full win gate on `candidate/v0.6.0-d957` came back `OVERALL: 1 FAIL` with
+## D968
+**Symptom:** (2026-10-17, tooling) `release_gate.sh win` reported `FAIL:no summary` for the fire-smoke row on a run that passed. the full win gate on `candidate/v0.6.0-d957` came back `OVERALL: 1 FAIL` with
 `win | fire smoke / exit path -level_09 | FAIL | no summary`, while the levelbench output
 printed `exit=0` and a clean `video: quit requested (GE_QUITFRAME)`.
 **Cause:** `release_gate.sh` passed `--out "$OUT/win-fire"` with a relative `OUT`.
