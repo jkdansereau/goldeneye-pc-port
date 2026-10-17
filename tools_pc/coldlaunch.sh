@@ -52,6 +52,7 @@ done
 OUT=${OUT:-$ROOT/scratch/coldlaunch/$(date +%Y%m%d-%H%M%S)}
 mkdir -p "$OUT" && OUT=$(realpath "$OUT")
 WORK="$OUT/work"; mkdir -p "$WORK/data"
+rm -rf "$WORK/ppm"   # a reused --out must not carry the previous run's frames
 cp "$DIR/$EXE" "$WORK/"
 # The port links against SDL2/zlib/libgcc/libwinpthread and finds them next to
 # the exe (the build dir has them); a bare exe copy exits 127 with no output.
@@ -88,8 +89,12 @@ for f in sorted(glob.glob(os.path.join('ppm', 'frame_*.ppm'))):
     base = os.path.basename(f)
     stamps.append((base[6:12], int(os.path.getmtime(f) * 1000)))
 md5 = os.popen('md5sum "%s"' % exe).read().split()[0] if os.path.exists(exe) else ''
-log = open('ge007.log', encoding='utf-8', errors='replace').read() if os.path.exists('ge007.log') else ''
-wins = [l for l in log.splitlines() if l.startswith('cadence:')]
+log = ''
+for cand in ('ge007.log', os.path.join('data', 'ge007.log')):
+    if os.path.exists(cand):
+        log = open(cand, encoding='utf-8', errors='replace').read()
+        break
+wins = [l for l in log.splitlines() if 'cadence:' in l]
 s = ['exe=%s md5=%s' % (exe, md5), 'rc=%d' % rc, 'dumps=%d' % len(stamps)]
 if not stamps:
     s.append('no frames dumped (GE_PCDUMP did not fire)')
@@ -99,13 +104,18 @@ else:
             if int(fr) >= n: return ms - t0
         return None
     gaps = [stamps[i+1][1] - stamps[i][1] for i in range(len(stamps) - 1)]
-    big = [(stamps[i][0], stamps[i+1][0], gaps[i]) for i in range(len(gaps)) if gaps[i] > 60000]
+    big = [(stamps[i][0], stamps[i+1][0], gaps[i]) for i in range(len(gaps)) if gaps[i] > 60]
+    jitter = [g for g in gaps if g < 0]
     s.append('spawn -> first dump: %d ms (poll saw it at %d ms)' % (stamps[0][1] - t0, first - t0))
     s.append('spawn -> sim frame 60 (1 s at 60 Hz): %s ms' % (at(60) if at(60) is not None else 'n/a'))
     s.append('spawn -> sim frame 120 (2 s): %s ms' % (at(120) if at(120) is not None else 'n/a'))
     if gaps:
         s.append('gaps between the first %d dumps: min %d ms, median %d ms, max %d ms'
-                 % (len(gaps), min(gaps), sorted(gaps)[len(gaps) // 2], max(gaps)))
+                 % (len(gaps), min(g for g in gaps if g >= 0) if jitter else min(gaps),
+                    sorted(gaps)[len(gaps) // 2], max(gaps)))
+        if jitter:
+            s.append('mtime jitter: %d negative gaps (worst %d ms) - dump files are not always written in name order'
+                     % (len(jitter), min(jitter)))
         s.append('gaps over 60 ms: %d' % len(big))
         if big:
             s.append('worst: ' + ', '.join('%s->%s: %d ms' % b for b in sorted(big, key=lambda x: -x[2])[:8]))
