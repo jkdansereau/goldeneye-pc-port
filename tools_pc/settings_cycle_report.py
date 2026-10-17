@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """settings_cycle_report.py -- check a GE_SETTINGSCYCLE run log (D963).
 
-Usage: settings_cycle_report.py <ge007.log> [--draw-budget-ms N] [--allow-nochange KEY,...]
+Usage: settings_cycle_report.py <ge007.log> [--draw-budget-ms N] [--rebuild-budget-ms N]
+                                     [--allow-nochange KEY,...]
 
 Reads the SETCYCLE lines written by optionsSettingsCycleTick
 (port/src/optionsoverlay.c) and attributes every D583 SLOW frame, SHADERWARM
@@ -12,7 +13,8 @@ row's). Fails (exit 1) on:
   - a row that never changed value (unless --allow-nochange names it)
   - a row whose original value did not come back
   - a shader rebuild while cycling any row but the texture filter
-  - a slow frame drawn over the budget (default 50 ms) while cycling a row
+  - a slow frame drawn over the budget (default 50 ms; REBUILD_OK rows get
+    --rebuild-budget-ms, default 500 ms) while cycling a row
   - a live video key whose change never reached the render thread
   - no orderly quit line
 """
@@ -21,6 +23,12 @@ import sys
 
 # Rows whose change legitimately rebuilds the texture cache + shaders (D963).
 REBUILD_OK = {"Video.TextureFilter"}
+# A filter change recompiles the whole shader set: the first frame after it is a
+# one-time hitch, not a pacing regression. Measured 2026-10-17 (candidate
+# v0.6.0-d957): 296.3 ms worst draw on the TextureFilter walk, all of it in the
+# frames carrying `SHADERWARM: compiled N`. Give rebuild rows their own budget so
+# a real stall (seconds) still fails while the expected rebuild hitch does not.
+REBUILD_BUDGET_MS = 500.0
 # video.c VCFG_* bits: the live keys that must reach the render thread.
 LIVE_MASK = {"Video.VSync": 1, "Video.FpsCap": 2, "Video.TextureFilter": 4,
              "Video.FovScale": 8, "Video.Anisotropy": 16, "Video.SafeAreaCrop": 32}
@@ -35,6 +43,7 @@ RE_LIVE = re.compile(r"live config applied mask=([0-9a-fA-F]+)")
 
 
 def main(argv):
+    global REBUILD_BUDGET_MS
     if len(argv) < 2:
         print(__doc__)
         return 2
@@ -45,6 +54,8 @@ def main(argv):
     while i < len(argv):
         if argv[i] == "--draw-budget-ms":
             budget_ms = float(argv[i + 1]); i += 2
+        elif argv[i] == "--rebuild-budget-ms":
+            REBUILD_BUDGET_MS = float(argv[i + 1]); i += 2
         elif argv[i] == "--allow-nochange":
             allow |= set(k for k in argv[i + 1].split(",") if k); i += 2
         else:
@@ -131,9 +142,10 @@ def main(argv):
         if rebuilt and k not in REBUILD_OK:
             notes.append("SHADER REBUILD")
             fails.append(k + ": shader rebuild while cycling (%d warm, %d compiled in slow frames)" % (r["warm"], r["shaders"]))
-        if r["maxdraw"] > budget_ms:
+        draw_budget = REBUILD_BUDGET_MS if k in REBUILD_OK else budget_ms
+        if r["maxdraw"] > draw_budget:
             notes.append("DRAW OVER BUDGET")
-            fails.append(k + ": slow frame drew %.1f ms (budget %.0f)" % (r["maxdraw"], budget_ms))
+            fails.append(k + ": slow frame drew %.1f ms (budget %.0f)" % (r["maxdraw"], draw_budget))
         if k in LIVE_MASK and changed and not (r["live"] & LIVE_MASK[k]):
             notes.append("NOT APPLIED")
             fails.append(k + ": live change never reached the render thread")

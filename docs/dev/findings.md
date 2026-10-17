@@ -888,6 +888,8 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D963 | **F10 anisotropic / texture-filter changes lag the game:** every step of either row flushed the whole texture cache and every shader (`reset_texture_state`), twice per texture-filter step. Anisotropy is sampler state only: a sampler generation now re-applies it on each texture's next bind; texture filter resets once and only after the option settles for 150 ms. Also adds the `GE_SETTINGSCYCLE` / `tools_pc/settings_cycle.sh` regression test (every F10 value row stepped + restored; fails on rebuilds, slow frames, unapplied or unrestored values) and closes P14 (GE_QUITFRAME never reached the timed-out run). | FIXED 2026-10-16 (port-only; Windows A/B + settings cycle PASS + verify.sh dam/facility/depot; maintainer feel check owed; Deck/Mac/Linux not run) |
 | D964 | **`PORT_N64PTR` truncated host pointers (D957 R19):** call sites pass `langGet()` results that are already `char *` under PORT; the macro's raw `(uint32_t)` cast round-trips only for the DRAM window, or for an image pointer when the image base is 0x140000000 (Windows). On macOS D582's image-resident empty string came back as garbage; the intro-camera captions also stored `langGet()` results with a raw `(u32)(uintptr_t)` cast. Pointer arguments now go through `portHostToN64` (identical result wherever the old cast worked); the two stores use `portHostToN64` (ABI/pointer-width exception). | FIXED 2026-10-16 (port header + 2 `#ifdef PORT` stores in `bondview_r.c`; startup self-test covers it) |
 | D965 | **Three v0.6.0 review/playtest items fixed instead of deferred (ROADMAP P5, P6, P9):** P5 portal replay read the live ring slot while the game thread could rewrite it (now a seqlock + private copy, D958 pattern); P6 the fresh-install `blank file 1 unavailable` warning (D354 fallback ran before the EEPROM was read; now waits for it); P9 texture-cache LRU eviction left the other tile bound to the erased node (binding dropped, as `gfx_texture_cache_delete` does). | FIXED 2026-10-16 (port-only; Windows levelbench / settings cycle / verify.sh PASS) |
+| D966 | **The golden sweep flags 9 levels on a >60 Hz machine:** the gate ini left `Video.FpsCap` at the shipped Auto default, so D578 interpolation ran the sweep at 120 presents/s and the sim state at a given game-frame stem stopped reproducing the goldens (which are 60 Hz stems). Part of the same run was also contention (five builds in flight). `verify.sh` / `capture_p7.sh` now pin `FpsCap = 60`. | FIXED 2026-10-17 (tooling only; 21/21 PASS sequential, GPU idle; blended-path goldens still owed) |
+| D967 | **`settings_cycle.sh` FAILs on `Video.TextureFilter` (296 ms frame, budget 50 ms):** a filter change legitimately rebuilds the shader set + texture cache (D963), and the report applied one flat draw budget to every row. Rebuild-allowed rows now get `--rebuild-budget-ms` (default 500). | FIXED 2026-10-17 (tooling only) |
 
 Phase 2 replaced the Phase-1 demo loop with the real `mainproc()` on real OS
 threads, compiled GE's real `src/sched.c`, and brought in PD's fast3d software
@@ -22269,3 +22271,35 @@ Three items logged during the v0.6.0 review and playtest (ROADMAP section 8) tha
 **Steam Deck (Game Mode via deckrunner, 90 Hz, release-recipe build of f6ec2a7d, md5 1cbde847; now also the maintainer's shortcut binary).** Settings cycle PASS; Surface 1 / Bunker 1 fight / Bunker 1 100 s replay / Dam / Facility / Jungle turn / Cradle all rc 0, orderly quit, no crash log; every portal summary `nosnap 0` (34 windows); gaps over 20 ms only in the replay (4, 2 dropped slots, as on the D963 build). The Bunker 1 fight showed 9 gaps of 12-20 ms (D963 build: 0), none over 20 ms, 0 dropped. Slow-frame counts were far lower than the D963 Deck run (warm shader cache in the test folder), so not attributed to these fixes. X220: settings cycle PASS (interpolation not engaged there).
 
 **macOS (M3, in-place build of 377500aa).** `mac_sweep.sh` 21/21 OK; self-test ALL PASS. Interpolation path (P5): ini FpsCap 120 + `GE_INTERP_FORCE=1` (display is 60 Hz), Bunker 1 45 s scripted fire: `frame interpolation on: 120 fps presents`, 120 portal replays, `nosnap 0` in every summary, rc 0, orderly quit, no crash log (the 12-20 ms gaps are the 60 Hz VSync, expected).
+
+## D966
+
+**Symptom.** The 2026-10-16 release gate on the candidate (`tools_pc/release_gate.sh win`, `368ea4c8` / `9c90a428`) reported **9 level REGRESSIONs** against a golden set that had been green: dam 3.060%, frigate 14.136%, statue 4.015%, archives 17.062%, streets 2.122%, depot 2.561%, jungle 3.748%, cradle 6.395%, surface1 2.246%. Re-running the *same binary* on the *same machine* with nothing else running gave 18 PASS / 3 REGRESSION, and pinning the frame cap gave 21/21 PASS.
+
+**Cause — two independent effects, neither a rendering change.**
+1. **Contention.** That gate ran while five diagnosis lanes were compiling exes on the box. The gate's own rule (RELEASE-GATE: sweeps run with the GPU otherwise idle) was violated; frigate's 14.1% and archives' 17.1% vanish when the machine is quiet.
+2. **The gate's pacing.** `verify.sh`'s pinned ini (Window 640x480, `DeckPresetApplied = 1`) left `Video.FpsCap` at the shipped default, Auto. On this 120 Hz panel that engages D578 interpolation (`video: frame interpolation on: 120 fps presents, 60 Hz sim`), and the sim state at a given **game-frame stem** no longer reproduces the goldens, which are 60 Hz stems. Two runs each, candidate exe, GPU idle (`scratch/determinism.sh`):
+
+| level | Auto (120 Hz) run 1 / 2 | `FpsCap = 60` run 1 / 2 |
+|---|---|---|
+| dam | 2.742% / 4.134% | 0.010% / 0.010% (byte-identical) |
+| frigate | 1.261% / 0.158% | 0.095% / 0.095% |
+| streets | 2.305% / 2.305% | 0.657% / 0.657% |
+
+The pinned runs are byte-identical to each other; the unpinned runs are not. `GE_TEXEDGE_ZOPAQUE=0` (the D958 falsifier) makes frigate *worse* (26.5%), so the goldens are not stale pre-D958 frames — the divergence is pacing, not the render changes.
+
+**Fix (tooling only).** `verify.sh stage_workdir` writes `FpsCap = 60` into the gate ini; `capture_p7.sh` pins the same value so a re-capture produces the same stems as the existing set. No tolerance was raised; the per-level limits are unchanged.
+
+**Verification (Windows, candidate, GPU idle, sequential).** Full 21-level sweep: 21/21 PASS (worst: streets 2.24875 worst_cell / 0.657% per-pixel, jungle 4.350625 worst_cell against its 3.0% per-pixel limit, frigate 0.991875).
+
+**Still owed.** The interpolated path (Auto / 90 / 120) has no golden set — ROADMAP "Pixel gate vs the Auto frame-cap default (v0.7.0)" stays open until a blended-path capture round exists. Deck: the same pin should let `verify.sh --platform deck` compare against the 640x480 deck goldens (the "Deck golden captures are 1280x800 when interpolation is on" row); needs a Deck run to confirm.
+
+## D967
+
+**Symptom.** `tools_pc/settings_cycle.sh` (D963) on the candidate FAILs with `Video.TextureFilter: slow frame drew 296.3 ms (budget 50)`.
+
+**Cause.** Changing the texture filter legitimately rebuilds the shader set and texture cache (D963 keeps exactly one reset per applied change); the first frame after it is a one-time hitch. The report applied one flat 50 ms draw budget to every row, so the expected rebuild trips the gate. Every other row is well under it (Anisotropy 29.7 ms, MasterVolume 15.2 ms).
+
+**Fix (tooling only).** `settings_cycle_report.py` gives the rows already exempted from the rebuild check (`REBUILD_OK`) their own draw budget, `--rebuild-budget-ms` (default 500). A genuine stall on that row still fails.
+
+**Note for the release notes.** The rebuild hitch is real user-facing behaviour: changing Texture filter in F10 costs ~300 ms once on this machine. D963's 150 ms settle window means stepping through all four values costs one rebuild, not four.

@@ -272,7 +272,14 @@ stage_workdir() {
   cp "$CANON_EEP" "$d/data/ge007.eep" &&
   # Video.DeckPresetApplied: the D283 Steam Deck preset would otherwise switch
   # a fresh ini to fullscreen 1280x800 on a Deck, and no frame would compare.
-  printf '[Window]\nWidth = 640\nHeight = 480\n[Video]\nDeckPresetApplied = 1\n' > "$d/data/ge007.ini" &&
+  # Video.FpsCap = 60 (D966): the goldens are 60 Hz frame stems. With the shipped
+  # default (Auto) on a >60 Hz panel, D578 interpolation runs presents at the
+  # display rate and the sim state at a given stem drifts run to run -- measured
+  # 2026-10-17 on a 120 Hz display: dam 2.74%/4.13% vs 0.01% pinned, frigate
+  # 1.26%/1.94% vs 0.09% (pinned runs byte-identical to each other). Pin it so the
+  # gate is reproducible on any panel; the interpolated path needs its own golden
+  # set (ROADMAP: "golden re-capture on the blended path").
+  printf '[Window]\nWidth = 640\nHeight = 480\n[Video]\nDeckPresetApplied = 1\nFpsCap = 60\n' > "$d/data/ge007.ini" &&
   # VERIFY_INI_EXTRA: extra ini lines for an option-specific gate (D578:
   # '[Video]\nFpsCap = 120\nVSync = 0'); the goldens are captured without it.
   { [ -z "${VERIFY_INI_EXTRA:-}" ] || printf '%b\n' "$VERIFY_INI_EXTRA" >> "$d/data/ge007.ini"; }
