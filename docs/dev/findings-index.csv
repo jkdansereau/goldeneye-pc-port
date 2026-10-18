@@ -505,6 +505,7 @@ D975,OPEN,#157: v0.5.0 Windows window stays black when launched with no console 
 D977,FIXED,"Mod management, first slice:",FIXED 2026-10-18 (port layer; missing-mod fallback run-checked; real-mod pick by the maintainer owed)
 D978,FIXED,A wrong-region exe now hands off to the right one:,BUILT + RUN-VERIFIED 2026-10-18 (Windows:
 D979,FIXED,Game.CutContent: the cut MP maps join the stage-select screen (Statue + Cradle first):,"BUILT 2026-10-18 on feat/cut-content-stages (3 regions clean; mpstages + Game.CutContent present in all 3 exes; dam PASS 0.40125, setting off; pairing pass PASS, its lv.c OOB finding fixed + re-built…"
+D980,OPEN,A Python 3.8 build of the first-run converter for Windows 7:,BUILT + VERIFIED 2026-10-18 (byte-identical output vs the 3.13 converter on all 3 ROMs; python38.dll embedded; no Win8+ imports found).
 D630,FIXED,HD-pack stutter in Dam:,FIXED 2026-10-10 (feat/texpack-perf):
 D631,FIXED,HD-pack picture join:,BUILT 2026-10-10 (feat/texpack-perf):
 D634,OPEN,Title-screen attract demo plays 2-3x too fast:,"FIX BUILT 2026-10-10, re-applied onto main 2026-10-18 (Rule 2 approved, D155 class); maintainer check vs 1964 owed"
