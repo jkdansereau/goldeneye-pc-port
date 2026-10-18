@@ -606,10 +606,16 @@ def main(argv=None):
                     f"cannot serve two rows as files/{nm}")
             seen_names.add(nm)
             d = os.path.join(dest, "files")
-            if nm in ("", ".", "..") or any(ch in nm for ch in "/\\:"):
+            # Names are the ROM's own ("bg/bg_cmp_all_p.seg" for the bg
+            # rows): '/' separates safe sub-directories; anything that could
+            # leave files/ (empty or dot components, '\', ':') is refused.
+            if (not nm or any(ch in nm for ch in "\\:")
+                    or any(c in ("", ".", "..") for c in nm.split("/"))):
                 raise _ImportFailed(
-                    f"FATAL: raw file name {nm!r} is not a plain name")
-            with open(os.path.join(d, nm), "wb") as f:
+                    f"FATAL: raw file name {nm!r} is not a safe relative name")
+            fp = os.path.join(d, *nm.split("/"))
+            os.makedirs(os.path.dirname(fp), exist_ok=True)
+            with open(fp, "wb") as f:
                 f.write(mod_rom[r["off"]:r["off"] + r["size"]])
 
         manifest = {
