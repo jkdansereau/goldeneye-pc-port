@@ -173,15 +173,14 @@ def level_table(rom):
     data = modtextures.data_segment(rom)
     if data is None:
         return None
-    s = data.find(b"bg/bg_sev_all_p.seg\0")
-    if s < 0:
+    delta = data_vaddr(data)
+    if delta is None:
         return None
     for a in range(4, len(data) - LEVEL_ROW.size, 4):
         lid, bgp, stp = struct.unpack_from(">iII", data, a)
         if not (0 <= lid < 64 and is_ptr(bgp) and is_ptr(stp)):
             continue
-        delta = bgp - s
-        if cstr(data, bgp - delta) != "bg/bg_sev_all_p.seg":
+        if not (cstr(data, bgp - delta) or "").startswith("bg/"):
             continue
         rows = []
         o = a
@@ -339,14 +338,13 @@ def data_vaddr(data):
     pointing at "bg/bg_sev_all_p.seg" (levelinfotable's first bg name, in
     every GE ROM) is followed by two more levelinfotable rows whose bg and
     stan names also resolve. (A single-row check matches by coincidence.)"""
-    s = data.find(b"bg/bg_sev_all_p.seg\0")
-    if s < 0:
-        return None
+    # The segment loads at a constant vaddr in every GE ROM; the level rows
+    # confirm it by content, so a renamed first bg file cannot break this.
     for a in range(4, len(data) - 3 * LEVEL_ROW.size, 4):
         lid, bgp, stp = struct.unpack_from(">iII", data, a)
         if not (0 <= lid < 64 and is_ptr(bgp) and is_ptr(stp)):
             continue
-        base = bgp - s
+        base = 0x80020D90
         ok = True
         for k in range(3):
             lid, bgp, stp = struct.unpack_from(">iII", data, a + k * 24)
