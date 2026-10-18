@@ -4,7 +4,7 @@
 /*
  * Drop-in mod support (mod-loader M1, C3' design — see
  * docs/dev/notes/MOD-LOADER-C3-REVIEW.md). A prepared mod lives in
- * data/mods/<name>/ as:
+ * mods/<name>/ (searched in $S/mods, $E/mods, ./mods) as:
  *
  *   mod.json     manifest (base ROM stamp, per-counter file rows, sidecar
  *                rows, audio redirect rows) — emitted by tools_pc/modprepare.py

@@ -282,6 +282,10 @@ retrieval; the rules below are the zero- and low-cost countermeasures.
   `pi/README.md`): 4-bit for build/capture/triage/doc-sync, and
   `pairing` pinned to `inherit` so the reasoning step follows the
   parent session’s tier. 4-bit is never a planning or diagnosis model.
+  **From a Claude lead session** (2026-10-18), local work is dispatched
+  headless through pi as a background job (brief file in, report file
+  out). The recipe is in `CLAUDE.md` "Local LLM dispatch"; the
+  `delegate-local` MCP route is retired.
 - **Data before edit.** If a probe log for the current hypothesis
   already exists on disk, the next action is *analyzing it*, not building
   another fix candidate. The maintainer gates only the final candidate;
