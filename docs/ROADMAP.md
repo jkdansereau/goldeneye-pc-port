@@ -117,7 +117,8 @@ builds, texpack full-join tooling, issue triage #151-#158 (D975 open).
 3. ~~Python 3.8 converter~~: **landed on `main` 2026-10-18** (`b0501cb7`, D980). Maintainer Win7 VM run owed, then every Windows bundle ships it.
 4. Mod standards, decided 2026-10-18 (§5a "Mod/patch support"): ~~M3 compat
    stamp~~ (done 2026-10-18, D981), ~~M1 Dab
-   layout~~ (done 2026-10-18, D983), ~~M2 in-game import~~ (done 2026-10-18, D985, with the D984 importer fix), then the rest of the mod corpus survey, M4 modconfig gameplay
+   layout~~ (done 2026-10-18, D983), ~~M2 in-game import~~ (done 2026-10-18, D985, with the D984 importer fix), then the rest of the mod corpus survey -
+   **Compilation level sweep recorded 2026-10-18 (D987): 21/38 levels load; 13 crash in 3 signatures (modelLoad / setLevelScale-room / load_bg_file:980, clustered in the 0.451/0.528 rescaled `_all_p` group) + 4 hang; the fixes are the next work item** - M4 modconfig gameplay
    layer (Rule-2 pre-approved) + the example mod. After the mod work: gyro
    aim, then co-op on client/server netplay (§5a/§6 rows). Restore the README Modding section for what
    works today.

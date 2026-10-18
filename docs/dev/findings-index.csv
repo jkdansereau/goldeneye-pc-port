@@ -511,7 +511,8 @@ D982,FIXED,main did not build on Ubuntu 24.04 (glibc 2.39 + GCC 14):,FIXED + VER
 D983,OPEN,"Mod-loader M1: a prepared mod is Dab's per-file layout (files/<name>, segs/textures.bin, IMPORT.txt, internal .import/ cache) and no longer a full modded-ROM c…",BUILT + VERIFIED 2026-10-18 (GF64:
 D984,FIXED,"TND64 imports, then crashes at level load in modelPromoteNodeOffsetsToPointers:","FIXED 2026-10-18 (landed with M2, D985):"
 D985,RESOLVED,"Mod-loader M2: a patch (.xdelta/.vcdiff/.bps/.ips) or .z64 dropped into mods/ is imported at boot (rommodImportPending, Dab's rompatch.c, the converter's --mod…","RESOLVED 2026-10-18 (done); lead-verified cases A-E, 3-region build, Linux syntax check, dam PASS 0.40125 x2."
-D986,PARTIAL,"Mod corpus census: Setup Editor ROMs (GF64, TND64, Compilation) share a 1,107-word game + 472-word lib code layer; Bots / Random-eye-zer / Plus are recompiled…",PARTIAL 2026-10-18: census + importer fix done; shared blocks not decoded (needs the vanilla symbol map)
+D986,PARTIAL,"Mod corpus census: Setup Editor ROMs (GF64, TND64, Compilation) share a 1,107-word game + 472-word lib code layer; Bots / Random-eye-zer / Plus are recompiled…",PARTIAL 2026-10-18: census + importer fix done; shared blocks not decoded (needs the vanilla symbol map); gates closed in D987
+D987,OPEN,"The D986 change-set gates, re-run:","DONE 2026-10-18 (gates green, sweep recorded); crash/hang fixes open (rescale-group clustering lead; 40/51/56 stacks unrecorded)"
 D630,FIXED,HD-pack stutter in Dam:,FIXED 2026-10-10 (feat/texpack-perf):
 D631,FIXED,HD-pack picture join:,BUILT 2026-10-10 (feat/texpack-perf):
 D634,OPEN,Title-screen attract demo plays 2-3x too fast:,"FIX BUILT 2026-10-10, re-applied onto main 2026-10-18 (Rule 2 approved, D155 class); maintainer check vs 1964 owed"
