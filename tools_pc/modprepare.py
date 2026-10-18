@@ -345,7 +345,7 @@ def main(argv=None):
         mfl = os.path.join(tmp, "mod_filelist.csv")
         for script, outdir, extra in (
                 (d43, "mod-pcmodels", ["--soft", "--extra-models", extra_csv]),
-                (d69, "mod-pccg", []),
+                (d69, "mod-pccg", ["--soft"]),
                 (d88, "mod-pccg", ["--soft"])):
             r = _run_script(script,
                             [a.region, "--rom", os.path.join(tmp, "modrom.z64"),
