@@ -180,6 +180,12 @@ struct rommodMemRow { int id; char *tokens; };
 static struct rommodMemRow *s_mem = NULL;
 static int s_memCount = 0;
 
+/* Per-level setup file names (mod.json "setups"; absent = vanilla). Indexed
+ * like setup_text_pointers[] (level ID); NULL slot = keep. */
+#define ROMMOD_SETUP_SLOTS 57
+static char *s_setupNames[ROMMOD_SETUP_SLOTS];
+static int s_setupCount = 0;
+
 
 static uintptr_t s_romBase = 0;      /* cart address of the mod ROM copy */
 static uintptr_t s_sideBase = 0;     /* cart address of the mod sidecar img */
@@ -729,6 +735,21 @@ static int rommodParseManifest(const char *jsonPath, const u8 *js, u32 jsSize)
         const struct jval *pl = jpGet(v, "props");
         if (pl)
             s_propLimit = (int)pl->num;
+    }
+
+    if ((v = jpGet(root, "setups")) && v->type == JV_OBJ) {
+        const struct jval *ns = jpGet(v, "names");
+        if (!ns || ns->type != JV_ARR) {
+            ok = 0;
+        } else {
+            for (int i = 0; i < ns->nchild && i < ROMMOD_SETUP_SLOTS; i++) {
+                if (ns->child[i]->type == JV_STR && ns->child[i]->str &&
+                    ns->child[i]->str[0]) {
+                    s_setupNames[i] = strdup(ns->child[i]->str);
+                    s_setupCount++;
+                }
+            }
+        }
     }
 
     if ((v = jpGet(root, "memstrings")) && v->type == JV_OBJ) {
@@ -1536,6 +1557,15 @@ void rommodPatchTable(void)
     rommodPatchProps();
     rommodPatchChrs();
     rommodPatchLevels();
+    /* Setup file names per level (compiled setup_text_pointers[]): a Setup
+     * Editor mod renames them, and the vanilla name would miss its table. */
+    if (s_setupCount) {
+        for (int i = 0; i < ROMMOD_SETUP_SLOTS; i++)
+            if (s_setupNames[i])
+                setup_text_pointers[i] = s_setupNames[i];
+        sysLogPrintf(LOG_INFO, "rommod: setup names patched (%d slots)",
+                     s_setupCount);
+    }
     rommodPatchFog();
     /* Per-level memory tokens (-ma room heap, -mgfx/-mvtx/-mt buffers):
      * Expansion-Pak mods raise them for heavier levels. Matched by row id;

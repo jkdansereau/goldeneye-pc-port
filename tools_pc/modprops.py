@@ -403,9 +403,54 @@ def extract_memstrings(base_rom, mod_rom, log=print):
         if changed else None
 
 
+SETUP_NAMES = 57   # setup_text_pointers[] (chraidata.c): indexed by level ID
+
+
+def setup_table(rom):
+    """setup_text_pointers: SETUP_NAMES words, each 0 or a pointer to a
+    "Usetup..." file name, indexed by level ID. Found by content in the RZ
+    .data segment (>= 20 names, index 9 = Bunker 1 non-null)."""
+    data = modtextures.data_segment(rom)
+    if data is None:
+        return None
+    delta = data_vaddr(data)
+    if delta is None:
+        return None
+    for a in range(0, len(data) - 4 * SETUP_NAMES, 4):
+        if struct.unpack_from(">I", data, a + 4 * 9)[0] == 0:
+            continue
+        names = []
+        for k in range(SETUP_NAMES):
+            p = struct.unpack_from(">I", data, a + 4 * k)[0]
+            if p == 0:
+                names.append(None)
+            elif is_ptr(p) and (cstr(data, p - delta) or "").startswith(
+                    "Usetup"):
+                names.append(cstr(data, p - delta))
+            else:
+                names = None
+                break
+        if names and sum(1 for n in names if n) >= 20:
+            return names
+    return None
+
+
+def extract_setups(base_rom, mod_rom, log=print):
+    """Per-level setup file names (a Setup Editor mod renames them, so the
+    compiled vanilla names would miss the mod's file table)."""
+    v, m = setup_table(base_rom), setup_table(mod_rom)
+    if v is None or m is None:
+        log(f"  setups: table not found (vanilla={v is not None}, "
+            f"mod={m is not None}) - leaving vanilla")
+        return None
+    changed = sum(1 for a, b in zip(v, m) if a != b)
+    log(f"  setups: {SETUP_NAMES} slots, {changed} changed")
+    return {"names": [n or "" for n in m]} if changed else None
+
+
 def extract(base_rom, mod_rom, log=print):
-    """{"props", "chrs", "levels", "fog", "headlists", "memstrings"}
-    (None = vanilla)."""
+    """{"props", "chrs", "levels", "fog", "headlists", "memstrings",
+    "setups"} (None = vanilla)."""
     chrs = extract_one(base_rom, mod_rom, CHRS, 40, log)
     return {"props": extract_one(base_rom, mod_rom, PROPS, 100, log),
             "chrs": chrs,
@@ -413,7 +458,8 @@ def extract(base_rom, mod_rom, log=print):
             "fog": extract_fog(base_rom, mod_rom, log),
             "headlists": extract_headlists(
                 base_rom, mod_rom, chrs["rows"] if chrs else None, log),
-            "memstrings": extract_memstrings(base_rom, mod_rom, log)}
+            "memstrings": extract_memstrings(base_rom, mod_rom, log),
+            "setups": extract_setups(base_rom, mod_rom, log)}
 
 
 def main(argv=None):

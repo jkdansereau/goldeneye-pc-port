@@ -506,7 +506,12 @@ def is_setup_name(n):
     # Solo "Usetup*Z" and multiplayer "Ump_setup*Z" share the setup format.
     return (n.startswith("Usetup") or n.startswith("Ump_setup")) and n.endswith("Z")
 
-usetup_names = sorted(set(n for n in table_names if is_setup_name(n)))
+_setup_set = set(n for n in table_names if is_setup_name(n))
+if "--filelist" in sys.argv:
+    # Mod runs: the mod's own table may name setups the vanilla table lacks
+    # (Compilation: UsetupcmpZ); convert those from the mod's filelist too.
+    _setup_set |= set(n for n in fl_by_base if is_setup_name(n))
+usetup_names = sorted(_setup_set)
 
 manifest = []
 chunks = []
