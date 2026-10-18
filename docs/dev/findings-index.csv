@@ -466,10 +466,12 @@ D626,FIXED,Windows DPI awareness was never declared:,FIXED 2026-10-10 (gfx_sdl2.
 D627,FIXED,DexDrive / GameFAQs .n64 saves import directly:,"FIXED 2026-10-10 (eepimport.c + eep_convert.py dexdrive-to-pc); byte-identical to the reference extraction, malformed inputs rejected untouched; by-eye mission select owed"
 D628,RESOLVED,"The exact-CRC CI half of the GoldenEye-007-HD join is sound (256 texnums, independently re-verified), but its structural half was scored against GE_TEXDUMP cap…","CI HALF ACCEPTED 2026-10-10 (256/256 (crc,fmt,siz) agreement with the rice census, 256 distinct texnums, palette-variant collision resolved by ROM palcrc, builder resolves all 256 sources); structura…"
 D632,OPEN,Exit BSOD 0x119 recurred (2026-10-10) despite D344; the first minidump shows it fires in the kernel's process-exit GPU cleanup (DXGPROCESS::Destroy -> DXGCONTE…,FIX BUILT 2026-10-10 (fix/d632-exit-teardown):
+D633,FIXED,"The Original N64 preset left an HD texture pack, the mission timer and the AI wide-view on - port/src/video.c (D440 preset table), port/src/texpack.c; full ##…","FIXED 2026-10-10 (fix/preset-gaps, maintainer OK):"
 D636,FIXED,Non-CI pack textures ARE fingerprint-keyed:,FIXED 2026-10-10 (feat/texpack-fp):
 D637,?,Fingerprint fallback in the loader:,BUILT 2026-10-10 (feat/texpack-fp); C CRC == Python on 80 ROM glyphs; not run-verified (game runs on hold)
 D638,FIXED,HD-pack ammo icon cut off:,FIXED 2026-10-10 (chore/v070-agentic-batch):
 D639,OPEN,Exclusive fullscreen picked the wrong resolution:,FIX BUILT 2026-10-10 (chore/v070-agentic-batch):
+D642,FIXED,Hipfire crosshair stayed centred while turning with the mouse (#147):,FIXED 2026-10-18 (src/game hook under #ifdef PORT; build clean; live mouse feel check owed)
 D643,FIXED,Issues #145 (b)(c) / #149:,FIXED 2026-10-12 (port-only; GE_PADMAPTEST PASS; maintainer pad pass vs the #145/#149 reports; 1:1 N64-pad stick check owed when an adapter is available)
 D644,FIXED,File-select royal crest drew on an opaque dark square (#146):,"FIXED 2026-10-12 (import_texture_ia4; 1964-confirmed symptom, maintainer-verified; Win sweep unchanged)"
 D645,FIXED,"Original 1.1: F10 ""Invert look"" did not invert vertical look (#145 a):",FIXED 2026-10-12 (F10 row and watch row synced in Original; maintainer-verified)
@@ -493,6 +495,9 @@ D966,FIXED,The golden sweep flags 9 levels on a >60 Hz machine:,"FIXED 2026-10-1
 D967,FIXED,"settings_cycle.sh FAILs on Video.TextureFilter (296 ms frame, budget 50 ms):",FIXED 2026-10-17 (tooling only)
 D968,FIXED,release_gate.sh win reported FAIL:no summary for the fire-smoke row on a passing run:,FIXED 2026-10-17 (tooling only)
 D969,?,a copied ge007.x86_64.exe exits 127 with no output:,NOTED 2026-10-17 (packaging)
+D970,FIXED,pal-final did not compile after the v0.7.0 reconciliation:,FIXED 2026-10-18 (port layer; PAL + NTSC build clean)
+D971,OPEN,mod loader writes its extension through a cart address used as a host pointer:,OPEN 2026-10-18 (latent; arm64 macOS + --mod only; untestable here)
+D972,FIXED,v0.7.0 reconciliation review (merge 1f3fc9e3):,FIXED 2026-10-18 (review; NTSC + PAL build clean; frigate PASS)
 D630,FIXED,HD-pack stutter in Dam:,FIXED 2026-10-10 (feat/texpack-perf):
 D631,FIXED,HD-pack picture join:,BUILT 2026-10-10 (feat/texpack-perf):
 D635,?,The HD pack's font art IS keyed by the original glyph fingerprint:,MEASURED 2026-10-10 (offline; local-model probe + correction).

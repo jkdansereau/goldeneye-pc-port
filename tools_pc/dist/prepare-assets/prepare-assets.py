@@ -151,12 +151,8 @@ def main():
     region = ROM_SHA1.get(digest)
     if region is None:
         die(f"ROM SHA-1 {digest} is not a recognised retail GoldenEye 007 image.\n"
-            "         Supported: NTSC-U (US), big-endian .z64.\n"
+            "         Supported: NTSC-U (US), PAL (EU) and JP (NTSC-J), big-endian .z64.\n"
             "         A byte-swapped (.n64/.v64) or overdumped ROM will not work -- convert to .z64 first.")
-    if region != "ntsc-final":
-        die(f"this release only supports the NTSC-U (US) ROM; your ROM is the "
-            f"{region} version.\n"
-            "         PAL / JP support is on the roadmap but not in this build.")
     print(f"prepare-assets: SHA-1    {digest}  ->  region '{region}'")
 
     # The emit scripts assume CWD is a tree with scripts/ assets/ data/ .

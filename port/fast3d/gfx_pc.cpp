@@ -1641,6 +1641,58 @@ static void import_texture(int i, int tile, bool importReplacement) {
                 up_px = nullptr;   /* OOM on the work buffer -> vanilla */
             }
         }
+        /* D638: the draw normalises texture coordinates by the TMEM line
+         * (tex_width/tex_height in the vertex path), which pads a row to
+         * the 8-byte line -- a 5-texel RGBA32 ammo icon is sampled as 8
+         * wide. The pack image holds only the visible texels, so it was
+         * stretched over the padded width and cut off. Put it on a canvas
+         * padded in the same proportion (edge texels replicated so
+         * filtering at the border stays clean). Only when the original is
+         * padded and the pack image scales the visible size uniformly; a
+         * tile that windows a larger image fails that test and is left as
+         * it was. */
+        if (up_px) {
+            const auto& tt = rdp.texture_tile[tile];
+            uint32_t lw = tt.line_size_bytes;
+            uint32_t lh = lw ? loaded_texture.orig_size_bytes / lw : 0;
+            switch (tt.siz) {
+                case G_IM_SIZ_4b:  lw <<= 1; break;
+                case G_IM_SIZ_8b:  break;
+                case G_IM_SIZ_16b: lw /= G_IM_SIZ_16b_LINE_BYTES; break;
+                case G_IM_SIZ_32b: lw /= G_IM_SIZ_32b_LINE_BYTES; lh /= 2; break;
+            }
+            const uint32_t rw = (uint32_t)(tt.lrs - tt.uls + 4) / 4;
+            const uint32_t rh = (uint32_t)(tt.lrt - tt.ult + 4) / 4;
+            if (rw > 0 && rh > 0 && lw >= rw && lh >= rh && (lw > rw || lh > rh)) {
+                const double sx = (double)up_w / rw, sy = (double)up_h / rh;
+                const int cw = (int)(lw * sx + 0.5), ch = (int)(lh * sy + 0.5);
+                if (std::fabs(sx - sy) <= 0.01 * sx && cw <= max_tex_size_cached &&
+                    ch <= max_tex_size_cached &&
+                    (size_t)cw * (size_t)ch * 4 <= tex_upload_buffer_size &&
+                    (up_px != tex_upload_buffer ||
+                     texpackEnsureScratch((size_t)up_w * (size_t)up_h * 4))) {
+                    const uint8_t* src = up_px;
+                    if (src == tex_upload_buffer) {   /* downscaled in place: move it out first */
+                        memcpy(texpack_ds_scratch, src, (size_t)up_w * (size_t)up_h * 4);
+                        src = texpack_ds_scratch;
+                    }
+                    for (int y = 0; y < ch; y++) {
+                        const uint8_t* srow = src + (size_t)(y < up_h ? y : up_h - 1) * up_w * 4;
+                        uint8_t* drow = tex_upload_buffer + (size_t)y * cw * 4;
+                        memcpy(drow, srow, (size_t)up_w * 4);
+                        for (int x = up_w; x < cw; x++)
+                            memcpy(drow + (size_t)x * 4, srow + (size_t)(up_w - 1) * 4, 4);
+                    }
+                    static int d638_log = 0;
+                    if (d638_log++ < 8)
+                        sysLogPrintf(LOG_INFO, "D638: texpack image %dx%d padded to %dx%d (visible %ux%u of a %ux%u TMEM tile)",
+                                     up_w, up_h, cw, ch, rw, rh, lw, lh);
+                    up_px = tex_upload_buffer;
+                    up_w = cw;
+                    up_h = ch;
+                }
+            }
+        }
         if (up_px) {
             const size_t up_need = (size_t)up_w * (size_t)up_h * 4;
             if (up_px != tex_upload_buffer)

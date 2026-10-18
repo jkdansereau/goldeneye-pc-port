@@ -424,7 +424,6 @@ void interpPortalOnSend(void *mq, void *msg)
     int i;
 
     if (mq != (void *) sched_cmdQ || msg == NULL || msg != g_gfxTaskSettingsList) { return; }
-    if (rp_env("GE_INTERPPORTAL_OFF", &env_off)) { return; }
     t = (IpSchedTask *) msg;
     for (i = 0; i < RP_SLOTS; i++) {          /* same display list again: reuse its slot */
         if (s_ring[i].dl == (const void *) t->list.t.data_ptr) { break; }

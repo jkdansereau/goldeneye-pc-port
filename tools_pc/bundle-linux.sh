@@ -108,7 +108,7 @@ mkdir -p "$PREP/vendor/scripts" "$PREP/vendor/assets/obseg"
 cp tools_pc/dist/prepare-assets/prepare-assets.py "$PREP/"
 cp tools_pc/d43_emit.py tools_pc/d69_emit.py       "$PREP/"
 cp tools_pc/d88_emit.py tools_pc/d88_propdefs.py   "$PREP/"
-cp scripts/filelist.u.csv                          "$PREP/vendor/scripts/"
+cp scripts/filelist.u.csv scripts/filelist.e.csv scripts/filelist.j.csv "$PREP/vendor/scripts/"
 cp assets/obseg/file_resource_table.inc.c          "$PREP/vendor/assets/obseg/"
 find assets -iname 'modelfileheader.inc.c' -print0 \
   | xargs -0 -I{} cp --parents {} "$PREP/vendor/"

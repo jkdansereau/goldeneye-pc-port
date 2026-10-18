@@ -32,9 +32,12 @@
 #                          modified). Verdicts print in level order. Each game
 #                          quits via GE_QUITFRAME (never hard-killed). PIXEL
 #                          RESULTS ASSUME EACH INSTANCE HOLDS 60 fps (D117: the
-#                          intro flyby is wall-clock paced): use -j 2-3 on a
-#                          strong GPU with nothing else loading it (no local
-#                          LLM loaded); use -j 1 on weak boxes.
+#                          intro flyby is wall-clock paced): a gate VERDICT
+#                          is -j 1 with the GPU idle (no local LLM loaded);
+#                          -j 2+ is a coverage smoke test only (pacing drift
+#                          gives false REGRESSION rows, D966 class). Confirm
+#                          any REGRESSION with a single-level rerun. Name
+#                          sweep logs with branch, tip sha, exe md5 and date.
 #   --dump lo-hi:step      GE_PCDUMP window (default: 900-1500:300, the golden
 #                          capture window for every level and both modes)
 #   --script "..."         GE_INPUTSCRIPT (default "20:START": skip the intro

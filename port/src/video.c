@@ -828,6 +828,13 @@ static const struct { const char *key; double n64, port; } kVideoPresets[] = {
     { "Video.CrosshairPersistent",   0,   0 },   /* D436: aim mode only, as the N64 */
     { "Input.AimMode",               0,   0 },   /* N64 aim (D337) */
     { "Input.AimRange",              1,   0 },   /* N64 aim limits (D338) */
+    /* Preset gaps closed 2026-10-10 (maintainer: Original N64 forces every
+     * deviation off). Video.TexturePack is a string: handled in
+     * videoApplyPreset / videoPresetIsActive below. MSAA and AllUnlocked stay
+     * out as decided in D440 (an AA stand-in; save progress, not a look). */
+    { "Game.MissionTimer",           0,   0 },   /* D606 HUD addition */
+    { "Game.AIWideView",             0,   0 },   /* D468 AI view area */
+    { "Input.GunSwivel",             1,   1 },   /* D642: hipfire swivels into mouse turns, as a stick turn did */
 };
 #define NUM_VIDEO_PRESETS ((int)(sizeof(kVideoPresets) / sizeof(kVideoPresets[0])))
 
@@ -855,6 +862,17 @@ int videoApplyPreset(int which)
         if (initDone) videoRequestLiveConfigForKey("Video.FpsCap");
         changed++;
     }
+    /* An HD texture pack is not the N64's art. The port preset leaves the
+     * choice alone (its default is no pack, and a pack name cannot be
+     * restored from a preset). Takes effect live: replacement stops now and
+     * the render thread drops the cached pack uploads at its next frame. */
+    if (which == VIDEO_PRESET_N64 && cfgTexPack[0]) {
+        sysLogPrintf(LOG_INFO, "video: Original N64 preset turns off texture pack '%s'", cfgTexPack);
+        cfgTexPack[0] = '\0';
+        texpackSetActive(0);
+        if (initDone) videoRequestLiveConfigForKey("Video.TexturePack");
+        changed++;
+    }
     sysLogPrintf(LOG_INFO, "video: applied %s preset (%d value(s) changed)",
                  which == VIDEO_PRESET_N64 ? "Original N64" : "port defaults", changed);
     return changed;
@@ -867,6 +885,7 @@ int videoPresetIsActive(int which)
         double cur = 0.0;
         if (!configGetValue(kVideoPresets[i].key, &cur) || cur != want) return 0;
     }
+    if (which == VIDEO_PRESET_N64 && cfgTexPack[0]) return 0;
     return 1;
 }
 
@@ -875,7 +894,7 @@ int videoPresetIsActive(int which)
  * Option writes may arrive on the menu or scheduler thread; apply on the
  * render thread with the GL context bound, coalesced per frame. */
 enum { VCFG_VSYNC = 1, VCFG_FPS = 2, VCFG_FILTER = 4,
-       VCFG_FOV = 8, VCFG_ANISO = 16, VCFG_CROP = 32 };
+       VCFG_FOV = 8, VCFG_ANISO = 16, VCFG_CROP = 32, VCFG_TEXPACK = 64 };
 static SDL_atomic_t liveCfgDirty;
 /* D963: a texture-filter change still rebuilds the texture cache and shaders,
  * so it is applied once the option has been left alone for this long (one
@@ -926,6 +945,7 @@ void videoRequestLiveConfigForKey(const char *key)
     else if (!strcmp(key, "Video.FovScale"))        mask = VCFG_FOV;
     else if (!strcmp(key, "Video.Anisotropy"))      mask = VCFG_ANISO;
     else if (!strcmp(key, "Video.SafeAreaCrop"))    mask = VCFG_CROP;
+    else if (!strcmp(key, "Video.TexturePack"))     mask = VCFG_TEXPACK;
     /* Video.AspectMode is read every frame in videoStartFrame: no dirty bit. */
     if (mask & VCFG_FILTER) {
         SDL_AtomicSet(&liveCfgFilterTicks, (int)SDL_GetTicks());
@@ -1451,6 +1471,7 @@ void videoStartFrame(void)
         if (dirty & VCFG_FOV) portFovScale = cfgFovScale / 100.0f;
         if (dirty & VCFG_ANISO) gfx_set_anisotropy_level(cfgAniso);
         if (dirty & VCFG_CROP) gfx_set_safe_area_crop(cfgSafeAreaCrop);
+        if (dirty & VCFG_TEXPACK) gfx_texture_cache_clear();   /* drop pack uploads */
         sysLogPrintf(LOG_INFO, "video: live config applied mask=%02x "
                      "(vsync=%d fpscap=%d texfilter=%d fov=%.1f aniso=%d)",
                      dirty, cfgVSync, cfgFpsCap, cfgTexFilter, cfgFovScale, cfgAniso);

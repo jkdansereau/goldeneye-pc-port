@@ -308,6 +308,7 @@ static struct Row rows[] = {
      * with the mouse fed through the game's integrator at PD's mouse damp --
      * the default. CENTRED (PC) = opt-in FPS-style aim (#104), not N64.
      * Device-neutral (D404): applies to every aim input. */
+    { .key="Input.GunSwivel", .label="Hipfire gun swivel", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },
     { .key="Input.AimMode", .label="Aim style", .kind=ROW_ENUM, .step=1, .names=kAimMode },
     /* D338: how far the N64-style crosshair travels. Hidden while the aim
      * style is CENTRED (PC), where the crosshair doesn't travel. */

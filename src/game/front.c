@@ -4958,10 +4958,12 @@ void init_menu0f_mpcharsel(void)
 #if defined(PORT)
     /* Mod-loader M1 (capacity class): a drop-in mod's texture table may
      * extend past the compiled MAX_TEXTURES; rommodTextureCap() returns the
-     * vanilla cap unchanged without a mod. */
+     * vanilla cap unchanged without a mod. The non-PORT form expands to the
+     * original expression so the N64 build's code is unchanged. */
     u32 mpPhotoTexCap = rommodTextureCap(MAX_TEXTURES - 1);
+#define MPPHOTO_TEXCAP mpPhotoTexCap
 #else
-    const u32 mpPhotoTexCap = MAX_TEXTURES - 1;
+#define MPPHOTO_TEXCAP (u32)(MAX_TEXTURES - 1)
 #endif
 
     for ( i = 0; i < 64; i += 1)
@@ -4971,25 +4973,25 @@ void init_menu0f_mpcharsel(void)
         // Multiplayer character images are composed of 4 textures.
 
         // upper left
-        if (mpcharselimages[selected_photo * 4 + 0].index < mpPhotoTexCap)
+        if (mpcharselimages[selected_photo * 4 + 0].index < MPPHOTO_TEXCAP)
         {
             texLoadFromTextureNum(mpcharselimages[selected_photo * 4 + 0].index, 0);
         }
 
         // upper right
-        if (mpcharselimages[selected_photo * 4 + 1].index < mpPhotoTexCap)
+        if (mpcharselimages[selected_photo * 4 + 1].index < MPPHOTO_TEXCAP)
         {
             texLoadFromTextureNum(mpcharselimages[selected_photo * 4 + 1].index, 0);
         }
 
         // lower left
-        if (mpcharselimages[selected_photo * 4 + 2].index < mpPhotoTexCap)
+        if (mpcharselimages[selected_photo * 4 + 2].index < MPPHOTO_TEXCAP)
         {
             texLoadFromTextureNum(mpcharselimages[selected_photo * 4 + 2].index, 0);
         }
 
         // lower right
-        if (mpcharselimages[selected_photo * 4 + 3].index < mpPhotoTexCap)
+        if (mpcharselimages[selected_photo * 4 + 3].index < MPPHOTO_TEXCAP)
         {
             texLoadFromTextureNum(mpcharselimages[selected_photo * 4 + 3].index, 0);
         }

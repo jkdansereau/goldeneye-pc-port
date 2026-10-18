@@ -27,6 +27,10 @@ Context is scarce. Load by tier; do not blind-read whole files.
     status), then read only the specific `## Dxx` entry in
     `docs/dev/findings.md` (multi-pass labels like D202/D176(a) have large
     sections — grep within or offset/limit). Never linear-read.
+    Size: ≈22.6k lines / 522 index rows (2026-10-18). Recipe:
+    `grep -n '^## D<nnn>' docs/dev/findings.md`, then read with
+    `offset`/`limit`. Combined-label rows (`D266-D269`) are one index entry;
+    a search for `D267` coming up "missing" is expected.
   - `docs/dev/HANDOFF-ARCHIVE.md` — prior-session narrative (M-2…). Only
     when tracing the history of one fix.
   - `docs/dev-process.md` — before dispatching a subagent (also Tier 1
@@ -78,6 +82,33 @@ Full template: `docs/dev-process.md` -> "Investigation-brief template".
 - **Per batch / integration checkpoint:** one 60s `-level_09` crash-free run.
 - Subagents on small disjoint subsystems (input, audio, saves, converters)
   don't run the game — the overseer verifies.
+- **A sweep result is not evidence; a reproduced result is.** Gate verdicts
+  run at `-j 1` with the GPU idle. `-j 2`/`-j 3` is coverage smoke only —
+  parallel runs drift the wall-clock pacing and give false REGRESSION rows
+  (D966 class). A REGRESSION row is actionable only after one single-level
+  rerun (`tools_pc/verify.sh <level> --json`) confirms it.
+- **Sweep-log provenance.** Name/head every sweep log with branch, tip sha,
+  exe md5 and date (e.g. `<branch>-<tip>-<md5>-<date>.log`) so a verdict is
+  attributable to a binary.
+
+## Branch topology — before claiming something is not implemented
+
+History is squashed and there are many branches/worktrees. Check, in order:
+
+1. `git grep <symbol> HEAD` — the tree is ground truth, the log is not (a fix
+   can be live while its commit is unreachable).
+2. `git branch --contains <sha>` / `git ls-tree <branch> <path>` — a feature
+   can exist only on an unmerged branch; then the deliverable is "cherry-pick
+   it", not "write it".
+
+Never infer implementation status from a doc mention: findings and ROADMAP can
+be ahead of, or behind, the tree on either line.
+
+## Worktree discipline
+
+Every handoff states, in its FIRST line: **cwd, branch, tip sha**. Never assume
+the current checkout is the branch the task means (`git worktree list`). One
+writer per worktree; if two agents need the same area, one gets a worktree.
 
 ## Local Qwen dispatch (cost-free, data-local worker)
 

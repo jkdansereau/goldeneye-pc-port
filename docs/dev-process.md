@@ -307,9 +307,38 @@ retrieval; the rules below are the zero- and low-cost countermeasures.
   was one line. Corollaries: when an A/B refutes a layer, leave that layer;
   when a probe shows the code behaving correctly, pivot instead of probing
   deeper; a delegated decode is a cross-check, never the lead.
+- **Reconciling two development lines is frontier work, not mechanical
+  work.** Resolve code conflicts hunk by hunk with an explicit rule
+  (shared code → the newer line; a feature on one side only → keep it;
+  union only when both are genuinely needed). Scripts may extract and diff
+  conflicts; they must not decide them — a scripted "take theirs + append
+  ours-unique" union produced duplicate definitions across a dozen files
+  (hard compile failure) and duplicated doc prose. After any scripted
+  union, run a duplicate-definition check (or just the build) before
+  calling the tree merged. Real duplicates differ from `#ifdef`/`#else`
+  pairs (`sysSleep`, `rcRunConverter`, `crashHandler`), which a naive grep
+  also flags.
+- **Local worker: no merge decisions.** It is good at extraction, log
+  parsing, index regeneration, and writing a finding entry from a
+  symptom/cause/fix triple a frontier model already established.
+- **Harness results need a reproduction before entering a summary.** The
+  evidence-ledger tags above apply to harness observations as well as code
+  hypotheses (a compaction summary carried "frigate/statue REGRESSION"
+  forward as a finding; it was `-j 2` jitter).
+- **Budget reviewers by hunks, not branches.** A fresh-context reviewer
+  handed the specific hand-resolved files finishes in minutes; handed the
+  whole merge it re-reads the repo.
 - **Briefs are mandatory** (§1): no investigation kickoff without a
   BUDGET line and a filled brief template — including the MODEL line
   below, so the tier choice is visible in the brief itself.
+
+### Parking a session mid-plan
+
+When a session ends with unfinished plan, write `docs/HANDOFF.md` with four
+fixed blocks: (1) branch, tip, worktree (cwd first line); (2) what is
+verified, each with an artifact path; (3) what is owed and by whom
+(maintainer-only hardware vs. an agent); (4) next steps in order. A reviewer
+should be able to resume without re-running anything.
 
 ## Investigation-brief template
 

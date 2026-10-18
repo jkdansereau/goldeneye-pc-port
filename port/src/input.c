@@ -3752,6 +3752,35 @@ static void swayFeedTheta(double deg)
                   (int)lround(deg * 1000.0));
 }
 
+/* D642 (#147, Rule-2 approved 2026-10-18): hipfire gun swivel from mouse yaw.
+ * On the N64 a stick turn swings the hipfire crosshair into the turn
+ * (bondviewProcessInput: speedtheta * 0.3 into sub_GAME_7F067F58); direct
+ * mouse look leaves speedtheta ~0, so the crosshair stayed centred. Setting
+ * Input.GunSwivel (default 1; the Original N64 preset forces 1). Never in
+ * CENTRED (PC) aim, where the crosshair is meant to stay put. The swivel site (bondviewProcessInput)
+ * and the D428 drain (MoveBond) are different functions, so the swivel computes
+ * its speed fresh by PEEKING the player-0 accumulator (no consume); the D428
+ * drain later takes the same degrees. PdMouseAim only changes the aiming
+ * integrator (not this canSwivelGun hipfire path), so no double feed. Per-slot
+ * accumulators exist, but the swivel is player 0 only (solo mouse owner). */
+static int gunSwivel = 1;
+
+float portGunSwivelTheta(float dt)
+{
+    extern s32 get_cur_playernum(void);
+    if (!gunSwivel || aimModeGet() == AIMMODE_CENTRED || get_cur_playernum() != 0)
+        return 0.0f;
+    if (dt <= 0.0f)
+        return 0.0f;
+    int m = SDL_AtomicGet(&s_swayThetaMdeg[0]);
+    f32 fov = viGetFovY();
+    double lim = (fov > 0.0f) ? (double)fov / 60.0 : 1.0;
+    double v = (m / 1000.0) / (3.5 * (double)dt);
+    if (v >  lim) v =  lim;
+    if (v < -lim) v = -lim;
+    return (float)v;
+}
+
 float portGunSwayTheta(float dt)
 {
     extern s32 get_cur_playernum(void);
@@ -4254,6 +4283,7 @@ PD_CONSTRUCTOR static void inputConfigInit(void)
     configRegisterInt("Input.MouseSensitivity", &mouseSensitivity, 1, 500);  /* D238 */
     configRegisterInt("Input.MouseAimCurve", &aimCurveGamma, 50, 400);  /* D194(a), x100 */
     configRegisterInt("Input.NaturalPitch", &naturalPitchMode, 0, 1);  /* D194/D238 */
+    configRegisterInt("Input.GunSwivel", &gunSwivel, 0, 1);  /* D642 */
     configRegisterInt("Input.ControlScheme", &controlScheme, 0, 1);    /* D513: 0 Modern, 1 OG controls */
     configRegisterInt("Input.PadDeadzone", &padDeadzone, 0, 30000);  /* legacy; Wave A migrates to L/R */
     configRegisterInt("Input.PadDeadzoneL", &padDeadzoneL, 0, 30000);  /* Wave A: left (movement) stick */

@@ -1115,6 +1115,15 @@ static void rommodPatchFog(void)
 {
     if (!s_fogCount)
         return;
+#if defined(VERSION_EU)
+    /* D970: the PAL EnvironmentRecord is a different layout (src/game/bgfog.h:
+     * s16 blend/far fog, s16 fog intensities, no MinVisrange/Intensity tail,
+     * a different sky record). Mod fog rows are authored against the NTSC
+     * f32 layout, so writing them here would truncate/misplace values. */
+    sysLogPrintf(LOG_WARNING, "rommod: mod fog tables are NTSC-layout; "
+                 "keeping vanilla fog on PAL");
+    return;
+#else
     if (s_fogCount > s_fogVanillaRows) {
         sysLogPrintf(LOG_ERROR, "rommod: mod fog table has %d rows, vanilla "
                      "%d; keeping vanilla fog", s_fogCount, s_fogVanillaRows);
@@ -1129,14 +1138,8 @@ static void rommodPatchFog(void)
         e->Visibility.Nfd.NearFog = (f32)f[3];
         e->Visibility.Nfd.MaxVisRange = (f32)f[4];
         e->Visibility.Nfd.MaxObfuscationRange = (f32)f[5];
-#if defined(VERSION_EU)
-        /* The PAL VisibilityRecord has no MinVisrange/Intensity tail
-         * (src/game/bgfog.h: under VERSION_EU the record is the s16 form);
-         * those two mod rows are dropped on PAL. */
-#else
         e->Visibility.MinVisrange = (f32)f[6];
         e->Visibility.Intensity = (u32)f[7];
-#endif
         e->Fog.DifferenceFromFarIntensity = (s32)f[8];
         e->Fog.FarIntensity = (s32)f[9];
         e->Sky.Red = (u8)f[10];
@@ -1158,6 +1161,7 @@ static void rommodPatchFog(void)
     }
     sysLogPrintf(LOG_INFO, "rommod: fog table patched (%d rows)",
                  s_fogCount);
+#endif /* VERSION_EU */
 }
 
 void rommodPatchTable(void)

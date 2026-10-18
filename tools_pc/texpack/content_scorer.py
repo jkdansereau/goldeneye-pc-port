@@ -179,22 +179,18 @@ def _nonci_image(fmt, pool, w, h):
             for x in range(w):
                 v = pool[base + x]
                 px[y, x] = [v, v, v, 255]
-    elif fmt == 6:  # GE IA4: 4 bits/pixel = [I1 I0 | A1 A0] (2-bit intensity
-        # + 2-bit alpha), 2 pixels/byte, the EVEN pixel in the HIGH nibble.
-        # NOT the N64 standard IA4 layout (i0<<5|a0<<4|i1<<1|a1, 4-bit
-        # intensity) -- that assumption was the decode-oracle
-        # 'different-content' fault in these textures. Each 2-bit field is
-        # scaled to 8-bit by *85 (255//3): 0,85,170,255. Verified against
-        # the engine GE_TEXDUMP .rgba (20 distinct pool bytes).
-        s2 = 255 // 3
+    elif fmt == 6:  # IA4: RDP I3:A1 -- 4 bits/pixel = [I2 I1 I0 | A], 2
+        # pixels/byte, the EVEN pixel in the HIGH nibble (D644; matches the
+        # texLoad pack i0<<5|a0<<4|i1<<1|a1 and rice_nonci). The old I2:A2
+        # reading (D266) was wrong: transparent texels decoded as alpha 170.
         aw = ((w + 15) & ~15) >> 1
         for y in range(h):
             base = y * aw
             for x in range(w):
                 v = pool[base + x // 2]
                 v = (v & 0xF) if x & 1 else (v >> 4)
-                i = ((v >> 2) & 0x3) * s2
-                a = (v & 0x3) * s2
+                i = (v >> 1) * 255 // 7
+                a = (v & 1) * 255
                 px[y, x] = [i, i, i, a]
     elif fmt == 8:  # I4: 2 samples/byte; the POOL packs the EVEN sample into
         # the HIGH nibble (tex_channels_to_pixels: scratch[pos]<<4 | scratch[pos+1],

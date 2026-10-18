@@ -6225,6 +6225,14 @@ void bondviewProcessInput(s8 stick_x, s8 stick_y, u16 buttons, u16 oldbuttons)
         else
         {
             sp70 = g_CurrentPlayer->speedtheta * 0.3f;
+#ifdef PORT
+            /* D642 (#147, Rule-2 approved 2026-10-18): feed the swivel from mouse yaw
+             * (port/src/input.c portGunSwivelTheta; 0 for pad turns). */
+            {
+                extern float portGunSwivelTheta(float dt);
+                sp70 += portGunSwivelTheta(g_GlobalTimerDelta) * 0.3f;
+            }
+#endif
         }
 
         if (moveData.canAutoAim

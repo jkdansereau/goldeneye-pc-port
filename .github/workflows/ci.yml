@@ -263,6 +263,22 @@ jobs:
       - name: Build (ntsc-final)
         run: cmake --build build-linux -j"$(nproc)"
 
+      # Region coverage: the same source list builds the PAL and JP regions.
+      # Separate build dirs so the ntsc ccache/build tree is untouched.
+      - name: Configure (pal-final)
+        run: cmake -S . -B build-linux-pal -DROMID=pal-final
+             -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14
+
+      - name: Build (pal-final)
+        run: cmake --build build-linux-pal -j"$(nproc)"
+
+      - name: Configure (jpn-final)
+        run: cmake -S . -B build-linux-jpn -DROMID=jpn-final
+             -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14
+
+      - name: Build (jpn-final)
+        run: cmake --build build-linux-jpn -j"$(nproc)"
+
       - name: ccache stats
         run: ccache -s
 
