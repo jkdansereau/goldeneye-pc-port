@@ -1544,6 +1544,10 @@ static uint8_t s_ipIdx[IP_SLOTS];     /* position within its game frame */
 static uint8_t s_ipWhy[IP_SLOTS];      /* D583 hold causes: 0 blended, 1 exact fallback, 2 alpha clamped to 0, 3 clamped to 1 (late/stale) */
 static double s_ipSim[IP_SLOTS];      /* D583: sim time each slot shows (prevS + alpha * dS), us */
 static int s_qHead, s_qLen;
+/* D974: set by a window focus change (event pump), consumed by the render
+ * worker: the pacing model is re-measured from scratch instead of carrying
+ * state learned while the window was in the background. */
+static SDL_atomic_t s_focusReset;
 /* D583: one continuous present grid. s_gNext = the next grid point no frame
  * has taken yet; each game frame takes the next round(dS / period) points
  * (2 per tick at 120 Hz), so presents are evenly spaced whatever the game
@@ -2127,6 +2131,18 @@ static void *portRenderWorker(void *arg)
          * the previous frame's unshown slots stay queued (ring), they are not
          * dropped: the new frame's slots come after them on the grid. */
         const int hz = videoInterpHz();
+        if (SDL_AtomicSet(&s_focusReset, 0)) {
+            /* D974: same reset as interpolation switching off, plus the
+             * slow-decay estimates P17 found holding launch/background spikes
+             * (a stale pass EMA can cut the in-between passes to one). The
+             * interpolation history goes too, so nothing is blended against a
+             * frame from before the focus change (the alt-tab haze report). */
+            s_vbLast = 0; s_vbP = 0.0; s_vbOut = 0;
+            s_qLen = 0; s_gNext = 0.0;
+            s_ipLag = 0.0; s_ipPassEma = 0.0; s_ipDrawPk = 0.0;
+            gfx_interp_reset();
+            sysLogPrintf(LOG_NOTE, "D974 focus change: present pacing re-measured");
+        }
         if (hz > 0 && viUs != 0) {
             portInterpPresentBeforeDraw(viUs);
             const int64_t d0 = (int64_t)sysGetMicroseconds();
@@ -2598,4 +2614,15 @@ void geTracePrintf(const char *path, const char *fmt, ...)
     }
 
     __sync_lock_release(&geTraceLock);
+}
+
+/* D974: window focus lost/gained (both SDL event pumps). GE_FOCUSRESET_OFF
+ * keeps the pre-D974 behaviour for an A/B. */
+void portPresentFocusChanged(int gained)
+{
+    static int off = -1;
+    if (off < 0) off = getenv("GE_FOCUSRESET_OFF") != NULL;
+    if (off) return;
+    if (gained) sysTimerReassert();
+    SDL_AtomicSet(&s_focusReset, 1);
 }

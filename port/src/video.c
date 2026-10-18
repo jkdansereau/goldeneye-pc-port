@@ -155,6 +155,7 @@ float portCrosshairScale(void) { return cfgCrosshairSize / 100.0f; }
  * its immediately following command is the combine mode. Original/0
  * skips this rewrite, keeping the original game's DL byte-identical. */
 void portCrosshairTint(s32 *r, s32 *g, s32 *b);   /* defined below */
+void portPresentFocusChanged(int gained);   /* port/src/libultra.c (D974) */
 
 void portCrosshairApplyTintCombine(Gfx *envCommand)
 {
@@ -1580,8 +1581,10 @@ void videoPumpEvents(void)
                 gfx_sdl_update_cached_size();
             } else if (ev.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
                 inputSetMouseGrab(0);   /* free the cursor when alt-tabbed away */
+                portPresentFocusChanged(0);   /* D974: re-measure present pacing */
             } else if (ev.window.event == SDL_WINDOWEVENT_FOCUS_GAINED) {
                 inputSetMouseGrab(1);
+                portPresentFocusChanged(1);   /* D974: + re-assert the D961 timer/power state */
             }
             break;
         default:

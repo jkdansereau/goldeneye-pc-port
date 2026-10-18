@@ -15,6 +15,7 @@
 
 extern "C" void videoRequestQuit(const char *why);   // port/src/video.c (D344)
 extern "C" void inputRequestRescan(void);   // port/src/input.c (D450)
+extern "C" void portPresentFocusChanged(int gained);   // port/src/libultra.c (D974)
 
 static SDL_Window* wnd;
 static SDL_GLContext ctx;
@@ -478,8 +479,10 @@ static void gfx_sdl_handle_events(void) {
                     videoRequestQuit("window closed (render pump)");   // D344
                 } else if (event.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
                     inputSetMouseGrab(0);   // free + show cursor on alt-tab (also handled by video.c's pump; whichever dequeues it)
+                    portPresentFocusChanged(0);   // D974
                 } else if (event.window.event == SDL_WINDOWEVENT_FOCUS_GAINED) {
                     inputSetMouseGrab(1);
+                    portPresentFocusChanged(1);   // D974
                 }
                 break;
             case SDL_QUIT:

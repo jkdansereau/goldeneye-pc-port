@@ -121,15 +121,12 @@ static volatile LONG g_timerInit;
 static __thread HANDLE t_hrTimer;
 static __thread int t_hrTimerTried;
 
-static void sysTimerInitOnce(void)
+/* D974: the power-throttling opt-out, also re-asserted on window focus gain.
+ * D961 claimed it once at the first sysSleep, before the window was
+ * foreground; P17 (launch feels bad until an alt-tab) pointed at EcoQoS
+ * state from that background moment never being refreshed. */
+static void sysPowerThrottleOptOut(void)
 {
-    if (InterlockedCompareExchange(&g_timerInit, 1, 0) != 0) return;
-    HMODULE winmm = LoadLibraryA("winmm.dll");
-    if (winmm) {
-        typedef UINT (WINAPI *PfnBegin)(UINT);
-        PfnBegin begin = (PfnBegin)(void *)GetProcAddress(winmm, "timeBeginPeriod");
-        if (begin) begin(1);
-    }
     HMODULE k32 = GetModuleHandleA("kernel32.dll");
     if (k32) {
         typedef int (WINAPI *PfnSetPI)(HANDLE, int, LPVOID, DWORD);
@@ -139,6 +136,24 @@ static void sysTimerInitOnce(void)
             setpi(GetCurrentProcess(), 4 /* ProcessPowerThrottling */, &st, sizeof(st));
         }
     }
+}
+
+static void sysTimerInitOnce(void)
+{
+    if (InterlockedCompareExchange(&g_timerInit, 1, 0) != 0) return;
+    HMODULE winmm = LoadLibraryA("winmm.dll");
+    if (winmm) {
+        typedef UINT (WINAPI *PfnBegin)(UINT);
+        PfnBegin begin = (PfnBegin)(void *)GetProcAddress(winmm, "timeBeginPeriod");
+        if (begin) begin(1);
+    }
+    sysPowerThrottleOptOut();
+}
+
+void sysTimerReassert(void)
+{
+    sysTimerInitOnce();
+    sysPowerThrottleOptOut();
 }
 
 void sysSleep(uint32_t micros)
@@ -162,6 +177,8 @@ void sysSleep(uint32_t micros)
     Sleep((DWORD)ms);
 }
 #else
+void sysTimerReassert(void) {}   /* D974: Windows-only state */
+
 void sysSleep(uint32_t micros)
 {
     struct timespec req;

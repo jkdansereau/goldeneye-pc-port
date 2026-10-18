@@ -27,6 +27,7 @@ uintptr_t sysImageBase(void);
 int64_t  sysGetTime(void);
 /* Sleep for the given number of microseconds. */
 void     sysSleep(uint32_t micros);
+void     sysTimerReassert(void);   /* D974: re-claim timer resolution / power state (Windows; no-op elsewhere) */
 
 /* --- Logging ------------------------------------------------------------ */
 
