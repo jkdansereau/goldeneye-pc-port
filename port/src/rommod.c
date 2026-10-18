@@ -68,8 +68,10 @@ extern const int rommod_header_slot_count;
 #define ROMMOD_MAX_SIDECARS   1024  /* GF64: 591 changed sidecar-class files */
 #define ROMMOD_MAX_REDIRECTS  64
 /* Mod-loader M3 compat stamp: must equal tools_pc/modprepare.py's
- * IMPORTER_VERSION. A bump forces every installed mod to be re-imported. */
-#define ROMMOD_IMPORTER_VERSION 2
+ * IMPORTER_VERSION. A bump forces every installed mod to be re-imported.
+ * v3 = the per-file layout (files/ + segs/ + .import/; no mod ROM image).
+ */
+#define ROMMOD_IMPORTER_VERSION 3
 
 /* D410: `counter` is the C1 table row (identity index in the ROM's
  * fileoff table); `table_index` is the slot in the compiled per-region
@@ -79,8 +81,11 @@ extern const int rommod_header_slot_count;
 /* rename: non-NULL when the mod's file has a name the compiled table lacks
  * and modprepare reused the slot of a vanilla name the mod dropped; the
  * slot's filename is rewritten so fileGetIndex() finds it by name. */
+/* M1 per-file layout: `file` is the row's packed file under the mod root
+ * ("files/<NAME>"); `off` is filled by rommodRequest() when it packs the
+ * per-file image (the manifest carries no ROM offset any more). */
 struct rommodFileRow { int counter, table_index; unsigned int off, size;
-                       char *rename; };
+                       char *file, *rename; };
 /* ns/nt: the (numSwitches, numtextures) the sidecar image was laid out with
  * (0/0 = absent, pccg-class rows). Applied to the compiled MODELFILEHEADER
  * at patch time — a mod that remodeled a file also patched those header
@@ -99,9 +104,8 @@ static int   s_baseSha1Have = 0;
 static char  s_modRegion[32] = "";
 static int   s_importerVersion = 1;
 static int   s_importerVersionHave = 0;  /* field present? (missing = legacy) */
-static char  s_romPath[1024] = "";   /* resolved mod ROM path */
-static u8   *s_romImg = NULL;        /* heap copy until the cart map is live */
-static u32   s_romSize = 0;
+static u8   *s_romImg = NULL;        /* packed per-file image, heap until mapped */
+static u32   s_romSize = 0;          /* the packed image size (M1) */
 
 static struct rommodFileRow    s_files[ROMMOD_MAX_FILES];
 static int                     s_fileCount = 0;
@@ -116,10 +120,13 @@ static int                     s_redirectCount = 0;
 static u32  *s_texWords = NULL;      /* (hit byte << 24) | size, per texnum */
 static int   s_texCount = 0;
 static int   s_texTableLive = 0;   /* g_Textures actually repointed */
-static u32   s_texBandOff = 0;       /* mod ROM offset of its images band */
+static u32   s_texBandOff = 0;       /* packed offset of the band copy */
 static u32   s_texBandSize = 0;
 static u32   s_texReserve = 0;       /* band copy bytes at extension start */
 static uintptr_t s_texBase = 0;      /* cart address of the band copy */
+/* M1: the mod-root-relative band file ("segs/textures.bin"); empty when the
+ * manifest has no texture band. Packed into the image in rommodRequest(). */
+static char  s_texBandFile[256] = "";
 
 /* Model tables (mod.json "props" -> PitemZ_entries, "chrs" ->
  * c_item_entries; absent = vanilla). pov/male/head are chrs-only. */
@@ -485,6 +492,34 @@ static int rommodReadFile(const char *path, u8 **out, u32 *outSize)
     return 1;
 }
 
+/* M1: read exactly `want` bytes of `path` into `dst` (a chunk of the
+ * packed mod image). A missing file or a size that disagrees with the
+ * manifest is a hard error — the mod was prepared against a different
+ * layout and must be re-imported. */
+static int rommodReadExact(const char *path, u8 *dst, u32 want)
+{
+    FSFile *f = fsOpen(path, "rb");
+    if (!f) {
+        sysLogPrintf(LOG_ERROR,
+                     "rommod: mod file %s is missing; re-import the mod "
+                     "(tools_pc/modprepare.py)", path);
+        return 0;
+    }
+    u32 got = (u32)fsSize(f);
+    if (got != want) {
+        sysLogPrintf(LOG_ERROR,
+                     "rommod: %s is %u bytes, the manifest says %u; "
+                     "re-import the mod", path, got, want);
+        fsClose(f);
+        return 0;
+    }
+    int ok = fsRead(f, dst, (int32_t)want) == (int32_t)want;
+    fsClose(f);
+    if (!ok)
+        sysLogPrintf(LOG_ERROR, "rommod: short read of %s", path);
+    return ok;
+}
+
 static int rommodParseManifest(const char *jsonPath, const u8 *js, u32 jsSize)
 {
     (void)jsSize;
@@ -525,43 +560,33 @@ static int rommodParseManifest(const char *jsonPath, const u8 *js, u32 jsSize)
         s_importerVersionHave = 1;   /* missing = legacy v1 manifest */
     }
 
-    if ((v = jpGet(root, "rom_file")) && v->type == JV_STR) {
-        /* rom_file is relative to the manifest's directory. */
-        char dir[1024];
-        snprintf(dir, sizeof(dir), "%s", jsonPath);
-        char *slash = 0;
-        for (const char *p = dir; *p; p++)
-            if (*p == '/' || *p == '\\')
-                slash = p;
-        if (slash) {
-            size_t dlen = (size_t)(slash - dir);
-            snprintf(s_romPath, sizeof(s_romPath), "%.*s/%s",
-                     (int)dlen, dir, v->str);
-        } else {
-            snprintf(s_romPath, sizeof(s_romPath), "%s", v->str);
-        }
-    } else {
-        ok = 0;
-    }
-
     if ((v = jpGet(root, "rom_size")))
         s_romSize = (u32)v->num;
     else
         ok = 0;
 
+    /* M1: raw rows carry a file ("files/<NAME>") under the mod root, not a
+     * ROM offset; the packed offset (row.off) is filled in rommodRequest()
+     * when the per-file image is built. */
     if ((v = jpGet(root, "files")) && v->type == JV_ARR) {
         for (int i = 0; i < v->nchild && s_fileCount < ROMMOD_MAX_FILES; i++) {
             /* cap check below: a silently-truncated manifest is worse than a loud one */
             const struct jval *e = v->child[i];
             const struct jval *c = jpGet(e, "counter");
-            const struct jval *o = jpGet(e, "off");
+            const struct jval *fl = jpGet(e, "file");
             const struct jval *z = jpGet(e, "size");
             const struct jval *ti = jpGet(e, "table_index");
-            if (!c || !o || !z || !ti) { ok = 0; break; }
+            if (!c || !fl || fl->type != JV_STR || !fl->str || !z || !ti) {
+                ok = 0; break;
+            }
             s_files[s_fileCount].counter = (int)c->num;
             s_files[s_fileCount].table_index = (int)ti->num;
-            s_files[s_fileCount].off = (u32)o->num;
+            s_files[s_fileCount].off = 0;   /* filled at pack time */
             s_files[s_fileCount].size = (u32)z->num;
+            s_files[s_fileCount].file = jpDupField(e, "file");
+            if (!s_files[s_fileCount].file) {
+                ok = 0; break;
+            }
             s_files[s_fileCount].rename = jpDupField(e, "rename");
             s_fileCount++;
         }
@@ -626,6 +651,7 @@ static int rommodParseManifest(const char *jsonPath, const u8 *js, u32 jsSize)
     if ((v = jpGet(root, "textures")) && v->type == JV_OBJ) {
         const struct jval *bo = jpGet(v, "band_off");
         const struct jval *bs = jpGet(v, "band_size");
+        const struct jval *bf = jpGet(v, "band_file");
         const struct jval *ws = jpGet(v, "words");
         if (!bo || !bs || !ws || ws->type != JV_ARR ||
                 ws->nchild > ROMMOD_MAX_TEXTURES) {
@@ -641,12 +667,15 @@ static int rommodParseManifest(const char *jsonPath, const u8 *js, u32 jsSize)
                 for (int i = 0; i < ws->nchild; i++)
                     s_texWords[i] = (u32)ws->child[i]->num;
                 s_texCount = ws->nchild;
-                s_texBandOff = (u32)bo->num;
+                s_texBandOff = (u32)bo->num;   /* record; pack overwrites it */
                 s_texBandSize = (u32)bs->num;
                 /* +0x20 slack: texLoad rounds each DMA up to 16 bytes past
                  * an 8-aligned start, so the last texture reads a little
                  * beyond the band end. Keep the mod ROM 16-aligned after. */
                 s_texReserve = (s_texBandSize + 0x20 + 15) & ~15u;
+                if (bf && bf->type == JV_STR)
+                    snprintf(s_texBandFile, sizeof(s_texBandFile), "%s",
+                             bf->str);
             }
         }
     }
@@ -808,7 +837,7 @@ int rommodListRefresh(void)
             if (fn[0] == '.' || strlen(fn) >= sizeof(s_modList[0]))
                 continue;
             char mj[1200];
-            snprintf(mj, sizeof(mj), "%s/%s/mod.json", base, fn);
+            snprintf(mj, sizeof(mj), "%s/%s/.import/mod.json", base, fn);
             if (!fsExists(mj))
                 continue;   /* e.g. a texture-pack-only mods/<name>/textures */
             int dup = 0;
@@ -839,17 +868,18 @@ const char *rommodListName(int i)
 int rommodRequest(const char *name)
 {
     char jsonPath[1024];
-    u8 *js, *rom;
-    u32 jsSize, romSize;
+    u8 *js;
+    u32 jsSize;
 
     if (!name || !*name)
         return 0; /* no mod: everything stays a no-op */
 
-    snprintf(jsonPath, sizeof(jsonPath), "mods/%s/mod.json", name);
+    snprintf(jsonPath, sizeof(jsonPath), "mods/%s/.import/mod.json", name);
     if (!rommodFindDataFile(jsonPath, jsonPath, sizeof(jsonPath))) {
         sysLogPrintf(LOG_ERROR,
-                     "rommod: mods/%s/mod.json not found (run tools_pc/"
-                     "modprepare.py first; searched $S/, $E/, ./)", name);
+                     "rommod: mods/%s/.import/mod.json not found (run "
+                     "tools_pc/modprepare.py first; searched $S/, $E/, ./)",
+                     name);
         return -1;
     }
 
@@ -929,25 +959,105 @@ int rommodRequest(const char *name)
             return -1;
         }
     }
-    if (!rommodReadFile(s_romPath, &rom, &romSize)) {
-        sysLogPrintf(LOG_ERROR, "rommod: cannot read mod ROM %s", s_romPath);
+    /* M1 per-file layout: the mod image is one heap pack of the per-row
+     * files (<modroot>/<row.file>, "files/<NAME>") and, when the manifest
+     * carries a texture band file, <modroot>/<band_file>
+     * ("segs/textures.bin"); every chunk starts 16-byte aligned (zero
+     * padding). Each row's off is rewritten to its packed offset,
+     * s_texBandOff to the band's packed offset, and s_romSize becomes the
+     * packed total — everything downstream (rommodLoadExtension /
+     * rommodPatchTable / the texture patch) keeps working on
+     * s_romImg/s_romSize/row offsets unchanged. The whole-ROM image and
+     * its N64-magic/size checks are gone with the layout: the files are
+     * verified against their manifest rows instead. */
+    /* Audio redirects still name offsets in a mod ROM image, which this
+     * layout no longer has; no importer writes them, so refuse instead of
+     * remapping DMA to the wrong bytes. */
+    if (s_redirectCount) {
+        sysLogPrintf(LOG_ERROR,
+                     "rommod: mod '%s' has %d audio redirect(s), which the "
+                     "per-file layout does not support yet", name,
+                     s_redirectCount);
         return -1;
     }
-    if (romSize != s_romSize) {
-        sysLogPrintf(LOG_ERROR, "rommod: %s is %u bytes, manifest says %u",
-                     s_romPath, romSize, s_romSize);
-        free(rom);
+    char mdir[1024];
+    snprintf(mdir, sizeof(mdir), "%s", jsonPath);
+    /* modListDir hands us "<modsdir><sep><name>/.import/mod.json" with any
+     * mix of separators (the mods dir comes back from the ini as e.g.
+     * "data\\mods"). Find the ".import" path segment and strip it: the
+     * per-file rows resolve against the directory BEFORE it. */
+    char *ip = 0;
+    for (char *p = mdir; (p = strstr(p, ".import")) != 0; p++) {
+        if ((p == mdir || p[-1] == '/' || p[-1] == '\\') &&
+            (p[7] == 0 || p[7] == '/' || p[7] == '\\'))
+            ip = p;
+    }
+    if (!ip) {
+        sysLogPrintf(LOG_ERROR, "rommod: %s is not under a .import/ dir",
+                     jsonPath);
         return -1;
     }
-    static const u8 magic[4] = { 0x80, 0x37, 0x12, 0x40 };
-    if (memcmp(rom, magic, 4) != 0) {
-        sysLogPrintf(LOG_ERROR, "rommod: %s: bad N64 magic", s_romPath);
-        free(rom);
-        return -1;
+    char modroot[1024];
+    size_t n = (size_t)(ip - mdir);
+    while (n && (mdir[n - 1] == '/' || mdir[n - 1] == '\\'))
+        n--;
+    memcpy(modroot, mdir, n);
+    modroot[n] = 0;
+
+    /* The band file holds the runtime's copy range verbatim (band_size +
+     * 0x20 DMA slack, clamped at the mod ROM end exactly as
+     * rommodLoadExtension clamps it); s_romSize is still the manifest's
+     * (informational) mod ROM size here, so the same clamp applies. */
+    u32 bandSize = 0;
+    if (s_texBandFile[0]) {
+        bandSize = s_texBandSize + 0x20;
+        if (s_texBandOff >= s_romSize)
+            bandSize = 0;
+        else if (s_texBandOff + bandSize > s_romSize)
+            bandSize = s_romSize - s_texBandOff;
     }
 
+    u32 total = 0;
+    for (int i = 0; i < s_fileCount; i++) {
+        total = (total + 15) & ~15u;
+        total += s_files[i].size;
+    }
+    if (bandSize) {
+        total = (total + 15) & ~15u;
+        total += bandSize;
+    }
+    /* calloc: the 16-byte alignment gaps must read as zero. A DMA that
+     * rounds up past a file's end (texLoad does) must see stable bytes. */
+    u8 *img = (u8 *)calloc(1, (size_t)total + 16);
+    if (!img)
+        return -1;
+    u32 pos = 0;
+    for (int i = 0; i < s_fileCount; i++) {
+        char fpath[2048];
+        u32 start = (pos + 15) & ~15u;
+        snprintf(fpath, sizeof(fpath), "%s/%s", modroot, s_files[i].file);
+        if (!rommodReadExact(fpath, img + start, s_files[i].size)) {
+            free(img);
+            return -1;
+        }
+        s_files[i].off = start;
+        pos = start + s_files[i].size;
+    }
+    if (bandSize) {
+        char fpath[2048];
+        u32 start = (pos + 15) & ~15u;
+        snprintf(fpath, sizeof(fpath), "%s/%s", modroot, s_texBandFile);
+        if (!rommodReadExact(fpath, img + start, bandSize)) {
+            free(img);
+            return -1;
+        }
+        s_texBandOff = start;
+        pos = start + bandSize;
+    }
+    s_romSize = pos;
+    s_romImg = img;
+
     snprintf(s_name, sizeof(s_name), "%s", name);
-    s_romImg = rom;
     s_active = 1;
 
     {
@@ -968,10 +1078,11 @@ int rommodRequest(const char *name)
     if (g_MaxProps < MAX_PROPS)
         g_MaxProps = MAX_PROPS;
     sysLogPrintf(LOG_INFO,
-                 "rommod: mod '%s' requested (ROM %u bytes, base %u; %d raw "
-                 "file rows, %d sidecar rows, %d audio redirects)",
-                 s_name, s_romSize, s_baseRomSize, s_fileCount,
-                 s_sidecarCount, s_redirectCount);
+                 "rommod: mod '%s' requested (packed %u bytes from %d "
+                 "files%s, base %u; %d sidecar rows, %d audio redirects)",
+                 s_name, s_romSize, s_fileCount,
+                 s_texBandFile[0] ? " + 1 texture band" : "",
+                 s_baseRomSize, s_sidecarCount, s_redirectCount);
     return 0;
 }
 

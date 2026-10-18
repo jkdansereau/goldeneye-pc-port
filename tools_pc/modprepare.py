@@ -5,10 +5,16 @@ Turns a console mod (xdelta/BPS/IPS patch or a full .z64) into the runtime
 package consumed by port/src/rommod.c:
 
     data/mods/<name>/
-        mod.json      manifest (base stamp, raw-file rows, sidecar rows)
-        modrom.z64    materialized mod ROM
-        modside.bin   PC-layout sidecar image for changed sidecar-class files
-                      (pcmodels/pccg converters), 16-aligned packing
+        files/<NAME>       one raw file per manifest "files" row (the mod ROM
+                           is only a backing store; it is never written)
+        segs/textures.bin  the g_Textures images band (only when the mod
+                           re-packs g_Textures), the runtime's copy range:
+                           band_size + 0x20 slack, clamped at the ROM end
+        .import/mod.json   manifest (base stamp, raw-file rows, sidecar rows)
+        .import/modside.bin  PC-layout sidecar image for changed sidecar-class
+                           files (pcmodels/pccg converters), 16-aligned
+        IMPORT.txt         human-readable import stamp (importer, base ROM,
+                           region, source, counts)
 
 Pipeline (C3' design, docs/dev/notes/MOD-LOADER-C3-REVIEW.md):
   P1  materialize the mod ROM (tools_pc/modpatch/modpatch.exe — byte-verified
@@ -27,7 +33,9 @@ Pipeline (C3' design, docs/dev/notes/MOD-LOADER-C3-REVIEW.md):
       The base conversions are regenerated with the same interpreter/zlib as
       the mod's (NOT compared against the committed data/pcmodels-*, which a
       different zlib version may compress differently).
-  P4  pack changed sidecars into modside.bin + emit mod.json
+  P4  per-file layout: raw files -> files/<NAME>, texture band ->
+      segs/textures.bin, sidecar image -> .import/modside.bin, manifest
+      -> .import/mod.json, stamp -> IMPORT.txt (no mod ROM image)
   P5  summary (changed counts per class, capacity warnings from d43)
 
 Vanilla gate: this tool only writes under --out (default data/mods/) and a
@@ -55,8 +63,10 @@ REPO = os.path.dirname(HERE)
 # Bump whenever the import output's format or meaning changes: the runtime
 # (port/src/rommod.c ROMMOD_IMPORTER_VERSION) checks it and a bump forces
 # every installed mod to be re-imported. v1 = manifests without a compat
-# stamp (base_rom_sha1 / region / importer_version).
-IMPORTER_VERSION = 2
+# stamp (base_rom_sha1 / region / importer_version). v2 = the whole-ROM
+# layout (modrom.z64). v3 = the per-file layout (files/ + segs/ + .import/,
+# no mod ROM image is written).
+IMPORTER_VERSION = 3
 
 
 def run(cmd, **kw):
@@ -453,9 +463,17 @@ def main(argv=None):
               f"new names in reused slots: {n_modonly})")
 
         # ------------------------------------------------------------ P4 ---
-        print("[P4] pack modside.bin + emit mod.json")
+        print("[P4] pack per-file layout (files/ + segs/ + .import/)")
         dest = os.path.join(a.out, a.name)
-        os.makedirs(dest, exist_ok=True)
+        import_dir = os.path.join(dest, ".import")
+        # A v2 import left a root mod.json and a full modded-ROM copy
+        # (modrom.z64, never to be distributed); drop both on re-import.
+        for stale in ("mod.json", "modrom.z64", "modside.bin"):
+            sp = os.path.join(dest, stale)
+            if os.path.isfile(sp):
+                os.remove(sp)
+        os.makedirs(os.path.join(dest, "files"), exist_ok=True)
+        os.makedirs(import_dir, exist_ok=True)
         chunks, sidecars, off = [], [], 0
         n_unmapped = 0
         pm_ctrs = {c for c, _, _, _ in side_pm}
@@ -494,10 +512,29 @@ def main(argv=None):
             # name := the slot actually patched (compiled-table path); C1
             # positional labels drift after region-guarded gaps.
             r["name"] = us_rows[ti][1]
-        side_path = os.path.join(dest, "modside.bin")
+        side_path = os.path.join(import_dir, "modside.bin")
         with open(side_path, "wb") as f:
             for c in chunks:
                 f.write(c)
+
+        # M1 per-file layout: one raw file per row (NAME = the row's rename
+        # if present, else its compiled slot name), plus the texture band
+        # when the mod re-packs g_Textures. The mod ROM image was only ever
+        # a backing store for these byte ranges; it is not written any more.
+        # Two rows claiming the same NAME cannot be served as one file.
+        seen_names = set()
+        for r in raw_rows:
+            nm = r.get("rename") or r["name"]
+            if nm in seen_names:
+                sys.exit(f"FATAL: raw file name {nm!r} (counter {r['counter']}) "
+                         f"would be written twice; the per-file layout "
+                         f"cannot serve two rows as files/{nm}")
+            seen_names.add(nm)
+            d = os.path.join(dest, "files")
+            if nm in ("", ".", "..") or any(ch in nm for ch in "/\\:"):
+                sys.exit(f"FATAL: raw file name {nm!r} is not a plain name")
+            with open(os.path.join(d, nm), "wb") as f:
+                f.write(mod_rom[r["off"]:r["off"] + r["size"]])
 
         manifest = {
             "name": a.name,
@@ -505,9 +542,9 @@ def main(argv=None):
             "base_rom_sha1": hashlib.sha1(base_rom).hexdigest(),
             "region": a.region,
             "importer_version": IMPORTER_VERSION,
-            "rom_file": "modrom.z64",
-            "rom_size": len(mod_rom),
-            "files": [dict({"counter": r["counter"], "off": r["off"],
+            "rom_size": len(mod_rom),   # the mod ROM size (informational)
+            "files": [dict({"counter": r["counter"],
+                            "file": f"files/{r.get('rename') or r['name']}",
                             "size": r["size"],
                             "table_index": r["table_index"]},
                            **({"rename": r["rename"]} if "rename" in r
@@ -528,6 +565,17 @@ def main(argv=None):
         import modtextures
         tex = modtextures.extract(base_rom, mod_rom, a.region)
         if tex:
+            # band file = the runtime's copy range verbatim (band_size +
+            # 0x20 DMA slack, clamped at the mod ROM end, exactly as
+            # rommodLoadExtension clamps it), so the runtime packs the
+            # file as-is. band_off/band_size stay in the manifest for the
+            # record; the runtime ignores band_off.
+            band_off, band_size = tex["band_off"], tex["band_size"]
+            end = min(band_off + band_size + 0x20, len(mod_rom))
+            os.makedirs(os.path.join(dest, "segs"), exist_ok=True)
+            with open(os.path.join(dest, "segs", "textures.bin"), "wb") as f:
+                f.write(mod_rom[band_off:end])
+            tex["band_file"] = "segs/textures.bin"
             manifest["textures"] = tex
         # Model tables (modprops): the runtime rebuilds PitemZ_entries
         # ("props") and c_item_entries ("chrs") from them. (NS, NT) = the
@@ -544,16 +592,30 @@ def main(argv=None):
         # reader does not normalise line endings; CRLF from a Windows default
         # text write bloats the file and (with the pre-D412 unterminated
         # buffer) made the EOF check read out of bounds.
-        with open(os.path.join(dest, "mod.json"), "w", newline="\n") as f:
+        with open(os.path.join(import_dir, "mod.json"), "w", newline="\n") as f:
             json.dump(manifest, f, indent=1)
             f.write("\n")
-        shutil.copyfile(os.path.join(tmp, "modrom.z64"),
-                        os.path.join(dest, "modrom.z64"))
+
+        # IMPORT.txt: the human-readable import stamp, mod root (line 1 is
+        # the importer version; the machine-readable manifest lives in
+        # .import/mod.json).
+        base_sha1 = hashlib.sha1(base_rom).hexdigest()
+        with open(os.path.join(dest, "IMPORT.txt"), "w", newline="\n") as f:
+            f.write(f"importer: {IMPORTER_VERSION}\n")
+            f.write(f"base: {os.path.basename(base)}\n")
+            f.write(f"base_sha1: {base_sha1}\n")
+            f.write(f"region: {a.region}\n")
+            f.write(f"source: {os.path.basename(a.patch or a.rom)}\n")
+            f.write(f"files: {len(raw_rows)}\n")
+            f.write(f"sidecars: {len(sidecars)}\n")
+            f.write(f"textures: {'yes' if tex else 'no'}\n")
 
         # ------------------------------------------------------------ P5 ---
         print(f"[P5] wrote {dest}")
-        print(f"  mod.json: {len(raw_rows)} raw rows, {len(sidecars)} sidecar "
-              f"rows; modside.bin {total:,} B; modrom.z64 {len(mod_rom):,} B")
+        print(f"  .import/mod.json: {len(raw_rows)} raw rows, "
+              f"{len(sidecars)} sidecar rows; modside.bin {total:,} B; "
+              f"{len(seen_names)} raw files; mod ROM {len(mod_rom):,} B "
+              f"(not stored)")
         if not a.quiet:
             print("\n  changed sidecar-class files:")
             for ctr, name, o, s in sorted(side_pm + side_cg):

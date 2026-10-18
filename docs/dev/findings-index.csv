@@ -508,6 +508,7 @@ D979,FIXED,Game.CutContent: the cut MP maps join the stage-select screen (Statue
 D980,OPEN,A Python 3.8 build of the first-run converter for Windows 7:,BUILT + VERIFIED 2026-10-18 (byte-identical output vs the 3.13 converter on all 3 ROMs; python38.dll embedded; no Win8+ imports found).
 D981,OPEN,Mod-loader M3: prepared mods carry a compat stamp (base ROM sha1 + region + importer version) and the loader refuses a mismatch:,BUILT + VERIFIED 2026-10-18 (3 regions; unit vectors; 7-case runtime matrix incl.
 D982,FIXED,main did not build on Ubuntu 24.04 (glibc 2.39 + GCC 14):,FIXED + VERIFIED 2026-10-18 (fresh ntsc/pal Linux builds in WSL Ubuntu-24.04; Windows 3 regions; dam PASS 1.593125)
+D983,OPEN,"Mod-loader M1: a prepared mod is Dab's per-file layout (files/<name>, segs/textures.bin, IMPORT.txt, internal .import/ cache) and no longer a full modded-ROM c…",BUILT + VERIFIED 2026-10-18 (GF64:
 D630,FIXED,HD-pack stutter in Dam:,FIXED 2026-10-10 (feat/texpack-perf):
 D631,FIXED,HD-pack picture join:,BUILT 2026-10-10 (feat/texpack-perf):
 D634,OPEN,Title-screen attract demo plays 2-3x too fast:,"FIX BUILT 2026-10-10, re-applied onto main 2026-10-18 (Rule 2 approved, D155 class); maintainer check vs 1964 owed"
