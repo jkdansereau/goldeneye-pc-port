@@ -340,12 +340,13 @@ def main(argv=None):
                 t = model_tables[key]
                 for r in (t["rows"] if t else []):
                     w.writerow([r["name"], r["ns"], r["nt"]])
-        # mod: --soft (capacity overflows are reported, not fatal)
+        # mod: --soft (capacity overflows are reported, not fatal; a model or
+        # setup that does not convert is dropped, so vanilla's serves it)
         mfl = os.path.join(tmp, "mod_filelist.csv")
         for script, outdir, extra in (
                 (d43, "mod-pcmodels", ["--soft", "--extra-models", extra_csv]),
                 (d69, "mod-pccg", []),
-                (d88, "mod-pccg", [])):
+                (d88, "mod-pccg", ["--soft"])):
             r = _run_script(script,
                             [a.region, "--rom", os.path.join(tmp, "modrom.z64"),
                              "--filelist", mfl,

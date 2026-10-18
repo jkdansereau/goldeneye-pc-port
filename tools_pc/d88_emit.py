@@ -97,10 +97,12 @@ TABLE = "assets/obseg/file_resource_table.inc.c"
 # D258: each region has its own ROM layout; read its own filelist
 FILELIST = "scripts/filelist.%s.csv" % {"ntsc-final": "u", "pal-final": "e", "jpn-final": "j"}[REGION]
 # mod-pipeline overrides (modprepare.py): see d43_emit.py
+SOFT_CHECKS = False   # --soft (MOD runs): a setup that fails is skipped, not fatal
 for _i, _a in enumerate(sys.argv):
     if _a == "--rom" and _i + 1 < len(sys.argv): ROM_PATH = sys.argv[_i + 1]
     elif _a == "--filelist" and _i + 1 < len(sys.argv): FILELIST = sys.argv[_i + 1]
     elif _a == "--out" and _i + 1 < len(sys.argv): OUT_DIR = sys.argv[_i + 1]
+    elif _a == "--soft": SOFT_CHECKS = True
 
 if not os.path.exists(ROM_PATH):
     print(f"SKIP: {ROM_PATH} not present in this environment", file=sys.stderr)
@@ -557,6 +559,7 @@ if os.path.exists(bin_path) and os.path.exists(man_path):
         print(f"extending existing sidecar: {len(base)} bytes, {len(manifest)} rows")
 
 n_ok = 0
+soft_skipped = []   # --soft: first error of each setup left out
 for name in usetup_names:
     if name in existing_names:
         continue
@@ -566,16 +569,24 @@ for name in usetup_names:
     addr, size = row
     if size == 0:
         continue
+    n_err = len(errors)
     comp = rom[addr:addr + size]
+    out = None
     if comp[:2] != b"\x11\x72":
         errors.append(f"{name}: bad RZ magic {comp[:2].hex()}")
+    else:
+        try:
+            dec = zlib.decompress(comp[2:], -15)
+        except zlib.error as e:
+            errors.append(f"{name}: decompress failed: {e}")
+        else:
+            out = convert_usetup(name, dec)
+    # --soft (MOD runs): a setup that does not convert cleanly is left out;
+    # the importer then serves vanilla's converted setup for that name.
+    if SOFT_CHECKS and len(errors) > n_err:
+        soft_skipped.append(errors[n_err])
+        del errors[n_err:]
         continue
-    try:
-        dec = zlib.decompress(comp[2:], -15)
-    except zlib.error as e:
-        errors.append(f"{name}: decompress failed: {e}")
-        continue
-    out = convert_usetup(name, dec)
     if out is not None:
         co = zlib.compressobj(6, zlib.DEFLATED, -15)
         comp_out = b"\x11\x72" + co.compress(out) + co.flush()
@@ -583,6 +594,10 @@ for name in usetup_names:
         n_ok += 1
 
 print(f"converted: {n_ok}/{len(usetup_names)} setup*Z files (solo + MP)")
+if soft_skipped:
+    print(f"{len(soft_skipped)} setups SKIPPED (--soft; not converted):")
+    for e in soft_skipped:
+        print(f"   {e}")
 
 if errors:
     print(f"\n{len(errors)} ERRORS:")
