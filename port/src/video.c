@@ -144,6 +144,13 @@ s32 portBodiesStay = 0;
  * restores 8 and lets that block recompute. No save bytes. */
 s32 portExtendedMpRoster = 0;
 
+/* D979: opt-in restore of the cut multiplayer maps (Statue Park, Cradle) on
+ * the MP stage-select screen -- a second page past the vanilla 12. Off
+ * (the default; the Original N64 preset forces it off) the port's stage
+ * registry is exactly the vanilla table and no second page exists. Also
+ * folds the extended MP roster on (port/src/main.c). */
+s32 portCutContent = 0;
+
 /* v0.4.0 M2 (D373/D379): in-game crosshair on/off + tint
  * (gunfire.c gunDrawSight, #ifdef PORT). Default keeps the original
  * authored red sprite; hide is opt-in. */
@@ -601,6 +608,7 @@ PD_CONSTRUCTOR static void videoConfigInit(void)
     configRegisterInt("Game.EndlessDeathCam", &portEndlessDeathCam, 0, 1);/* D629 */
     configRegisterInt("Game.BodiesStay", &portBodiesStay, 0, 1);          /* D629 */
     configRegisterInt("Game.ExtendedMpRoster", &portExtendedMpRoster, 0, 1); /* D629 */
+    configRegisterInt("Game.CutContent", &portCutContent, 0, 1);            /* D979 */
     configRegisterInt("Game.AIWideView", &cfgAIWideView, 0, 1);   /* D468 */
     configRegisterInt("Video.CrosshairHide",  &portCrosshairHide, 0, 1);  /* v0.4.0 M2 (D373) */
     configRegisterInt("Video.CrosshairPersistent", &cfgCrosshairPersistent, 0, 1);   /* D436 */
@@ -869,6 +877,7 @@ static const struct { const char *key; double n64, port; } kVideoPresets[] = {
     { "Game.EndlessDeathCam",        0,   0 },   /* D629 */
     { "Game.BodiesStay",             0,   0 },   /* D629 */
     { "Game.ExtendedMpRoster",       0,   0 },   /* D629 */
+    { "Game.CutContent",             0,   0 },   /* D979: forced off by the Original N64 preset */
     { "Video.CrosshairHide",         0,   0 },   /* D373 */
     { "Video.CrosshairPersistent",   0,   0 },   /* D436: aim mode only, as the N64 */
     { "Input.AimMode",               0,   0 },   /* N64 aim (D337) */

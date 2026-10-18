@@ -430,6 +430,7 @@ static struct Row rows[] = {
     { .key="Game.BodiesStay", .label="Bodies stay", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },
     { .key="Game.EndlessDeathCam", .label="Endless death camera", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },
     { .key="Game.ExtendedMpRoster", .label="Extended MP roster", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },
+    { .key="Game.CutContent", .label="Cut content", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },   /* D979 */
     SEP(G2),
     { .key="Video.CrosshairHide", .label="Show crosshair", .kind=ROW_TOGGLE, .step=1, .names=kOnOffRev },
     { .key="Video.CrosshairPersistent", .label="Crosshair always on", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },   /* D436 */
@@ -1640,6 +1641,14 @@ static void rowSetCommit(struct Row *r, double v, int commit)
         portExtendedMpRosterApply();
     }
 
+    /* D979: cut content folds the extended roster under it (main.c), so a
+     * change here re-applies that RAM write too. The stage registry itself
+     * rebuilds the next time the stage-select screen opens. */
+    if (strcmp(r->key, "Game.CutContent") == 0) {
+        extern void portExtendedMpRosterApply(void);
+        portExtendedMpRosterApply();
+    }
+
     /* Linked aim/turn sensitivity (Input.SensLink, default on): moving either
      * knob scales the other to hold the stock default ratio -- AimModeSens 38
      * : MouseTurnSpeed 50 (the D194/D238 calibrated defaults). */
@@ -2308,6 +2317,7 @@ static const struct { const char *key; double def; } kResetDefaults[] = {
     { "Game.BodiesStay",    0 },   /* = 0 (D629) */
     { "Game.EndlessDeathCam", 0 }, /* = 0 (D629) */
     { "Game.ExtendedMpRoster", 0 }, /* = 0 (D629) */
+    { "Game.CutContent", 0 },       /* = 0 (D979) */
     { "Game.AllUnlocked", 0 },   /* = 0 -- D257's "default ON" note was stale */
     { "Game.HudScale",   100 },  /* = 100 (D226) */
     { "Game.ScreenShakeIntensity", 1 },   /* = portScreenShakeScale (1.0f), D181 */
@@ -4068,6 +4078,7 @@ static const struct { const char *key, *help; } kRowHelp[] = {
     { "Game.BodiesStay", "Bodies never fade away. May cost performance in long levels." },
     { "Game.EndlessDeathCam", "The death camera holds until you press a button." },
     { "Game.ExtendedMpRoster", "Offers every multiplayer character, not just the unlocked eight." },
+    { "Game.CutContent", "Restores the cut multiplayer maps (Statue Park, Cradle) on the stage select screen." },   /* D979 */
     { "Game.HudScale", "Scales ammo, pickup text, dialogue and this menu." },
     { "Game.SkipIntro", "Skips the intro and opens the file select screen." },
     { "Game.AllUnlocked", "Unlocks all levels, 007 mode and every cheat." },

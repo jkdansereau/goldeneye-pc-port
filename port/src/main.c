@@ -139,14 +139,17 @@ void portAllUnlockedApply(void)
  * recompute while the value is 0x40, so the full mp_chr_setup[] roster stays
  * selectable. Off writes 8 and lets that block recompute (8 or 0x21 from the
  * save's completion bits). Port-layer memory write only (AGENTS rule 2), no
- * save bytes. Netplay must force this off until both peers agree a roster. */
+ * save bytes. Netplay must force this off until both peers agree a roster.
+ * D979: Game.CutContent folds under the same write (either setting on = the
+ * full roster), and the F10 hook for that row calls this too. */
 void portExtendedMpRosterApply(void)
 {
     extern s32 portExtendedMpRoster;        /* port/src/video.c */
+    extern s32 portCutContent;              /* port/src/video.c, D979 */
     extern s32 num_chars_selectable_mp;     /* src/game/front.c */
-    num_chars_selectable_mp = portExtendedMpRoster ? 0x40 : 8;
-    sysLogPrintf(LOG_INFO, "mp-roster: Game.ExtendedMpRoster=%d (num_chars_selectable_mp %d)",
-                 (int)portExtendedMpRoster, (int)num_chars_selectable_mp);
+    num_chars_selectable_mp = (portExtendedMpRoster || portCutContent) ? 0x40 : 8;
+    sysLogPrintf(LOG_INFO, "mp-roster: Game.ExtendedMpRoster=%d Game.CutContent=%d (num_chars_selectable_mp %d)",
+                 (int)portExtendedMpRoster, (int)portCutContent, (int)num_chars_selectable_mp);
 }
 
 int main(int argc, char **argv)
