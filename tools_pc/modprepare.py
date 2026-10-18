@@ -151,12 +151,209 @@ def read_manifest(path):
     return out
 
 
+# --- M4 modconfig.txt (Dab-grammar data core: weapon / ammo) ---------------
+# A mod-authored gameplay-config file. modprepare parses this Dab-grammar
+# subset (the runtime rommod.c applies the emitted "modconfig" manifest section
+# into the game's own tables — WeaponStats + ammo_related[].MaxAmmo). Field
+# names stay in sync with rommod.c s_wcfgKeys. Dab tokenizer: whitespace-
+# separated; ; # // comments to EOL; "quoted" strings; { } single-char tokens;
+# ints base-0 (0x ok); floats base-10. An unknown top-level token is logged and
+# its block skipped (a PD-only block in a shared file must not kill the GE part).
+
+_WCFG_FIELDS = ("magSize", "autoFiringRate", "singleFiringRate",
+                "objectsShootThrough", "destructionAmount", "inaccuracy",
+                "zoom", "crosshairSpeed", "aimLockSpeed", "sway",
+                "forceOfImpact", "ammoType")
+
+
+def _mc_num(s):
+    """A Dab number: int base-0 (0x hex ok) or float; None if not numeric."""
+    if s is None:
+        return None
+    t = s.strip()
+    try:
+        if t.lower().startswith(("0x", "-0x")):
+            return int(t, 16)
+        v = float(t)
+        return int(v) if (v.is_integer() and "." not in t and "e" not in t.lower()) else v
+    except (ValueError, TypeError):
+        return None
+
+
+def _mc_tokenize(text):
+    """Yield (line, token): ; # // comments to EOL; { } single-char; "strings";
+    else a bare word/number up to whitespace/brace/quote."""
+    out = []
+    for ln, line in enumerate(text.splitlines(), 1):
+        i, n = 0, len(line)
+        while i < n:
+            c = line[i]
+            if c in " \t":
+                i += 1
+            elif c == ";" or c == "#" or line.startswith("//", i):
+                break
+            elif c in "{}":
+                out.append((ln, c)); i += 1
+            elif c == '"':
+                j = line.find('"', i + 1)
+                if j < 0:
+                    raise _ImportFailed(f"modconfig line {ln}: unterminated string")
+                out.append((ln, line[i + 1:j])); i = j + 1
+            else:
+                j = i
+                while j < n and line[j] not in " \t{}\"":
+                    j += 1
+                if j > i:
+                    out.append((ln, line[i:j]))
+                i = j
+    return out
+
+
+def parse_modconfig(path):
+    """A mod's modconfig.txt (Dab-grammar data core) -> the "modconfig" manifest
+    section ({"weapons":[...],"ammos":[...]}) or None if absent/empty. weapon
+    and ammo blocks are collected; unknown top-level keywords are logged and
+    their block skipped so a PD-only block keeps the GE part intact."""
+    if not os.path.exists(path):
+        return None
+    with open(path, "r", encoding="utf-8", errors="replace") as f:
+        toks = _mc_tokenize(f.read())
+    weapons, ammos, pickupqty = [], [], []
+    damage, unlocks = None, None
+    i = 0
+    while i < len(toks):
+        ln, kw = toks[i]
+        j = i + 1
+        if kw == "weapon":
+            item = _mc_num(toks[j][1]) if (j < len(toks) and toks[j][1] not in "{}") else None
+            if item is None or j + 1 >= len(toks) or toks[j + 1][1] != "{":
+                print(f"  modconfig line {ln}: malformed 'weapon'; skipped")
+                i = j
+                continue
+            rec, i = {"item": item}, j + 2
+            while i < len(toks) and toks[i][1] != "}":
+                if toks[i][1] in _WCFG_FIELDS and i + 1 < len(toks):
+                    v = _mc_num(toks[i + 1][1])
+                    if v is not None:
+                        rec[toks[i][1]] = v
+                i += 2
+            i += 1  # consume '}'
+            weapons.append(rec)
+        elif kw == "ammo":
+            typ = _mc_num(toks[j][1]) if (j < len(toks) and toks[j][1] not in "{}") else None
+            if typ is None or j + 1 >= len(toks) or toks[j + 1][1] != "{":
+                print(f"  modconfig line {ln}: malformed 'ammo'; skipped")
+                i = j
+                continue
+            rec, i, mx = {"type": typ, "max": None}, j + 2, None
+            while i < len(toks) and toks[i][1] != "}":
+                if toks[i][1] == "max" and i + 1 < len(toks):
+                    mx = _mc_num(toks[i + 1][1]); i += 2
+                else:
+                    i += 1
+            i += 1  # consume '}'
+            if mx is None:
+                print(f"  modconfig line {ln}: 'ammo' missing max; skipped")
+            else:
+                rec["max"] = mx; ammos.append(rec)
+        elif kw == "damage":
+            # damage { global N } -> one global damage multiplier (x the AI/autogun)
+            if not (j < len(toks) and toks[j][1] == "{"):
+                print(f"  modconfig line {ln}: malformed 'damage'; skipped")
+                i = j
+                continue
+            rec, i = {"global": None}, j + 1
+            while i < len(toks) and toks[i][1] != "}":
+                if toks[i][1] == "global" and i + 1 < len(toks):
+                    v = _mc_num(toks[i + 1][1])
+                    if v is not None:
+                        rec["global"] = v
+                    i += 2
+                else:
+                    i += 1
+            i += 1  # consume '}'
+            if rec["global"] is not None:
+                damage = rec
+        elif kw == "pickupqty":
+            # pickupqty { <ammoType> <qty> [ <ammoType> <qty> ... ] }
+            if not (j < len(toks) and toks[j][1] == "{"):
+                print(f"  modconfig line {ln}: malformed 'pickupqty'; skipped")
+                i = j
+                continue
+            nums, i = [], j + 1
+            while i < len(toks) and toks[i][1] != "}":
+                t = _mc_num(toks[i][1])
+                if t is not None:
+                    nums.append(t)
+                i += 1
+            i += 1  # consume '}'
+            for k in range(0, len(nums) - 1, 2):
+                pickupqty.append({"type": nums[k], "qty": nums[k + 1]})
+            if len(nums) % 2:
+                print(f"  modconfig line {ln}: 'pickupqty' dangling type {nums[-1]}; ignored")
+        elif kw == "unlocks":
+            # unlocks { all [ N ] } -> enable the D257/D442 "All unlocked" flag
+            if not (j < len(toks) and toks[j][1] == "{"):
+                print(f"  modconfig line {ln}: malformed 'unlocks'; skipped")
+                i = j
+                continue
+            have, i = None, j + 1
+            while i < len(toks) and toks[i][1] != "}":
+                if toks[i][1] == "all":
+                    have = 1
+                    if i + 1 < len(toks):
+                        v = _mc_num(toks[i + 1][1])
+                        if v is not None:
+                            have = v
+                        i += 2
+                    else:
+                        i += 1
+                else:
+                    i += 1
+            i += 1  # consume '}'
+            if have is not None:
+                unlocks = {"all": have}
+        else:
+            print(f"  modconfig line {ln}: unknown top-level '{kw}' (PD-only?); skipping")
+            i += 1
+            # skip any bare args up to a block or the next known keyword
+            while i < len(toks) and toks[i][1] not in ("{", "weapon", "ammo", "damage", "pickupqty", "unlocks"):
+                i += 1
+            if i < len(toks) and toks[i][1] == "{":
+                depth = 0
+                while i < len(toks):
+                    if toks[i][1] == "{":
+                        depth += 1
+                    elif toks[i][1] == "}":
+                        depth -= 1
+                        if depth == 0:
+                            i += 1
+                            break
+                    i += 1
+    mc = {}
+    if weapons:
+        mc["weapons"] = weapons
+    if ammos:
+        mc["ammos"] = ammos
+    if pickupqty:
+        mc["pickupqty"] = pickupqty
+    if damage is not None:
+        mc["damage"] = damage
+    if unlocks is not None:
+        mc["unlocks"] = unlocks
+    return mc or None
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--name", required=True, help="mod dir name under --out")
     g = ap.add_mutually_exclusive_group(required=True)
     g.add_argument("--patch", help="console ROM patch (xdelta/vcdiff/bps/ips)")
     g.add_argument("--rom", help="full mod .z64 (copied as-is)")
+    g.add_argument("--config-only", action="store_true",
+                   help="M4: a modconfig.txt-only mod (no ROM bytes) — "
+                        "imports just the gameplay-config section over the "
+                        "vanilla base; requires --modconfig")
     ap.add_argument("--base", help="base ROM (default data/ge007.<region>.z64)")
     ap.add_argument("--region", default="ntsc-final")
     ap.add_argument("--out", default=os.path.join(REPO, "data", "mods"))
@@ -165,6 +362,11 @@ def main(argv=None):
                          "repo-relative read (the repo root; the bundle's "
                          "prepare-assets/vendor tree when frozen)")
     ap.add_argument("--keep-tmp", action="store_true")
+    ap.add_argument("--modconfig",
+                    help="M4: a mod-authored modconfig.txt (Dab-grammar data "
+                         "core: weapon/ammo) to fold into the manifest's "
+                         "modconfig section (runtime applies it into the "
+                         "game's tables); absent = vanilla")
     ap.add_argument("--quiet", action="store_true")
     a = ap.parse_args(argv)
     tree = os.path.abspath(a.tree)
@@ -180,6 +382,56 @@ def main(argv=None):
         base_rom = load(base)
         if base_rom[:4] != b"\x80\x37\x12\x40":
             raise _ImportFailed(f"{base}: bad N64 magic")
+        # M4 config-only mod (D993): a modconfig.txt gameplay tweak with no ROM
+        # bytes. No mod ROM, no C1 file tables, no sidecars — just the base ROM
+        # compat stamp + the modconfig section (the runtime applies it into the
+        # game's tables over the vanilla base). The finally block cleans up the
+        # temp dir; a _ImportFailed raise writes a failure IMPORT.txt.
+        if a.config_only:
+            if not a.modconfig:
+                raise _ImportFailed("--config-only needs --modconfig "
+                                    "(there are no ROM bytes to import)")
+            mc = parse_modconfig(a.modconfig)
+            if not mc:
+                raise _ImportFailed("--config-only: nothing to import "
+                                    "(empty/absent modconfig)")
+            dest = os.path.join(a.out, a.name)
+            import_dir = os.path.join(dest, ".import")
+            os.makedirs(import_dir, exist_ok=True)
+            for stale in ("mod.json", "modrom.z64", "modside.bin"):
+                sp = os.path.join(dest, stale)
+                if os.path.isfile(sp):
+                    os.remove(sp)
+            manifest = {
+                "name": a.name,
+                "base_rom_size": len(base_rom),
+                "base_rom_sha1": hashlib.sha1(base_rom).hexdigest(),
+                "region": a.region,
+                "importer_version": IMPORTER_VERSION,
+                "rom_size": 0,
+                "files": [],
+                "sidecars": [],
+                "audio": {"redirects": []},
+                "modconfig": mc,
+            }
+            with open(os.path.join(import_dir, "mod.json"), "w",
+                      newline="\n") as f:
+                json.dump(manifest, f, indent=1)
+                f.write("\n")
+            with open(os.path.join(dest, "IMPORT.txt"), "w", newline="\n") as f:
+                f.write(f"importer: {IMPORTER_VERSION}\n")
+                f.write(f"base: {os.path.basename(base)}\n")
+                f.write(f"base_sha1: {hashlib.sha1(base_rom).hexdigest()}\n")
+                f.write(f"region: {a.region}\n")
+                f.write(f"source: {os.path.basename(a.modconfig)}\n")
+                f.write("config-only: yes (no ROM bytes; modconfig only)\n")
+            print(f"[config-only] wrote {dest} "
+                  f"({len(mc.get('weapons', []))} weapon, "
+                  f"{len(mc.get('ammos', []))} ammo, "
+                  f"damage={'yes' if 'damage' in mc else 'no'}, "
+                  f"pickupqty={len(mc.get('pickupqty', []))}, "
+                  f"unlocks={'yes' if mc.get('unlocks') else 'no'})")
+            return 0
         # ------------------------------------------------------------ P1 ---
         print(f"[P1] materialize mod ROM -> {tmp}/modrom.z64")
         if a.patch:
@@ -670,6 +922,14 @@ def main(argv=None):
                 if r["name"] in mod_hdr_nsnt:
                     r["ns"], r["nt"] = mod_hdr_nsnt[r["name"]]
             manifest[key] = t   # props / chrs / levels
+        # M4 modconfig.txt data core: a mod-authored gameplay-config file. Parse
+        # the Dab-grammar subset (weapon/ammo) into a "modconfig" manifest
+        # section; the runtime applies it into the game's tables. Absent = the
+        # section is omitted and vanilla values stand.
+        if a.modconfig:
+            mc = parse_modconfig(a.modconfig)
+            if mc:
+                manifest["modconfig"] = mc
         # newline="\n": the runtime JSON parser stops on NUL and the manifest
         # reader does not normalise line endings; CRLF from a Windows default
         # text write bloats the file and (with the pre-D412 unterminated

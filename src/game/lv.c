@@ -1064,6 +1064,19 @@ void lvlSetMultipliersForDifficulty(void)
         g_SoloAmmoMultiplier = DEFAULT_007_SOLO_AMMO_MULTIPLIER;
         g_AiReactionSpeed = DEFAULT_007_AI_REACTION_SPEED;
     }
+#ifdef PORT
+    /* M4 Rule-2 (D992): a mod's global damage multiplier (x the difficulty-set
+     * g_AiDamageModifier / g_AutogunDamageScalar). Inert at 1.0; the Original
+     * N64 preset forces rommodDamageGlobal() to 1.0 (see port/src/rommod.c). */
+    {
+        extern f32 rommodDamageGlobal(void);
+        f32 dmod = rommodDamageGlobal();
+        if (dmod != 1.0f) {
+            g_AiDamageModifier    *= dmod;
+            g_AutogunDamageScalar *= dmod;
+        }
+    }
+#endif
 }
 
 

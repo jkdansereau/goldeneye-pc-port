@@ -204,6 +204,31 @@ start with `--mod <name>`; the menu choice is saved as `Game.Mod` and applies
 on the next launch. One mod is active at a time. If a mod fails to load, the
 game starts unmodded and clears `Game.Mod`.
 
+### Gameplay-config mods (`modconfig.txt`, experimental)
+
+A mod can carry a small `modconfig.txt` that tunes the game's own data —
+weapon magazines and fire rates, ammo limits, a global damage multiplier,
+ammo-pickup amounts, or an "all weapons unlocked" flag — with **no ROM
+bytes**: no patch, no textures, no models. It's a pure data-and-hook layer
+applied into the game's tables at level load, over the vanilla base. The
+weapon/ammo data tweaks are plain table writes; the damage / pickup / unlock
+hooks are the Rule-2 layer and are forced off by the **Original N64** preset
+(the data tweaks still apply, since they are vanilla-safe).
+
+A worked example (a tasteful M16 / rifle-ammo / damage retune, with the full
+Dab-grammar in comments) is
+[`tools_pc/mods-example/modconfig.txt`](tools_pc/mods-example/modconfig.txt).
+Import it with:
+
+```
+python tools_pc/modprepare.py --name <name> --config-only \
+    --modconfig tools_pc/mods-example/modconfig.txt
+```
+
+then pick it with `--mod <name>` (or F10 *Mod*). A `modconfig.txt` can also
+ride alongside a console ROM mod (`--rom` / `--patch` + `--modconfig`), so a
+single file can carry both the ROM patch and the gameplay tweaks.
+
 ## FAQ
 
 **Is this an emulator?**

@@ -10425,6 +10425,17 @@ s32 ammo_collected_from_weapon(WeaponObjRecord *weapon)
         case AMMO_DARTS:        qty =  4; break;
         case AMMO_GRENADEROUND: qty =  3; break;
     }
+#ifdef PORT
+    /* M4 Rule-2 (D992): a mod's per-ammo-type pickup override (inert when not
+     * set; the Original N64 preset forces it off). Replaces the vanilla switch
+     * value; the solo multiplier below still applies. */
+    {
+        extern s32 rommodAmmoPickupOverride(s32 ammotype);
+        s32 ovr = rommodAmmoPickupOverride(ammotype);
+        if (ovr >= 0)
+            qty = ovr;
+    }
+#endif
 
     if (qty > 1 && getPlayerCount() == 1)
     {

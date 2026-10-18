@@ -26,6 +26,7 @@ extern int   remove(const char *path);   /* M2 step B: delete the temp mod ROM *
 #include "portaddr.h"   /* D971: cart address -> host pointer */
 #include "sha1.h"       /* M3: base-ROM compat stamp */
 #include "config.h"
+#include "video.h"  /* M4 Rule-2 (D992): videoPresetIsActive (Original N64 preset) */
 #include <dirent.h>
 #include <strings.h>   /* M2: strcasecmp (host header, not shadowed) */
 
@@ -58,6 +59,8 @@ extern int   remove(const char *path);   /* M2 step B: delete the temp mod ROM *
 #include "game/bg.h"         /* struct levelentry */
 #include "game/bgfog.h"      /* EnvironmentRecord (fog_tables) */
 #include "game/chr.h"        /* list_of_bodies / random_*_heads pointers */
+#include "game/gun.h"        /* M4: WeaponStats / AmmoStats / ITEM_IDS / get_ptr_item_statistics */
+extern AmmoStats ammo_related[30];  /* M4: gunfire.c's per-ammo-type table (AMMO_RELATED_MAX=30) */
 #include "boss.h"            /* struct memallocstring */
 
 extern struct memallocstring memallocstringtable[];
@@ -185,6 +188,34 @@ static int s_memCount = 0;
 #define ROMMOD_SETUP_SLOTS 57
 static char *s_setupNames[ROMMOD_SETUP_SLOTS];
 static int s_setupCount = 0;
+
+/* M4 modconfig.txt data core: per-weapon WeaponStats overrides + per-ammo-type
+ * MaxAmmo. Parsed from the manifest's "modconfig" section (emitted by
+ * modprepare from the mod's modconfig.txt); applied in rommodPatchTable()
+ * after obInit. Absent section = vanilla (nothing written). */
+#define ROMMOD_MAX_WEAPONCFG 64
+#define ROMMOD_MAX_AMMOCFG   32
+#define ROMMOD_ITEM_MAX 89   /* ITEM_IDS_MAX (src/bondconstants.h) */
+#define ROMMOD_AMMO_MAX  30  /* AMMO_RELATED_MAX (src/game/gunfire.c) */
+#define ROMMOD_WCFG_FIELDS 12
+static const char *const s_wcfgKeys[ROMMOD_WCFG_FIELDS] = {
+    "magSize", "autoFiringRate", "singleFiringRate", "objectsShootThrough",
+    "destructionAmount", "inaccuracy", "zoom", "crosshairSpeed",
+    "aimLockSpeed", "sway", "forceOfImpact", "ammoType" };
+struct rommodWeaponCfgRow { int item; int have[ROMMOD_WCFG_FIELDS]; f32 val[ROMMOD_WCFG_FIELDS]; };
+static struct rommodWeaponCfgRow s_weaponCfg[ROMMOD_MAX_WEAPONCFG];
+static int s_weaponCfgCount = 0;
+struct rommodAmmoCfgRow { int type; int max; };
+static struct rommodAmmoCfgRow s_ammoCfg[ROMMOD_MAX_AMMOCFG];
+static int s_ammoCfgCount = 0;
+/* M4 Rule-2 gameplay hooks (D992): a mod's damage multiplier (x the
+ * difficulty-set g_AiDamageModifier / g_AutogunDamageScalar), a per-ammo-type
+ * pickup override, and an "All unlocked" request. Inert by default (1.0 /
+ * not-set / off) and forced off by the Original N64 preset. */
+static f32  s_rommodDamage = 1.0f;
+static s32  s_rommodAmmoPickup[ROMMOD_AMMO_MAX];
+static char s_rommodAmmoPickupSet[ROMMOD_AMMO_MAX];  /* 0-init = not set */
+static int  s_rommodUnlocksAll = 0;
 
 
 static uintptr_t s_romBase = 0;      /* cart address of the mod ROM copy */
@@ -833,6 +864,71 @@ static int rommodParseManifest(const char *jsonPath, const u8 *js, u32 jsSize)
         }
     }
 
+    /* M4 modconfig.txt data core: weapon/ammo stat overrides. Absent = vanilla. */
+    if ((v = jpGet(root, "modconfig")) && v->type == JV_OBJ) {
+        const struct jval *wn = jpGet(v, "weapons");
+        if (wn && wn->type == JV_ARR) {
+            for (int i = 0; i < wn->nchild && s_weaponCfgCount < ROMMOD_MAX_WEAPONCFG; i++) {
+                const struct jval *e = wn->child[i];
+                const struct jval *it = jpGet(e, "item");
+                if (!it || it->type != JV_NUM) { ok = 0; break; }
+                struct rommodWeaponCfgRow *r = &s_weaponCfg[s_weaponCfgCount];
+                r->item = (int)it->num;
+                for (int k = 0; k < ROMMOD_WCFG_FIELDS; k++) {
+                    const struct jval *fv = jpGet(e, s_wcfgKeys[k]);
+                    r->have[k] = (fv && fv->type == JV_NUM);
+                    r->val[k] = r->have[k] ? (f32)fv->num : 0.0f;
+                }
+                s_weaponCfgCount++;
+            }
+            if (wn->nchild > s_weaponCfgCount)
+                sysLogPrintf(LOG_ERROR,
+                             "rommod: %d weapon-config row(s) exceed ROMMOD_MAX_WEAPONCFG, dropped",
+                             wn->nchild - s_weaponCfgCount);
+        }
+        const struct jval *am = jpGet(v, "ammos");
+        if (am && am->type == JV_ARR) {
+            for (int i = 0; i < am->nchild && s_ammoCfgCount < ROMMOD_MAX_AMMOCFG; i++) {
+                const struct jval *e = am->child[i];
+                const struct jval *ty = jpGet(e, "type");
+                const struct jval *mx = jpGet(e, "max");
+                if (!ty || !mx) { ok = 0; break; }
+                s_ammoCfg[s_ammoCfgCount].type = (int)ty->num;
+                s_ammoCfg[s_ammoCfgCount].max = (int)mx->num;
+                s_ammoCfgCount++;
+            }
+        }
+        /* M4 Rule-2 gameplay hooks (D992): damage / pickupqty / unlocks. */
+        {
+            const struct jval *dm = jpGet(v, "damage");
+            if (dm && dm->type == JV_OBJ) {
+                const struct jval *g = jpGet(dm, "global");
+                if (g && g->type == JV_NUM)
+                    s_rommodDamage = (f32)g->num;
+            }
+            const struct jval *pq = jpGet(v, "pickupqty");
+            if (pq && pq->type == JV_ARR) {
+                for (int i = 0; i < pq->nchild; i++) {
+                    const struct jval *e = pq->child[i];
+                    const struct jval *ty = jpGet(e, "type");
+                    const struct jval *qq = jpGet(e, "qty");
+                    if (!ty || !qq || ty->type != JV_NUM || qq->type != JV_NUM)
+                        continue;
+                    int t = (int)ty->num;
+                    if (t < 0 || t >= ROMMOD_AMMO_MAX)
+                        continue;
+                    s_rommodAmmoPickup[t] = (s32)qq->num;
+                    s_rommodAmmoPickupSet[t] = 1;
+                }
+            }
+            const struct jval *uk = jpGet(v, "unlocks");
+            if (uk && uk->type == JV_OBJ) {
+                const struct jval *al = jpGet(uk, "all");
+                s_rommodUnlocksAll = (al && al->type == JV_NUM) ? (int)al->num : 0;
+            }
+        }
+    }
+
     jpFree(root);
     return ok;
 }
@@ -928,10 +1024,24 @@ int rommodRequest(const char *name)
     }
     free(js);
 
-    if (!s_romSize || !s_baseRomSize) {
-        sysLogPrintf(LOG_ERROR, "rommod: manifest missing rom_size/base_rom_size");
+    /* M4 config-only mod (D993): a modconfig.txt-only mod (no ROM bytes) has
+     * rom_size 0 + no file rows + no texture band; it applies the modconfig
+     * section into the game's tables over the vanilla base. Accept it when it
+     * is exactly that shape (no content rows that would need a backing image).
+     * A content mod with a zero-size image is still an error. */
+    int configOnly = (s_romSize == 0 && s_fileCount == 0 && !s_texBandFile[0]);
+    if (!s_baseRomSize) {
+        sysLogPrintf(LOG_ERROR, "rommod: manifest missing base_rom_size");
         return -1;
     }
+    if (!configOnly && !s_romSize) {
+        sysLogPrintf(LOG_ERROR, "rommod: manifest missing rom_size");
+        return -1;
+    }
+    if (configOnly)
+        sysLogPrintf(LOG_INFO,
+                     "rommod: config-only mod '%s' (no ROM bytes; "
+                     "modconfig overrides only)", name);
 
     /* M3 compat stamp: an importer bump, a region mismatch, or a different
      * base ROM is a hard error — re-importing the mod is the fix. Hash the
@@ -1499,6 +1609,100 @@ static void rommodPatchFog(void)
 #endif /* VERSION_EU */
 }
 
+/* M4 modconfig.txt data core: write the mod's weapon/ammo overrides into the
+ * game's own tables (WeaponStats via get_ptr_item_statistics,
+ * ammo_related[].MaxAmmo). Runs from rommodPatchTable() after obInit, like the
+ * other patches. No modconfig section -> counts are 0 -> nothing written
+ * (vanilla byte-identical). Out-of-bounds rows are skipped, not a crash. A row
+ * targeting a model-less item writes the shared default stats (a modconfig
+ * should target weapon items); that is a modauthor error, not a fault. */
+static void rommodPatchWeaponConfig(void)
+{
+    int wn = 0, an = 0;
+    for (int i = 0; i < s_weaponCfgCount; i++) {
+        const struct rommodWeaponCfgRow *r = &s_weaponCfg[i];
+        if (r->item < 0 || r->item >= ROMMOD_ITEM_MAX)
+            continue;
+        WeaponStats *w = get_ptr_item_statistics((ITEM_IDS)r->item);
+        if (!w)
+            continue;
+        for (int k = 0; k < ROMMOD_WCFG_FIELDS; k++) {
+            if (!r->have[k])
+                continue;
+            switch (k) {
+            case 0:  w->MagSize = (s16)r->val[k]; break;
+            case 1:  w->AutomaticFiringRate = (u8)r->val[k]; break;
+            case 2:  w->SingleFiringRate = (s8)r->val[k]; break;
+            case 3:  w->ObjectsShootThrough = (u8)r->val[k]; break;
+            case 4:  w->DestructionAmount = r->val[k]; break;
+            case 5:  w->Inaccuracy = r->val[k]; break;
+            case 6:  w->Zoom = r->val[k]; break;
+            case 7:  w->CrosshairSpeed = r->val[k]; break;
+            case 8:  w->AimLockSpeed = r->val[k]; break;
+            case 9:  w->Sway = r->val[k]; break;
+            case 10: w->ForceOfImpact = r->val[k]; break;
+            case 11: w->AmmoType = (s32)r->val[k]; break;
+            }
+        }
+        wn++;
+    }
+    for (int i = 0; i < s_ammoCfgCount; i++) {
+        int t = s_ammoCfg[i].type;
+        if (t < 0 || t >= ROMMOD_AMMO_MAX)
+            continue;
+        ammo_related[t].MaxAmmo = (u32)s_ammoCfg[i].max;
+        an++;
+    }
+    if (wn || an)
+        sysLogPrintf(LOG_INFO,
+                     "rommod: modconfig applied (%d weapon, %d ammo override(s))",
+                     wn, an);
+}
+
+/* M4 Rule-2 gameplay hooks (D992): the game code (src/game/lv.c damage,
+ * src/game/propobj.c pickup) calls these. Each returns the vanilla value
+ * (1.0 / -1) when the hook is off (no modconfig block, or the Original N64
+ * preset is active, which forces every M4 gameplay override off). */
+f32 rommodDamageGlobal(void)
+{
+    if (videoPresetIsActive(VIDEO_PRESET_N64))
+        return 1.0f;
+    return s_rommodDamage;
+}
+s32 rommodAmmoPickupOverride(s32 ammotype)
+{
+    if (videoPresetIsActive(VIDEO_PRESET_N64))
+        return -1;
+    if (ammotype < 0 || ammotype >= ROMMOD_AMMO_MAX || !s_rommodAmmoPickupSet[ammotype])
+        return -1;
+    return s_rommodAmmoPickup[ammotype];
+}
+static void rommodApplyGameplayOverrides(void)
+{
+    /* M4 Rule-2 unlocks (D992): enable the existing D257/D442 "All unlocked"
+     * live flag (portAllUnlocked), so the mod unlocks every level + 007 mode.
+     * The query-time hooks in file2.c read portAllUnlocked live; the Original
+     * N64 preset forces this off. */
+    if (s_rommodUnlocksAll && !videoPresetIsActive(VIDEO_PRESET_N64)) {
+        extern s32 portAllUnlocked;            /* port/src/video.c */
+        extern void portAllUnlockedApply(void); /* port/src/main.c */
+        portAllUnlocked = 1;
+        portAllUnlockedApply();
+        sysLogPrintf(LOG_INFO, "rommod: modconfig 'unlocks' enabled (All unlocked)");
+    }
+    /* M4 Rule-2 damage/pickupqty (D992): the query-time hooks (rommodDamageGlobal
+     * / rommodAmmoPickupOverride) read these same values during play; log them at
+     * apply time so a mod that sets them is observable (inert at the defaults). */
+    int pk = 0;
+    for (int t = 0; t < ROMMOD_AMMO_MAX; t++)
+        if (s_rommodAmmoPickupSet[t])
+            pk++;
+    if (s_rommodDamage != 1.0f || pk)
+        sysLogPrintf(LOG_INFO,
+                     "rommod: modconfig gameplay hooks (damage x%.2f, %d pickupqty override(s))",
+                     (double)s_rommodDamage, pk);
+}
+
 void rommodPatchTable(void)
 {
     int hit = 0, bad = 0;
@@ -1567,6 +1771,8 @@ void rommodPatchTable(void)
                      s_setupCount);
     }
     rommodPatchFog();
+    rommodPatchWeaponConfig();   /* M4: modconfig weapon/ammo overrides */
+    rommodApplyGameplayOverrides();  /* M4 Rule-2: unlocks (D992) */
     /* Per-level memory tokens (-ma room heap, -mgfx/-mvtx/-mt buffers):
      * Expansion-Pak mods raise them for heavier levels. Matched by row id;
      * read by boss.c at every stage load (and the PC -level_XX injection),
