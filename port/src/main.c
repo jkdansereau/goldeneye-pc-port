@@ -229,6 +229,9 @@ int main(int argc, char **argv)
     /* 1b. Mod-loader M1: a --mod <name> selects a prepared mod (C3' design).
      *     Must run before romdataInit() so the cart-base reservation sizes
      *     the mod ROM region in; with no flag every rommod* call is a no-op. */
+    /* M2 step B: a patch or full mod ROM dropped into a mods root is
+     *     imported first, so it can be selected on this same launch. */
+    rommodImportPending();
     /* M3: a mod stamped for another region is not refused yet. romdataInit()
      * hands a wrong-region exe off to the right one (D978), which then loads
      * the mod; only if this exe keeps running is the mismatch real. */

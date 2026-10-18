@@ -509,7 +509,8 @@ D980,OPEN,A Python 3.8 build of the first-run converter for Windows 7:,BUILT + V
 D981,OPEN,Mod-loader M3: prepared mods carry a compat stamp (base ROM sha1 + region + importer version) and the loader refuses a mismatch:,BUILT + VERIFIED 2026-10-18 (3 regions; unit vectors; 7-case runtime matrix incl.
 D982,FIXED,main did not build on Ubuntu 24.04 (glibc 2.39 + GCC 14):,FIXED + VERIFIED 2026-10-18 (fresh ntsc/pal Linux builds in WSL Ubuntu-24.04; Windows 3 regions; dam PASS 1.593125)
 D983,OPEN,"Mod-loader M1: a prepared mod is Dab's per-file layout (files/<name>, segs/textures.bin, IMPORT.txt, internal .import/ cache) and no longer a full modded-ROM c…",BUILT + VERIFIED 2026-10-18 (GF64:
-D984,PROPOSED,"TND64 imports, then crashes at level load in modelPromoteNodeOffsetsToPointers:","DIAGNOSED 2026-10-18 (confidence high for the 348 / the crash; fix designed, NOT applied)."
+D984,FIXED,"TND64 imports, then crashes at level load in modelPromoteNodeOffsetsToPointers:","FIXED 2026-10-18 (landed with M2, D985):"
+D985,RESOLVED,"Mod-loader M2: a patch (.xdelta/.vcdiff/.bps/.ips) or .z64 dropped into mods/ is imported at boot (rommodImportPending, Dab's rompatch.c, the converter's --mod…","RESOLVED 2026-10-18 (done); lead-verified cases A-E, 3-region build, Linux syntax check, dam PASS 0.40125 x2."
 D630,FIXED,HD-pack stutter in Dam:,FIXED 2026-10-10 (feat/texpack-perf):
 D631,FIXED,HD-pack picture join:,BUILT 2026-10-10 (feat/texpack-perf):
 D634,OPEN,Title-screen attract demo plays 2-3x too fast:,"FIX BUILT 2026-10-10, re-applied onto main 2026-10-18 (Rule 2 approved, D155 class); maintainer check vs 1964 owed"

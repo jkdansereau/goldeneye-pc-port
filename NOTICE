@@ -23,6 +23,10 @@ Third-party code vendored into the port layer keeps its own license:
     texture packs), adapted from the Perfect Dark PC port's pngread.c
     (same lineage; zlib is already a build dependency).
   * port/fast3d/glad/ - generated OpenGL loader (glad), public domain / MIT.
+  * port/src/rompatch.c, port/include/rompatch.h, tools_pc/modpatch/ - ROM
+    patch decoder (xdelta/VCDIFF, BPS, IPS) from perfect-dark-dabs-mod (Dab),
+    MIT, Copyright (c) 2022 Ryan Dwyer; unmodified except includes and the
+    port's libc declarations.
 
 Runtime libraries bundled in the downloads (not in this repository) keep
 their own licenses; each license text ships in the download's licenses/ folder:

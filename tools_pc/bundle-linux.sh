@@ -140,6 +140,20 @@ nmh="$(find "$PREP/vendor/assets" -iname 'modelfileheader.inc.c' | wc -l)"
 echo "    + prepare-assets/ (emit scripts + $nmh model headers)"
 [ "$nmh" -gt 400 ] || { echo "error: prepare-assets vendored only $nmh model headers — expected ~512" >&2; exit 1; }
 
+# Mod import at boot (mod-loader M2): the converter imports a dropped-in mod
+# or full mod ROM through modprepare + its helpers, run with CWD=vendor/.
+# Their repo-relative reads ride along under vendor/: gen_romassets.py
+# (the filelist CSVs it parses live in vendor/scripts/) and the vanilla band
+# constants port/src/romassets_<r>.s (read by modtextures for the texture
+# band, via modprepare's --tree vendor).
+cp tools_pc/modprepare.py tools_pc/modtable.py tools_pc/modtextures.py \
+    tools_pc/modprops.py "$PREP/"
+cp scripts/gen_romassets.py "$PREP/vendor/scripts/"
+mkdir -p "$PREP/vendor/port/src"
+cp port/src/romassets_u.s port/src/romassets_e.s port/src/romassets_j.s \
+    "$PREP/vendor/port/src/"
+echo "    + prepare-assets/ (mod importer: modprepare + helpers + vendor port/src)"
+
 # Frozen first-run converter (drop-in ROM support): the engine spawns this
 # when data/pcmodels-* / data/pccg-* are missing (port/src/romconvert.c).
 # CI builds it with PyInstaller before bundling; a local bundle needs the

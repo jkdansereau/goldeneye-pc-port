@@ -114,6 +114,14 @@ const char *rommodActiveName(void);     /* "" when no mod is running */
 int rommodListRefresh(void);            /* installed mods (mods/<name>/.import/mod.json); returns the count */
 const char *rommodListName(int i);      /* valid until the next refresh */
 
+/* M2 step B: import a drop-in patch (.xdelta/.vcdiff/.bps/.ips) or full
+ * mod ROM (.z64) found in a mods root, through the bundled converter's
+ * --mod-import mode (see rommod.c's M2 section). Runs once at boot,
+ * before rommodRequest(), so a freshly dropped mod is ready to --mod /
+ * Game.Mod on this same launch. Returns the number of successful
+ * imports (0 = nothing pending, including a missing mods dir). */
+int rommodImportPending(void);
+
 #ifdef __cplusplus
 }
 #endif

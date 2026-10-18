@@ -44,7 +44,11 @@ temp dir; the committed baseline is never touched.
 usage:
   modprepare.py --name NAME (--patch PATCH.xdelta | --rom MOD.z64)
                 [--base BASE.z64] [--region ntsc-final] [--out DIR]
-                [--keep-tmp] [--quiet]
+                [--tree DIR] [--keep-tmp] [--quiet]
+
+A failed import (any failure after argument parsing) writes
+<out>/<name>/IMPORT.txt with line 1 `importer: N` and an `error:` line, and
+exits non-zero; a successful import keeps the normal stamp.
 """
 import argparse
 import csv
@@ -56,6 +60,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import traceback
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
@@ -74,17 +79,55 @@ def run(cmd, **kw):
     return subprocess.run([str(c) for c in cmd], cwd=REPO, **kw)
 
 
+# Module-level hook (frozen-bundle support, mod-loader M2): when set, helper
+# scripts run through it instead of a subprocess -- the frozen converter has
+# no user Python to spawn, so prepare-assets.py points this at run_emit():
+#   SCRIPT_RUNNER(script_basename, args, cwd) -> exit code
+SCRIPT_RUNNER = None
+
+
+def _run_script(script_path, args, cwd=REPO):
+    """Run one helper script, printing the `$ ...` command line.
+    Default: a subprocess with cwd=tree (as before). When the SCRIPT_RUNNER
+    hook is set it is called with (script basename, args, cwd) and its
+    return value is the exit code."""
+    args = [str(c) for c in args]
+    if SCRIPT_RUNNER is None:
+        cmd = [sys.executable, str(script_path), *args]
+        print(f"  $ {' '.join(cmd)}")
+        return subprocess.run(cmd, cwd=cwd).returncode
+    print(f"  $ {os.path.basename(str(script_path))} {' '.join(args)}")
+    return SCRIPT_RUNNER(os.path.basename(str(script_path)), args, cwd)
+
+
+class _ImportFailed(Exception):
+    """post-parse import failure (the dest IMPORT.txt carries the error)."""
+
+
+def _write_failure(a, msg):
+    """Failure stamp <out>/<name>/IMPORT.txt: line 1 the importer version,
+    then a one-line `error:` (the loader records broken imports per mod)."""
+    dest = os.path.join(a.out, a.name)
+    try:
+        os.makedirs(dest, exist_ok=True)
+        with open(os.path.join(dest, "IMPORT.txt"), "w", newline="\n") as f:
+            f.write(f"importer: {IMPORTER_VERSION}\n")
+            f.write(f"error: {' '.join(str(msg).split())}\n")
+    except OSError as e:
+        print(f"modprepare: cannot write failure IMPORT.txt: {e}",
+              file=sys.stderr)
+
+
 def load(p):
     with open(p, "rb") as f:
         return f.read()
 
 
-def table_names():
+def table_names(inc_path):
     """counter -> filename from file_resource_table.inc.c (row 0 = NULLFILE)."""
     names, row = {}, 0
     pat = re.compile(r'\{\s*\w+\s*,\s*"([^"]*)"')
-    with open(os.path.join(REPO, "assets/obseg/file_resource_table.inc.c"),
-              encoding="latin-1") as f:
+    with open(inc_path, encoding="latin-1") as f:
         for line in f:
             m = pat.search(line)
             if not m:
@@ -117,48 +160,56 @@ def main(argv=None):
     ap.add_argument("--base", help="base ROM (default data/ge007.<region>.z64)")
     ap.add_argument("--region", default="ntsc-final")
     ap.add_argument("--out", default=os.path.join(REPO, "data", "mods"))
+    ap.add_argument("--tree", default=REPO,
+                    help="tree root for helper-script runs and every "
+                         "repo-relative read (the repo root; the bundle's "
+                         "prepare-assets/vendor tree when frozen)")
     ap.add_argument("--keep-tmp", action="store_true")
     ap.add_argument("--quiet", action="store_true")
     a = ap.parse_args(argv)
+    tree = os.path.abspath(a.tree)
 
-    base = a.base or os.path.join(REPO, f"data/ge007.{a.region}.z64")
-    if not os.path.exists(base):
-        print(f"base ROM not found: {base}", file=sys.stderr)
-        return 2
-    base_rom = load(base)
-    if base_rom[:4] != b"\x80\x37\x12\x40":
-        print(f"{base}: bad N64 magic", file=sys.stderr)
-        return 2
-
+    # Any failure after argument parsing writes a failure IMPORT.txt into the
+    # dest mod dir (see _write_failure) and exits non-zero.
     tmp = tempfile.mkdtemp(prefix="modprepare-")
+    err = None
     try:
+        base = a.base or os.path.join(tree, f"data/ge007.{a.region}.z64")
+        if not os.path.exists(base):
+            raise _ImportFailed(f"base ROM not found: {base}")
+        base_rom = load(base)
+        if base_rom[:4] != b"\x80\x37\x12\x40":
+            raise _ImportFailed(f"{base}: bad N64 magic")
         # ------------------------------------------------------------ P1 ---
         print(f"[P1] materialize mod ROM -> {tmp}/modrom.z64")
         if a.patch:
             mp = os.path.join(HERE, "modpatch", "modpatch.exe")
+            if not os.path.exists(mp):
+                raise _ImportFailed(
+                    f"modpatch executable not found at {mp}; pass a full "
+                    f"mod ROM via --rom instead")
             r = run([mp, base, a.patch, os.path.join(tmp, "modrom.z64")])
             if r.returncode != 0:
-                print("modpatch failed", file=sys.stderr)
-                return 1
+                raise _ImportFailed("modpatch failed (base + patch -> mod ROM)")
         else:
             shutil.copyfile(a.rom, os.path.join(tmp, "modrom.z64"))
         mod_rom = load(os.path.join(tmp, "modrom.z64"))
         if mod_rom[:4] != b"\x80\x37\x12\x40":
-            print("materialized ROM: bad N64 magic", file=sys.stderr)
-            return 1
+            raise _ImportFailed("materialized ROM: bad N64 magic")
         print(f"  base {len(base_rom):,} B -> mod {len(mod_rom):,} B")
 
         # ------------------------------------------------------------ P2 ---
         print("[P2] C1 file tables (modtable.py)")
-        inc = os.path.join(REPO, "assets/obseg/file_resource_table.inc.c")
+        inc = os.path.join(tree, "assets", "obseg",
+                           "file_resource_table.inc.c")
         for tag, rom in (("base", base), ("mod", os.path.join(tmp, "modrom.z64"))):
-            r = run([sys.executable, os.path.join(HERE, "modtable.py"), rom,
-                     "--names", inc, "--romnames",
-                     "--json", os.path.join(tmp, f"{tag}_table.json"),
-                     "--filelist-csv", os.path.join(tmp, f"{tag}_filelist.csv")])
-            if r.returncode != 0:
-                print(f"modtable failed for {tag}", file=sys.stderr)
-                return 1
+            r = _run_script(os.path.join(HERE, "modtable.py"),
+                            [rom, "--names", inc, "--romnames",
+                             "--json", os.path.join(tmp, f"{tag}_table.json"),
+                             "--filelist-csv", os.path.join(tmp, f"{tag}_filelist.csv")],
+                            tree)
+            if r != 0:
+                raise _ImportFailed(f"modtable failed for {tag}")
         base_tbl = json.load(open(os.path.join(tmp, "base_table.json")))["files"]
         mod_tbl = json.load(open(os.path.join(tmp, "mod_table.json")))["files"]
         if len(base_tbl) != len(mod_tbl):
@@ -166,7 +217,7 @@ def main(argv=None):
                   f"({len(base_tbl)} base vs {len(mod_tbl)} mod); extra mod "
                   f"rows beyond the vanilla table are ignored at runtime")
 
-        names = table_names()
+        names = table_names(inc)
 
         # Compiled-table position map (D410): a C1 row index is NOT the
         # file_resource_table[] slot — the compiled per-region table skips
@@ -176,7 +227,7 @@ def main(argv=None):
         REGION_SHORT = {"ntsc-final": "u", "pal-final": "e",
                         "jpn-final": "j"}
         rshort = REGION_SHORT[a.region]
-        sys.path.insert(0, os.path.join(REPO, "scripts"))
+        sys.path.insert(0, os.path.join(tree, "scripts"))
         from gen_romassets import Csv, parse_resource_table, resolve_obseg
         # D410: the compiled table is file_resource_table.inc.c verbatim
         # (region-filtered, NO dedup — gen_romassets' parse_resource_table
@@ -190,8 +241,7 @@ def main(argv=None):
         _rxrow = re.compile(
             r'\{\s*(\w+)\s*,\s*"([^"]*)"\s*,\s*(?:&(\w+)|0)\s*\}')
         _stack, us_rows = [], []
-        for line in open(os.path.join(REPO, "assets/obseg/file_resource_table.inc.c"),
-                         encoding="latin-1"):
+        for line in open(inc, encoding="latin-1"):
             m = re.match(r"^\s*#ifdef\s+(\w+)", line)
             if m:
                 _stack.append(m.group(1)); continue
@@ -263,18 +313,20 @@ def main(argv=None):
         print("[P3] convert + diff (d43/d69/d88 on base and mod)")
         d43, d69, d88 = (os.path.join(HERE, s) for s in
                          ("d43_emit.py", "d69_emit.py", "d88_emit.py"))
-        # base: strict (any failure means our reference is broken)
+        # base: strict (any failure means our reference is broken). --rom
+        # pins the base ROM explicitly (the emitters would otherwise read
+        # data/ge007.<region>.z64 relative to the tree and ignore --base).
         for script, outdir in ((d43, "van-pcmodels"), (d69, "van-pccg")):
-            r = run([sys.executable, script, a.region,
-                     "--out", os.path.join(tmp, outdir)])
-            if r.returncode != 0:
-                print(f"base conversion failed: {script}", file=sys.stderr)
-                return 1
-        r = run([sys.executable, d88, a.region, "--out",
-                 os.path.join(tmp, "van-pccg")])
-        if r.returncode != 0:
-            print("base conversion failed: d88", file=sys.stderr)
-            return 1
+            r = _run_script(script,
+                            [a.region, "--rom", base,
+                             "--out", os.path.join(tmp, outdir)], tree)
+            if r != 0:
+                raise _ImportFailed(f"base conversion failed: "
+                                    f"{os.path.basename(script)}")
+        r = _run_script(d88, [a.region, "--rom", base, "--out",
+                               os.path.join(tmp, "van-pccg")], tree)
+        if r != 0:
+            raise _ImportFailed("base conversion failed: d88_emit.py")
         # Mod item table (modprops.py): its MODELFILEHEADER counts drive the
         # mod-side d43 run, so renamed/new prop models (not in the vanilla
         # header set) get converted too.
@@ -294,13 +346,14 @@ def main(argv=None):
                 (d43, "mod-pcmodels", ["--soft", "--extra-models", extra_csv]),
                 (d69, "mod-pccg", []),
                 (d88, "mod-pccg", [])):
-            r = run([sys.executable, script, a.region,
-                     "--rom", os.path.join(tmp, "modrom.z64"),
-                     "--filelist", mfl,
-                     "--out", os.path.join(tmp, outdir)] + extra)
-            if r.returncode != 0:
-                print(f"mod conversion failed: {script}", file=sys.stderr)
-                return 1
+            r = _run_script(script,
+                            [a.region, "--rom", os.path.join(tmp, "modrom.z64"),
+                             "--filelist", mfl,
+                             "--out", os.path.join(tmp, outdir)] + extra,
+                            tree)
+            if r != 0:
+                raise _ImportFailed(f"mod conversion failed: "
+                                    f"{os.path.basename(script)}")
 
         def diff_sidecar_class(van_img, mod_img, van_man, mod_man, counters):
             """changed sidecar-class files -> [(counter, name, off, size)];
@@ -430,6 +483,8 @@ def main(argv=None):
         n_same = 0
         n_modonly = 0
         n_setup_skip = 0
+        n_conv_same = 0
+        n_side_unconv = 0
         for mf in mod_tbl:
             ctr = mf["counter"]
             if ctr == 0 or ctr in sidecar_counters:
@@ -443,6 +498,20 @@ def main(argv=None):
             mb = mod_rom[mf["off"]:mf["off"] + mf["size"]]
             if vb == mb:
                 n_same += 1
+                continue
+            # D984: a sidecar-class file (model / pccg) never reaches the PC
+            # loader as raw N64 bytes. A mod that only recompressed it differs
+            # raw but converts identical to vanilla (the vanilla sidecar
+            # serves it); one the converters did not produce at all is
+            # skipped, since loading it raw faults.
+            if is_model_name(rn) or rn in pccg_names:
+                if rn in mod_pm or rn in mod_pccg:
+                    n_conv_same += 1
+                else:
+                    n_side_unconv += 1
+                    print(f"  WARN: {rn} (mod ctr {ctr}): changed "
+                          f"sidecar-class file the converters did not "
+                          f"produce; not served")
                 continue
             ti, renamed = slot_or_alloc(rn)
             if ti is None:
@@ -461,6 +530,9 @@ def main(argv=None):
               f"{n_setup_skip} raw)")
         print(f"  raw rows:     {len(raw_rows)} (unchanged: {n_same}, "
               f"new names in reused slots: {n_modonly})")
+        print(f"  sidecar-class changed raw: {n_conv_same} converted-identical "
+              f"(vanilla sidecar serves), {n_side_unconv} unconverted "
+              f"(skipped)")
 
         # ------------------------------------------------------------ P4 ---
         print("[P4] pack per-file layout (files/ + segs/ + .import/)")
@@ -506,8 +578,9 @@ def main(argv=None):
         for r in raw_rows + sidecars:
             ti = r["table_index"]
             if ti in seen_ti:
-                sys.exit(f"FATAL: table_index {ti} claimed by both counter "
-                         f"{seen_ti[ti]} and counter {r['counter']}")
+                raise _ImportFailed(
+                    f"FATAL: table_index {ti} claimed by both counter "
+                    f"{seen_ti[ti]} and counter {r['counter']}")
             seen_ti[ti] = r["counter"]
             # name := the slot actually patched (compiled-table path); C1
             # positional labels drift after region-guarded gaps.
@@ -526,13 +599,15 @@ def main(argv=None):
         for r in raw_rows:
             nm = r.get("rename") or r["name"]
             if nm in seen_names:
-                sys.exit(f"FATAL: raw file name {nm!r} (counter {r['counter']}) "
-                         f"would be written twice; the per-file layout "
-                         f"cannot serve two rows as files/{nm}")
+                raise _ImportFailed(
+                    f"FATAL: raw file name {nm!r} (counter {r['counter']}) "
+                    f"would be written twice; the per-file layout "
+                    f"cannot serve two rows as files/{nm}")
             seen_names.add(nm)
             d = os.path.join(dest, "files")
             if nm in ("", ".", "..") or any(ch in nm for ch in "/\\:"):
-                sys.exit(f"FATAL: raw file name {nm!r} is not a plain name")
+                raise _ImportFailed(
+                    f"FATAL: raw file name {nm!r} is not a plain name")
             with open(os.path.join(d, nm), "wb") as f:
                 f.write(mod_rom[r["off"]:r["off"] + r["size"]])
 
@@ -563,7 +638,7 @@ def main(argv=None):
         # Texture table (g_Textures + images band): mods may re-pack it
         # (GF64: 4-byte entries, 3915 textures, band moved). Absent = vanilla.
         import modtextures
-        tex = modtextures.extract(base_rom, mod_rom, a.region)
+        tex = modtextures.extract(base_rom, mod_rom, a.region, van_root=tree)
         if tex:
             # band file = the runtime's copy range verbatim (band_size +
             # 0x20 DMA slack, clamped at the mod ROM end, exactly as
@@ -628,11 +703,29 @@ def main(argv=None):
                 if len(raw_rows) > 24:
                     print(f"    ... and {len(raw_rows) - 24} more")
         return 0
+    except _ImportFailed as e:
+        err = str(e)
+        print(f"modprepare: {err}", file=sys.stderr)
+    except SystemExit as e:
+        # a helper raises (modtextures/modprops: SystemExit("<msg>") on a
+        # malformed ROM), or an emit run exits in-process through the hook
+        if isinstance(e.code, str):
+            err = e.code
+            print(f"modprepare: {err}", file=sys.stderr)
+        else:
+            err = f"unexpected exit code {e.code}"
+    except Exception as e:
+        err = f"{type(e).__name__}: {e}"
+        print(f"modprepare: {err}", file=sys.stderr)
+        traceback.print_exc()
     finally:
+        if err is not None:
+            _write_failure(a, err)
         if a.keep_tmp:
             print(f"(temp kept: {tmp})")
         else:
             shutil.rmtree(tmp, ignore_errors=True)
+    return 1
 
 
 if __name__ == "__main__":

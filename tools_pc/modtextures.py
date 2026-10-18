@@ -130,7 +130,7 @@ def locate_band(base_rom, van_band, van_sizes, mod_rom, mod_sizes):
     return None
 
 
-def extract(base_rom, mod_rom, region="ntsc-final", log=print):
+def extract(base_rom, mod_rom, region="ntsc-final", log=print, van_root=None):
     """Return the mod.json "textures" dict, or None if the mod's texture
     table and band are identical to vanilla (nothing to patch)."""
     vdata, mdata = data_segment(base_rom), data_segment(mod_rom)
@@ -147,7 +147,7 @@ def extract(base_rom, mod_rom, region="ntsc-final", log=print):
 
     vsizes = [w & 0xFFFFFF for w in vwords]
     msizes = [w & 0x7FFFFF for w in mwords]
-    van_band = vanilla_band(region)
+    van_band = vanilla_band(region, van_root)
 
     if (mstride == vstride and mwords == vwords):
         log("  textures: table identical to vanilla - nothing to patch")
@@ -175,12 +175,13 @@ def extract(base_rom, mod_rom, region="ntsc-final", log=print):
 REGION_SHORT = {"ntsc-final": "u", "pal-final": "e", "jpn-final": "j"}
 
 
-def vanilla_band(region):
+def vanilla_band(region, root=None):
     """Vanilla images band ROM offset = the build's own
     _imagesSegmentRomStart (port/src/romassets_<r>.s, cart base 0x10000000).
     A build constant, not a guess: header-plausibility scans false-positive
-    on non-image data."""
-    path = os.path.join(os.path.dirname(HERE), "port", "src",
+    on non-image data. `root` = the tree the build's port/src/ lives in
+    (the repo root by default; the bundle's vendor/ tree when frozen)."""
+    path = os.path.join(root or os.path.dirname(HERE), "port", "src",
                         f"romassets_{REGION_SHORT[region]}.s")
     with open(path) as f:
         for line in f:

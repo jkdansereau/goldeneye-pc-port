@@ -17,6 +17,16 @@ extern "C" {
  * produced (caller should abort boot). */
 int romConvertEnsureSidecars(const unsigned char *romImg, const char *romRelPath);
 
+/* M2 step B (drop-in mod import): run the converter's --mod-import mode
+ * on a full mod ROM (a patch applied in-process by rompatch, or a dropped
+ * .z64). baseRomPath: the base ROM on disk (with --mod-import, --rom is the
+ * BASE ROM); modRomPath: the staged full mod ROM; name: the mod's stem
+ * (<modsRoot>/<name>/); modsRoot: the mods root the source file was found
+ * in. Returns the converter's exit code (0 = imported), or -1 when the
+ * converter binary could not be found or started. */
+int romConvertImportMod(const char *baseRomPath, const char *modRomPath,
+                        const char *name, const char *modsRoot);
+
 #ifdef __cplusplus
 }
 #endif
