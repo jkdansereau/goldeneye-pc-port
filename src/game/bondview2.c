@@ -1547,6 +1547,30 @@ void bondviewFrozenCameraTick(u16 buttons, u16 oldbuttons, struct coord3d *pos, 
         {
             camera_transition_timer += g_GlobalTimerDelta;
 
+#if defined(PORT)
+            /* D629: Game.EndlessDeathCam -- hold the single-player death
+             * camera instead of auto-advancing to the intro when the death
+             * animation ends (bodyModel path) or after 180 ticks (no body).
+             * The button-press exit below is untouched, so the player always
+             * has a way out, and the MP branch is untouched because respawn
+             * depends on it. Default 0 = original. */
+            extern s32 portEndlessDeathCam;
+            if (!portEndlessDeathCam)
+            {
+                if (g_CurrentPlayer->bodyModel != NULL)
+                {
+                    if (modelGetAnimFrame((Model *) g_CurrentPlayer->bodyModel)
+                        >= modelGetAnimEndFrame((Model *) g_CurrentPlayer->bodyModel))
+                    {
+                        g_CameraAfterCinema = CAMERAMODE_INTRO;
+                    }
+                }
+                else if (camera_transition_timer >= 180.0f)
+                {
+                    g_CameraAfterCinema = CAMERAMODE_INTRO;
+                }
+            }
+#else
             if (g_CurrentPlayer->bodyModel != NULL)
             {
                 if (modelGetAnimFrame((Model *) g_CurrentPlayer->bodyModel)
@@ -1559,6 +1583,7 @@ void bondviewFrozenCameraTick(u16 buttons, u16 oldbuttons, struct coord3d *pos, 
             {
                 g_CameraAfterCinema = CAMERAMODE_INTRO;
             }
+#endif
 
             if ((buttons & ~oldbuttons & (CONT_A | B_BUTTON | Z_TRIG | START_BUTTON))
                 && (g_CurrentPlayer->bonddead)
@@ -9822,6 +9847,27 @@ void record_damage_kills(f32 damage_amount, f32 vectorx, f32 vectorz, s32 player
 
 #undef ZERO_7F08991C
 
+#if defined(PORT)
+                /* D629: Game.NoDamageSound -- Bond's grunt when hurt (the
+                 * guards' cry is the counterpart in chraction.c
+                 * play_sound_for_shot_actor). Audio only: the damage state
+                 * above is already committed, so nothing else changes.
+                 * Default 0 = original. */
+                {
+                    extern s32 portNoDamageSound;
+                    if (!portNoDamageSound)
+                    {
+#if defined(VERSION_EU) || defined(VERSION_JP)
+                        if (!lvlGetControlsLockedFlag())
+                        {
+                            sndPlaySfx(g_musicSfxBufferPtr, BOND_GET_HIT1_SFX, 0);
+                        }
+#else
+                        sndPlaySfx(g_musicSfxBufferPtr, BOND_GET_HIT1_SFX, 0);
+#endif
+                    }
+                }
+#else
 #if defined(VERSION_EU) || defined(VERSION_JP)
                 if (!lvlGetControlsLockedFlag())
                 {
@@ -9829,6 +9875,7 @@ void record_damage_kills(f32 damage_amount, f32 vectorx, f32 vectorz, s32 player
                 }
 #else
                 sndPlaySfx(g_musicSfxBufferPtr, BOND_GET_HIT1_SFX, 0);
+#endif
 #endif
             }
         }

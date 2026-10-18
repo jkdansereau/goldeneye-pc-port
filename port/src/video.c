@@ -115,6 +115,34 @@ s32 portSkipIntro = 0;
  * original damage flash. */
 s32 portNoHitFlash = 0;
 
+/* v0.7.0 step 5 (D629): opt-in gameplay toggles, Rule-2 sign-off 2026-10-10
+ * (docs/dev/notes/RULE2-BATCH-v070.md). Each is 0 by default, each #ifdef PORT
+ * guard in src/game takes the original branch at 0, and each has a
+ * kVideoPresets[] row so the Original N64 preset forces it off. Nothing here
+ * writes a save byte.
+ *
+ *   portNoKnockback      chraction.c  -- skip the act_die extraspeed seed
+ *   portNoHitstun        chraction.c  -- skip the non-lethal ACT_ARGH flinch
+ *   portNoDamageSound    bondview2.c + chraction.c -- Bond's grunt + guard yelps
+ *   portEndlessDeathCam  bondview2.c  -- death cam never auto-advances (SP)
+ *   portBodiesStay       chraction.c  -- dead chrs never fade or get removed
+ *
+ * Sim-affecting (knockback, hitstun, bodies) -- force off in MP/netplay once
+ * that exists; they shift the RNG stream / chr slot usage when on. */
+s32 portNoKnockback = 0;
+s32 portNoHitstun = 0;
+s32 portNoDamageSound = 0;
+s32 portEndlessDeathCam = 0;
+s32 portBodiesStay = 0;
+
+/* D629 item 7: Game.ExtendedMpRoster -- offer every mp_chr_setup[] entry in
+ * character select instead of the 8 (or 0x21 post-Agent/Cradle) the front-end
+ * computes. Port RAM write only, no src/game edit: the same pattern the cheat
+ * uses (front.c unlock_all_mp_chars sets num_chars_selectable_mp = 0x40, and
+ * front.c's reset block skips recomputing while the value is 0x40). Off
+ * restores 8 and lets that block recompute. No save bytes. */
+s32 portExtendedMpRoster = 0;
+
 /* v0.4.0 M2 (D373/D379): in-game crosshair on/off + tint
  * (gunfire.c gunDrawSight, #ifdef PORT). Default keeps the original
  * authored red sprite; hide is opt-in. */
@@ -566,6 +594,12 @@ PD_CONSTRUCTOR static void videoConfigInit(void)
     configRegisterFloat("Game.ScreenShakeIntensity", &portScreenShakeScale, 0.0f, 10.0f);
     configRegisterInt("Game.SkipIntro", &portSkipIntro, 0, 1);
     configRegisterInt("Game.NoHitFlash", &portNoHitFlash, 0, 1);
+    configRegisterInt("Game.NoKnockback", &portNoKnockback, 0, 1);        /* D629 */
+    configRegisterInt("Game.NoHitstun", &portNoHitstun, 0, 1);            /* D629 */
+    configRegisterInt("Game.NoDamageSound", &portNoDamageSound, 0, 1);    /* D629 */
+    configRegisterInt("Game.EndlessDeathCam", &portEndlessDeathCam, 0, 1);/* D629 */
+    configRegisterInt("Game.BodiesStay", &portBodiesStay, 0, 1);          /* D629 */
+    configRegisterInt("Game.ExtendedMpRoster", &portExtendedMpRoster, 0, 1); /* D629 */
     configRegisterInt("Game.AIWideView", &cfgAIWideView, 0, 1);   /* D468 */
     configRegisterInt("Video.CrosshairHide",  &portCrosshairHide, 0, 1);  /* v0.4.0 M2 (D373) */
     configRegisterInt("Video.CrosshairPersistent", &cfgCrosshairPersistent, 0, 1);   /* D436 */
@@ -827,6 +861,12 @@ static const struct { const char *key; double n64, port; } kVideoPresets[] = {
     { "Game.HudScale",             100, 100 },   /* D226 */
     { "Game.ScreenShakeIntensity",   1,   1 },   /* D181 */
     { "Game.NoHitFlash",             0,   0 },   /* D232 */
+    { "Game.NoKnockback",            0,   0 },   /* D629: opt-in, off in both presets */
+    { "Game.NoHitstun",              0,   0 },   /* D629 */
+    { "Game.NoDamageSound",          0,   0 },   /* D629 */
+    { "Game.EndlessDeathCam",        0,   0 },   /* D629 */
+    { "Game.BodiesStay",             0,   0 },   /* D629 */
+    { "Game.ExtendedMpRoster",       0,   0 },   /* D629 */
     { "Video.CrosshairHide",         0,   0 },   /* D373 */
     { "Video.CrosshairPersistent",   0,   0 },   /* D436: aim mode only, as the N64 */
     { "Input.AimMode",               0,   0 },   /* N64 aim (D337) */

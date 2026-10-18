@@ -133,6 +133,22 @@ void portAllUnlockedApply(void)
 #endif
 }
 
+/* D629 item 7: Game.ExtendedMpRoster applies live. Called at boot and on every
+ * F10 row change. On writes num_chars_selectable_mp = 0x40, exactly what the
+ * N64 cheat's unlock_all_mp_chars() writes; front.c's reset block skips its
+ * recompute while the value is 0x40, so the full mp_chr_setup[] roster stays
+ * selectable. Off writes 8 and lets that block recompute (8 or 0x21 from the
+ * save's completion bits). Port-layer memory write only (AGENTS rule 2), no
+ * save bytes. Netplay must force this off until both peers agree a roster. */
+void portExtendedMpRosterApply(void)
+{
+    extern s32 portExtendedMpRoster;        /* port/src/video.c */
+    extern s32 num_chars_selectable_mp;     /* src/game/front.c */
+    num_chars_selectable_mp = portExtendedMpRoster ? 0x40 : 8;
+    sysLogPrintf(LOG_INFO, "mp-roster: Game.ExtendedMpRoster=%d (num_chars_selectable_mp %d)",
+                 (int)portExtendedMpRoster, (int)num_chars_selectable_mp);
+}
+
 int main(int argc, char **argv)
 {
     sysSetArgs(argc, argv);
@@ -205,6 +221,7 @@ int main(int argc, char **argv)
      *     (fileGetIsCheatUnlocked, fileIsStageUnlockedAtDifficulty); the
      *     save is never patched. */
     portAllUnlockedApply();
+    portExtendedMpRosterApply();
 
     /* 1b. Mod-loader M1: a --mod <name> selects a prepared mod (C3' design).
      *     Must run before romdataInit() so the cart-base reservation sizes

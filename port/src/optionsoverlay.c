@@ -420,6 +420,14 @@ static struct Row rows[] = {
     { .key="Game.AIWideView", .label="Gameplay view area", .kind=ROW_TOGGLE, .step=1, .names=kGameplayView },
     /* D232: the community "no damage flash" toggle (red/green hit-flash overlay in bondview2). */
     { .key="Game.NoHitFlash", .label="No hit flash", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },
+    /* D629 (v0.7.0 step 5): opt-in gameplay toggles, all off by default and
+     * forced off by the Original N64 preset. */
+    { .key="Game.NoDamageSound", .label="No damage sound", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },
+    { .key="Game.NoKnockback", .label="No knockback", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },
+    { .key="Game.NoHitstun", .label="No flinching", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },
+    { .key="Game.BodiesStay", .label="Bodies stay", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },
+    { .key="Game.EndlessDeathCam", .label="Endless death camera", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },
+    { .key="Game.ExtendedMpRoster", .label="Extended MP roster", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },
     SEP(G2),
     { .key="Video.CrosshairHide", .label="Show crosshair", .kind=ROW_TOGGLE, .step=1, .names=kOnOffRev },
     { .key="Video.CrosshairPersistent", .label="Crosshair always on", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },   /* D436 */
@@ -1620,6 +1628,12 @@ static void rowSetCommit(struct Row *r, double v, int commit)
         portAllUnlockedApply();
     }
 
+    /* D629: the extended MP roster is a RAM write, so it applies live too. */
+    if (strcmp(r->key, "Game.ExtendedMpRoster") == 0) {
+        extern void portExtendedMpRosterApply(void);
+        portExtendedMpRosterApply();
+    }
+
     /* Linked aim/turn sensitivity (Input.SensLink, default on): moving either
      * knob scales the other to hold the stock default ratio -- AimModeSens 38
      * : MouseTurnSpeed 50 (the D194/D238 calibrated defaults). */
@@ -2253,6 +2267,12 @@ static const struct { const char *key; double def; } kResetDefaults[] = {
     { "Game.CheckUpdates", 0 },  /* = 0 (off, D551) */
     { "Game.MissionTimer", 0 },  /* = 0 (off, D606) */
     { "Game.NoHitFlash",  0 },   /* = 0 */
+    { "Game.NoDamageSound", 0 },   /* = 0 (D629) */
+    { "Game.NoKnockback",   0 },   /* = 0 (D629) */
+    { "Game.NoHitstun",     0 },   /* = 0 (D629) */
+    { "Game.BodiesStay",    0 },   /* = 0 (D629) */
+    { "Game.EndlessDeathCam", 0 }, /* = 0 (D629) */
+    { "Game.ExtendedMpRoster", 0 }, /* = 0 (D629) */
     { "Game.AllUnlocked", 0 },   /* = 0 -- D257's "default ON" note was stale */
     { "Game.HudScale",   100 },  /* = 100 (D226) */
     { "Game.ScreenShakeIntensity", 1 },   /* = portScreenShakeScale (1.0f), D181 */
@@ -4000,6 +4020,12 @@ static const struct { const char *key, *help; } kRowHelp[] = {
     { "Video.FovScale", "Sets the vertical view angle in degrees. 60 is the original." },
     { "Game.AIWideView", "Extends guard behavior to any widescreen view." },
     { "Game.NoHitFlash", "Disables the white flash when you take damage." },
+    { "Game.NoDamageSound", "Silences Bond's grunt and the guards' cries when hit." },
+    { "Game.NoKnockback", "Shot enemies drop where they stand instead of being thrown." },
+    { "Game.NoHitstun", "Enemies keep acting when shot instead of flinching." },
+    { "Game.BodiesStay", "Bodies never fade away. May cost performance in long levels." },
+    { "Game.EndlessDeathCam", "The death camera holds until you press a button." },
+    { "Game.ExtendedMpRoster", "Offers every multiplayer character, not just the unlocked eight." },
     { "Game.HudScale", "Scales ammo, pickup text, dialogue and this menu." },
     { "Game.SkipIntro", "Skips the intro and opens the file select screen." },
     { "Game.AllUnlocked", "Unlocks all levels, 007 mode and every cheat." },

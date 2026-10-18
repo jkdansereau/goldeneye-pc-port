@@ -868,6 +868,7 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D626 | **Windows DPI awareness was never declared: the hint sat behind PD's `PLATFORM_WIN32`, never defined here, so scaled displays got a stretched logical-size surface** (3072x1728 on a 125 % 4K panel) | FIXED 2026-10-10 (`gfx_sdl2.cpp`: `_WIN32` guard, `permonitorv2` always); fullscreen now native 3840x2160, Facility golden PASS; maintainer by-eye owed |
 | D627 | **DexDrive / GameFAQs `.n64` saves import directly: the GE note (game code `3BADD1E5`) is pulled from the Controller Pak dump, zero-padded to 2048 B and handed to the D514 emulator-save importer** | FIXED 2026-10-10 (`eepimport.c` + `eep_convert.py dexdrive-to-pc`); byte-identical to the reference extraction, malformed inputs rejected untouched; by-eye mission select owed |
 | D628 | **The exact-CRC CI half of the GoldenEye-007-HD join is sound (256 texnums, independently re-verified), but its structural half was scored against `GE_TEXDUMP` captures taken *with a pack selected* — the dump is the pack image, so the hold-out was circular and the "same-size replacement" premise it produced is false (packs are 4x-128x upscales, D620)** — ROADMAP #100; join table `tools_pc/texpack/gehd_join.csv`, tooling `tools_pc/texpack/gehd_{join,build}.py`; full `## D628` entry at file tail | CI HALF ACCEPTED 2026-10-10 (256/256 `(crc,fmt,siz)` agreement with the rice census, 256 distinct texnums, palette-variant collision resolved by ROM palcrc, builder resolves all 256 sources); structural half VOID (same-size gate admitted only the 52 contaminated dumps, so "0 matches" was unmatchable rather than rejected; gate rebuilt aspect-ratio/integer-scale aware); no per-level dump runs needed - the non-CI route is D624 python-decoded vanilla renders + its existing human/vision queue |
+| D629 | **v0.7.0 step 5: six opt-in gameplay toggles behind the Rule-2 sign-off batch (`Game.NoKnockback`, `NoHitstun`, `NoDamageSound`, `EndlessDeathCam`, `BodiesStay`, `ExtendedMpRoster`)** — each defaults off, each `#ifdef PORT` guard takes the original branch at 0, each has a `kVideoPresets[]` row so the Original N64 preset forces it off | IMPLEMENTED 2026-10-10 (branch `feat/opt-in-gameplay`, Windows link green); approved batch items 1-4 + 7 of `RULE2-BATCH-v070.md` (item 5 shoot-through dropped, item 6 #113 cheats deferred past 1.0); **by-eye verification owed, nothing committed to a release line**; full `## D629` entry at file tail |
 | D632 | **Exit BSOD 0x119 recurred (2026-10-10) despite D344; the first minidump shows it fires in the kernel's process-exit GPU cleanup (`DXGPROCESS::Destroy` -> `DXGCONTEXT::DestroyContext` -> `VidSchTerminateHwQueue` -> `VidSchiDecrementHwQueueReference`, HAGS on), i.e. on the GL context the port leaves for the kernel to destroy** - `port/fast3d/gfx_sdl2.cpp`, `port/src/video.c`, `port/src/main.c`; full `## D632` entry at file tail | FIX BUILT 2026-10-10 (`fix/d632-exit-teardown`): the atexit handler deletes the GL context and window while the process is alive (only when the render thread parked). Not run-verified (game runs on hold); maintainer exit checks owed |
 | D633 | **The Original N64 preset left an HD texture pack, the mission timer and the AI wide-view on** - `port/src/video.c` (D440 preset table), `port/src/texpack.c`; full `## D633` entry at file tail | FIXED 2026-10-10 (`fix/preset-gaps`, maintainer OK): rows for `Game.MissionTimer` / `Game.AIWideView`; the N64 preset clears `Video.TexturePack` and turns replacement off live (render-thread texture-cache clear). MSAA / AllUnlocked stay out as D440 decided; crosshair look unchanged (open maintainer call) |
 | D636 | **Non-CI pack textures ARE fingerprint-keyed: the D617/D620 census only alt-row-swapped explicit-LOD textures, but the game swaps every texture (D149); swapping all gives 203 exact non-CI joins (was 17), and those overrule 30 picture-join picks (near-identical variants on the wrong texnum, e.g. 948/949, 35/36, 284/307)** - `tools_pc/texpack/rice_nonci.py`, `gehd_join.py nonci`, `gehd_join.csv` (+203 rows); full `## D636` entry at file tail | FIXED 2026-10-10 (`feat/texpack-fp`): exact join 256 CI + 203 non-CI = 459 texnums; local pack rebuilt exact-first (511 files) |
@@ -22650,3 +22651,50 @@ row. Outcome per key:
 **Report:** issue #157 (2026-10-14, v0.5.0 release zip, Windows 11 Pro 26200, RTX 3080 Ti, US ROM). Double-click or .lnk launch: the window opens and stays black (20 s+), no crash log. `cmd /c ge007.x86_64.exe > data\ge007.log 2>&1` reaches file select in about 8 s. The reporter suspects a stall writing to stderr with no console attached.
 **Checked 2026-10-18 (Windows 10 19045):** the exe is GUI-subsystem (`WIN32_EXECUTABLE`), so this launch has no valid stdio handles. Both the downloaded v0.5.0 release exe and the mainline build were started via PowerShell `Start-Process` with no redirection (no console handles), `GE_QUITFRAME=600 -level_33`. Both ran to exit 0 in 13-14 s; mainline wrote its full `data/ge007.log` (D576 file log, which v0.5.0 lacked). Not reproduced.
 **Open:** needs a Windows 11 (26200) launch from Explorer. Candidates if it reproduces: a console-host/terminal setting on 26200 that changes GUI-process stdio, or a driver-side first-swap stall that the redirect only masks by timing. Logging writes go through `fputs`/`fflush` on `stderr` (`port/src/system.c` ~289-320); on a GUI process with no console the CRT normally fails these immediately, it does not block.
+## D629: v0.7.0 step 5 — the opt-in gameplay toggles (Rule-2 batch, 2026-10-10)
+
+**Status: IMPLEMENTED on `feat/opt-in-gameplay` (off `release/v0.7.0`), Windows
+build + link green, by-eye verification owed. Nothing merged.**
+
+Request and per-item code sites: `docs/dev/notes/RULE2-BATCH-v070.md` (local,
+gitignored). Maintainer ruling 2026-10-10: items 1-4 and 7 APPROVED; item 5
+(shoot-through / true rockets) DROPPED — vanilla shootthrough values are
+preserved by design, and the 007-Plus tree turned out to carry the same values,
+so there was nothing to mirror; item 6 (#113 cheat toggles beyond the N64 menu)
+DEFERRED past 1.0.
+
+Shape, common to all six: one `s32 port*` flag in `port/src/video.c`, a
+`configRegisterInt` key, a `kVideoPresets[]` row with `n64 = port = 0` (so the
+Original N64 preset forces it off and flips Display mode to Custom if set, as
+`Video.CrosshairPersistent`/D436 does), an F10 `rows[]` entry + `kRowHelp`
+string + `kResetDefaults` row, and in `src/game` an `#ifdef PORT` guard whose
+flag-0 path is the original text byte for byte. No item writes a save byte —
+the flags live in the ini only.
+
+| Key | Site | Guard |
+|---|---|---|
+| `Game.NoKnockback` | `chraction.c` (`triggered_on_shot_hit`) | skips the `act_die.extraspeed` seed; `timeextra` was already zeroed upstream |
+| `Game.NoHitstun` | `chraction.c`, same function | skips the non-lethal `ACT_ARGH` flinch body; damage is applied before this point, so hits still count and chrs still die (consequence: no flinch, no weapon drop on non-lethal hits) |
+| `Game.NoDamageSound` | `bondview2.c` (`record_damage_kills`) + `chraction.c` (`play_sound_for_shot_actor`) | both Bond's grunt and the guards' yelps; the yelp counters are static, not RNG, so nothing else shifts |
+| `Game.EndlessDeathCam` | `bondview2.c`, `CAMERAMODE_DEATH_CAM_SP` | the two auto-advance assignments only; the button-press exit still works, the MP branch is untouched |
+| `Game.BodiesStay` | `chraction.c` (`chrlvTickDead`) | early return: alpha stays 255 and `CHRHIDDEN_REMOVE` is never set; script removal (`chrai.c`) is unaffected |
+| `Game.ExtendedMpRoster` | **no `src/game` edit** | port RAM write: `portExtendedMpRosterApply()` (`port/src/main.c`) sets `num_chars_selectable_mp = 0x40` (what the N64 cheat's `unlock_all_mp_chars()` writes; front.c's reset block skips its recompute at 0x40) or back to 8 |
+
+Sim-affecting items (knockback, hitstun, bodies stay) shift the RNG stream or
+chr-slot usage while on, so they must be forced off in MP/netplay lobbies once
+that exists — noted at the flag declarations. `ExtendedMpRoster` likewise needs
+both peers to agree a roster.
+
+**Owed before this can land:** by-eye pass per toggle (die in Dam with the death
+cam on and wait >10 s; shoot a guard with knockback and with hitstun off;
+corpse persistence + fps in a long level; character select at flag 1 in
+split-screen, which is also the unknown — whether every `mp_chr_setup[]` entry
+beyond the 8 has a loadable head/body and sane thumbnails); a flag-0 golden
+frame check to prove the default path is byte-identical; and the step-3
+pre-toggle checks the maintainer still owes (D440 presets in F10 + front-end PC
+Options, Display-mode round trip, F10 at HudScale 75/150).
+
+**Related:** `docs/dev/notes/PRESET-COVERAGE-GAPS.md` (local) measured which
+settings escape the Original N64 preset — seven clear gaps including
+`Video.TexturePack`, `Game.MissionTimer`, `Video.FpsCap` and `Video.MSAA`. That
+is a maintainer ruling, not part of this batch; no code was changed for it.
