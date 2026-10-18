@@ -1129,8 +1129,14 @@ static void rommodPatchFog(void)
         e->Visibility.Nfd.NearFog = (f32)f[3];
         e->Visibility.Nfd.MaxVisRange = (f32)f[4];
         e->Visibility.Nfd.MaxObfuscationRange = (f32)f[5];
+#if defined(VERSION_EU)
+        /* The PAL VisibilityRecord has no MinVisrange/Intensity tail
+         * (src/game/bgfog.h: under VERSION_EU the record is the s16 form);
+         * those two mod rows are dropped on PAL. */
+#else
         e->Visibility.MinVisrange = (f32)f[6];
         e->Visibility.Intensity = (u32)f[7];
+#endif
         e->Fog.DifferenceFromFarIntensity = (s32)f[8];
         e->Fog.FarIntensity = (s32)f[9];
         e->Sky.Red = (u8)f[10];
