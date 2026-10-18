@@ -106,21 +106,17 @@ builds, texpack full-join tooling, issue triage #151-#158 (D975 open).
    Deck golden capture size (§2); self-hosted runner `pacman -Syu` (§7).
 6. GitHub replies: #158 = #153 fixed in v0.6.0 (D580); #152 mitigated (D582);
    #151 fixed (D581); #156 duplicate of #153; #108 superseded (D573).
-7. Decisions: PR #124 Rule-2 sign-off (health bars, `bondview2.c` hook);
-   branch prune/archive table (`scratch/out/branch-triage.md`, local).
+7. PR #124 (compact health bars): **declined 2026-10-18** (maintainer: not bringing it in); a closing reply is owed.
 
 **Next agent work, in order:**
-1. PR #124 compact health / armour bars, on sign-off (fix our review
-   blockers: HudScale, status-text overlap, ultrawide anchoring; credit the
-   author).
-2. Opt-in fixes for original-game rendering bugs (§2): framework, then the
+1. Opt-in fixes for original-game rendering bugs (§2): framework, then the
    Dam grates / guard tower, from maintainer screenshots of the spots.
-3. Mod management slice 2 (§5a): drag-and-drop, mod template, example mod.
-4. Review items P7/P8 (§8) once their by-eye triggers are seen; P11 cleanup
+2. Mod management slice 2 (§5a): drag-and-drop, mod template, example mod.
+3. Review items P7/P8 (§8) once their by-eye triggers are seen; P11 cleanup
    after the P2 by-eye.
-5. PAL/JP packaging last (§1): per-region exes in the bundles (the converter
+4. PAL/JP packaging last (§1): per-region exes in the bundles (the converter
    now accepts PAL/JP ROMs; a bundle must not pair a PAL ROM with the NTSC exe).
-6. Post-1.0 queue unchanged (Stage B / After, below).
+5. Post-1.0 queue unchanged (Stage B / After, below).
 
 **Stage B: pre-1.0 build → 1.0**
 1. PAL/JP (§1). It goes last on purpose, so that region-specific
@@ -281,7 +277,7 @@ Background research lives in the maintainer's local notes (gitignored):
 | Control style Original shows the game's own N64 styles | verify | #139 follow-up, D516, D517 | **Landed 2026-10-04 (D516, merged @ 91595597):** "Controller style" row (Original only; the game's own 1.1-2.4 per seat, saved to the Bond file; front end reads "(in a mission)"); D498 presets hidden in Original. **D517:** hold-repeat on any Bond row dropped fps (EEPROM rewrite per detent); now staged like sliders. Live passes 2026-10-04 (maintainer): single player + split-screen 2P with different styles per seat. **Owed:** the 2.x second-pad pass (real second controller). |
 | Pad layout preset per player (setting P2's no longer moves P1) | verify | D518, D498 follow-up | **Landed 2026-10-04 (D518):** `Input.PadPreset` kept as seat 1's key + new `Input.PadPreset2/3/4`; the F10/front-end preset row follows the Select-player seat. Headless GE_PADMAPTEST PASS; **live passes 2026-10-04** (P2 change leaves P1 alone; split-screen: each seat ran its own preset). |
 | Control scheme selectable: Ext / Original control style | verify | #139, D513, D498, D166 | **Landed 2026-10-04 (D513, merged into `release/v0.4.1`).** `Input.ControlScheme` (row "Control style", Ext default / Original) on the Controller page, both UIs. Original leaves the game's own style alone; D498 presets set layout and stick swap only in Original; 2.x runs faithfully; global in v1, per seat with the Select Player work. **Owed:** pad pass in both modes, watch-selected 1.1-1.4, split-screen 2P with different styles, 2.x with a second pad. |
-| Outside PRs #107–#109, #122–#124 | decided | #122 hot-plugged pads never reopen, #123 persistent crosshair (`gunfire.c`), #124 compact health/armour bars (`bondview2.c`); #107/#108/#109 (italoarruda) | **Decided 2026-10-01:** **#120/#121/#122** merged locally (#122 = D450); close on push. **#123**: merged 2026-10-06 into v0.5.0 (D436; presets set it off, tip, Rule-2 signed off; by-eye hipfire / sniper zoom / 2P owed). **#124**: deferred (ignores HudScale, overlaps status text, ultrawide anchoring, split-screen untested) — **tentatively on the v0.7.0 triage list (commented to the author 2026-10-10; blocker is ours: scope + golden re-baseline, so a rebase onto `release/v0.6.0` would make integration cheaper).** **#133**: duplicates D472; close as superseded on push. **#109** (pad rebinding): decline as-is; supersede with our pad presets (§5a), crediting the author (Co-authored-by). **#107**: folded into D441; close on push. **#108**: range check implemented in v0.6.0 as D573 (commented + credited 2026-10-10; superseded, author to close). |
+| Outside PRs #107–#109, #122–#124 | decided | #122 hot-plugged pads never reopen, #123 persistent crosshair (`gunfire.c`), #124 compact health/armour bars (`bondview2.c`); #107/#108/#109 (italoarruda) | **Decided 2026-10-01:** **#120/#121/#122** merged locally (#122 = D450); close on push. **#123**: merged 2026-10-06 into v0.5.0 (D436; presets set it off, tip, Rule-2 signed off; by-eye hipfire / sniper zoom / 2P owed). **#124**: **declined 2026-10-18 (maintainer: not bringing it in)**; earlier: deferred (ignores HudScale, overlaps status text, ultrawide anchoring, split-screen untested) — **tentatively on the v0.7.0 triage list (commented to the author 2026-10-10; blocker is ours: scope + golden re-baseline, so a rebase onto `release/v0.6.0` would make integration cheaper).** **#133**: duplicates D472; close as superseded on push. **#109** (pad rebinding): decline as-is; supersede with our pad presets (§5a), crediting the author (Co-authored-by). **#107**: folded into D441; close on push. **#108**: range check implemented in v0.6.0 as D573 (commented + credited 2026-10-10; superseded, author to close). |
 | Gamepad presets: duplicate-binding warning, Xbox stick behaviours | partial (v0.7.0) | D469, D498, D518, D394 | D469 (pad action table, Jinx 1.1 default, Custom per-seat bindings), **D498** (Xbox 1.2 Christmas / 1.3 Frost / 1.4 Elektra) and the per-seat preset (**D518**) are done and maintainer-verified with pads. The duplicate-binding warning landed 2026-10-17 (`inputPadBindingConflict`, D394 addendum): the F10 Custom rebind row shows `! also <action>` when another action shares the button — warn only, never unbinds; live pad check owed. Still open (maintainer 2026-10-04: document only, don't implement in game): the Xbox "left stick aims the crosshair" and "D-pad copies the left stick" behaviours (D394). |
 | Pad button names on a Nintendo pad | verify | D471; local note `PAD-MENU-AUDIT.md` | Audit done 2026-10-01 (no controller-only trap; D472 fixed G1-G3). D471 family button names + player LEDs: **PS5 DualSense verified 2026-10-03.** **Owed:** a Nintendo (Switch) pad check; the maintainer has no such pad, so this waits for one or for a user report. |
 | Mute and auto-pause on focus loss; PNG screenshots to `screenshots/` | parked | D231, PR #56 (closed unmerged), `docs/dev/notes/parked/0001-QoL-*.patch` (local) | Deprioritised by the maintainer on 2026-09-25. F12 today is the dev PPM dump. |
