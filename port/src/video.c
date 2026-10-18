@@ -67,6 +67,7 @@ static int cfgTexFilter     = 1;   /* 0 = nearest, 1 = bilinear (default), 2 = N
 static char cfgTexPack[64]      = {0}; /* D615: mod name, mods/<name>/textures/ (legacy data/texpacks/), "" = off */
 static int cfgFixMipTex     = 1;   /* RC2: clip mip-contaminated texture uploads to base height */
 static int cfgDetailBaseTile = 1;  /* D236: TEXTURETYPE_DETAIL -> sample the base image, not the detail tile */
+static int cfgN64Lod = 0;           /* RDP-LOD-PLAN Part A: upload GE's authored mip chains instead of generated mips */
 static int cfgWrapFix       = 0;   /* D74 sub-tile UV pre-wrap + RC3/D167 non-PoT mask-period wrap (opt-in; GE_WRAPFIX env overrides) */
 static float cfgFovScale    = 100.0f; /* D211: percent of the original vertical FOV; 100 = unchanged (byte-identical). D546: float so the 5-degree UI steps are exact */
 static int cfgWidescreenAuto = 1;  /* WIDESCREEN-FOV-PLAN Phase 4: auto-scale vertical FOV by window aspect ratio; on by default, no-op at 4:3 */
@@ -619,6 +620,7 @@ PD_CONSTRUCTOR static void videoConfigInit(void)
     configRegisterString("Video.TexturePack", cfgTexPack, sizeof(cfgTexPack));   /* D615: mods/<name>/textures/ (legacy data/texpacks/), empty = off */
     configRegisterInt("Video.FixMipTextures", &cfgFixMipTex, 0, 1);
     configRegisterInt("Video.DetailBaseTile", &cfgDetailBaseTile, 0, 1);
+    configRegisterInt("Video.N64Lod", &cfgN64Lod, 0, 1);
     configRegisterInt("Video.WrapFix", &cfgWrapFix, 0, 1);
     configRegisterFloat("Video.FovScale", &cfgFovScale, 50.f, 150.f);
     configRegisterInt("Video.WidescreenAuto", &cfgWidescreenAuto, 0, 1);
@@ -1311,6 +1313,7 @@ int videoInit(void)
      * point-sampled tiles (HUD, G_TF_POINT) crisp via the per-tile flag. */
     gfx_set_fix_mip_textures(cfgFixMipTex);
     gfx_set_detail_base_tile(cfgDetailBaseTile);
+    gfx_set_n64_lod(cfgN64Lod);
     gfx_set_wrap_fix(cfgWrapFix);
 
     videoApplyTexFilter();

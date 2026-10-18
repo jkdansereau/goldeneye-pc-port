@@ -56,6 +56,7 @@ void gfx_set_mipmap_filter(enum MipmapFilteringMode mode);
 void gfx_set_texture_filters(enum FilteringMode mode, enum MipmapFilteringMode mip);  /* D963: both, one reset */
 void gfx_set_fix_mip_textures(int on);
 void gfx_set_detail_base_tile(int on);  /* D236: sample the base image of a DETAIL binding */
+void gfx_set_n64_lod(int on);       /* Video.N64Lod: authored mip chains (RDP-LOD-PLAN Part A) */
 void gfx_set_wrap_fix(int on);
 void gfx_set_anisotropy_level(int level);  /* 1 = off; clamped to GL max */
 void gfx_set_split_screen(int on);         /* D416: 2+ player stage running -> viewports are sub-rects; safe-area crop must not remap them */

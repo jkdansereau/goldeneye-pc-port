@@ -806,6 +806,9 @@ static void gfx_opengl_select_texture(int tile, GLuint texture_id, bool linear_f
     current_textures_linear_filter[tile] = linear_filter;
 }
 
+int g_gfx_upload_level = -1;      /* Video.N64Lod: -1 = normal upload */
+int g_gfx_upload_maxlevel = 0;
+
 static void gfx_opengl_upload_texture(const uint8_t* rgba32_buf, uint32_t width, uint32_t height, bool gen_mipmaps) {
     GlCostTimer gl_cost_timer(&s_gl_upN, &s_gl_upNs);   /* D958 */
     s_gl_upW = width; s_gl_upH = height;
@@ -870,6 +873,24 @@ static void gfx_opengl_upload_texture(const uint8_t* rgba32_buf, uint32_t width,
                 fclose(fb);
             }
         }
+    }
+#endif
+#ifdef PORT
+    /* Real RDP LOD (Video.N64Lod, docs/dev/RDP-LOD-PLAN.md Part A): an authored
+     * mip level. gfx_pc.cpp sets g_gfx_upload_level >= 0 around each level's
+     * importer call; level k goes to GL level k, no glGenerateMipmap, and the
+     * chain is capped at g_gfx_upload_maxlevel. Never set when the toggle is
+     * off, so the normal path below is untouched. */
+    static bool s_max_level_dirty = false;
+    if (g_gfx_upload_level >= 0) {
+        glTexImage2D(GL_TEXTURE_2D, g_gfx_upload_level, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba32_buf);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, g_gfx_upload_maxlevel);
+        s_max_level_dirty = true;
+        return;
+    }
+    if (s_max_level_dirty) {
+        /* GL texture ids are recycled by the cache; undo a previous owner's cap. */
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 1000);
     }
 #endif
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba32_buf);

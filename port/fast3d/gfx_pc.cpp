@@ -769,9 +769,11 @@ static struct ColorCombiner* gfx_lookup_or_create_color_combiner(const ColorComb
  * cached texture re-applies its sampler parameters on its next bind instead of
  * the whole cache (and every shader) being thrown away. */
 static uint32_t s_sampler_gen = 0;
+static void gfx_n64lod_summary(const char* why);
 
 void gfx_texture_cache_clear() {
     gfx_flush();
+    gfx_n64lod_summary("cache clear");
     for (const auto& entry : gfx_texture_cache.map) {
         gfx_texture_cache.free_texture_ids.push_back(entry.second.texture_id);
     }
@@ -942,6 +944,35 @@ static const uint8_t* gfx_tex_normalize_source(const uint8_t* addr, uint32_t ext
     return s_c_array_tex_norms.emplace(addr, std::move(buf)).first->second.data();
 }
 
+/* Real RDP LOD, Part A (Video.N64Lod; docs/dev/RDP-LOD-PLAN.md): authored mip
+ * upload state. s_lod_up_level < 0 (always, when the toggle is off) makes
+ * gfx_tex_upload a straight pass-through to the rendering API. Otherwise the
+ * importer's RGBA buffer is cropped from the tile's line width to the level's
+ * real texel width and uploaded as GL mip level s_lod_up_level. */
+static int s_lod_up_level = -1;
+static int s_lod_up_max = 0;
+static uint32_t s_lod_up_w = 0, s_lod_up_h = 0;   /* expected level dims */
+static bool s_lod_up_bad = false;                 /* importer output did not match the plan */
+
+static inline void gfx_tex_upload(uint8_t* buf, uint32_t width, uint32_t height, bool gen_mipmaps) {
+    if (s_lod_up_level < 0) {
+        gfx_rapi->upload_texture(buf, width, height, gen_mipmaps);
+        return;
+    }
+    if (height != s_lod_up_h || width < s_lod_up_w) {
+        s_lod_up_bad = true;
+        return;
+    }
+    if (width != s_lod_up_w) {   /* compact padded rows in place (dst <= src) */
+        for (uint32_t r = 1; r < height; r++)
+            memmove(buf + (size_t)r * s_lod_up_w * 4, buf + (size_t)r * width * 4, (size_t)s_lod_up_w * 4);
+    }
+    g_gfx_upload_level = s_lod_up_level;
+    g_gfx_upload_maxlevel = s_lod_up_max;
+    gfx_rapi->upload_texture(buf, s_lod_up_w, s_lod_up_h, false);
+    g_gfx_upload_level = -1;
+}
+
 static void import_texture_rgba16(int tile, const LoadedTexture& loaded_texture, bool gen_mipmaps) {
     const uint8_t* addr = loaded_texture.addr;
     const uint32_t size_bytes = loaded_texture.size_bytes;
@@ -968,7 +999,7 @@ static void import_texture_rgba16(int tile, const LoadedTexture& loaded_texture,
     const uint32_t width = rdp.texture_tile[tile].line_size_bytes / 2;
     const uint32_t height = size_bytes / rdp.texture_tile[tile].line_size_bytes;
 
-	gfx_rapi->upload_texture(tex_upload_buffer, width, height, gen_mipmaps);
+	gfx_tex_upload(tex_upload_buffer, width, height, gen_mipmaps);
     // DumpTexture(loaded_texture.otr_path, rgba32_buf, width, height);
 }
 
@@ -989,7 +1020,7 @@ static void import_texture_rgba32(int tile, const LoadedTexture& loaded_texture,
 
     const uint32_t width = rdp.texture_tile[tile].line_size_bytes / 2;
     const uint32_t height = (size_bytes / 2) / rdp.texture_tile[tile].line_size_bytes;
-	gfx_rapi->upload_texture(tex_upload_buffer, width, height, gen_mipmaps);
+	gfx_tex_upload(tex_upload_buffer, width, height, gen_mipmaps);
     // DumpTexture(loaded_texture.otr_path, addr, width, height);
 }
 
@@ -1022,7 +1053,7 @@ static void import_texture_ia4(int tile, const LoadedTexture& loaded_texture, bo
     const uint32_t width = rdp.texture_tile[tile].line_size_bytes * 2;
     const uint32_t height = size_bytes / rdp.texture_tile[tile].line_size_bytes;
 
-	gfx_rapi->upload_texture(tex_upload_buffer, width, height, gen_mipmaps);
+	gfx_tex_upload(tex_upload_buffer, width, height, gen_mipmaps);
     // DumpTexture(loaded_texture.otr_path, rgba32_buf, width, height);
 }
 
@@ -1048,7 +1079,7 @@ static void import_texture_ia8(int tile, const LoadedTexture& loaded_texture, bo
     const uint32_t width = rdp.texture_tile[tile].line_size_bytes;
     const uint32_t height = size_bytes / rdp.texture_tile[tile].line_size_bytes;
 
-	gfx_rapi->upload_texture(tex_upload_buffer, width, height, gen_mipmaps);
+	gfx_tex_upload(tex_upload_buffer, width, height, gen_mipmaps);
     // DumpTexture(loaded_texture.otr_path, rgba32_buf, width, height);
 }
 
@@ -1074,7 +1105,7 @@ static void import_texture_ia16(int tile, const LoadedTexture& loaded_texture, b
     const uint32_t width = rdp.texture_tile[tile].line_size_bytes / 2;
     const uint32_t height = size_bytes / rdp.texture_tile[tile].line_size_bytes;
 
-	gfx_rapi->upload_texture(tex_upload_buffer, width, height, gen_mipmaps);
+	gfx_tex_upload(tex_upload_buffer, width, height, gen_mipmaps);
     // DumpTexture(loaded_texture.otr_path, rgba32_buf, width, height);
 }
 
@@ -1101,7 +1132,7 @@ static void import_texture_i4(int tile, const LoadedTexture& loaded_texture, boo
     const uint32_t width = rdp.texture_tile[tile].line_size_bytes * 2;
     const uint32_t height = size_bytes / rdp.texture_tile[tile].line_size_bytes;
 
-	gfx_rapi->upload_texture(tex_upload_buffer, width, height, gen_mipmaps);
+	gfx_tex_upload(tex_upload_buffer, width, height, gen_mipmaps);
     // DumpTexture(loaded_texture.otr_path, rgba32_buf, width, height);
 }
 
@@ -1126,7 +1157,7 @@ static void import_texture_i8(int tile, const LoadedTexture& loaded_texture, boo
     const uint32_t width = rdp.texture_tile[tile].line_size_bytes;
     const uint32_t height = size_bytes / rdp.texture_tile[tile].line_size_bytes;
 
-	gfx_rapi->upload_texture(tex_upload_buffer, width, height, gen_mipmaps);
+	gfx_tex_upload(tex_upload_buffer, width, height, gen_mipmaps);
     // DumpTexture(loaded_texture.otr_path, rgba32_buf, width, height);
 }
 
@@ -1184,7 +1215,7 @@ static void import_texture_ci4(int tile, const LoadedTexture& loaded_texture, bo
     const uint32_t width = result_line_size * 2;
     const uint32_t height = size_bytes / result_line_size;
 
-	gfx_rapi->upload_texture(tex_upload_buffer, width, height, gen_mipmaps);
+	gfx_tex_upload(tex_upload_buffer, width, height, gen_mipmaps);
 }
 
 static void import_texture_ci8(int tile, const LoadedTexture& loaded_texture, bool gen_mipmaps) {
@@ -1210,7 +1241,7 @@ static void import_texture_ci8(int tile, const LoadedTexture& loaded_texture, bo
     const uint32_t width = result_line_size;
     const uint32_t height = size_bytes / result_line_size;
 
-	gfx_rapi->upload_texture(tex_upload_buffer, width, height, gen_mipmaps);
+	gfx_tex_upload(tex_upload_buffer, width, height, gen_mipmaps);
 }
 
 /* RC2 mip-contamination clamp (see import_texture). Default on;
@@ -1318,6 +1349,98 @@ static bool texpackEnsureScratch(size_t need) {
     texpack_ds_scratch = bigger;
     texpack_ds_scratch_size = need;
     return true;
+}
+
+/* Real RDP LOD, Part A (Video.N64Lod = 1; default 0). With TEXTLOD on in 2-cycle
+ * mode, a TEXTURETYPE_LOD / MIPMAP binding (tex.c texHandleType0/2) declares
+ * tile k of the chain at TMEM tmem_{k-1} + line_{k-1}*height_{k-1}, with
+ * shifts == shiftt == k, all inside the single LOADBLOCK. When that structure
+ * checks out, upload the authored levels as GL mips 1..N-1 instead of letting
+ * glGenerateMipmap synthesise them from level 0. Anything that does not check
+ * out falls back to today's behaviour (counted per reason). DETAIL bindings
+ * never reach this (gfx_lod_tile_offset picks the base tile, not fi, or the
+ * tmem/shift tests below fail). */
+bool g_n64_lod = false;
+static uint32_t s_n64lod_auth = 0, s_n64lod_fb[16];
+static uint32_t s_n64lod_logged = 0, s_n64lod_last_sum = 0;
+
+struct N64LodPlan {
+    int n;
+    int tile[8];
+    uint32_t off[8];
+    uint32_t w[8], h[8];
+};
+
+static const char* const s_n64lod_reason[] = {
+    "ok", "32bit", "ci-source-retag", "metadata-scale", "c-array-source", "base-dims",
+    "tile-missing", "shift-mismatch", "level-dims", "tmem-layout", "tmem-overrun", "texpack",
+};
+
+/* 0 = plan valid; -1 = not applicable (silent); >0 = fallback reason index. */
+static int gfx_n64lod_plan(int tile, const LoadedTexture& lt, N64LodPlan& p) {
+    const uint32_t fi = rdp.first_tile_index;
+    if (!rdp.tex_lod || (uint32_t)tile != fi ||
+        (rdp.other_mode_h & (3U << G_MDSFT_CYCLETYPE)) != G_CYC_2CYCLE)
+        return -1;
+    const int N = (int)rdp.tex_max_lod + 1;
+    if (N < 2 || fi + 1 >= 8)
+        return -1;
+    const auto& t0 = rdp.texture_tile[fi];
+    if (t0.siz == G_IM_SIZ_32b) return 1;
+    if (lt.src_fmt == G_IM_FMT_CI && t0.fmt != G_IM_FMT_CI) return 2;
+    if (lt.raw_tex_metadata.h_byte_scale != 1 || lt.raw_tex_metadata.v_pixel_scale != 1) return 3;
+    if (gfx_tex_source_is_c_array(lt.addr)) return 4;
+    const uint32_t bits = 4u << t0.siz;
+    const uint32_t W0 = t0.width, H0 = t0.height;
+    if (!t0.line_size_bytes || t0.line_size_bytes * 8 / bits != W0 || !H0 ||
+        lt.size_bytes / t0.line_size_bytes != H0)
+        return 5;
+    p.n = 1;
+    p.tile[0] = (int)fi;
+    p.off[0] = 0;
+    p.w[0] = W0;
+    p.h[0] = H0;
+    uint32_t j = fi + 1;
+    if (rdp.texture_tile[j].tmem == t0.tmem)
+        j++;   /* type-0 binding: tile fi+1 repeats level 0 */
+    uint32_t prev_tmem = t0.tmem, prev_words = t0.line_size_bytes / 8, prev_h = H0;
+    for (int k = 1; k < N; k++, j++) {
+        if (j >= 8) return 6;
+        const auto& t = rdp.texture_tile[j];
+        if (t.fmt != t0.fmt || t.siz != t0.siz || t.shifts != k || t.shiftt != k) return 7;
+        const uint32_t ew = (W0 >> k) ? (W0 >> k) : 1, eh = (H0 >> k) ? (H0 >> k) : 1;
+        if (t.width != ew || t.height != eh || !t.line_size_bytes ||
+            t.line_size_bytes * 8 / bits < ew)
+            return 8;
+        if (t.tmem != prev_tmem + prev_words * prev_h) return 9;
+        const uint32_t off = (t.tmem - t0.tmem) * 8;
+        if (off + t.line_size_bytes * eh > 4096) return 10;
+        p.tile[p.n] = (int)j;
+        p.off[p.n] = off;
+        p.w[p.n] = ew;
+        p.h[p.n] = eh;
+        p.n++;
+        prev_tmem = t.tmem;
+        prev_words = t.line_size_bytes / 8;
+        prev_h = eh;
+    }
+    return 0;
+}
+
+static void gfx_n64lod_summary(const char* why) {
+    uint32_t fb = 0;
+    for (int r = 0; r < 16; r++) fb += s_n64lod_fb[r];
+    if (!s_n64lod_auth && !fb) return;
+    if (s_n64lod_auth + fb == s_n64lod_last_sum) return;
+    s_n64lod_last_sum = s_n64lod_auth + fb;
+    char rs[256];
+    int o = 0;
+    rs[0] = 0;
+    for (int r = 1; r < 12; r++)
+        if (s_n64lod_fb[r])
+            o += snprintf(rs + o, sizeof rs - o, " %s=%u", s_n64lod_reason[r], s_n64lod_fb[r]);
+    sysLogPrintf(LOG_NOTE, "N64Lod (%s): %u textures with authored mip chains, %u fell back to generated mips%s%s%s",
+                 why, s_n64lod_auth, fb, o ? " [" : "", rs, o ? " ]" : "");
 }
 
 static void import_texture(int i, int tile, bool importReplacement) {
@@ -1487,10 +1610,35 @@ static void import_texture(int i, int tile, bool importReplacement) {
         }
     }
 
+    /* Video.N64Lod: decide authored-chain vs generated mips before the cache
+     * lookup, because the decision is part of the cache key. */
+    N64LodPlan lod_plan;
+    bool lod_auth = false;
+    int lod_reason = -1;
+    if (g_n64_lod) {
+        lod_reason = gfx_n64lod_plan(tile, loaded_texture, lod_plan);
+        if (lod_reason == 0 && texpack_px)
+            lod_reason = 11;   /* a pack image replaces the texture: generated mips from the HD image */
+        if (lod_reason == 0) {
+            lod_auth = true;
+            key.palette_hash ^= 0xA07C0D00u + (uint32_t)lod_plan.n;
+        }
+    }
+
     if (gfx_texture_cache_lookup(i, key)) {
         return;
     }
     s_tick_texmiss++;
+    if (lod_auth) {
+        s_n64lod_auth++;
+    } else if (lod_reason > 0) {
+        s_n64lod_fb[lod_reason]++;
+        if (!(s_n64lod_logged & (1u << lod_reason))) {
+            s_n64lod_logged |= 1u << lod_reason;
+            sysLogPrintf(LOG_NOTE, "N64Lod: first fallback for reason '%s' (tile=%d fmt=%u siz=%u addr=%p)",
+                         s_n64lod_reason[lod_reason], tile, fmt, rdp.texture_tile[tile].siz, (const void*)orig_addr);
+        }
+    }
 
     /* D630: cache miss -- now fetch the pixels. A file that fails to decode
      * falls through to the vanilla upload under the pack key, so a broken
@@ -1987,60 +2135,103 @@ static void import_texture(int i, int tile, bool importReplacement) {
                 loaded_texture.size_bytes);
     }
 
-    if (fmt_eff == G_IM_FMT_RGBA) {
-        if (siz_eff == G_IM_SIZ_16b) {
-            import_texture_rgba16(tile, loaded_texture, rdp.tex_lod);
-        } else if (siz_eff == G_IM_SIZ_32b) {
-            import_texture_rgba32(tile, loaded_texture, rdp.tex_lod);
-        } else {
-            sysFatalError("Bad size for RGBA texture in tile %d: %02x", tile, siz);
-        }
-    } else if (fmt_eff == G_IM_FMT_IA) {
-        if (siz_eff == G_IM_SIZ_4b) {
-            import_texture_ia4(tile, loaded_texture, rdp.tex_lod);
-        } else if (siz_eff == G_IM_SIZ_8b) {
-            import_texture_ia8(tile, loaded_texture, rdp.tex_lod);
-        } else if (siz_eff == G_IM_SIZ_16b) {
-            import_texture_ia16(tile, loaded_texture, rdp.tex_lod);
-        } else {
-            sysFatalError("Bad size for IA texture in tile %d: %02x", tile, siz);
-        }
-    } else if (fmt_eff == G_IM_FMT_CI) {
-        if (siz_eff == G_IM_SIZ_4b) {
-            import_texture_ci4(tile, loaded_texture, rdp.tex_lod);
-        } else if (siz_eff == G_IM_SIZ_8b) {
-            /* D245 (M-201): for the D229 case (RGBA16 tile over a CI8 load --
-             * the IsWater sky water), upload only the base level: the load
-             * carries the whole mip chain (32x32 base + mips = 1400 B), which
-             * made a 32x43 image whose GL REPEAT period (43 rows) differs from
-             * the N64's mask period (32). See the tri-path counterpart. */
-            const uint8_t maskt = rdp.texture_tile[tile].maskt;
-            /* Crop by the TILE line size (the importer's row width): for a
-             * LoadBlock, loaded_texture.line_size_bytes is the whole block, so
-             * testing against it never cropped (M-201 follow-up: the mip rows
-             * then showed as coloured dashes on Frigate's water). */
-            const uint32_t d245_row = rdp.texture_tile[tile].line_size_bytes;
-            if (fmt == G_IM_FMT_RGBA && siz == G_IM_SIZ_16b && maskt > 0 && maskt < 12 &&
-                d245_row > 0 && loaded_texture.size_bytes > d245_row * (1u << maskt)) {
-                LoadedTexture lt = loaded_texture;
-                lt.size_bytes = d245_row * (1u << maskt);
-                import_texture_ci8(tile, lt, rdp.tex_lod);
+    auto import_base = [&]() {
+        if (fmt_eff == G_IM_FMT_RGBA) {
+            if (siz_eff == G_IM_SIZ_16b) {
+                import_texture_rgba16(tile, loaded_texture, rdp.tex_lod);
+            } else if (siz_eff == G_IM_SIZ_32b) {
+                import_texture_rgba32(tile, loaded_texture, rdp.tex_lod);
             } else {
-                import_texture_ci8(tile, loaded_texture, rdp.tex_lod);
+                sysFatalError("Bad size for RGBA texture in tile %d: %02x", tile, siz);
+            }
+        } else if (fmt_eff == G_IM_FMT_IA) {
+            if (siz_eff == G_IM_SIZ_4b) {
+                import_texture_ia4(tile, loaded_texture, rdp.tex_lod);
+            } else if (siz_eff == G_IM_SIZ_8b) {
+                import_texture_ia8(tile, loaded_texture, rdp.tex_lod);
+            } else if (siz_eff == G_IM_SIZ_16b) {
+                import_texture_ia16(tile, loaded_texture, rdp.tex_lod);
+            } else {
+                sysFatalError("Bad size for IA texture in tile %d: %02x", tile, siz);
+            }
+        } else if (fmt_eff == G_IM_FMT_CI) {
+            if (siz_eff == G_IM_SIZ_4b) {
+                import_texture_ci4(tile, loaded_texture, rdp.tex_lod);
+            } else if (siz_eff == G_IM_SIZ_8b) {
+                /* D245 (M-201): for the D229 case (RGBA16 tile over a CI8 load --
+                 * the IsWater sky water), upload only the base level: the load
+                 * carries the whole mip chain (32x32 base + mips = 1400 B), which
+                 * made a 32x43 image whose GL REPEAT period (43 rows) differs from
+                 * the N64's mask period (32). See the tri-path counterpart. */
+                const uint8_t maskt = rdp.texture_tile[tile].maskt;
+                /* Crop by the TILE line size (the importer's row width): for a
+                 * LoadBlock, loaded_texture.line_size_bytes is the whole block, so
+                 * testing against it never cropped (M-201 follow-up: the mip rows
+                 * then showed as coloured dashes on Frigate's water). */
+                const uint32_t d245_row = rdp.texture_tile[tile].line_size_bytes;
+                if (fmt == G_IM_FMT_RGBA && siz == G_IM_SIZ_16b && maskt > 0 && maskt < 12 &&
+                    d245_row > 0 && loaded_texture.size_bytes > d245_row * (1u << maskt)) {
+                    LoadedTexture lt = loaded_texture;
+                    lt.size_bytes = d245_row * (1u << maskt);
+                    import_texture_ci8(tile, lt, rdp.tex_lod);
+                } else {
+                    import_texture_ci8(tile, loaded_texture, rdp.tex_lod);
+                }
+            } else {
+                sysFatalError("Bad size for CI texture in tile %d: %02x", tile, siz);
+            }
+        } else if (fmt_eff == G_IM_FMT_I) {
+            if (siz_eff == G_IM_SIZ_4b) {
+                import_texture_i4(tile, loaded_texture, rdp.tex_lod);
+            } else if (siz_eff == G_IM_SIZ_8b) {
+                import_texture_i8(tile, loaded_texture, rdp.tex_lod);
+            } else {
+                sysFatalError("Bad size for I texture in tile %d: %02x", tile, siz);
             }
         } else {
-            sysFatalError("Bad size for CI texture in tile %d: %02x", tile, siz);
+            sysFatalError("Bad texture format in tile %d: %02x %02x", tile, fmt, siz);
         }
-    } else if (fmt_eff == G_IM_FMT_I) {
-        if (siz_eff == G_IM_SIZ_4b) {
-            import_texture_i4(tile, loaded_texture, rdp.tex_lod);
-        } else if (siz_eff == G_IM_SIZ_8b) {
-            import_texture_i8(tile, loaded_texture, rdp.tex_lod);
-        } else {
-            sysFatalError("Bad size for I texture in tile %d: %02x", tile, siz);
-        }
+
+    };
+
+    if (!lod_auth) {
+        import_base();
     } else {
-        sysFatalError("Bad texture format in tile %d: %02x %02x", tile, fmt, siz);
+        /* Authored chain: level 0 through the normal importer (uploaded as GL
+         * level 0, no glGenerateMipmap), then levels 1..n-1 from the same load
+         * block via their own tile descriptors. Any mismatch -> generated mips. */
+        const uint8_t* const base = loaded_texture.addr;
+        s_lod_up_bad = false;
+        s_lod_up_level = 0;
+        s_lod_up_max = lod_plan.n - 1;
+        s_lod_up_w = lod_plan.w[0];
+        s_lod_up_h = lod_plan.h[0];
+        import_base();
+        for (int k = 1; k < lod_plan.n && !s_lod_up_bad; k++) {
+            const int lt_tile = lod_plan.tile[k];
+            LoadedTexture lt2 = loaded_texture;
+            lt2.line_size_bytes = lt2.full_image_line_size_bytes = rdp.texture_tile[lt_tile].line_size_bytes;
+            lt2.size_bytes = lt2.full_size_bytes = lt2.orig_size_bytes = lt2.line_size_bytes * lod_plan.h[k];
+            lt2.addr = base + lod_plan.off[k];
+            s_lod_up_level = k;
+            s_lod_up_w = lod_plan.w[k];
+            s_lod_up_h = lod_plan.h[k];
+            if (fmt_eff == G_IM_FMT_RGBA && siz_eff == G_IM_SIZ_16b) import_texture_rgba16(lt_tile, lt2, false);
+            else if (fmt_eff == G_IM_FMT_IA && siz_eff == G_IM_SIZ_4b) import_texture_ia4(lt_tile, lt2, false);
+            else if (fmt_eff == G_IM_FMT_IA && siz_eff == G_IM_SIZ_8b) import_texture_ia8(lt_tile, lt2, false);
+            else if (fmt_eff == G_IM_FMT_IA && siz_eff == G_IM_SIZ_16b) import_texture_ia16(lt_tile, lt2, false);
+            else if (fmt_eff == G_IM_FMT_CI && siz_eff == G_IM_SIZ_4b) import_texture_ci4(lt_tile, lt2, false);
+            else if (fmt_eff == G_IM_FMT_CI && siz_eff == G_IM_SIZ_8b) import_texture_ci8(lt_tile, lt2, false);
+            else if (fmt_eff == G_IM_FMT_I && siz_eff == G_IM_SIZ_4b) import_texture_i4(lt_tile, lt2, false);
+            else if (fmt_eff == G_IM_FMT_I && siz_eff == G_IM_SIZ_8b) import_texture_i8(lt_tile, lt2, false);
+            else s_lod_up_bad = true;
+        }
+        s_lod_up_level = -1;
+        if (s_lod_up_bad) {
+            s_n64lod_auth--;
+            s_n64lod_fb[8]++;
+            import_base();   /* re-upload level 0 + glGenerateMipmap (clears the chain cap) */
+        }
     }
 
     loaded_texture.addr = saved_addr;
@@ -6939,6 +7130,10 @@ extern "C" void gfx_run(Gfx* commands) {
 }
 
 extern "C" void gfx_end_frame(void) {
+    if (g_n64_lod) {
+        static uint32_t s_n64lod_frames = 0;
+        if (++s_n64lod_frames % 300 == 0) gfx_n64lod_summary("running");
+    }
     const uint64_t perf_t0 = gfx_perfstat_on() ? gfx_perf_now_ns() : 0;
     if (!dropped_frame) {
         gfx_rapi->finish_render();
@@ -7457,6 +7652,8 @@ extern "C" void gfx_set_texture_filters(enum FilteringMode mode, enum MipmapFilt
 extern "C" void gfx_set_fix_mip_textures(int on) { g_fix_mip_textures = !!on; }
 
 extern "C" void gfx_set_detail_base_tile(int on) { g_detail_base_tile = !!on; }
+
+extern "C" void gfx_set_n64_lod(int on) { g_n64_lod = !!on; }
 
 /* D212: expose the (already-implemented) rendering-API anisotropy hook to the
  * port layer. Clamp to [1, GL max] so a stale ini value can't feed an invalid
