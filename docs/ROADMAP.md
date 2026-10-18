@@ -72,43 +72,55 @@ runtime passes and packaging are open (§1). **Parity rule (2026-09-30):**
 every released platform carries the same gate: a full 21-level sweep plus a
 campaign pass.
 
-## Order of work (v0.7.0, decided 2026-10-10)
+## Order of work (single mainline, decided 2026-10-18)
 
-**Policy (maintainer 2026-10-10):** v0.7.0 has no fixed date or budget. Pull
-1.0 items into it wherever feasible: the sooner they land, the more testing
-they get. Rows below marked "v0.7.0 target, 1.0 floor" must be in 1.0 at the
-latest. Fidelity stays the default; every new behaviour is opt-in, default
-off, and anything touching `src/game` goes through Rule 2 (AGENTS.md).
+**Policy (maintainer 2026-10-18):** no version lines. `main` is the one
+development branch; work happens on short topic branches merged back the same
+day. Grind everything sensible that is on this ROADMAP or requested by users
+(issues, PRs, feedback); releases are cut from `main` when the maintainer says
+so. Fidelity stays the default; every new behaviour is opt-in, default off,
+and anything touching `src/game` goes through Rule 2 (AGENTS.md). The
+2026-10-10 v0.7.0 policy (pull 1.0 items in early; "1.0 floor" rows must be in
+1.0 at the latest) still holds for the row tags below.
 
-Main sequence, in order:
-1. Merge v0.6.0 into the v0.7.0 line; version 0.7.0; this ROADMAP pass.
-2. **Demo harness** (§7 scripted-playthrough row): maintainer-recorded pad
-   demos on 5–6 levels, a batch replay mode (crash / pacing / spot frames)
-   and the flicker scan. A minimal seed/tick pin if replay drift (D117) is
-   too large to be useful. Used for every later step.
-3. **Pre-toggle checks** (§3): presets (D440) and the F10/menu checklist
-   before any new settings land; in-level items via the demos; Deck preset
-   (D283); save import (D514) and update check (D551).
-4. **HD texture packs** (#100, `feature/texpack`), then the Deck golden size
-   fix (D578/D283 row, §2) and **real RDP LOD** (D323 + LOD fraction, §2)
-   with one golden re-base.
-5. **Opt-in gameplay batch** (Rule 2 approved 2026-10-10): no knockback /
-   no hitstun, no damage sound, endless death cam, bodies stay, extended MP
-   roster; plus the opt-in fixes for original-game rendering bugs. DexDrive
-   saves done (D627). Stretch: third-person camera (#110, design first).
-   Dropped 2026-10-10: shoot-through / true rockets. Vanilla shootthroughs
-   (bullets through certain door glass, the Dam grate, railings) are
-   GoldenEye's own behaviour and are preserved by design; the item was a
-   misread of mod-scene "can fixes be reverted" talk. #113 cheat toggles
-   deferred past 1.0.
-6. **Fidelity triage** (§2: D173, D87, D222/D503 decision) and the extended
-   MP roster (cut-content row, §1).
-7. **Campaign pass:** Linux parity gate (§4) + an exit-gate rehearsal + the
-   remaining §3 items, on the build with steps 4–6 in.
-8. Split-screen 4-pad session (§1) with the controller checks (§3); the
-   port-memory hardening re-measure (D545/D549, D509, D593); D117
-   determinism groundwork + the #141 review; PAL/JP last (§1), spilling to
-   the next release if long.
+**Landed on mainline 2026-10-18** (reconciliation of the v0.6.0 and v0.7.0
+lines plus the grind): D970-D972 (reconciliation review), D642 hipfire swivel
+(#147), D633 preset gaps, D638 HD-pack HUD icons, D629 opt-in gameplay
+toggles, D323 Part A real RDP LOD (`Video.N64Lod`), D973 implicit-declaration
+hardening, D974 alt-tab / launch pacing reset, D971 macOS mod-loader
+addresses, D977 F10 mod picker, the PAL/JP converter gate + Linux CI region
+builds, texpack full-join tooling, issue triage #151-#158 (D975 open).
+
+**Owed to the maintainer (one checklist; hardware or by-eye):**
+1. Mouse: D642 swivel feel (N64-style aim; auto-aim and aim mode unaffected).
+2. F10: D633 Original N64 preset turns off pack / timer / AI view; D394
+   duplicate-binding warning on a pad; D629 toggles by eye (bodies-stay fps on
+   a long level; the 64-slot MP roster screen); D977 pick a prepared mod
+   (GF64), restart, boots.
+3. Windows 120 Hz: D974 alt-tab out/in and fast repeated alt-tab vs
+   `GE_FOCUSRESET_OFF=1`; a few cold launches (P17). D639 NVIDIA exclusive
+   fullscreen keeps the desktop mode.
+4. Rendering: D638 ammo icon with the HD pack; D414 transparency (glass,
+   smoke, explosions, sky); D323 `Video.N64Lod = 1` vs 1964 (Aztec tiled hall).
+5. Other hardware: D971 arm64 macOS with a mod; D975 #157 on Windows 11;
+   Deck golden capture size (§2); self-hosted runner `pacman -Syu` (§7).
+6. GitHub replies: #158 = #153 fixed in v0.6.0 (D580); #152 mitigated (D582);
+   #151 fixed (D581); #156 duplicate of #153; #108 superseded (D573).
+7. Decisions: PR #124 Rule-2 sign-off (health bars, `bondview2.c` hook);
+   branch prune/archive table (`scratch/out/branch-triage.md`, local).
+
+**Next agent work, in order:**
+1. PR #124 compact health / armour bars, on sign-off (fix our review
+   blockers: HudScale, status-text overlap, ultrawide anchoring; credit the
+   author).
+2. Opt-in fixes for original-game rendering bugs (§2): framework, then the
+   Dam grates / guard tower, from maintainer screenshots of the spots.
+3. Mod management slice 2 (§5a): drag-and-drop, mod template, example mod.
+4. Review items P7/P8 (§8) once their by-eye triggers are seen; P11 cleanup
+   after the P2 by-eye.
+5. PAL/JP packaging last (§1): per-region exes in the bundles (the converter
+   now accepts PAL/JP ROMs; a bundle must not pair a PAL ROM with the NTSC exe).
+6. Post-1.0 queue unchanged (Stage B / After, below).
 
 **Stage B: pre-1.0 build → 1.0**
 1. PAL/JP (§1). It goes last on purpose, so that region-specific
@@ -189,7 +201,7 @@ below).
 | Crash on save slots 1/3/4, plus a host BSOD (fltmgr.sys) | decided | #94 | Needs a repro. Two maintainer retest requests (v0.3.0, v0.4.0) got no reply. Likely D299/D301 (save-slot crash, fixed) and D344 (BSOD on exit, fixed). **Decided 2026-10-01: close as stale when the release ships**, pointing at D299/D301/D344; no GitHub activity before then. |
 | Latent 64-bit ABI hazards | partial | D441, #107, #108; AUDIT-M6 `struct player`/`struct hand` raw offsets (porting-notes §A1) | **State (2026-10-03, D441):** complete census (local `scratch/d441/`; many hits are intentional `(s32)&ANIM_DATA_*` offsets, D34); 17 files widened to `uintptr_t` under `#ifdef PORT`; 35 sign-extension sites fixed; CI ratchet `tools_pc/abi_ratchet.py` (baseline 389); arena windows centralised (`port/include/portaddr.h`); tier-1 high-arena build (`GE_HIGHARENA_BASE=0x90000000`) runs the menu and `-level_09` pixel-identical to default. D478: nothing live on the current layout; the rest would bite only on macOS/ARM/ASLR. **Sweep (2026-10-05):** tier-1 all-level sweep done, 21/21 PASS, no fix batches, ratchet unchanged (389), recipe in the D441 entry. **Owed:** tier 2 (above 4 GiB; u32 slots widened); store-to-u32 vs arithmetic-only tag per site (`portHostToN64` under macOS port_addr); `mema.c` widening (D453); `initanitable.c` heap slots; GE_DETERM wall-clock timers (D117 follow-up, blocks using determinism mode for frame gates). **#108:** widening the `sndPlaySfx` bound disables the guard everywhere; prefer a range check — **done in v0.6.0 as D573** (address-window check). |
 | Opt-in fixes for original-game rendering bugs (QoL) | open; v0.7.0 target, 1.0 floor (maintainer 2026-10-10); framework + Dam grates / guard tower first | D583 | Maintainer: a nice QoL feature would be optionally fixing artefacts the original game has, e.g. the Dam wall grates cut by a sliding portal edge and the guard-tower window/doorway outside view (D583 row above), and overlapping 2D transparent textures on Cradle sorting wrongly (also in the original). Must stay off by default (fidelity is the default) and live in `port/` or an explicit option; game-logic changes would need Rule-2 sign-off. |
-| Authored mip chains not sampled for explicit-LOD textures | Part A built 2026-10-10 on local `feat/rdp-lod` (behind `Video.N64Lod`, default 0; toggle-off golden PASS statue/aztec/facility). **2026-10-18: in mainline** (toggle off = identical, dam golden 0.40125 before and after); 1964 A/B with `Video.N64Lod = 1` owed. Was NOT merged: lead review + maintainer 1964 A/B of `scratch/rdplod/` captures owed; Part B per-pixel LOD fraction pending (census: every bg use is the TEXEL0/TEXEL1 level blend) | D323 | Distant textures use driver mips instead of Rare's hand-authored chain (heaviest on Statue/Aztec). Parked as a fidelity enhancement. **Decided 2026-10-01:** after 1.0, together with the LOD-fraction approximation as one "real RDP LOD" project. |
+| Authored mip chains not sampled for explicit-LOD textures | Part A built 2026-10-10 on local `feat/rdp-lod` (behind `Video.N64Lod`, default 0; toggle-off golden PASS statue/aztec/facility). **2026-10-18: in mainline** (toggle off = identical, dam golden 0.40125 before and after); 1964 A/B with `Video.N64Lod = 1` owed. Earlier (before mainline): lead review + maintainer 1964 A/B of `scratch/rdplod/` captures owed; Part B per-pixel LOD fraction pending (census: every bg use is the TEXEL0/TEXEL1 level blend) | D323 | Distant textures use driver mips instead of Rare's hand-authored chain (heaviest on Statue/Aztec). Parked as a fidelity enhancement. **Decided 2026-10-01:** after 1.0, together with the LOD-fraction approximation as one "real RDP LOD" project. |
 | Approximations in the software RSP | v0.7.0 target, 1.0 floor (maintainer 2026-10-10) (real RDP LOD) | `gfx_pc.cpp` `G_CCMUX_LOD_FRACTION`; D323 | The LOD-fraction CC input is an eyeballed approximation, bundled with D323 as one "real RDP LOD" project after 1.0 (2026-09-30 triage). **WrapFix settled 2026-10-02:** the maintainer checked the Depot building ceilings against 1964 with the default `Video.WrapFix = 0` and they look right, so the default stays off (the opt-in knob remains; RC3/D167). |
 | Port-memory vertex/pool bounds hardening | v0.7.0 target, 1.0 floor (maintainer 2026-10-10); re-measure the D545 residual with a demo first | D545, D549 | D545 (rockets through floor, fixed) left one residual: ~1 dropped rocket in ~60 spawns (Archives, akimbo), consistent with the room-pool hypothesis (`bgBuildRoomVtxBounds` allocation failing leaves no bounds) but unproven; D549 (same stack-overflow class in grenade/knife/object throws) is fixed. Both shipped. Proposed hardening: a port-memory bounds table validating vtx/pool pointers against the known arena windows. |
 
