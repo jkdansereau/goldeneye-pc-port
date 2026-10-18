@@ -36,6 +36,7 @@ original game assets. You need your own GoldenEye 007 ROM (US version) to play.*
 - [Quick start](#quick-start)
 - [Controls](#controls)
 - [What this port offers](#what-this-port-offers)
+- [Modding](#modding)
 - [FAQ](#faq)
 - [Status](#status)
 - [Roadmap](#roadmap)
@@ -146,14 +147,62 @@ styles, rebinding and split-screen.
 
 Bots, online play and PAL/JP ROMs are on the
 [Roadmap](#roadmap). Mod support is in progress: the v0.7.0 development line
-already loads drop-in mod ROMs (experimental, not in the v0.6.0 download).
+already loads drop-in mod ROMs (experimental, not in the v0.6.0 download; see
+[Modding](#modding)).
 
 HD texture packs are available in the v0.7.0 development line as an opt-in:
 point `Video.TexturePack` at a folder of `<texnum>.png` files and the renderer
 substitutes them at texture import. The *Original N64* preset turns packs off.
-They are not in the v0.6.0 download.
+They are not in the v0.6.0 download. How to use them: [Modding](#modding).
 
 The [user guide](docs/user-guide.md#feature-list) has the full feature list.
+
+## Modding
+
+Mod support is experimental and the format is expected to change. Nothing
+here ships game content: you supply your own ROM and any mod or pack files.
+
+### Texture packs
+
+Replacement textures load from `mods/<name>/textures/` beside the game's
+`data/` folder (the older `data/texpacks/<name>/` still works). Select one
+with `Video.TexturePack=<name>` in `ge007.ini`. Files are PNGs named by
+texture number; per-level overrides go in a two-digit `<stage>/` sub-folder.
+The *Original N64* preset turns the pack off.
+
+To make your own, export the original textures from your ROM with
+`python tools_pc/texpack/tex_export.py --out <dir> --index`, edit or upscale
+them, and drop the results into `mods/<name>/textures/`. The authoring guide,
+including the rules a replacement must follow (keep the original
+transparency; upscales must tile), is
+[`docs/dev/TEXPACK-AUTHORING.md`](docs/dev/TEXPACK-AUTHORING.md).
+
+### Using the GoldenEye 007 HD pack
+
+The community GoldenEye 007 HD pack (intermissionfb; fonts by GhostlyDark)
+was made for emulators and is keyed by emulator texture hashes. This repo
+ships only a join table that maps it onto the port's texture numbers; the
+pack art itself is not included, so you download it yourself:
+
+1. Download the pack from its own page and unpack it anywhere.
+2. Build the mod from it (it only copies and renames files):
+   `python tools_pc/texpack/gehd_build.py --game <game folder> --packroot <pack folder>`,
+   where `<pack folder>` is the unpacked folder holding `UI/`. This writes
+   `mods/gehd/textures/` beside the game's `data/`.
+3. Set `Video.TexturePack=gehd` in `ge007.ini`.
+
+### Prepared ROM mods (experimental)
+
+The port can load a console GoldenEye mod, given as a patch (xdelta, BPS or IPS) or
+a full `.z64`, once it has been prepared against your own ROM:
+`python tools_pc/modprepare.py --name <name> --patch <mod patch>` (or
+`--rom <mod .z64>`). This writes `data/mods/<name>/mod.json` plus the mod ROM
+(`modrom.z64`, and `modside.bin` when needed); `--out` changes the folder.
+
+Pick it in the options menu (**F10** or Select, *GAME* section, *Mod*) or
+start with `--mod <name>`; the menu choice is saved as `Game.Mod` and applies
+on the next launch. One mod is active at a time. If a mod fails to load, the
+game starts unmodded and clears `Game.Mod`.
 
 ## FAQ
 
