@@ -99,6 +99,14 @@ unsigned int rommodTextureCap(unsigned int vanillaCap);
  * so the mod wins precedence. */
 void rommodPatchTable(void);
 
+/* D988: 1 if the resource named `resname` has a non-zero rom_size in the
+ * active file table (vanilla, mod ROM, or sidecar); 0 when absent — a size-0
+ * placeholder, as when a mod ships a level-table row without its
+ * geometry/setup. Lets level-load crash sites guard against missing mod data
+ * (robustness; never fires for a vanilla run, whose files are all non-zero).
+ * Must run after rommodPatchTable() (rom_size is the patched value). */
+int rommodFilePresent(const char *resname);
+
 /* Audio redirect (C3' R3): if [srcPA, srcPA+size) lies inside a vanilla
  * audio-band range that the mod relocates, return the replacement cart
  * address of the same read in the mod ROM; else 0. Hooked into the PI shim

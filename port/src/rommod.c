@@ -1602,6 +1602,21 @@ void rommodPatchTable(void)
                  "for '%s')", hit, hdrPatched, s_name);
 }
 
+/* D988: resource-presence query for level-load crash-site guards. A drop-in
+ * mod can ship a level-table row without its geometry or setup (a size-0
+ * placeholder in the mod's C1 table, with no vanilla fallback); the file
+ * loader then serves empty data and the room-build / model-load faults. This
+ * lets the game code detect the absence (non-zero rom_size == present) and
+ * degrade gracefully instead of SIGSEGV. Vanilla files are always non-zero,
+ * so this never fires for a vanilla run. */
+int rommodFilePresent(const char *resname)
+{
+    /* fileGetIndex takes `char *` (the N64 ob.h signature, §11) but only reads
+     * the name; the cast is const-safe. */
+    s32 i = fileGetIndex((char *) resname);
+    return (i > 0) && (resource_lookup_data_array[i].rom_size != 0);
+}
+
 unsigned int rommodRedirectCartAddr(unsigned int srcPA, unsigned int size)
 {
     if (!s_active || !s_redirectCount)

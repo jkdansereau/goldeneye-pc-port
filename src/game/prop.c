@@ -20,6 +20,10 @@
 #include "language.h"
 #include "math_atan2f.h"
 #include "matrixmath.h"
+#ifdef PORT
+#include "system.h"    /* D988: robustness guards (log absent-file degrade). */
+#include "rommod.h"    /* D988: rommodFilePresent (detect absent setup files). */
+#endif
 #include "mp_weapon.h"
 #include "ob.h"
 #include "objective.h"
@@ -1329,6 +1333,32 @@ void proplvreset2(enum LEVELID stageId)
         g_ptrStageSetupFile = _fileNameLoadToBank(strResource, FILELOADMETHOD_DEFAULT, 256, MEMPOOL_STAGE);
 
         local_stage = g_ptrStageSetupFile;
+#ifdef PORT
+        /* D988: if the setup file is absent (size-0, no vanilla fallback), the
+         * setup data is empty/uninitialised and the object setup below would walk
+         * garbage (model-manager crash). Behave like the "no setup" else-branch
+         * below: NULL the setup + allocate 0 model slots, then skip the object
+         * setup. Vanilla setups are always present, so this never fires for a
+         * vanilla run. */
+        if (!rommodFilePresent(strResource))
+        {
+            sysLogPrintf(LOG_ERROR, "D988: level %d setup '%s' absent; running with no object setup", stageId, strResource);
+            g_CurrentSetup.pathwaypoints = NULL;
+            g_CurrentSetup.waypointgroups = NULL;
+            g_CurrentSetup.intro = 0;
+            g_CurrentSetup.propDefs = 0;
+            g_CurrentSetup.patrolpaths = NULL;
+            g_CurrentSetup.ailists = NULL;
+            g_CurrentSetup.pads = NULL;
+            g_CurrentSetup.boundpads = NULL;
+            g_CurrentSetup.padnames = NULL;
+            g_CurrentSetup.boundpadnames = NULL;
+            alloc_init_GUARDdata_entries(0);
+            modelmgrAllocateModelSlots(0);
+            modelmgrAllocateAnimModelSlots(0);
+            goto D988_no_setup;
+        }
+#endif
         langLoadToAddr(langGetLangBankIndexFromStagenum(stageId));
 
         /**
@@ -2168,5 +2198,8 @@ void proplvreset2(enum LEVELID stageId)
         modelmgrAllocateAnimModelSlots(0);
     }
 
+#ifdef PORT
+    D988_no_setup:
+#endif
     alloc_false_GUARDdata_to_exec_global_action();
 }
