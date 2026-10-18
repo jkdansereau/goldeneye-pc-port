@@ -27,6 +27,10 @@
   #include <unistd.h>
   #include <time.h>
   #include <sys/stat.h>
+  /* D982: same D38 shadowing on POSIX. glibc 2.39 leaks no prototype, and
+   * GCC 14 makes the implicit declaration a hard error. */
+  extern void abort(void);
+  extern void exit(int status);
   #if defined(PLATFORM_MACOS)
     #include <mach-o/dyld.h> /* _dyld_get_image_header, _NSGetExecutablePath */
   #endif
