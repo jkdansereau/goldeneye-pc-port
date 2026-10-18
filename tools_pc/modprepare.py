@@ -40,6 +40,7 @@ usage:
 """
 import argparse
 import csv
+import hashlib
 import json
 import os
 import re
@@ -50,6 +51,12 @@ import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
+
+# Bump whenever the import output's format or meaning changes: the runtime
+# (port/src/rommod.c ROMMOD_IMPORTER_VERSION) checks it and a bump forces
+# every installed mod to be re-imported. v1 = manifests without a compat
+# stamp (base_rom_sha1 / region / importer_version).
+IMPORTER_VERSION = 2
 
 
 def run(cmd, **kw):
@@ -495,6 +502,9 @@ def main(argv=None):
         manifest = {
             "name": a.name,
             "base_rom_size": len(base_rom),
+            "base_rom_sha1": hashlib.sha1(base_rom).hexdigest(),
+            "region": a.region,
+            "importer_version": IMPORTER_VERSION,
             "rom_file": "modrom.z64",
             "rom_size": len(mod_rom),
             "files": [dict({"counter": r["counter"], "off": r["off"],

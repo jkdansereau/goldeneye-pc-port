@@ -18,8 +18,10 @@ extern int   snprintf(char *str, size_t maxsize, const char *format, ...);
 #include "platform.h"
 #include "system.h"
 #include "fs.h"
+#include "romdata.h"  /* M3: romdataResolveBasePath (stamp check pre-romdataInit) */
 #include "rommod.h"
 #include "portaddr.h"   /* D971: cart address -> host pointer */
+#include "sha1.h"       /* M3: base-ROM compat stamp */
 #include "config.h"
 #include <dirent.h>
 
@@ -65,6 +67,9 @@ extern const int rommod_header_slot_count;
 #define ROMMOD_MAX_FILES      1024  /* C1 tables run to 730 rows (GE+) */
 #define ROMMOD_MAX_SIDECARS   1024  /* GF64: 591 changed sidecar-class files */
 #define ROMMOD_MAX_REDIRECTS  64
+/* Mod-loader M3 compat stamp: must equal tools_pc/modprepare.py's
+ * IMPORTER_VERSION. A bump forces every installed mod to be re-imported. */
+#define ROMMOD_IMPORTER_VERSION 2
 
 /* D410: `counter` is the C1 table row (identity index in the ROM's
  * fileoff table); `table_index` is the slot in the compiled per-region
@@ -88,6 +93,12 @@ struct rommodRedirect { unsigned int vanOff, modOff, size; };
 static int   s_active = 0;
 static char  s_name[64] = "";
 static u32   s_baseRomSize = 0;
+/* M3 compat stamp (missing = a pre-stamp v1 manifest). */
+static u8    s_baseSha1[20];
+static int   s_baseSha1Have = 0;
+static char  s_modRegion[32] = "";
+static int   s_importerVersion = 1;
+static int   s_importerVersionHave = 0;  /* field present? (missing = legacy) */
 static char  s_romPath[1024] = "";   /* resolved mod ROM path */
 static u8   *s_romImg = NULL;        /* heap copy until the cart map is live */
 static u32   s_romSize = 0;
@@ -435,6 +446,24 @@ static int rommodFindDataFile(const char *rel, char *out, size_t outsz)
     return 0;
 }
 
+/* M3: 40 hex chars (either case) -> 20 raw bytes. 1 on success. */
+static int rommodHexToSha1(const char *hex, u8 out[20])
+{
+    for (int i = 0; i < 40; i++) {
+        const char c = hex[i];
+        int nib;
+        if (c >= '0' && c <= '9')       nib = c - '0';
+        else if (c >= 'a' && c <= 'f')  nib = c - 'a' + 10;
+        else if (c >= 'A' && c <= 'F')  nib = c - 'A' + 10;
+        else
+            return 0;
+        out[i / 2] = (i & 1)
+            ? (u8)(out[i / 2] | (u8)nib)
+            : (u8)(nib << 4);
+    }
+    return 1;
+}
+
 static int rommodReadFile(const char *path, u8 **out, u32 *outSize)
 {
     FSFile *f = fsOpen(path, "rb");
@@ -481,6 +510,20 @@ static int rommodParseManifest(const char *jsonPath, const u8 *js, u32 jsSize)
         s_baseRomSize = (u32)v->num;
     else
         ok = 0;
+
+    /* M3 compat stamp: base ROM sha1 (lowercase hex of the base ROM file
+     * bytes) + region + importer version. All three missing = a pre-stamp
+     * v1 manifest; the checks in rommodRequest() reject it. */
+    if ((v = jpGet(root, "base_rom_sha1")) && v->type == JV_STR) {
+        if (rommodHexToSha1(v->str, s_baseSha1))
+            s_baseSha1Have = 1;
+    }
+    if ((v = jpGet(root, "region")) && v->type == JV_STR)
+        snprintf(s_modRegion, sizeof(s_modRegion), "%s", v->str);
+    if ((v = jpGet(root, "importer_version"))) {
+        s_importerVersion = (int)v->num;
+        s_importerVersionHave = 1;   /* missing = legacy v1 manifest */
+    }
 
     if ((v = jpGet(root, "rom_file")) && v->type == JV_STR) {
         /* rom_file is relative to the manifest's directory. */
@@ -824,6 +867,68 @@ int rommodRequest(const char *name)
         sysLogPrintf(LOG_ERROR, "rommod: manifest missing rom_size/base_rom_size");
         return -1;
     }
+
+    /* M3 compat stamp: an importer bump, a region mismatch, or a different
+     * base ROM is a hard error — re-importing the mod is the fix. Hash the
+     * base ROM FILE on disk: rommodRequest() runs before romdataInit(), so
+     * the ROM is not in memory yet, and romdataInit byte-swaps ranges in
+     * place afterwards anyway. */
+    static const char buildRegion[] =
+#if defined(VERSION_EU)
+        "pal-final"
+#elif defined(VERSION_JP)
+        "jpn-final"
+#else
+        "ntsc-final"
+#endif
+        ;
+    if (s_importerVersion != ROMMOD_IMPORTER_VERSION) {
+        if (s_importerVersionHave)
+            sysLogPrintf(LOG_ERROR,
+                         "rommod: mod '%s' was imported by importer v%d, "
+                         "this build needs v%d: re-import it "
+                         "(tools_pc/modprepare.py)",
+                         name, s_importerVersion, ROMMOD_IMPORTER_VERSION);
+        else
+            sysLogPrintf(LOG_ERROR,
+                         "rommod: mod '%s' has no compat stamp (legacy "
+                         "manifest): re-import it (tools_pc/modprepare.py)",
+                         name);
+        return -1;
+    }
+    if (strcmp(s_modRegion, buildRegion) != 0) {
+        sysLogPrintf(LOG_ERROR,
+                     "rommod: mod '%s' was prepared for %s, this build is %s",
+                     name, s_modRegion[0] ? s_modRegion : "(unstamped)",
+                     buildRegion);
+        return ROMMOD_ERR_REGION;   /* main.c defers this past the D978 hand-off */
+    }
+    {
+        char basePath[1024];
+        u8 got[20];
+        int have = 0;
+        if (romdataResolveBasePath(basePath, sizeof(basePath))) {
+            /* sysResolvePath() returns a static buffer; use it now. */
+            char resolved[1024];
+            snprintf(resolved, sizeof(resolved), "%s",
+                     sysResolvePath(basePath));
+            have = sha1File(resolved, got) == 0;
+        }
+        if (!s_baseSha1Have || !have ||
+                memcmp(s_baseSha1, got, 20) != 0) {
+            char want[41], thisr[41];
+            sha1Hex(s_baseSha1, want);
+            if (have)
+                sha1Hex(got, thisr);
+            else
+                snprintf(thisr, sizeof(thisr), "unreadable");
+            sysLogPrintf(LOG_ERROR,
+                         "rommod: mod '%s' was prepared against a "
+                         "different base ROM (sha1 %.12s, this ROM %.12s)",
+                         name, want, thisr);
+            return -1;
+        }
+    }
     if (!rommodReadFile(s_romPath, &rom, &romSize)) {
         sysLogPrintf(LOG_ERROR, "rommod: cannot read mod ROM %s", s_romPath);
         return -1;
@@ -844,6 +949,15 @@ int rommodRequest(const char *name)
     snprintf(s_name, sizeof(s_name), "%s", name);
     s_romImg = rom;
     s_active = 1;
+
+    {
+        char stamp[41];
+        sha1Hex(s_baseSha1, stamp);
+        sysLogPrintf(LOG_INFO,
+                     "rommod: mod '%s' stamp ok (sha1 %.12s, %s, "
+                     "importer v%d)",
+                     s_name, stamp, s_modRegion, s_importerVersion);
+    }
 
     /* Prop pool (g_Props): Setup Editor mods built for the 8 MB Expansion
      * Pak place more props than vanilla's 600 (GF64 Dam exhausts it; the

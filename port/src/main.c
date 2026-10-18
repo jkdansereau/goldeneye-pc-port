@@ -229,17 +229,29 @@ int main(int argc, char **argv)
     /* 1b. Mod-loader M1: a --mod <name> selects a prepared mod (C3' design).
      *     Must run before romdataInit() so the cart-base reservation sizes
      *     the mod ROM region in; with no flag every rommod* call is a no-op. */
+    /* M3: a mod stamped for another region is not refused yet. romdataInit()
+     * hands a wrong-region exe off to the right one (D978), which then loads
+     * the mod; only if this exe keeps running is the mismatch real. */
+    int modRegionDeferred = 0;   /* 1 = --mod, 2 = Game.Mod */
     {
         const char *modName = sysArgGetString("--mod");
-        if (modName && rommodRequest(modName) != 0)
-            return 1;
+        if (modName) {
+            const int rc = rommodRequest(modName);
+            if (rc == ROMMOD_ERR_REGION)
+                modRegionDeferred = 1;
+            else if (rc != 0)
+                return 1;
+        }
         /* D977: no --mod: boot the mod chosen in F10 (Game.Mod). A mod that
          * is gone or broken falls back to vanilla instead of refusing to
          * start; the setting is cleared so the next launch is clean too. */
         if (!modName && rommodConfiguredName()[0]) {
             char cfg[64];
             snprintf(cfg, sizeof(cfg), "%s", rommodConfiguredName());
-            if (rommodRequest(cfg) != 0) {
+            const int rc = rommodRequest(cfg);
+            if (rc == ROMMOD_ERR_REGION) {
+                modRegionDeferred = 2;   /* keep Game.Mod for the hand-off target */
+            } else if (rc != 0) {
                 sysLogPrintf(LOG_WARNING, "rommod: configured mod '%s' could not be loaded; "
                              "starting the unmodded game (Game.Mod cleared)", cfg);
                 rommodSetConfiguredName("");
@@ -253,6 +265,18 @@ int main(int argc, char **argv)
                     "asset conversion failed, or it could not be mapped): "
                     "see the earlier log lines for the cause");
         return 1;
+    }
+
+    /* M3: still here, so no region hand-off happened: the mismatch is real. */
+    if (modRegionDeferred == 1) {
+        sysLogPrintf(LOG_ERROR, "rommod: --mod refused: the mod is for another region "
+                     "(see the line above)");
+        return 1;
+    }
+    if (modRegionDeferred == 2) {
+        sysLogPrintf(LOG_WARNING, "rommod: configured mod '%s' is for another region; "
+                     "starting the unmodded game (Game.Mod cleared)", rommodConfiguredName());
+        rommodSetConfiguredName("");
     }
 
     /* 2a. Sanity: the image MUST have loaded at its preferred base.

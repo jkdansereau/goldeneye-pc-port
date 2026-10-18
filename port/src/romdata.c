@@ -606,6 +606,34 @@ static int romdataFinishCartMap(const char *tok, u8 *img,
     return 0;
 }
 
+/* Mod-loader M3: the base ROM file on disk (the one romdataInit() will
+ * load), resolved WITHOUT loading it: rommod.c hashes it to check the mod's
+ * compat stamp, and main.c calls rommodRequest() before romdataInit().
+ * Same candidate list (romFileCandidates()) and search locations ($S/,
+ * $E/, ./) as romdataInit's file loop below. Fills out with the loc+
+ * candidate form ("$S/ge007.<r>.z64"); pass it through sysResolvePath()
+ * before opening, exactly like romdataInit does. No behaviour change to
+ * romdataInit itself. */
+int romdataResolveBasePath(char *out, size_t n)
+{
+    char listBuf[512];
+    static const char *locs[3] = { "$S/", "$E/", "./" };
+
+    strcpy(listBuf, romFileCandidates());
+    for (char *tok = strtok(listBuf, "|"); tok;
+         tok = strtok(NULL, "|")) {
+        for (int li = 0; li < 3; li++) {
+            char rel[1024];
+            snprintf(rel, sizeof(rel), "%s%s", locs[li], tok);
+            if (fsExists(sysResolvePath(rel))) {
+                snprintf(out, n, "%s", rel);
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
 int romdataInit(void)
 {
     char err[128] = "";

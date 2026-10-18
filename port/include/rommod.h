@@ -40,7 +40,11 @@ extern "C" {
 /* Called from main() before romdataInit() when --mod <name> is present.
  * Loads data/mods/<name>/mod.json (searched in $S/, $E/, ./ like the other
  * sidecars) and the mod ROM into memory. Returns 0 on success, -1 on any
- * failure (caller should abort boot). */
+ * failure (caller should abort boot), or ROMMOD_ERR_REGION when the mod was
+ * prepared for another region: the caller defers that verdict until after
+ * romdataInit(), because a wrong-region exe hands off to the right one there
+ * (D978), and the right exe loads the mod. */
+#define ROMMOD_ERR_REGION (-2)
 int rommodRequest(const char *name);
 
 /* Bytes to reserve in the cart-base mapping for this mod (0 when no mod is
