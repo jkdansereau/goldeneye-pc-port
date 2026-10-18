@@ -227,6 +227,15 @@ if [ ! -d "$BUILD_DIR" ]; then
   echo "  cmake -S . -B build-linux -G Ninja -DROMID=ntsc-final for linux)" >&2
   exit 2
 fi
+# D981: the goldens are NTSC frames and $EXE is the ntsc-final output name.
+# A build dir last configured for pal/jpn would rebuild THAT region here and
+# leave $EXE stale, and the gate would then pass on an old binary.
+cached_romid=$(sed -n 's/^ROMID:STRING=//p' "$BUILD_DIR/CMakeCache.txt" 2>/dev/null)
+if [ -n "$cached_romid" ] && [ "$cached_romid" != "ntsc-final" ]; then
+  echo "error: $BUILD_DIR is configured for $cached_romid; the gate needs ntsc-final" >&2
+  echo "  (run ./build-pc.sh ntsc-final first)" >&2
+  exit 2
+fi
 BUILD_LOG=$(mktemp)
 if ! cmake --build "$BUILD_DIR" -j 8 >"$BUILD_LOG" 2>&1; then
   echo "BUILD FAILED"
