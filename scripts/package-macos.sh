@@ -172,6 +172,16 @@ cp LICENSE "$OUT/licenses/LICENSE-port-MIT.txt"
 for d in /opt/homebrew/opt/sdl2/LICENSE.txt /opt/homebrew/opt/sdl2-compat/LICENSE.txt /opt/homebrew/opt/sdl2/share/licenses/*/LICENSE.txt; do
   if [ -f "$d" ]; then cp "$d" "$OUT/licenses/SDL2.txt"; break; fi
 done
+# sdl2-compat loads the bundled libSDL3 (zlib); carry its text too.
+for d in /opt/homebrew/opt/sdl3/LICENSE.txt /opt/homebrew/opt/sdl3/share/licenses/*/LICENSE.txt; do
+  if [ -f "$d" ]; then cp "$d" "$OUT/licenses/SDL3.txt"; break; fi
+done
+# The bundled libgcc_s / libstdc++ are GPL-3.0 with the GCC Runtime Library
+# Exception. The Homebrew gcc keg carries only GPL-2.0 as COPYING, so both
+# texts ship from the tree.
+cp tools_pc/dist/GPL-3.0.txt "$OUT/licenses/gcc-COPYING3.txt"
+cp tools_pc/dist/GCC-RUNTIME-EXCEPTION.txt "$OUT/licenses/gcc-COPYING.RUNTIME.txt"
+ls "$OUT/licenses"
 
 # --- save converter + asset-prep tool (same assembly as bundle-linux.sh) ---
 mkdir -p "$OUT/tools"
@@ -183,7 +193,8 @@ cp tools_pc/d43_emit.py tools_pc/d69_emit.py tools_pc/d88_emit.py tools_pc/d88_p
 cp scripts/filelist.u.csv "$PREP/vendor/scripts/"
 cp assets/obseg/file_resource_table.inc.c "$PREP/vendor/assets/obseg/"
 # BSD cp has no --parents; cpio -pdm recreates the relative paths.
-find assets -iname 'modelfileheader.inc.c' -print | cpio -pdm "$PREP/vendor" 2>/dev/null
+# D957: cpio refuses to extract through a symlinked destination (/tmp -> /private/tmp on macOS), so hand it the physical path.
+find assets -iname 'modelfileheader.inc.c' -print | cpio -pdm "$(cd "$PREP/vendor" && pwd -P)" 2>/dev/null
 nmh="$(find "$PREP/vendor/assets" -iname 'modelfileheader.inc.c' | wc -l | tr -d ' ')"
 echo "    + prepare-assets/ (emit scripts + $nmh model headers)"
 [ "$nmh" -gt 400 ] || { echo "error: prepare-assets vendored only $nmh model headers - expected ~512" >&2; exit 1; }

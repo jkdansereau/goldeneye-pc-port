@@ -90,6 +90,8 @@ def main():
         except Exception as e:
             print('skip %s: %s' % (name, e), file=sys.stderr)
             continue
+        if prev and len(prev[-1][1]) != len(th):   # D957 Q17: frame size changed (resize); restart the window
+            prev = []
         d1 = diff(th, prev[-1][1]) if len(prev) >= 1 else None
         d2 = diff(th, prev[-2][1]) if len(prev) >= 2 else None
         flag = d1 is not None and d2 is not None and d1 > t and d2 < t / 4

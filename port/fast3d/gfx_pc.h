@@ -62,6 +62,7 @@ struct TextureCacheValue {
     // Vanilla nodes keep the tex_lod value; the vertex pass compares this
     // so a pack/vanilla bind swap re-sets the min filter.
     bool sampler_mips = false;
+    uint32_t sampler_gen;   /* D963: sampler params last set at this generation */
 
     std::list<struct TextureCacheMapIter>::iterator lru_location;
 };

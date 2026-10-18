@@ -61,7 +61,7 @@ static int initDone = 0;
  * at modern resolutions without requiring 4x anti-aliasing.
  */
 static int cfgVSync         = 1;   /* swap interval: 0 = off, 1 = on            */
-static int cfgFpsCap        = -1;  /* frame cap in fps; -1 = Auto (match display refresh, 60..144), 0 = uncapped (vsync); menu: Auto/30/60, and 90/120/144 = D578 interpolation */
+static int cfgFpsCap        = -1;  /* frame cap in fps; -1 = Auto (match display refresh, up to 4x the VI rate), 0 = uncapped (vsync); menu: Auto/30/60, and 90/120/144/165/240 = D578 interpolation */
 static int cfgMSAA          = 2;   /* 1/2/4/8/16 samples; 2x default is lighter on low-end GPUs */
 static int cfgTexFilter     = 1;   /* 0 = nearest, 1 = bilinear (default), 2 = N64 3-point + trilinear, 3 = trilinear (Trilinear option, playtest 2026-10-03) */
 static char cfgTexPack[64]      = {0}; /* D615: mod name, mods/<name>/textures/ (legacy data/texpacks/), "" = off */
@@ -312,6 +312,37 @@ f32 portScaleFovY(f32 fovy, s32 isTitleScreen)
     if (fovy > 160.0f)    { fovy = 160.0f; }
     if (fovy < floorFovY) { fovy = floorFovY; }
     return fovy;
+}
+
+/* D953: tan(own/2) / tan(rendered/2), own = the game's fovy (viGetFovY, zoom
+ * included), rendered = c_perspfovy (what currentPlayerSetCameraScale built
+ * c_lodscalez from: portScaleFovY's widening, clamps and title exemption).
+ * c_lodscalez is tan(fovy/2)-proportional, so multiplying it by this gives
+ * the value the game would compute at its own FOV. Every RENDER consumer of
+ * c_lodscalez (model LOD, prop fog fade, prop fog-range visibility) uses it,
+ * so Video.FovScale widens the view without pulling detail swaps, fades and
+ * pop-in closer (x0.58 at 150) -- they are view-depth tests, so the pulled-in
+ * band swept over off-axis objects while turning. Frustum culling (D222)
+ * keeps the rendered value. 1.0f whenever the two are equal (all defaults).
+ * Cached on the pair (called per model node and per prop). */
+f32 portLodScaleOwnFov(void)
+{
+    extern f32 viGetFovY(void);
+    extern f32 getPlayer_c_perspfovy(void);
+    static f32 lastOwn = -1.0f, lastEff = -1.0f, lastK = 1.0f;
+    const f32 own = viGetFovY();
+    const f32 eff = getPlayer_c_perspfovy();
+    if (own == lastOwn && eff == lastEff) {
+        return lastK;
+    }
+    lastOwn = own;
+    lastEff = eff;
+    lastK = 1.0f;
+    if (own > 0.0f && eff > 0.0f && own != eff) {
+        const f32 h = 3.14159265f / 360.0f;
+        lastK = tanf(own * h) / tanf(eff * h);
+    }
+    return lastK;
 }
 
 /* D468: the factor portScaleFovY applies to an in-level fovy (clamps
@@ -846,6 +877,19 @@ int videoPresetIsActive(int which)
 enum { VCFG_VSYNC = 1, VCFG_FPS = 2, VCFG_FILTER = 4,
        VCFG_FOV = 8, VCFG_ANISO = 16, VCFG_CROP = 32 };
 static SDL_atomic_t liveCfgDirty;
+/* D963: a texture-filter change still rebuilds the texture cache and shaders,
+ * so it is applied once the option has been left alone for this long (one
+ * rebuild while stepping through the choices, not one per step). */
+#define VCFG_FILTER_SETTLE_MS 150
+static SDL_atomic_t liveCfgFilterTicks;
+
+static void videoMarkLiveCfg(int mask)
+{
+    int old;
+    do {
+        old = SDL_AtomicGet(&liveCfgDirty);
+    } while (!SDL_AtomicCAS(&liveCfgDirty, old, old | mask));
+}
 
 /* D211/D212: push the port-only image knobs where they apply. FovScale is a
  * plain float the game re-reads each frame; anisotropy goes to fast3d. */
@@ -859,18 +903,15 @@ static void videoApplyImageOptions(void)
 static void videoApplyTexFilter(void)
 {
     /* Trilinear option (playtest 2026-10-03): value 3 = bilinear + generated mips. */
+    /* D963: one texture-state reset per change (was one per call, two). */
     if (cfgTexFilter == 3) {
-        gfx_set_texture_filter(FILTER_TRILINEAR);
-        gfx_set_mipmap_filter(MIPMAP_LINEAR);
+        gfx_set_texture_filters(FILTER_TRILINEAR, MIPMAP_LINEAR);
     } else if (cfgTexFilter >= 2) {
-        gfx_set_texture_filter(FILTER_THREE_POINT);
-        gfx_set_mipmap_filter(MIPMAP_LINEAR);
+        gfx_set_texture_filters(FILTER_THREE_POINT, MIPMAP_LINEAR);
     } else if (cfgTexFilter == 1) {
-        gfx_set_texture_filter(FILTER_LINEAR);
-        gfx_set_mipmap_filter(MIPMAP_LINEAR);
+        gfx_set_texture_filters(FILTER_LINEAR, MIPMAP_LINEAR);
     } else {
-        gfx_set_texture_filter(FILTER_NONE);
-        gfx_set_mipmap_filter(MIPMAP_NEAREST);
+        gfx_set_texture_filters(FILTER_NONE, MIPMAP_NEAREST);
     }
 }
 
@@ -886,11 +927,11 @@ void videoRequestLiveConfigForKey(const char *key)
     else if (!strcmp(key, "Video.Anisotropy"))      mask = VCFG_ANISO;
     else if (!strcmp(key, "Video.SafeAreaCrop"))    mask = VCFG_CROP;
     /* Video.AspectMode is read every frame in videoStartFrame: no dirty bit. */
+    if (mask & VCFG_FILTER) {
+        SDL_AtomicSet(&liveCfgFilterTicks, (int)SDL_GetTicks());
+    }
     if (mask) {
-        int old;
-        do {
-            old = SDL_AtomicGet(&liveCfgDirty);
-        } while (!SDL_AtomicCAS(&liveCfgDirty, old, old | mask));
+        videoMarkLiveCfg(mask);
     }
 }
 
@@ -1044,13 +1085,15 @@ static int s_dumpSlot = -1;   /* D578: GE_PCDUMP_PRESENTS names each present */
 
 /* Auto (Video.FpsCap = -1): match the display. Refresh unknown, or no faster
  * than the sim (60 Hz panel, 59.94 reported as 59/60) -> the VI rate, i.e. the
- * plain non-interpolated path; otherwise the refresh clamped to 144. */
+ * plain non-interpolated path; otherwise the refresh itself, up to the
+ * renderer's ceiling of 4 presents per sim tick (IP_SLOTS / 2 in libultra.c:
+ * the ring holds this frame + one still waiting), i.e. 240 NTSC / 200 PAL. */
 int videoAutoFpsCap(void)
 {
     const int vi = (osTvType == 0) ? 50 : 60;
     const int refresh = gfx_sdl_get_refresh_rate();
     if (refresh <= vi + 5) return vi;
-    return refresh > 144 ? 144 : refresh;
+    return refresh > 4 * vi ? 4 * vi : refresh;
 }
 
 static void videoApplyFpsCap(void)
@@ -1121,9 +1164,7 @@ int videoInit(void)
      * path tops out ~75 fps there, so default VSync off. An ini that has the
      * key (any user choice, or a prior run) is never touched. */
     {
-        const char *gs = getenv("GAMESCOPE_WAYLAND_DISPLAY");
-        const char *sd = getenv("SteamDeck");
-        const int gamescope = (gs && *gs) || (sd && !strcmp(sd, "1"));
+        const int gamescope = videoIsGamescope();
         if (gamescope && !configIntKeyWasLoaded("Video.VSync")) {
             cfgVSync = 0;
             configSave();   /* configLoad already wrote VSync=1 for this fresh ini */
@@ -1399,6 +1440,11 @@ void videoStartFrame(void)
     gfx_sdl_make_context_current();
 
     int dirty = SDL_AtomicSet(&liveCfgDirty, 0);
+    if ((dirty & VCFG_FILTER) &&
+        (Uint32)SDL_GetTicks() - (Uint32)SDL_AtomicGet(&liveCfgFilterTicks) < VCFG_FILTER_SETTLE_MS) {
+        videoMarkLiveCfg(VCFG_FILTER);   /* D963: still being stepped; retry next frame */
+        dirty &= ~VCFG_FILTER;
+    }
     if (dirty) {
         if (dirty & VCFG_VSYNC) wmAPI->set_swap_interval(cfgVSync ? 1 : 0);
         if (dirty & VCFG_FILTER) videoApplyTexFilter();
@@ -1685,6 +1731,21 @@ void videoUpdateNativeResolution(s32 w, s32 h)
     gfx_current_native_viewport.width = w;
     gfx_current_native_viewport.height = h;
     gfx_current_native_aspect = (float)w / (float)h;
+}
+
+extern u32 osTvType;   /* port/src/libultra.c; 0 = PAL, 1 = NTSC, 2 = MPAL (60 Hz) */
+int videoIsPal(void) { return osTvType == 0; }
+
+/* D957 Q18: gamescope / Steam Deck Game Mode detection, shared with gfx_pc.cpp. */
+int videoIsGamescope(void)
+{
+    static int cached = -1;
+    if (cached < 0) {
+        const char *gs = getenv("GAMESCOPE_WAYLAND_DISPLAY");
+        const char *sd = getenv("SteamDeck");
+        cached = ((gs && *gs) || (sd && !strcmp(sd, "1"))) ? 1 : 0;
+    }
+    return cached;
 }
 
 u32 videoGetFrameCount(void)   { return frames; }

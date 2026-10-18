@@ -28,6 +28,7 @@ static SDL_AudioDeviceID dev = 0;
  * behaviour). Both are plain config-backed values read where they are used. */
 static int  masterVolume = 100;
 static char deviceName[256] = "";
+static SDL_SpinLock s_deviceNameLock;   /* D957 R9b */
 
 /* D470: a UI/hot-plug request to re-open the device. Set from any thread,
  * consumed (and dev closed/reopened) only on the audio-producer thread at the
@@ -141,7 +142,9 @@ const char *audioDeviceCurrentName(void) { return deviceName; }
 
 void audioDeviceRequest(const char *name)
 {
+    SDL_AtomicLock(&s_deviceNameLock);   /* D957 R9b: UI thread vs producer */
     snprintf(deviceName, sizeof(deviceName), "%s", name ? name : "");
+    SDL_AtomicUnlock(&s_deviceNameLock);
     SDL_AtomicSet(&s_devReopenReq, 1);
 }
 
@@ -256,6 +259,7 @@ u32 audioGetAiLengthBytes(void)
 
 /* D470: runs on the producer thread only (see s_devReopenReq). The queued
  * audio of the old device is dropped (a few tens of ms at most). */
+static Uint32 s_devRetryAtMs;   /* D957 R9c: retry a failed reopen every 2 s */
 static void audioServiceDeviceRequests(void)
 {
     int removed = SDL_AtomicSet(&s_devRemovedId, 0);
@@ -264,19 +268,29 @@ static void audioServiceDeviceRequests(void)
             "audio: output device removed (id %d); falling back to the default device", removed);
         SDL_CloseAudioDevice(dev);
         dev = 0;
+        SDL_AtomicLock(&s_deviceNameLock);
         deviceName[0] = 0;   /* the configured device is gone: default until re-picked */
+        SDL_AtomicUnlock(&s_deviceNameLock);
         SDL_AtomicSet(&s_devReopenReq, 1);
     }
     if (SDL_AtomicSet(&s_devReopenReq, 0)) {
         if (dev) { SDL_CloseAudioDevice(dev); dev = 0; }
         SDL_AudioSpec have;
-        dev = audioOpenConfigured(deviceName, &have);
+        char want[sizeof(deviceName)];
+        SDL_AtomicLock(&s_deviceNameLock);
+        snprintf(want, sizeof(want), "%s", deviceName);
+        SDL_AtomicUnlock(&s_deviceNameLock);
+        dev = audioOpenConfigured(want, &have);
         if (dev) {
             SDL_PauseAudioDevice(dev, 0);
             sysLogPrintf(LOG_INFO, "audio: device (re)opened at %d Hz", have.freq);
         } else {
             sysLogPrintf(LOG_ERROR, "audio: device reopen failed: %s", SDL_GetError());
+            s_devRetryAtMs = SDL_GetTicks() + 2000u;   /* D957 R9c */
         }
+    } else if (!dev && s_devRetryAtMs && SDL_GetTicks() >= s_devRetryAtMs) {
+        s_devRetryAtMs = 0;
+        SDL_AtomicSet(&s_devReopenReq, 1);   /* picked up on the next call */
     }
 }
 
@@ -414,10 +428,18 @@ void audioSetNextBuffer(const s16 *buf, u32 len)
      * the final mix. gain <= 100 means |s*gain/100| <= |s|: no clipping is
      * possible. 100 (default) passes `buf` through untouched, byte-identical. */
     {
-        static s16 gainBuf[8192 * 2];
+        /* D957 R9a: grown on demand (producer thread only), so a block bigger
+         * than the old fixed 32 KB buffer is attenuated too instead of
+         * silently playing at 100%. */
+        static s16 *gainBuf = NULL;
+        static u32 gainCap = 0;   /* bytes */
         int mv = masterVolume;
         if (mv < 0) mv = 0;
-        if (mv < 100 && buf && len && len <= sizeof(gainBuf)) {
+        if (mv < 100 && buf && len && len > gainCap) {
+            s16 *nb = (s16 *)realloc(gainBuf, len);
+            if (nb) { gainBuf = nb; gainCap = len; }
+        }
+        if (mv < 100 && buf && len && len <= gainCap) {
             u32 n = len / 2u;
             for (u32 i = 0; i < n; i++) gainBuf[i] = (s16)(((s32)buf[i] * mv) / 100);
             buf = gainBuf;

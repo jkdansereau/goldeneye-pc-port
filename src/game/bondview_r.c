@@ -325,7 +325,7 @@ void bondviewLoadSetupIntroSection(void)
                         ((struct SetupIntroCamera*)intro_record)->unk14.fval = ((struct SetupIntroCamera*)intro_record)->unk14.ival / M_U16_MAX_VALUE_F;
 
 #ifdef PORT
-                        ((struct SetupIntroCamera*)intro_record)->lang1c.lang_ptr = (u32)(uintptr_t)langGet(((struct SetupIntroCamera*)intro_record)->lang1c.lang_index[1]);
+                        ((struct SetupIntroCamera*)intro_record)->lang1c.lang_ptr = portHostToN64(langGet(((struct SetupIntroCamera*)intro_record)->lang1c.lang_index[1])); /* D964: image-aware (D582 empty string on macOS) */
 #else
                         ((struct SetupIntroCamera*)intro_record)->lang1c.lang_ptr = langGet(((struct SetupIntroCamera*)intro_record)->lang1c.lang_index[1]);
 #endif
@@ -333,7 +333,7 @@ void bondviewLoadSetupIntroSection(void)
                         if (((struct SetupIntroCamera*)intro_record)->lang20.lang_index != 0)
                         {
 #ifdef PORT
-                            ((struct SetupIntroCamera*)intro_record)->lang20.lang_ptr = (u32)(uintptr_t)langGet((u16)((struct SetupIntroCamera*)intro_record)->lang20.lang_index);
+                            ((struct SetupIntroCamera*)intro_record)->lang20.lang_ptr = portHostToN64(langGet((u16)((struct SetupIntroCamera*)intro_record)->lang20.lang_index)); /* D964 */
 #else
                             ((struct SetupIntroCamera*)intro_record)->lang20.lang_ptr = langGet((u16)((struct SetupIntroCamera*)intro_record)->lang20.lang_index);
 #endif

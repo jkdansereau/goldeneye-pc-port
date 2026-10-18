@@ -80,6 +80,10 @@ const char *sysGetTokenString(void);
 /* Briefly yield/relax the CPU (busy-wait hint). Used by fast3d's frame sync. */
 void sysCpuRelax(void);
 
+/* D959: raise the calling thread above other programs (level 2 = present /
+ * pacing threads, 1 = game threads); threadprio.c. */
+void sysThreadRaisePriority(const char *role, int level);
+
 /* --- Lifecycle ---------------------------------------------------------- */
 
 void sysExit(int code);

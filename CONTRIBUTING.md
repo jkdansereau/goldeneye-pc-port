@@ -6,24 +6,23 @@ keep the port faithful to the original game.
 
 ## Ground rules
 
-1. **The decompilation is not modified for the port.** Everything under `src/`
-   and `include/` is compiled unmodified. `Makefile`, `tools/`, `rsp/`, `ld/`
-   belong to the N64 build and are never touched for PC work. If PC code seems
-   to need a behavioural change in the game, the fix belongs in `port/`.
+1. **The decompilation is not modified for the port**, apart from the narrow
+   exception in rule 2. `Makefile`, `tools/`, `rsp/` and `ld/` belong to the
+   N64 build and are never touched for PC work. If PC code seems to need a
+   behavioral change in the game, the fix belongs in `port/`.
 
-2. **Narrow ABI exception; diagnosis is always allowed.** Trace a bug as
-   deep into the decomp's state as the evidence leads — that's never
-   restricted. Only the *fix* is constrained: the 32→64-bit transition
-   forces a small class of mechanical, semantics-preserving edits — any
-   struct-layout or pointer-width-driven misread caused by 32→64-bit
-   widening, in a ROM-serialized record or a live runtime struct/union alike
-   (see `docs/porting-notes.md` §A1 for the pattern and its tells). These
-   are allowed, must be guarded with `#ifdef PORT`, must change no
-   behaviour, and must be documented. A genuine behavioral difference from
-   real N64 behavior is a separate, much rarer case that needs explicit
-   maintainer sign-off first — see `docs/dev-process.md`'s rule-2 sign-off
-   procedure; it is not something a contributor can self-approve or infer
-   from this exception.
+2. **One narrow exception: 32→64-bit fixes. Diagnosis is always allowed.**
+   Trace a bug as deep into the decompiled game's state as the evidence
+   leads; that is never restricted. Only the *fix* is constrained. The move
+   from 32-bit to 64-bit forces a small class of mechanical edits that don't
+   change behavior: struct-layout or pointer-width misreads caused by the
+   widening, in a ROM-serialized record or in a live runtime struct or union
+   (see `docs/porting-notes.md` §A1 for the pattern). These are allowed if
+   they are guarded with `#ifdef PORT`, change no behavior and are
+   documented. A genuine behavioral difference from real N64 behavior is a
+   separate and much rarer case. It needs the maintainer's sign-off first
+   (see the rule-2 sign-off procedure in `docs/dev-process.md`); you can't
+   self-approve it or infer it from this exception.
 
 3. **Region macros mirror the Makefile.** `CMakeLists.txt` `REGION_DEFS` must
    match the N64 `Makefile`'s per-region macro set exactly.

@@ -112,7 +112,9 @@ capture_one() {
   cp "$ROOT/data/ge007.$ROMID.z64" "$w/data/" &&
   cp -r "$ROOT/data/pccg-$ROMID" "$ROOT/data/pcmodels-$ROMID" "$w/data/" &&
   cp "$CANON_EEP" "$w/data/ge007.eep" &&
-  printf '[Window]\nWidth = 640\nHeight = 480\n' > "$w/data/ge007.ini" ||
+  # FpsCap = 60 (D966): matches verify.sh's pinned gate ini, so a re-capture on a
+  # >60 Hz panel produces the same frame stems the existing goldens have.
+  printf '[Window]\nWidth = 640\nHeight = 480\n[Video]\nFpsCap = 60\n' > "$w/data/ge007.ini" ||
     { echo "== $name rc=setup-failed frames=0 secs=0 window=$dump"; return; }
   t0=$(date +%s)
   ( cd "$w" && export GE_PCDUMP="$dump" GE_QUITFRAME="$qf" GE_INPUTSCRIPT="$script" \

@@ -107,18 +107,70 @@ int64_t sysGetTime(void)
     return (int64_t)time(NULL);
 }
 
+#if defined(PLATFORM_WINDOWS)
+/* D961: own the timer resolution. Sleep(1) is only 1 ms while SOME program
+ * holds the system timer at 1 ms (a browser, Discord, a video player); when
+ * none does it is 15.6 ms. The tick thread, the render worker and the present
+ * spin loop all sleep in 1-4 ms steps, so the game ran smooth or "slowed
+ * down" depending on what else was running (playtest 2026-10-16: alt-tab to
+ * another program fixed it). Request 1 ms ourselves, opt out of Windows'
+ * process power throttling (EcoQoS / timer-resolution ignoring), and sleep on
+ * a high-resolution waitable timer where the OS has one (Windows 10 1803+). */
+typedef struct { ULONG Version; ULONG ControlMask; ULONG StateMask; } PortPowerThrottle;
+static volatile LONG g_timerInit;
+static __thread HANDLE t_hrTimer;
+static __thread int t_hrTimerTried;
+
+static void sysTimerInitOnce(void)
+{
+    if (InterlockedCompareExchange(&g_timerInit, 1, 0) != 0) return;
+    HMODULE winmm = LoadLibraryA("winmm.dll");
+    if (winmm) {
+        typedef UINT (WINAPI *PfnBegin)(UINT);
+        PfnBegin begin = (PfnBegin)(void *)GetProcAddress(winmm, "timeBeginPeriod");
+        if (begin) begin(1);
+    }
+    HMODULE k32 = GetModuleHandleA("kernel32.dll");
+    if (k32) {
+        typedef int (WINAPI *PfnSetPI)(HANDLE, int, LPVOID, DWORD);
+        PfnSetPI setpi = (PfnSetPI)(void *)GetProcAddress(k32, "SetProcessInformation");
+        if (setpi) {
+            PortPowerThrottle st = { 1, 0x1 | 0x4, 0 };   /* EXECUTION_SPEED | IGNORE_TIMER_RESOLUTION: not throttled */
+            setpi(GetCurrentProcess(), 4 /* ProcessPowerThrottling */, &st, sizeof(st));
+        }
+    }
+}
+
 void sysSleep(uint32_t micros)
 {
-#if defined(PLATFORM_WINDOWS)
-    Sleep((DWORD)((micros + 999) / 1000));
+    sysTimerInitOnce();
+    /* Same rounding as before (whole ms, at least 1) so callers keep their meaning. */
+    const uint32_t ms = (micros + 999) / 1000;
+    if (!t_hrTimerTried) {
+        t_hrTimerTried = 1;
+        t_hrTimer = CreateWaitableTimerExW(NULL, NULL, 0x00000002 /* CREATE_WAITABLE_TIMER_HIGH_RESOLUTION */,
+                                           TIMER_ALL_ACCESS);
+    }
+    if (t_hrTimer) {
+        LARGE_INTEGER due;
+        due.QuadPart = -(LONGLONG)(ms ? ms : 1) * 10000;   /* relative, 100 ns units */
+        if (SetWaitableTimer(t_hrTimer, &due, 0, NULL, NULL, FALSE)) {
+            WaitForSingleObject(t_hrTimer, INFINITE);
+            return;
+        }
+    }
+    Sleep((DWORD)ms);
+}
 #else
+void sysSleep(uint32_t micros)
+{
     struct timespec req;
     req.tv_sec = micros / 1000000u;
     req.tv_nsec = (long)(micros % 1000000u) * 1000L;
     while (nanosleep(&req, &req) != 0) { /* EINTR: keep sleeping the rest */
     }
-#endif
 }
+#endif
 
 /* --- Logging ------------------------------------------------------------ */
 
@@ -139,9 +191,11 @@ static int    g_logFileTried  = 0;
 
 static void sysLogCloseFile(void)
 {
+    /* D957 R20c: flush only. Another thread may still be logging while exit()
+     * runs the atexit handlers; closing the FILE and NULLing the global under
+     * it is a use-after-free. libc closes the stream itself at process end. */
     if (g_logFile) {
-        fclose(g_logFile);
-        g_logFile = NULL;
+        fflush(g_logFile);
     }
 }
 
@@ -404,7 +458,10 @@ const char *sysGetExeDir(void)
  */
 const char *sysResolvePath(const char *path)
 {
-    static char out[1024];
+    /* D957 R23: per-thread result buffer (callers on the config, EEPROM,
+     * sidecar and converter threads used to share one). Valid until the
+     * next call on the same thread. */
+    static _Thread_local char out[1024];
 #if defined(PLATFORM_WINDOWS)
     static char exedir[1024] = "";
     if (!exedir[0]) {
@@ -423,7 +480,18 @@ const char *sysResolvePath(const char *path)
 #if defined(PLATFORM_WINDOWS)
         snprintf(out, sizeof(out), "%s\\%s", exedir, path + 3);
 #else
-        snprintf(out, sizeof(out), "./%s", path + 3);
+        {
+            /* D957 R24: the real exe dir, as documented and as on Windows. It
+             * used to be CWD-relative, so a Finder / Steam launch (CWD "/" or
+             * ~) never saw files next to the executable via "$E/". Callers
+             * list "./" themselves as the CWD fallback. */
+            static _Thread_local char pexe[1024];
+            getExeDir(pexe, sizeof(pexe));
+            if (pexe[0])
+                snprintf(out, sizeof(out), "%s/%s", pexe, path + 3);
+            else
+                snprintf(out, sizeof(out), "./%s", path + 3);
+        }
 #endif
         return out;
     }

@@ -10,8 +10,8 @@ investigation (D579). You pair two probe logs and name candidate cull
 rules. You are READ-ONLY: no edits, no builds, no game runs — bash is
 for `awk`/`sort`/`join`-style offline processing of log files only.
 
-Method (the task names the two log files, e.g. `GE_X_NOCULL=1` vs
-default with `GE_D579T=1`):
+Method (the task names the two log files, e.g. two runs that differ in one env switch, vs
+the default):
 1. Parse the E-rows (wall-visible, should-be-drawn) and C-rows
    (culled) with their x/y/w fields.
 2. Match culled C-objects to wall-visible E-objects by (x, y, w) with a

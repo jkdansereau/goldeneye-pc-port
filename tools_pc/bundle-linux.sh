@@ -76,7 +76,7 @@ DEPS_BLOCK="${DEPS_BLOCK//@EXE@/$EXE_NAME}"
 # @DECK@: the in-game settings (F10 overlay) controller-mapping guide — only
 # meaningful where Steam input mapping exists (Deck / Linux); Windows bundles
 # substitute it with nothing.
-DECK_BLOCK=$'## Steam Deck: in-game settings (options overlay)\n\nThe options overlay is fully gamepad-driven: it opens with **Select**, the\nD-pad or left stick (up/down) moves between options, **A** steps the selected\noption forward, **B** steps it back, and **Start** (or Select again) closes.\nToggles flip, resolution / MSAA / filtering cycle, sliders step in\nincrements. With a keyboard attached the same overlay is `F10` + arrows/Enter.\n\n'
+DECK_BLOCK=$'## Steam Deck: in-game settings (options overlay)\n\nThe options overlay is fully gamepad-driven: it opens with **Select**, the\nD-pad or left stick moves between options (up/down) and changes the selected\nvalue (left/right), **A** opens a page or steps the selected option, **B** goes\nback one page (and closes from the top), and **Start** (or Select again)\ncloses. With a keyboard attached the same overlay is `F10` + arrows/Enter.\n\n'
 sed -e "s|@VERSION@|${VERSION}|g" \
     -e "s|@PLATFORM@|Linux x86-64|g" \
     -e "s|@EXE@|${EXE_NAME}|g" \
@@ -95,6 +95,8 @@ cp LICENSE "$OUT/licenses/LICENSE-port-MIT.txt"
 # it exists (Debian/Ubuntu), skip silently elsewhere.
 SDL2_LIC="$(dpkg -L libsdl2-2.0-0 2>/dev/null | grep -m1 '/copyright$' || true)"
 [ -n "$SDL2_LIC" ] && [ -f "$SDL2_LIC" ] && cp "$SDL2_LIC" "$OUT/licenses/SDL2.txt"
+# No dpkg (CI's build image): ship the zlib text from the tree.
+if [ ! -f "$OUT/licenses/SDL2.txt" ]; then cp tools_pc/dist/SDL2-LICENSE.txt "$OUT/licenses/SDL2.txt"; fi
 
 # --- save converter (D492): emulator .eep <-> port .eep, stdlib-only -----
 mkdir -p "$OUT/tools"

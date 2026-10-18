@@ -145,10 +145,11 @@ static const char *const kGameplayView[] = { "Original", "Extended", NULL };   /
  * have it, but it's dropped from the menu: with VSync on (the default) it's
  * indistinguishable from 60, and with VSync off it just burns GPU time
  * re-presenting the same simulated frame -- confusing for no real benefit. */
-/* D578: 90/120/144 draw interpolated frames between the 60 Hz game frames
+/* D578: 90/120/144/165/240 draw interpolated frames between the 60 Hz game frames
  * (port/fast3d/gfx_pc.cpp); the sim rate is unchanged. */
-/* -1 = Auto: match the display refresh (60..144; the default). */
-static const int         kFpsCapSeq[] = { -1, 30, 60, 90, 120, 144 };
+/* -1 = Auto: match the display refresh (up to 240; the default). 240 is the
+ * renderer's ceiling: at most IP_SLOTS/2 = 4 presents per 60 Hz tick (libultra.c). */
+static const int         kFpsCapSeq[] = { -1, 30, 60, 90, 120, 144, 165, 240 };
 #define FPSCAP_N ((int)(sizeof(kFpsCapSeq) / sizeof(kFpsCapSeq[0])))
 
 /* Windowed-mode resolution presets. Filtered at init to those that fit the
@@ -1825,6 +1826,132 @@ static void rowAdjust(struct Row *r, int dir)
     }
 }
 
+/* ---- D963: settings-cycle regression harness ------------------------------
+ * GE_SETTINGSCYCLE=<ms since SDL init> walks every F10 value row (toggle,
+ * enum, slider, frame cap, MSAA) through rowAdjust -- the same path as a
+ * left/right press -- one step every GE_SETTINGSCYCLE_STEPMS (default 100),
+ * logs each value with the render frame number, then puts the original value
+ * back. tools_pc/settings_cycle.sh runs it on a throwaway copy of the game dir
+ * and checks: every row changed and restored, live video keys reached the
+ * render thread, no crash, clean quit, and which row any slow frame or shader
+ * rebuild followed. Window-mode rows (fullscreen) only with
+ * GE_SETTINGSCYCLE_WINDOW=1; resolution, output device, bindings and action
+ * rows are never touched. GE_SETTINGSCYCLE_QUIT=1 quits (orderly, D344) 2 s
+ * after the walk. Diagnostic only: inert unless the env var is set. */
+extern int portFramesRendered(void);
+static SDL_SpinLock s_ovLock;   /* tentative: defined with the input handler below */
+static int    s_scState = -1;        /* -1 unread, 0 off, 1 running, 2 done */
+static Uint32 s_scNext = 0, s_scStepMs = 100;
+static int    s_scWindow = 0, s_scQuit = 0;   /* _QUIT: orderly quit 2 s after the walk */
+static int    s_scRow = -1, s_scSteps = 0, s_scChanged = 0, s_scDir = 1, s_scRestore = 0;
+static double s_scOrig = 0.0, s_scPrev = 0.0;
+static int    s_scRows = 0, s_scNoChange = 0, s_scBadRestore = 0;
+
+static int scRowEligible(const struct Row *r)
+{
+    if (!r->found) return 0;
+    switch (r->kind) {
+    case ROW_TOGGLE: case ROW_SLIDER: case ROW_ENUM: case ROW_MSAA: case ROW_FPSCAP: break;
+    default: return 0;
+    }
+    if (!s_scWindow && (!strcmp(r->key, "Video.Fullscreen") || !strcmp(r->key, "Video.FullscreenMode")))
+        return 0;
+    if (!rowSchemeOk(r)) {
+        /* Hidden in the current control scheme (D516); the port re-asserts the
+         * value every poll there, so stepping it tests nothing. */
+        sysLogPrintf(LOG_INFO, "SETCYCLE skip %s (not shown in this control scheme)", r->key);
+        return 0;
+    }
+    return 1;
+}
+
+static void settingsCycleStepLocked(void)
+{
+    if (s_scState == 2) return;
+    if (s_scRow >= 0 && !s_scRestore) {
+        struct Row *r = &rows[s_scRow];
+        const int maxSteps = (r->kind == ROW_SLIDER) ? 3 : 8;
+        rowAdjust(r, s_scDir);
+        optionsAdjustCommitPending();
+        double v = rowGet(r);
+        if (v != s_scPrev) s_scChanged++;
+        /* A slider already at its top end: walk down instead. */
+        if (r->kind == ROW_SLIDER && s_scSteps == 0 && v == s_scOrig && s_scDir > 0) s_scDir = -1;
+        s_scSteps++;
+        sysLogPrintf(LOG_INFO, "SETCYCLE step %s = %g frame %d", r->key, v, portFramesRendered());
+        s_scPrev = v;
+        /* Enums / toggles stop once they wrap back to the start value. */
+        if (s_scSteps >= maxSteps || (r->kind != ROW_SLIDER && v == s_scOrig && s_scSteps > 0))
+            s_scRestore = 1;
+        return;
+    }
+    if (s_scRow >= 0 && s_scRestore) {
+        struct Row *r = &rows[s_scRow];
+        rowSet(r, s_scOrig);
+        optionsAdjustCommitPending();
+        double v = rowGet(r);
+        int ok = (v == s_scOrig);
+        s_scRows++;
+        if (!s_scChanged) s_scNoChange++;
+        if (!ok) s_scBadRestore++;
+        sysLogPrintf(ok && s_scChanged ? LOG_INFO : LOG_WARNING,
+                     "SETCYCLE row %s: changed %d of %d steps, restore %s (orig %g now %g) frame %d",
+                     r->key, s_scChanged, s_scSteps, ok ? "ok" : "FAIL", s_scOrig, v, portFramesRendered());
+        /* Settle before the next row so deferred work (the texture-filter
+         * rebuild waits VCFG_FILTER_SETTLE_MS) is logged inside this row. */
+        s_scRow = -s_scRow - 2;   /* encoded "finished row" */
+        s_scNext = SDL_GetTicks() + 4 * s_scStepMs;
+        return;
+    }
+    if (s_scRow < -1) s_scRow = -s_scRow - 2;   /* resume the walk after the finished row */
+    /* Next eligible row. */
+    int i = s_scRow + 1;
+    while (i < NUM_ROWS && !scRowEligible(&rows[i])) i++;
+    if (i >= NUM_ROWS) {
+        s_scState = 2;
+        s_scNext = SDL_GetTicks() + 2000;
+        sysLogPrintf(s_scNoChange || s_scBadRestore ? LOG_WARNING : LOG_INFO,
+                     "SETCYCLE done: %d rows, %d unchanged, %d restore failures, frame %d",
+                     s_scRows, s_scNoChange, s_scBadRestore, portFramesRendered());
+        return;
+    }
+    s_scRow = i;
+    s_scSteps = 0; s_scChanged = 0; s_scDir = 1; s_scRestore = 0;
+    s_scOrig = s_scPrev = rowGet(&rows[i]);
+    sysLogPrintf(LOG_INFO, "SETCYCLE begin %s = %g frame %d", rows[i].key, s_scOrig, portFramesRendered());
+}
+
+void optionsSettingsCycleTick(void)
+{
+    if (s_scState == 0) return;
+    if (s_scState == 2) {
+        if (s_scQuit && (Sint32)(SDL_GetTicks() - s_scNext) >= 0) {
+            s_scQuit = 0;
+            videoRequestQuit("SETCYCLE done");
+        }
+        return;
+    }
+    if (s_scState < 0) {
+        const char *e = getenv("GE_SETTINGSCYCLE");
+        if (!e || atoi(e) <= 0) { s_scState = 0; return; }
+        s_scNext = (Uint32)atoi(e);
+        const char *st = getenv("GE_SETTINGSCYCLE_STEPMS");
+        if (st && atoi(st) > 0) s_scStepMs = (Uint32)atoi(st);
+        s_scWindow = getenv("GE_SETTINGSCYCLE_WINDOW") != NULL;
+        s_scQuit = getenv("GE_SETTINGSCYCLE_QUIT") != NULL;
+        s_scState = 1;
+        sysLogPrintf(LOG_INFO, "SETCYCLE armed: start %u ms, step %u ms, window rows %s",
+                     (unsigned)s_scNext, (unsigned)s_scStepMs, s_scWindow ? "on" : "off");
+    }
+    Uint32 now = SDL_GetTicks();
+    if ((Sint32)(now - s_scNext) < 0) return;
+    s_scNext = now + s_scStepMs;
+    if (!s_inited) overlayInit();
+    SDL_AtomicLock(&s_ovLock);
+    settingsCycleStepLocked();
+    SDL_AtomicUnlock(&s_ovLock);
+}
+
 static s32 bodyWidth(const char *str);
 /* ---- PD dropdown (menuitemDropdownRender / menugfxDrawDropdownBackground) ----
  * Rows that choose one value from a list (enum, anti-aliasing, resolution,
@@ -1984,14 +2111,17 @@ static int ddGeom(s32 *x0, s32 *y0, s32 *x1, s32 *y1, int *vis)
     s32 h = v * OV_LINE + 2;
     *x1 = o.valueR + 3;
     *x0 = *x1 - w;
-    s32 H = ovH();
+    /* D646: the popup stays inside the settings box -- it used to open
+     * down over the hint/tooltip panel below the box (its limit was the
+     * screen edge, not o.bottom). */
+    s32 lo = o.titleB + 1, hi = o.bottom - 1;
     *y0 = rowY + OV_LINE;
-    if (*y0 + h > H - 4) *y0 = rowY - h;   /* no room below: open upward */
+    if (*y0 + h > hi) *y0 = rowY - h;   /* no room below: open upward */
     /* D568: no room above either (a long list on a mid-page row): keep the whole
-     * popup on screen, flush with the bottom margin. A negative top used to
+     * popup inside the box, flush with its bottom. A negative top used to
      * draw the labels above the screen while the fill wrapped down past the
      * bottom edge (an empty, misplaced box). */
-    if (*y0 < 4) *y0 = (H - 4 - h > 4) ? H - 4 - h : 4;
+    if (*y0 < lo) *y0 = (hi - h > lo) ? hi - h : lo;
     *y1 = *y0 + h;
     *vis = v;
     return 1;
@@ -2953,7 +3083,13 @@ static void valueText(int i, char *out, int n)
                 const char *fam = inputPadSourceFamilyName(s_padSeat, nm);
                 if (fam) show = fam;
             }
-            snprintf(out, n, "%s: %s", kSlotName[r->bindSlot], show);
+            {   /* D394: warn (never unbind) when another action shares this button */
+                int cf = inputPadBindingConflict(s_padSeat, inputPadActionForKey(r->key), r->bindSlot);
+                if (cf >= 0)
+                    snprintf(out, n, "%s: %s  ! also %s", kSlotName[r->bindSlot], show, inputPadActionLabel(cf));
+                else
+                    snprintf(out, n, "%s: %s", kSlotName[r->bindSlot], show);
+            }
         }
         return;
     }

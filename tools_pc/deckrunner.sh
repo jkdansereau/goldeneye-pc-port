@@ -13,7 +13,7 @@
 set -u
 Q=~/lb/queue; D=~/lb/done
 mkdir -p "$Q" "$D"
-GAME=${GE_GAMEDIR:-$HOME/ge007-v050}
+GAME=${GE_GAMEDIR:-$HOME/ge007}
 idle=0
 echo "deckrunner: up $(date)" >> ~/lb/runner.log
 while [ $idle -lt 1800 ]; do

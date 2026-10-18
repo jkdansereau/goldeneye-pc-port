@@ -30,7 +30,7 @@
 /*
  * [Debug] knobs mirroring the dev env vars. The env var always wins so
  * existing scripts (tools_pc/*.sh) are unaffected; the ini is a fallback for
- * interactive runs. GE_DETERM is design-only (D117) and has no code path, so
+ * interactive runs. GE_DETERM is env-only (D117; implemented in libultra.c), so
  * it is not mirrored.
  */
 static char dbgFrameDump[128] = "";   /* mirrors GE_PCDUMP ("lo-hi[:step]") */

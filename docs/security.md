@@ -90,7 +90,7 @@ releases installed an unpinned `pyinstaller`). What PyInstaller packages
 is in-repo, stdlib-only Python — a release is reproducible from this
 repository alone.
 
-One development-only backdoor exists in source builds: the `GE_DEBUG_UNLOCKALL`
-environment variable (`src/game/file2.c`) pre-unlocks all cheat options at boot.
-It is off unless explicitly set, changes no shipped behavior, and is documented
-here so the env-var surface stays fully accounted for.
+One development switch exists: the `GE_DEBUG_UNLOCKALL` environment variable
+(`src/game/file2.c`) pre-unlocks all cheat options at boot. It is off unless
+you set it and changes nothing otherwise. It is listed here so that every
+environment variable is accounted for.

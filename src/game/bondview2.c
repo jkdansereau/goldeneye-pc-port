@@ -7878,7 +7878,9 @@ void bondviewFrozenMoveBond(s8 stick_x, s8 stick_y, u16 buttons, u16 oldbuttons)
         return;
     }
 
-    room_pointer_tile = (struct StandTile *)0;
+#ifdef PORT
+    room_pointer_tile = (struct StandTile *)0; /* D957 R13: out param was read uninitialised if the tick left it unset */
+#endif
     bondviewFrozenCameraTick(buttons, oldbuttons, &property_pos, &property_pos2, &property_offset, &room_pointer_tile, &stan_walk_start);
     currentPlayerSetCameraMode(1);
     bondviewSetCurrentPlayerPosition(&property_pos, &property_pos2, &property_offset, room_pointer_tile, &stan_walk_start);

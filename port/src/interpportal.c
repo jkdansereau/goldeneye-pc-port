@@ -51,6 +51,7 @@
 #include "bg.h"
 #include "bondview.h"
 #include "port_math.h"
+#include "portaddr.h"
 #include "system.h"   /* D583: sysLogPrintf (Game Mode drops stderr) */
 #include "math_ceil.h"
 #include "interpportal.h"
@@ -90,6 +91,8 @@ static int rp_env(const char *name, int *cache)
 /* Frame snapshot (game thread)                                               */
 /* ------------------------------------------------------------------------- */
 
+#define IP_MAXOBJ 384
+
 typedef struct {
     const void *dl;                 /* key: the frame's display list */
     int valid;
@@ -127,12 +130,37 @@ typedef struct {
     int ndrawn;
     s32 d_room[RP_MAXDRAWN];
     bbox2d d_bbox[RP_MAXDRAWN];
+
+    /* D954: the two projections the frame loads, as the game built them
+     * (fixed-point Mtx words, the layout gfx_sp_matrix decodes): projmatrix =
+     * plain perspective (props, chrs, effects: camera in their modelviews),
+     * field_10E0 = perspective * lookat (rooms). Captured even when the portal
+     * replay is off; cam_ok = 0 for split-screen or a missing matrix. */
+    int cam_ok;
+    s32 cam_proj[16];
+    s32 cam_room[16];
+
+    /* D955: on-screen model instances (only when cam_ok). */
+    int obj_n;
+    uintptr_t obj_pool_lo, obj_pool_hi;   /* D958: the pool half the instances were validated against */
+    IpObjInst obj[IP_MAXOBJ];
+    float origin[3];
+    unsigned obj_serial;
+    unsigned obj_seq;                     /* D958: seqlock over cam_* / obj*: odd while the game thread writes */
+    unsigned snap_seq;                    /* D965 (P5): seqlock over the portal part (dl .. d_bbox) */
 } IpSnap;
+
+/* D965 (P5): the portal part of a slot is everything before cam_ok; the
+ * render thread replays from a private copy of it (interpPortalPassBegin). */
+#define IP_SNAP_PORTAL_BYTES __builtin_offsetof(IpSnap, cam_ok)   /* the N64 include path shadows <stddef.h> */
 
 static IpSnap s_ring[RP_SLOTS];
 static int s_ringNext;
 static const IpSnap *S;             /* snapshot of the frame being drawn (render thread) */
+static IpSnap s_snapCopy;           /* D965: render-thread copy of S's portal part */
+static const IpSnap *SC;            /* D954: same frame, camera matrices (valid or not for the replay) */
 static unsigned s_snapSerial;
+static unsigned s_objSerial;        /* D955: one per sent frame (cam snapshot) */
 
 typedef struct IpSchedTask {        /* mirror of OSScTask (src/sched.h) up to `list` */
     void *next;
@@ -142,7 +170,189 @@ typedef struct IpSchedTask {        /* mirror of OSScTask (src/sched.h) up to `l
     OSTask list;
 } IpSchedTask;
 
+extern s32 getPlayerCount(void);
+extern PropRecord *g_OnScreenPropList[];
+extern u8 *g_VtxBuffers[3];
+extern u8 g_GfxActiveBufferIndex;
+
+/* D956: this frame's half of the vtx/matrix pool (dyn.c). boss.c swaps the
+ * halves before it sends the task, so the frame just built used the other. */
+static uintptr_t s_objPoolLo, s_objPoolHi;
+
+/* D955: add one model instance to the snapshot. */
+static void ip_obj_add(IpSnap *s, Model *m, PropRecord *prop, int group, int group_is_rigid)
+{
+    IpObjInst *o;
+    uintptr_t rp;
+    int i;
+    if (m == NULL || m->render_pos == NULL || m->obj == NULL || m->obj->numMatrices <= 0) {
+        return;
+    }
+    /* D956: render_pos is only written when the model is drawn; an on-screen
+     * prop that was not drawn this frame (Surface 1's exit fade) keeps stale
+     * slot contents, which the renderer would read as matrices (Deck crash,
+     * address = float bits). Keep only blocks inside this frame's half. */
+    rp = (uintptr_t) m->render_pos;
+    /* D958: overflow-safe; `rp + n * sizeof(Mtx) > hi` wrapped for rp = -1 and
+     * let it through (Windows crash reading -1 in gfx_decode_mtx_words). */
+    if (rp < s_objPoolLo || rp >= s_objPoolHi ||
+        (s_objPoolHi - rp) / sizeof(Mtx) < (uintptr_t) m->obj->numMatrices) {
+        static int warned = 0;
+        if (!warned && (rp < s_objPoolLo - 0x100000u || rp >= s_objPoolHi + 0x100000u)) {
+            warned = 1;   /* far outside the pool: name the source once */
+            sysLogPrintf(LOG_WARNING, "D958: prop type %d model %p obj %p render_pos %p outside the pool %p..%p",
+                         prop->type, (void *) m, (void *) m->obj, (void *) rp, (void *) s_objPoolLo, (void *) s_objPoolHi);
+        }
+        return;
+    }
+    for (i = 0; i < s->obj_n; i++) {
+        if (s->obj[i].model == m) { return; }     /* already listed (a child drawn on its own too) */
+    }
+    if (s->obj_n >= IP_MAXOBJ) {
+        static int warned = 0;   /* D957 Q5: the tail is dropped (drawn exact); say so once */
+        if (!warned) { warned = 1; sysLogPrintf(LOG_WARNING, "D955: more than %d on-screen model instances; the rest draw without blending", IP_MAXOBJ); }
+        return;
+    }
+    o = &s->obj[s->obj_n];   /* D958: filled first, counted after */
+    o->render_pos = m->render_pos;
+    o->model = m;
+    o->modelobj = m->obj;
+    o->nmtx = m->obj->numMatrices;
+    o->group = group;
+    o->type = prop->type;
+    o->rigid = (prop->type == PROP_TYPE_OBJ || prop->type == PROP_TYPE_DOOR || prop->type == PROP_TYPE_WEAPON) && group_is_rigid;
+    o->pos[0] = prop->pos.f[0];
+    o->pos[1] = prop->pos.f[1];
+    o->pos[2] = prop->pos.f[2];
+    s->obj_n++;
+}
+
+/* D955: props attached to `prop` (prop->child chain, e.g. objects carried
+ * by an object or chr), into the same group; two levels deep. */
+static void ip_obj_children(IpSnap *s, PropRecord *prop, int group, int depth)
+{
+    PropRecord *c;
+    if (depth > 2) { return; }
+    int guard = 0;
+    /* D957 R1: the list is newest-first through ->prev (porting-notes D48);
+     * `guard` bounds a corrupt chain. */
+    for (c = prop->child; c != NULL && guard < 64; c = c->prev, guard++) {
+        if ((c->type == PROP_TYPE_OBJ || c->type == PROP_TYPE_WEAPON || c->type == PROP_TYPE_DOOR) && c->obj != NULL) {
+            ip_obj_add(s, c->obj->model, c, group, 0);
+        }
+        ip_obj_children(s, c, group, depth + 1);
+    }
+}
+
+/* D955: the frame's on-screen props, as the render step left them. CHRs bring
+ * their held weapons and hat (one group); OBJ/WEAPON/DOOR are their own group.
+ * Explosions, smoke and the viewer are left out (geometry rebuilt every tick),
+ * and so are doors whose vertices the CPU resizes for the tick (the same test
+ * as propobj.c's CLIP_TO_BBOX / eye / iris door branch): drawn exact. */
+static void ip_snapshot_objs(IpSnap *s)
+{
+    int i, k, group = 0;
+    struct player *p = g_CurrentPlayer;
+    const int half = g_GfxActiveBufferIndex ^ 1;
+    s->obj_n = 0;
+    s_objPoolLo = (uintptr_t) g_VtxBuffers[half];
+    s_objPoolHi = (uintptr_t) g_VtxBuffers[half + 1];
+    s->obj_pool_lo = s_objPoolLo;
+    s->obj_pool_hi = s_objPoolHi;
+    {   /* D957 R11: the PORT_N64PTR / u32 pointer fields in bondview2.c assume the
+         * vtx/matrix pool lies in the 32-bit window (D500 puts it at 0x70xxxxxx);
+         * say so once if a platform ever breaks that. */
+        static int warned = 0;
+        if (!warned && ((s_objPoolLo - (uintptr_t) PORT_ADDR_BASE) >= (uintptr_t) PORT_ADDR_WINDOW ||
+                        (s_objPoolHi - (uintptr_t) PORT_ADDR_BASE) > (uintptr_t) PORT_ADDR_WINDOW || s_objPoolLo > s_objPoolHi)) {
+            warned = 1;
+            sysLogPrintf(LOG_WARNING, "D957: vtx pool %p..%p is outside the N64 address window", (void *) s_objPoolLo, (void *) s_objPoolHi);
+        }
+    }
+    s->origin[0] = p->current_model_pos.f[0];
+    s->origin[1] = p->current_model_pos.f[1];
+    s->origin[2] = p->current_model_pos.f[2];
+    for (i = 0; i < 800 && g_OnScreenPropList[i] != NULL; i++) {
+        PropRecord *prop = g_OnScreenPropList[i];
+        group++;
+        if (prop->type == PROP_TYPE_CHR && prop->chr != NULL) {
+            ChrRecord *chr = prop->chr;
+            ip_obj_add(s, chr->model, prop, group, 0);
+            for (k = 0; k < 2; k++) {
+                PropRecord *w = chr->weapons_held[k];
+                if (w != NULL && w->obj != NULL) { ip_obj_add(s, w->obj->model, w, group, 0); }
+            }
+            if (chr->handle_positiondata_hat != NULL && chr->handle_positiondata_hat->obj != NULL) {
+                ip_obj_add(s, chr->handle_positiondata_hat->obj->model, chr->handle_positiondata_hat, group, 0);
+            }
+            ip_obj_children(s, prop, group, 0);
+        } else if ((prop->type == PROP_TYPE_OBJ || prop->type == PROP_TYPE_WEAPON || prop->type == PROP_TYPE_DOOR) &&
+                   prop->obj != NULL) {
+            ObjectRecord *obj = prop->obj;
+            if (prop->type == PROP_TYPE_DOOR) {
+                DoorRecord *door = (DoorRecord *) obj;
+                if ((door->doorFlags & DOORFLAG_CLIP_TO_BBOX) || door->doorType == DOORTYPE_EYE ||
+                    door->doorType == DOORTYPE_IRIS) {
+                    continue;
+                }
+            }
+            ip_obj_add(s, obj->model, prop, group, 1);
+            ip_obj_children(s, prop, group, 0);
+        }
+    }
+}
+
+/* D958: render-thread readers of cam_* / obj* go through this seqlock; the
+ * slot can be rewritten (same display list again) while a late interpolated
+ * tick still reads it. */
+static void ip_snapshot_cam_body(IpSnap *s, const void *dl);
+static void ip_snapshot_cam(IpSnap *s, const void *dl)
+{
+    __atomic_store_n(&s->obj_seq, s->obj_seq + 1, __ATOMIC_RELAXED);   /* odd */
+    __atomic_thread_fence(__ATOMIC_RELEASE);
+    ip_snapshot_cam_body(s, dl);
+    __atomic_store_n(&s->obj_seq, s->obj_seq + 1, __ATOMIC_RELEASE);   /* even */
+}
+
+/* D954: game thread, with the frame's graphics task. */
+static void ip_snapshot_cam_body(IpSnap *s, const void *dl)
+{
+    struct player *p = g_CurrentPlayer;
+    _Static_assert(sizeof(Mtx) == sizeof(s->cam_proj), "D954: Mtx must be 16 fixed-point words");
+    s->dl = dl;
+    s->cam_ok = 0;
+    s->obj_n = 0;
+    s->obj_serial = ++s_objSerial;
+    if (p == NULL || p->projmatrix == NULL || p->field_10E0 == NULL || getPlayerCount() != 1) {
+        return;
+    }
+    /* D957 R4: both blocks must lie in the vtx/matrix pool; on frames that did
+     * not render the world they are stale (the renderer also checks finiteness). */
+    if ((uintptr_t) p->projmatrix < (uintptr_t) g_VtxBuffers[0] ||
+        (uintptr_t) p->projmatrix + sizeof(s->cam_proj) > (uintptr_t) g_VtxBuffers[2] ||
+        (uintptr_t) p->field_10E0 < (uintptr_t) g_VtxBuffers[0] ||
+        (uintptr_t) p->field_10E0 + sizeof(s->cam_room) > (uintptr_t) g_VtxBuffers[2]) {
+        return;
+    }
+    memcpy(s->cam_proj, p->projmatrix, sizeof(s->cam_proj));
+    memcpy(s->cam_room, p->field_10E0, sizeof(s->cam_room));
+    s->cam_ok = 1;
+    ip_snapshot_objs(s);
+}
+
+static void ip_snapshot_body(IpSnap *s, const void *dl);
+/* D965 (P5): same seqlock as D958's ip_snapshot_cam, over the portal part:
+ * the slot is rewritten when the same display list comes back while a late
+ * interpolated pass may still be replaying it. */
 static void ip_snapshot(IpSnap *s, const void *dl)
+{
+    __atomic_store_n(&s->snap_seq, s->snap_seq + 1, __ATOMIC_RELAXED);   /* odd */
+    __atomic_thread_fence(__ATOMIC_RELEASE);
+    ip_snapshot_body(s, dl);
+    __atomic_store_n(&s->snap_seq, s->snap_seq + 1, __ATOMIC_RELEASE);   /* even */
+}
+
+static void ip_snapshot_body(IpSnap *s, const void *dl)
 {
     struct player *p = g_CurrentPlayer;
     int i, n;
@@ -223,7 +433,76 @@ void interpPortalOnSend(void *mq, void *msg)
         i = s_ringNext;
         s_ringNext = (s_ringNext + 1) % RP_SLOTS;
     }
+    ip_snapshot_cam(&s_ring[i], (const void *) t->list.t.data_ptr);   /* D954 */
+    if (rp_env("GE_INTERPPORTAL_OFF", &env_off)) {
+        s_ring[i].valid = 0;
+        return;
+    }
     ip_snapshot(&s_ring[i], (const void *) t->list.t.data_ptr);
+}
+
+/* D955: the frame's on-screen model instances (see IpSnap.obj). */
+int interpPortalObjInstances(const IpObjInst **out, float origin[3], unsigned *serial)
+{
+    /* D958: the render thread must not trust the live ring slot (the game thread
+     * can rewrite it); copy under the seqlock and re-validate every block against
+     * the pool half (the Windows crash read render_pos = -1, which the old
+     * overflowing gate in ip_obj_add let through). */
+    static IpObjInst s_copy[IP_MAXOBJ];
+    const IpSnap *sc = SC;
+    unsigned ser, seq;
+    int n, i, k = 0;
+    uintptr_t lo, hi;
+    if (sc == NULL) {
+        return 0;
+    }
+    seq = __atomic_load_n(&sc->obj_seq, __ATOMIC_ACQUIRE);
+    if (seq & 1u) {
+        return 0;
+    }
+    ser = sc->obj_serial;
+    n = sc->obj_n;
+    lo = sc->obj_pool_lo;
+    hi = sc->obj_pool_hi;
+    if (!sc->cam_ok || n <= 0 || n > IP_MAXOBJ || lo == 0 || lo >= hi) {
+        return 0;
+    }
+    memcpy(s_copy, sc->obj, (size_t) n * sizeof(IpObjInst));
+    origin[0] = sc->origin[0];
+    origin[1] = sc->origin[1];
+    origin[2] = sc->origin[2];
+    __atomic_thread_fence(__ATOMIC_ACQUIRE);
+    if (__atomic_load_n(&sc->obj_seq, __ATOMIC_RELAXED) != seq) {
+        return 0;
+    }
+    for (i = 0; i < n; i++) {
+        const uintptr_t rp = (uintptr_t) s_copy[i].render_pos;
+        if (s_copy[i].nmtx <= 0 || rp < lo || rp >= hi || (hi - rp) / sizeof(Mtx) < (uintptr_t) s_copy[i].nmtx) {
+            continue;
+        }
+        s_copy[k++] = s_copy[i];
+    }
+    *out = s_copy;
+    *serial = ser;
+    return k;
+}
+
+/* D954: the frame's two projections (see IpSnap.cam_*); 0 when unavailable. */
+int interpPortalCamMatrices(int32_t proj[16], int32_t room[16])
+{
+    const IpSnap *sc = SC;
+    unsigned seq;
+    if (sc == NULL) {
+        return 0;
+    }
+    seq = __atomic_load_n(&sc->obj_seq, __ATOMIC_ACQUIRE);   /* D958: see ip_snapshot_cam */
+    if ((seq & 1u) || !sc->cam_ok) {
+        return 0;
+    }
+    memcpy(proj, sc->cam_proj, sizeof(sc->cam_proj));
+    memcpy(room, sc->cam_room, sizeof(sc->cam_room));
+    __atomic_thread_fence(__ATOMIC_ACQUIRE);
+    return __atomic_load_n(&sc->obj_seq, __ATOMIC_RELAXED) == seq;
 }
 
 /* ------------------------------------------------------------------------- */
@@ -1045,8 +1324,24 @@ void interpPortalPassBegin(const void *dl)
 {
     int i;
     S = NULL;
+    SC = NULL;
     for (i = 0; i < RP_SLOTS; i++) {
-        if (s_ring[i].valid && s_ring[i].dl == dl) { S = &s_ring[i]; break; }
+        const IpSnap *src = &s_ring[i];
+        unsigned seq;
+        if (!src->valid || src->dl != dl) { continue; }
+        /* D965 (P5): replay from a consistent private copy; a slot being
+         * rewritten right now counts as no snapshot for this pass. */
+        seq = __atomic_load_n(&src->snap_seq, __ATOMIC_ACQUIRE);
+        if (seq & 1) { break; }
+        memcpy(&s_snapCopy, src, IP_SNAP_PORTAL_BYTES);
+        __atomic_thread_fence(__ATOMIC_ACQUIRE);
+        if (__atomic_load_n(&src->snap_seq, __ATOMIC_RELAXED) == seq && s_snapCopy.valid && s_snapCopy.dl == dl) {
+            S = &s_snapCopy;
+        }
+        break;
+    }
+    for (i = 0; i < RP_SLOTS; i++) {
+        if (s_ring[i].cam_ok && s_ring[i].dl == dl) { SC = &s_ring[i]; break; }
     }
     s_world_have = 0;
     s_non_have = 0;
@@ -1312,7 +1607,7 @@ int interpPortalScissor(uint32_t seg14, float rl, float rt, float rr, float rb,
     if (*or_ <= *ol || *ob <= *ot) { s_cnt_unreached++; return 2; }
     s_cnt_replace++;
     if ((s_cnt_replace % 4000) == 1) {
-        fprintf(stderr, "D578 PORTAL stats: replaced=%u replays=%u fullview=%u gatefail=%u noroom=%u unreached=%u nocam=%u nosnap=%u\n",
+        sysLogPrintf(LOG_NOTE, "D578 PORTAL stats: replaced=%u replays=%u fullview=%u gatefail=%u noroom=%u unreached=%u nocam=%u nosnap=%u",
                 s_cnt_replace, s_cnt_replays, s_cnt_fullview, s_cnt_gatefail, s_cnt_noroom, s_cnt_unreached, s_cnt_nocam, s_cnt_nosnap);
     }
     return 1;

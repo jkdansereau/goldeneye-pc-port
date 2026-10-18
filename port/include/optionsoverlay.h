@@ -49,6 +49,10 @@ int optionsOverlayMouseActive(void);
 /* Called from inputComputePad(0) while open: reads SDL keyboard edges and
  * drives the cursor / value adjustments. */
 void optionsOverlayHandleInput(void);
+/* D963: GE_SETTINGSCYCLE=<start ms> regression harness: steps every F10 value
+ * row through the real rowAdjust path, logs each value and restores it.
+ * Game thread (controller poll); inert unless the env var is set. */
+void optionsSettingsCycleTick(void);
 
 /* Mouse-wheel notch -> move the selection (host event pump). */
 void optionsOverlayScroll(int dir);

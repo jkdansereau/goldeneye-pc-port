@@ -26,8 +26,11 @@ extern void musicTrack1ApplySeqpVol(u16 volume);
 extern u16 musicTrack1GetVolume(void);
 extern u16 get_mTrack2Vol(void);
 extern void fileBuildWriteNewSave(u32 folder);
+extern s32 fileGetSaveFlagDoReset_any_folder(void);
 extern void set_cur_player_look_vertical_inverted(u32 value);
 extern int inputControlScheme(void);   /* D513: 0 Modern, 1 Original */
+extern int inputPadLookInvert(void);   /* D645 */
+extern void inputSetPadLookInvert(int v);
 extern void cur_player_set_aim_control(u32 value);
 extern void cur_player_set_lookahead(u32 value);
 extern void cur_player_set_sight_onscreen_control(u32 value);
@@ -638,6 +641,21 @@ void watchSettingsGameTick(void)
     if (stageActive() && g_CurrentPlayer && inputControlScheme() == 0 &&
         get_cur_player_look_vertical_inverted() != 0)
         set_cur_player_look_vertical_inverted(0);
+    /* D645 (#145): in Original the F10 "Invert look" row and the watch
+     * "Look up/down" row are one setting. Whichever changed since the last
+     * tick wins; the game then applies it natively (C-buttons and the
+     * aim-mode stick), as on the N64. */
+    static int lastRow = -1, lastGame = -1;
+    if (!stageActive()) lastRow = -1;   /* re-sync on each stage entry */
+    if (stageActive() && g_CurrentPlayer && inputControlScheme() == 1) {
+        int row = inputPadLookInvert(), game = get_cur_player_look_vertical_inverted() ? 1 : 0;
+        if (lastRow < 0) {   /* stage entry: the F10 row (edited in the front end) wins */
+            if (row != game) set_cur_player_look_vertical_inverted(row);
+        } else if (row != lastRow && row != game) set_cur_player_look_vertical_inverted(row);
+        else if (game != lastGame && game != row) inputSetPadLookInvert(game);
+        lastRow = inputPadLookInvert();
+        lastGame = get_cur_player_look_vertical_inverted() ? 1 : 0;
+    }
 
     if (!stageActive() || !g_CurrentPlayer) {
         wsStageWasActive = 0;
@@ -653,7 +671,13 @@ void watchSettingsGameTick(void)
          * and default to it. (D442 removed the old boot-time BLANKSAVEDATA
          * patch, so a fresh eeprom does reach this.)
          * frontFolder() re-checks, so an explicit chooser pick is respected. */
-        if (!stageActive() && frontFolder() < FOLDER1) {
+        /* D965 (P6): saves[] is only read from the EEPROM by the legal
+         * screen's fileValidateSaves(); before that it is all zero (no folder
+         * valid, none flagged for reset) and the build below can do nothing
+         * ("unavailable"). After the read every invalid folder carries the
+         * reset flag, which is also what fileBuildWriteNewSave() needs, so
+         * wait for it instead of spending the one-shot early. */
+        if (!stageActive() && frontFolder() < FOLDER1 && fileGetSaveFlagDoReset_any_folder() >= 0) {
             static int wsAutoInitTried = 0;
             if (!wsAutoInitTried) {
                 wsAutoInitTried = 1;
