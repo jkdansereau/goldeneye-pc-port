@@ -40,6 +40,22 @@ rm -rf "$OUT"
 mkdir -p "$OUT/licenses"
 cp "$EXE" "$OUT/"
 
+# --- sibling-region executables -----------------------------------------
+# port/src/romdata.c relaunches the exe matching the ROM the user actually has
+# (region re-exec guard), so shipping all three region builds makes a single
+# bundle work for US/PAL/JP ROMs. CI builds all three into build-pc/; a local
+# bundle only has the region it built, and the rest are skipped with a message.
+SIBLING_EXES=()
+for sib in build-pc/ge007.pal.x86_64.exe build-pc/ge007.jpn.x86_64.exe; do
+  if [ -f "$sib" ]; then
+    cp "$sib" "$OUT/"
+    SIBLING_EXES+=("$sib")
+    echo "    + $(basename "$sib") (region re-exec)"
+  else
+    echo "    . $(basename "$sib") not built — skipped (run ./build-pc.sh pal-final / jpn-final to include it)"
+  fi
+done
+
 # --- runtime DLLs ---------------------------------------------------------
 # Explicit allowlist; the closure check below fails the build if the exe needs
 # a MinGW DLL that is not on this list.
@@ -63,12 +79,16 @@ done
 # --- verify the dependency closure --------------------------------------
 missing=0
 if command -v ldd >/dev/null 2>&1; then
-  while read -r name _ path _; do
-    case "$path" in
-      "$MINGW"/*|*/mingw64/*)
-        [ -f "$OUT/$name" ] || { echo "    MISSING: $name  ($path)" >&2; missing=1; } ;;
-    esac
-  done < <(ldd "$EXE")
+  # Every exe in the bundle (main + region siblings) must find its MinGW DLLs
+  # from the ones copied above.
+  for ex in "$EXE" ${SIBLING_EXES[@]+"${SIBLING_EXES[@]}"}; do
+    while read -r name _ path _; do
+      case "$path" in
+        "$MINGW"/*|*/mingw64/*)
+          [ -f "$OUT/$name" ] || { echo "    MISSING: $name  ($path)" >&2; missing=1; } ;;
+      esac
+    done < <(ldd "$ex")
+  done
 else
   echo "    (ldd unavailable — skipping closure check)"
 fi

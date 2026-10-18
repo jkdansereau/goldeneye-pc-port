@@ -63,6 +63,30 @@ case "$RESOLVED" in
   *) echo "error: bundled libSDL2 is not picked up via \$ORIGIN (ldd -> ${RESOLVED:-nothing})" >&2; exit 1 ;;
 esac
 
+# --- sibling-region executables ------------------------------------------
+# port/src/romdata.c relaunches the exe matching the ROM the user actually has
+# (region re-exec guard), so a bundle carrying all three region builds works
+# for US/PAL/JP ROMs. CI builds pal-final/jpn-final into build-linux-pal/ and
+# build-linux-jpn/ (see .github/workflows/ci.yml); a local build-pc/ tree is
+# also accepted. Each gets the same $ORIGIN rpath so the bundled libSDL2 is
+# found.
+for cand in build-linux-pal/ge007.pal.x86_64 build-pc/ge007.pal.x86_64 \
+            build-linux-jpn/ge007.jpn.x86_64 build-pc/ge007.jpn.x86_64; do
+  sibname="$(basename "$cand")"
+  if [ -f "$cand" ] && [ -x "$cand" ] && [[ "$cand" != *.exe ]] && [ ! -f "$OUT/$sibname" ]; then
+    cp "$cand" "$OUT/"
+    chmod +x "$OUT/$sibname"
+    patchelf --set-rpath '$ORIGIN' "$OUT/$sibname"
+    sibres="$(ldd "$OUT/$sibname" | awk '/libSDL2/ {print $3; exit}')"
+    case "$sibres" in
+      "$OUT"/*|"$REPO_ROOT/$OUT"/*) echo "    + $sibname (region re-exec; bundled libSDL2)" ;;
+      *) echo "    WARNING: $sibname does not pick up the bundled libSDL2 via \$ORIGIN (ldd -> ${sibres:-nothing})" >&2 ;;
+    esac
+  else
+    echo "    . $sibname not built — skipped (build pal-final / jpn-final to include it)"
+  fi
+done
+
 # --- report the remaining dynamic-library needs (system-provided) ------
 if command -v ldd >/dev/null 2>&1; then
   echo "    remaining system dependencies (zlib / libGL / libc — preinstalled on desktop distros and SteamOS):"

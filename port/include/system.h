@@ -65,6 +65,10 @@ const char *sysGetExeDir(void);
 
 /* Store the host argv (call once from main). */
 void sysSetArgs(int argc, char **argv);
+/* Raw command line: argc, and argv[i] (NULL out of range). Used by the region
+ * re-exec guard to relaunch the sibling-region exe with the same args. */
+int          sysArgCount(void);
+const char  *sysArgAt(int i);
 /* D443: relaunch this executable (same argv/cwd); atexit-time only. 0 = ok. */
 int  sysRelaunchSelf(void);
 /* Nonzero if the given argument (e.g. "--debug-gl") was passed. */

@@ -503,6 +503,7 @@ D973,FIXED,port C called functions with no declaration:,FIXED 2026-10-18 (port l
 D974,FIXED,Alt-tab haze / launch feels bad until an alt-tab (P17):,FIXED 2026-10-18 (port layer; dam PASS; maintainer alt-tab A/B owed)
 D975,OPEN,#157: v0.5.0 Windows window stays black when launched with no console (Explorer/shortcut); works with stdout/stderr redirected (reporter:,OPEN 2026-10-18 (not reproduced; Windows 11 box needed)
 D977,FIXED,"Mod management, first slice:",FIXED 2026-10-18 (port layer; missing-mod fallback run-checked; real-mod pick by the maintainer owed)
+D978,FIXED,A wrong-region exe now hands off to the right one:,BUILT + RUN-VERIFIED 2026-10-18 (Windows:
 D630,FIXED,HD-pack stutter in Dam:,FIXED 2026-10-10 (feat/texpack-perf):
 D631,FIXED,HD-pack picture join:,BUILT 2026-10-10 (feat/texpack-perf):
 D634,OPEN,Title-screen attract demo plays 2-3x too fast:,"FIX BUILT 2026-10-10, re-applied onto main 2026-10-18 (Rule 2 approved, D155 class); maintainer check vs 1964 owed"

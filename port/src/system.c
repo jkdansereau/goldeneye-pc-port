@@ -332,6 +332,21 @@ void sysSetArgs(int argc, char **argv)
     g_argv = argv;
 }
 
+/* The raw command line, for relaunching another executable with the same
+ * arguments (the region re-exec guard in romdata.c). 0 when main never
+ * registered args. */
+int sysArgCount(void)
+{
+    return g_argc;
+}
+
+const char *sysArgAt(int i)
+{
+    if (i < 0 || i >= g_argc || !g_argv)
+        return NULL;
+    return g_argv[i];
+}
+
 /* D443: relaunch this executable with the original argv (same cwd -- a child
  * inherits it). Called ONLY from the atexit handler, i.e. after the D344
  * orderly quit has parked the render thread and the config/eeprom are saved.

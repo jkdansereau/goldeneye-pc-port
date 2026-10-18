@@ -489,6 +489,18 @@ jobs:
       - name: ABI warning ratchet (D441)
         run: python tools_pc/abi_ratchet.py build-pc
 
+      # Region coverage: the PAL and JP executables ship in the bundle so the
+      # region re-exec guard (port/src/romdata.c) can hand off to the exe that
+      # matches the user's ROM. Same three regions as the Linux job; build-pc.sh
+      # configures + builds into build-pc/, where bundle-win.sh picks them up.
+      # Runs after the ratchet, which re-runs build-pc/compile_commands.json
+      # (the ntsc configuration).
+      - name: Build (pal-final)
+        run: ./build-pc.sh pal-final
+
+      - name: Build (jpn-final)
+        run: ./build-pc.sh jpn-final
+
       - name: ccache stats
         run: ccache -s
 
