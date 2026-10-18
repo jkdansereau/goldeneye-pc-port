@@ -922,6 +922,7 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D991 | **M4 `modconfig.txt` data core: a mod-authored Dab-grammar file lets a mod override per-weapon `WeaponStats` fields (`weapon <ITEM> { field value … }`) + per-ammo `MaxAmmo` (`ammo <TYPE> { max N }`) — `modprepare.py --modconfig` parses it into a `modconfig` section of `mod.json`, `rommod.c` writes it into the game's own tables at obInit; no section → nothing written → vanilla byte-identical.** `pickupqty`/`damage`/`unlocks` are Rule-2 hooks (owed after the data core); full `## D991` | DONE 2026-10-18 (build-verified: 3-region build + dam PASS 0.40125 + parser unit test + positive end-to-end `modconfig applied (1 weapon, 1 ammo)`); Rule-2 hooks (pickupqty/damage/unlocks) + in-game feel check owed |
 | D992 | **M4 Rule-2 gameplay hooks: a mod's `modconfig.txt` can also override the global damage multipliers (`damage { global N }` → x `g_AiDamageModifier`/`g_AutogunDamageScalar`), the per-ammo-type pickup qty (`pickupqty { <ammoType> <qty> … }`), and unlock everything (`unlocks { all }` → the existing D257/D442 `portAllUnlocked` flag). `#ifdef PORT` query-time hooks in `src/game/lv.c` (damage) + `src/game/propobj.c` (pickup), applied from `rommod.c` (`unlocks` reuses D442); all inert by default (1.0 / not-set / off) and forced off by the Original N64 preset (`videoPresetIsActive(N64)`) — the M4 pre-approved Rule-2 class (no per-hook sign-off).** `## D992` | DONE 2026-10-18 (build-verified: 3-region build + dam PASS 0.40125 + parser unit test + positive end-to-end `damage x2.00, 2 pickupqty` + `unlocks enabled (All unlocked)`); in-game feel check owed |
 | D993 | **M4 config-only import + the shipped example mod: a `modconfig.txt`-only mod with no ROM bytes — `modprepare.py --config-only --modconfig <path>` writes a minimal `mod.json` (`rom_size:0`, no file rows, no sidecars, the `modconfig` section) and `rommod.c` accepts it at load (a zero-size image is fine with no content rows). Ships `tools_pc/mods-example/modconfig.txt` (a tasteful M16 / rifle-ammo / damage retune, grammar in comments) + a README Modding subsection; the by-eye feel-check artifact.** `## D993` | DONE 2026-10-18 (build-verified: 3-region build + config-only import + runtime smoke test `modconfig applied (1 weapon, 1 ammo) / hooks (damage x1.25, 2 pickupqty)` + dam PASS 0.40125); in-game feel check owed |
+| D994 | **The M4 `modconfig` feel check was never a port bug: the test and example configs named the wrong ids.** The Dam spawn gun is item 5 (`ITEM_WPPKSIL`), not item 4 (`ITEM_WPPK`), and `AMMOTYPE` starts at `AMMO_NONE`=0 so 9mm is 1 and rifle 3 — the shipped example carried that off-by-one in its documented table *and* its values. Proof the data core reaches the live fire path: `weapon 5 { magSize 3 }` makes the Dam spawn magazine read 3 instead of 7 (a magazine *above* vanilla cannot show until the player carries that much ammo: `mag = min(carried + mag, MagSize)`). Clobber hypothesis ruled out (`WeaponStats` are plain writable statics; the one-shot `s_patched` guard is correct). Fix is tooling + docs only: `modprepare.py` resolves symbolic ids from tables generated out of `src/bondconstants.h` (`tools_pc/gen_modconfig_ids.py`), echoes every resolved id, and warns on the enum zero slot / out-of-enum ids; corrected example + README + porting-notes §D57.** `## D994` | FIXED 2026-10-18 (3-region build off the diagnostic-free tree + dam PASS 0.338125 + corrected-example import/runtime smoke + bad-id corpus + `gen_modconfig_ids.py --check` clean); no port or game-code change |
 | D630 | **HD-pack stutter in Dam: `import_texture` fetched (and, if evicted, re-decoded) the pack PNG *before* the GL texture-cache lookup, so a texture still resident on the GPU was re-decoded on every import after its CPU copy was evicted - 130 decodes of ~47 files, 82 evictions, worst frame 3.5 s** - ROADMAP #100; `port/src/texpack.c`, `port/include/texpack.h`, `port/fast3d/gfx_pc.cpp`; full `## D630` entry at file tail | FIXED 2026-10-10 (`feat/texpack-perf`): key-only `texpackLookup` before the cache lookup, pixels fetched on a miss; per-file LRU over the 512 MiB budget replaces the 128-slot FIFO; decode-side cap `GE_TEXPACK_MAXDIM` (default 2048, 2x2 alpha-weighted box halving). plus a quadratic IDAT realloc in `pngread.c`, an offline cap (`tools_pc/texpack/pack_cap.py`, `gehd_build.py --maxdim`), and the D615 Fix-1 CI check testing only palette entries the texels use (11 opaque Dam textures incl. the spawn gate had fallen back to vanilla). Dam spawn, 900 frames: 37 decodes, 0 evictions, 0 vanilla fallbacks, worst file 97 ms, worst frame 0.6 s (was 860 ms / 3.5 s). Async/pre-warm decode only if play still hitches |
 | D631 | **HD-pack picture join: the pack art is a repaint at a shifted tile phase (and often featureless grunge), so pixel-aligned NCC finds the exact-CRC answer only 42 % of the time; circular-shift NCC on grey + gradients plus colour statistics reaches 62 % over all ROM textures, 68-79 % level-scoped, and a calibrated pre-select tier is ~97 % right** - ROADMAP #100; `tools_pc/texpack/pack_match.py` (run / apply / calibrate); full `## D631` entry at file tail | BUILT 2026-10-10 (`feat/texpack-perf`): per-level questionnaire with confident matches pre-selected, answer code -> join rows + capped pack PNGs + labels file, `calibrate` refits on all labels. Whole pack: 195 cards (23 pre-selected) in 51 s. Tooling merged from the stale `feature/texpack` worktree (decode-fixed renderer, 125/125 renders pixel-identical) |
 | D634 | **Title-screen attract demo plays 2-3x too fast: a replay feeds each frame's *recorded* tick count (2-3 on the N64) into `updateFrameCounters`, but nothing holds the frame that long on the PC - on the console the drawing time did** - `src/game/frametiming.c` (#ifdef PORT, D155 timing-compensation class), `port/src/libultra.c`; full `## D634` entry at file tail | FIX BUILT 2026-10-10, re-applied onto `main` 2026-10-18 (Rule 2 approved, D155 class); maintainer check vs 1964 owed |
@@ -23219,3 +23220,82 @@ Of the 38 non-empty `setups.names` slots, **25 have no *solo* setup file**: 7 ar
 - **dam gate PASS** (`verify.sh dam`: `frames=3 worst_cell=0.40125`, exit 0): the vanilla no-mod build is byte-identical — the config-only path is purely additive and never fires without a `--mod`.
 
 **Owed:** the same **in-game feel check** as D991/D992, now with a concrete artifact — load `m4example` (or a modded level) and confirm the M16 36-round mag / rifle-ammo carry / 1.25× damage / pickup overrides are *felt*, not just logged. The apply log (above) proves the values are set; the feel check proves they take effect on the live fire/damage/pickup paths.
+
+## D994: the M4 `modconfig` overrides were never "not felt" — the ids in the test and example configs pointed at the wrong weapon and ammo type (ROADMAP §5a "M4 (Task B)", closing the D991-D993 feel check)
+
+**Symptom (D991–D993 follow-up).** The M4 `modconfig` feel check failed by
+eye: a `m4pp7` test mod with `weapon 4 { magSize 24 }` + `ammo 0 { max 240 }`
++ `pickupqty { 0 60 }` loaded on the Dam (`--mod m4pp7 -level_33`) left the
+PP7 magazine at the vanilla **7** at spawn and after a reload, and the 9mm
+carry looked vanilla — while the apply log said the write had taken
+(`wcfg DIAG item=4 … MagSize 7->24`, `has_nomod=0`, the live per-item struct).
+
+**Root cause — two id mistakes, no port bug.**
+
+1. **The Dam spawn gun is item 5 (`ITEM_WPPKSIL`, the silenced PP7), not item
+   4 (`ITEM_WPPK`).** A per-tick `#ifdef PORT` diagnostic (temporary, since
+   removed) sampling `gunTickHandState` on a headless `-level_33` run shows
+   the hand going `item=0 state=0` (intro) → `item=5 state=7/8 mag=7` at the
+   weapon raise: the overridden weapon is never in the player's hands on that
+   level, so the HUD was reading un-overridden vanilla stats the whole time.
+2. **`AMMOTYPE` starts at `AMMO_NONE = 0`, so `AMMO_9MM` is 1, not 0**
+   (`src/bondconstants.h`). `ammo 0 { max 240 }` and `pickupqty { 0 60 }` both
+   wrote `AMMO_NONE`. The **shipped example** `tools_pc/mods-example/modconfig.txt`
+   carried the same off-by-one in its documented id table ("9mm=0, 9mm2=1,
+   Rifle=2 …") *and* in its own values — its `ammo 2 { max 200 }` was
+   `AMMO_9MM_2`, not rifle ammo, and its `pickupqty { 2 120 0 60 }` likewise.
+   Its weapon ids (M16=13 …) were correct; only the ammo table was wrong.
+
+**Proof the data core is felt in-game (headless, no by-eye needed).** Retarget
+the same config at the gun the level actually gives you, and pick a value
+*below* vanilla so no ammo logistics are involved: `weapon 5 { magSize 3 }` →
+the spawn magazine reads **3** instead of 7
+(`HAND n=1148 item=5 state=8 mag=3 res9mm=0`). The override is live on the
+game's real fire path; nothing clobbers it.
+
+**Why "even a correct override looked unchanged" at 24.** The Dam intro grants
+exactly one magazine of 9mm (`res9mm=0` once the spawn reload has run), and
+every magazine fill goes through `sub_GAME_7F0649D8`
+(`mag = min(carried + mag, MagSize)`, gunfire.c). With 7 rounds carried, a
+`MagSize` *above* 7 cannot show until the player picks ammo up — so a
+raised-mag override is unobservable at spawn by construction. An override
+**below** vanilla is the cheap check; a raised one needs an ammo pickup first.
+
+**Ruled out.** The clobber hypothesis: `WeaponStats` are plain writable
+statics (`wppk_stats` et al., `assets/obseg/gun/gunWeaponStats.inc.c`) reached
+through `gitem_structs[item].item_weapon_stats`; nothing re-initialises them
+per level, and a change-detecting re-read at `load_object_fill_header` showed
+the patched value standing. No re-apply hook is needed, and the one-shot
+`s_patched` guard in `rommodPatchTable()` is correct as written.
+
+**Fix (tooling + docs only; no C change, no game-code change).**
+- `tools_pc/modprepare.py`: generated `_ITEM_IDS` / `_AMMO_IDS` tables (from
+  `src/bondconstants.h`), so a `modconfig.txt` may name ids **symbolically**
+  (`weapon ITEM_WPPKSIL { magSize 3 }`, `pickupqty { AMMO_9MM 60 }`,
+  case-insensitive, prefix optional). Every id — numeric or symbolic, in
+  `weapon`, `ammo` and `pickupqty` — is echoed as
+  `modconfig: weapon 13 = ITEM_M16`, and the import warns on the two ids that
+  are almost always a mistake: the enum's zero slot (`ITEM_UNARMED` /
+  `AMMO_NONE`) and an id outside the enum.
+- `tools_pc/mods-example/modconfig.txt`: corrected id table and values, now
+  written symbolically (`weapon ITEM_M16`, `ammo AMMO_RIFLE`,
+  `pickupqty { AMMO_RIFLE 120 AMMO_9MM 60 }`).
+- README *Gameplay-config mods*: the zero-slot gotcha + "check the echoed
+  `modconfig: …` lines".
+
+**Lesson (added to `docs/porting-notes.md`).** A mod-facing config whose keys
+are raw engine enum values needs the importer to resolve and echo the name:
+a wrong id is not a parse error, it silently retunes a different object, and
+the failure surfaces as "the feature doesn't work" — days away from the typo.
+
+**Verified.** Three-region build (pal, jpn, ntsc last) off the reverted,
+diagnostic-free tree; `verify.sh dam --json` PASS worst_cell 0.40125;
+`--config-only` import of the corrected example echoes
+`weapon 13 = ITEM_M16` / `ammo 3 = AMMO_RIFLE` / `pickup ammo 3 = AMMO_RIFLE` /
+`pickup ammo 1 = AMMO_9MM`; runtime smoke `--mod m4example -level_09` →
+`wcfg … item=13 MagSize 30->36` + `modconfig applied` + clean exit; bad-id
+corpus (`weapon 999`, `ammo 0`, `ammo nine`) produces the warnings and keeps
+parsing. All D994 diagnostic scaffolding (`rommodDiagReread`,
+`rommodDiagReload`, `rommodDiagHand`, the `wcfg DIAG` line and their game-file
+call sites) is **removed** — the tree carries no port or game-code change from
+this finding.

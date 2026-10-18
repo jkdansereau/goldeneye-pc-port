@@ -229,6 +229,13 @@ then pick it with `--mod <name>` (or F10 *Mod*). A `modconfig.txt` can also
 ride alongside a console ROM mod (`--rom` / `--patch` + `--modconfig`), so a
 single file can carry both the ROM patch and the gameplay tweaks.
 
+Weapons and ammo types are named by their id, and both enums have a zero slot
+you almost never want (`ITEM_UNARMED` is 0, so the PP7 is 4; `AMMO_NONE` is 0,
+so 9mm is 1 and rifle ammo is 3) — a wrong id is applied to some *other*
+weapon and the mod then looks as if it does nothing in game. Write the enum
+name instead of the number (`weapon ITEM_M16 { magSize 36 }`), and check the
+`modconfig: weapon 13 = ITEM_M16` lines the import prints.
+
 ## FAQ
 
 **Is this an emulator?**

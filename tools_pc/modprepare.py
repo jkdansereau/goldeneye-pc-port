@@ -166,6 +166,173 @@ _WCFG_FIELDS = ("magSize", "autoFiringRate", "singleFiringRate",
                 "forceOfImpact", "ammoType")
 
 
+# D994: symbolic ids. The ids in a modconfig.txt are raw enum values, and the
+# two enums do NOT start where a mod author expects: ITEM_UNARMED is 0 (so the
+# PP7 is 4, the SILENCED PP7 -- what you spawn holding on the Dam -- is 5), and
+# AMMO_NONE is 0 (so 9mm is 1, rifle 3). A wrong id is silently applied to a
+# different weapon/ammo type and the mod looks "not felt" in game. These tables
+# are generated from src/bondconstants.h (regenerate with
+# tools_pc/gen_modconfig_ids.py) so a modconfig may name ids symbolically
+# ("weapon ITEM_WPPKSIL { magSize 3 }") and so the import echoes the resolved
+# name of every numeric id.
+_ITEM_IDS = {
+    "ITEM_UNARMED": 0,
+    "ITEM_FIST": 1,
+    "ITEM_KNIFE": 2,
+    "ITEM_THROWKNIFE": 3,
+    "ITEM_WPPK": 4,
+    "ITEM_WPPKSIL": 5,
+    "ITEM_TT33": 6,
+    "ITEM_SKORPION": 7,
+    "ITEM_AK47": 8,
+    "ITEM_UZI": 9,
+    "ITEM_MP5K": 10,
+    "ITEM_MP5KSIL": 11,
+    "ITEM_SPECTRE": 12,
+    "ITEM_M16": 13,
+    "ITEM_FNP90": 14,
+    "ITEM_SHOTGUN": 15,
+    "ITEM_AUTOSHOT": 16,
+    "ITEM_SNIPERRIFLE": 17,
+    "ITEM_RUGER": 18,
+    "ITEM_GOLDENGUN": 19,
+    "ITEM_SILVERWPPK": 20,
+    "ITEM_GOLDWPPK": 21,
+    "ITEM_LASER": 22,
+    "ITEM_WATCHLASER": 23,
+    "ITEM_GRENADELAUNCH": 24,
+    "ITEM_ROCKETLAUNCH": 25,
+    "ITEM_GRENADE": 26,
+    "ITEM_TIMEDMINE": 27,
+    "ITEM_PROXIMITYMINE": 28,
+    "ITEM_REMOTEMINE": 29,
+    "ITEM_TRIGGER": 30,
+    "ITEM_TASER": 31,
+    "ITEM_TANKSHELLS": 32,
+    "ITEM_BOMBCASE": 33,
+    "ITEM_PLASTIQUE": 34,
+    "ITEM_FLAREPISTOL": 35,
+    "ITEM_PITONGUN": 36,
+    "ITEM_BUNGEE": 37,
+    "ITEM_DOORDECODER": 38,
+    "ITEM_BOMBDEFUSER": 39,
+    "ITEM_CAMERA": 40,
+    "ITEM_LOCKEXPLODER": 41,
+    "ITEM_DOOREXPLODER": 42,
+    "ITEM_BRIEFCASE": 43,
+    "ITEM_WEAPONCASE": 44,
+    "ITEM_SAFECRACKERCASE": 45,
+    "ITEM_KEYANALYSERCASE": 46,
+    "ITEM_BUG": 47,
+    "ITEM_MICROCAMERA": 48,
+    "ITEM_BUGDETECTOR": 49,
+    "ITEM_EXPLOSIVEFLOPPY": 50,
+    "ITEM_POLARIZEDGLASSES": 51,
+    "ITEM_DARKGLASSES": 52,
+    "ITEM_CREDITCARD": 53,
+    "ITEM_GASKEYRING": 54,
+    "ITEM_DATATHIEF": 55,
+    "ITEM_WATCHIDENTIFIER": 56,
+    "ITEM_WATCHCOMMUNICATOR": 57,
+    "ITEM_WATCHGEIGERCOUNTER": 58,
+    "ITEM_WATCHMAGNETREPEL": 59,
+    "ITEM_WATCHMAGNETATTRACT": 60,
+    "ITEM_GOLDENEYEKEY": 61,
+    "ITEM_BLACKBOX": 62,
+    "ITEM_CIRCUITBOARD": 63,
+    "ITEM_CLIPBOARD": 64,
+    "ITEM_STAFFLIST": 65,
+    "ITEM_DOSSIERRED": 66,
+    "ITEM_PLANS": 67,
+    "ITEM_SPYFILE": 68,
+    "ITEM_BLUEPRINTS": 69,
+    "ITEM_MAP": 70,
+    "ITEM_AUDIOTAPE": 71,
+    "ITEM_VIDEOTAPE": 72,
+    "ITEM_DATTAPE": 73,
+    "ITEM_SPOOLTAPE": 74,
+    "ITEM_MICROFILM": 75,
+    "ITEM_MICROCODE": 76,
+    "ITEM_LECTRE": 77,
+    "ITEM_MONEY": 78,
+    "ITEM_GOLDBAR": 79,
+    "ITEM_HEROIN": 80,
+    "ITEM_KEYCARD": 81,
+    "ITEM_KEYYALE": 82,
+    "ITEM_KEYBOLT": 83,
+    "ITEM_SUIT_LF_HAND": 84,
+    "ITEM_JOYPAD": 85,
+    "ITEM_ROCKETROUND": 86,
+    "ITEM_GRENADEROUND": 87,
+    "ITEM_TOKEN": 88,
+    "ITEM_IDS_MAX": 89,
+}
+_AMMO_IDS = {
+    "AMMO_NONE": 0,
+    "AMMO_9MM": 1,
+    "AMMO_9MM_2": 2,
+    "AMMO_RIFLE": 3,
+    "AMMO_SHOTGUN": 4,
+    "AMMO_GRENADE": 5,
+    "AMMO_ROCKETS": 6,
+    "AMMO_REMOTEMINE": 7,
+    "AMMO_PROXMINE": 8,
+    "AMMO_TIMEDMINE": 9,
+    "AMMO_KNIFE": 10,
+    "AMMO_GRENADEROUND": 11,
+    "AMMO_MAGNUM": 12,
+    "AMMO_GGUN": 13,
+    "AMMO_DARTS": 14,
+    "AMMO_EXPLOSIVEPEN": 15,
+    "AMMO_BOMBCASE": 16,
+    "AMMO_FLARE": 17,
+    "AMMO_PITON": 18,
+    "AMMO_DYNAMITE": 19,
+    "AMMO_BUG": 20,
+    "AMMO_MICRO_CAMERA": 21,
+    "AMMO_GEKEY": 22,
+    "AMMO_PLASTIQUE": 23,
+    "AMMO_WATCH_LASER": 24,
+    "AMMO_WATCH_MAGNET": 25,
+    "AMMO_UNK": 26,
+    "AMMO_CAMERA": 27,
+    "AMMO_TANK": 28,
+    "AMMO_TOKEN": 29,
+}
+
+
+def _mc_id(tok, table, what):
+    """Resolve a modconfig id token: a number, or a symbolic enum name
+    (case-insensitive, with or without the ITEM_/AMMO_ prefix). Returns
+    (value, name_or_None); value is None when the token resolves to neither."""
+    v = _mc_num(tok)
+    if v is None and tok:
+        key = tok.strip().upper()
+        if key not in table:
+            key = ("ITEM_" if what == "weapon" else "AMMO_") + key
+        v = table.get(key)
+    if v is None:
+        return None, None
+    rev = {n: k for k, n in table.items()}
+    return v, rev.get(v)
+
+
+def _mc_id_note(v, name, what, ln, warnings):
+    """Echo the resolved name, and warn on the two ids that are almost always a
+    mistake: the enum's zero slot (ITEM_UNARMED / AMMO_NONE -- an override there
+    does nothing visible) and an id outside the enum."""
+    if name is None:
+        warnings.append(f"  modconfig line {ln}: {what} id {v} is outside the "
+                        f"known enum -- the override will not be applied to any "
+                        f"real {what}")
+        return
+    if v == 0:
+        warnings.append(f"  modconfig line {ln}: {what} id 0 is {name} -- almost "
+                        f"certainly not what you meant (ids start at the enum's "
+                        f"zero slot: 9mm ammo is 1, the PP7 is item 4)")
+    print(f"  modconfig: {what} {v} = {name}")
+
+
 def _mc_num(s):
     """A Dab number: int base-0 (0x hex ok) or float; None if not numeric."""
     if s is None:
@@ -220,16 +387,20 @@ def parse_modconfig(path):
         toks = _mc_tokenize(f.read())
     weapons, ammos, pickupqty = [], [], []
     damage, unlocks = None, None
+    warnings = []   # D994: id-resolution notes, printed after the parse
     i = 0
     while i < len(toks):
         ln, kw = toks[i]
         j = i + 1
         if kw == "weapon":
-            item = _mc_num(toks[j][1]) if (j < len(toks) and toks[j][1] not in "{}") else None
+            item, iname = (_mc_id(toks[j][1], _ITEM_IDS, "weapon")
+                           if (j < len(toks) and toks[j][1] not in "{}")
+                           else (None, None))
             if item is None or j + 1 >= len(toks) or toks[j + 1][1] != "{":
                 print(f"  modconfig line {ln}: malformed 'weapon'; skipped")
                 i = j
                 continue
+            _mc_id_note(item, iname, "weapon", ln, warnings)
             rec, i = {"item": item}, j + 2
             while i < len(toks) and toks[i][1] != "}":
                 if toks[i][1] in _WCFG_FIELDS and i + 1 < len(toks):
@@ -240,11 +411,14 @@ def parse_modconfig(path):
             i += 1  # consume '}'
             weapons.append(rec)
         elif kw == "ammo":
-            typ = _mc_num(toks[j][1]) if (j < len(toks) and toks[j][1] not in "{}") else None
+            typ, aname = (_mc_id(toks[j][1], _AMMO_IDS, "ammo")
+                          if (j < len(toks) and toks[j][1] not in "{}")
+                          else (None, None))
             if typ is None or j + 1 >= len(toks) or toks[j + 1][1] != "{":
                 print(f"  modconfig line {ln}: malformed 'ammo'; skipped")
                 i = j
                 continue
+            _mc_id_note(typ, aname, "ammo", ln, warnings)
             rec, i, mx = {"type": typ, "max": None}, j + 2, None
             while i < len(toks) and toks[i][1] != "}":
                 if toks[i][1] == "max" and i + 1 < len(toks):
@@ -280,13 +454,27 @@ def parse_modconfig(path):
                 print(f"  modconfig line {ln}: malformed 'pickupqty'; skipped")
                 i = j
                 continue
-            nums, i = [], j + 1
+            raw, i = [], j + 1
             while i < len(toks) and toks[i][1] != "}":
-                t = _mc_num(toks[i][1])
-                if t is not None:
-                    nums.append(t)
+                raw.append(toks[i][1])
                 i += 1
             i += 1  # consume '}'
+            # D994: even slots are ammo-type ids (numeric or symbolic), odd
+            # slots the quantity.
+            nums = []
+            for k, t in enumerate(raw):
+                if k % 2 == 0:
+                    v, nm = _mc_id(t, _AMMO_IDS, "ammo")
+                    if v is not None:
+                        _mc_id_note(v, nm, "pickup ammo", ln, warnings)
+                else:
+                    v = _mc_num(t)
+                if v is None:
+                    print(f"  modconfig line {ln}: 'pickupqty' bad token '{t}'; "
+                          f"the rest of the block is ignored")
+                    nums = nums[:len(nums) - (len(nums) % 2)]
+                    break
+                nums.append(v)
             for k in range(0, len(nums) - 1, 2):
                 pickupqty.append({"type": nums[k], "qty": nums[k + 1]})
             if len(nums) % 2:
@@ -330,6 +518,8 @@ def parse_modconfig(path):
                             i += 1
                             break
                     i += 1
+    for w in warnings:
+        print(w)
     mc = {}
     if weapons:
         mc["weapons"] = weapons

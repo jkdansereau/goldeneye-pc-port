@@ -24,9 +24,18 @@
 #   destructionAmount inaccuracy zoom crosshairSpeed aimLockSpeed
 #   sway forceOfImpact ammoType
 #
-# Weapon itemIDs (src/game/items.h): M16=13, Sniper=17, Goldengun=19,
-#   Laser=22, Grenadelauncher=24.   Ammo types (gun.h): 9mm=0, 9mm2=1,
-#   Rifle=2, Shotgun=3, Magnum=8, Goldengun=9.
+# IDs may be written as a number OR as the enum name, and the import echoes
+# the name it resolved ("modconfig: weapon 13 = ITEM_M16") -- check that line,
+# because a wrong id is applied to a different weapon and the mod then looks
+# like it does nothing in game (D994).
+#
+# Both enums have a zero slot you do NOT want (src/bondconstants.h):
+#   ITEM_IDS starts at ITEM_UNARMED=0, so: PP7=4 (ITEM_WPPK),
+#     SILENCED PP7=5 (ITEM_WPPKSIL -- what you spawn holding on the Dam),
+#     KF7=8, Klobb=7, M16=13, Sniper=17, Goldengun=19, Laser=22,
+#     Grenadelauncher=24.
+#   AMMOTYPE starts at AMMO_NONE=0, so: 9mm=1, 9mm(2)=2, Rifle=3, Shotgun=4,
+#     Grenade=5, Rockets=6, Magnum=12, Goldengun=13.
 
 # --- The tweak: a "Moonraker-style" retune ------------------------------
 # Bigger magazine on the M16, roomier rifle-ammo carry, 25% more damage
@@ -35,8 +44,8 @@
 # edit them to taste. (Firing-rate / inaccuracy / sway fields are also
 # available if you want to retune feel; their polarity is set by the game.)
 
-weapon 13 { magSize 36 }            # M16: 36-round magazine
-ammo   2 { max 200 }                # rifle ammo: carry up to 200
-damage { global 1.25 }              # x1.25 damage vs the AI/autogun scalars
-pickupqty { 2 120 0 60 }            # rifle pickup -> 120 rounds; 9mm -> 60
+weapon ITEM_M16 { magSize 36 }       # M16: 36-round magazine
+ammo   AMMO_RIFLE { max 200 }        # rifle ammo: carry up to 200
+damage { global 1.25 }               # x1.25 damage vs the AI/autogun scalars
+pickupqty { AMMO_RIFLE 120 AMMO_9MM 60 }   # rifle pickup -> 120; 9mm -> 60
 # unlocks { all }                    # (optional) start with every weapon unlocked
