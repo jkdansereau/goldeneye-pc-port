@@ -19,6 +19,7 @@ extern int   snprintf(char *str, size_t maxsize, const char *format, ...);
 #include "system.h"
 #include "fs.h"
 #include "rommod.h"
+#include "portaddr.h"   /* D971: cart address -> host pointer */
 #include "config.h"
 #include <dirent.h>
 
@@ -877,13 +878,17 @@ int rommodLoadExtension(unsigned int base)
         u32 n = s_texBandSize + 0x20;
         if (s_texBandOff + n > s_romSize)
             n = s_romSize - s_texBandOff;
-        memset((void *)(uintptr_t)base, 0, s_texReserve);
-        memcpy((void *)(uintptr_t)base, s_romImg + s_texBandOff, n);
+        /* D971: `base` and the s_*Base values are N64 cart addresses (the
+         * texture-band delta and rommodRedirectCartAddr need cart space);
+         * memory is written through portN64ToHost, which is the identity on
+         * Windows/Linux and adds PORT_ADDR_BASE on arm64 macOS. */
+        memset(portN64ToHost(base), 0, s_texReserve);
+        memcpy(portN64ToHost(base), s_romImg + s_texBandOff, n);
         s_texBase = base;
         base += s_texReserve;
     }
 
-    memcpy((void *)(uintptr_t)(base), s_romImg, s_romSize);
+    memcpy(portN64ToHost(base), s_romImg, s_romSize);
     free(s_romImg);
     s_romImg = NULL;
     s_romBase = base;
@@ -894,7 +899,7 @@ int rommodLoadExtension(unsigned int base)
             sysLogPrintf(LOG_ERROR, "rommod: cannot open %s", s_sidePath);
             return 0;
         }
-        int ok = fsRead(f, (void *)(uintptr_t)(base + s_romSize),
+        int ok = fsRead(f, portN64ToHost(base + s_romSize),
                         (int32_t)s_sideTotal) == (int32_t)s_sideTotal;
         fsClose(f);
         if (!ok) {
@@ -1250,7 +1255,7 @@ void rommodPatchTable(void)
             continue;
         }
         file_resource_table[r->table_index].hw_address =
-            (u8 *)(s_romBase + r->off);
+            (u8 *)portN64ToHost((u32)(s_romBase + r->off));   /* D971: host pointer, as pcmodels stores */
         resource_lookup_data_array[r->table_index].rom_size = r->size;
         if (r->rename)
             file_resource_table[r->table_index].filename = r->rename;
@@ -1266,7 +1271,7 @@ void rommodPatchTable(void)
             continue;
         }
         file_resource_table[r->table_index].hw_address =
-            (u8 *)(s_sideBase + r->offset);
+            (u8 *)portN64ToHost((u32)(s_sideBase + r->offset));   /* D971 */
         resource_lookup_data_array[r->table_index].rom_size = r->size;
         if (r->rename)
             file_resource_table[r->table_index].filename = r->rename;

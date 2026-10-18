@@ -497,7 +497,7 @@ D967,FIXED,"settings_cycle.sh FAILs on Video.TextureFilter (296 ms frame, budget
 D968,FIXED,release_gate.sh win reported FAIL:no summary for the fire-smoke row on a passing run:,FIXED 2026-10-17 (tooling only)
 D969,?,a copied ge007.x86_64.exe exits 127 with no output:,NOTED 2026-10-17 (packaging)
 D970,FIXED,pal-final did not compile after the v0.7.0 reconciliation:,FIXED 2026-10-18 (port layer; PAL + NTSC build clean)
-D971,OPEN,mod loader writes its extension through a cart address used as a host pointer:,OPEN 2026-10-18 (latent; arm64 macOS + --mod only; untestable here)
+D971,FIXED,mod loader writes its extension through a cart address used as a host pointer:,"FIXED 2026-10-18 (code; Windows identity confirmed, dam PASS; arm64 macOS + mod run owed)"
 D972,FIXED,v0.7.0 reconciliation review (merge 1f3fc9e3):,FIXED 2026-10-18 (review; NTSC + PAL build clean; frigate PASS)
 D973,FIXED,port C called functions with no declaration:,FIXED 2026-10-18 (port layer; all 3 regions full-rebuild clean; dam PASS)
 D974,FIXED,Alt-tab haze / launch feels bad until an alt-tab (P17):,FIXED 2026-10-18 (port layer; dam PASS; maintainer alt-tab A/B owed)
