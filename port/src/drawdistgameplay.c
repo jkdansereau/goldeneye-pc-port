@@ -24,6 +24,10 @@
 #include "port_math.h"
 #include "drawdistgameplay.h"
 
+/* src/game/bg.c; bg.h does not declare it. Without this the call was an
+ * implicit int-returning declaration of a u8 function (D973). */
+u8 getROOMID_isNeighborToRendered(s32 roomID);
+
 extern f32 portDrawDistanceMultiplier(void);
 
 static u8 s_authRendered[MAXROOMCOUNT];

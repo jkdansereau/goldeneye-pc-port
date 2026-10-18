@@ -2052,3 +2052,7 @@ A save converter that writes `x.bak` and then truncates `x` must check the backu
 ## D53. Dropping a per-frame clear makes every render target's lifetime your problem (D957)
 
 D579 removed the port's per-frame color clear to match persistent N64 VRAM. That is only correct while the targets really persist: FBOs reallocated on resize / fullscreen / MSAA change (`glTexImage2D(..., NULL)`) and the default framebuffer after a swap hold undefined contents. Clear once after every (re)allocation. Related: helpers that return one static buffer (`sysResolvePath`) must not be called from more than one thread; and agent role files rot like code, so grep them when a probe family is retired.
+
+## D54. `#include <math.h>` in port code gets the GAME header; implicit declarations truncate returns (D973)
+
+The `-I include` path puts the decomp's constants-only `include/math.h` ahead of the system one, so a plain `#include <math.h>` leaves `floor`/`sqrt`/`tanf`/... implicitly declared. Built-ins still get correct code (GCC says "incompatible implicit declaration of built-in"), which hides the problem. A non-built-in implicit declaration is `int`-returning: a `u8`/`bool` return reads undefined upper bits of `eax`, and a pointer return is truncated to 32 bits. Use `port_math.h` (`#include_next`), declare every cross-file call, and keep `-Werror=implicit-function-declaration` on `port/src` (CMakeLists.txt). Don't add that error to the decomp's own files.
