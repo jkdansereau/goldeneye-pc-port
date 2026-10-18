@@ -78,7 +78,7 @@ static void portPrintHelp(const char *argv0)
            "                    memory pools are auto-injected)\n"
            "  --mod <name>      play a prepared drop-in mod from\n"
            "                    data/mods/<name>/ (tools_pc/modprepare.py;\n"
-           "                    no flag = vanilla baseline)\n\n"
+           "                    no flag = the F10 Game > Mod choice)\n\n"
            "config: ge007.ini in the data dir (written on first run).\n\n"
            "solo levels (-level_XX):\n", argv0 ? argv0 : "ge007");
     for (size_t i = 0; i < sizeof(kSoloLevels) / sizeof(kSoloLevels[0]); ++i) {
@@ -230,6 +230,18 @@ int main(int argc, char **argv)
         const char *modName = sysArgGetString("--mod");
         if (modName && rommodRequest(modName) != 0)
             return 1;
+        /* D977: no --mod: boot the mod chosen in F10 (Game.Mod). A mod that
+         * is gone or broken falls back to vanilla instead of refusing to
+         * start; the setting is cleared so the next launch is clean too. */
+        if (!modName && rommodConfiguredName()[0]) {
+            char cfg[64];
+            snprintf(cfg, sizeof(cfg), "%s", rommodConfiguredName());
+            if (rommodRequest(cfg) != 0) {
+                sysLogPrintf(LOG_WARNING, "rommod: configured mod '%s' could not be loaded; "
+                             "starting the unmodded game (Game.Mod cleared)", cfg);
+                rommodSetConfiguredName("");
+            }
+        }
     }
 
     /* 2. Load the ROM and map segments. */

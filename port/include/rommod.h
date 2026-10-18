@@ -90,6 +90,15 @@ void rommodPatchTable(void);
  * before the bounds check. 0 when no mod is active or nothing matches. */
 unsigned int rommodRedirectCartAddr(unsigned int srcPA, unsigned int size);
 
+/* D977: mod management. Game.Mod (ini) names the installed mod to boot with
+ * ("" = vanilla); --mod <name> overrides it for one run. A mod is chosen
+ * before the ROM is mapped, so a change applies on the next launch. */
+const char *rommodConfiguredName(void);
+void rommodSetConfiguredName(const char *name);
+const char *rommodActiveName(void);     /* "" when no mod is running */
+int rommodListRefresh(void);            /* installed mods (mods/<name>/mod.json); returns the count */
+const char *rommodListName(int i);      /* valid until the next refresh */
+
 #ifdef __cplusplus
 }
 #endif

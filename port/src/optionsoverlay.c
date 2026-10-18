@@ -60,6 +60,7 @@ extern MENU current_menu;
 #include "hudaspect.h"   /* D335b/D472: PORT_HUD_ASPECT */
 #include "watchsettings.h"
 #include "audio.h"
+#include "rommod.h"   /* D977: Mod row */
 #include "updatecheck.h"
 #include "../fast3d/gfx_api.h"
 
@@ -101,7 +102,8 @@ enum { ROW_TOGGLE, ROW_SLIDER, ROW_ENUM, ROW_MSAA, ROW_RES, ROW_ACTION, ROW_FPSC
        ROW_HEADER, ROW_BOND_FILE, ROW_BIND /* key / mouse-button capture */,
        ROW_PADBIND /* D469: gamepad button capture (per seat) */,
        ROW_PADSEAT /* D469: which controller seat the pad rows edit */,
-       ROW_AUDIODEV /* D470: audio output device (string, cycles Default + enumerated) */ };
+       ROW_AUDIODEV /* D470: audio output device (string, cycles Default + enumerated) */,
+       ROW_MOD      /* D977: installed mod to boot with (string, cycles None + mods/<name>/mod.json) */ };
 
 /* D346: wording pass -- Nightdive/Turok + PD-port conventions: title-case
  * On/Off, no all-caps value strings. Display-only; config stores 0/1 either way. */
@@ -445,6 +447,9 @@ static struct Row rows[] = {
     /* D216/Game.SkipIntro: D408 -- with it on, a failed/aborted
      * mission skips the post-mission failure dossier (MENU_MISSION_FAILED). */
     { .key="Game.SkipIntro", .label="Skip intro", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },
+    /* D977: the installed mod to play (data/mods/<name>/, tools_pc/modprepare.py).
+     * Applies on the next launch: a mod is mapped before the game starts. */
+    { .key="__Mod", .label="Mod", .kind=ROW_MOD, .restart=1 },
     /* D257: everything-unlocked goodie. D442: a pure query-time/RAM override
      * (file2.c fileGetIsCheatUnlocked + fileIsStageUnlockedAtDifficulty, plus
      * the debug flags set by portAllUnlockedApply in main.c); no save bytes are
@@ -1328,6 +1333,7 @@ static void overlayInit(void)
         if (rows[i].kind == ROW_RES || rows[i].kind == ROW_ACTION ||
             rows[i].kind == ROW_HEADER || rows[i].kind == ROW_BOND_FILE ||
             rows[i].kind == ROW_PADSEAT || rows[i].kind == ROW_PADBIND || rows[i].kind == ROW_AUDIODEV ||
+            rows[i].kind == ROW_MOD ||
             watchSettingsFieldForKey(rows[i].key) >= 0) {
             rows[i].found = 1;   /* not config-backed */
             continue;
@@ -1780,6 +1786,18 @@ static void rowAdjust(struct Row *r, int dir)
         sysLogPrintf(LOG_INFO, "optionsoverlay: audio device -> \"%s\"", idx == 0 ? "Default" : audioDeviceName(idx - 1));
         break;
     }
+    case ROW_MOD: {
+        /* D977: cycle None + installed mods; saved now, applied on next launch. */
+        int n = rommodListRefresh();
+        int idx = 0;   /* 0 = None */
+        for (int k = 0; k < n; k++)
+            if (!strcmp(rommodListName(k), rommodConfiguredName())) idx = k + 1;
+        idx = (idx + (dir >= 0 ? 1 : n)) % (n + 1);
+        rommodSetConfiguredName(idx == 0 ? "" : rommodListName(idx - 1));
+        configSave();
+        sysLogPrintf(LOG_INFO, "optionsoverlay: mod -> \"%s\" (next launch)", idx == 0 ? "None" : rommodListName(idx - 1));
+        break;
+    }
     case ROW_ACTION:
         if (!strcmp(r->key, "__DisplayMode")) {   /* left/right steps Modern <-> Original N64; Custom -> Modern (right) / N64 (left) */
             int cur = displayModeNow();
@@ -1988,6 +2006,7 @@ static int rowIsDropdown(const struct Row *r)
     if (r->kind == ROW_ENUM || r->kind == ROW_MSAA || r->kind == ROW_FPSCAP) return 1;
     if (r->kind == ROW_RES) return !videoIsFullscreen() && s_resFitN > 0;
     if (r->kind == ROW_AUDIODEV) return 1;
+    if (r->kind == ROW_MOD) return 1;
     if (r->kind == ROW_ACTION && !strcmp(r->key, "__DisplayMode")) return 1;
     return 0;
 }
@@ -2055,6 +2074,18 @@ static void ddBuild(const struct Row *r)
             if (!strcmp(audioDeviceName(k), audioDeviceCurrentName())) s_ddCur = k + 1;
         }
         s_ddN = n + 1;
+    } else if (r->kind == ROW_MOD) {
+        int n = rommodListRefresh();
+        if (n > DD_MAX - 1) n = DD_MAX - 1;
+        s_ddVals[0] = 0;
+        s_ddCur = 0;
+        snprintf(s_ddLab[0], sizeof(s_ddLab[0]), "None");
+        for (int k = 0; k < n; k++) {
+            s_ddVals[k + 1] = k + 1;
+            snprintf(s_ddLab[k + 1], sizeof(s_ddLab[k + 1]), "%.34s", rommodListName(k));
+            if (!strcmp(rommodListName(k), rommodConfiguredName())) s_ddCur = k + 1;
+        }
+        s_ddN = n + 1;
     }
 }
 
@@ -2099,6 +2130,10 @@ static void ddConfirm(int k)
     }
     case ROW_AUDIODEV:
         audioDeviceRequest(val == 0 ? "" : audioDeviceName(val - 1));
+        break;
+    case ROW_MOD:
+        rommodSetConfiguredName(val == 0 ? "" : rommodListName(val - 1));
+        configSave();
         break;
     case ROW_ACTION:   /* Display mode */
         if (val == 0) videoApplyPreset(VIDEO_PRESET_PORT);
@@ -3072,6 +3107,13 @@ static void valueText(int i, char *out, int n)
         } else {
             if (n > 0) out[0] = 0;
         }
+        return;
+    }
+    if (r->kind == ROW_MOD) {
+        const char *cur = rommodConfiguredName();
+        if (!cur[0]) snprintf(out, n, "None");
+        else if (strlen(cur) > 24) snprintf(out, n, "%.22s..", cur);
+        else snprintf(out, n, "%s", cur);
         return;
     }
     if (r->kind == ROW_AUDIODEV) {

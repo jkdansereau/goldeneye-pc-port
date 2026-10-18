@@ -19,6 +19,8 @@ extern int   snprintf(char *str, size_t maxsize, const char *format, ...);
 #include "system.h"
 #include "fs.h"
 #include "rommod.h"
+#include "config.h"
+#include <dirent.h>
 
 /* Order matters: <ultra64.h> must finish first — its PR/ucode.h anchor pulls
  * in pc_protos.h, which itself includes game/ob.h (see pcmodels.c). */
@@ -727,6 +729,69 @@ static int rommodParseManifest(const char *jsonPath, const u8 *js, u32 jsSize)
     return ok;
 }
 
+/* D977: mod management (see rommod.h). */
+static char s_cfgMod[64];
+#define ROMMOD_LIST_MAX 32
+static char s_modList[ROMMOD_LIST_MAX][64];
+static int s_modListN;
+
+PD_CONSTRUCTOR static void rommodConfigInit(void)
+{
+    configRegisterString("Game.Mod", s_cfgMod, sizeof(s_cfgMod));
+}
+
+const char *rommodConfiguredName(void) { return s_cfgMod; }
+
+void rommodSetConfiguredName(const char *name)
+{
+    snprintf(s_cfgMod, sizeof(s_cfgMod), "%s", name ? name : "");
+}
+
+
+int rommodListRefresh(void)
+{
+    static const char *locs[3] = { "$S/mods", "$E/mods", "./mods" };
+    s_modListN = 0;
+    for (int l = 0; l < 3; l++) {
+        char base[1024];
+        snprintf(base, sizeof(base), "%s", sysResolvePath(locs[l]));
+        DIR *d = opendir(base);
+        if (!d)
+            continue;
+        struct dirent *de;
+        while ((de = readdir(d)) != NULL && s_modListN < ROMMOD_LIST_MAX) {
+            const char *fn = de->d_name;
+            if (fn[0] == '.' || strlen(fn) >= sizeof(s_modList[0]))
+                continue;
+            char mj[1200];
+            snprintf(mj, sizeof(mj), "%s/%s/mod.json", base, fn);
+            if (!fsExists(mj))
+                continue;   /* e.g. a texture-pack-only mods/<name>/textures */
+            int dup = 0;
+            for (int k = 0; k < s_modListN; k++)
+                if (!strcmp(s_modList[k], fn)) dup = 1;
+            if (!dup)
+                snprintf(s_modList[s_modListN++], sizeof(s_modList[0]), "%s", fn);
+        }
+        closedir(d);
+    }
+    /* sorted by name (insertion sort; the game's include/stdlib.h hides qsort) */
+    for (int i = 1; i < s_modListN; i++) {
+        char t[64];
+        snprintf(t, sizeof(t), "%s", s_modList[i]);
+        int j = i - 1;
+        for (; j >= 0 && strcmp(s_modList[j], t) > 0; j--)
+            memcpy(s_modList[j + 1], s_modList[j], sizeof(s_modList[0]));
+        memcpy(s_modList[j + 1], t, sizeof(t));
+    }
+    return s_modListN;
+}
+
+const char *rommodListName(int i)
+{
+    return (i >= 0 && i < s_modListN) ? s_modList[i] : "";
+}
+
 int rommodRequest(const char *name)
 {
     char jsonPath[1024];
@@ -860,6 +925,11 @@ unsigned int rommodRomBase(void)
  * full-content mod overflows it. 64 KiB covers GF64 with margin; a mod that
  * still overflows spins in mempAllocBytesInBank (loud heartbeat dump). */
 #define ROMMOD_PERMANENT_EXTRA_BYTES  0x10000
+
+const char *rommodActiveName(void)
+{
+    return s_active ? s_name : "";
+}
 
 unsigned int rommodPermanentExtra(void)
 {
