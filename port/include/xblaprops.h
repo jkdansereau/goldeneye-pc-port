@@ -51,6 +51,14 @@ struct XbPropMesh {
 int xblapropsBuildMesh(const char *files, int row, struct XbPropMesh *out);
 void xblapropsFreeMesh(struct XbPropMesh *m);
 
+/* D1002: 1 when the row is one of GoldenEye's first-person models (G*Z). */
+int xblapropsRowIsGun(int row);
+
+/* D1002, first-person guns (xblapropsdraw.c): for a gun model's DL node
+ * (opcode DL, model.c modelRenderNodeGundl) the list to draw instead, or
+ * NULL to keep the N64 list. */
+void *xblagunNodeGdl(const void *model, const void *node, const void *orig, const void *base);
+
 /* The row's XBLA source ("prop/damgatedoor"), or NULL. */
 const char *xblapropsSource(int row);
 

@@ -20,6 +20,7 @@
 #include <ultra64.h>
 #include "bondtypes.h"
 #include "game/chrobjdata.h"
+#include "game/player.h"
 #include "system.h"
 #include "texpack.h"
 #include "xblacaff.h"
@@ -71,6 +72,12 @@ struct XbpModel {
     /* D940: the programme's corners on the HD model's own screen, per part */
     int screenfit;
     float screenquad[4][4][3];
+    /* D1002: a first-person gun (xblagunNodeGdl): every triangle on a part,
+     * the parts' lists test and write depth, and the first one drawn clears
+     * it (GoldenEye draws its guns with no depth buffer, in a sorted order
+     * the HD mesh does not have) */
+    int gun;
+    int clearpart;
 };
 
 static struct XbpModel s_models[XBP_MAXMODELS];
@@ -812,9 +819,356 @@ static void xbpBindPartNodes(struct XbpModel *e, const void *obj)
         e->partnode[k] = xbpHostNode(nodes, nn, e->partmtx[k], NULL);
 }
 
+/* D1002, Dab fpTint / beanShadeTint (gebean.c:710, :8036): a gun whose metal
+ * the release paints through a reflection map on a second sampler (the
+ * Golden Gun's gold, the gold PP7's: their own pictures are near-white
+ * scratch and shine maps) takes a colour lit by its normals from above and
+ * in front of the eye (ambient 0.5, diffuse 0.45, a d^8 highlight). Bean's
+ * axes are GoldenEye's here: y up, the barrel along +z, the eye towards -z. */
+static const struct { const char *file; uint32_t argb; } kGunTint[] = {
+    { "GgoldengunZ", 0xfff0c86eu },
+    { "GgoldwppkZ", 0xfff0c86eu },
+};
+
+static uint32_t xbpGunTintFor(const char *filename)
+{
+    size_t k;
+    for (k = 0; filename && k < sizeof(kGunTint) / sizeof(kGunTint[0]); k++)
+        if (!strcmp(kGunTint[k].file, filename))
+            return kGunTint[k].argb;
+    return 0;
+}
+
+static uint32_t xbpShadeTint(uint32_t argb, const float *nrm, const float *light)
+{
+    const float len = sqrtf(nrm[0] * nrm[0] + nrm[1] * nrm[1] + nrm[2] * nrm[2]);
+    float d = len > 0.0f ? (nrm[0] * light[0] + nrm[1] * light[1] + nrm[2] * light[2]) / len : 0.0f;
+    float shade, d2;
+    uint32_t out = argb & 0xff000000u;
+    int shift;
+    d = d < 0.0f ? 0.0f : d;
+    d2 = d * d;
+    shade = 0.5f + 0.45f * d + 0.4f * d2 * d2 * d2 * d2;
+    for (shift = 16; shift >= 0; shift -= 8) {
+        const float c = (float)((argb >> shift) & 0xff) * shade;
+        out |= (uint32_t)(c > 255.0f ? 255.0f : c) << shift;
+    }
+    return out;
+}
+
+/* the tint on every triangle with tinted[] set: smooth normals (face normals
+ * summed at each shared position), turned outwards by the mesh's own winding
+ * (the sign that points most faces away from its centre) */
+static void xbpGunTint(struct XbmTri *tris, int ntri, const uint8_t *tinted, uint32_t argb)
+{
+    static const float light[3] = { 0.0f, 0.75f, -0.66f };
+    const uint32_t cap = 1u << 16;
+    float (*acc)[3] = (float (*)[3])calloc(cap, sizeof(*acc));
+    float (*key)[3] = (float (*)[3])calloc(cap, sizeof(*key));
+    uint8_t *used = (uint8_t *)calloc(cap, 1);
+    float centre[3] = { 0, 0, 0 }, wind = 0.0f;
+    int i, v, q, n = 0;
+
+    if (!acc || !key || !used) {
+        free(acc); free(key); free(used);
+        return;
+    }
+    for (i = 0; i < ntri; i++)
+        if (tinted[i])
+            for (v = 0; v < 3; v++, n++)
+                for (q = 0; q < 3; q++)
+                    centre[q] += tris[i].pos[v][q];
+    for (q = 0; n && q < 3; q++)
+        centre[q] /= (float)n;
+    for (i = 0; i < ntri; i++) {
+        const float *a = tris[i].pos[0], *b = tris[i].pos[1], *c = tris[i].pos[2];
+        const float e1[3] = { b[0] - a[0], b[1] - a[1], b[2] - a[2] }, e2[3] = { c[0] - a[0], c[1] - a[1], c[2] - a[2] };
+        const float fn[3] = { e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0] };
+        if (!tinted[i])
+            continue;
+        wind += fn[0] * (a[0] - centre[0]) + fn[1] * (a[1] - centre[1]) + fn[2] * (a[2] - centre[2]) > 0.0f ? 1.0f : -1.0f;
+        for (v = 0; v < 3; v++) {
+            const float *p = tris[i].pos[v];
+            uint32_t h = ((uint32_t)(int32_t)floorf(p[0] * 8.0f) * 73856093u) ^ ((uint32_t)(int32_t)floorf(p[1] * 8.0f) * 19349663u)
+                       ^ ((uint32_t)(int32_t)floorf(p[2] * 8.0f) * 83492791u);
+            int probes;
+            for (probes = 0; probes < 64; probes++, h++) {
+                const uint32_t s = h & (cap - 1);
+                if (!used[s] || (key[s][0] == p[0] && key[s][1] == p[1] && key[s][2] == p[2])) {
+                    used[s] = 1;
+                    memcpy(key[s], p, sizeof(key[s]));
+                    for (q = 0; q < 3; q++)
+                        acc[s][q] += fn[q];
+                    break;
+                }
+            }
+        }
+    }
+    for (i = 0; i < ntri; i++) {
+        if (!tinted[i])
+            continue;
+        for (v = 0; v < 3; v++) {
+            const float *p = tris[i].pos[v];
+            uint32_t h = ((uint32_t)(int32_t)floorf(p[0] * 8.0f) * 73856093u) ^ ((uint32_t)(int32_t)floorf(p[1] * 8.0f) * 19349663u)
+                       ^ ((uint32_t)(int32_t)floorf(p[2] * 8.0f) * 83492791u);
+            float nrm[3] = { 0, 0, 0 };
+            int probes;
+            for (probes = 0; probes < 64; probes++, h++) {
+                const uint32_t s = h & (cap - 1);
+                if (!used[s])
+                    break;
+                if (key[s][0] == p[0] && key[s][1] == p[1] && key[s][2] == p[2]) {
+                    for (q = 0; q < 3; q++)
+                        nrm[q] = wind < 0.0f ? -acc[s][q] : acc[s][q];
+                    break;
+                }
+            }
+            tris[i].argb[v] = xbpShadeTint(argb, nrm, light);
+        }
+    }
+    free(acc); free(key); free(used);
+}
+
+/* D1002 first-person guns ---------------------------------------------------- */
+
+static int xbpGunLog(void)
+{
+    static int on = -1;
+    if (on < 0) {
+        const char *v = getenv("GE_XBGUNLOG");
+        on = v && *v && *v != '0';
+    }
+    return on;
+}
+
+/* 1 when a SWITCH node stands above `n`: a piece the game turns on and off
+ * (the muzzle flash) */
+static int xbpUnderSwitch(const ModelNode *n)
+{
+    int walked = 0;
+    for (n = n ? n->Parent : NULL; n && walked < 64; n = n->Parent, walked++)
+        if ((n->Opcode & 0xff) == MODELNODE_OPCODE_SWITCH)
+            return 1;
+    return 0;
+}
+
+/* a group's place in the model: its origin and every group's above it
+ * (withRoot 0 leaves out the topmost group's). Bean's vertices and binds are
+ * in the model's frame with the root group's origin in it, as GoldenEye's
+ * root lists are: a part's triangles come off the whole place (checked on the
+ * PP7: GoldenEye's DL vertex boxes against Bean's / 4.7, D1002) */
+static void xbpGroupPlace(const ModelNode *g, float out[3], int withRoot)
+{
+    const ModelNode *n;
+    const ModelNode *top = NULL;
+    int walked = 0;
+    out[0] = out[1] = out[2] = 0.0f;
+    for (n = g; n && walked < 64; n = n->Parent, walked++)
+        if ((n->Opcode & 0xff) == MODELNODE_OPCODE_GROUP)
+            top = n;
+    for (n = g, walked = 0; n && walked < 64; n = n->Parent, walked++)
+        if ((n->Opcode & 0xff) == MODELNODE_OPCODE_GROUP && (withRoot || n != top)) {
+            out[0] += n->Data->Group.Origin.x;
+            out[1] += n->Data->Group.Origin.y;
+            out[2] += n->Data->Group.Origin.z;
+        }
+}
+
+/* the first gun DL node (opcode DL) whose list loads matrix `mtx`, one that
+ * is always drawn (under no switch) before one that is not */
+static ModelNode *xbpGunHostNode(ModelNode **nodes, int nn, int mtx, Gfx *cmd, int *at)
+{
+    int pass, k;
+    for (pass = 0; pass < 2; pass++)
+        for (k = 0; k < nn; k++)
+            if ((nodes[k]->Opcode & 0xff) == MODELNODE_OPCODE_DL && (pass || !xbpUnderSwitch(nodes[k]))) {
+                const ModelRoData_DisplayListRecord *rd = &nodes[k]->Data->DisplayList;
+                if (rd->Primary && xbpListMtx(xbpResolve(rd->Primary, rd->BaseAddr), cmd) == mtx) {
+                    if (at)
+                        *at = k;
+                    return nodes[k];
+                }
+            }
+    return NULL;
+}
+
+static void xbpGunDump(const void *obj, const char *filename)
+{
+    static ModelNode *nodes[XBP_MAXNODES];
+    const int nn = xbpNodes(obj, nodes, XBP_MAXNODES);
+    int k, j, v;
+    for (k = 0; k < nn; k++) {
+        const ModelNode *n = nodes[k];
+        const int op = n->Opcode & 0xff;
+        int par = -1;
+        for (j = 0; j < nn; j++)
+            if (nodes[j] == n->Parent)
+                par = j;
+        if (op == MODELNODE_OPCODE_GROUP) {
+            float pl[3];
+            xbpGroupPlace(n, pl, 1);
+            sysLogPrintf(LOG_NOTE, "xbgun: %s node %d (parent %d) GROUP origin %.1f %.1f %.1f place %.1f %.1f %.1f mtx %d joint %d",
+                         filename, k, par, n->Data->Group.Origin.x, n->Data->Group.Origin.y, n->Data->Group.Origin.z,
+                         pl[0], pl[1], pl[2], n->Data->Group.MatrixID0, n->Data->Group.JointID);
+        } else if (op == MODELNODE_OPCODE_DL) {
+            const ModelRoData_DisplayListRecord *rd = &n->Data->DisplayList;
+            const Vertex *vx = (const Vertex *)xbpResolve(rd->Vertices, rd->BaseAddr);
+            float lo[3] = { 1e9f, 1e9f, 1e9f }, hi[3] = { -1e9f, -1e9f, -1e9f };
+            for (v = 0; vx && v < rd->numVertices; v++) {
+                const float c[3] = { vx[v].coord.x, vx[v].coord.y, vx[v].coord.z };
+                for (j = 0; j < 3; j++) {
+                    if (c[j] < lo[j]) lo[j] = c[j];
+                    if (c[j] > hi[j]) hi[j] = c[j];
+                }
+            }
+            sysLogPrintf(LOG_NOTE, "xbgun: %s node %d (parent %d) DL mtx %d type %d verts %d%s box %.0f %.0f %.0f .. %.0f %.0f %.0f%s",
+                         filename, k, par, rd->Primary ? xbpListMtx(xbpResolve(rd->Primary, rd->BaseAddr), NULL) : -2,
+                         rd->ModelType, rd->numVertices, xbpUnderSwitch(n) ? " (switched)" : "",
+                         lo[0], lo[1], lo[2], hi[0], hi[1], hi[2], rd->Secondary ? " +secondary" : "");
+        } else
+            sysLogPrintf(LOG_NOTE, "xbgun: %s node %d (parent %d) opcode %d", filename, k, par, op);
+    }
+}
+
+/* Dab gebeanBuildFirstPerson (gebean.c; ge-bean.md "each Bean bone goes on
+ * the host matrix with a visible list whose rest is nearest its joint"):
+ * Bean's gun is GoldenEye's model at 4.7x with the same joints, so each bone
+ * that carries vertices binds where one of the model's groups stands (bind /
+ * 4.7 against the group's place), and goes on that group's matrix, drawn by
+ * the first list that loads it. A triangle goes on its vertices' part (the
+ * most of them), else on bone 0's (SKEL_TOP, the gun), and is moved into its
+ * group's space. */
+static void xbpGunParts(const void *obj, const char *filename, const struct XbPropMesh *m, struct XbmTri *tris,
+                        const int32_t *tmi, int ntri, uint8_t *tp, struct XbpParts *P, int *clearpart)
+{
+    static ModelNode *nodes[XBP_MAXNODES];
+    const int nn = xbpNodes(obj, nodes, XBP_MAXNODES);
+    const int withRoot = 1;
+    int used[32], partat[XBP_MAXPARTS], bonepart32 = 0, unboned = 0;
+    int b, k, i, v, q, firstat = 1 << 30;
+
+    memset(P, 0, sizeof(*P));
+    memset(used, 0, sizeof(used));
+    memset(partat, 0, sizeof(partat));
+    *clearpart = -1;
+    if (xbpGunLog())
+        xbpGunDump(obj, filename);
+    for (i = 0; i < ntri; i++)
+        for (v = 0; v < 3; v++) {
+            const int bn = m->bone[tmi[i]][v];
+            if (bn >= 0 && bn < 32)
+                used[bn]++;
+        }
+    /* vertices on no bone (the Klobb is all of them) are in the model's frame
+     * like the rest: they go on the root group (bone index 32 here) */
+    for (i = 0; i < ntri; i++)
+        for (v = 0; v < 3; v++)
+            if (m->bone[tmi[i]][v] < 0 || m->bone[tmi[i]][v] >= 32)
+                unboned++;
+    for (b = 0; b <= 32; b++) {
+        float best = 12.0f * 12.0f, bo[3] = { 0, 0, 0 };
+        ModelNode *bg = NULL;
+        if (b == 32) {
+            if (!unboned || nn == 0 || (nodes[0]->Opcode & 0xff) != MODELNODE_OPCODE_GROUP)
+                break;
+            bg = nodes[0];
+            best = 0.0f;
+        } else if (b >= m->nbones || !used[b])
+            continue;
+        for (k = 0; k < nn && b < 32; k++) {
+            float pl[3], d = 0.0f;
+            if ((nodes[k]->Opcode & 0xff) != MODELNODE_OPCODE_GROUP)
+                continue;
+            xbpGroupPlace(nodes[k], pl, 1);
+            for (q = 0; q < 3; q++)
+                d += (m->bind[b][q] - pl[q]) * (m->bind[b][q] - pl[q]);
+            if (d < best) {
+                best = d;
+                bg = nodes[k];
+            }
+        }
+        if (!bg) {
+            P->unhosted++;
+            sysLogPrintf(LOG_NOTE, "xblaprops: %s: bone %d (%d vertices, bind %.1f %.1f %.1f) stands at no group (D1002)",
+                         filename, b, used[b], m->bind[b][0], m->bind[b][1], m->bind[b][2]);
+            continue;
+        }
+        xbpGroupPlace(bg, bo, withRoot);
+        {
+            const int pm = bg->Data->Group.MatrixID0;
+            int at = 0;
+            Gfx cmd;
+            ModelNode *host;
+            for (k = 0; k < P->n; k++)
+                if (P->mtx[k] == pm) {
+                    if (b < 32)
+                        P->bonepart[b] = k + 1;
+                    else
+                        bonepart32 = k + 1;
+                    break;
+                }
+            if (k < P->n)
+                continue;
+            if (P->n >= XBP_MAXPARTS || (host = xbpGunHostNode(nodes, nn, pm, &cmd, &at)) == NULL) {
+                P->unhosted++;
+                sysLogPrintf(LOG_NOTE, "xblaprops: %s: bone %d's group (matrix %d) has no list that loads it (D1002)", filename, b, pm);
+                continue;
+            }
+            P->mtx[P->n] = pm;
+            memcpy(P->origin[P->n], bo, sizeof(bo));
+            P->node[P->n] = host;
+            P->cmd[P->n] = cmd;
+            partat[P->n] = at;
+            if (at < firstat) {
+                firstat = at;
+                *clearpart = P->n;
+            }
+            if (b < 32)
+                P->bonepart[b] = ++P->n;
+            else
+                bonepart32 = ++P->n;
+            if (xbpGunLog())
+                sysLogPrintf(LOG_NOTE, "xbgun: %s bone %d (%d verts) -> group matrix %d at %.1f units, host node %d",
+                             filename, b, b < 32 ? used[b] : unboned, pm, sqrtf(best), at);
+        }
+    }
+    {
+        const int fallback = bonepart32 ? bonepart32 : m->nbones > 0 ? P->bonepart[0] : 0;
+        float lo[XBP_MAXPARTS][3], hi[XBP_MAXPARTS][3];
+        int cnt[XBP_MAXPARTS];
+        memset(cnt, 0, sizeof(cnt));
+        for (k = 0; k < XBP_MAXPARTS; k++)
+            for (q = 0; q < 3; q++) { lo[k][q] = 1e9f; hi[k][q] = -1e9f; }
+        for (i = 0; i < ntri; i++) {
+            int pv[3], part;
+            for (v = 0; v < 3; v++) {
+                const int bn = m->bone[tmi[i]][v];
+                pv[v] = bn >= 0 && bn < 32 ? P->bonepart[bn] : bonepart32;
+            }
+            part = pv[1] && pv[1] == pv[2] ? pv[1] : pv[0] ? pv[0] : pv[1] ? pv[1] : pv[2];
+            if (!part)
+                part = fallback;
+            tp[i] = (uint8_t)part;
+            if (!part)
+                continue;
+            cnt[part - 1]++;
+            for (v = 0; v < 3; v++)
+                for (q = 0; q < 3; q++) {
+                    tris[i].pos[v][q] -= P->origin[part - 1][q];
+                    if (tris[i].pos[v][q] < lo[part - 1][q]) lo[part - 1][q] = tris[i].pos[v][q];
+                    if (tris[i].pos[v][q] > hi[part - 1][q]) hi[part - 1][q] = tris[i].pos[v][q];
+                }
+        }
+        for (k = 0; k < P->n; k++)
+            sysLogPrintf(LOG_NOTE, "xblaprops: %s: part %d on matrix %d (host node %d%s): %d triangles, box %.0f %.0f %.0f .. %.0f %.0f %.0f (D1002)",
+                         filename, k, P->mtx[k], partat[k], k == *clearpart ? ", clears depth" : "", cnt[k],
+                         lo[k][0], lo[k][1], lo[k][2], hi[k][0], hi[k][1], hi[k][2]);
+    }
+}
+
 /* one HD list: its own G_MTX, the opaque leaf, the translucent leaf */
 static Gfx *xbpEmit(struct XbmTri *tris, int32_t *opa, int nopa, int32_t *xlu, int nxlu, struct XblLeafParams *lp,
-                    const Gfx *mtxcmd, int32_t *dropped, int *nvtx)
+                    const Gfx *mtxcmd, int32_t *dropped, int *nvtx, int zmode)
 {
     struct XblLeaf lo, lx;
     Gfx head[8], *h = head, *gdl, *g;
@@ -832,6 +1186,13 @@ static Gfx *xbpEmit(struct XbmTri *tris, int32_t *opa, int nopa, int32_t *xlu, i
         return NULL;
     }
     *h++ = *mtxcmd;
+    if (zmode == 2) {   /* D1002: G_CLEAR_DEPTH_EXT (port/fast3d/gbiex.h) */
+        h->words.w0 = (uintptr_t)0x44 << 24;
+        h->words.w1 = 0;
+        h++;
+    }
+    if (zmode)
+        gSPSetGeometryMode(h++, G_ZBUFFER);
     gDPPipeSync(h++);
     gDPSetTextureLOD(h++, G_TL_TILE);
     gSPTexture(h++, 0xFFFF, 0xFFFF, 0, G_TX_RENDERTILE, G_ON);
@@ -885,6 +1246,8 @@ static Gfx *xbpBuild(const char *filename, const Gfx *orig, const void *obj, str
     Gfx head[8], *h = head, *gdl, *g;
     Vtx *vtx;
     uint32_t i;
+
+    const int gun = e && e->gun;
 
     if (row < 0 || xblapropsBuildMesh(files, row, &m) <= 0)
         return NULL;
@@ -979,6 +1342,11 @@ static Gfx *xbpBuild(const char *filename, const Gfx *orig, const void *obj, str
         for (p = 0; p < npics && pord[p] != m.tex[i]; p++) {}
         if (p == npics || !pstand[p])
             continue;   /* no picture: leave those tris out rather than draw garbage */
+        /* D1002, Dab ge-bean.md: Bean's muzzle flashes are 32x32 sprites on
+         * the muzzle bones that the release switches itself; GoldenEye keeps
+         * its own flash (left drawing N64). Every gun picture of 64 or less. */
+        if (gun && texs && m.tex[i] < ntexAll && texs[m.tex[i]].w <= 64 && texs[m.tex[i]].h <= 64)
+            continue;
         memcpy(t->pos, m.pos[i], sizeof(t->pos));
         memcpy(t->uv, m.uv[i], sizeof(t->uv));
         for (v = 0; v < 3; v++)
@@ -989,8 +1357,25 @@ static Gfx *xbpBuild(const char *filename, const Gfx *orig, const void *obj, str
         tmi[ntri] = (int32_t)i;
         ntri++;
     }
+    /* D1002: the gold guns' tint, on the gun's pictures (not the hand: the
+     * one 512x511 picture, Dab ge-bean.md) */
+    if (gun && xbpGunTintFor(filename) && texs) {
+        uint8_t *tinted = (uint8_t *)calloc((size_t)ntri + 1, 1);
+        int nt = 0;
+        for (i = 0; tinted && i < (uint32_t)ntri; i++) {
+            const int ord = pord[tris[i].tex];
+            tinted[i] = ord >= 0 && ord < ntexAll && !(texs[ord].w == 512 && texs[ord].h == 511);
+            nt += tinted[i];
+        }
+        if (tinted) {
+            xbpGunTint(tris, ntri, tinted, xbpGunTintFor(filename));
+            sysLogPrintf(LOG_NOTE, "xblaprops: %s: %d triangles tinted %08x (D1002, Dab fpTint)", filename, nt,
+                         (unsigned)xbpGunTintFor(filename));
+        }
+        free(tinted);
+    }
     /* D939: Bean's screen placeholder as the screens' backing */
-    if (obj) {
+    if (obj && !gun) {
         struct XbpScreen screens[XBP_MAXSCREENS];
         const int nsc = xbpFindScreens(obj, xbpListMtx(orig, NULL), screens);
         int v, sci, nrecess = 0;
@@ -1130,9 +1515,12 @@ static Gfx *xbpBuild(const char *filename, const Gfx *orig, const void *obj, str
         int k;
 
         memset(&P, 0, sizeof(P));
-        if (bodymtx >= 0 && tp && so && sx && obj)
+        if (gun) {
+            if (tp && so && sx && obj)
+                xbpGunParts(obj, filename, &m, tris, tmi, ntri, tp, &P, &e->clearpart);
+        } else if (bodymtx >= 0 && tp && so && sx && obj)
             xbpFindParts(obj, bodymtx, &m, &P);
-        for (i = 0; P.n && i < (uint32_t)ntri; i++) {
+        for (i = 0; P.n && !gun && i < (uint32_t)ntri; i++) {
             const int16_t *bn = m.bone[tmi[i]];
             int pv[3], v;
             for (v = 0; v < 3; v++)
@@ -1147,7 +1535,10 @@ static Gfx *xbpBuild(const char *filename, const Gfx *orig, const void *obj, str
             } else
                 mixed += pv[0] || pv[1] || pv[2];
         }
-        if (bodymtx < 0) {
+        if (gun && !P.n) {
+            sysLogPrintf(LOG_NOTE, "xblaprops: %s: no bone found a group of the model; kept N64 (D1002)", filename);
+            gdl = NULL;
+        } else if (bodymtx < 0 && !gun) {
             for (k = 0; orig && k < 4; k++)
                 sysLogPrintf(LOG_NOTE, "xblaprops:   gdl[%d] %016llx %016llx", k,
                              (unsigned long long)orig[k].words.w0, (unsigned long long)orig[k].words.w1);
@@ -1164,7 +1555,10 @@ static Gfx *xbpBuild(const char *filename, const Gfx *orig, const void *obj, str
                 for (i = 0; i < (uint32_t)nxlu; i++)
                     if (tp[xlu[i]] == grp)
                         sx[nsx++] = xlu[i];
-                one = xbpEmit(tris, so, nso, sx, nsx, &lp, grp ? &P.cmd[grp - 1] : &bodycmd, &dropped, &nvtx);
+                if (gun && grp == 0)
+                    continue;
+                one = xbpEmit(tris, so, nso, sx, nsx, &lp, grp ? &P.cmd[grp - 1] : &bodycmd, &dropped, &nvtx,
+                              !gun ? 0 : grp - 1 == e->clearpart ? 2 : 1);
                 if (grp == 0) {
                     gdl = one;
                     if (!gdl) {
@@ -1178,9 +1572,11 @@ static Gfx *xbpBuild(const char *filename, const Gfx *orig, const void *obj, str
                     e->nparts++;
                 }
             }
+            if (gun && e->nparts)
+                gdl = e->empty;   /* D1002: everything is on the parts */
             if (ncards && gdl)
                 sysLogPrintf(LOG_NOTE, "xblaprops: %s: %d cut-out pictures laid once, sampled clamped (D938)", filename, ncards);
-            if (P.n && gdl)
+            if (P.n && gdl && !gun)
                 sysLogPrintf(LOG_NOTE, "xblaprops: %s: %d moving parts (matrices %d %d %d %d...), %d triangles on them, %d across parts kept on the body, %d bones unhosted (D937)",
                              filename, P.n, P.mtx[0], P.n > 1 ? P.mtx[1] : -1, P.n > 2 ? P.mtx[2] : -1,
                              P.n > 3 ? P.mtx[3] : -1, partTris, mixed, P.unhosted);
@@ -1321,4 +1717,141 @@ int xblapropsModelIsHd(const void *obj)
         }
     }
     return 0;
+}
+
+/* D1002: XBLA HD first-person guns ------------------------------------------ */
+
+extern char *get_ptr_item_text_call_line(ITEM_IDS item);
+
+#define XBG_MAXGUNS 80
+#define XBG_MAXBIND 8
+
+static struct XbpModel s_guns[XBG_MAXGUNS];
+static int s_nguns;
+
+/* a model header drawn with an HD gun: GoldenEye loads every gun into the
+ * same per-hand header (copy_of_body_obj_header), so the binding is redone
+ * whenever the file in it changes */
+struct XbgBind {
+    const void *obj;
+    const void *root;
+    const char *fn;
+    struct XbpModel *e;   /* NULL: this file has no HD gun */
+    const void *partnode[XBP_MAXPARTS];
+};
+static struct XbgBind s_gbind[XBG_MAXBIND];
+
+static int xbgEnabled(void)
+{
+    static int on = -1;
+    if (on < 0)
+        on = xblaHdGunsWanted();
+    return on;
+}
+
+/* the G<name>Z file in model header `obj`: one of the current player's hand
+ * headers, named as the loader named it (gun.c
+ * used_to_load_1st_person_model_on_demand) */
+static const char *xbgFileName(const void *obj)
+{
+    int hand;
+    if (!g_CurrentPlayer)
+        return NULL;
+    for (hand = 0; hand < 2; hand++)
+        if (obj == (const void *)&g_CurrentPlayer->copy_of_body_obj_header[hand]
+            && g_CurrentPlayer->hand_item[hand] != ITEM_UNARMED)
+            return get_ptr_item_text_call_line(g_CurrentPlayer->hand_item[hand]);
+    return NULL;
+}
+
+static struct XbpModel *xbgModel(const char *fn, const void *obj, const Gfx *orig)
+{
+    int k;
+    struct XbpModel *e;
+    for (k = 0; k < s_nguns; k++)
+        if (!strcmp(s_guns[k].name, fn))
+            return s_guns[k].state == 1 ? &s_guns[k] : NULL;
+    if (s_nguns >= XBG_MAXGUNS)
+        return NULL;
+    e = &s_guns[s_nguns++];
+    memset(e, 0, sizeof(*e));
+    e->name = fn;
+    e->state = -1;
+    e->gun = 1;
+    e->obj = obj;
+    if (xblapropsRow(fn) >= 0 && xblapropsRowIsGun(xblapropsRow(fn))) {
+        e->gdl = xbpBuild(fn, orig, obj, e);
+        if (e->gdl) {
+            gSPEndDisplayList(&e->empty[0]);
+            e->state = 1;
+        }
+    }
+    return e->state == 1 ? e : NULL;
+}
+
+static struct XbgBind *xbgBinding(const void *obj, const Gfx *orig)
+{
+    const ModelFileHeader *hdr = (const ModelFileHeader *)obj;
+    struct XbgBind *b = NULL;
+    const char *fn;
+    int k;
+    for (k = 0; k < XBG_MAXBIND; k++)
+        if (s_gbind[k].obj == obj) {
+            b = &s_gbind[k];
+            break;
+        }
+    fn = xbgFileName(obj);
+    if (b && b->root == hdr->RootNode && (fn == b->fn || (fn && b->fn && !strcmp(fn, b->fn))))
+        return b;
+    if (!b) {
+        for (k = 0; k < XBG_MAXBIND && s_gbind[k].obj; k++) {}
+        if (k == XBG_MAXBIND)
+            k = 0;
+        b = &s_gbind[k];
+    }
+    memset(b, 0, sizeof(*b));
+    b->obj = obj;
+    b->root = hdr->RootNode;
+    b->fn = fn;
+    if (xbpGunLog())
+        sysLogPrintf(LOG_NOTE, "xbgun: bind %p -> %s", obj, fn ? fn : "(none)");
+    if (fn && (b->e = xbgModel(fn, obj, orig)) != NULL) {
+        static ModelNode *nodes[XBP_MAXNODES];
+        const int nn = xbpNodes(obj, nodes, XBP_MAXNODES);
+        for (k = 0; k < b->e->nparts; k++)
+            b->partnode[k] = xbpGunHostNode(nodes, nn, b->e->partmtx[k], NULL, NULL);
+    }
+    return b;
+}
+
+static int xbgUnderFlash(const ModelFileHeader *hdr, const ModelNode *n)
+{
+    const ModelNode *flash = hdr->Switches && hdr->numSwitches > 1 ? hdr->Switches[1] : NULL;
+    int walked = 0;
+    for (; flash && n && walked < 64; n = n->Parent, walked++)
+        if (n == flash)
+            return 1;
+    return 0;
+}
+
+void *xblagunNodeGdl(const void *modelv, const void *nodev, const void *orig, const void *base)
+{
+    const Model *model = (const Model *)modelv;
+    const ModelNode *node = (const ModelNode *)nodev;
+    struct XbgBind *b;
+    int k;
+    (void)base;
+    if (!model || !model->obj || !node || !xbgEnabled())
+        return NULL;
+    b = xbgBinding(model->obj, (const Gfx *)orig);
+    if (!b->e)
+        return NULL;
+    for (k = 0; k < b->e->nparts; k++)
+        if (node == b->partnode[k])
+            return b->e->partgdl[k] ? b->e->partgdl[k] : b->e->empty;
+    /* a list Bean's gun does not take: the muzzle flash (under part 1, the
+     * switch gunfire.c turns on for a shot) stays GoldenEye's; the rest -
+     * the hand and its cuffs (parts 29 on, bondviewSelectCuff), the shells -
+     * are the HD gun's, whose hand is part of it */
+    return xbgUnderFlash((const ModelFileHeader *)model->obj, node) ? NULL : b->e->empty;
 }

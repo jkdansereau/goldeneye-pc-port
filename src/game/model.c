@@ -4458,9 +4458,25 @@ void modelApplyCullMode(ModelRenderData *renderdata)
 }
 
 
+#ifdef PORT
+/* D1002 (XBLA HD first-person guns, pre-approved inert hook): the model whose
+ * DL node is being drawn, set by the caller; port/src/xblapropsdraw.c */
+static Model *s_gundlModel;
+extern void *xblagunNodeGdl(const void *model, const void *node, const void *orig, const void *base);
+#endif
+
 void modelRenderNodeGundl(ModelRenderData* renderdata, ModelNode* arg1)
 {
     ModelRoData_DisplayListRecord* rodata = &arg1->Data->DisplayList;
+#ifdef PORT
+    Gfx *hdgun = NULL;
+    int hdgunon = 0;
+    if (renderdata->unk18 == 0 && rodata->Primary)
+    {
+        hdgun = (Gfx *)xblagunNodeGdl(s_gundlModel, arg1, rodata->Primary, rodata->BaseAddr);
+        hdgunon = hdgun != NULL;   /* this node is drawn by the HD gun */
+    }
+#endif
 
     if (renderdata->unk18 == 0)
     {
@@ -4490,16 +4506,28 @@ void modelRenderNodeGundl(ModelRenderData* renderdata, ModelNode* arg1)
                 modelApplyRenderModeType2(renderdata);
             }
 
+#ifdef PORT
+            gSPDisplayList(renderdata->gdl++, hdgun ? hdgun : rodata->Primary);
+#else
             gSPDisplayList(renderdata->gdl++, rodata->Primary);
+#endif
 
-            if ((rodata->ModelType == 3) && rodata->Secondary)
+            if ((rodata->ModelType == 3) && rodata->Secondary
+#ifdef PORT
+                && !hdgunon   /* D1002: the HD gun carries its own translucent leaf */
+#endif
+                )
             {
                 modelApplyRenderModeType3(renderdata, 0);
                 gSPDisplayList(renderdata->gdl++, rodata->Secondary);
             }
         }
 
-        if ((renderdata->flags & 2) && rodata->Primary && (rodata->ModelType == 4) && rodata->Secondary)
+        if ((renderdata->flags & 2) && rodata->Primary && (rodata->ModelType == 4) && rodata->Secondary
+#ifdef PORT
+            && !hdgunon
+#endif
+            )
         {
             gSPSegment(renderdata->gdl++, SPSEGMENT_MODEL_COL1, osVirtualToPhysical(rodata->BaseAddr));
 
@@ -5464,6 +5492,9 @@ void sub_GAME_7F074534(ModelRenderData* data, Model* model, ModelNode* node) {
         sub_GAME_7F074524(data, model, node);
         return;
     case MODELNODE_OPCODE_DL:
+#ifdef PORT
+        s_gundlModel = model;   /* D1002: the XBLA HD gun hook needs the model */
+#endif
         modelRenderNodeGundl(data, node);
         return;
     case MODELNODE_OPCODE_DLCOLLISION:

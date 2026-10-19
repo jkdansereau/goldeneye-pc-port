@@ -34,7 +34,53 @@ static const struct XbPropRow s_rows[] = {
 #include "xblaproptable.h"
 };
 
-#define NROWS ((int)(sizeof(s_rows) / sizeof(s_rows[0])))
+#define NPROPROWS ((int)(sizeof(s_rows) / sizeof(s_rows[0])))
+
+/* D1002: GoldenEye's first-person models (gitem_structs' G<name>Z files) and
+ * Bean's copies of them, files/new/gun/<name>: GoldenEye's own models at
+ * Bean's scale (4.7) in the same frame and about the same origin, with the
+ * same joints (Dab ge-bean.md "GoldenEye's guns in first person"; his
+ * fpGrip FP_OWNPLACE rows draw them at 1/4.7 in GoldenEye's frame). So the
+ * fit is 1/4.7 and nothing else; the parts are laid on the model's own
+ * groups by bone (xblapropsdraw.c xbpFindGunParts). */
+#define XBGUN_SCALE (1.0f / 4.7f)
+#define XBGUNROW(f, s) XBPROPROW(f, "gun/" s, 0, 1, 2, 1, 1, 1, XBGUN_SCALE, 0, 0, 0, 0, 0, 0)
+
+static const struct XbPropRow s_gunrows[] = {
+    XBGUNROW("GfistZ", "fist"),
+    XBGUNROW("GknifeZ", "knife"),
+    XBGUNROW("GthrowknifeZ", "throwingknife"),
+    XBGUNROW("GwppkZ", "ppk"),
+    XBGUNROW("GwppksilZ", "ppksilenced"),
+    XBGUNROW("Gtt33Z", "tt33"),
+    XBGUNROW("GskorpionZ", "skorpion"),
+    XBGUNROW("Gak47Z", "ak47"),
+    XBGUNROW("GuziZ", "uzi"),
+    XBGUNROW("Gmp5kZ", "mp5k"),
+    XBGUNROW("Gmp5ksilZ", "mp5ksilenced"),
+    XBGUNROW("GspectreZ", "spectre"),
+    XBGUNROW("Gm16Z", "m16"),
+    XBGUNROW("Gfnp90Z", "fnp90"),
+    XBGUNROW("GshotgunZ", "shotgun"),
+    XBGUNROW("GautoshotZ", "automaticshotgun"),
+    XBGUNROW("GsniperrifleZ", "sniperrifle"),
+    XBGUNROW("GrugerZ", "ruger"),
+    XBGUNROW("GgoldengunZ", "goldengun"),
+    XBGUNROW("GsilverwppkZ", "silverPPK"),
+    XBGUNROW("GgoldwppkZ", "goldppk"),
+    XBGUNROW("GlaserZ", "laser"),
+    XBGUNROW("GwatchlaserZ", "watchlaser"),
+    XBGUNROW("GgrenadelaunchZ", "grenadelauncher"),
+    XBGUNROW("GrocketlaunchZ", "rocketlauncher"),
+    XBGUNROW("GgrenadeZ", "grenade"),
+    XBGUNROW("GtimedmineZ", "timedmine"),
+    XBGUNROW("GproximitymineZ", "proximitymine"),
+    XBGUNROW("GremotemineZ", "remotemine"),
+};
+
+#define NGUNROWS ((int)(sizeof(s_gunrows) / sizeof(s_gunrows[0])))
+#define NROWS (NPROPROWS + NGUNROWS)
+#define ROW(i) ((i) < NPROPROWS ? &s_rows[i] : &s_gunrows[(i) - NPROPROWS])
 
 int xblapropsRow(const char *filename)
 {
@@ -42,9 +88,14 @@ int xblapropsRow(const char *filename)
     if (!filename)
         return -1;
     for (i = 0; i < NROWS; i++)
-        if (!strcmp(s_rows[i].file, filename))
+        if (!strcmp(ROW(i)->file, filename))
             return i;
     return -1;
+}
+
+int xblapropsRowIsGun(int row)
+{
+    return row >= NPROPROWS && row < NROWS;
 }
 
 /* Dab gebean.c beanShaderUvScale() (:3001): every vertex shader scales the
@@ -128,7 +179,7 @@ static double measureUvScale(const struct XbMesh *m, const struct XbCaff *c)
 
 const char *xblapropsSource(int row)
 {
-    return row >= 0 && row < NROWS ? s_rows[row].source : NULL;
+    return row >= 0 && row < NROWS ? ROW(row)->source : NULL;
 }
 
 /* D935, Dab gebean.c:6255-6380: what the release's HD props got wrong, mended
@@ -186,7 +237,7 @@ int xblapropsBuildMesh(const char *files, int row, struct XbPropMesh *out)
     memset(out, 0, sizeof(*out));
     if (!files || row < 0 || row >= NROWS)
         return -1;
-    r = &s_rows[row];
+    r = ROW(row);
     snprintf(path, sizeof(path), "%s/new/%s/default.bin", files, r->source);
     memset(&c, 0, sizeof(c));
     if (!xbcaffOpen(&c, path))

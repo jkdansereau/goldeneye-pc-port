@@ -28,6 +28,7 @@ int xblaHdOn(void);
 int xblaHdRoomsWanted(void);
 int xblaHdPropsWanted(void);
 int xblaHdCharsWanted(void);   /* D949: Mod.XblaChars (GE_XBCHARS overrides) */
+int xblaHdGunsWanted(void);    /* D1002: Mod.XblaGuns (GE_XBGUNS overrides) */
 
 #ifdef __cplusplus
 }
