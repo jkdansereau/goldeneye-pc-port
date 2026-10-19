@@ -30,6 +30,7 @@
 #include "xblapics.h"
 #include "xbla.h"
 #include "game/model.h"
+#include "game/chr.h"
 
 extern float fabsf(float);
 extern int snprintf(char *, size_t, const char *, ...);
@@ -587,6 +588,7 @@ struct XbcBody {
     const void *obj;
     int state;                 /* 0 unbuilt, 1 built, -1 none */
     int hashead, basemtx, neckmtx;
+    const void *live;   /* D1003: the header last drawn (obj may be the original a copy stands for) */
     struct XbcRig rig;
     int nv;                    /* 3 per triangle */
     float (*sb)[3];            /* Bean position at the rig's scale */
@@ -638,6 +640,47 @@ static void *ringAlloc(size_t n)
     return s_ring + s_ringAt - n;
 }
 
+/* D1003: model headers GoldenEye loads as copies (the intro's Bond: the body
+ * into the hand's header, the head into the gun buffer, bondview2.c) stand
+ * for their originals, which the HD build is keyed by. A copy counts only
+ * while it still holds what was loaded into it - the hand's header takes
+ * every gun afterwards */
+#define XBC_MAXCOPIES 8
+static struct { const void *copy, *orig; ModelFileHeader snap; } s_copies[XBC_MAXCOPIES];
+static int s_copyAt;
+
+void xblaChrNoteCopy(const void *copy, const void *orig)
+{
+    int i;
+    if (!copy || !orig)
+        return;
+    for (i = 0; i < XBC_MAXCOPIES && s_copies[i].copy != copy; i++) {}
+    if (i == XBC_MAXCOPIES)
+        i = s_copyAt++ % XBC_MAXCOPIES;
+    s_copies[i].copy = copy;
+    s_copies[i].orig = orig;
+    memcpy(&s_copies[i].snap, copy, sizeof(ModelFileHeader));
+    sysLogPrintf(LOG_NOTE, "xblachr: header %p loaded as a copy of %p (D1003)", copy, orig);
+}
+
+/* the fields that name the file in a header (numRecords and the rest change
+ * at runtime) */
+static int xbcSameFile(const ModelFileHeader *a, const ModelFileHeader *b)
+{
+    return a->RootNode == b->RootNode && a->Skeleton == b->Skeleton && a->Switches == b->Switches
+        && a->numSwitches == b->numSwitches && a->numMatrices == b->numMatrices && a->Textures == b->Textures;
+}
+
+const void *xblaChrCanon(const void *obj);
+static const void *xbcCanon(const void *obj)
+{
+    int i;
+    for (i = 0; obj && i < XBC_MAXCOPIES; i++)
+        if (s_copies[i].copy == obj && xbcSameFile((const ModelFileHeader *)obj, &s_copies[i].snap))
+            return s_copies[i].orig;
+    return obj;
+}
+
 static int bodyIndexOf(const void *obj)
 {
     int i;
@@ -671,6 +714,62 @@ static const Gfx *resolveList(const void *gv, const void *base)
                                                          : (const Gfx *)gv;
 }
 
+/* D1003, Dab ge-bean.md "Bond's HD head": the release's head/headbrosnan is a
+ * static N64-style figure; the HD Brosnan is on every Bond body's neck. The
+ * five Brosnan heads are cut off their own outfit's body (the plain one takes
+ * the tuxedo's, by elimination: GoldenEye has five Bond bodies with a headspot
+ * and five Brosnan heads). NULL for any other head. */
+static const char *xbcBondHeadSource(const char *dir)
+{
+    static const struct { const char *head, *body; } k[] = {
+        { "headbrosnanboiler", "boilerbond" }, { "headbrosnansuit", "suitbond" },
+        { "headbrosnantimber", "timberbond" }, { "headbrosnansnow", "snowbond" },
+        { "headbrosnan", "djbond" },
+    };
+    size_t i;
+    for (i = 0; i < sizeof(k) / sizeof(k[0]); i++)
+        if (!strcmp(dir, k[i].head))
+            return k[i].body;
+    return NULL;
+}
+
+/* 1 for a Bond body some Brosnan head is cut off */
+static int xbcIsBondBody(const char *dir)
+{
+    return !strcmp(dir, "boilerbond") || !strcmp(dir, "suitbond") || !strcmp(dir, "timberbond")
+        || !strcmp(dir, "snowbond") || !strcmp(dir, "djbond");
+}
+
+/* each triangle's dominant joint over the bones that name one (-1 none), and
+ * the face picture: the one most of the neck's triangles use (Dab hoodsplit
+ * `headtex` - the parka's hood is on the body's picture and stays the body's) */
+static int xbcHeadTex(const struct XbMesh *m, const int *sk, int *dom)
+{
+    int count[64], t, best = -1;
+    memset(count, 0, sizeof(count));
+    for (t = 0; t < (int)m->n; t++) {
+        float total[XBC_SK_COUNT];
+        int v, j, d = -1;
+        memset(total, 0, sizeof(total));
+        for (v = 0; v < 3; v++)
+            for (j = 0; j < 4; j++) {
+                const int bn = m->bone4[t][v][j];
+                if (bn >= 0 && bn < 32 && sk[bn] >= 0 && m->weight4[t][v][j])
+                    total[sk[bn]] += m->weight4[t][v][j];
+            }
+        for (j = 0; j < XBC_SK_COUNT; j++)
+            if (total[j] > 0.0f && (d < 0 || total[j] > total[d]))
+                d = j;
+        dom[t] = d;
+        if (d == XBC_SK_NECK && m->tex[t] >= 0 && m->tex[t] < 64)
+            count[m->tex[t]]++;
+    }
+    for (t = 0; t < 64; t++)
+        if (count[t] && (best < 0 || count[t] > count[best]))
+            best = t;
+    return best;
+}
+
 /* a Bean bone that skins: it names a joint whose matrix has a palette entry
  * (drawBody skips the rest without renormalising: spikes) */
 static int xbcUsable(const struct XbcRig *rig, const int *sk, int bn, int w)
@@ -690,6 +789,8 @@ static int buildBody(struct XbcBody *e, const char *filename, Gfx mtxcmd)
     struct XbMesh m;
     float bind[XBC_SK_COUNT][3];
     int havebind[XBC_SK_COUNT], b, k, ntri = 0, keep, *tsk = NULL, sk[64];
+    int bondhead = -1, nseam = 0, npinned = 0;
+    float (*seam)[3] = NULL;
     uint32_t t;
     size_t len;
     double uvs;
@@ -711,7 +812,7 @@ static int buildBody(struct XbcBody *e, const char *filename, Gfx mtxcmd)
     memset(&m, 0, sizeof(m));
     if (!xbcaffOpen(&c, path))
         return 0;
-    if (!xbmeshBuild(&m, &c, 1.0, XBMESH_MODEL) || m.n == 0 || !xblaChrRig(e->obj, &e->rig))
+    if (!xbmeshBuild(&m, &c, 1.0, XBMESH_MODEL) || m.n == 0 || !xblaChrRig(e->live ? e->live : e->obj, &e->rig))
         goto fail;
     memset(havebind, 0, sizeof(havebind));
     for (b = 0; b < m.nbones && b < 32; b++)
@@ -750,6 +851,19 @@ static int buildBody(struct XbcBody *e, const char *filename, Gfx mtxcmd)
     tsk = (int *)malloc(sizeof(int) * (m.n + 1));
     if (!tsk)
         goto fail;
+    /* D1003, Dab hoodsplit + the neck seam: a Bond body's Brosnan head is cut
+     * off this file (its neck triangles on the face picture), so the neck's
+     * triangles on any other picture - the parka's hood - stay the body's, and
+     * a body vertex standing exactly where one of the face's does is pinned
+     * wholly to the neck, which the face is rigid on */
+    if (!e->hashead && xbcIsBondBody(dir) && (bondhead = xbcHeadTex(&m, sk, tsk)) >= 0
+        && (seam = (float (*)[3])malloc(sizeof(*seam) * ((size_t)m.n * 3 + 1))) != NULL)
+        for (t = 0; t < m.n; t++)
+            if (tsk[t] == XBC_SK_NECK && m.tex[t] == bondhead) {
+                int v;
+                for (v = 0; v < 3; v++)
+                    memcpy(seam[nseam++], m.pos[t][v], sizeof(seam[0]));
+            }
     for (t = 0; t < m.n; t++) {
         float total[XBC_SK_COUNT];
         int v, j, dom = -1;
@@ -764,7 +878,7 @@ static int buildBody(struct XbcBody *e, const char *filename, Gfx mtxcmd)
             if (total[j] > 0.0f && (dom < 0 || total[j] > total[dom]))
                 dom = j;
         keep = dom >= 0 && m.tex[t] >= 0 && m.tex[t] < ntex && stand[m.tex[t]]
-               && (e->hashead || dom != XBC_SK_NECK);
+               && (e->hashead || dom != XBC_SK_NECK || (bondhead >= 0 && m.tex[t] != bondhead));
         /* Dab :10112-10125/:10437: a vertex with no bone onto a matrix that has a
          * palette entry drops its triangle (it would skin to the base joint's origin) */
         for (v = 0; v < 3 && keep; v++) {
@@ -840,6 +954,14 @@ static int buildBody(struct XbcBody *e, const char *filename, Gfx mtxcmd)
                             mw[nm++] = (float)w;
                         }
                     }
+                    for (j = 0; j < nseam; j++)
+                        if (seam[j][0] == m.pos[t][v][0] && seam[j][1] == m.pos[t][v][1] && seam[j][2] == m.pos[t][v][2]) {
+                            mm[0] = e->rig.mtx[XBC_SK_NECK];
+                            mw[0] = 1.0f;
+                            nm = 1;
+                            npinned++;
+                            break;
+                        }
                     for (j = 0; j < nm; j++)
                         for (q = j + 1; q < nm; q++)
                             if (mw[q] > mw[j]) {
@@ -974,11 +1096,16 @@ static int buildBody(struct XbcBody *e, const char *filename, Gfx mtxcmd)
     sysLogPrintf(LOG_NOTE, "xblachr: %s <- char/%s: %d triangles skinned (%s), scale %.4f, uv 1/%.0f, %d unique vertices in %d loaded, %d list commands (D944, D948)",
                  filename, dir, ntri, e->hashead ? "Bean's head drawn" : "Bean's head left out, N64 neck kept",
                  (double)e->rig.scale, uvs, e->nu, e->nv, e->ncmd);
+    if (bondhead >= 0)
+        sysLogPrintf(LOG_NOTE, "xblachr: %s: Bond body, face picture %d cut off for the Brosnan head, %d seam vertices pinned to the neck (D1003)",
+                     filename, bondhead, npinned);
+    free(seam);
     free(tsk);
     xbmeshFree(&m);
     xbcaffFree(&c);
     return 1;
 fail:
+    free(seam);
     free(tsk);
     xbmeshFree(&m);
     xbcaffFree(&c);
@@ -1160,8 +1287,8 @@ static Gfx *drawBody(struct XbcBody *e, const Model *model)
  * own space (origin at the neck joint, the file standing as it is) at Dab's
  * head scale 0.213; drawn on the head model's first list node, its other
  * nodes (glasses, hats, a second hair: Bean's head has them) nothing. Built
- * once into the arena (a static list). Bond's heads have no Bean file (Dab
- * leaves them out) and stay GoldenEye's. */
+ * once into the arena (a static list). Bond's heads are cut off his own
+ * outfit's body file (D1003). */
 static Gfx *buildHead(const char *filename, Gfx mtxcmd, int *outtris, struct XbcBody *he)
 {
     const char *files = xblaDumpFiles();
@@ -1179,7 +1306,9 @@ static Gfx *buildHead(const char *filename, Gfx mtxcmd, int *outtris, struct Xbc
     Vtx *vtx = NULL;
     float neck[3] = { 0.0f, 0.0f, 0.0f };
     float *wb = NULL;
-    int bsk[32], nback = 0;
+    int bsk[32], nback = 0, headtex = -1;
+    int *tdom = NULL;
+    const char *bondsrc;
 
     *outtris = 0;
     if (!files || !filename || filename[0] != 'C' || (len = strlen(filename)) < 3 || len - 2 >= sizeof(dir))
@@ -1187,7 +1316,10 @@ static Gfx *buildHead(const char *filename, Gfx mtxcmd, int *outtris, struct Xbc
     for (k = 0; k < (int)len - 2; k++)
         dir[k] = (char)((filename[1 + k] >= 'A' && filename[1 + k] <= 'Z') ? filename[1 + k] + 32 : filename[1 + k]);
     dir[len - 2] = 0;
-    snprintf(path, sizeof(path), "%s/new/head/%s/default.bin", files, dir);
+    if ((bondsrc = xbcBondHeadSource(dir)) != NULL)
+        snprintf(path, sizeof(path), "%s/new/char/%s/default.bin", files, bondsrc);
+    else
+        snprintf(path, sizeof(path), "%s/new/head/%s/default.bin", files, dir);
     memset(&c, 0, sizeof(c));
     memset(&m, 0, sizeof(m));
     if (!xbcaffOpen(&c, path))
@@ -1214,6 +1346,14 @@ static Gfx *buildHead(const char *filename, Gfx mtxcmd, int *outtris, struct Xbc
         for (b2 = 0; b2 < 32; b2++)
             bsk[b2] = b2 < m.nbones && b2 < m.nbonenames ? xblaChrSkelOf(m.bonename[b2]) : -1;
     }
+    /* D1003: a Brosnan head is the body file's neck triangles on the face
+     * picture, rigid on the neck (Dab: pinned at the seam, no neckback) */
+    if (bondsrc) {
+        tdom = (int *)malloc(sizeof(int) * (m.n + 1));
+        if (!tdom || (headtex = xbcHeadTex(&m, bsk, tdom)) < 0)
+            goto out;
+    }
+#define XBC_HEADTRI(t) (!bondsrc || (tdom[t] == XBC_SK_NECK && m.tex[t] == headtex))
     for (t = 0; t < m.n; t++)
         for (k = 0; k < 3; k++) {
             const float a0 = m.uv[t][k][0] < 0 ? -m.uv[t][k][0] : m.uv[t][k][0];
@@ -1233,7 +1373,7 @@ static Gfx *buildHead(const char *filename, Gfx mtxcmd, int *outtris, struct Xbc
         }
     }
     for (t = 0; t < m.n; t++)
-        ntri += m.tex[t] >= 0 && m.tex[t] < ntex && stand[m.tex[t]] != NULL;
+        ntri += m.tex[t] >= 0 && m.tex[t] < ntex && stand[m.tex[t]] != NULL && XBC_HEADTRI(t);
     vtx = (Vtx *)xblaArenaAlloc(sizeof(Vtx) * ((size_t)ntri * 3 + 1));
     g = (Gfx *)xblaArenaAlloc(sizeof(Gfx) * ((size_t)ntri * 2 + (size_t)ntex * 12 + 16));
     wb = (float *)calloc((size_t)ntri * 3 + 1, sizeof(float));
@@ -1250,7 +1390,7 @@ static Gfx *buildHead(const char *filename, Gfx mtxcmd, int *outtris, struct Xbc
         int first = n, s;
         for (t = 0; t < m.n; t++) {
             int v;
-            if (m.tex[t] != pic || !stand[pic])
+            if (m.tex[t] != pic || !stand[pic] || !XBC_HEADTRI(t))
                 continue;
             for (v = 0; v < 3; v++, n++) {
                 Vtx *o = &vtx[n];
@@ -1272,7 +1412,7 @@ static Gfx *buildHead(const char *filename, Gfx mtxcmd, int *outtris, struct Xbc
                         if (bsk[bn] == XBC_SK_BACK)
                             back += (float)m.weight4[t][v][j];
                     }
-                    wb[n] = sum > 0.0f ? back / sum : 0.0f;
+                    wb[n] = sum > 0.0f && !bondsrc ? back / sum : 0.0f;
                     nback += wb[n] > 0.0f;
                 }
                 o->v.flag = 0;
@@ -1314,9 +1454,12 @@ static Gfx *buildHead(const char *filename, Gfx mtxcmd, int *outtris, struct Xbc
     he->hback = nback > 0;
     he->hwb = wb;
     wb = NULL;
-    sysLogPrintf(LOG_NOTE, "xblachr: %s <- head/%s: %d triangles, rigid at scale %.3f, uv 1/%.0f, %d vertices partly on the back (D945, D1000)",
-                 filename, dir, ntri, (double)XBC_HEAD_SCALE, uvs, nback);
+    sysLogPrintf(LOG_NOTE, "xblachr: %s <- %s/%s: %d triangles, rigid at scale %.3f, uv 1/%.0f, %d vertices partly on the back (D945, D1000%s)",
+                 filename, bondsrc ? "char" : "head", bondsrc ? bondsrc : dir, ntri, (double)XBC_HEAD_SCALE, uvs, nback,
+                 bondsrc ? "; D1003 Brosnan face cut off the Bond body" : "");
+#undef XBC_HEADTRI
 out:
+    free(tdom);
     free(wb);
     xbmeshFree(&m);
     xbcaffFree(&c);
@@ -1388,7 +1531,7 @@ static Gfx *drawHeadBack(const struct XbcBody *e, const Model *model)
     Gfx *list;
 
     for (i = 0; i < s_nbodies; i++)
-        if (s_bodies[i].obj == model->obj && s_bodies[i].state == 1 && !s_bodies[i].ishead) {
+        if (s_bodies[i].obj == xbcCanon(model->obj) && s_bodies[i].state == 1 && !s_bodies[i].ishead) {
             body = &s_bodies[i];
             break;
         }
@@ -1465,6 +1608,7 @@ static void *headNodeGdl(const Model *model, const void *hh, const void *origv, 
 
     if (!hh)
         return NULL;
+    hh = xbcCanon(hh);
     for (i = 0; i < s_nbodies; i++)
         if (s_bodies[i].obj == hh) {
             e = &s_bodies[i];
@@ -1501,6 +1645,66 @@ static void *headNodeGdl(const Model *model, const void *hh, const void *origv, 
     return empty;
 }
 
+/* D1003 (GE_XBCHRRIG=1): build every live character's body once at the first
+ * draw of a stage, so the log names each one that gets no HD body - one
+ * standing where a headless run never goes (Dam's commandant past the
+ * middle gate) included */
+static void xbcBuildAllOnce(void)
+{
+    static int lastStage = -1;
+    extern s32 lvlGetCurrentStageToLoad(void);
+    const int stage = (int)lvlGetCurrentStageToLoad();
+    int c, i;
+    if (stage == lastStage || !GE_ENVFLAG("GE_XBCHRRIG") || !g_ChrSlots)
+        return;
+    lastStage = stage;
+    for (c = 0; c < g_NumChrSlots; c++) {
+        const Model *mdl = g_ChrSlots[c].model;
+        const ModelFileHeader *hdr;
+        const ModelNode *n;
+        struct XbcBody *e = NULL;
+        int bi, walked = 0, nomtx = 0;
+        Gfx cmd;
+        if (g_ChrSlots[c].chrnum < 0 || !mdl || !(hdr = mdl->obj))
+            continue;
+        for (i = 0; i < s_nbodies; i++)
+            if (s_bodies[i].obj == xbcCanon(hdr))
+                e = &s_bodies[i];
+        if (e || (bi = bodyIndexOf(xbcCanon(hdr))) < 0 || s_nbodies >= XBC_MAXBODIES)
+            continue;
+        for (n = hdr->RootNode; n && walked < 4096; walked++) {
+            if ((n->Opcode & 0xff) == MODELNODE_OPCODE_DLCOLLISION) {
+                if (listMtx(resolveList(n->Data->DisplayListCollisions.Primary, n->Data->DisplayListCollisions.BaseAddr), &cmd) >= 0)
+                    break;
+                nomtx++;
+            }
+            if (n->Child)
+                n = n->Child;
+            else {
+                while (n && !n->Next)
+                    n = n->Parent;
+                if (n)
+                    n = n->Next;
+            }
+        }
+        if (!n)
+            continue;
+        e = &s_bodies[s_nbodies++];
+        memset(e, 0, sizeof(*e));
+        e->obj = xbcCanon(hdr);
+        e->live = hdr;
+        e->name = c_item_entries[bi].filename;
+        e->hashead = c_item_entries[bi].hasHead;
+        e->state = -1;
+        if (nomtx)
+            sysLogPrintf(LOG_NOTE, "xblachr: %s: its first %d lists load no matrix (D1003 self-test)", e->name, nomtx);
+        if (buildBody(e, e->name, cmd))
+            e->state = 1;
+        else
+            sysLogPrintf(LOG_NOTE, "xblachr: %s: no HD body (no Bean file, rig or fit; chr %d) (D1003 self-test)", e->name, c);
+    }
+}
+
 void *xblaChrNodeGdl(const void *modelv, const void *nodev, const void *origv, const void *base)
 {
     const Model *model = (const Model *)modelv;
@@ -1508,11 +1712,15 @@ void *xblaChrNodeGdl(const void *modelv, const void *nodev, const void *origv, c
     struct XbcBody *e = NULL;
     static Gfx empty[1];
     const Gfx *orig;
+    const void *key;
     Gfx cmd;
     int i, bi, mtx;
 
     if (!model || !model->obj || !charsWanted())
         return NULL;
+    key = xbcCanon(model->obj);
+    gSPEndDisplayList(&empty[0]);   /* always the same command; a body the self-test built never passed the build below */
+    xbcBuildAllOnce();
     /* D945: a node under the head placeholder (opcode HEAD) belongs to the
      * head GoldenEye grafts onto the body (modelAttachHead): the head's own
      * header is in the placeholder's rwdata */
@@ -1526,21 +1734,22 @@ void *xblaChrNodeGdl(const void *modelv, const void *nodev, const void *origv, c
                                origv, base, empty);
     }
     for (i = 0; i < s_nbodies; i++)
-        if (s_bodies[i].obj == model->obj) {
+        if (s_bodies[i].obj == key) {
             e = &s_bodies[i];
             break;
         }
     if (!e) {
-        if ((bi = bodyIndexOf(model->obj)) < 0 || s_nbodies >= XBC_MAXBODIES)
+        if ((bi = bodyIndexOf(key)) < 0 || s_nbodies >= XBC_MAXBODIES)
             return NULL;
         e = &s_bodies[s_nbodies++];
         memset(e, 0, sizeof(*e));
-        e->obj = model->obj;
+        e->obj = key;
         e->name = c_item_entries[bi].filename;
         e->hashead = c_item_entries[bi].hasHead;
     }
     orig = resolveList(origv, base);
     mtx = listMtx(orig, &cmd);
+    e->live = model->obj;   /* D1003: the header drawn (a copy's tree is the original's) */
     if (e->state == 0) {
         int nt = 0;
         e->state = -1;
@@ -1548,7 +1757,9 @@ void *xblaChrNodeGdl(const void *modelv, const void *nodev, const void *origv, c
         if (mtx >= 0 && buildBody(e, e->name, cmd)) {
             gSPEndDisplayList(&empty[0]);
             e->state = 1;
-        }
+        } else
+            sysLogPrintf(LOG_NOTE, "xblachr: %s: no HD body (%s); N64 drawn", e->name,
+                         mtx < 0 ? "no G_MTX in its first list" : "no Bean file, rig or fit");
     }
     if (e->state != 1)
         return NULL;
@@ -1595,8 +1806,16 @@ int xblaChrModelIsHd(const void *obj)
     int i;
     if (!obj || s_charsOn != 1)
         return 0;
+    obj = xbcCanon(obj);
     for (i = 0; i < s_nbodies; i++)
         if (s_bodies[i].obj == obj)
             return s_bodies[i].state == 1;
     return 0;
+}
+
+/* D1003: the original header a copy stands for (else obj); the HD props
+ * name the intro's held gun by it */
+const void *xblaChrCanon(const void *obj)
+{
+    return xbcCanon(obj);
 }

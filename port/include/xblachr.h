@@ -58,5 +58,9 @@ void xblaChrDebugNode(const void *obj);
 void *xblaChrNodeGdl(const void *model, const void *node, const void *orig, const void *base);
 /* 1 when header obj draws as an HD body: its N64 translucent lists are skipped */
 int xblaChrModelIsHd(const void *obj);
+/* D1003: model headers GoldenEye loads as copies of an original's (the
+ * intro's Bond, his head and his gun, bondview2.c solo_char_load) */
+void xblaChrNoteCopy(const void *copy, const void *orig);
+const void *xblaChrCanon(const void *obj);
 
 #endif

@@ -536,6 +536,13 @@ void solo_char_load(void)
             bodyheader  = get_ptr_itemheader_in_hand(GUNRIGHT);
             *bodyheader = *c_item_entries[body].header;
             load_object_fill_header(bodyheader, (u8 *)c_item_entries[body].filename, weaponbuf0, size0, &pool);
+#ifdef PORT
+            {   /* D1003 (XBLA HD characters, pre-approved inert hook): the intro's
+                 * Bond is a copy of the body's header in the hand's slot */
+                extern void xblaChrNoteCopy(const void *copy, const void *orig);
+                xblaChrNoteCopy(bodyheader, c_item_entries[body].header);
+            }
+#endif
             cursor = get_pc_buffer_remaining_value((u8 *)c_item_entries[body].filename);
 
             do
@@ -548,6 +555,12 @@ void solo_char_load(void)
                 if(1);
 
                 load_object_fill_header(headheader, (u8 *)c_item_entries[head].filename, weaponbuf0 + cursor, size0 - cursor, &pool);
+#ifdef PORT
+                {   /* D1003: and his head a copy of the head's */
+                    extern void xblaChrNoteCopy(const void *copy, const void *orig);
+                    xblaChrNoteCopy(headheader, c_item_entries[head].header);
+                }
+#endif
                 cursor = ALIGN64_V3(get_pc_buffer_remaining_value((u8 *)c_item_entries[head].filename) + cursor + 0x3f);
                 model  = (Model *)(weaponbuf0 + cursor);
 #ifdef PORT
@@ -646,6 +659,12 @@ void solo_char_load(void)
                 pitemheader  = get_ptr_itemheader_in_hand(GUNLEFT);
                 *pitemheader = *PitemZ_entries[prop].header;
                 load_object_fill_header(pitemheader, (u8 *)PitemZ_entries[prop].filename, weaponbuf0 + cursor, size0 - cursor, &pool);
+#ifdef PORT
+                {   /* D1003: the intro's held gun, a copy of the prop's header */
+                    extern void xblaChrNoteCopy(const void *copy, const void *orig);
+                    xblaChrNoteCopy(pitemheader, PitemZ_entries[prop].header);
+                }
+#endif
                 get_pc_buffer_remaining_value((u8 *)PitemZ_entries[prop].filename);
                 modelCalculateRwDataLen(pitemheader);
             }

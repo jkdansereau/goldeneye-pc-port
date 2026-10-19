@@ -120,6 +120,7 @@ static int xbpEnabled(void)
 static const char *xbpFileName(const void *obj)
 {
     s32 i;
+    obj = xblaChrCanon(obj);   /* D1003: a copy of a prop's header (the intro's held gun) */
     for (i = 0; i < g_PitemZCount; i++)
         if (PitemZ_entries[i].header && (const void *)PitemZ_entries[i].header == obj)
             return PitemZ_entries[i].filename;
@@ -1840,10 +1841,13 @@ void *xblagunNodeGdl(const void *modelv, const void *nodev, const void *orig, co
     const ModelNode *node = (const ModelNode *)nodev;
     struct XbgBind *b;
     int k;
-    (void)base;
-    if (!model || !model->obj || !node || !xbgEnabled())
+    if (!model || !model->obj || !node)
         return NULL;
+    if (!xbgEnabled())
+        return xblapropsNodeGdl(model->obj, node, orig, base);
     b = xbgBinding(model->obj, (const Gfx *)orig);
+    if (!b->fn)   /* D1003: not a hand's first-person model: a prop drawn with plain DL nodes (the third-person guns) */
+        return xblapropsNodeGdl(model->obj, node, orig, base);
     if (!b->e)
         return NULL;
     for (k = 0; k < b->e->nparts; k++)
