@@ -829,7 +829,13 @@ static void xbpBindPartNodes(struct XbpModel *e, const void *obj)
 static const struct { const char *file; uint32_t argb; } kGunTint[] = {
     { "GgoldengunZ", 0xfff0c86eu },
     { "GgoldwppkZ", 0xfff0c86eu },
+    { "PchrgoldenZ", 0xfff0c86eu },   /* D1006 A3: the Golden Gun's floor pickup, Dab gebean.c:7876 */
 };
+
+/* the light in the first-person gun's axes (y up, the barrel +z, the eye -z), and
+ * in the floor pickup's (Dab gunLight, gebean.c:721: z up, the barrel along x) */
+static const float kLightGun[3] = { 0.0f, 0.75f, -0.66f };
+static const float kLightPickup[3] = { 0.0f, 0.5f, 0.87f };
 
 static uint32_t xbpGunTintFor(const char *filename)
 {
@@ -860,9 +866,8 @@ static uint32_t xbpShadeTint(uint32_t argb, const float *nrm, const float *light
 /* the tint on every triangle with tinted[] set: smooth normals (face normals
  * summed at each shared position), turned outwards by the mesh's own winding
  * (the sign that points most faces away from its centre) */
-static void xbpGunTint(struct XbmTri *tris, int ntri, const uint8_t *tinted, uint32_t argb)
+static void xbpGunTint(struct XbmTri *tris, int ntri, const uint8_t *tinted, uint32_t argb, const float *light)
 {
-    static const float light[3] = { 0.0f, 0.75f, -0.66f };
     const uint32_t cap = 1u << 16;
     float (*acc)[3] = (float (*)[3])calloc(cap, sizeof(*acc));
     float (*key)[3] = (float (*)[3])calloc(cap, sizeof(*key));
@@ -1249,6 +1254,7 @@ static Gfx *xbpBuild(const char *filename, const Gfx *orig, const void *obj, str
     uint32_t i;
 
     const int gun = e && e->gun;
+    int pickupTint;
 
     if (row < 0 || xblapropsBuildMesh(files, row, &m) <= 0)
         return NULL;
@@ -1360,7 +1366,8 @@ static Gfx *xbpBuild(const char *filename, const Gfx *orig, const void *obj, str
     }
     /* D1002: the gold guns' tint, on the gun's pictures (not the hand: the
      * one 512x511 picture, Dab ge-bean.md) */
-    if (gun && xbpGunTintFor(filename) && texs) {
+    pickupTint = !gun && filename && !strcmp(filename, "PchrgoldenZ");
+    if ((gun || pickupTint) && xbpGunTintFor(filename) && texs) {
         uint8_t *tinted = (uint8_t *)calloc((size_t)ntri + 1, 1);
         int nt = 0;
         for (i = 0; tinted && i < (uint32_t)ntri; i++) {
@@ -1369,7 +1376,7 @@ static Gfx *xbpBuild(const char *filename, const Gfx *orig, const void *obj, str
             nt += tinted[i];
         }
         if (tinted) {
-            xbpGunTint(tris, ntri, tinted, xbpGunTintFor(filename));
+            xbpGunTint(tris, ntri, tinted, xbpGunTintFor(filename), pickupTint ? kLightPickup : kLightGun);
             sysLogPrintf(LOG_NOTE, "xblaprops: %s: %d triangles tinted %08x (D1002, Dab fpTint)", filename, nt,
                          (unsigned)xbpGunTintFor(filename));
         }

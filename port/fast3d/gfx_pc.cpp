@@ -138,6 +138,7 @@ static struct RSP {
     uint32_t geometry_mode;
     /* G_MW_FOG's s16 pair, or G_SETFOGLINE_EXT's floats (D918) */
     float fog_mul, fog_offset;
+    bool fog_linear;   /* D1006: the line is evaluated at the eye depth (clip w), not z/w */
 
     uint32_t extra_geometry_mode;
 
@@ -348,6 +349,7 @@ static struct GfxRenderingAPI* gfx_rapi;
 static uintptr_t segmentPointers[16];
 static bool gfx_dev_nofog(void);     /* D1004 dev switches, defined by seg_addr */
 static bool gfx_dev_nodepth(void);
+static bool gfx_dev_nocull(void);   /* D1006 GE_NOCULL */
 
 struct FBInfo {
     uint32_t orig_width, orig_height;
@@ -4226,7 +4228,7 @@ static void gfx_sp_vertex(size_t n_vertices, size_t dest_index, const Vtx* verti
             d->clip_rej |= 8; // CLIP_TOP
         }
         // if (z < -w) d->clip_rej |= 16; // CLIP_NEAR
-        if (z > w) {
+        if (z > w && !gfx_dev_nocull()) {   /* D1006: GE_NOCULL also skips the far reject, a probe */
             d->clip_rej |= 32; // CLIP_FAR
         }
 
@@ -4252,14 +4254,19 @@ static void gfx_sp_vertex(size_t n_vertices, size_t dest_index, const Vtx* verti
                 winv = std::numeric_limits<int16_t>::max();
             }
 
-            float fog_z = z * winv * rsp.fog_mul + rsp.fog_offset;
+            float fog_z = rsp.fog_linear ? w * rsp.fog_mul + rsp.fog_offset
+                                         : z * winv * rsp.fog_mul + rsp.fog_offset;
             d->fog = clampf(fog_z, 0.f, 255.f);
             /* D543 default: the per-vertex RSP value (as the N64; D543's CPU
              * near clip lerps it for clip-created vertices like the RSP).
              * GE_FOGPIXEL=1 (D540): the GPU gets fog * w (z*mul + w*off,
              * linear in clip space) and the shader divides by w -- exact
              * per-pixel fog. The D503 full-fog snap is opt-in (GE_FOGSNAP=1). */
-            d->fog_n = gfx_fog_vertex ? d->fog
+            /* D1006 linear fog: the line is affine in clip w, so the unclamped
+             * value interpolates exactly (perspective-correct) and the shader
+             * clamps it per pixel */
+            d->fog_n = rsp.fog_linear ? fog_z
+                     : gfx_fog_vertex ? d->fog
                                       : d->z * rsp.fog_mul + d->w * rsp.fog_offset;
         } else {
             d->fog = rdp.fog_color.a;
@@ -4435,7 +4442,7 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
         }
     }
 
-    if ((rsp.geometry_mode & G_CULL_BOTH) != 0) {
+    if ((rsp.geometry_mode & G_CULL_BOTH) != 0 && !gfx_dev_nocull()) {
         { /* D579 (#150) fix: the cull test is a 2-D face-orientation
          * check, well-defined only when all three vertices sit in front of
          * the camera (all w > 0). The shipped NDC form (per-vertex x/w) is
@@ -4567,6 +4574,8 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
     }
     if (use_fog) {
         cc_options |= (uint64_t)SHADER_OPT_FOG;
+        if (rsp.fog_linear)
+            cc_options |= (uint64_t)SHADER_OPT_FOG_LINEAR;   /* D1006 */
     }
     if (texture_edge) {
         cc_options |= (uint64_t)SHADER_OPT_TEXTURE_EDGE;
@@ -5004,14 +5013,17 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
                              * near-plane value so D553's static haze at
                              * the player's feet is unchanged. */
                             const float zw = std::max(o->z * winv, -1.0f);
-                            o->fog = clampf(zw * rsp.fog_mul + rsp.fog_offset, 0.f, 255.f);
+                            o->fog = clampf(rsp.fog_linear ? o->w * rsp.fog_mul + rsp.fog_offset
+                                                           : zw * rsp.fog_mul + rsp.fog_offset, 0.f, 255.f);
                         } else {
                             o->fog = a->fog;
                         }
                     } else {
                         o->fog = (uint8_t)clampf(floorf(a->fog + ((float)b->fog - (float)a->fog) * t + 0.5f), 0.f, 255.f);
                     }
-                    if (gfx_fog_vertex) o->fog_n = o->fog; // as gfx_sp_vertex
+                    if (rsp.fog_linear && (rsp.geometry_mode & G_FOG))
+                        o->fog_n = o->w * rsp.fog_mul + rsp.fog_offset; // D1006, as gfx_sp_vertex
+                    else if (gfx_fog_vertex) o->fog_n = o->fog; // as gfx_sp_vertex
                     poly[n_poly++] = o;
                 }
             }
@@ -5569,6 +5581,7 @@ static void gfx_sp_moveword(uint8_t index, uint16_t offset, uintptr_t data) {
         case G_MW_FOG:
             rsp.fog_mul = (int16_t)(data >> 16);
             rsp.fog_offset = (int16_t)data;
+            rsp.fog_linear = false;
             if (gfx_dev_nofog())   /* D1004 GE_NOFOG */
                 rsp.fog_mul = rsp.fog_offset = 0.0f;
             break;
@@ -6405,6 +6418,11 @@ static bool gfx_dev_nofog(void) {
     if (on < 0) { const char* e = getenv("GE_NOFOG"); on = e && *e == '1'; }
     return on != 0;
 }
+static bool gfx_dev_nocull(void) {
+    static int on = -1;
+    if (on < 0) { const char* e = getenv("GE_NOCULL"); on = e && *e == '1'; }
+    return on != 0;
+}
 static bool gfx_dev_nodepth(void) {
     static int on = -1;
     if (on < 0) { const char* e = getenv("GE_NODEPTH"); on = e && *e == '1'; }
@@ -6667,6 +6685,7 @@ static void gfx_run_dl(Gfx* cmd) {
                 } else {
                     rsp.fog_mul = line.f;
                 }
+                rsp.fog_linear = C0(1, 1) != 0;   /* D1006 */
                 if (gfx_dev_nofog())   /* D1004 GE_NOFOG */
                     rsp.fog_mul = rsp.fog_offset = 0.0f;
                 break;

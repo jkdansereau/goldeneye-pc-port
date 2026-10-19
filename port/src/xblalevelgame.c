@@ -511,6 +511,9 @@ static void freeKeep(void)
  * bounds, grids, marks, deal and rooms. Run at load without doors (the room
  * sizes are needed before GoldenEye's setup exists) and again by the door
  * pass. Replaces the rooms and everything built from them. */
+/* D1006 GE_XBROOMLOG: how the dealt triangles split by picture */
+static int picLog, picN[256], picSoft[256], picFade[256], picCull[256], picAlpha[256];
+
 static int geometry(const struct XbdDoorIn *doors, int32_t ndoors)
 {
     const int row = s_keep.row;
@@ -637,10 +640,12 @@ static int geometry(const struct XbdDoorIn *doors, int32_t ndoors)
                         for (k2 = 0; k2 < 3; k2++)
                             in &= tris[t].pos[v2][k2] >= bx[k2] && tris[t].pos[v2][k2] <= bx[3 + k2];
                         if (in) {
-                            sysLogPrintf(LOG_NOTE, "PB B %d %d %d %.1f %.1f %.1f %.1f %.1f %.1f %.1f %.1f %.1f %d", t, (int)tris[t].room,
+                            sysLogPrintf(LOG_NOTE, "PB B %d %d %d %.1f %.1f %.1f %.1f %.1f %.1f %.1f %.1f %.1f %d uv %.6f %.6f %.6f %.6f %.6f %.6f",
+                                         t, (int)tris[t].room,
                                          (int)tris[t].tex, tris[t].pos[0][0], tris[t].pos[0][1], tris[t].pos[0][2], tris[t].pos[1][0],
                                          tris[t].pos[1][1], tris[t].pos[1][2], tris[t].pos[2][0], tris[t].pos[2][1], tris[t].pos[2][2],
-                                         (int)tris[t].backed);
+                                         (int)tris[t].backed, tris[t].uv[0][0], tris[t].uv[0][1], tris[t].uv[1][0], tris[t].uv[1][1],
+                                         tris[t].uv[2][0], tris[t].uv[2][1]);
                             break;
                         }
                     }
@@ -672,6 +677,7 @@ static int geometry(const struct XbdDoorIn *doors, int32_t ndoors)
     if (!s_rooms || !opa || !xlu)
         goto out;
     s_nrooms = n;
+    picLog = GE_ENVFLAG("GE_XBROOMLOG");
     for (r = 1; r < n; r++) {
         struct XlgRoom *o = &s_rooms[r];
         struct XblLeaf lo, lx;
@@ -689,6 +695,14 @@ static int geometry(const struct XbdDoorIn *doors, int32_t ndoors)
                 xlu[nx++] = k;
             else
                 opa[no++] = k;
+            if (picLog && tris[k].tex >= 0 && tris[k].tex < 256) {   /* D1006 GE_XBROOMLOG: per-picture split */
+                const int pt = tris[k].tex;
+                picN[pt]++;
+                picSoft[pt] += xbmTexIsXlu(&pics, pt);
+                picFade[pt] += !xbmTexIsXlu(&pics, pt) && xbmTriFades(&pics, &tris[k]);
+                picCull[pt] += xbmTriCulled(&tris[k]);
+                picAlpha[pt] += xbmTexHasAlpha(&pics, pt);
+            }
         }
         bc.stand = stand;
         bc.water = waterPic;
@@ -722,6 +736,10 @@ static int geometry(const struct XbdDoorIn *doors, int32_t ndoors)
         xblLeafFree(&lx);
     }
 
+    for (i = 0; picLog && i < 256; i++)
+        if (picN[i])
+            sysLogPrintf(LOG_NOTE, "xblalevel: picture %d: %d tris dealt, %d soft, %d fading by vertex alpha, %d culled/backed/fights, hasalpha %d, clampV %d (D1006)",
+                         i, picN[i], picSoft[i], picFade[i], picCull[i], picAlpha[i] != 0, pics.clampV ? pics.clampV[i] : -1);
     diag = sqrtf((mx[0] - mn[0]) * (mx[0] - mn[0]) + (mx[1] - mn[1]) * (mx[1] - mn[1]) + (mx[2] - mn[2]) * (mx[2] - mn[2]));
     portXblaRoomsSetRuntime(s_rows[row].stage, n, diag);
     xblaBackdropSetRuntime(s_rows[row].stage, bd.tris, bd.num, stand);   /* copied */

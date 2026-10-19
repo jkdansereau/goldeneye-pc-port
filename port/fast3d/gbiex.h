@@ -48,6 +48,10 @@
  * GE's GBI. Dab's linear bit (fog at the eye depth) is not ported. */
 #define G_SETFOGLINE_EXT           0x4b
 #define G_FOGLINE_OFFSET_EXT       0x1
+/* Dab's linear bit (gbiex.h:413), on both halves: the line is evaluated at the
+ * eye depth (clip w) instead of z/w, i.e. fog linear in distance, as the XBLA
+ * release fogs an HD level (D1006). Cleared by G_MW_FOG. */
+#define G_FOGLINE_LINEAR_EXT       0x2
 
 /* Extra geometry/aspect bits used by the PD ucode (dead for GE). */
 #define G_ASPECT_LEFT_EXT          0x00000010

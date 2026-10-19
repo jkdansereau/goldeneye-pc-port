@@ -312,7 +312,8 @@ static struct ShaderProgram* gfx_opengl_create_and_load_new_shader(uint64_t shad
      * shade qualifier. GE_FOGPIXEL=1 (D540 per-pixel) needs a perspective
      * attribute: it carries fog * w, divided by w in the shader. */
     const char *shadeq = gfx_rdp_affine ? "noperspective " : "";
-    const char *fogq = gfx_fog_vertex ? shadeq : "";
+    /* D1006: linear fog rides a perspective-correct attribute in either mode */
+    const char *fogq = (gfx_fog_vertex && !cc_features.opt_fog_linear) ? shadeq : "";
     if (cc_features.opt_fog) {
         append_line(vs_buf, &vs_len, "INPUT vec4 aFog;");
         vs_len += sprintf(vs_buf + vs_len, "%sOUTPUT vec4 vFog;\n", fogq);
@@ -551,7 +552,7 @@ static struct ShaderProgram* gfx_opengl_create_and_load_new_shader(uint64_t shad
         /* D543 default: vFog.a is the per-vertex RSP value, used as-is
          * (N64). GE_FOGPIXEL=1 (D540): vFog.a = fog * w, divided by w here =
          * exact per-pixel fog from the pixel's own depth. */
-        append_line(fs_buf, &fs_len, gfx_fog_vertex ? "    float fogA = clamp(vFog.a, 0.0, 1.0);"
+        append_line(fs_buf, &fs_len, (gfx_fog_vertex || cc_features.opt_fog_linear) ? "    float fogA = clamp(vFog.a, 0.0, 1.0);"
                                                     : "    float fogA = clamp(vFog.a * gl_FragCoord.w, 0.0, 1.0);");
         /* D540: the D503 snap is OFF by default -- its hard 97% edge swept
          * across the ground in tile-shaped chunks as the player walked

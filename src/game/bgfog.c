@@ -747,6 +747,12 @@ Gfx *fogSetRenderFogColor(Gfx *gdl, s32 arg1)
         extern void *portXblaRoomsFogLine(void *gdl, int min, int max);
         gdl = (Gfx *)portXblaRoomsFogLine(gdl, g_CurrentEnvironment.DifferenceFromFarIntensity, g_CurrentEnvironment.FarIntensity);
     }
+    /* D1006: an XBLA HD stage is fogged as the release fogs it (colour + linear
+     * line, Dab gebeanStageFog); overrides the two above. Unchanged elsewhere. */
+    {
+        extern void *portXblaFogApply(void *gdl);
+        gdl = (Gfx *)portXblaFogApply(gdl);
+    }
 #endif
 
     gSPSetGeometryMode(gdl++, G_FOG);
@@ -825,6 +831,24 @@ s32 fogGetPropDistColor(PropRecord *prop, rgba_f32 *color)
     {
         return 2; // Prop is behind the camera
     }
+
+#ifdef PORT
+    /* D1006: props and chrs share an XBLA HD stage's release fog (Dab gebeanStageObjFog) */
+    {
+        extern int portXblaFogObj(float zDepth, float *frac, float rgbf[3]);
+        float frac, rgbf[3];
+        s32 r = portXblaFogObj(prop->zDepth, &frac, rgbf);
+
+        if (r >= 0)
+        {
+            color->rgba[0] = rgbf[0];
+            color->rgba[1] = rgbf[1];
+            color->rgba[2] = rgbf[2];
+            color->rgba[3] = frac;
+            return r;
+        }
+    }
+#endif
 
     color->rgba[0] = (f32) g_CurrentEnvironment.Red / 255.0f;
     color->rgba[1] = (f32) g_CurrentEnvironment.Green / 255.0f;

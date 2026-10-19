@@ -438,6 +438,10 @@ static Gfx *backdropDrawRt(Gfx *gdl)
         gDPSetFogColor(gdl++, env->Red, env->Green, env->Blue, 0xff);
         gSPFogPosition(gdl++, env->DifferenceFromFarIntensity, env->FarIntensity);
         gdl = (Gfx *)portXblaRoomsFogLineAt(gdl, env->DifferenceFromFarIntensity, env->FarIntensity, depth);
+        {   /* D1006: the release's fog, by where the backdrop really stands */
+            extern void *portXblaFogApplyAt(void *gdl, float depth);
+            gdl = (Gfx *)portXblaFogApplyAt(gdl, depth);
+        }
         gSPSetGeometryMode(gdl++, G_FOG);
     } else {
         gDPSetRenderMode(gdl++, G_RM_XLU_SURF, G_RM_XLU_SURF2);

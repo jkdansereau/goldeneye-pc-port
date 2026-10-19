@@ -87,6 +87,12 @@ void portCamViewNote(const void *posv, const void *lookv)
     s_noted = 1;
 }
 
+/* D1006: the drawn camera's height (Dam's release fog reaches further the lower it is) */
+float portCamViewEyeY(void)
+{
+    return s_noted ? s_noteEye[1] : 1.0e9f;
+}
+
 /* The camera last drawn as a GE_CAMVIEW string (the eye, and a point 1000
  * units along the view), for the F12 log line; out empty before the first. */
 void portCamViewDescribe(char *out, size_t n)
