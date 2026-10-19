@@ -13,7 +13,7 @@ Procedure (the task gives you the region and the level):
 1. `./build-pc.sh <region>` (ntsc-final | pal-final | jpn-final). If the
    build fails, capture the last 60 lines of the error and STOP.
 2. Run the capture command the task gives you (or the standard
-   `tools_pc/sweep` invocation) and let it finish.
+   `tools_pc/verify.sh` invocation) and let it finish.
 3. Run the golden sweep / framediff pass the task names; collect the
    per-frame verdicts (pass / new-diff / regressed).
 4. Report: region, exe timestamp, pass/fail counts, the list of

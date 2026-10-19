@@ -89,6 +89,10 @@ uint32_t texpackRiceCrc(const uint8_t *src, uint32_t bpl, uint32_t height, uint3
 int texpackFpCount(void);
 const uint8_t *texpackFpReplacement(uint32_t crc, int fmt, int siz,
                                     int *outWidth, int *outHeight, int *outOpaque);
+/* Turn replacement off (0) or back on (1, only if a pack was loaded) without
+ * freeing anything, so a render-thread import in flight stays valid. Used by
+ * the Original N64 preset (video.c). */
+void texpackSetActive(int on);
 
 /* "1" while a pack is selected, "0" otherwise (log/diagnostic helper). */
 int texpackEnabled(void);

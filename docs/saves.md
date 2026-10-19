@@ -19,7 +19,7 @@ A few details:
   without a Memory Pak.
 - **Emulator saves load directly** — an emulator-format `ge007.eep` placed
   in `data/` is converted on first launch, so a Project64, mupen or 1964
-  save continues in the port (see the README's *Using an emulator save*).
+  save continues in the port (see [Using an emulator save](user-guide.md#using-an-emulator-save)).
 - The save's **checksum is part of the file format**. The PRNG/CRC the save
   depends on is kept byte-stable, because changing it would silently
   invalidate existing saves — a porting-notes finding (D9).

@@ -24,12 +24,26 @@
 #include "port_math.h"
 #include "drawdistgameplay.h"
 
+/* src/game/bg.c; bg.h does not declare it. Without this the call was an
+ * implicit int-returning declaration of a u8 function (D973). */
+u8 getROOMID_isNeighborToRendered(s32 roomID);
+
 extern f32 portDrawDistanceMultiplier(void);
 
 static u8 s_authRendered[MAXROOMCOUNT];
 static u8 s_authNeighbor[MAXROOMCOUNT];
 static int s_authoredPass;
 static int s_lastVerdict = 1;
+
+/* D957 R7: the tables are filled by bgDetermineVisibleRooms, which runs after
+ * the tick's AI reads. After a level load, or when the split switches on, the
+ * first read would otherwise see the previous level's / a stale table. Valid
+ * only once this level has stored it since the split was last off. */
+extern s32 levelentry_index;
+extern s32 g_MaxNumRooms;
+static int s_authValid;
+static s32 s_authLevel = -1, s_authRooms = -1;
+static int s_authWasActive;
 
 static int d466Env(const char *name, int *cache)
 {
@@ -112,8 +126,23 @@ int portD466Active(void)
 void portD466SetAuthoredPass(int on) { s_authoredPass = on; }
 int  portD466InAuthoredPass(void)    { return s_authoredPass; }
 
+static int d466TableFresh(void)
+{
+    int act = portD466Active();
+    if (act && !s_authWasActive) { s_authValid = 0; }
+    if (!act) { s_authValid = 0; }
+    s_authWasActive = act;
+    if (s_authValid && (s_authLevel != levelentry_index || s_authRooms != g_MaxNumRooms)) {
+        s_authValid = 0;
+    }
+    return s_authValid;
+}
+
 void portD466StoreRoom(int room, int rendered, int neighbor)
 {
+    s_authValid = 1;
+    s_authLevel = levelentry_index;
+    s_authRooms = g_MaxNumRooms;
     if (room >= 0 && room < MAXROOMCOUNT) {
         s_authRendered[room] = (u8)rendered;
         s_authNeighbor[room] = (u8)neighbor;
@@ -122,7 +151,7 @@ void portD466StoreRoom(int room, int rendered, int neighbor)
 
 int portRoomGameplayVisible(int room)
 {
-    if (portD466Active() && room >= 0 && room < MAXROOMCOUNT) {
+    if (portD466Active() && d466TableFresh() && room >= 0 && room < MAXROOMCOUNT) {
         return s_authRendered[room];
     }
     return getROOMID_isRendered(room);
@@ -130,7 +159,7 @@ int portRoomGameplayVisible(int room)
 
 int portRoomGameplayNeighbor(int room)
 {
-    if (portD466Active() && room >= 0 && room < MAXROOMCOUNT) {
+    if (portD466Active() && d466TableFresh() && room >= 0 && room < MAXROOMCOUNT) {
         return s_authNeighbor[room];
     }
     return getROOMID_isNeighborToRendered(room);
@@ -159,7 +188,6 @@ int  portD466LastPosVerdict(void)     { return s_lastVerdict; }
 
 /* ---- GE_D466LOG ------------------------------------------------------- */
 
-extern s32 g_MaxNumRooms;
 extern s32 getPlayerCount(void);
 
 void portD466FrameLog(void)

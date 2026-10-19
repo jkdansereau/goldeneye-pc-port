@@ -42,6 +42,7 @@ extern int snprintf(char *str, size_t maxsize, const char *format, ...);
 
 #include "system.h"
 #include "fs.h"
+#include "romconvert.h"
 
 /* Same country→region map as pcmodels.c / pccg.c (finding: plan Q3). */
 static const char *rcRegionForCountry(unsigned char country)
@@ -72,17 +73,6 @@ static int rcSidecarsPresent(const char *region)
 }
 
 #if defined(PLATFORM_WINDOWS)
-/* Append raw text to cmd; returns 0 if it does not fit. */
-static int rcAppendRaw(char *cmd, size_t cap, size_t *n, const char *s)
-{
-    size_t l = strlen(s);
-    if (*n + l + 1 > cap)
-        return 0;
-    memcpy(cmd + *n, s, l + 1);
-    *n += l;
-    return 1;
-}
-
 /* Append arg quoted per the CommandLineToArgvW rules: backslashes directly
  * before a quote are doubled, embedded quotes are escaped, and trailing
  * backslashes are doubled before the closing quote. */
@@ -118,18 +108,23 @@ static int rcQuoteArg(char *cmd, size_t cap, size_t *n, const char *arg)
     return 1;
 }
 
-/* Spawn `exePath --rom "<rom>" --out "<exedir>"` and wait for it.
+/* Spawn `argv` (argv[0] = the program, NULL-terminated), wait for it.
+ * Every argument is quoted per the CommandLineToArgvW rules and joined
+ * with single spaces (identical to the pre-generalisation call line).
  * Returns the exit code, or -1 if it could not be started. */
-static int rcRunConverter(const char *exePath, const char *rom, const char *out)
+static int rcSpawn(const char *const *argv)
 {
     char cmd[4096];
     size_t n = 0;
-    if (!rcQuoteArg(cmd, sizeof(cmd), &n, exePath) ||
-        !rcAppendRaw(cmd, sizeof(cmd), &n, " --rom ") ||
-        !rcQuoteArg(cmd, sizeof(cmd), &n, rom) ||
-        !rcAppendRaw(cmd, sizeof(cmd), &n, " --out ") ||
-        !rcQuoteArg(cmd, sizeof(cmd), &n, out))
-        return -1;   /* paths too long to build a command line */
+    for (int i = 0; argv[i] != NULL; i++) {
+        if (i) {
+            if (n + 1 >= sizeof(cmd))
+                return -1;   /* paths too long to build a command line */
+            cmd[n++] = ' ';
+        }
+        if (!rcQuoteArg(cmd, sizeof(cmd), &n, argv[i]))
+            return -1;
+    }
 
     int wlen = MultiByteToWideChar(CP_UTF8, 0, cmd, -1, NULL, 0);
     if (wlen <= 0)
@@ -157,16 +152,21 @@ static int rcRunConverter(const char *exePath, const char *rom, const char *out)
     return rc;
 }
 #else
-static int rcRunConverter(const char *exePath, const char *rom, const char *out)
+static int rcSpawn(const char *const *argv)
 {
     pid_t pid = fork();
     if (pid < 0)
         return -1;
     if (pid == 0) {
         /* Child: stdio is inherited (console apps see the converter's
-         * progress lines; GUI builds simply discard them). */
-        execv(exePath, (char *const[]){ exePath, "--rom", (char *)rom,
-                                        "--out", (char *)out, NULL });
+         * progress lines; GUI builds simply discard them). execv() takes a
+         * mutable array; copy the (small) list. */
+        char *v[17];
+        int i = 0;
+        for (; argv[i] != NULL && i < 16; i++)
+            v[i] = (char *)argv[i];
+        v[i] = NULL;
+        execv(argv[0], v);
         _exit(127);   /* execv failed */
     }
     int status = 0;
@@ -178,27 +178,20 @@ static int rcRunConverter(const char *exePath, const char *rom, const char *out)
 }
 #endif
 
-int romConvertEnsureSidecars(const unsigned char *romImg, const char *romRelPath)
+/* The fixed first-run call line, now built through the argv runner: */
+static int rcRunConverter(const char *exePath, const char *rom, const char *out)
 {
-    const char *region = rcRegionForCountry(romImg[0x3E]);
-    if (!region)
-        return 1;   /* unknown country — romHeaderValid() rejects it anyway */
+    const char *argv[6] = { exePath, "--rom", rom, "--out", out, NULL };
+    return rcSpawn(argv);
+}
 
-    if (rcSidecarsPresent(region))
-        return 1;
-
-    /* Resolve the ROM path we were given ("$S/...", "$E/..." or "./...") to
-     * an absolute form for the child's argv. */
-    char romPath[1024];
-    snprintf(romPath, sizeof(romPath), "%s", sysResolvePath(romRelPath));
-
+/* Converter candidates: bundled under <exedir>/prepare-assets/ (the
+ * release layout), then the CWD-relative form (running from a source
+ * tree or an unpacked bundle in the CWD). 1 = found, `out` holds the
+ * resolved absolute path. */
+static int rcFindConverter(char *out, size_t n)
+{
     const char *exedir = sysGetExeDir();
-    char outDir[1024];
-    snprintf(outDir, sizeof(outDir), "%s", exedir);
-
-    /* Converter candidates: bundled under <exedir>/prepare-assets/ (the
-     * release layout), then the CWD-relative form (running from a source
-     * tree or an unpacked bundle in the CWD). */
 #if defined(PLATFORM_WINDOWS)
     static const char *candRel[4] = {
         "$E/prepare-assets/ge007-convert.exe",
@@ -242,8 +235,72 @@ int romConvertEnsureSidecars(const unsigned char *romImg, const char *romRelPath
             }
         }
     }
+    snprintf(out, n, "%s", convPath);
+    return convPath[0] != 0;
+}
 
-    if (!convPath[0]) {
+/* M2 step B: run the converter's --mod-import mode (tools_pc/dist/
+ * prepare-assets/prepare-assets.py mod_import()) on a full mod ROM: the
+ * --mod-import command line from step A's report
+ * (scratch/out/mod-m2a-converter.md). `baseRomPath` is the base ROM on disk
+ * (with --mod-import, --rom is the BASE ROM; the region comes from its
+ * SHA-1) and the mod is written to <modsRoot>/<name>/. Returns the
+ * converter's exit code, or -1 when the binary could not be found or
+ * started. */
+int romConvertImportMod(const char *baseRomPath, const char *modRomPath,
+                        const char *name, const char *modsRoot,
+                        const char *sourceName)
+{
+    char convPath[1024] = "";
+    if (!rcFindConverter(convPath, sizeof(convPath))) {
+        sysLogPrintf(LOG_ERROR,
+            "romconvert: no ge007-convert binary was found (looked in "
+            "<exedir>/prepare-assets/); cannot import mod '%s' — install the "
+            "converter beside the exe and relaunch (the import is retried, "
+            "not given up on)", name);
+        return ROMCONVERT_NO_CONVERTER;
+    }
+    /* D995: `source:` must name the file the user dropped in, not the
+     * staged temp ROM the patch was applied into. */
+    const char *argv[12] = { convPath, "--mod-import", name,
+                             "--mod-rom", modRomPath,
+                             "--rom", baseRomPath,
+                             "--out", modsRoot, NULL, NULL, NULL };
+    if (sourceName && sourceName[0]) {
+        argv[9] = "--mod-source";
+        argv[10] = sourceName;
+    }
+    sysLogPrintf(LOG_INFO, "romconvert: importing mod '%s' via %s",
+                 name, convPath);
+    int code = rcSpawn(argv);
+    if (code != 0)
+        sysLogPrintf(LOG_ERROR,
+            "romconvert: ge007-convert --mod-import '%s' exited with code %d — "
+            "see its output above (the failure is stamped in %s/%s/IMPORT.txt)",
+            name, code, modsRoot, name);
+    return code;
+}
+
+int romConvertEnsureSidecars(const unsigned char *romImg, const char *romRelPath)
+{
+    const char *region = rcRegionForCountry(romImg[0x3E]);
+    if (!region)
+        return 1;   /* unknown country — romHeaderValid() rejects it anyway */
+
+    if (rcSidecarsPresent(region))
+        return 1;
+
+    /* Resolve the ROM path we were given ("$S/...", "$E/..." or "./...") to
+     * an absolute form for the child's argv. */
+    char romPath[1024];
+    snprintf(romPath, sizeof(romPath), "%s", sysResolvePath(romRelPath));
+
+    const char *exedir = sysGetExeDir();
+    char outDir[1024];
+    snprintf(outDir, sizeof(outDir), "%s", exedir);
+
+    char convPath[1024] = "";
+    if (!rcFindConverter(convPath, sizeof(convPath))) {
         sysLogPrintf(LOG_ERROR,
             "romconvert: sidecars for '%s' are missing and no ge007-convert "
             "binary was found (looked in <exedir>/prepare-assets/). Put your "

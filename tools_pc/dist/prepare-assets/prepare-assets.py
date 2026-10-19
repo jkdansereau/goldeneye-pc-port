@@ -130,10 +130,30 @@ def run_emit(script, argv_tail, cwd):
 
 def main():
     ap = argparse.ArgumentParser(description="Generate the GoldenEye PC port's ROM-derived asset dirs.")
-    ap.add_argument("--rom", help="path to your .z64 ROM (default: auto-detect near the bundle)")
-    ap.add_argument("--out", help="bundle root to write data/ into (default: the folder holding prepare-assets)")
+    ap.add_argument("--rom", help="path to your .z64 ROM (default: auto-detect near the bundle); "
+                                  "the BASE ROM with --mod-import")
+    ap.add_argument("--out", help="bundle root to write data/ into (default: the folder holding prepare-assets); "
+                                  "the mods dir with --mod-import")
+    ap.add_argument("--mod-import", metavar="NAME",
+                    help="import a full mod ROM into the mods/ tree (mod-loader M2): "
+                         "--rom is the base ROM (region from its SHA-1), --mod-rom the "
+                         "mod image, --out the mods dir (default: <bundle>/mods)")
+    ap.add_argument("--mod-rom", help="full mod .z64, for --mod-import")
+    ap.add_argument("--mod-source", metavar="NAME",
+                    help="with --mod-import: the file the user actually "
+                         "dropped in, recorded on the IMPORT.txt 'source:' "
+                         "line. The engine applies a dropped patch to the "
+                         "base ROM and stages the result as a temp .z64, so "
+                         "without this the stamp names the temp file (D995).")
     ap.add_argument("--keep-temp", action="store_true", help="keep the temporary ROM copy under vendor/data/")
     args = ap.parse_args()
+
+    if args.mod_import:
+        if not VENDOR.is_dir():
+            die(f"missing {VENDOR} -- this script must stay inside the 'prepare-assets' folder from the zip.")
+        if not (HERE / "modprepare.py").is_file():
+            die(f"missing {HERE / 'modprepare.py'} (the mod importer; see tools_pc/bundle-win.sh)")
+        sys.exit(mod_import(args))
 
     if not VENDOR.is_dir():
         die(f"missing {VENDOR} -- this script must stay inside the 'prepare-assets' folder from the zip.")
@@ -151,12 +171,8 @@ def main():
     region = ROM_SHA1.get(digest)
     if region is None:
         die(f"ROM SHA-1 {digest} is not a recognised retail GoldenEye 007 image.\n"
-            "         Supported: NTSC-U (US), big-endian .z64.\n"
+            "         Supported: NTSC-U (US), PAL (EU) and JP (NTSC-J), big-endian .z64.\n"
             "         A byte-swapped (.n64/.v64) or overdumped ROM will not work -- convert to .z64 first.")
-    if region != "ntsc-final":
-        die(f"this release only supports the NTSC-U (US) ROM; your ROM is the "
-            f"{region} version.\n"
-            "         PAL / JP support is on the roadmap but not in this build.")
     print(f"prepare-assets: SHA-1    {digest}  ->  region '{region}'")
 
     # The emit scripts assume CWD is a tree with scripts/ assets/ data/ .
@@ -200,6 +216,79 @@ def main():
 
     print("\nprepare-assets: done. You can now run the game from the bundle folder.")
     print(f"                (Your ROM must also be at {dest_data / f'ge007.{region}.z64'} for the game itself.)")
+
+
+def mod_import(args):
+    """M2: import a full mod ROM into the mods/ tree through modprepare.
+    The engine will do this at boot for a patch or full mod ROM dropped
+    into mods/ (the player has no Python, so under the frozen exe the
+    helper scripts run in-process). Returns modprepare's exit code."""
+    if not args.mod_rom:
+        die(f"--mod-import {args.mod_import} needs --mod-rom (the full mod .z64)")
+    rom = Path(args.rom).expanduser()
+    if not rom.is_file():
+        die(f"--rom {rom} : not a file (with --mod-import, --rom is the BASE ROM)")
+    digest = sha1_of(rom)
+    region = ROM_SHA1.get(digest)
+    if region is None:
+        die(f"base ROM SHA-1 {digest} is not a recognised retail GoldenEye 007 image.\n"
+            "         Supported: NTSC-U (US), PAL (EU) and JP (NTSC-J), big-endian .z64.")
+    print(f"prepare-assets: base    {rom}")
+    print(f"prepare-assets: SHA-1   {digest}  ->  region '{region}'")
+    print(f"prepare-assets: mod     {args.mod_rom}  --mod-import {args.mod_import}")
+
+    # Stage the base ROM into vendor/data/ exactly as normal mode does (the
+    # emit scripts run with CWD=vendor; modprepare is told the staged path).
+    work = VENDOR
+    (work / "data").mkdir(parents=True, exist_ok=True)
+    staged_rom = work / "data" / f"ge007.{region}.z64"
+    if not (staged_rom.exists() and staged_rom.stat().st_size == rom.stat().st_size):
+        shutil.copy2(rom, staged_rom)
+
+    # modprepare and its helpers (modtable/modtextures/modprops, d43/d69/d88)
+    # are sibling .py files next to this script in the bundle -- not
+    # PyInstaller-bundled modules (they are loaded from the exe's folder at
+    # runtime, exactly like the emit scripts). Frozen: the exe's dir is not
+    # on sys.path, so add it (same normalisation as run_emit).
+    here = str(HERE).replace("\\", "/") if FROZEN else str(HERE)
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    import modprepare  # noqa: E402  (sibling .py, resolved via the folder)
+
+    # Frozen: there is no user Python to spawn, so modprepare's helper
+    # scripts run in-process through run_emit. Unfrozen: modprepare's own
+    # subprocess default (SCRIPT_RUNNER stays unset).
+    if FROZEN:
+        def _script_runner(basename, script_args, cwd):
+            if not (HERE / basename).is_file():
+                print(f"prepare-assets: missing {HERE / basename} "
+                      f"(needed by modprepare)", file=sys.stderr)
+                return 1
+            return run_emit(basename, tuple(script_args), cwd)
+        modprepare.SCRIPT_RUNNER = _script_runner
+
+    modsdir = (Path(args.out).expanduser().resolve() if args.out
+               else HERE.parent / "mods")
+    rc = modprepare.main([
+        "--name", args.mod_import,
+        "--rom", str(Path(args.mod_rom).expanduser()),
+        "--base", str(staged_rom),
+        "--region", region,
+        "--out", str(modsdir),
+        "--tree", str(VENDOR),
+        "--quiet",
+    ] + (["--source-name", args.mod_source] if args.mod_source else []))
+    if rc == 0:
+        print(f"\nprepare-assets: mod '{args.mod_import}' imported "
+              f"-> {modsdir / args.mod_import}")
+    else:
+        print(f"\nprepare-assets: mod import failed (exit {rc}); see "
+              f"{modsdir / args.mod_import / 'IMPORT.txt'}", file=sys.stderr)
+    # Drop the staged copy, as normal mode does.
+    if not args.keep_temp and staged_rom.exists() \
+            and staged_rom.resolve() != rom.resolve():
+        staged_rom.unlink()
+    return rc
 
 
 if __name__ == "__main__":

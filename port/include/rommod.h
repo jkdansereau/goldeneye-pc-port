@@ -4,16 +4,25 @@
 /*
  * Drop-in mod support (mod-loader M1, C3' design — see
  * docs/dev/notes/MOD-LOADER-C3-REVIEW.md). A prepared mod lives in
- * data/mods/<name>/ as:
+ * mods/<name>/ (searched in $S/mods, $E/mods, ./mods) as:
  *
- *   mod.json     manifest (base ROM stamp, per-counter file rows, sidecar
- *                rows, audio redirect rows) — emitted by tools_pc/modprepare.py
- *   modrom.z64   the materialized mod ROM (xdelta-decoded or as-is)
- *   modside.bin  PC-layout sidecar image for modded sidecar-class files
- *                (pcmodels/pccg format; may be absent when the mod has none)
+ *   files/<NAME>        one raw file per manifest "files" row
+ *   segs/textures.bin  the g_Textures images band (only when the mod
+ *                      re-packs g_Textures; the runtime's copy range,
+ *                      band_size + 0x20 slack, clamped at the ROM end)
+ *   .import/mod.json   manifest (base ROM stamp, per-counter file rows,
+ *                      sidecar rows, audio redirect rows) — emitted by
+ *                      tools_pc/modprepare.py
+ *   .import/modside.bin  PC-layout sidecar image for modded sidecar-class
+ *                      files (pcmodels/pccg format; may be absent when the
+ *                      mod has none)
+ *   IMPORT.txt         human-readable import stamp (importer, base ROM,
+ *                      region, source, counts)
  *
- * The mod ROM is mapped into the cart-base reservation extension, right
- * after the vanilla pcmodels + pccg sidecar images:
+ * No mod ROM image is written: rommodRequest() packs the per-file image
+ * (16-byte aligned, zero-padded) and maps that pack into the cart-base
+ * reservation extension, right after the vanilla pcmodels + pccg sidecar
+ * images:
  *
  *   [CART_BASE .. +romSize)            vanilla ROM
  *   [+pcmodelsTotalSize())             vanilla model sidecars
@@ -21,7 +30,8 @@
  *   [+texReserve]                      MOD images band copy (only when the
  *                                      mod re-packs g_Textures; kept first
  *                                      so 24-bit texture offsets reach it)
- *   [+modRomSize]                      MOD ROM (raw-class file source)
+ *   [+rommodTotalSize())               MOD packed image (raw-class files +
+ *                                      band when present)
  *   [+modSideTotal]                    MOD sidecar image
  *
  * Runtime precedence per counter: mod sidecar > mod ROM raw > vanilla.
@@ -38,25 +48,30 @@ extern "C" {
 #endif
 
 /* Called from main() before romdataInit() when --mod <name> is present.
- * Loads data/mods/<name>/mod.json (searched in $S/, $E/, ./ like the other
- * sidecars) and the mod ROM into memory. Returns 0 on success, -1 on any
- * failure (caller should abort boot). */
+ * Loads data/mods/<name>/.import/mod.json (searched in $S/, $E/, ./ like the
+ * other sidecars) and packs the mod's per-file image into memory. Returns 0 on
+ * success, -1 on any failure (caller should abort boot), or
+ * ROMMOD_ERR_REGION when the mod was prepared for another region: the caller
+ * defers that verdict until after romdataInit(), because a wrong-region exe
+ * hands off to the right one there (D978), and the right exe loads the mod. */
+#define ROMMOD_ERR_REGION (-2)
 int rommodRequest(const char *name);
 
 /* Bytes to reserve in the cart-base mapping for this mod (0 when no mod is
  * requested). Queried by romdataInit() before VirtualAlloc/mmap. */
 unsigned int rommodReserveSize(void);
 
-/* Copies the mod ROM + sidecar image into the reservation extension at
- * `base` (= CART_BASE + romSize + pcmodelsTotalSize() + pccgTotalSize()).
+/* Copies the packed mod image + sidecar image into the reservation extension
+ * at `base` (= CART_BASE + romSize + pcmodelsTotalSize() + pccgTotalSize()).
  * Called from romdataFinishCartMap() after pccgLoadSidecars(). */
 int rommodLoadExtension(unsigned int base);
 
-/* Total bytes of the mod region (ROM + sidecar image) once loaded; added to
- * the valid cart range by romdataCartAddrValid(). 0 when no mod is active. */
+/* Total bytes of the mod region (packed image + sidecar image) once loaded;
+ * added to the valid cart range by romdataCartAddrValid(). 0 when no mod is
+ * active. */
 unsigned int rommodTotalSize(void);
 
-/* Cart address of the mod ROM copy (0 when no mod is active). */
+/* Cart address of the packed mod image (0 when no mod is active). */
 unsigned int rommodRomBase(void);
 
 /* Extra bytes mempCheckMemflagTokens() must add to the PERMANENT bank while a
@@ -84,11 +99,36 @@ unsigned int rommodTextureCap(unsigned int vanillaCap);
  * so the mod wins precedence. */
 void rommodPatchTable(void);
 
+/* D988: 1 if the resource named `resname` has a non-zero rom_size in the
+ * active file table (vanilla, mod ROM, or sidecar); 0 when absent — a size-0
+ * placeholder, as when a mod ships a level-table row without its
+ * geometry/setup. Lets level-load crash sites guard against missing mod data
+ * (robustness; never fires for a vanilla run, whose files are all non-zero).
+ * Must run after rommodPatchTable() (rom_size is the patched value). */
+int rommodFilePresent(const char *resname);
+
 /* Audio redirect (C3' R3): if [srcPA, srcPA+size) lies inside a vanilla
  * audio-band range that the mod relocates, return the replacement cart
  * address of the same read in the mod ROM; else 0. Hooked into the PI shim
  * before the bounds check. 0 when no mod is active or nothing matches. */
 unsigned int rommodRedirectCartAddr(unsigned int srcPA, unsigned int size);
+
+/* D977: mod management. Game.Mod (ini) names the installed mod to boot with
+ * ("" = vanilla); --mod <name> overrides it for one run. A mod is chosen
+ * before the ROM is mapped, so a change applies on the next launch. */
+const char *rommodConfiguredName(void);
+void rommodSetConfiguredName(const char *name);
+const char *rommodActiveName(void);     /* "" when no mod is running */
+int rommodListRefresh(void);            /* installed mods (mods/<name>/.import/mod.json); returns the count */
+const char *rommodListName(int i);      /* valid until the next refresh */
+
+/* M2 step B: import a drop-in patch (.xdelta/.vcdiff/.bps/.ips) or full
+ * mod ROM (.z64) found in a mods root, through the bundled converter's
+ * --mod-import mode (see rommod.c's M2 section). Runs once at boot,
+ * before rommodRequest(), so a freshly dropped mod is ready to --mod /
+ * Game.Mod on this same launch. Returns the number of successful
+ * imports (0 = nothing pending, including a missing mods dir). */
+int rommodImportPending(void);
 
 #ifdef __cplusplus
 }

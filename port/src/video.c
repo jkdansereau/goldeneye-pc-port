@@ -11,7 +11,7 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
-#include <math.h>
+#include "port_math.h"   /* real system math (the game include/math.h shadows <math.h>) */
 
 /* Prevent GCC's implicit declaration warning */
 extern void exit(int status);
@@ -61,12 +61,13 @@ static int initDone = 0;
  * at modern resolutions without requiring 4x anti-aliasing.
  */
 static int cfgVSync         = 1;   /* swap interval: 0 = off, 1 = on            */
-static int cfgFpsCap        = -1;  /* frame cap in fps; -1 = Auto (match display refresh, 60..144), 0 = uncapped (vsync); menu: Auto/30/60, and 90/120/144 = D578 interpolation */
+static int cfgFpsCap        = -1;  /* frame cap in fps; -1 = Auto (match display refresh, up to 4x the VI rate), 0 = uncapped (vsync); menu: Auto/30/60, and 90/120/144/165/240 = D578 interpolation */
 static int cfgMSAA          = 2;   /* 1/2/4/8/16 samples; 2x default is lighter on low-end GPUs */
 static int cfgTexFilter     = 1;   /* 0 = nearest, 1 = bilinear (default), 2 = N64 3-point + trilinear, 3 = trilinear (Trilinear option, playtest 2026-10-03) */
 static char cfgTexPack[64]      = {0}; /* D615: mod name, mods/<name>/textures/ (legacy data/texpacks/), "" = off */
 static int cfgFixMipTex     = 1;   /* RC2: clip mip-contaminated texture uploads to base height */
 static int cfgDetailBaseTile = 1;  /* D236: TEXTURETYPE_DETAIL -> sample the base image, not the detail tile */
+static int cfgN64Lod = 0;           /* RDP-LOD-PLAN Part A: upload GE's authored mip chains instead of generated mips */
 static int cfgWrapFix       = 0;   /* D74 sub-tile UV pre-wrap + RC3/D167 non-PoT mask-period wrap (opt-in; GE_WRAPFIX env overrides) */
 static float cfgFovScale    = 100.0f; /* D211: percent of the original vertical FOV; 100 = unchanged (byte-identical). D546: float so the 5-degree UI steps are exact */
 static int cfgWidescreenAuto = 1;  /* WIDESCREEN-FOV-PLAN Phase 4: auto-scale vertical FOV by window aspect ratio; on by default, no-op at 4:3 */
@@ -115,6 +116,41 @@ s32 portSkipIntro = 0;
  * original damage flash. */
 s32 portNoHitFlash = 0;
 
+/* v0.7.0 step 5 (D629): opt-in gameplay toggles, Rule-2 sign-off 2026-10-10
+ * (docs/dev/notes/RULE2-BATCH-v070.md). Each is 0 by default, each #ifdef PORT
+ * guard in src/game takes the original branch at 0, and each has a
+ * kVideoPresets[] row so the Original N64 preset forces it off. Nothing here
+ * writes a save byte.
+ *
+ *   portNoKnockback      chraction.c  -- skip the act_die extraspeed seed
+ *   portNoHitstun        chraction.c  -- skip the non-lethal ACT_ARGH flinch
+ *   portNoDamageSound    bondview2.c + chraction.c -- Bond's grunt + guard yelps
+ *   portEndlessDeathCam  bondview2.c  -- death cam never auto-advances (SP)
+ *   portBodiesStay       chraction.c  -- dead chrs never fade or get removed
+ *
+ * Sim-affecting (knockback, hitstun, bodies) -- force off in MP/netplay once
+ * that exists; they shift the RNG stream / chr slot usage when on. */
+s32 portNoKnockback = 0;
+s32 portNoHitstun = 0;
+s32 portNoDamageSound = 0;
+s32 portEndlessDeathCam = 0;
+s32 portBodiesStay = 0;
+
+/* D629 item 7: Game.ExtendedMpRoster -- offer every mp_chr_setup[] entry in
+ * character select instead of the 8 (or 0x21 post-Agent/Cradle) the front-end
+ * computes. Port RAM write only, no src/game edit: the same pattern the cheat
+ * uses (front.c unlock_all_mp_chars sets num_chars_selectable_mp = 0x40, and
+ * front.c's reset block skips recomputing while the value is 0x40). Off
+ * restores 8 and lets that block recompute. No save bytes. */
+s32 portExtendedMpRoster = 0;
+
+/* D979: opt-in restore of the cut multiplayer maps (Statue Park, Cradle) on
+ * the MP stage-select screen -- a second page past the vanilla 12. Off
+ * (the default; the Original N64 preset forces it off) the port's stage
+ * registry is exactly the vanilla table and no second page exists. Also
+ * folds the extended MP roster on (port/src/main.c). */
+s32 portCutContent = 0;
+
 /* v0.4.0 M2 (D373/D379): in-game crosshair on/off + tint
  * (gunfire.c gunDrawSight, #ifdef PORT). Default keeps the original
  * authored red sprite; hide is opt-in. */
@@ -154,6 +190,9 @@ float portCrosshairScale(void) { return cfgCrosshairSize / 100.0f; }
  * The call site points at display_image_at_position's env-color command;
  * its immediately following command is the combine mode. Original/0
  * skips this rewrite, keeping the original game's DL byte-identical. */
+void portCrosshairTint(s32 *r, s32 *g, s32 *b);   /* defined below */
+void portPresentFocusChanged(int gained);   /* port/src/libultra.c (D974) */
+
 void portCrosshairApplyTintCombine(Gfx *envCommand)
 {
     if (!envCommand) return;
@@ -312,6 +351,37 @@ f32 portScaleFovY(f32 fovy, s32 isTitleScreen)
     if (fovy > 160.0f)    { fovy = 160.0f; }
     if (fovy < floorFovY) { fovy = floorFovY; }
     return fovy;
+}
+
+/* D953: tan(own/2) / tan(rendered/2), own = the game's fovy (viGetFovY, zoom
+ * included), rendered = c_perspfovy (what currentPlayerSetCameraScale built
+ * c_lodscalez from: portScaleFovY's widening, clamps and title exemption).
+ * c_lodscalez is tan(fovy/2)-proportional, so multiplying it by this gives
+ * the value the game would compute at its own FOV. Every RENDER consumer of
+ * c_lodscalez (model LOD, prop fog fade, prop fog-range visibility) uses it,
+ * so Video.FovScale widens the view without pulling detail swaps, fades and
+ * pop-in closer (x0.58 at 150) -- they are view-depth tests, so the pulled-in
+ * band swept over off-axis objects while turning. Frustum culling (D222)
+ * keeps the rendered value. 1.0f whenever the two are equal (all defaults).
+ * Cached on the pair (called per model node and per prop). */
+f32 portLodScaleOwnFov(void)
+{
+    extern f32 viGetFovY(void);
+    extern f32 getPlayer_c_perspfovy(void);
+    static f32 lastOwn = -1.0f, lastEff = -1.0f, lastK = 1.0f;
+    const f32 own = viGetFovY();
+    const f32 eff = getPlayer_c_perspfovy();
+    if (own == lastOwn && eff == lastEff) {
+        return lastK;
+    }
+    lastOwn = own;
+    lastEff = eff;
+    lastK = 1.0f;
+    if (own > 0.0f && eff > 0.0f && own != eff) {
+        const f32 h = 3.14159265f / 360.0f;
+        lastK = tanf(own * h) / tanf(eff * h);
+    }
+    return lastK;
 }
 
 /* D468: the factor portScaleFovY applies to an in-level fovy (clamps
@@ -546,6 +616,13 @@ PD_CONSTRUCTOR static void videoConfigInit(void)
     configRegisterFloat("Game.ScreenShakeIntensity", &portScreenShakeScale, 0.0f, 10.0f);
     configRegisterInt("Game.SkipIntro", &portSkipIntro, 0, 1);
     configRegisterInt("Game.NoHitFlash", &portNoHitFlash, 0, 1);
+    configRegisterInt("Game.NoKnockback", &portNoKnockback, 0, 1);        /* D629 */
+    configRegisterInt("Game.NoHitstun", &portNoHitstun, 0, 1);            /* D629 */
+    configRegisterInt("Game.NoDamageSound", &portNoDamageSound, 0, 1);    /* D629 */
+    configRegisterInt("Game.EndlessDeathCam", &portEndlessDeathCam, 0, 1);/* D629 */
+    configRegisterInt("Game.BodiesStay", &portBodiesStay, 0, 1);          /* D629 */
+    configRegisterInt("Game.ExtendedMpRoster", &portExtendedMpRoster, 0, 1); /* D629 */
+    configRegisterInt("Game.CutContent", &portCutContent, 0, 1);            /* D979 */
     configRegisterInt("Game.AIWideView", &cfgAIWideView, 0, 1);   /* D468 */
     configRegisterInt("Video.CrosshairHide",  &portCrosshairHide, 0, 1);  /* v0.4.0 M2 (D373) */
     configRegisterInt("Video.CrosshairPersistent", &cfgCrosshairPersistent, 0, 1);   /* D436 */
@@ -565,6 +642,7 @@ PD_CONSTRUCTOR static void videoConfigInit(void)
     configRegisterString("Video.TexturePack", cfgTexPack, sizeof(cfgTexPack));   /* D615: mods/<name>/textures/ (legacy data/texpacks/), empty = off */
     configRegisterInt("Video.FixMipTextures", &cfgFixMipTex, 0, 1);
     configRegisterInt("Video.DetailBaseTile", &cfgDetailBaseTile, 0, 1);
+    configRegisterInt("Video.N64Lod", &cfgN64Lod, 0, 1);
     configRegisterInt("Video.WrapFix", &cfgWrapFix, 0, 1);
     configRegisterFloat("Video.FovScale", &cfgFovScale, 50.f, 150.f);
     configRegisterInt("Video.WidescreenAuto", &cfgWidescreenAuto, 0, 1);
@@ -807,12 +885,26 @@ static const struct { const char *key; double n64, port; } kVideoPresets[] = {
     { "Game.HudScale",             100, 100 },   /* D226 */
     { "Game.ScreenShakeIntensity",   1,   1 },   /* D181 */
     { "Game.NoHitFlash",             0,   0 },   /* D232 */
+    { "Game.NoKnockback",            0,   0 },   /* D629: opt-in, off in both presets */
+    { "Game.NoHitstun",              0,   0 },   /* D629 */
+    { "Game.NoDamageSound",          0,   0 },   /* D629 */
+    { "Game.EndlessDeathCam",        0,   0 },   /* D629 */
+    { "Game.BodiesStay",             0,   0 },   /* D629 */
+    { "Game.ExtendedMpRoster",       0,   0 },   /* D629 */
+    { "Game.CutContent",             0,   0 },   /* D979: forced off by the Original N64 preset */
     { "Video.CrosshairHide",         0,   0 },   /* D373 */
     { "Video.CrosshairPersistent",   0,   0 },   /* D436: aim mode only, as the N64 */
     { "Input.AimMode",               0,   0 },   /* N64 aim (D337) */
     { "Input.AimRange",              1,   0 },   /* N64 aim limits (D338) */
     { "Mod.XblaHd",                  0,   1 },   /* XBLA HD level + props (D914), on only with a dump */
     { "Mod.XblaChars",               0,   0 },   /* XBLA HD characters (D949): preview, off in both */
+    /* Preset gaps closed 2026-10-10 (maintainer: Original N64 forces every
+     * deviation off). Video.TexturePack is a string: handled in
+     * videoApplyPreset / videoPresetIsActive below. MSAA and AllUnlocked stay
+     * out as decided in D440 (an AA stand-in; save progress, not a look). */
+    { "Game.MissionTimer",           0,   0 },   /* D606 HUD addition */
+    { "Game.AIWideView",             0,   0 },   /* D468 AI view area */
+    { "Input.GunSwivel",             1,   1 },   /* D642: hipfire swivels into mouse turns, as a stick turn did */
 };
 #define NUM_VIDEO_PRESETS ((int)(sizeof(kVideoPresets) / sizeof(kVideoPresets[0])))
 
@@ -840,6 +932,17 @@ int videoApplyPreset(int which)
         if (initDone) videoRequestLiveConfigForKey("Video.FpsCap");
         changed++;
     }
+    /* An HD texture pack is not the N64's art. The port preset leaves the
+     * choice alone (its default is no pack, and a pack name cannot be
+     * restored from a preset). Takes effect live: replacement stops now and
+     * the render thread drops the cached pack uploads at its next frame. */
+    if (which == VIDEO_PRESET_N64 && cfgTexPack[0]) {
+        sysLogPrintf(LOG_INFO, "video: Original N64 preset turns off texture pack '%s'", cfgTexPack);
+        cfgTexPack[0] = '\0';
+        texpackSetActive(0);
+        if (initDone) videoRequestLiveConfigForKey("Video.TexturePack");
+        changed++;
+    }
     sysLogPrintf(LOG_INFO, "video: applied %s preset (%d value(s) changed)",
                  which == VIDEO_PRESET_N64 ? "Original N64" : "port defaults", changed);
     return changed;
@@ -852,6 +955,7 @@ int videoPresetIsActive(int which)
         double cur = 0.0;
         if (!configGetValue(kVideoPresets[i].key, &cur) || cur != want) return 0;
     }
+    if (which == VIDEO_PRESET_N64 && cfgTexPack[0]) return 0;
     return 1;
 }
 
@@ -860,8 +964,21 @@ int videoPresetIsActive(int which)
  * Option writes may arrive on the menu or scheduler thread; apply on the
  * render thread with the GL context bound, coalesced per frame. */
 enum { VCFG_VSYNC = 1, VCFG_FPS = 2, VCFG_FILTER = 4,
-       VCFG_FOV = 8, VCFG_ANISO = 16, VCFG_CROP = 32 };
+       VCFG_FOV = 8, VCFG_ANISO = 16, VCFG_CROP = 32, VCFG_TEXPACK = 64 };
 static SDL_atomic_t liveCfgDirty;
+/* D963: a texture-filter change still rebuilds the texture cache and shaders,
+ * so it is applied once the option has been left alone for this long (one
+ * rebuild while stepping through the choices, not one per step). */
+#define VCFG_FILTER_SETTLE_MS 150
+static SDL_atomic_t liveCfgFilterTicks;
+
+static void videoMarkLiveCfg(int mask)
+{
+    int old;
+    do {
+        old = SDL_AtomicGet(&liveCfgDirty);
+    } while (!SDL_AtomicCAS(&liveCfgDirty, old, old | mask));
+}
 
 /* D211/D212: push the port-only image knobs where they apply. FovScale is a
  * plain float the game re-reads each frame; anisotropy goes to fast3d. */
@@ -875,18 +992,15 @@ static void videoApplyImageOptions(void)
 static void videoApplyTexFilter(void)
 {
     /* Trilinear option (playtest 2026-10-03): value 3 = bilinear + generated mips. */
+    /* D963: one texture-state reset per change (was one per call, two). */
     if (cfgTexFilter == 3) {
-        gfx_set_texture_filter(FILTER_TRILINEAR);
-        gfx_set_mipmap_filter(MIPMAP_LINEAR);
+        gfx_set_texture_filters(FILTER_TRILINEAR, MIPMAP_LINEAR);
     } else if (cfgTexFilter >= 2) {
-        gfx_set_texture_filter(FILTER_THREE_POINT);
-        gfx_set_mipmap_filter(MIPMAP_LINEAR);
+        gfx_set_texture_filters(FILTER_THREE_POINT, MIPMAP_LINEAR);
     } else if (cfgTexFilter == 1) {
-        gfx_set_texture_filter(FILTER_LINEAR);
-        gfx_set_mipmap_filter(MIPMAP_LINEAR);
+        gfx_set_texture_filters(FILTER_LINEAR, MIPMAP_LINEAR);
     } else {
-        gfx_set_texture_filter(FILTER_NONE);
-        gfx_set_mipmap_filter(MIPMAP_NEAREST);
+        gfx_set_texture_filters(FILTER_NONE, MIPMAP_NEAREST);
     }
 }
 
@@ -901,12 +1015,13 @@ void videoRequestLiveConfigForKey(const char *key)
     else if (!strcmp(key, "Video.FovScale"))        mask = VCFG_FOV;
     else if (!strcmp(key, "Video.Anisotropy"))      mask = VCFG_ANISO;
     else if (!strcmp(key, "Video.SafeAreaCrop"))    mask = VCFG_CROP;
+    else if (!strcmp(key, "Video.TexturePack"))     mask = VCFG_TEXPACK;
     /* Video.AspectMode is read every frame in videoStartFrame: no dirty bit. */
+    if (mask & VCFG_FILTER) {
+        SDL_AtomicSet(&liveCfgFilterTicks, (int)SDL_GetTicks());
+    }
     if (mask) {
-        int old;
-        do {
-            old = SDL_AtomicGet(&liveCfgDirty);
-        } while (!SDL_AtomicCAS(&liveCfgDirty, old, old | mask));
+        videoMarkLiveCfg(mask);
     }
 }
 
@@ -1060,13 +1175,15 @@ static int s_dumpSlot = -1;   /* D578: GE_PCDUMP_PRESENTS names each present */
 
 /* Auto (Video.FpsCap = -1): match the display. Refresh unknown, or no faster
  * than the sim (60 Hz panel, 59.94 reported as 59/60) -> the VI rate, i.e. the
- * plain non-interpolated path; otherwise the refresh clamped to 144. */
+ * plain non-interpolated path; otherwise the refresh itself, up to the
+ * renderer's ceiling of 4 presents per sim tick (IP_SLOTS / 2 in libultra.c:
+ * the ring holds this frame + one still waiting), i.e. 240 NTSC / 200 PAL. */
 int videoAutoFpsCap(void)
 {
     const int vi = (osTvType == 0) ? 50 : 60;
     const int refresh = gfx_sdl_get_refresh_rate();
     if (refresh <= vi + 5) return vi;
-    return refresh > 144 ? 144 : refresh;
+    return refresh > 4 * vi ? 4 * vi : refresh;
 }
 
 static void videoApplyFpsCap(void)
@@ -1137,9 +1254,7 @@ int videoInit(void)
      * path tops out ~75 fps there, so default VSync off. An ini that has the
      * key (any user choice, or a prior run) is never touched. */
     {
-        const char *gs = getenv("GAMESCOPE_WAYLAND_DISPLAY");
-        const char *sd = getenv("SteamDeck");
-        const int gamescope = (gs && *gs) || (sd && !strcmp(sd, "1"));
+        const int gamescope = videoIsGamescope();
         if (gamescope && !configIntKeyWasLoaded("Video.VSync")) {
             cfgVSync = 0;
             configSave();   /* configLoad already wrote VSync=1 for this fresh ini */
@@ -1223,6 +1338,7 @@ int videoInit(void)
      * point-sampled tiles (HUD, G_TF_POINT) crisp via the per-tile flag. */
     gfx_set_fix_mip_textures(cfgFixMipTex);
     gfx_set_detail_base_tile(cfgDetailBaseTile);
+    gfx_set_n64_lod(cfgN64Lod);
     gfx_set_wrap_fix(cfgWrapFix);
 
     videoApplyTexFilter();
@@ -1415,12 +1531,18 @@ void videoStartFrame(void)
     gfx_sdl_make_context_current();
 
     int dirty = SDL_AtomicSet(&liveCfgDirty, 0);
+    if ((dirty & VCFG_FILTER) &&
+        (Uint32)SDL_GetTicks() - (Uint32)SDL_AtomicGet(&liveCfgFilterTicks) < VCFG_FILTER_SETTLE_MS) {
+        videoMarkLiveCfg(VCFG_FILTER);   /* D963: still being stepped; retry next frame */
+        dirty &= ~VCFG_FILTER;
+    }
     if (dirty) {
         if (dirty & VCFG_VSYNC) wmAPI->set_swap_interval(cfgVSync ? 1 : 0);
         if (dirty & VCFG_FILTER) videoApplyTexFilter();
         if (dirty & VCFG_FOV) portFovScale = cfgFovScale / 100.0f;
         if (dirty & VCFG_ANISO) gfx_set_anisotropy_level(cfgAniso);
         if (dirty & VCFG_CROP) gfx_set_safe_area_crop(cfgSafeAreaCrop);
+        if (dirty & VCFG_TEXPACK) gfx_texture_cache_clear();   /* drop pack uploads */
         sysLogPrintf(LOG_INFO, "video: live config applied mask=%02x "
                      "(vsync=%d fpscap=%d texfilter=%d fov=%.1f aniso=%d)",
                      dirty, cfgVSync, cfgFpsCap, cfgTexFilter, cfgFovScale, cfgAniso);
@@ -1527,8 +1649,10 @@ void videoPumpEvents(void)
                 gfx_sdl_update_cached_size();
             } else if (ev.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
                 inputSetMouseGrab(0);   /* free the cursor when alt-tabbed away */
+                portPresentFocusChanged(0);   /* D974: re-measure present pacing */
             } else if (ev.window.event == SDL_WINDOWEVENT_FOCUS_GAINED) {
                 inputSetMouseGrab(1);
+                portPresentFocusChanged(1);   /* D974: + re-assert the D961 timer/power state */
             }
             break;
         default:
@@ -1701,6 +1825,21 @@ void videoUpdateNativeResolution(s32 w, s32 h)
     gfx_current_native_viewport.width = w;
     gfx_current_native_viewport.height = h;
     gfx_current_native_aspect = (float)w / (float)h;
+}
+
+extern u32 osTvType;   /* port/src/libultra.c; 0 = PAL, 1 = NTSC, 2 = MPAL (60 Hz) */
+int videoIsPal(void) { return osTvType == 0; }
+
+/* D957 Q18: gamescope / Steam Deck Game Mode detection, shared with gfx_pc.cpp. */
+int videoIsGamescope(void)
+{
+    static int cached = -1;
+    if (cached < 0) {
+        const char *gs = getenv("GAMESCOPE_WAYLAND_DISPLAY");
+        const char *sd = getenv("SteamDeck");
+        cached = ((gs && *gs) || (sd && !strcmp(sd, "1"))) ? 1 : 0;
+    }
+    return cached;
 }
 
 u32 videoGetFrameCount(void)   { return frames; }

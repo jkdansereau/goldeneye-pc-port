@@ -2,7 +2,7 @@
 #include <deb.h>
 #include "memp.h"
 #include "game/language.h"
-#ifdef PORT
+#if defined(PORT)
 #include "portaddr.h" /* portN64ToHost: DRAM window base (M2/MACOS-ADDR-WINDOW) */
 #include "rommod.h"   /* D409: mod-active PERMANENT bank growth */
 #endif

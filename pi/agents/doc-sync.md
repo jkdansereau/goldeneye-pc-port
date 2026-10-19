@@ -23,8 +23,8 @@ Scope per task (the task names the change and its evidence):
 3. If the task says so: the README "Status" section (current release
    state only) and `docs/dev/LEVEL-STATUS.md` if a level changed.
 
-House rules: batch all doc edits into the commit the task names (one
-commit, not one per item); no local machine paths (placeholder legend
+House rules: edit files only and never commit or push (the lead batches
+all doc edits into one commit, not one per item); no local machine paths (placeholder legend
 in `docs/dev/HANDOFF-ARCHIVE.md`); no contributor emails in prose; pure
 site pages under `docs/` (index.md, fidelity.md, etc.) are a
 presentation layer — do NOT edit them to match working docs and do not

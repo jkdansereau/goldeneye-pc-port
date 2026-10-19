@@ -173,15 +173,14 @@ def level_table(rom):
     data = modtextures.data_segment(rom)
     if data is None:
         return None
-    s = data.find(b"bg/bg_sev_all_p.seg\0")
-    if s < 0:
+    delta = data_vaddr(data)
+    if delta is None:
         return None
     for a in range(4, len(data) - LEVEL_ROW.size, 4):
         lid, bgp, stp = struct.unpack_from(">iII", data, a)
         if not (0 <= lid < 64 and is_ptr(bgp) and is_ptr(stp)):
             continue
-        delta = bgp - s
-        if cstr(data, bgp - delta) != "bg/bg_sev_all_p.seg":
+        if not (cstr(data, bgp - delta) or "").startswith("bg/"):
             continue
         rows = []
         o = a
@@ -339,14 +338,13 @@ def data_vaddr(data):
     pointing at "bg/bg_sev_all_p.seg" (levelinfotable's first bg name, in
     every GE ROM) is followed by two more levelinfotable rows whose bg and
     stan names also resolve. (A single-row check matches by coincidence.)"""
-    s = data.find(b"bg/bg_sev_all_p.seg\0")
-    if s < 0:
-        return None
+    # The segment loads at a constant vaddr in every GE ROM; the level rows
+    # confirm it by content, so a renamed first bg file cannot break this.
     for a in range(4, len(data) - 3 * LEVEL_ROW.size, 4):
         lid, bgp, stp = struct.unpack_from(">iII", data, a)
         if not (0 <= lid < 64 and is_ptr(bgp) and is_ptr(stp)):
             continue
-        base = bgp - s
+        base = 0x80020D90
         ok = True
         for k in range(3):
             lid, bgp, stp = struct.unpack_from(">iII", data, a + k * 24)
@@ -405,9 +403,54 @@ def extract_memstrings(base_rom, mod_rom, log=print):
         if changed else None
 
 
+SETUP_NAMES = 57   # setup_text_pointers[] (chraidata.c): indexed by level ID
+
+
+def setup_table(rom):
+    """setup_text_pointers: SETUP_NAMES words, each 0 or a pointer to a
+    "Usetup..." file name, indexed by level ID. Found by content in the RZ
+    .data segment (>= 20 names, index 9 = Bunker 1 non-null)."""
+    data = modtextures.data_segment(rom)
+    if data is None:
+        return None
+    delta = data_vaddr(data)
+    if delta is None:
+        return None
+    for a in range(0, len(data) - 4 * SETUP_NAMES, 4):
+        if struct.unpack_from(">I", data, a + 4 * 9)[0] == 0:
+            continue
+        names = []
+        for k in range(SETUP_NAMES):
+            p = struct.unpack_from(">I", data, a + 4 * k)[0]
+            if p == 0:
+                names.append(None)
+            elif is_ptr(p) and (cstr(data, p - delta) or "").startswith(
+                    "Usetup"):
+                names.append(cstr(data, p - delta))
+            else:
+                names = None
+                break
+        if names and sum(1 for n in names if n) >= 20:
+            return names
+    return None
+
+
+def extract_setups(base_rom, mod_rom, log=print):
+    """Per-level setup file names (a Setup Editor mod renames them, so the
+    compiled vanilla names would miss the mod's file table)."""
+    v, m = setup_table(base_rom), setup_table(mod_rom)
+    if v is None or m is None:
+        log(f"  setups: table not found (vanilla={v is not None}, "
+            f"mod={m is not None}) - leaving vanilla")
+        return None
+    changed = sum(1 for a, b in zip(v, m) if a != b)
+    log(f"  setups: {SETUP_NAMES} slots, {changed} changed")
+    return {"names": [n or "" for n in m]} if changed else None
+
+
 def extract(base_rom, mod_rom, log=print):
-    """{"props", "chrs", "levels", "fog", "headlists", "memstrings"}
-    (None = vanilla)."""
+    """{"props", "chrs", "levels", "fog", "headlists", "memstrings",
+    "setups"} (None = vanilla)."""
     chrs = extract_one(base_rom, mod_rom, CHRS, 40, log)
     return {"props": extract_one(base_rom, mod_rom, PROPS, 100, log),
             "chrs": chrs,
@@ -415,7 +458,8 @@ def extract(base_rom, mod_rom, log=print):
             "fog": extract_fog(base_rom, mod_rom, log),
             "headlists": extract_headlists(
                 base_rom, mod_rom, chrs["rows"] if chrs else None, log),
-            "memstrings": extract_memstrings(base_rom, mod_rom, log)}
+            "memstrings": extract_memstrings(base_rom, mod_rom, log),
+            "setups": extract_setups(base_rom, mod_rom, log)}
 
 
 def main(argv=None):

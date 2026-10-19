@@ -35,6 +35,15 @@ extern int atexit();
  * 32 bits. Declare unconditionally; K&R form is compatible with any leaked or
  * real prototype. */
 extern char *getenv();
+/* D982: GCC 14 makes an implicit declaration a hard error, and glibc 2.39
+ * (Ubuntu 24.04) leaks none of these into port TUs, so system.c (abort) and
+ * optionsoverlay.c (labs) failed to build there. CI's older glibc container
+ * hid it, and on Windows they were silent implicit `int f()` calls. labs is
+ * the dangerous one: its long return is 64 bits on LP64. NOT exit(): the
+ * game declares its own `void exit(void)` (src/game/initBondDATAdefaults.h),
+ * so libc's exit is declared only in the port TU that calls it (system.c). */
+extern void abort();
+extern long labs();
 #if !defined(_WIN32)
 /* The N64 stub declares only lldiv_t/ldiv_t + lldiv/ldiv, and a strict host
  * GCC (Linux/macOS) leaks no CRT prototypes at all, so realloc's pointer

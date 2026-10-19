@@ -60,6 +60,7 @@ extern MENU current_menu;
 #include "hudaspect.h"   /* D335b/D472: PORT_HUD_ASPECT */
 #include "watchsettings.h"
 #include "audio.h"
+#include "rommod.h"   /* D977: Mod row */
 #include "updatecheck.h"
 #include "../fast3d/gfx_api.h"
 
@@ -101,7 +102,8 @@ enum { ROW_TOGGLE, ROW_SLIDER, ROW_ENUM, ROW_MSAA, ROW_RES, ROW_ACTION, ROW_FPSC
        ROW_HEADER, ROW_BOND_FILE, ROW_BIND /* key / mouse-button capture */,
        ROW_PADBIND /* D469: gamepad button capture (per seat) */,
        ROW_PADSEAT /* D469: which controller seat the pad rows edit */,
-       ROW_AUDIODEV /* D470: audio output device (string, cycles Default + enumerated) */ };
+       ROW_AUDIODEV /* D470: audio output device (string, cycles Default + enumerated) */,
+       ROW_MOD      /* D977: installed mod to boot with (string, cycles None + mods/<name>/mod.json) */ };
 
 /* D346: wording pass -- Nightdive/Turok + PD-port conventions: title-case
  * On/Off, no all-caps value strings. Display-only; config stores 0/1 either way. */
@@ -145,10 +147,11 @@ static const char *const kGameplayView[] = { "Original", "Extended", NULL };   /
  * have it, but it's dropped from the menu: with VSync on (the default) it's
  * indistinguishable from 60, and with VSync off it just burns GPU time
  * re-presenting the same simulated frame -- confusing for no real benefit. */
-/* D578: 90/120/144 draw interpolated frames between the 60 Hz game frames
+/* D578: 90/120/144/165/240 draw interpolated frames between the 60 Hz game frames
  * (port/fast3d/gfx_pc.cpp); the sim rate is unchanged. */
-/* -1 = Auto: match the display refresh (60..144; the default). */
-static const int         kFpsCapSeq[] = { -1, 30, 60, 90, 120, 144 };
+/* -1 = Auto: match the display refresh (up to 240; the default). 240 is the
+ * renderer's ceiling: at most IP_SLOTS/2 = 4 presents per 60 Hz tick (libultra.c). */
+static const int         kFpsCapSeq[] = { -1, 30, 60, 90, 120, 144, 165, 240 };
 #define FPSCAP_N ((int)(sizeof(kFpsCapSeq) / sizeof(kFpsCapSeq[0])))
 
 /* Windowed-mode resolution presets. Filtered at init to those that fit the
@@ -312,6 +315,7 @@ static struct Row rows[] = {
      * with the mouse fed through the game's integrator at PD's mouse damp --
      * the default. CENTRED (PC) = opt-in FPS-style aim (#104), not N64.
      * Device-neutral (D404): applies to every aim input. */
+    { .key="Input.GunSwivel", .label="Hipfire gun swivel", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },
     { .key="Input.AimMode", .label="Aim style", .kind=ROW_ENUM, .step=1, .names=kAimMode },
     /* D338: how far the N64-style crosshair travels. Hidden while the aim
      * style is CENTRED (PC), where the crosshair doesn't travel. */
@@ -423,6 +427,15 @@ static struct Row rows[] = {
     { .key="Game.AIWideView", .label="Gameplay view area", .kind=ROW_TOGGLE, .step=1, .names=kGameplayView },
     /* D232: the community "no damage flash" toggle (red/green hit-flash overlay in bondview2). */
     { .key="Game.NoHitFlash", .label="No hit flash", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },
+    /* D629 (v0.7.0 step 5): opt-in gameplay toggles, all off by default and
+     * forced off by the Original N64 preset. */
+    { .key="Game.NoDamageSound", .label="No damage sound", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },
+    { .key="Game.NoKnockback", .label="No knockback", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },
+    { .key="Game.NoHitstun", .label="No flinching", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },
+    { .key="Game.BodiesStay", .label="Bodies stay", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },
+    { .key="Game.EndlessDeathCam", .label="Endless death camera", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },
+    { .key="Game.ExtendedMpRoster", .label="Extended MP roster", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },
+    { .key="Game.CutContent", .label="Cut content", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },   /* D979 */
     SEP(G2),
     { .key="Video.CrosshairHide", .label="Show crosshair", .kind=ROW_TOGGLE, .step=1, .names=kOnOffRev },
     { .key="Video.CrosshairPersistent", .label="Crosshair always on", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },   /* D436 */
@@ -440,6 +453,9 @@ static struct Row rows[] = {
     /* D216/Game.SkipIntro: D408 -- with it on, a failed/aborted
      * mission skips the post-mission failure dossier (MENU_MISSION_FAILED). */
     { .key="Game.SkipIntro", .label="Skip intro", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },
+    /* D977: the installed mod to play (data/mods/<name>/, tools_pc/modprepare.py).
+     * Applies on the next launch: a mod is mapped before the game starts. */
+    { .key="__Mod", .label="Mod", .kind=ROW_MOD, .restart=1 },
     /* D257: everything-unlocked goodie. D442: a pure query-time/RAM override
      * (file2.c fileGetIsCheatUnlocked + fileIsStageUnlockedAtDifficulty, plus
      * the debug flags set by portAllUnlockedApply in main.c); no save bytes are
@@ -1323,6 +1339,7 @@ static void overlayInit(void)
         if (rows[i].kind == ROW_RES || rows[i].kind == ROW_ACTION ||
             rows[i].kind == ROW_HEADER || rows[i].kind == ROW_BOND_FILE ||
             rows[i].kind == ROW_PADSEAT || rows[i].kind == ROW_PADBIND || rows[i].kind == ROW_AUDIODEV ||
+            rows[i].kind == ROW_MOD ||
             watchSettingsFieldForKey(rows[i].key) >= 0) {
             rows[i].found = 1;   /* not config-backed */
             continue;
@@ -1623,6 +1640,20 @@ static void rowSetCommit(struct Row *r, double v, int commit)
         portAllUnlockedApply();
     }
 
+    /* D629: the extended MP roster is a RAM write, so it applies live too. */
+    if (strcmp(r->key, "Game.ExtendedMpRoster") == 0) {
+        extern void portExtendedMpRosterApply(void);
+        portExtendedMpRosterApply();
+    }
+
+    /* D979: cut content folds the extended roster under it (main.c), so a
+     * change here re-applies that RAM write too. The stage registry itself
+     * rebuilds the next time the stage-select screen opens. */
+    if (strcmp(r->key, "Game.CutContent") == 0) {
+        extern void portExtendedMpRosterApply(void);
+        portExtendedMpRosterApply();
+    }
+
     /* Linked aim/turn sensitivity (Input.SensLink, default on): moving either
      * knob scales the other to hold the stock default ratio -- AimModeSens 38
      * : MouseTurnSpeed 50 (the D194/D238 calibrated defaults). */
@@ -1769,6 +1800,18 @@ static void rowAdjust(struct Row *r, int dir)
         sysLogPrintf(LOG_INFO, "optionsoverlay: audio device -> \"%s\"", idx == 0 ? "Default" : audioDeviceName(idx - 1));
         break;
     }
+    case ROW_MOD: {
+        /* D977: cycle None + installed mods; saved now, applied on next launch. */
+        int n = rommodListRefresh();
+        int idx = 0;   /* 0 = None */
+        for (int k = 0; k < n; k++)
+            if (!strcmp(rommodListName(k), rommodConfiguredName())) idx = k + 1;
+        idx = (idx + (dir >= 0 ? 1 : n)) % (n + 1);
+        rommodSetConfiguredName(idx == 0 ? "" : rommodListName(idx - 1));
+        configSave();
+        sysLogPrintf(LOG_INFO, "optionsoverlay: mod -> \"%s\" (next launch)", idx == 0 ? "None" : rommodListName(idx - 1));
+        break;
+    }
     case ROW_ACTION:
         if (!strcmp(r->key, "__DisplayMode")) {   /* left/right steps Modern <-> Original N64; Custom -> Modern (right) / N64 (left) */
             int cur = displayModeNow();
@@ -1830,6 +1873,132 @@ static void rowAdjust(struct Row *r, int dir)
     }
 }
 
+/* ---- D963: settings-cycle regression harness ------------------------------
+ * GE_SETTINGSCYCLE=<ms since SDL init> walks every F10 value row (toggle,
+ * enum, slider, frame cap, MSAA) through rowAdjust -- the same path as a
+ * left/right press -- one step every GE_SETTINGSCYCLE_STEPMS (default 100),
+ * logs each value with the render frame number, then puts the original value
+ * back. tools_pc/settings_cycle.sh runs it on a throwaway copy of the game dir
+ * and checks: every row changed and restored, live video keys reached the
+ * render thread, no crash, clean quit, and which row any slow frame or shader
+ * rebuild followed. Window-mode rows (fullscreen) only with
+ * GE_SETTINGSCYCLE_WINDOW=1; resolution, output device, bindings and action
+ * rows are never touched. GE_SETTINGSCYCLE_QUIT=1 quits (orderly, D344) 2 s
+ * after the walk. Diagnostic only: inert unless the env var is set. */
+extern int portFramesRendered(void);
+static SDL_SpinLock s_ovLock;   /* tentative: defined with the input handler below */
+static int    s_scState = -1;        /* -1 unread, 0 off, 1 running, 2 done */
+static Uint32 s_scNext = 0, s_scStepMs = 100;
+static int    s_scWindow = 0, s_scQuit = 0;   /* _QUIT: orderly quit 2 s after the walk */
+static int    s_scRow = -1, s_scSteps = 0, s_scChanged = 0, s_scDir = 1, s_scRestore = 0;
+static double s_scOrig = 0.0, s_scPrev = 0.0;
+static int    s_scRows = 0, s_scNoChange = 0, s_scBadRestore = 0;
+
+static int scRowEligible(const struct Row *r)
+{
+    if (!r->found) return 0;
+    switch (r->kind) {
+    case ROW_TOGGLE: case ROW_SLIDER: case ROW_ENUM: case ROW_MSAA: case ROW_FPSCAP: break;
+    default: return 0;
+    }
+    if (!s_scWindow && (!strcmp(r->key, "Video.Fullscreen") || !strcmp(r->key, "Video.FullscreenMode")))
+        return 0;
+    if (!rowSchemeOk(r)) {
+        /* Hidden in the current control scheme (D516); the port re-asserts the
+         * value every poll there, so stepping it tests nothing. */
+        sysLogPrintf(LOG_INFO, "SETCYCLE skip %s (not shown in this control scheme)", r->key);
+        return 0;
+    }
+    return 1;
+}
+
+static void settingsCycleStepLocked(void)
+{
+    if (s_scState == 2) return;
+    if (s_scRow >= 0 && !s_scRestore) {
+        struct Row *r = &rows[s_scRow];
+        const int maxSteps = (r->kind == ROW_SLIDER) ? 3 : 8;
+        rowAdjust(r, s_scDir);
+        optionsAdjustCommitPending();
+        double v = rowGet(r);
+        if (v != s_scPrev) s_scChanged++;
+        /* A slider already at its top end: walk down instead. */
+        if (r->kind == ROW_SLIDER && s_scSteps == 0 && v == s_scOrig && s_scDir > 0) s_scDir = -1;
+        s_scSteps++;
+        sysLogPrintf(LOG_INFO, "SETCYCLE step %s = %g frame %d", r->key, v, portFramesRendered());
+        s_scPrev = v;
+        /* Enums / toggles stop once they wrap back to the start value. */
+        if (s_scSteps >= maxSteps || (r->kind != ROW_SLIDER && v == s_scOrig && s_scSteps > 0))
+            s_scRestore = 1;
+        return;
+    }
+    if (s_scRow >= 0 && s_scRestore) {
+        struct Row *r = &rows[s_scRow];
+        rowSet(r, s_scOrig);
+        optionsAdjustCommitPending();
+        double v = rowGet(r);
+        int ok = (v == s_scOrig);
+        s_scRows++;
+        if (!s_scChanged) s_scNoChange++;
+        if (!ok) s_scBadRestore++;
+        sysLogPrintf(ok && s_scChanged ? LOG_INFO : LOG_WARNING,
+                     "SETCYCLE row %s: changed %d of %d steps, restore %s (orig %g now %g) frame %d",
+                     r->key, s_scChanged, s_scSteps, ok ? "ok" : "FAIL", s_scOrig, v, portFramesRendered());
+        /* Settle before the next row so deferred work (the texture-filter
+         * rebuild waits VCFG_FILTER_SETTLE_MS) is logged inside this row. */
+        s_scRow = -s_scRow - 2;   /* encoded "finished row" */
+        s_scNext = SDL_GetTicks() + 4 * s_scStepMs;
+        return;
+    }
+    if (s_scRow < -1) s_scRow = -s_scRow - 2;   /* resume the walk after the finished row */
+    /* Next eligible row. */
+    int i = s_scRow + 1;
+    while (i < NUM_ROWS && !scRowEligible(&rows[i])) i++;
+    if (i >= NUM_ROWS) {
+        s_scState = 2;
+        s_scNext = SDL_GetTicks() + 2000;
+        sysLogPrintf(s_scNoChange || s_scBadRestore ? LOG_WARNING : LOG_INFO,
+                     "SETCYCLE done: %d rows, %d unchanged, %d restore failures, frame %d",
+                     s_scRows, s_scNoChange, s_scBadRestore, portFramesRendered());
+        return;
+    }
+    s_scRow = i;
+    s_scSteps = 0; s_scChanged = 0; s_scDir = 1; s_scRestore = 0;
+    s_scOrig = s_scPrev = rowGet(&rows[i]);
+    sysLogPrintf(LOG_INFO, "SETCYCLE begin %s = %g frame %d", rows[i].key, s_scOrig, portFramesRendered());
+}
+
+void optionsSettingsCycleTick(void)
+{
+    if (s_scState == 0) return;
+    if (s_scState == 2) {
+        if (s_scQuit && (Sint32)(SDL_GetTicks() - s_scNext) >= 0) {
+            s_scQuit = 0;
+            videoRequestQuit("SETCYCLE done");
+        }
+        return;
+    }
+    if (s_scState < 0) {
+        const char *e = getenv("GE_SETTINGSCYCLE");
+        if (!e || atoi(e) <= 0) { s_scState = 0; return; }
+        s_scNext = (Uint32)atoi(e);
+        const char *st = getenv("GE_SETTINGSCYCLE_STEPMS");
+        if (st && atoi(st) > 0) s_scStepMs = (Uint32)atoi(st);
+        s_scWindow = getenv("GE_SETTINGSCYCLE_WINDOW") != NULL;
+        s_scQuit = getenv("GE_SETTINGSCYCLE_QUIT") != NULL;
+        s_scState = 1;
+        sysLogPrintf(LOG_INFO, "SETCYCLE armed: start %u ms, step %u ms, window rows %s",
+                     (unsigned)s_scNext, (unsigned)s_scStepMs, s_scWindow ? "on" : "off");
+    }
+    Uint32 now = SDL_GetTicks();
+    if ((Sint32)(now - s_scNext) < 0) return;
+    s_scNext = now + s_scStepMs;
+    if (!s_inited) overlayInit();
+    SDL_AtomicLock(&s_ovLock);
+    settingsCycleStepLocked();
+    SDL_AtomicUnlock(&s_ovLock);
+}
+
 static s32 bodyWidth(const char *str);
 /* ---- PD dropdown (menuitemDropdownRender / menugfxDrawDropdownBackground) ----
  * Rows that choose one value from a list (enum, anti-aliasing, resolution,
@@ -1851,6 +2020,7 @@ static int rowIsDropdown(const struct Row *r)
     if (r->kind == ROW_ENUM || r->kind == ROW_MSAA || r->kind == ROW_FPSCAP) return 1;
     if (r->kind == ROW_RES) return !videoIsFullscreen() && s_resFitN > 0;
     if (r->kind == ROW_AUDIODEV) return 1;
+    if (r->kind == ROW_MOD) return 1;
     if (r->kind == ROW_ACTION && !strcmp(r->key, "__DisplayMode")) return 1;
     return 0;
 }
@@ -1918,6 +2088,18 @@ static void ddBuild(const struct Row *r)
             if (!strcmp(audioDeviceName(k), audioDeviceCurrentName())) s_ddCur = k + 1;
         }
         s_ddN = n + 1;
+    } else if (r->kind == ROW_MOD) {
+        int n = rommodListRefresh();
+        if (n > DD_MAX - 1) n = DD_MAX - 1;
+        s_ddVals[0] = 0;
+        s_ddCur = 0;
+        snprintf(s_ddLab[0], sizeof(s_ddLab[0]), "None");
+        for (int k = 0; k < n; k++) {
+            s_ddVals[k + 1] = k + 1;
+            snprintf(s_ddLab[k + 1], sizeof(s_ddLab[k + 1]), "%.34s", rommodListName(k));
+            if (!strcmp(rommodListName(k), rommodConfiguredName())) s_ddCur = k + 1;
+        }
+        s_ddN = n + 1;
     }
 }
 
@@ -1963,6 +2145,10 @@ static void ddConfirm(int k)
     case ROW_AUDIODEV:
         audioDeviceRequest(val == 0 ? "" : audioDeviceName(val - 1));
         break;
+    case ROW_MOD:
+        rommodSetConfiguredName(val == 0 ? "" : rommodListName(val - 1));
+        configSave();
+        break;
     case ROW_ACTION:   /* Display mode */
         if (val == 0) videoApplyPreset(VIDEO_PRESET_PORT);
         else if (val == 1) videoApplyPreset(VIDEO_PRESET_N64);
@@ -1989,14 +2175,17 @@ static int ddGeom(s32 *x0, s32 *y0, s32 *x1, s32 *y1, int *vis)
     s32 h = v * OV_LINE + 2;
     *x1 = o.valueR + 3;
     *x0 = *x1 - w;
-    s32 H = ovH();
+    /* D646: the popup stays inside the settings box -- it used to open
+     * down over the hint/tooltip panel below the box (its limit was the
+     * screen edge, not o.bottom). */
+    s32 lo = o.titleB + 1, hi = o.bottom - 1;
     *y0 = rowY + OV_LINE;
-    if (*y0 + h > H - 4) *y0 = rowY - h;   /* no room below: open upward */
+    if (*y0 + h > hi) *y0 = rowY - h;   /* no room below: open upward */
     /* D568: no room above either (a long list on a mid-page row): keep the whole
-     * popup on screen, flush with the bottom margin. A negative top used to
+     * popup inside the box, flush with its bottom. A negative top used to
      * draw the labels above the screen while the fill wrapped down past the
      * bottom edge (an empty, misplaced box). */
-    if (*y0 < 4) *y0 = (H - 4 - h > 4) ? H - 4 - h : 4;
+    if (*y0 < lo) *y0 = (hi - h > lo) ? hi - h : lo;
     *y1 = *y0 + h;
     *vis = v;
     return 1;
@@ -2129,6 +2318,13 @@ static const struct { const char *key; double def; } kResetDefaults[] = {
     { "Game.CheckUpdates", 0 },  /* = 0 (off, D551) */
     { "Game.MissionTimer", 0 },  /* = 0 (off, D606) */
     { "Game.NoHitFlash",  0 },   /* = 0 */
+    { "Game.NoDamageSound", 0 },   /* = 0 (D629) */
+    { "Game.NoKnockback",   0 },   /* = 0 (D629) */
+    { "Game.NoHitstun",     0 },   /* = 0 (D629) */
+    { "Game.BodiesStay",    0 },   /* = 0 (D629) */
+    { "Game.EndlessDeathCam", 0 }, /* = 0 (D629) */
+    { "Game.ExtendedMpRoster", 0 }, /* = 0 (D629) */
+    { "Game.CutContent", 0 },       /* = 0 (D979) */
     { "Game.AllUnlocked", 0 },   /* = 0 -- D257's "default ON" note was stale */
     { "Game.HudScale",   100 },  /* = 100 (D226) */
     { "Game.ScreenShakeIntensity", 1 },   /* = portScreenShakeScale (1.0f), D181 */
@@ -2933,6 +3129,13 @@ static void valueText(int i, char *out, int n)
         }
         return;
     }
+    if (r->kind == ROW_MOD) {
+        const char *cur = rommodConfiguredName();
+        if (!cur[0]) snprintf(out, n, "None");
+        else if (strlen(cur) > 24) snprintf(out, n, "%.22s..", cur);
+        else snprintf(out, n, "%s", cur);
+        return;
+    }
     if (r->kind == ROW_AUDIODEV) {
         const char *cur = audioDeviceCurrentName();
         if (!cur[0]) snprintf(out, n, "Default");
@@ -2963,7 +3166,13 @@ static void valueText(int i, char *out, int n)
                 const char *fam = inputPadSourceFamilyName(s_padSeat, nm);
                 if (fam) show = fam;
             }
-            snprintf(out, n, "%s: %s", kSlotName[r->bindSlot], show);
+            {   /* D394: warn (never unbind) when another action shares this button */
+                int cf = inputPadBindingConflict(s_padSeat, inputPadActionForKey(r->key), r->bindSlot);
+                if (cf >= 0)
+                    snprintf(out, n, "%s: %s  ! also %s", kSlotName[r->bindSlot], show, inputPadActionLabel(cf));
+                else
+                    snprintf(out, n, "%s: %s", kSlotName[r->bindSlot], show);
+            }
         }
         return;
     }
@@ -3873,6 +4082,13 @@ static const struct { const char *key, *help; } kRowHelp[] = {
     { "Video.FovScale", "Sets the vertical view angle in degrees. 60 is the original." },
     { "Game.AIWideView", "Extends guard behavior to any widescreen view." },
     { "Game.NoHitFlash", "Disables the white flash when you take damage." },
+    { "Game.NoDamageSound", "Silences Bond's grunt and the guards' cries when hit." },
+    { "Game.NoKnockback", "Shot enemies drop where they stand instead of being thrown." },
+    { "Game.NoHitstun", "Enemies keep acting when shot instead of flinching." },
+    { "Game.BodiesStay", "Bodies never fade away. May cost performance in long levels." },
+    { "Game.EndlessDeathCam", "The death camera holds until you press a button." },
+    { "Game.ExtendedMpRoster", "Offers every multiplayer character, not just the unlocked eight." },
+    { "Game.CutContent", "Restores the cut multiplayer maps (Statue Park, Cradle) on the stage select screen." },   /* D979 */
     { "Game.HudScale", "Scales ammo, pickup text, dialogue and this menu." },
     { "Game.SkipIntro", "Skips the intro and opens the file select screen." },
     { "Mod.XblaHd", "Uses the Xbox Live Arcade HD level and objects from your own files in added-content. Applies after a restart." },

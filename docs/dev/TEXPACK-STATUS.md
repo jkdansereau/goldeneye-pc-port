@@ -189,3 +189,45 @@ vision-pending / 515 out-of-scope**; the 1341 contact sheets +
 human-queue input (`apply` merges picks → `queue.csv`). Judging the
 sheets + B5/Phase C are the next tasks. `docs/dev/TEXPACK-RICE-DRAW-PLAN.md` is the
 record of the abandoned route, not open work.
+
+## Full-join pass over the unmatched remainder (2026-10-11, `gehd_fulljoin.py`)
+
+Goal: every pack PNG ends in exactly one bucket. Ledger (outside the repo,
+`gehd/ledger.csv` next to the vanilla renders) covers all 2046 PNGs:
+
+| Bucket | PNGs |
+|---|---|
+| joined (exact-CRC, `gehd_join.csv`) | 450 |
+| font fingerprint (`UI/Letters`) | 208 |
+| Hacks/ (model-pack domain, classified not joined) | 264 |
+| duplicate of a joined image (identical pixels) | 1 |
+| **new auto joins** (`gehd_join_extra.csv`, confidence=auto) | 11 (+10 pixel-duplicates, +1 variant) |
+| needs-pick, with review cards | 98 unique arts (+663 pixel-duplicate keys) |
+| proven-unmappable | 339 |
+
+New signal: `ge007.tdb` carries each pack key's draw rect `WxH`. For all 450
+exact-CRC joins the rect equals the vanilla texture's dimensions exactly and
+the key's fmt/siz equals the vanilla format, so candidates are gated by
+(rect, N64 fmt/siz) before any content scoring (truth was inside the gate
+450/450). Scoring = D631 structure features (32x32, 8 orientations,
+luma-rank NCC for palette variants) + CLIP ViT-B/32 cosine x2 + 0.2 level-census
+prior. Accept = margin over 2nd >= 0.5 (singleton candidate: score >= 2.0).
+Measured on the 450 known answers (ungated by level, all candidates in the
+rect+fmt gate): rank-1 299/450 (66 %), accepted 29 with 0 wrong at the
+shipped threshold (0/81 at margin 0.3; 17/212 wrong at margin 0.1).
+Eyeball of the 11 auto rows: 10 plausible, 1 doubtful (Explosion Marks).
+
+Findings that closed buckets:
+- Gunbarrel 299 PNGs = the 440x299 I8 folder-select background drawn as 299
+  one-row 440x1 rects (`src/game/title2.c`); not an imagelist texture, so
+  there is no texnum (they could only be re-assembled into one 440x299 image).
+- Death 40 PNGs = the runtime 96x80 I4 blood image
+  (`src/game/blood_animation.c`); not in the imagelist.
+- Explosion/Smoke: 665 keys but only 14 + 12 distinct arts (pixel hashing);
+  vanilla frames are 14x14/16x16 and the HD art is repainted beyond what
+  content scoring can separate (margins < 0.1), so they go to review cards.
+- Sub-rect and composite searches were not needed: no known join has a rect
+  different from its vanilla size, and the residual has exact-size candidates;
+  composites were not attempted (stated as unresolved, not disproven).
+
+Apply: `gehd_build.py --extra gehd_join_extra.csv [--picks picks.csv]`.

@@ -434,6 +434,13 @@ void xblaInit(void)
     pp.val[0] = 0;
     configForEachOption(probeCb, &pp);
 
+    /* Experimental (parked 2026-10-13): nothing happens, not even the
+     * added-content/ folder, unless the ini selects the xbla pack. */
+    if (strcmp(pp.val, XB_PACK) != 0) {
+        sysLogPrintf(LOG_INFO, "xbla: experimental importer off (Video.TexturePack=xbla in the ini turns it on)");
+        return;
+    }
+
     /* added-content/ beside the exe (the working dir); data/ as the fallback
      * when that is not writable. */
     snprintf(g_added, sizeof(g_added), "%s", XB_ADDED);

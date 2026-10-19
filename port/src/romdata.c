@@ -37,7 +37,21 @@ extern int snprintf(char *str, size_t maxsize, const char *format, ...);
    * path). <sys/mman.h> is a host header the decomp include path does not
    * shadow. <errno.h> is included further down, after ultra64.h. */
   #include <sys/mman.h>
+  /* Region re-exec guard (see romdataRegionReexec below): execv() and the
+   * own-exe path via /proc/self/exe. */
+  #include <unistd.h>
 #endif
+
+/* D38 again: <stdlib.h> is the decomp stub, so the env write used by the
+ * region re-exec guard is declared here rather than inherited. */
+#if defined(PLATFORM_WINDOWS)
+  extern int _putenv(const char *s);
+  extern void _exit(int status);   /* used by rdReexecExe: skips atexit (configSave) */
+#else
+  extern int setenv(const char *name, const char *value, int overwrite);
+#endif
+/* Same reason (see port/src/video.c, system.c): exit() is not in the stub. */
+extern void exit(int status); /* host libc; the decomp stdlib.h is a stub */
 
 #include "system.h"
 #include "fs.h"
@@ -129,6 +143,289 @@ static int romHeaderValid(const u8 *h, char *err, size_t errsz)
         return 0;
     }
     return 1;
+}
+
+/* --------------------------------------------------------------------------
+ * Region re-exec guard.
+ *
+ * One exe is built per region (CMakeLists.txt names the binary
+ * "ge007<binregion>.<arch>", and romFileCandidates()/romHeaderValid() only
+ * accept this build's region), so a PAL/JP user who double-clicks the US exe
+ * dead-ends with "no ROM found" or a country-byte rejection -- most often
+ * because the first-run converter staged their ROM as data/ge007.pal-final.z64.
+ * Instead of failing, launch the sibling exe that matches the ROM the user
+ * actually has, passing this process's argv[1..] through unchanged, and exit
+ * with its exit code.
+ *
+ * Loop guard: GE_REGION_REEXEC=1 is put in our environment before the child
+ * starts (it inherits it), and the guard never fires again when it is already
+ * set. Nothing here runs when the right-region ROM is present: the guard is
+ * only reached on the give-up paths. Spawn/wait patterns are copied from
+ * port/src/romconvert.c.
+ * -------------------------------------------------------------------------- */
+
+/* Region tag as it appears in the binary name: "" US, ".pal" EU, ".jpn" JP. */
+static const char *ownRegionTag(void)
+{
+#if defined(VERSION_EU)
+    return ".pal";
+#elif defined(VERSION_JP)
+    return ".jpn";
+#else
+    return "";
+#endif
+}
+
+static const char *regionTagForCountry(u8 country)
+{
+    switch (country) {
+    case 'E': return "";
+    case 'P': return ".pal";
+    case 'J': return ".jpn";
+    default:  return NULL;
+    }
+}
+
+static const char *regionDisplayName(const char *tag)
+{
+    if (strcmp(tag, ".pal") == 0) return "PAL";
+    if (strcmp(tag, ".jpn") == 0) return "JPN";
+    return "NTSC";
+}
+
+/* Is this a valid GoldenEye ROM for a DIFFERENT region? Returns that region's
+ * tag, else NULL. Same field checks as romHeaderValid(), minus the country. */
+static const char *crossRegionRomTag(const u8 *h)
+{
+    static const u8 magic[4] = { 0x80, 0x37, 0x12, 0x40 };
+    const char *tag;
+    if (memcmp(h, magic, 4) != 0)                 return NULL;
+    if (memcmp(h + 0x20, "GOLDENEYE", 9) != 0)    return NULL;
+    if (h[0x3C] != 'G' || h[0x3D] != 'E')         return NULL;
+    tag = regionTagForCountry(h[0x3E]);
+    if (!tag || strcmp(tag, ownRegionTag()) == 0) return NULL;
+    return tag;
+}
+
+/* No own-region ROM on disk at all: is one of the other regions' staged ROMs
+ * there (data/ge007.<region>.z64, or the repo-root baserom.<r>.z64)? */
+static const char *siblingTagFromRomOnDisk(void)
+{
+    static const char *names[6] = {
+        "ge007.ntsc-final.z64", "baserom.u.z64",
+        "ge007.pal-final.z64",  "baserom.e.z64",
+        "ge007.jpn-final.z64",  "baserom.j.z64"
+    };
+    static const char *locs[3] = { "$S/", "$E/", "./" };
+    int i, li;
+    for (i = 0; i < 6; i++) {
+        for (li = 0; li < 3; li++) {
+            char rel[1024];
+            /* sysResolvePath() returns a static buffer; use it immediately. */
+            snprintf(rel, sizeof(rel), "%s%s", locs[li], names[i]);
+            FSFile *f = fsOpen(sysResolvePath(rel), "rb");
+            if (!f)
+                continue;
+            u8 h[64];
+            int n = fsRead(f, h, (int32_t)sizeof(h));
+            fsClose(f);
+            if (n < 64)
+                continue;
+            const char *tag = regionTagForCountry(h[0x3E]);
+            if (tag && strcmp(tag, ownRegionTag()) != 0)
+                return tag;
+        }
+    }
+    return NULL;
+}
+
+/* Full path of the sibling-region exe next to this one, e.g. this is
+ * ".../ge007.x86_64.exe" and tag is ".pal" -> ".../ge007.pal.x86_64.exe".
+ * Derived from this exe's own name so arch + extension always match. */
+static int siblingExePath(const char *tag, char *out, size_t outsz)
+{
+    char exe[1024];
+    char *base;
+    const char *own = ownRegionTag();
+    size_t ownLen = strlen(own);
+
+#if defined(PLATFORM_WINDOWS)
+    DWORD n = GetModuleFileNameA(NULL, exe, (DWORD)(sizeof(exe) - 1));
+    if (n == 0 || n >= sizeof(exe))
+        return 0;
+#else
+    ssize_t n = readlink("/proc/self/exe", exe, sizeof(exe) - 1);
+    if (n > 0) {
+        exe[n] = 0;
+    } else {
+        const char *a0 = sysArgAt(0);
+        if (!a0 || !*a0)
+            return 0;
+        snprintf(exe, sizeof(exe), "%s", a0);
+    }
+#endif
+
+    {
+        char *fs = strrchr(exe, '/');
+        char *bs = strrchr(exe, '\\');
+        base = (fs && (!bs || fs > bs)) ? fs : bs;
+    }
+    base = base ? base + 1 : exe;
+    if (strncmp(base, "ge007", 5) != 0)
+        return 0;                                  /* renamed/probe binary */
+    if (strncmp(base + 5, own, ownLen) != 0)
+        return 0;                                  /* unexpected naming */
+    snprintf(out, outsz, "%.*sge007%s%s",
+             (int)(base - exe), exe, tag, base + 5 + ownLen);
+    return 1;
+}
+
+#if defined(PLATFORM_WINDOWS)
+/* Command-line building: the same quoting rules as romconvert.c's
+ * rcAppendRaw()/rcQuoteArg() (CommandLineToArgvW semantics). */
+static int rdAppendRaw(char *cmd, size_t cap, size_t *n, const char *s)
+{
+    size_t l = strlen(s);
+    if (*n + l + 1 > cap)
+        return 0;
+    memcpy(cmd + *n, s, l + 1);
+    *n += l;
+    return 1;
+}
+
+static int rdQuoteArg(char *cmd, size_t cap, size_t *n, const char *arg)
+{
+    size_t i = *n, bs = 0;
+    if (i + 1 >= cap)
+        return 0;
+    cmd[i++] = '"';
+    for (; *arg; arg++) {
+        if (*arg == '\\') {
+            bs++;
+            if (i + 1 >= cap) return 0;
+            cmd[i++] = '\\';
+            continue;
+        }
+        if (*arg == '"') {
+            if (i + bs + 2 >= cap) return 0;
+            while (bs--) cmd[i++] = '\\';   /* double the run */
+            cmd[i++] = '\\';
+            cmd[i++] = '"';
+        } else {
+            if (i + 1 >= cap) return 0;
+            cmd[i++] = *arg;
+        }
+        bs = 0;
+    }
+    if (i + bs + 2 > cap) return 0;
+    while (bs--) cmd[i++] = '\\';
+    cmd[i++] = '"';
+    cmd[i] = 0;
+    *n = i;
+    return 1;
+}
+
+/* Run `exePath <argv[1..]>`, wait, and exit with its code. Returns -1 when it
+ * could not be started (caller then falls back to the normal error path). */
+static int rdReexecExe(const char *exePath)
+{
+    char cmd[4096];
+    size_t n = 0;
+    if (!rdQuoteArg(cmd, sizeof(cmd), &n, exePath))
+        return -1;
+    for (int i = 1; i < sysArgCount(); i++) {
+        if (!sysArgAt(i))
+            continue;
+        if (!rdAppendRaw(cmd, sizeof(cmd), &n, " ") ||
+            !rdQuoteArg(cmd, sizeof(cmd), &n, sysArgAt(i)))
+            return -1;
+    }
+
+    int wlen = MultiByteToWideChar(CP_UTF8, 0, cmd, -1, NULL, 0);
+    if (wlen <= 0)
+        return -1;
+    WCHAR *wcmd = (WCHAR *)malloc((size_t)wlen * sizeof(WCHAR));
+    if (!wcmd)
+        return -1;
+    MultiByteToWideChar(CP_UTF8, 0, cmd, -1, wcmd, wlen);
+
+    STARTUPINFOW si;
+    PROCESS_INFORMATION pi;
+    memset(&si, 0, sizeof(si));
+    si.cb = sizeof(si);
+    memset(&pi, 0, sizeof(pi));
+    if (!CreateProcessW(NULL, wcmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi)) {
+        sysLogPrintf(LOG_WARNING, "romdata: CreateProcessW failed (error %lu)",
+                     (unsigned long)GetLastError());
+        free(wcmd);
+        return -1;
+    }
+    free(wcmd);
+    WaitForSingleObject(pi.hProcess, INFINITE);
+    DWORD code = 0;
+    GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(pi.hProcess);
+    CloseHandle(pi.hThread);
+    /* Any exit code is the child's, including crash codes (0xC0000005 is
+     * negative as an int). _exit, not exit: portAtExit (registered before
+     * romdataInit) would run configSave() and overwrite the ini the child
+     * wrote during its session. */
+    _exit((int)code);
+    return -1;
+}
+#else
+/* Replace this process with the sibling exe, so its exit code is ours. */
+static int rdReexecExe(const char *exePath)
+{
+    char *argvBuf[64];
+    int c = 0;
+    argvBuf[c++] = (char *)exePath;
+    for (int i = 1; i < sysArgCount() && c < (int)(sizeof(argvBuf) / sizeof(argvBuf[0])) - 1; i++) {
+        if (sysArgAt(i))
+            argvBuf[c++] = (char *)sysArgAt(i);
+    }
+    argvBuf[c] = NULL;
+    execv(exePath, argvBuf);
+    return -1;   /* execv failed */
+}
+#endif
+
+/* Try to hand off to the sibling-region exe. Returns 0 when no handoff
+ * happened (and fills `missingExe` with the exe name the user should run when
+ * the sibling is not next to this one). On success this never returns: the
+ * child's exit code becomes ours. */
+static int romdataRegionReexec(const char *tag, char *missingExe, size_t missingSz)
+{
+    char sib[1024];
+    if (!tag)
+        return 0;
+    if (!siblingExePath(tag, sib, sizeof(sib)))
+        return 0;
+    if (!fsExists(sib)) {
+        if (missingExe && missingSz) {
+            const char *name = strrchr(sib, '/');
+            if (!name)
+                name = strrchr(sib, '\\');
+            snprintf(missingExe, missingSz, "%.200s", name ? name + 1 : sib);
+        }
+        return 0;
+    }
+    if (getenv("GE_REGION_REEXEC")) {
+        sysLogPrintf(LOG_WARNING, "romdataInit: GE_REGION_REEXEC is already set; "
+                     "not relaunching %s (loop guard)", sib);
+        return 0;
+    }
+    sysLogPrintf(LOG_INFO, "romdata: ROM is region %s; relaunching %s",
+                 regionDisplayName(tag), sib);
+    /* Set the loop guard before the child starts: it inherits our environment. */
+#if defined(PLATFORM_WINDOWS)
+    _putenv("GE_REGION_REEXEC=1");
+#else
+    setenv("GE_REGION_REEXEC", "1", 1);
+#endif
+    rdReexecExe(sib);
+    sysLogPrintf(LOG_WARNING, "romdataInit: could not start %s", sib);
+    return 0;
 }
 
 static u32 romdataBswap32(u32 v); /* defined below; used by the D55 fixup */
@@ -309,10 +606,40 @@ static int romdataFinishCartMap(const char *tok, u8 *img,
     return 0;
 }
 
+/* Mod-loader M3: the base ROM file on disk (the one romdataInit() will
+ * load), resolved WITHOUT loading it: rommod.c hashes it to check the mod's
+ * compat stamp, and main.c calls rommodRequest() before romdataInit().
+ * Same candidate list (romFileCandidates()) and search locations ($S/,
+ * $E/, ./) as romdataInit's file loop below. Fills out with the loc+
+ * candidate form ("$S/ge007.<r>.z64"); pass it through sysResolvePath()
+ * before opening, exactly like romdataInit does. No behaviour change to
+ * romdataInit itself. */
+int romdataResolveBasePath(char *out, size_t n)
+{
+    char listBuf[512];
+    static const char *locs[3] = { "$S/", "$E/", "./" };
+
+    strcpy(listBuf, romFileCandidates());
+    for (char *tok = strtok(listBuf, "|"); tok;
+         tok = strtok(NULL, "|")) {
+        for (int li = 0; li < 3; li++) {
+            char rel[1024];
+            snprintf(rel, sizeof(rel), "%s%s", locs[li], tok);
+            if (fsExists(sysResolvePath(rel))) {
+                snprintf(out, n, "%s", rel);
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
 int romdataInit(void)
 {
     char err[128] = "";
     const char *list = romFileCandidates();
+    /* Region of a foreign-region ROM we found (region re-exec guard). */
+    const char *siblingTag = NULL;
     char listBuf[512];
     strcpy(listBuf, list);
 
@@ -361,6 +688,10 @@ int romdataInit(void)
         if (romSize < 0x40 || !romHeaderValid(img, err, sizeof(err))) {
             sysLogPrintf(LOG_WARNING, "romdataInit: %s rejected: %s",
                          tok, err);
+            /* Rejected because it is another region's ROM? Remember the
+             * sibling exe instead of dead-ending on "no ROM found". */
+            if (!siblingTag && romSize >= 0x40)
+                siblingTag = crossRegionRomTag(img);
             free(img);
             continue;
         }
@@ -468,8 +799,21 @@ int romdataInit(void)
         return 0;
     }
 
+    /* Nothing in this build's region. If the user has a ROM for another
+     * region, hand off to that region's exe (or tell them which one they
+     * need when it is not in the bundle). */
+    if (!siblingTag)
+        siblingTag = siblingTagFromRomOnDisk();
+    char needExe[256] = "";
+    romdataRegionReexec(siblingTag, needExe, sizeof(needExe));
+
     sysLogPrintf(LOG_ERROR, "romdataInit: no ROM found (tried %s in data/ "
                  "and exe dir)", list);
+    if (needExe[0])
+        sysLogPrintf(LOG_ERROR, "romdataInit: the ROM on disk is %s; this "
+                     "executable is %s. Run %s instead.",
+                     regionDisplayName(siblingTag),
+                     regionDisplayName(ownRegionTag()), needExe);
     return -1;
 }
 
@@ -525,7 +869,7 @@ int portAddrIsMapped(const void *p)
         return 1;
     if (v - (uintptr_t)PORT_DRAM_K0_BASE < (uintptr_t)PORT_DRAM_SIZE)
         return 1;
-    if (mappedAtCartBase && v - (uintptr_t)CART_BASE <
+    if (mappedAtCartBase && v - (uintptr_t)CART_HOST < /* D957 R14: host base, not N64 base */
             (uintptr_t)romSize + pcmodelsTotalSize() + pccgTotalSize())
         return 1;
     return 0;

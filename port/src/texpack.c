@@ -407,6 +407,11 @@ void texpackFrameStart(void)
     g_stat_frame_ms = 0.0;
 }
 
+void texpackSetActive(int on)
+{
+    g_enabled = (on && (g_nfiles > 0 || g_nfp > 0)) ? 1 : 0;
+}
+
 void texpackMarkVanilla(int texnum)
 {
     if (texnum >= 0 && texnum < TEXPACK_MAX_TEXNUM)

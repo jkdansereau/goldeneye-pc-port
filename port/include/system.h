@@ -27,6 +27,7 @@ uintptr_t sysImageBase(void);
 int64_t  sysGetTime(void);
 /* Sleep for the given number of microseconds. */
 void     sysSleep(uint32_t micros);
+void     sysTimerReassert(void);   /* D974: re-claim timer resolution / power state (Windows; no-op elsewhere) */
 
 /* --- Logging ------------------------------------------------------------ */
 
@@ -64,6 +65,10 @@ const char *sysGetExeDir(void);
 
 /* Store the host argv (call once from main). */
 void sysSetArgs(int argc, char **argv);
+/* Raw command line: argc, and argv[i] (NULL out of range). Used by the region
+ * re-exec guard to relaunch the sibling-region exe with the same args. */
+int          sysArgCount(void);
+const char  *sysArgAt(int i);
 /* D443: relaunch this executable (same argv/cwd); atexit-time only. 0 = ok. */
 int  sysRelaunchSelf(void);
 /* Nonzero if the given argument (e.g. "--debug-gl") was passed. */
@@ -79,6 +84,10 @@ const char *sysGetTokenString(void);
 
 /* Briefly yield/relax the CPU (busy-wait hint). Used by fast3d's frame sync. */
 void sysCpuRelax(void);
+
+/* D959: raise the calling thread above other programs (level 2 = present /
+ * pacing threads, 1 = game threads); threadprio.c. */
+void sysThreadRaisePriority(const char *role, int level);
 
 /* --- Lifecycle ---------------------------------------------------------- */
 

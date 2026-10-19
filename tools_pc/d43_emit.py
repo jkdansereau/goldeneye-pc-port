@@ -332,6 +332,7 @@ inferred = []   # (name, hint, inferred) for mod-patched MODELFILEHEADERs
 header_nsnt = {}   # name -> effective (NS, NT) used for the emitted layout
 stats = Counter()
 results = {}   # name -> dict
+soft_dropped = []   # --soft: (name, [errors]) for models left out of the output
 
 def process(name):
     key, row = find_row(name)
@@ -914,7 +915,22 @@ for name in model_names:
     # reset per-file collision set before layout (populated below)
     op24_is_collision.clear()
     op24_pointusage.clear()
+    n_err = len(errors)
     process(name)
+    # --soft (MOD runs): a model that does not convert cleanly is dropped
+    # from the output instead of failing the whole import; the importer then
+    # treats it as unconverted (never served raw, D984) and the vanilla
+    # sidecar serves the name if vanilla has it.
+    if SOFT_CHECKS and len(errors) > n_err:
+        results.pop(name, None)
+        header_nsnt.pop(name, None)
+        soft_dropped.append((name, errors[n_err:]))
+        del errors[n_err:]
+
+if soft_dropped:
+    print(f"\n{len(soft_dropped)} models DROPPED (--soft; not converted):")
+    for nm, errs in soft_dropped:
+        print(f"   {nm}: {errs[0]}" + (f" (+{len(errs) - 1} more)" if len(errs) > 1 else ""))
 
 if errors:
     print(f"\n{len(errors)} ERRORS:")

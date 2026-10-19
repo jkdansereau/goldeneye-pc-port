@@ -21,6 +21,11 @@ enum MipmapFilteringMode { MIPMAP_DISABLED, MIPMAP_NEAREST, MIPMAP_LINEAR };
  * (D583). 8 = two game frames of 4 presents (240 Hz); allocated on first use. */
 #define GFX_INTERP_SLOTS 8
 
+/* Video.N64Lod: authored-mip upload channel (gfx_pc.cpp sets, gfx_opengl.cpp reads).
+ * Level < 0 = ordinary upload; >= 0 = upload as that GL mip level, cap chain at maxlevel. */
+extern int g_gfx_upload_level;
+extern int g_gfx_upload_maxlevel;
+
 struct GfxRenderingAPI {
     const char* (*get_name)(void);
     int (*get_max_texture_size)(void);

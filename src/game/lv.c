@@ -404,7 +404,13 @@ void lvlStageLoad(s32 stage)
             const char *smp = getenv("GE_STARTMP");
             if (smp && *smp) {
                 extern s32 MP_stage_selected;
-                extern struct mp_stage_setup multi_stage_setups[];
+                /* D979: read through the port's stage registry (vanilla 12 +
+                 * the cut entries when Game.CutContent is on), not the
+                 * 12-entry vanilla array, so the cut stages (indices 12+)
+                 * are reachable and an out-of-range index is rejected
+                 * instead of being a wild read. */
+                extern struct mp_stage_setup *mpStagesTable(void);
+                extern s32 mpStagesCount(void);
                 extern void init_mp_options_for_scenario(s32 numplayers);
                 extern s32 selected_num_players;
                 extern s32 selected_folder_num;
@@ -428,7 +434,12 @@ void lvlStageLoad(s32 stage)
                     reset_mp_options_for_scenario((MPSCENARIOS)strtol(strchr(comma + 1, ',') + 1, NULL, 0));
                     osSyncPrintf("GE_STARTMP: scenario=%d\n", scenario);
                 }
-                selected_stage = multi_stage_setups[MP_stage_selected].stage_id;
+                if (MP_stage_selected < 0 || MP_stage_selected >= mpStagesCount()) {
+                    osSyncPrintf("GE_STARTMP: mpStage=%d out of range (0..%d); using 0 (Random)\n",
+                                 MP_stage_selected, mpStagesCount() - 1);
+                    MP_stage_selected = 0;
+                }
+                selected_stage = mpStagesTable()[MP_stage_selected].stage_id;
                 briefingpage = -1;
                 prev_keypresses = TRUE;
                 maybe_is_in_menu = TRUE;
@@ -1061,6 +1072,19 @@ void lvlSetMultipliersForDifficulty(void)
         g_SoloAmmoMultiplier = DEFAULT_007_SOLO_AMMO_MULTIPLIER;
         g_AiReactionSpeed = DEFAULT_007_AI_REACTION_SPEED;
     }
+#ifdef PORT
+    /* M4 Rule-2 (D992): a mod's global damage multiplier (x the difficulty-set
+     * g_AiDamageModifier / g_AutogunDamageScalar). Inert at 1.0; the Original
+     * N64 preset forces rommodDamageGlobal() to 1.0 (see port/src/rommod.c). */
+    {
+        extern f32 rommodDamageGlobal(void);
+        f32 dmod = rommodDamageGlobal();
+        if (dmod != 1.0f) {
+            g_AiDamageModifier    *= dmod;
+            g_AutogunDamageScalar *= dmod;
+        }
+    }
+#endif
 }
 
 

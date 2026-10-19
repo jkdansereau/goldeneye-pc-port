@@ -72,6 +72,8 @@ f32  portFovHorizDegrees(s32 pct);
  * N64 screen coordinates into window pixels using this. */
 void videoUpdateNativeResolution(s32 w, s32 h);
 u32  videoGetFrameCount(void);
+int  videoIsGamescope(void);   /* D957 Q18 */
+int  videoIsPal(void);         /* D957 Q12: 50 Hz game tick */
 s32  videoGetNativeWidth(void);
 s32  videoGetNativeHeight(void);
 

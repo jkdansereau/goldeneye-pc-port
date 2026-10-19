@@ -63,6 +63,30 @@ case "$RESOLVED" in
   *) echo "error: bundled libSDL2 is not picked up via \$ORIGIN (ldd -> ${RESOLVED:-nothing})" >&2; exit 1 ;;
 esac
 
+# --- sibling-region executables ------------------------------------------
+# port/src/romdata.c relaunches the exe matching the ROM the user actually has
+# (region re-exec guard), so a bundle carrying all three region builds works
+# for US/PAL/JP ROMs. CI builds pal-final/jpn-final into build-linux-pal/ and
+# build-linux-jpn/ (see .github/workflows/ci.yml); a local build-pc/ tree is
+# also accepted. Each gets the same $ORIGIN rpath so the bundled libSDL2 is
+# found.
+for cand in build-linux-pal/ge007.pal.x86_64 build-pc/ge007.pal.x86_64 \
+            build-linux-jpn/ge007.jpn.x86_64 build-pc/ge007.jpn.x86_64; do
+  sibname="$(basename "$cand")"
+  if [ -f "$cand" ] && [ -x "$cand" ] && [[ "$cand" != *.exe ]] && [ ! -f "$OUT/$sibname" ]; then
+    cp "$cand" "$OUT/"
+    chmod +x "$OUT/$sibname"
+    patchelf --set-rpath '$ORIGIN' "$OUT/$sibname"
+    sibres="$(ldd "$OUT/$sibname" | awk '/libSDL2/ {print $3; exit}')"
+    case "$sibres" in
+      "$OUT"/*|"$REPO_ROOT/$OUT"/*) echo "    + $sibname (region re-exec; bundled libSDL2)" ;;
+      *) echo "    WARNING: $sibname does not pick up the bundled libSDL2 via \$ORIGIN (ldd -> ${sibres:-nothing})" >&2 ;;
+    esac
+  else
+    echo "    . $sibname not built — skipped (build pal-final / jpn-final to include it)"
+  fi
+done
+
 # --- report the remaining dynamic-library needs (system-provided) ------
 if command -v ldd >/dev/null 2>&1; then
   echo "    remaining system dependencies (zlib / libGL / libc — preinstalled on desktop distros and SteamOS):"
@@ -76,7 +100,7 @@ DEPS_BLOCK="${DEPS_BLOCK//@EXE@/$EXE_NAME}"
 # @DECK@: the in-game settings (F10 overlay) controller-mapping guide — only
 # meaningful where Steam input mapping exists (Deck / Linux); Windows bundles
 # substitute it with nothing.
-DECK_BLOCK=$'## Steam Deck: in-game settings (options overlay)\n\nThe options overlay is fully gamepad-driven: it opens with **Select**, the\nD-pad or left stick (up/down) moves between options, **A** steps the selected\noption forward, **B** steps it back, and **Start** (or Select again) closes.\nToggles flip, resolution / MSAA / filtering cycle, sliders step in\nincrements. With a keyboard attached the same overlay is `F10` + arrows/Enter.\n\n'
+DECK_BLOCK=$'## Steam Deck: in-game settings (options overlay)\n\nThe options overlay is fully gamepad-driven: it opens with **Select**, the\nD-pad or left stick moves between options (up/down) and changes the selected\nvalue (left/right), **A** opens a page or steps the selected option, **B** goes\nback one page (and closes from the top), and **Start** (or Select again)\ncloses. With a keyboard attached the same overlay is `F10` + arrows/Enter.\n\n'
 sed -e "s|@VERSION@|${VERSION}|g" \
     -e "s|@PLATFORM@|Linux x86-64|g" \
     -e "s|@EXE@|${EXE_NAME}|g" \
@@ -95,6 +119,8 @@ cp LICENSE "$OUT/licenses/LICENSE-port-MIT.txt"
 # it exists (Debian/Ubuntu), skip silently elsewhere.
 SDL2_LIC="$(dpkg -L libsdl2-2.0-0 2>/dev/null | grep -m1 '/copyright$' || true)"
 [ -n "$SDL2_LIC" ] && [ -f "$SDL2_LIC" ] && cp "$SDL2_LIC" "$OUT/licenses/SDL2.txt"
+# No dpkg (CI's build image): ship the zlib text from the tree.
+if [ ! -f "$OUT/licenses/SDL2.txt" ]; then cp tools_pc/dist/SDL2-LICENSE.txt "$OUT/licenses/SDL2.txt"; fi
 
 # --- save converter (D492): emulator .eep <-> port .eep, stdlib-only -----
 mkdir -p "$OUT/tools"
@@ -106,13 +132,27 @@ mkdir -p "$PREP/vendor/scripts" "$PREP/vendor/assets/obseg"
 cp tools_pc/dist/prepare-assets/prepare-assets.py "$PREP/"
 cp tools_pc/d43_emit.py tools_pc/d69_emit.py       "$PREP/"
 cp tools_pc/d88_emit.py tools_pc/d88_propdefs.py   "$PREP/"
-cp scripts/filelist.u.csv                          "$PREP/vendor/scripts/"
+cp scripts/filelist.u.csv scripts/filelist.e.csv scripts/filelist.j.csv "$PREP/vendor/scripts/"
 cp assets/obseg/file_resource_table.inc.c          "$PREP/vendor/assets/obseg/"
 find assets -iname 'modelfileheader.inc.c' -print0 \
   | xargs -0 -I{} cp --parents {} "$PREP/vendor/"
 nmh="$(find "$PREP/vendor/assets" -iname 'modelfileheader.inc.c' | wc -l)"
 echo "    + prepare-assets/ (emit scripts + $nmh model headers)"
 [ "$nmh" -gt 400 ] || { echo "error: prepare-assets vendored only $nmh model headers — expected ~512" >&2; exit 1; }
+
+# Mod import at boot (mod-loader M2): the converter imports a dropped-in mod
+# or full mod ROM through modprepare + its helpers, run with CWD=vendor/.
+# Their repo-relative reads ride along under vendor/: gen_romassets.py
+# (the filelist CSVs it parses live in vendor/scripts/) and the vanilla band
+# constants port/src/romassets_<r>.s (read by modtextures for the texture
+# band, via modprepare's --tree vendor).
+cp tools_pc/modprepare.py tools_pc/modtable.py tools_pc/modtextures.py \
+    tools_pc/modprops.py "$PREP/"
+cp scripts/gen_romassets.py "$PREP/vendor/scripts/"
+mkdir -p "$PREP/vendor/port/src"
+cp port/src/romassets_u.s port/src/romassets_e.s port/src/romassets_j.s \
+    "$PREP/vendor/port/src/"
+echo "    + prepare-assets/ (mod importer: modprepare + helpers + vendor port/src)"
 
 # Frozen first-run converter (drop-in ROM support): the engine spawns this
 # when data/pcmodels-* / data/pccg-* are missing (port/src/romconvert.c).

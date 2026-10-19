@@ -15,8 +15,6 @@ locally if you need the original. The file that mattered was
 constant assumes). The model is quoted inline below and in the D194 findings;
 the ported result lives in `port/src/input.c`.
 
-### What the Mouse Injector does (GE)
-
 ### What the Mouse Injector actually does (GE)
 
 | Aspect | GEPD implementation (`games/goldeneye.c`) |

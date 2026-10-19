@@ -204,8 +204,27 @@ static inline uint32_t portHostToN64(const void *p)
 
 /* Cast-site helper for game code (the D3x ABI/layout class): reads a 32-bit
  * address out of a field/expression and yields a typed pointer. Identity on
- * Windows/Linux (PORT_ADDR_BASE == 0). */
+ * Windows/Linux (PORT_ADDR_BASE == 0).
+ *
+ * D964 (D957 R19): some call sites pass an expression that is already a host
+ * pointer under PORT (e.g. options.c's langGet() results, char *). A raw
+ * (uint32_t) cast of a host pointer only round-trips for the DRAM window, or
+ * for an image pointer when the image base happens to be 0x140000000
+ * (Windows); on macOS a pointer into the executable image (D582's static
+ * empty string) came back as garbage. Pointer arguments therefore go through
+ * portHostToN64() (image-aware, and the same truncation as before for
+ * anything it does not map), so every case that worked is unchanged.
+ * Integer arguments keep the exact previous expression. C only: C++ never
+ * uses this macro. */
+#if !defined(__cplusplus) && (defined(__GNUC__) || defined(__clang__))
+#define PORT__N64ADDR(expr) \
+    __builtin_choose_expr(__builtin_classify_type(expr) == 5 /* pointer_type_class */, \
+                          portHostToN64((const void *)(uintptr_t)(expr)), \
+                          (uint32_t)(uintptr_t)(expr))
+#define PORT_N64PTR(T, expr) ((T *)portN64ToHost(PORT__N64ADDR(expr)))
+#else
 #define PORT_N64PTR(T, expr) ((T *)portN64ToHost((uint32_t)(expr)))
+#endif
 
 #endif /* __ASSEMBLER__ */
 

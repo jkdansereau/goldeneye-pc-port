@@ -1,0 +1,110 @@
+pack_relpath,texnum,stage,method,confidence,notes
+Areas/Mission 02 - Facility/GOLDENEYE#84E78A8E#2#1#734126EA_ciByRGBA.png,1496,,sizefree,auto,margin=0.87 score=2.72 tier=exact
+Areas/Mission 06 - Silo/GOLDENEYE#12866241#2#1#A33D722F_ciByRGBA.png,1495,,sizefree,auto,margin=1.22 score=2.74 tier=exact
+Effects/Explosion Marks/GOLDENEYE#5E769F8A#3#1_all.png,2136,,sizefree,auto,margin=0.62 score=2.54 tier=exact
+UI/Ammo/GOLDENEYE#2B351868#0#3_all.png,2167,,sizefree,auto,margin=3.46 score=2.46 tier=exact
+UI/Ammo/GOLDENEYE#91651507#0#3_all.png,2164,,sizefree,auto,margin=3.27 score=2.27 tier=exact
+UI/Ammo/GOLDENEYE#98685E98#0#3_all.png,2166,,sizefree,auto,margin=3.34 score=2.34 tier=exact
+UI/Ammo/GOLDENEYE#AC193F4F#0#3_all.png,2232,,sizefree,auto,margin=3.67 score=2.67 tier=exact
+UI/Ammo/GOLDENEYE#AF8E57EF#0#3_all.png,2163,,sizefree,auto,margin=3.41 score=2.41 tier=exact
+UI/Ammo/GOLDENEYE#BA97A223#0#3_all.png,2161,,sizefree,auto,margin=3.36 score=2.36 tier=exact
+UI/Ammo/GOLDENEYE#EC11BEAB#0#3_all.png,2165,,sizefree,auto,margin=3.49 score=2.49 tier=exact
+UI/Ammo/Tank/GOLDENEYE#0590F622#2#1#$_ciByRGBA.png,2464,,sizefree,auto,margin=3.64 score=2.64 tier=exact
+Areas/Mission 01 - Dam/GOLDENEYE#321A2CC1#3#1_all.png,54,,sizefree,needs-pick,top3=54;2284;2170 score=2.421
+Areas/Mission 01 - Dam/GOLDENEYE#72092A7E#2#1#$_ciByRGBA.png,891,,sizefree,needs-pick,top3=891;892;544 score=1.881
+Areas/Mission 01 - Dam/GOLDENEYE#C6E8EA5B#0#3_all.png,437,,sizefree,needs-pick,top3=437;439 score=2.826
+Areas/Mission 01 - Dam/GOLDENEYE#DED6CB81#2#1#$_ciByRGBA.png,891,,sizefree,needs-pick,top3=891;892;544 score=1.896
+Areas/Mission 02 - Facility/GOLDENEYE#$#2#1#16C0EF76_ciByRGBA.png,1488,,sizefree,needs-pick,top3=1488;1489;1497 score=2.577
+Areas/Mission 02 - Facility/GOLDENEYE#1D280102#2#1#A4DE5585_ciByRGBA.png,1492,,sizefree,needs-pick,top3=1492;1490;1491 score=2.384
+Areas/Mission 02 - Facility/GOLDENEYE#36377AA5#2#1#2B10E87D_ciByRGBA.png,1490,,sizefree,needs-pick,top3=1490;1497;1489 score=2.386
+Areas/Mission 02 - Facility/GOLDENEYE#8560753F#2#1#DD9F0BCA_ciByRGBA.png,1493,,sizefree,needs-pick,top3=1493;1494;1487 score=2.787
+Areas/Mission 04 - Surface/GOLDENEYE#A31609E8#0#2_all.png,1201,,sizefree,needs-pick,top3=1201;1198;1199 score=1.900
+Areas/Mission 04 - Surface/GOLDENEYE#B5D150C9#0#2_all.png,1198,,sizefree,needs-pick,top3=1198;1201;1199 score=1.900
+Areas/Mission 04 - Surface/GOLDENEYE#B9C99653#0#2_all.png,1201,,sizefree,needs-pick,top3=1201;1198;1200 score=1.904
+Areas/Mission 04 - Surface/GOLDENEYE#C1A8A70C#0#2_all.png,1200,,sizefree,needs-pick,top3=1200;1199;1198 score=1.685
+Areas/Mission 05 - Bunker/GOLDENEYE#1478129A#4#0_all.png,2214,,sizefree,needs-pick,top3=2214 score=1.670
+Areas/Mission 05 - Bunker/GOLDENEYE#5DBB48F5#4#1_all.png,1196,,sizefree,needs-pick,top3=1196 score=1.947
+Areas/Mission 06 - Silo/GOLDENEYE#22CFCA1F#2#1#7A159976_ciByRGBA.png,1190,,sizefree,needs-pick,top3=1190;1189;1037 score=2.482
+Areas/Mission 06 - Silo/GOLDENEYE#C90D8F69#2#1#0621A093_ciByRGBA.png,1189,,sizefree,needs-pick,top3=1189;1190;365 score=2.601
+Areas/Mission 11 - Archives/GOLDENEYE#1AB88348#2#1#EBC1EDA9_ciByRGBA.png,570,,sizefree,needs-pick,top3=570;571;569 score=1.970
+Areas/Mission 11 - Archives/GOLDENEYE#33553075#2#1#015FD638_ciByRGBA.png,575,,sizefree,needs-pick,top3=575;574;557 score=1.910
+Areas/Mission 11 - Archives/GOLDENEYE#51D58EAB#2#1#E7315DE2_ciByRGBA.png,1307,,sizefree,needs-pick,top3=1307;1305;1285 score=2.123
+Areas/Mission 11 - Archives/GOLDENEYE#7CC0BA78#2#1#D9892EFF_ciByRGBA.png,573,,sizefree,needs-pick,top3=573;574;555 score=2.166
+Areas/Mission 11 - Archives/GOLDENEYE#8C5340B7#2#1#58DD0588_ciByRGBA.png,568,,sizefree,needs-pick,top3=568;572;1305 score=1.938
+Areas/Mission 11 - Archives/GOLDENEYE#A01ADC76#2#1#2BDB51CB_ciByRGBA.png,574,,sizefree,needs-pick,top3=574;569;570 score=2.048
+Areas/Mission 11 - Archives/GOLDENEYE#C98CA9D9#2#1#9566B04A_ciByRGBA.png,1307,,sizefree,needs-pick,top3=1307;1324;1305 score=2.059
+Areas/Mission 11 - Archives/GOLDENEYE#DED8AFD1#2#1#CE00DC32_ciByRGBA.png,570,,sizefree,needs-pick,top3=570;569;568 score=2.183
+Areas/Mission 12 - Streets/GOLDENEYE#0FF191BF#4#1_all.png,1124,,sizefree,needs-pick,top3=1124;2280;208 score=2.162
+Areas/Mission 17 - Caverns/GOLDENEYE#B822E0DE#4#0_all.png,1508,,sizefree,needs-pick,top3=1508;281;618 score=2.094
+Effects/Bullets/GOLDENEYE#B58E760D#3#1_all.png,1015,,sizefree,needs-pick,top3=1015;2465 score=1.597
+Effects/Explosion/Base (Bunker)/GOLDENEYE#0B3D08EE#0#2_all.png,2087,,family,needs-pick,top3=2087;2089;2099 score=2.296
+Effects/Explosion/Base (Bunker)/GOLDENEYE#1319F0FF#0#2_all.png,2089,,family,needs-pick,top3=2089;2099;2087 score=2.416
+Effects/Explosion/Base (Bunker)/GOLDENEYE#3D40E44E#0#2_all.png,2089,,family,needs-pick,top3=2089;2091;2087 score=2.301
+Effects/Explosion/Base (Bunker)/GOLDENEYE#4D0E3613#0#2_all.png,2089,,family,needs-pick,top3=2089;2099;2091 score=2.476
+Effects/Explosion/Base (Bunker)/GOLDENEYE#51E438EA#0#2_all.png,2099,,family,needs-pick,top3=2099;2087;2113 score=2.538
+Effects/Explosion/Base (Bunker)/GOLDENEYE#59900E3E#0#2_all.png,2087,,family,needs-pick,top3=2087;2113;2107 score=2.313
+Effects/Explosion/Base (Bunker)/GOLDENEYE#5FC633C5#0#2_all.png,2113,,family,needs-pick,top3=2113;2109;2107 score=2.628
+Effects/Explosion/Base (Bunker)/GOLDENEYE#6B20B772#0#2_all.png,2099,,family,needs-pick,top3=2099;2113;2087 score=2.474
+Effects/Explosion/Base (Bunker)/GOLDENEYE#756F0176#0#2_all.png,2099,,family,needs-pick,top3=2099;2113;2087 score=2.550
+Effects/Explosion/Base (Bunker)/GOLDENEYE#AA15A5FF#0#2_all.png,2099,,family,needs-pick,top3=2099;2089;2087 score=2.336
+Effects/Explosion/Base (Bunker)/GOLDENEYE#AC3B9B14#0#2_all.png,2089,,family,needs-pick,top3=2089;2087;2091 score=2.312
+Effects/Explosion/Base (Bunker)/GOLDENEYE#BC1DAB07#0#2_all.png,2099,,family,needs-pick,top3=2099;2089;2113 score=2.519
+Effects/Explosion/Base (Bunker)/GOLDENEYE#E9307A51#0#2_all.png,2113,,family,needs-pick,top3=2113;2111;2109 score=2.607
+Effects/Explosion/Base (Bunker)/GOLDENEYE#F79B2335#0#2_all.png,2113,,family,needs-pick,top3=2113;2109;2101 score=2.533
+Effects/Hit/GOLDENEYE#1C784AFA#3#1_all.png,2176,,sizefree,needs-pick,top3=2176;2178;2177 score=2.589
+Effects/Hit/GOLDENEYE#20F2209A#3#1_all.png,2177,,sizefree,needs-pick,top3=2177;2178;2176 score=2.526
+Effects/Hit/GOLDENEYE#5CA4788F#3#1_all.png,2176,,sizefree,needs-pick,top3=2176;2178;2182 score=2.550
+Effects/Hit/GOLDENEYE#A382678A#3#1_all.png,2177,,sizefree,needs-pick,top3=2177;2176;2178 score=2.486
+Effects/Hit/GOLDENEYE#F4D9D946#3#1_all.png,2176,,sizefree,needs-pick,top3=2176;2178;2182 score=2.580
+Effects/Reflections/GOLDENEYE#0674F517#3#1_all.png,654,,sizefree,needs-pick,top3=654;655;2136 score=2.684
+Effects/Sky/GOLDENEYE#22D9AAA5#3#1_all.png,2228,,sizefree,needs-pick,top3=2228;2185;2183 score=1.910
+Effects/Smoke/Base (Bunker)/GOLDENEYE#004FE91B#3#1_all.png,2170,,family,needs-pick,top3=2170;2230;2261 score=2.619
+Effects/Smoke/Base (Bunker)/GOLDENEYE#0D0F8B19#3#1_all.png,2170,,family,needs-pick,top3=2170;2261;2230 score=2.640
+Effects/Smoke/Base (Bunker)/GOLDENEYE#4834A0DA#3#1_all.png,2183,,family,needs-pick,top3=2183;2182;2186 score=2.527
+Effects/Smoke/Base (Bunker)/GOLDENEYE#73F3C575#3#1_all.png,2183,,family,needs-pick,top3=2183;2182;2186 score=2.554
+Effects/Smoke/Base (Bunker)/GOLDENEYE#84A555A6#3#1_all.png,2170,,family,needs-pick,top3=2170;2184;2230 score=2.595
+Effects/Smoke/Base (Bunker)/GOLDENEYE#96C5D317#3#1_all.png,2183,,family,needs-pick,top3=2183;2182;2230 score=2.642
+Effects/Smoke/Base (Bunker)/GOLDENEYE#98ED66E0#3#1_all.png,2182,,family,needs-pick,top3=2182;2186;2184 score=2.651
+Effects/Smoke/Base (Bunker)/GOLDENEYE#A08ABD03#3#1_all.png,2183,,family,needs-pick,top3=2183;2182;2186 score=2.605
+Effects/Smoke/Base (Bunker)/GOLDENEYE#A601ACB0#3#1_all.png,2170,,family,needs-pick,top3=2170;2261;2230 score=2.618
+Effects/Smoke/Base (Bunker)/GOLDENEYE#B95998B8#3#1_all.png,2170,,family,needs-pick,top3=2170;2230;2261 score=2.654
+Effects/Smoke/Base (Bunker)/GOLDENEYE#EC00FFC7#3#1_all.png,2182,,family,needs-pick,top3=2182;2170;2184 score=2.592
+Effects/Smoke/Base (Bunker)/GOLDENEYE#F7E2FFD6#3#1_all.png,2182,,family,needs-pick,top3=2182;2183;2184 score=2.710
+Effects/Sparks/GOLDENEYE#2F062259#3#1_all.png,2177,,sizefree,needs-pick,top3=2177;2229;2178 score=2.786
+Effects/Sparks/GOLDENEYE#7394B069#3#1_all.png,2181,,sizefree,needs-pick,top3=2181;2170;2180 score=2.087
+Effects/Sparks/GOLDENEYE#8B4C5796#3#1_all.png,2176,,sizefree,needs-pick,top3=2176;2177;2229 score=2.634
+Effects/Sparks/GOLDENEYE#99ED49A8#3#1_all.png,2177,,sizefree,needs-pick,top3=2177;2181;2176 score=1.923
+Effects/Sparks/GOLDENEYE#B0B0AF87#3#1_all.png,2179,,sizefree,needs-pick,top3=2179;2182;2183 score=2.519
+Effects/Sparks/GOLDENEYE#EFF02920#3#1_all.png,2180,,sizefree,needs-pick,top3=2180;2170;2230 score=2.280
+UI/Ammo/GOLDENEYE#551F375D#0#3_all.png,2234,,sizefree,needs-pick,top3=2234;2162;2235 score=2.202
+UI/Ammo/GOLDENEYE#6F1AC5BE#0#3_all.png,2234,,sizefree,needs-pick,top3=2234;2238;2235 score=2.185
+UI/Ammo/GOLDENEYE#8640BBB3#0#3_all.png,2234,,sizefree,needs-pick,top3=2234;2235;2238 score=2.213
+UI/Ammo/GOLDENEYE#AF0A1953#0#3_all.png,2231,,sizefree,needs-pick,top3=2231;2233 score=2.614
+UI/Ammo/GOLDENEYE#FA82F840#0#3_all.png,2231,,sizefree,needs-pick,top3=2231;2233 score=2.558
+UI/Crosshair/Beta/GOLDENEYE#60A02667#0#3_all.png,2237,,sizefree,needs-pick,top3=2237;2236;2134 score=2.834
+UI/Crosshair/Custom/GOLDENEYE#12476C26#0#3_all.png,2236,,sizefree,needs-pick,top3=2236;2119;884 score=2.263
+UI/Crosshair/Custom/GOLDENEYE#132DFCDA#0#3_all.png,2119,,sizefree,needs-pick,top3=2119;2236;2134 score=2.058
+UI/Crosshair/Custom/GOLDENEYE#2B16A116#0#3_all.png,2134,,sizefree,needs-pick,top3=2134;2119;884 score=2.053
+UI/Crosshair/Custom/GOLDENEYE#31BA03A1#0#3_all.png,2237,,sizefree,needs-pick,top3=2237;2236;2123 score=2.290
+UI/Crosshair/Custom/GOLDENEYE#441988D1#0#3_all.png,2119,,sizefree,needs-pick,top3=2119;2134;884 score=2.078
+UI/Crosshair/Custom/GOLDENEYE#6058A5EE#0#3_all.png,2236,,sizefree,needs-pick,top3=2236;2237;2119 score=2.417
+UI/Crosshair/Custom/GOLDENEYE#742F631D#0#3_all.png,2144,,sizefree,needs-pick,top3=2144;2143;2160 score=2.008
+UI/Crosshair/Custom/GOLDENEYE#842EC527#0#3_all.png,2134,,sizefree,needs-pick,top3=2134;2237;2236 score=1.803
+UI/Crosshair/Custom/GOLDENEYE#89075D6E#0#3_all.png,2237,,sizefree,needs-pick,top3=2237;2236;2134 score=2.108
+UI/Crosshair/Custom/GOLDENEYE#98519FBC#0#3_all.png,2237,,sizefree,needs-pick,top3=2237;2236;2119 score=1.876
+UI/Crosshair/Custom/GOLDENEYE#998F11A5#0#3_all.png,2119,,sizefree,needs-pick,top3=2119;884;2134 score=1.860
+UI/Crosshair/Custom/GOLDENEYE#9B7B52B4#0#3_all.png,2237,,sizefree,needs-pick,top3=2237;2236;2144 score=2.109
+UI/Crosshair/Custom/GOLDENEYE#A9E15EFB#0#3_all.png,2237,,sizefree,needs-pick,top3=2237;2236;2119 score=2.194
+UI/Crosshair/Custom/GOLDENEYE#B1EDBC7E#0#3_all.png,2139,,sizefree,needs-pick,top3=2139;2151;2147 score=1.861
+UI/Crosshair/Custom/GOLDENEYE#BA5BB1A9#0#3_all.png,2237,,sizefree,needs-pick,top3=2237;2236;2134 score=2.210
+UI/Crosshair/Custom/GOLDENEYE#BBAA6162#0#3_all.png,2119,,sizefree,needs-pick,top3=2119;884;2134 score=1.867
+UI/Crosshair/Custom/GOLDENEYE#BEAFF6FE#0#3_all.png,2134,,sizefree,needs-pick,top3=2134;2119;2151 score=2.351
+UI/Crosshair/Custom/GOLDENEYE#BF05B478#0#3_all.png,2119,,sizefree,needs-pick,top3=2119;2144;2156 score=1.803
+UI/Crosshair/Custom/GOLDENEYE#C3B6A259#0#3_all.png,2236,,sizefree,needs-pick,top3=2236;2119;2134 score=2.195
+UI/Crosshair/Custom/GOLDENEYE#C839A46F#0#3_all.png,2134,,sizefree,needs-pick,top3=2134;2123;2139 score=2.108
+UI/Crosshair/Custom/GOLDENEYE#E1EDD8FB#0#3_all.png,2237,,sizefree,needs-pick,top3=2237;2236;2134 score=2.473
+UI/Crosshair/Custom/GOLDENEYE#E365D8A7#0#3_all.png,2134,,sizefree,needs-pick,top3=2134;2119;2236 score=2.085
+UI/Crosshair/Custom/GOLDENEYE#EBCAC750#0#3_all.png,2134,,sizefree,needs-pick,top3=2134;2119;884 score=2.121
+UI/Crosshair/Custom/GOLDENEYE#F4F6FC58#0#3_all.png,2144,,sizefree,needs-pick,top3=2144;2143;2160 score=1.668
+UI/Crosshair/Custom/GOLDENEYE#F96F0C27#0#3_all.png,2134,,sizefree,needs-pick,top3=2134;2123;2119 score=2.090
+UI/Crosshair/GOLDENEYE#9AB9320E#0#3_all.png,2236,,sizefree,needs-pick,top3=2236;2237;2119 score=2.846

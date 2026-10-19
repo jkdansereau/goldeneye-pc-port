@@ -52,10 +52,6 @@ uintptr_t gfxFramebuffer;
 #define SCALE_4_8(VAL_) ((VAL_)*0x11)
 #define SCALE_8_4(VAL_) ((VAL_) / 0x11)
 #define SCALE_3_8(VAL_) ((VAL_)*0x24)
-/* D266: RDP IA4 is I2:A2 (2-bit intensity, 2-bit alpha), not the I3:A1 the
- * PD-derived importer assumed. */
-#define SCALE_2_8(VAL_) ((VAL_)*0x55)
-#define SCALE_8_3(VAL_) ((VAL_) / 0x24)
 
 // SCREEN_WIDTH and SCREEN_HEIGHT are defined in the headerfile
 #define HALF_SCREEN_WIDTH (SCREEN_WIDTH / 2.f)
@@ -378,10 +374,28 @@ extern "C" void gfx_tick_counts(unsigned* batches, unsigned* tris, unsigned* tex
     s_tick_batches = s_tick_tris = s_tick_texloads = s_tick_texmiss = s_tick_dynbytes = 0;
     s_tick_texns = 0;
 }
+/* D958: GL cost counters live in gfx_opengl.cpp; import hitches (>2 ms) are tallied here. */
+extern "C" void gfx_gl_tick_counts(unsigned* shN, unsigned* shUs, unsigned* upN, unsigned* upUs);
+extern "C" unsigned gfx_gl_upload_serial(unsigned* w, unsigned* h);
+static unsigned s_tick_bigimpN = 0, s_tick_bigimpMaxUs = 0, s_tick_bigimpW = 0, s_tick_bigimpH = 0;
+extern "C" void gfx_tick_counts2(unsigned* shN, unsigned* shUs, unsigned* upN, unsigned* upUs,
+                                 unsigned* bigImpN, unsigned* bigImpUs, unsigned* bigImpW, unsigned* bigImpH) {
+    gfx_gl_tick_counts(shN, shUs, upN, upUs);
+    *bigImpN = s_tick_bigimpN; *bigImpUs = s_tick_bigimpMaxUs; *bigImpW = s_tick_bigimpW; *bigImpH = s_tick_bigimpH;
+    s_tick_bigimpN = s_tick_bigimpMaxUs = s_tick_bigimpW = s_tick_bigimpH = 0;
+}
 struct TickTexTimer {   /* D583 SLOW line: time inside import_texture (all exits) */
     std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
+    unsigned w0 = 0, h0 = 0, up0 = gfx_gl_upload_serial(&w0, &h0);
     ~TickTexTimer() {
-        s_tick_texns += (uint64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count();
+        const uint64_t ns = (uint64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count();
+        s_tick_texns += ns;
+        if (ns > 2000000) {   /* D958: >2 ms import; size = last upload made inside this import (0x0 if none) */
+            unsigned w, h, us = (unsigned)(ns / 1000);
+            const bool up = gfx_gl_upload_serial(&w, &h) != up0;
+            s_tick_bigimpN++;
+            if (us > s_tick_bigimpMaxUs) { s_tick_bigimpMaxUs = us; s_tick_bigimpW = up ? w : 0; s_tick_bigimpH = up ? h : 0; }
+        }
     }
 };
 
@@ -403,12 +417,21 @@ static void gfx_flush(void) {
  * the GL version, so every pair ever created is remembered in $S/ge007.shaders
  * and compiled at the top of the first gfx_run (and again after a filter change
  * clears the pool). Output-identical; GE_NOSHADERWARM=1 turns it off. */
-#define SHADERWARM_HEADER "ge007-shaders v1"
+/* D957 R10: bump the revision whenever the (shader_id0, shader_id1) layout or
+ * the combiner->GLSL mapping changes, so a list written by another build is
+ * discarded instead of feeding foreign ids into shader creation. (v1 lists
+ * are rebuilt once on first run.) */
+#define SHADERWARM_HEADER "ge007-shaders v2"
 #define SHADERWARM_MAX 1024
 static bool s_shader_warm_pending = true;
 static int s_shader_list_state = 0; /* 0 = not opened, 1 = writable, -1 = disabled */
 static std::string s_shader_list_path;
 static std::set<std::pair<uint64_t, uint32_t>> s_shader_list_known;
+
+/* D960: baked-in seed, so a fresh install does not compile each first-seen combiner mid-frame. */
+static const struct { uint64_t id0; uint32_t id1; } s_shader_seed[] = {
+#include "shader_seed.inc"
+};
 
 static bool gfx_shader_list_open(void) {
     if (s_shader_list_state == 0) {
@@ -440,6 +463,9 @@ static bool gfx_shader_list_open(void) {
             }
             fprintf(f, "%s\n", SHADERWARM_HEADER);
             fclose(f);
+        }
+        for (const auto& e : s_shader_seed) {
+            s_shader_list_known.insert(std::make_pair(e.id0, e.id1));
         }
         s_shader_list_state = 1;
     }
@@ -744,8 +770,15 @@ static struct ColorCombiner* gfx_lookup_or_create_color_combiner(const ColorComb
     return &prev_combiner->second;
 }
 
+/* D963: bumped when a global sampler setting (anisotropy) changes, so every
+ * cached texture re-applies its sampler parameters on its next bind instead of
+ * the whole cache (and every shader) being thrown away. */
+static uint32_t s_sampler_gen = 0;
+static void gfx_n64lod_summary(const char* why);
+
 void gfx_texture_cache_clear() {
     gfx_flush();
+    gfx_n64lod_summary("cache clear");
     for (const auto& entry : gfx_texture_cache.map) {
         gfx_texture_cache.free_texture_ids.push_back(entry.second.texture_id);
     }
@@ -777,6 +810,15 @@ static bool gfx_texture_cache_lookup(int i, const TextureCacheKey& key) {
     if (gfx_texture_cache.map.size() >= TEXTURE_CACHE_MAX_SIZE) {
         // Remove the texture that was least recently used
         it = gfx_texture_cache.lru.front().it;
+        /* D965 (P9): the other tile may still be bound to the node being
+         * erased; drop that binding (as gfx_texture_cache_delete does) so the
+         * next draw re-imports instead of reading a freed node. */
+        for (int j = 0; j < 2; j++) {
+            if (rendering_state.textures[j] == &*it) {
+                rendering_state.textures[j] = nullptr;
+                rdp.textures_changed[j] = true;
+            }
+        }
         gfx_texture_cache.free_texture_ids.push_back(it->second.texture_id);
         gfx_texture_cache.map.erase(it);
         gfx_texture_cache.lru.pop_front();
@@ -794,6 +836,7 @@ static bool gfx_texture_cache_lookup(int i, const TextureCacheKey& key) {
     TextureCacheNode* node = &*it;
     node->second.texture_id = texture_id;
     node->second.sampler_mips = rdp.tex_lod;   /* D615: pack branch may override to true */
+    node->second.sampler_gen = s_sampler_gen;
     node->second.lru_location = gfx_texture_cache.lru.insert(gfx_texture_cache.lru.end(), { it });
 
     gfx_rapi->select_texture(i, texture_id, false);
@@ -906,6 +949,35 @@ static const uint8_t* gfx_tex_normalize_source(const uint8_t* addr, uint32_t ext
     return s_c_array_tex_norms.emplace(addr, std::move(buf)).first->second.data();
 }
 
+/* Real RDP LOD, Part A (Video.N64Lod; docs/dev/RDP-LOD-PLAN.md): authored mip
+ * upload state. s_lod_up_level < 0 (always, when the toggle is off) makes
+ * gfx_tex_upload a straight pass-through to the rendering API. Otherwise the
+ * importer's RGBA buffer is cropped from the tile's line width to the level's
+ * real texel width and uploaded as GL mip level s_lod_up_level. */
+static int s_lod_up_level = -1;
+static int s_lod_up_max = 0;
+static uint32_t s_lod_up_w = 0, s_lod_up_h = 0;   /* expected level dims */
+static bool s_lod_up_bad = false;                 /* importer output did not match the plan */
+
+static inline void gfx_tex_upload(uint8_t* buf, uint32_t width, uint32_t height, bool gen_mipmaps) {
+    if (s_lod_up_level < 0) {
+        gfx_rapi->upload_texture(buf, width, height, gen_mipmaps);
+        return;
+    }
+    if (height != s_lod_up_h || width < s_lod_up_w) {
+        s_lod_up_bad = true;
+        return;
+    }
+    if (width != s_lod_up_w) {   /* compact padded rows in place (dst <= src) */
+        for (uint32_t r = 1; r < height; r++)
+            memmove(buf + (size_t)r * s_lod_up_w * 4, buf + (size_t)r * width * 4, (size_t)s_lod_up_w * 4);
+    }
+    g_gfx_upload_level = s_lod_up_level;
+    g_gfx_upload_maxlevel = s_lod_up_max;
+    gfx_rapi->upload_texture(buf, s_lod_up_w, s_lod_up_h, false);
+    g_gfx_upload_level = -1;
+}
+
 static void import_texture_rgba16(int tile, const LoadedTexture& loaded_texture, bool gen_mipmaps) {
     const uint8_t* addr = loaded_texture.addr;
     const uint32_t size_bytes = loaded_texture.size_bytes;
@@ -932,7 +1004,7 @@ static void import_texture_rgba16(int tile, const LoadedTexture& loaded_texture,
     const uint32_t width = rdp.texture_tile[tile].line_size_bytes / 2;
     const uint32_t height = size_bytes / rdp.texture_tile[tile].line_size_bytes;
 
-	gfx_rapi->upload_texture(tex_upload_buffer, width, height, gen_mipmaps);
+	gfx_tex_upload(tex_upload_buffer, width, height, gen_mipmaps);
     // DumpTexture(loaded_texture.otr_path, rgba32_buf, width, height);
 }
 
@@ -953,7 +1025,7 @@ static void import_texture_rgba32(int tile, const LoadedTexture& loaded_texture,
 
     const uint32_t width = rdp.texture_tile[tile].line_size_bytes / 2;
     const uint32_t height = (size_bytes / 2) / rdp.texture_tile[tile].line_size_bytes;
-	gfx_rapi->upload_texture(tex_upload_buffer, width, height, gen_mipmaps);
+	gfx_tex_upload(tex_upload_buffer, width, height, gen_mipmaps);
     // DumpTexture(loaded_texture.otr_path, addr, width, height);
 }
 
@@ -970,22 +1042,23 @@ static void import_texture_ia4(int tile, const LoadedTexture& loaded_texture, bo
     for (uint32_t i = 0; i < size_bytes * 2; i++, dest += 4) {
         const uint8_t byte = addr[i / 2];
         const uint8_t part = (byte >> (4 - (i % 2) * 4)) & 0xf;
-        /* D266: I2:A2 -- the hardware IA4 layout. The old I3:A1 read made the
-         * A2=1 canopy pixels fully opaque and the A2=2 edge dither invisible
-         * (D236/D265 tree "wall"). */
-        const uint8_t intensity = part >> 2;
-        const uint8_t alpha = part & 3;
-        const uint8_t c = SCALE_2_8(intensity);
+        /* D644: RDP IA4 is I3:A1 (3-bit intensity, 1-bit alpha). D266's
+         * I2:A2 read was unverified; it turned the even (A=0) nibbles 2/4/6 into
+         * alpha 170/0 (and I2 as dark) and drew the file-select crest's transparent
+         * texels as a dark square (#146). */
+        const uint8_t intensity = part >> 1;
+        const uint8_t alpha = part & 1;
+        const uint8_t c = (uint8_t)((intensity * 255) / 7);
         dest[0] = c;
         dest[1] = c;
         dest[2] = c;
-        dest[3] = SCALE_2_8(alpha);
+        dest[3] = alpha ? 255 : 0;
     }
 
     const uint32_t width = rdp.texture_tile[tile].line_size_bytes * 2;
     const uint32_t height = size_bytes / rdp.texture_tile[tile].line_size_bytes;
 
-	gfx_rapi->upload_texture(tex_upload_buffer, width, height, gen_mipmaps);
+	gfx_tex_upload(tex_upload_buffer, width, height, gen_mipmaps);
     // DumpTexture(loaded_texture.otr_path, rgba32_buf, width, height);
 }
 
@@ -1011,7 +1084,7 @@ static void import_texture_ia8(int tile, const LoadedTexture& loaded_texture, bo
     const uint32_t width = rdp.texture_tile[tile].line_size_bytes;
     const uint32_t height = size_bytes / rdp.texture_tile[tile].line_size_bytes;
 
-	gfx_rapi->upload_texture(tex_upload_buffer, width, height, gen_mipmaps);
+	gfx_tex_upload(tex_upload_buffer, width, height, gen_mipmaps);
     // DumpTexture(loaded_texture.otr_path, rgba32_buf, width, height);
 }
 
@@ -1037,7 +1110,7 @@ static void import_texture_ia16(int tile, const LoadedTexture& loaded_texture, b
     const uint32_t width = rdp.texture_tile[tile].line_size_bytes / 2;
     const uint32_t height = size_bytes / rdp.texture_tile[tile].line_size_bytes;
 
-	gfx_rapi->upload_texture(tex_upload_buffer, width, height, gen_mipmaps);
+	gfx_tex_upload(tex_upload_buffer, width, height, gen_mipmaps);
     // DumpTexture(loaded_texture.otr_path, rgba32_buf, width, height);
 }
 
@@ -1064,7 +1137,7 @@ static void import_texture_i4(int tile, const LoadedTexture& loaded_texture, boo
     const uint32_t width = rdp.texture_tile[tile].line_size_bytes * 2;
     const uint32_t height = size_bytes / rdp.texture_tile[tile].line_size_bytes;
 
-	gfx_rapi->upload_texture(tex_upload_buffer, width, height, gen_mipmaps);
+	gfx_tex_upload(tex_upload_buffer, width, height, gen_mipmaps);
     // DumpTexture(loaded_texture.otr_path, rgba32_buf, width, height);
 }
 
@@ -1089,7 +1162,7 @@ static void import_texture_i8(int tile, const LoadedTexture& loaded_texture, boo
     const uint32_t width = rdp.texture_tile[tile].line_size_bytes;
     const uint32_t height = size_bytes / rdp.texture_tile[tile].line_size_bytes;
 
-	gfx_rapi->upload_texture(tex_upload_buffer, width, height, gen_mipmaps);
+	gfx_tex_upload(tex_upload_buffer, width, height, gen_mipmaps);
     // DumpTexture(loaded_texture.otr_path, rgba32_buf, width, height);
 }
 
@@ -1147,7 +1220,7 @@ static void import_texture_ci4(int tile, const LoadedTexture& loaded_texture, bo
     const uint32_t width = result_line_size * 2;
     const uint32_t height = size_bytes / result_line_size;
 
-	gfx_rapi->upload_texture(tex_upload_buffer, width, height, gen_mipmaps);
+	gfx_tex_upload(tex_upload_buffer, width, height, gen_mipmaps);
 }
 
 static void import_texture_ci8(int tile, const LoadedTexture& loaded_texture, bool gen_mipmaps) {
@@ -1173,7 +1246,7 @@ static void import_texture_ci8(int tile, const LoadedTexture& loaded_texture, bo
     const uint32_t width = result_line_size;
     const uint32_t height = size_bytes / result_line_size;
 
-	gfx_rapi->upload_texture(tex_upload_buffer, width, height, gen_mipmaps);
+	gfx_tex_upload(tex_upload_buffer, width, height, gen_mipmaps);
 }
 
 /* RC2 mip-contamination clamp (see import_texture). Default on;
@@ -1281,6 +1354,98 @@ static bool texpackEnsureScratch(size_t need) {
     texpack_ds_scratch = bigger;
     texpack_ds_scratch_size = need;
     return true;
+}
+
+/* Real RDP LOD, Part A (Video.N64Lod = 1; default 0). With TEXTLOD on in 2-cycle
+ * mode, a TEXTURETYPE_LOD / MIPMAP binding (tex.c texHandleType0/2) declares
+ * tile k of the chain at TMEM tmem_{k-1} + line_{k-1}*height_{k-1}, with
+ * shifts == shiftt == k, all inside the single LOADBLOCK. When that structure
+ * checks out, upload the authored levels as GL mips 1..N-1 instead of letting
+ * glGenerateMipmap synthesise them from level 0. Anything that does not check
+ * out falls back to today's behaviour (counted per reason). DETAIL bindings
+ * never reach this (gfx_lod_tile_offset picks the base tile, not fi, or the
+ * tmem/shift tests below fail). */
+bool g_n64_lod = false;
+static uint32_t s_n64lod_auth = 0, s_n64lod_fb[16];
+static uint32_t s_n64lod_logged = 0, s_n64lod_last_sum = 0;
+
+struct N64LodPlan {
+    int n;
+    int tile[8];
+    uint32_t off[8];
+    uint32_t w[8], h[8];
+};
+
+static const char* const s_n64lod_reason[] = {
+    "ok", "32bit", "ci-source-retag", "metadata-scale", "c-array-source", "base-dims",
+    "tile-missing", "shift-mismatch", "level-dims", "tmem-layout", "tmem-overrun", "texpack",
+};
+
+/* 0 = plan valid; -1 = not applicable (silent); >0 = fallback reason index. */
+static int gfx_n64lod_plan(int tile, const LoadedTexture& lt, N64LodPlan& p) {
+    const uint32_t fi = rdp.first_tile_index;
+    if (!rdp.tex_lod || (uint32_t)tile != fi ||
+        (rdp.other_mode_h & (3U << G_MDSFT_CYCLETYPE)) != G_CYC_2CYCLE)
+        return -1;
+    const int N = (int)rdp.tex_max_lod + 1;
+    if (N < 2 || fi + 1 >= 8)
+        return -1;
+    const auto& t0 = rdp.texture_tile[fi];
+    if (t0.siz == G_IM_SIZ_32b) return 1;
+    if (lt.src_fmt == G_IM_FMT_CI && t0.fmt != G_IM_FMT_CI) return 2;
+    if (lt.raw_tex_metadata.h_byte_scale != 1 || lt.raw_tex_metadata.v_pixel_scale != 1) return 3;
+    if (gfx_tex_source_is_c_array(lt.addr)) return 4;
+    const uint32_t bits = 4u << t0.siz;
+    const uint32_t W0 = t0.width, H0 = t0.height;
+    if (!t0.line_size_bytes || t0.line_size_bytes * 8 / bits != W0 || !H0 ||
+        lt.size_bytes / t0.line_size_bytes != H0)
+        return 5;
+    p.n = 1;
+    p.tile[0] = (int)fi;
+    p.off[0] = 0;
+    p.w[0] = W0;
+    p.h[0] = H0;
+    uint32_t j = fi + 1;
+    if (rdp.texture_tile[j].tmem == t0.tmem)
+        j++;   /* type-0 binding: tile fi+1 repeats level 0 */
+    uint32_t prev_tmem = t0.tmem, prev_words = t0.line_size_bytes / 8, prev_h = H0;
+    for (int k = 1; k < N; k++, j++) {
+        if (j >= 8) return 6;
+        const auto& t = rdp.texture_tile[j];
+        if (t.fmt != t0.fmt || t.siz != t0.siz || t.shifts != k || t.shiftt != k) return 7;
+        const uint32_t ew = (W0 >> k) ? (W0 >> k) : 1, eh = (H0 >> k) ? (H0 >> k) : 1;
+        if (t.width != ew || t.height != eh || !t.line_size_bytes ||
+            t.line_size_bytes * 8 / bits < ew)
+            return 8;
+        if (t.tmem != prev_tmem + prev_words * prev_h) return 9;
+        const uint32_t off = (t.tmem - t0.tmem) * 8;
+        if (off + t.line_size_bytes * eh > 4096) return 10;
+        p.tile[p.n] = (int)j;
+        p.off[p.n] = off;
+        p.w[p.n] = ew;
+        p.h[p.n] = eh;
+        p.n++;
+        prev_tmem = t.tmem;
+        prev_words = t.line_size_bytes / 8;
+        prev_h = eh;
+    }
+    return 0;
+}
+
+static void gfx_n64lod_summary(const char* why) {
+    uint32_t fb = 0;
+    for (int r = 0; r < 16; r++) fb += s_n64lod_fb[r];
+    if (!s_n64lod_auth && !fb) return;
+    if (s_n64lod_auth + fb == s_n64lod_last_sum) return;
+    s_n64lod_last_sum = s_n64lod_auth + fb;
+    char rs[256];
+    int o = 0;
+    rs[0] = 0;
+    for (int r = 1; r < 12; r++)
+        if (s_n64lod_fb[r])
+            o += snprintf(rs + o, sizeof rs - o, " %s=%u", s_n64lod_reason[r], s_n64lod_fb[r]);
+    sysLogPrintf(LOG_NOTE, "N64Lod (%s): %u textures with authored mip chains, %u fell back to generated mips%s%s%s",
+                 why, s_n64lod_auth, fb, o ? " [" : "", rs, o ? " ]" : "");
 }
 
 static void import_texture(int i, int tile, bool importReplacement) {
@@ -1471,10 +1636,35 @@ static void import_texture(int i, int tile, bool importReplacement) {
         }
     }
 
+    /* Video.N64Lod: decide authored-chain vs generated mips before the cache
+     * lookup, because the decision is part of the cache key. */
+    N64LodPlan lod_plan;
+    bool lod_auth = false;
+    int lod_reason = -1;
+    if (g_n64_lod) {
+        lod_reason = gfx_n64lod_plan(tile, loaded_texture, lod_plan);
+        if (lod_reason == 0 && texpack_px)
+            lod_reason = 11;   /* a pack image replaces the texture: generated mips from the HD image */
+        if (lod_reason == 0) {
+            lod_auth = true;
+            key.palette_hash ^= 0xA07C0D00u + (uint32_t)lod_plan.n;
+        }
+    }
+
     if (gfx_texture_cache_lookup(i, key)) {
         return;
     }
     s_tick_texmiss++;
+    if (lod_auth) {
+        s_n64lod_auth++;
+    } else if (lod_reason > 0) {
+        s_n64lod_fb[lod_reason]++;
+        if (!(s_n64lod_logged & (1u << lod_reason))) {
+            s_n64lod_logged |= 1u << lod_reason;
+            sysLogPrintf(LOG_NOTE, "N64Lod: first fallback for reason '%s' (tile=%d fmt=%u siz=%u addr=%p)",
+                         s_n64lod_reason[lod_reason], tile, fmt, rdp.texture_tile[tile].siz, (const void*)orig_addr);
+        }
+    }
 
     /* D630: cache miss -- now fetch the pixels. A file that fails to decode
      * falls through to the vanilla upload under the pack key, so a broken
@@ -1623,6 +1813,58 @@ static void import_texture(int i, int tile, bool importReplacement) {
                                  texpack_w, texpack_h, max_tex_size_cached, nw, nh);
             } else {
                 up_px = nullptr;   /* OOM on the work buffer -> vanilla */
+            }
+        }
+        /* D638: the draw normalises texture coordinates by the TMEM line
+         * (tex_width/tex_height in the vertex path), which pads a row to
+         * the 8-byte line -- a 5-texel RGBA32 ammo icon is sampled as 8
+         * wide. The pack image holds only the visible texels, so it was
+         * stretched over the padded width and cut off. Put it on a canvas
+         * padded in the same proportion (edge texels replicated so
+         * filtering at the border stays clean). Only when the original is
+         * padded and the pack image scales the visible size uniformly; a
+         * tile that windows a larger image fails that test and is left as
+         * it was. */
+        if (up_px) {
+            const auto& tt = rdp.texture_tile[tile];
+            uint32_t lw = tt.line_size_bytes;
+            uint32_t lh = lw ? loaded_texture.orig_size_bytes / lw : 0;
+            switch (tt.siz) {
+                case G_IM_SIZ_4b:  lw <<= 1; break;
+                case G_IM_SIZ_8b:  break;
+                case G_IM_SIZ_16b: lw /= G_IM_SIZ_16b_LINE_BYTES; break;
+                case G_IM_SIZ_32b: lw /= G_IM_SIZ_32b_LINE_BYTES; lh /= 2; break;
+            }
+            const uint32_t rw = (uint32_t)(tt.lrs - tt.uls + 4) / 4;
+            const uint32_t rh = (uint32_t)(tt.lrt - tt.ult + 4) / 4;
+            if (rw > 0 && rh > 0 && lw >= rw && lh >= rh && (lw > rw || lh > rh)) {
+                const double sx = (double)up_w / rw, sy = (double)up_h / rh;
+                const int cw = (int)(lw * sx + 0.5), ch = (int)(lh * sy + 0.5);
+                if (std::fabs(sx - sy) <= 0.01 * sx && cw <= max_tex_size_cached &&
+                    ch <= max_tex_size_cached &&
+                    (size_t)cw * (size_t)ch * 4 <= tex_upload_buffer_size &&
+                    (up_px != tex_upload_buffer ||
+                     texpackEnsureScratch((size_t)up_w * (size_t)up_h * 4))) {
+                    const uint8_t* src = up_px;
+                    if (src == tex_upload_buffer) {   /* downscaled in place: move it out first */
+                        memcpy(texpack_ds_scratch, src, (size_t)up_w * (size_t)up_h * 4);
+                        src = texpack_ds_scratch;
+                    }
+                    for (int y = 0; y < ch; y++) {
+                        const uint8_t* srow = src + (size_t)(y < up_h ? y : up_h - 1) * up_w * 4;
+                        uint8_t* drow = tex_upload_buffer + (size_t)y * cw * 4;
+                        memcpy(drow, srow, (size_t)up_w * 4);
+                        for (int x = up_w; x < cw; x++)
+                            memcpy(drow + (size_t)x * 4, srow + (size_t)(up_w - 1) * 4, 4);
+                    }
+                    static int d638_log = 0;
+                    if (d638_log++ < 8)
+                        sysLogPrintf(LOG_INFO, "D638: texpack image %dx%d padded to %dx%d (visible %ux%u of a %ux%u TMEM tile)",
+                                     up_w, up_h, cw, ch, rw, rh, lw, lh);
+                    up_px = tex_upload_buffer;
+                    up_w = cw;
+                    up_h = ch;
+                }
             }
         }
         if (up_px) {
@@ -1907,7 +2149,8 @@ static void import_texture(int i, int tile, bool importReplacement) {
      * CI-source -> ci8 route fire?) for the first imports, so a same-seed
      * A/B shows whether the two platforms pick the same importer for the
      * same tile. Diagnostic-only, inert unless GE_TEXIMP2 is set. */
-    if (getenv("GE_TEXIMP2"))
+    static const bool s_teximp2 = getenv("GE_TEXIMP2") != nullptr;   /* D957 R2: cached; this runs per texture change */
+    if (s_teximp2)
     {
         static int n_teximp2 = 0;
         if (n_teximp2++ < 64)
@@ -1918,60 +2161,103 @@ static void import_texture(int i, int tile, bool importReplacement) {
                 loaded_texture.size_bytes);
     }
 
-    if (fmt_eff == G_IM_FMT_RGBA) {
-        if (siz_eff == G_IM_SIZ_16b) {
-            import_texture_rgba16(tile, loaded_texture, rdp.tex_lod);
-        } else if (siz_eff == G_IM_SIZ_32b) {
-            import_texture_rgba32(tile, loaded_texture, rdp.tex_lod);
-        } else {
-            sysFatalError("Bad size for RGBA texture in tile %d: %02x", tile, siz);
-        }
-    } else if (fmt_eff == G_IM_FMT_IA) {
-        if (siz_eff == G_IM_SIZ_4b) {
-            import_texture_ia4(tile, loaded_texture, rdp.tex_lod);
-        } else if (siz_eff == G_IM_SIZ_8b) {
-            import_texture_ia8(tile, loaded_texture, rdp.tex_lod);
-        } else if (siz_eff == G_IM_SIZ_16b) {
-            import_texture_ia16(tile, loaded_texture, rdp.tex_lod);
-        } else {
-            sysFatalError("Bad size for IA texture in tile %d: %02x", tile, siz);
-        }
-    } else if (fmt_eff == G_IM_FMT_CI) {
-        if (siz_eff == G_IM_SIZ_4b) {
-            import_texture_ci4(tile, loaded_texture, rdp.tex_lod);
-        } else if (siz_eff == G_IM_SIZ_8b) {
-            /* D245 (M-201): for the D229 case (RGBA16 tile over a CI8 load --
-             * the IsWater sky water), upload only the base level: the load
-             * carries the whole mip chain (32x32 base + mips = 1400 B), which
-             * made a 32x43 image whose GL REPEAT period (43 rows) differs from
-             * the N64's mask period (32). See the tri-path counterpart. */
-            const uint8_t maskt = rdp.texture_tile[tile].maskt;
-            /* Crop by the TILE line size (the importer's row width): for a
-             * LoadBlock, loaded_texture.line_size_bytes is the whole block, so
-             * testing against it never cropped (M-201 follow-up: the mip rows
-             * then showed as coloured dashes on Frigate's water). */
-            const uint32_t d245_row = rdp.texture_tile[tile].line_size_bytes;
-            if (fmt == G_IM_FMT_RGBA && siz == G_IM_SIZ_16b && maskt > 0 && maskt < 12 &&
-                d245_row > 0 && loaded_texture.size_bytes > d245_row * (1u << maskt)) {
-                LoadedTexture lt = loaded_texture;
-                lt.size_bytes = d245_row * (1u << maskt);
-                import_texture_ci8(tile, lt, rdp.tex_lod);
+    auto import_base = [&]() {
+        if (fmt_eff == G_IM_FMT_RGBA) {
+            if (siz_eff == G_IM_SIZ_16b) {
+                import_texture_rgba16(tile, loaded_texture, rdp.tex_lod);
+            } else if (siz_eff == G_IM_SIZ_32b) {
+                import_texture_rgba32(tile, loaded_texture, rdp.tex_lod);
             } else {
-                import_texture_ci8(tile, loaded_texture, rdp.tex_lod);
+                sysFatalError("Bad size for RGBA texture in tile %d: %02x", tile, siz);
+            }
+        } else if (fmt_eff == G_IM_FMT_IA) {
+            if (siz_eff == G_IM_SIZ_4b) {
+                import_texture_ia4(tile, loaded_texture, rdp.tex_lod);
+            } else if (siz_eff == G_IM_SIZ_8b) {
+                import_texture_ia8(tile, loaded_texture, rdp.tex_lod);
+            } else if (siz_eff == G_IM_SIZ_16b) {
+                import_texture_ia16(tile, loaded_texture, rdp.tex_lod);
+            } else {
+                sysFatalError("Bad size for IA texture in tile %d: %02x", tile, siz);
+            }
+        } else if (fmt_eff == G_IM_FMT_CI) {
+            if (siz_eff == G_IM_SIZ_4b) {
+                import_texture_ci4(tile, loaded_texture, rdp.tex_lod);
+            } else if (siz_eff == G_IM_SIZ_8b) {
+                /* D245 (M-201): for the D229 case (RGBA16 tile over a CI8 load --
+                 * the IsWater sky water), upload only the base level: the load
+                 * carries the whole mip chain (32x32 base + mips = 1400 B), which
+                 * made a 32x43 image whose GL REPEAT period (43 rows) differs from
+                 * the N64's mask period (32). See the tri-path counterpart. */
+                const uint8_t maskt = rdp.texture_tile[tile].maskt;
+                /* Crop by the TILE line size (the importer's row width): for a
+                 * LoadBlock, loaded_texture.line_size_bytes is the whole block, so
+                 * testing against it never cropped (M-201 follow-up: the mip rows
+                 * then showed as coloured dashes on Frigate's water). */
+                const uint32_t d245_row = rdp.texture_tile[tile].line_size_bytes;
+                if (fmt == G_IM_FMT_RGBA && siz == G_IM_SIZ_16b && maskt > 0 && maskt < 12 &&
+                    d245_row > 0 && loaded_texture.size_bytes > d245_row * (1u << maskt)) {
+                    LoadedTexture lt = loaded_texture;
+                    lt.size_bytes = d245_row * (1u << maskt);
+                    import_texture_ci8(tile, lt, rdp.tex_lod);
+                } else {
+                    import_texture_ci8(tile, loaded_texture, rdp.tex_lod);
+                }
+            } else {
+                sysFatalError("Bad size for CI texture in tile %d: %02x", tile, siz);
+            }
+        } else if (fmt_eff == G_IM_FMT_I) {
+            if (siz_eff == G_IM_SIZ_4b) {
+                import_texture_i4(tile, loaded_texture, rdp.tex_lod);
+            } else if (siz_eff == G_IM_SIZ_8b) {
+                import_texture_i8(tile, loaded_texture, rdp.tex_lod);
+            } else {
+                sysFatalError("Bad size for I texture in tile %d: %02x", tile, siz);
             }
         } else {
-            sysFatalError("Bad size for CI texture in tile %d: %02x", tile, siz);
+            sysFatalError("Bad texture format in tile %d: %02x %02x", tile, fmt, siz);
         }
-    } else if (fmt_eff == G_IM_FMT_I) {
-        if (siz_eff == G_IM_SIZ_4b) {
-            import_texture_i4(tile, loaded_texture, rdp.tex_lod);
-        } else if (siz_eff == G_IM_SIZ_8b) {
-            import_texture_i8(tile, loaded_texture, rdp.tex_lod);
-        } else {
-            sysFatalError("Bad size for I texture in tile %d: %02x", tile, siz);
-        }
+
+    };
+
+    if (!lod_auth) {
+        import_base();
     } else {
-        sysFatalError("Bad texture format in tile %d: %02x %02x", tile, fmt, siz);
+        /* Authored chain: level 0 through the normal importer (uploaded as GL
+         * level 0, no glGenerateMipmap), then levels 1..n-1 from the same load
+         * block via their own tile descriptors. Any mismatch -> generated mips. */
+        const uint8_t* const base = loaded_texture.addr;
+        s_lod_up_bad = false;
+        s_lod_up_level = 0;
+        s_lod_up_max = lod_plan.n - 1;
+        s_lod_up_w = lod_plan.w[0];
+        s_lod_up_h = lod_plan.h[0];
+        import_base();
+        for (int k = 1; k < lod_plan.n && !s_lod_up_bad; k++) {
+            const int lt_tile = lod_plan.tile[k];
+            LoadedTexture lt2 = loaded_texture;
+            lt2.line_size_bytes = lt2.full_image_line_size_bytes = rdp.texture_tile[lt_tile].line_size_bytes;
+            lt2.size_bytes = lt2.full_size_bytes = lt2.orig_size_bytes = lt2.line_size_bytes * lod_plan.h[k];
+            lt2.addr = base + lod_plan.off[k];
+            s_lod_up_level = k;
+            s_lod_up_w = lod_plan.w[k];
+            s_lod_up_h = lod_plan.h[k];
+            if (fmt_eff == G_IM_FMT_RGBA && siz_eff == G_IM_SIZ_16b) import_texture_rgba16(lt_tile, lt2, false);
+            else if (fmt_eff == G_IM_FMT_IA && siz_eff == G_IM_SIZ_4b) import_texture_ia4(lt_tile, lt2, false);
+            else if (fmt_eff == G_IM_FMT_IA && siz_eff == G_IM_SIZ_8b) import_texture_ia8(lt_tile, lt2, false);
+            else if (fmt_eff == G_IM_FMT_IA && siz_eff == G_IM_SIZ_16b) import_texture_ia16(lt_tile, lt2, false);
+            else if (fmt_eff == G_IM_FMT_CI && siz_eff == G_IM_SIZ_4b) import_texture_ci4(lt_tile, lt2, false);
+            else if (fmt_eff == G_IM_FMT_CI && siz_eff == G_IM_SIZ_8b) import_texture_ci8(lt_tile, lt2, false);
+            else if (fmt_eff == G_IM_FMT_I && siz_eff == G_IM_SIZ_4b) import_texture_i4(lt_tile, lt2, false);
+            else if (fmt_eff == G_IM_FMT_I && siz_eff == G_IM_SIZ_8b) import_texture_i8(lt_tile, lt2, false);
+            else s_lod_up_bad = true;
+        }
+        s_lod_up_level = -1;
+        if (s_lod_up_bad) {
+            s_n64lod_auth--;
+            s_n64lod_fb[8]++;
+            import_base();   /* re-upload level 0 + glGenerateMipmap (clears the chain cap) */
+        }
     }
 
     loaded_texture.addr = saved_addr;
@@ -2048,6 +2334,7 @@ static int s_interp_mode = INTERP_OFF;     /* per pass */
 static float s_interp_alpha = 1.0f;        /* blend factor of the current pass */
 static bool s_interp_record = false;       /* record this pass's raw matrices */
 static bool s_interp_have_prev = false;
+static bool s_fb_engaged = false;   /* D957 Q11: file scope so gfx_interp_reset can clear it */
 static uintptr_t s_interp_next_geo = 0;
 static std::unordered_map<uint64_t, std::vector<InterpMtx>> s_interp_prev, s_interp_cur;
 static std::unordered_map<uint64_t, std::vector<uint8_t>> s_interp_taken;   /* per pass */
@@ -2116,6 +2403,8 @@ static uintptr_t s_interp_corr_key = 0;   /* geo key the corr was measured on (0
 extern "C" void viGetZRange(float* zrange);
 
 extern "C" u32 videoGetFrameCount(void);   /* port/src/video.c */
+extern "C" int videoIsGamescope(void);   /* port/src/video.c (D957 Q18) */
+extern "C" int videoIsPal(void);         /* port/src/video.c (D957 Q12) */
 extern "C" float portNativeAspect(void);    /* port/src/video.c (D334) */
 extern "C" int current_menu;               /* game front-end state */
 #define GE_MENU_RUN_STAGE 11
@@ -2344,7 +2633,8 @@ static float interp_fast_turn_deg(void) {
  * kept as the large-turn backstop; this supersedes it for moderate turns.
  *
  * Default ON; GE_INTERPFALLBACK_OFF=1 disables it (pre-fix behaviour, for A/B).
- * Threshold GE_INTERPFALLBACK_DEG (default 1.5 deg PER TICK, alpha-normalised).
+ * Thresholds are PER TICK, alpha-normalised: GE_INTERPFALLBACK_DEG (softening,
+ * off by default since D958, below) and GE_INTERPFALLBACK_HARD (exact).
  *
  * Alpha-normalisation (cap-fb run 1): comparing the raw blended-vs-exact
  * offset to a fixed threshold is pacing-sensitive -- the present lands at a
@@ -2353,6 +2643,14 @@ static float interp_fast_turn_deg(void) {
  * threshold fired only intermittently on a ~2.5 deg/tick turn (holes kept
  * showing on the ON segment, frames 3519+). Dividing by (1-alpha) makes the
  * threshold mean the per-tick view turn, pacing-independent. */
+/* D958: turn softening (alphas pulled toward 1 above GE_INTERPFALLBACK_DEG)
+ * is off by default: its uneven in-between spacing (e.g. 0.75 / 1.0) showed as
+ * a double image while turning at 120 Hz (maintainer playtest), and the REACH
+ * test now handles the undrawn-room holes it was hiding (Dam turn A/B: 643
+ * softened frames -> 15 exact, 0 REACH skipped, 0 flicker hits).
+ * GE_INTERPFALLBACK_DEG=1.5 restores it; the exact fallback above
+ * GE_INTERPFALLBACK_HARD is unchanged. */
+#define INTERP_SOFT_DEG_DEFAULT 1000.0f
 static int interp_fallback_on(void) {
     static int on = -1;
     if (on < 0) {
@@ -2598,7 +2896,7 @@ static void gfx_interp_matrix_body(float matrix[4][4], bool proj, bool load) {
                      * fully exact only above the hard limit (the larger of
                      * the fast-turn gate and GE_INTERPFALLBACK_HARD). The
                      * old 6 deg cliff was the real turn-exact trigger. */
-                    const float softDeg = GE_ENVF("GE_INTERPFALLBACK_DEG", 1.5f);
+                    const float softDeg = GE_ENVF("GE_INTERPFALLBACK_DEG", INTERP_SOFT_DEG_DEFAULT);
                     const float hardLim = fmaxf(interp_fast_turn_deg(), GE_ENVF("GE_INTERPFALLBACK_HARD", 8.0f));
                     if (tickDeg > hardLim) {
                         s_interp_fast = true;
@@ -2635,9 +2933,9 @@ static void gfx_interp_matrix_body(float matrix[4][4], bool proj, bool load) {
             /* D578 (tunnel holes, step d): total blended-vs-exact offset on
              * the projection (the camera turn the modelview gate cannot see).
              * Normalised by (1-alpha) it is the per-tick view turn, pacing-
-             * independent. Hysteresis (cap-fb2 -> cap-fb3): the fallback
-             * engages at GE_INTERPFALLBACK_DEG (default 1.5 deg/tick) and
-             * releases only below 0.5, so a turn stays in exact presents for
+             * independent. Hysteresis (cap-fb2 -> cap-fb3): the exact fallback
+             * engages at GE_INTERPFALLBACK_HARD and releases only below 70% of
+             * it (see the two-level note below), so a turn stays in exact presents for
              * its whole duration -- the engage/disengage boundary cannot
              * alternate widened-blended / exact frames mid-turn (the distant
              * flicker of cap-fb2), and the far-clip corner-cut cannot show
@@ -2656,14 +2954,13 @@ static void gfx_interp_matrix_body(float matrix[4][4], bool proj, bool load) {
             }
             /* Two-level (D578 follow-up, Deck 90 Hz: 9-64% of frames went
              * exact on ordinary stick turns): between GE_INTERPFALLBACK_DEG
-             * (1.5) and GE_INTERPFALLBACK_HARD (default 8 deg/tick, a genuine
+             * (was 1.5; off by default since D958) and GE_INTERPFALLBACK_HARD (default 8 deg/tick, a genuine
              * cut/flick) the frame is re-run with its alphas pulled toward 1
              * so the blended offset equals the threshold-level offset that
              * showed no holes (still moves smoothly, just less of the step);
              * only above HARD (hysteresis release at 70%) go fully exact. */
-            const float softDeg = GE_ENVF("GE_INTERPFALLBACK_DEG", 1.5f);
+            const float softDeg = GE_ENVF("GE_INTERPFALLBACK_DEG", INTERP_SOFT_DEG_DEFAULT);
             const float hardDeg = GE_ENVF("GE_INTERPFALLBACK_HARD", 8.0f);
-            static bool s_fb_engaged = false;
             if (perTick > hardDeg) {
                 s_fb_engaged = true;
             } else if (meas && perTick < hardDeg * 0.7f) {
@@ -2709,14 +3006,529 @@ static void gfx_interp_matrix_body(float matrix[4][4], bool proj, bool load) {
                 }
                 static int fblog = 0;
                 if (fblog++ < 8 || fblog % 120 == 0) {
-                    fprintf(stderr,
-                            "D578 FALLBACK frame %u alpha=%.2f cam offset %.2f (%.1f deg/tick) -> exact presents\n",
+                    sysLogPrintf(LOG_NOTE, /* D957 Q13: stderr is dropped in Game Mode */
+                            "D578 FALLBACK frame %u alpha=%.2f cam offset %.2f (%.1f deg/tick) -> exact presents",
                             (unsigned)videoGetFrameCount(), s_interp_alpha, off, perTick);
                 }
             }
         }
         s_interp_proj_blends++;
     }
+}
+
+/* D954: props follow the in-between camera. GE draws rooms under field_10E0
+ * (perspective * lookat, modelviews scale*translation) and everything else in
+ * the world -- chrs, doors and other props, glass, explosions, casings --
+ * under the plain perspective projmatrix with the camera in the modelview
+ * (bg.c chrpropsRenderPass; model.c LOD distance = view-space depth).
+ * In-between passes blend only the projection and draw modelviews exactly
+ * (D578, Deck A/B 2026-10-09), so rooms moved with the blended camera while
+ * props stayed at camera N: on every in-between present, whenever the camera
+ * moved, props jumped against the world and snapped back on the exact present
+ * (doors and guards flickering at 90 fps, never at 60).
+ *
+ * Fix: in the world part of a blend pass, a projection LOAD equal to the
+ * frame's plain perspective P is replaced by P * R^-1 * Rb, R = the frame's
+ * room projection, Rb = its blended version. Row vectors, R = L * P (checked
+ * once at runtime: R * P^-1 must be affine), so P * R^-1 = L^-1 and a prop
+ * drawn v * (W * L) * (L^-1 * Rb) = v * W * Rb lands exactly where a room
+ * vertex at the same world point lands. R and P come from the game-thread
+ * snapshot (interpPortalCamMatrices); Rb is the same pairing/blend the room
+ * loads get (gfx_interp_matrix, whose per-pass memo hands the room loads the
+ * identical result). Window: armed at gSPSegment(SPSEGMENT_BG_DL)
+ * (bgLevelRender: after the sky, before any room or prop), disarmed at the
+ * next gSPPerspNormalize (the first-person gun, gunfire.c, which inherits the
+ * loaded projection and must stay at the exact camera) and at every pass
+ * start. Exact passes, split-screen and menus are untouched; nothing changes
+ * at 60 fps (no blend passes). GE_INTERPPROPCAM_OFF=1 disables it. */
+static bool s_pcam_armed = false;
+static bool s_pcam_applied = false;          /* rsp.P_matrix currently holds a corrected P */
+static float s_pcam_P[4][4];                 /* frame's plain perspective, decoded */
+static float s_pcam_fix[4][4];               /* P * R^-1 * Rb */
+static float s_pcam_unfixed[4][4];           /* what the last corrected load would have been */
+static int s_pcam_conv = 0;                  /* 0 unchecked, 1 ok, -1 failed (disabled) */
+static int s_pcam_fail = 0;                  /* failed convention checks since the last re-arm (D958 P10) */
+static unsigned s_pcam_cnt_pass = 0, s_pcam_cnt_load = 0, s_pcam_cnt_nosnap = 0, s_pcam_cnt_gun = 0;
+static float s_pcam_deg_sum = 0.0f, s_pcam_deg_max = 0.0f;
+
+static bool interp_propcam_off(void) {
+    static int off = -1;
+    if (off < 0) {
+        off = getenv("GE_INTERPPROPCAM_OFF") != nullptr ? 1 : 0;
+    }
+    return off == 1;
+}
+
+static void gfx_decode_mtx_words(const int32_t* addr, float m[4][4]) {
+#ifndef GBI_FLOATS
+    for (int i = 0; i < 4; i++) {
+        for (int j = 0; j < 4; j += 2) {
+            int32_t int_part = addr[i * 2 + j / 2];
+            uint32_t frac_part = addr[8 + i * 2 + j / 2];
+            m[i][j] = (int32_t)((int_part & 0xffff0000) | (frac_part >> 16)) / 65536.0f;
+            m[i][j + 1] = (int32_t)((int_part << 16) | (frac_part & 0xffff)) / 65536.0f;
+        }
+    }
+#else
+    memcpy(m, addr, sizeof(float) * 16);
+#endif
+}
+
+/* General 4x4 inverse (Gauss-Jordan, partial pivoting). */
+static bool gfx_mat4_inverse(const float in[4][4], float out[4][4]) {
+    double a[4][8];
+    for (int i = 0; i < 4; i++) {
+        for (int j = 0; j < 4; j++) {
+            a[i][j] = in[i][j];
+            a[i][j + 4] = (i == j) ? 1.0 : 0.0;
+        }
+    }
+    for (int c = 0; c < 4; c++) {
+        int piv = c;
+        for (int r = c + 1; r < 4; r++) {
+            if (fabs(a[r][c]) > fabs(a[piv][c])) {
+                piv = r;
+            }
+        }
+        if (fabs(a[piv][c]) < 1e-12) {
+            return false;
+        }
+        if (piv != c) {
+            for (int j = 0; j < 8; j++) {
+                const double t = a[c][j];
+                a[c][j] = a[piv][j];
+                a[piv][j] = t;
+            }
+        }
+        const double d = a[c][c];
+        for (int j = 0; j < 8; j++) {
+            a[c][j] /= d;
+        }
+        for (int r = 0; r < 4; r++) {
+            if (r != c && a[r][c] != 0.0) {
+                const double f = a[r][c];
+                for (int j = 0; j < 8; j++) {
+                    a[r][j] -= f * a[c][j];
+                }
+            }
+        }
+    }
+    for (int i = 0; i < 4; i++) {
+        for (int j = 0; j < 4; j++) {
+            out[i][j] = (float)a[i][j + 4];
+        }
+    }
+    return true;
+}
+
+/* D957 R4: every element finite (NaN/Inf slip through magnitude gates). */
+static bool gfx_mat4_finite(const float m[4][4]) {
+    for (int i = 0; i < 4; i++) {
+        for (int j = 0; j < 4; j++) {
+            if (!std::isfinite(m[i][j])) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+/* gSPSegment(SPSEGMENT_BG_DL): the world part of the pass begins. */
+static void gfx_pcam_arm(void) {
+    s_pcam_armed = false;
+    if (s_interp_mode != INTERP_BLEND || s_interp_alpha >= 1.0f || s_pcam_conv < 0 || interp_propcam_off()) {
+        return;
+    }
+    int32_t pw[16], rw[16];
+    if (!interpPortalCamMatrices(pw, rw)) {
+        s_pcam_cnt_nosnap++;
+        return;
+    }
+    float P[4][4], R[4][4], Rinv[4][4];
+    gfx_decode_mtx_words(pw, P);
+    gfx_decode_mtx_words(rw, R);
+    if (!gfx_mat4_finite(P) || !gfx_mat4_finite(R) || !gfx_mat4_inverse(R, Rinv)) {
+        return;
+    }
+    if (s_pcam_conv == 0) {
+        /* R = L * P (row vectors) <=> R * P^-1 is affine (last column 0,0,0,1). */
+        float Pinv[4][4], L[4][4];
+        bool ok = gfx_mat4_inverse(P, Pinv);
+        if (ok) {
+            gfx_matrix_mul(L, R, Pinv);
+            const float sc = fmaxf(fabsf(L[0][0]) + fabsf(L[0][1]) + fabsf(L[0][2]), 1e-6f);
+            ok = fabsf(L[0][3]) < 1e-3f * sc && fabsf(L[1][3]) < 1e-3f * sc && fabsf(L[2][3]) < 1e-3f * sc &&
+                 fabsf(L[3][3] - 1.0f) < 1e-2f;
+            /* D957 R5: one bad frame (a stale snapshot) must not disable the
+             * feature for the run; give up only after 8 failed checks. */
+            if (ok || ++s_pcam_fail >= 8 || s_pcam_fail == 1) {
+                sysLogPrintf(LOG_NOTE, "D954 prop camera: convention check %s (R*P^-1 last column %.4g %.4g %.4g %.4g)",
+                             ok ? "ok" : (s_pcam_fail >= 8 ? "FAILED -> disabled" : "failed, will retry"),
+                             L[0][3], L[1][3], L[2][3], L[3][3]);
+            }
+            if (!ok && s_pcam_fail >= 8) {
+                s_pcam_conv = -1;
+            }
+        } else {
+            ok = false;
+        }
+        if (ok) {
+            s_pcam_conv = 1;
+        } else {
+            return;
+        }
+    }
+    /* The room projection's in-between version, exactly as its loads get it. */
+    float Rb[4][4];
+    memcpy(Rb, R, sizeof(Rb));
+    gfx_interp_matrix(Rb, true, true);
+    if (s_interp_alpha >= 1.0f || !gfx_mat4_finite(Rb) || !memcmp(Rb, R, sizeof(Rb))) {   /* D958: NaN-blind memcmp */
+        return;   /* exact pass (or no partner): nothing to correct */
+    }
+    float tmp[4][4];
+    gfx_matrix_mul(tmp, P, Rinv);
+    gfx_matrix_mul(s_pcam_fix, tmp, Rb);
+    memcpy(s_pcam_P, P, sizeof(s_pcam_P));
+    s_pcam_armed = true;
+    s_pcam_cnt_pass++;
+    const float deg = gfx_interp_cam_offset_deg(R, Rb);
+    s_pcam_deg_sum += deg;
+    if (deg > s_pcam_deg_max) {
+        s_pcam_deg_max = deg;
+    }
+}
+
+/* gSPPerspNormalize (the gun): leave the world part, back to the exact P. */
+static void gfx_pcam_disarm(void) {
+    if (s_pcam_applied) {
+        memcpy(rsp.P_matrix, s_pcam_unfixed, sizeof(s_pcam_unfixed));
+        gfx_matrix_mul(rsp.MP_matrix, rsp.modelview_matrix_stack[rsp.modelview_matrix_stack_size - 1], rsp.P_matrix);
+        s_pcam_applied = false;
+    }
+    s_pcam_armed = false;
+}
+
+/* D955: object motion at 90+ fps. In-between passes drew every object at its
+ * tick-N pose (D578 draws modelviews exactly; D954 only moves the camera), so
+ * props and chrs stepped at the 60 Hz tick inside a 90 Hz picture. GE models
+ * are matrix-skinned: each instance's joint matrices for the tick sit in
+ * model->render_pos (dyn pool, nmtx fixed-point Mtx), loaded by the model DLs
+ * through segment 3; the camera is baked in (basemtx = camGetWorldToScreenMtxf).
+ * Identity comes from the game-thread snapshot (interpPortalObjInstances): a
+ * G_MTX MODELVIEW LOAD whose source lies in an instance's block is
+ * (Model*, joint). Blend, per joint, in camera-N space:
+ *     D   = L_{N-1}^-1 * L_N          (L_k = R_k * P_k^-1, row vectors, R = L * P)
+ *     MVb = lerp_rows(MV_{N-1} * D, MV_N, alpha)
+ * so the object takes its blended world pose, and D954's projection then
+ * carries the blended camera. A group (a chr, its held weapons and hat) blends
+ * or stays exact as a whole. Exact for: a room-origin change (every MV is
+ * relative to current_model_pos, which jumps at a room change), a missing or
+ * non-consecutive previous frame, a model whose file changed, a joint that
+ * moved further than a tick plausibly allows (teleport, respawn), split-screen
+ * and anything outside the D954 window (effects, gun, HUD). A previous pose is
+ * only kept for instances whose matrices this frame's DL actually loaded (an
+ * on-screen-list entry that was not drawn has a stale render_pos).
+ * GE_INTERPOBJ_OFF=1 disables it (counters still run). */
+struct ObjKey {
+    const void* model;
+    const void* modelobj;
+    bool operator==(const ObjKey& o) const { return model == o.model && modelobj == o.modelobj; }
+};
+struct ObjKeyHash {
+    size_t operator()(const ObjKey& k) const { return std::hash<const void*>()(k.model) ^ (std::hash<const void*>()(k.modelobj) << 1); }
+};
+struct ObjPose {
+    std::vector<InterpMtx> m;       /* decoded joint matrices of the tick */
+    float pos[3];
+};
+struct ObjInst {
+    uintptr_t lo, hi;               /* render_pos block */
+    int nmtx, group, type, rigid;
+    ObjKey key;
+    bool hit;                       /* a load of this frame's DL used it */
+    bool blend;                     /* this frame: blend (pair + gate + group ok) */
+    std::vector<InterpMtx> cur, a;  /* tick N; tick N-1 rebased by D */
+    std::vector<InterpMtx> out;     /* this pass's blended matrices */
+    float pos[3];
+    float alpha_out;                /* alpha `out` was built for */
+};
+static std::vector<ObjInst> s_obj;               /* this frame, sorted by lo */
+static std::unordered_map<ObjKey, ObjPose, ObjKeyHash> s_obj_prev;
+static float s_obj_Lprev[4][4];
+static float s_obj_origin_prev[3];
+static unsigned s_obj_serial_prev = 0;
+static bool s_obj_have_prev = false;
+static bool s_obj_frame = false;                 /* s_obj holds this frame */
+static unsigned s_obj_cnt_frames = 0, s_obj_cnt_noprev = 0, s_obj_cnt_origin = 0, s_obj_cnt_inst = 0,
+                s_obj_cnt_grp_blend = 0, s_obj_cnt_grp_exact = 0, s_obj_cnt_loads = 0, s_obj_cnt_loads_blend = 0,
+                s_obj_cnt_unkeyed = 0, s_obj_cnt_gate = 0, s_obj_cnt_static = 0, s_obj_cnt_overlap = 0;
+static float s_obj_res_sum = 0.0f, s_obj_res_max = 0.0f, s_obj_step_max = 0.0f;
+
+static bool interp_obj_off(void) {
+    static int off = -1;
+    if (off < 0) {
+        off = getenv("GE_INTERPOBJ_OFF") != nullptr ? 1 : 0;
+    }
+    return off == 1;
+}
+
+/* Could a (rebased) and b be one joint one tick apart? World units; a tank
+ * or the train moves a few tens of units per tick, a teleport hundreds. */
+static bool gfx_obj_plausible(const float a[4][4], const float b[4][4], float* stepOut) {
+    float dt = 0.0f;
+    for (int j = 0; j < 3; j++) {
+        dt += (a[3][j] - b[3][j]) * (a[3][j] - b[3][j]);
+    }
+    dt = sqrtf(dt);
+    *stepOut = dt;
+    /* D957 R3: written so a NaN fails every test (NaN compares false). */
+    if (!(dt <= GE_ENVF("GE_INTERPOBJ_STEP", 120.0f))) {
+        *stepOut = 0.0f;
+        return false;
+    }
+    for (int i = 0; i < 3; i++) {
+        float la = 0.0f, lb = 0.0f, d = 0.0f;
+        for (int j = 0; j < 3; j++) {
+            la += a[i][j] * a[i][j];
+            lb += b[i][j] * b[i][j];
+            d += a[i][j] * b[i][j];
+        }
+        if (!(la >= 1e-12f) || !(lb >= 1e-12f)) {
+            return false;
+        }
+        const float r = sqrtf(la / lb);
+        if (!(r >= 0.8f && r <= 1.25f && d / sqrtf(la * lb) >= 0.82f)) {   /* ~35 deg, scale jump */
+            return false;
+        }
+    }
+    return true;
+}
+
+/* Start of a game frame (before its passes): read the snapshot and this
+ * tick's matrices, pair with the previous frame, decide per group. */
+static void gfx_obj_frame_begin(void) {
+    s_obj.clear();
+    s_obj_frame = false;
+    if (interp_obj_off()) {   /* D956: the kill switch must not read render_pos either */
+        s_obj_have_prev = false;
+        return;
+    }
+    const IpObjInst* in = nullptr;
+    float origin[3];
+    unsigned serial = 0;
+    const int n = interpPortalObjInstances(&in, origin, &serial);
+    int32_t pw[16], rw[16];
+    float P[4][4], R[4][4], Pinv[4][4], L[4][4];
+    if (n <= 0 || !interpPortalCamMatrices(pw, rw)) {
+        s_obj_have_prev = false;
+        return;
+    }
+    gfx_decode_mtx_words(pw, P);
+    gfx_decode_mtx_words(rw, R);
+    if (!gfx_mat4_inverse(P, Pinv)) {
+        s_obj_have_prev = false;
+        return;
+    }
+    gfx_matrix_mul(L, R, Pinv);
+    if (!gfx_mat4_finite(L)) {   /* D957 R4 */
+        s_obj_have_prev = false;
+        return;
+    }
+    s_obj_cnt_frames++;
+    s_obj.resize(n);
+    for (int i = 0; i < n; i++) {
+        ObjInst& o = s_obj[i];
+        o.lo = (uintptr_t)in[i].render_pos;
+        o.hi = o.lo + (uintptr_t)in[i].nmtx * 64u;
+        o.nmtx = in[i].nmtx;
+        o.group = in[i].group;
+        o.type = in[i].type;
+        o.rigid = in[i].rigid;
+        o.key = ObjKey{ in[i].model, in[i].modelobj };
+        o.hit = false;
+        o.blend = false;
+        o.alpha_out = -1.0f;
+        memcpy(o.pos, in[i].pos, sizeof(o.pos));
+        o.cur.resize(o.nmtx);
+        for (int j = 0; j < o.nmtx; j++) {
+            gfx_decode_mtx_words((const int32_t*)(o.lo + (uintptr_t)j * 64u), o.cur[j].m);
+        }
+    }
+    std::sort(s_obj.begin(), s_obj.end(), [](const ObjInst& x, const ObjInst& y) { return x.lo < y.lo; });
+    /* D957 R3: gfx_obj_find assumes disjoint blocks. A stale render_pos that
+     * passed the game-side range test can overlap a real instance's block;
+     * neither can be trusted, so neither is matched (their loads draw exact). */
+    {
+        uintptr_t maxHi = 0;
+        ObjInst* owner = nullptr;
+        for (ObjInst& o : s_obj) {
+            const uintptr_t origHi = o.hi;
+            if (owner != nullptr && o.lo < maxHi) {
+                o.hi = o.lo;
+                owner->hi = owner->lo;
+                s_obj_cnt_overlap++;
+            }
+            if (origHi > maxHi) {
+                maxHi = origHi;
+                owner = &o;
+            }
+        }
+    }
+    s_obj_cnt_inst += (unsigned)n;
+    s_obj_frame = true;
+
+    const bool sameOrigin = s_obj_have_prev && !memcmp(origin, s_obj_origin_prev, sizeof(origin));
+    const bool consecutive = s_obj_have_prev && serial == s_obj_serial_prev + 1;
+    float D[4][4], Lpinv[4][4];
+    bool haveD = consecutive && sameOrigin && gfx_mat4_inverse(s_obj_Lprev, Lpinv);
+    if (haveD) {
+        gfx_matrix_mul(D, Lpinv, L);
+    }
+    if (!consecutive) {
+        s_obj_cnt_noprev++;
+    } else if (!sameOrigin) {
+        s_obj_cnt_origin++;
+    }
+    /* Pair + gate per instance; a group is exact if any member fails. */
+    std::unordered_map<int, bool> grpOk;
+    for (ObjInst& o : s_obj) {
+        bool ok = false;
+        if (haveD) {
+            auto it = s_obj_prev.find(o.key);
+            if (it != s_obj_prev.end() && (int)it->second.m.size() == o.nmtx) {
+                ok = true;
+                o.a.resize(o.nmtx);
+                const bool still = o.rigid && !memcmp(it->second.pos, o.pos, sizeof(o.pos));
+                for (int j = 0; j < o.nmtx; j++) {
+                    gfx_matrix_mul(o.a[j].m, it->second.m[j].m, D);
+                    float step;
+                    if (!gfx_obj_plausible(o.a[j].m, o.cur[j].m, &step)) {
+                        ok = false;
+                        s_obj_cnt_gate++;
+                    }
+                    if (step > s_obj_step_max) {
+                        s_obj_step_max = step;
+                    }
+                    if (still) {
+                        /* Stage 0 check: an object that did not move must
+                         * land exactly on itself after the rebase. */
+                        float res = 0.0f, sc = 1.0f;
+                        for (int c = 0; c < 3; c++) {
+                            sc = fmaxf(sc, fabsf(o.cur[j].m[3][c]));
+                        }
+                        for (int r = 0; r < 4; r++) {
+                            for (int c = 0; c < 3; c++) {
+                                const float e = fabsf(o.a[j].m[r][c] - o.cur[j].m[r][c]) / (r == 3 ? sc : 1.0f);
+                                res = fmaxf(res, e);
+                            }
+                        }
+                        s_obj_res_sum += res;
+                        s_obj_cnt_static++;
+                        if (res > s_obj_res_max) {
+                            s_obj_res_max = res;
+                        }
+                    }
+                }
+            }
+        }
+        auto g = grpOk.find(o.group);
+        if (g == grpOk.end()) {
+            grpOk[o.group] = ok;
+        } else if (!ok) {
+            g->second = false;
+        }
+    }
+    for (ObjInst& o : s_obj) {
+        o.blend = grpOk[o.group] && !interp_obj_off();
+    }
+    for (auto& g : grpOk) {
+        if (g.second) {
+            s_obj_cnt_grp_blend++;
+        } else {
+            s_obj_cnt_grp_exact++;
+        }
+    }
+    memcpy(s_obj_Lprev, L, sizeof(L));   /* committed at frame end */
+    memcpy(s_obj_origin_prev, origin, sizeof(origin));
+    s_obj_serial_prev = serial;
+}
+
+/* End of a game frame: this frame's drawn instances become the previous. */
+static void gfx_obj_frame_end(void) {
+    if (!s_obj_frame) {
+        s_obj_prev.clear();
+        s_obj_have_prev = false;
+        return;
+    }
+    s_obj_prev.clear();
+    for (ObjInst& o : s_obj) {
+        if (!o.hit) {
+            continue;
+        }
+        ObjPose& p = s_obj_prev[o.key];
+        p.m.swap(o.cur);
+        memcpy(p.pos, o.pos, sizeof(p.pos));
+    }
+    s_obj_have_prev = true;
+    s_obj_frame = false;
+}
+
+/* A MODELVIEW LOAD from `addr`: the instance + joint it belongs to, or null. */
+static ObjInst* gfx_obj_find(uintptr_t addr, int* joint) {
+    if (s_obj.empty()) {
+        return nullptr;
+    }
+    size_t lo = 0, hi = s_obj.size();
+    while (lo < hi) {
+        const size_t mid = (lo + hi) / 2;
+        if (s_obj[mid].lo <= addr) {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    if (lo == 0) {
+        return nullptr;
+    }
+    ObjInst& o = s_obj[lo - 1];
+    if (addr >= o.hi || ((addr - o.lo) & 63u) != 0) {
+        return nullptr;
+    }
+    *joint = (int)((addr - o.lo) / 64u);
+    return &o;
+}
+
+/* The blended joint for this pass (built once per instance per pass alpha). */
+static const float (*gfx_obj_blended(ObjInst& o, int joint))[4] {
+    const float t = s_interp_alpha;
+    if (o.alpha_out != t) {
+        o.out.resize(o.nmtx);
+        for (int k = 0; k < o.nmtx; k++) {
+            const float (*a)[4] = o.a[k].m;
+            const float (*b)[4] = o.cur[k].m;
+            float (*m)[4] = o.out[k].m;
+            for (int i = 0; i < 4; i++) {
+                float la = 0, lb = 0, lr = 0;
+                for (int j = 0; j < 4; j++) {
+                    m[i][j] = a[i][j] + (b[i][j] - a[i][j]) * t;
+                    if (j < 3) {
+                        la += a[i][j] * a[i][j];
+                        lb += b[i][j] * b[i][j];
+                        lr += m[i][j] * m[i][j];
+                    }
+                }
+                if (i < 3 && lr > 1e-12f) {   /* keep the blended basis length (no cos/2 shrink) */
+                    const float want = sqrtf(la) + (sqrtf(lb) - sqrtf(la)) * t;
+                    const float k2 = want / sqrtf(lr);
+                    for (int j = 0; j < 3; j++) {
+                        m[i][j] *= k2;
+                    }
+                }
+            }
+        }
+        o.alpha_out = t;
+    }
+    return o.out[joint].m;
 }
 
 static void gfx_sp_matrix(uint8_t parameters, const int32_t* addr) {
@@ -2742,26 +3554,50 @@ static void gfx_sp_matrix(uint8_t parameters, const int32_t* addr) {
          * the source is an Mtxf, copy it straight in. */
         memcpy(matrix, addr, sizeof(matrix));
     } else
-#ifndef GBI_FLOATS
-    // Original GBI where fixed point matrices are used
-    for (int i = 0; i < 4; i++) {
-        for (int j = 0; j < 4; j += 2) {
-            int32_t int_part = addr[i * 2 + j / 2];
-            uint32_t frac_part = addr[8 + i * 2 + j / 2];
-            matrix[i][j] = (int32_t)((int_part & 0xffff0000) | (frac_part >> 16)) / 65536.0f;
-            matrix[i][j + 1] = (int32_t)((int_part << 16) | (frac_part & 0xffff)) / 65536.0f;
+    gfx_decode_mtx_words((const int32_t*)addr, matrix);   /* D957 Q1: one decode (fixed point or GBI_FLOATS) */
+
+    /* D954: a plain-perspective load inside the world part of a blend pass. */
+    const bool pcam = s_pcam_armed && !addr_bad && (parameters & G_MTX_PROJECTION) && (parameters & G_MTX_LOAD) &&
+                      !memcmp(matrix, s_pcam_P, sizeof(matrix));
+
+    if (s_interp_mode != INTERP_OFF && !addr_bad) {   /* D578 */
+        gfx_interp_matrix(matrix, (parameters & G_MTX_PROJECTION) != 0, (parameters & G_MTX_LOAD) != 0);
+    }
+
+    /* D955: an object joint (see gfx_obj_frame_begin). */
+    if (s_obj_frame && !addr_bad && !(parameters & G_MTX_PROJECTION) && (parameters & G_MTX_LOAD)) {
+        int joint;
+        ObjInst* o = gfx_obj_find((uintptr_t)addr, &joint);
+        if (o != nullptr) {
+            o->hit = true;
+            /* Only under the props' corrected plain perspective: a destroyed
+             * object is drawn under the room projection with world-space
+             * matrices (propobj.c objRender), where the camera rebase would be
+             * wrong -- exact there. */
+            if (s_pcam_armed && s_pcam_applied) {
+                s_obj_cnt_loads++;
+                if (o->blend) {
+                    memcpy(matrix, gfx_obj_blended(*o, joint), sizeof(matrix));
+                    s_obj_cnt_loads_blend++;
+                }
+            }
+        } else if (s_pcam_armed) {
+            s_obj_cnt_unkeyed++;
         }
     }
-#else
-    // For a modified GBI where fixed point values are replaced with floats
-    memcpy(matrix, addr, sizeof(matrix));
-#endif
 
     if (s_interp_mode != INTERP_OFF && !addr_bad) {   /* D578 */
         gfx_interp_matrix(matrix, (parameters & G_MTX_PROJECTION) != 0, (parameters & G_MTX_LOAD) != 0);
     }
 
     if (parameters & G_MTX_PROJECTION) {
+        s_pcam_applied = false;
+        if (pcam) {
+            memcpy(s_pcam_unfixed, matrix, sizeof(matrix));
+            memcpy(matrix, s_pcam_fix, sizeof(matrix));
+            s_pcam_applied = true;
+            s_pcam_cnt_load++;
+        }
         if (parameters & G_MTX_LOAD) {
             memcpy(rsp.P_matrix, matrix, sizeof(matrix));
         } else {
@@ -3629,7 +4465,7 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
          * both faces of Cradle's translucent two-faced catwalk walls (maintainer
          * Deck A/B: "oldcull" fixed it). */
         bool hcull = any_w_neg;
-        if (!any_w_neg || hcull) {
+        {   /* D957 Q15: was `if (!any_w_neg || hcull)`, always true */
             float dx1, dy1, dx2, dy2, cross;
             if (hcull) {
                 dx1 = dy1 = dx2 = dy2 = 0.0f;
@@ -3749,6 +4585,22 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
     }
     if (use_blur) {
         cc_options |= (uint64_t)SHADER_OPT_BLUR;
+    }
+    /* D958: a cut-out (CVG_X_ALPHA) pass that writes depth must not leave
+     * half-transparent pixels in the depth buffer: where two billboards (the
+     * Surface trees) overlap, the nearer one's faint fringe/mip pixels wrote
+     * depth but showed almost nothing, so the farther one was cut by an
+     * invisible strip. Keep texels >= 0.5 as opaque, discard the rest.
+     * GE_TEXEDGE_ZOPAQUE=0 restores the D266 behaviour for A/B. */
+    {
+        static int zo = -1;
+        if (zo < 0) {
+            const char* e = getenv("GE_TEXEDGE_ZOPAQUE");
+            zo = (e != nullptr && e[0] == '0') ? 0 : 1;
+        }
+        if (zo && texture_edge && depth_update && depth_test && !use_noise) {
+            cc_options |= (uint64_t)SHADER_OPT_ZUPD_EDGE;
+        }
     }
 
     // If we are not using alpha, clear the alpha components of the combiner as they have no effect
@@ -3894,9 +4746,11 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
                 bool sampler_mips = rdp.tex_lod || rendering_state.textures[i]->second.sampler_mips;
                 if (linear_filter != rendering_state.textures[i]->second.linear_filter ||
                     cms != rendering_state.textures[i]->second.cms || cmt != rendering_state.textures[i]->second.cmt ||
-                    sampler_mips != rendering_state.textures[i]->second.sampler_mips) {
+                    sampler_mips != rendering_state.textures[i]->second.sampler_mips ||
+                    rendering_state.textures[i]->second.sampler_gen != s_sampler_gen) {
                     gfx_flush();
                     gfx_rapi->set_sampler_parameters(i, linear_filter, cms, cmt, sampler_mips);
+                    rendering_state.textures[i]->second.sampler_gen = s_sampler_gen;
                     rendering_state.textures[i]->second.linear_filter = linear_filter;
                     rendering_state.textures[i]->second.cms = cms;
                     rendering_state.textures[i]->second.cmt = cmt;
@@ -3996,7 +4850,7 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
                      * G_LIGHTING before drawing these particle billboards -
                      * it relies on whatever last set it. If lighting is ON
                      * here, cn[]'s authored RGBA tint is misread as a normal
-                     * vector (gfx_pc.cpp:1301-1346) and SHADE becomes a
+                     * vector (the D-label comment above this block) and SHADE becomes a
                      * scene-light color instead of red/orange, which would
                      * explain a state-dependent purple/blue that a synthetic
                      * scripted repro (M-90) might not reproduce. */
@@ -4713,6 +5567,12 @@ static void gfx_sp_moveword(uint8_t index, uint16_t offset, uintptr_t data) {
             rsp.fog_mul = (int16_t)(data >> 16);
             rsp.fog_offset = (int16_t)data;
             break;
+        case G_MW_PERSPNORM:
+            if (s_pcam_armed || s_pcam_applied) {
+                s_pcam_cnt_gun++;
+                gfx_pcam_disarm();   /* D954: the first-person gun follows */
+            }
+            break;
         case G_MW_SEGMENT: {
             // GE registers segment bases as OS_K0_TO_PHYSICAL(ptr); store the
             // live host pointer so seg_addr() resolves seg+offset correctly.
@@ -4725,6 +5585,9 @@ static void gfx_sp_moveword(uint8_t index, uint16_t offset, uintptr_t data) {
                 v = (uintptr_t)portN64ToHost((u32)v);
             }
             segmentPointers[(offset >> 2) & 0xff] = v;
+            if (((offset >> 2) & 0xff) == 15 && s_interp_mode == INTERP_BLEND) {
+                gfx_pcam_arm();   /* D954: SPSEGMENT_BG_DL = bgLevelRender, the world part begins */
+            }
             if (((offset >> 2) & 0xff) == 14) {
                 s_interp_seg14 = (uint32_t)data;
                 if (s_interp_mode != INTERP_OFF) {
@@ -5413,6 +6276,70 @@ static void gfx_dp_set_other_mode(uint32_t h, uint32_t l) {
     rdp.other_mode_l = l;
 }
 
+/* D955 (sky): the sky and sky water are pre-projected on the CPU for camera N
+ * (sky.c: clip-space (ndcX*w, ndcY*w, 0, w) through G_FLOATVTX_EXT), so on an
+ * in-between present they stayed at camera N while the world took the
+ * blended camera: the horizon shuddered against buildings while turning. Per
+ * blend pass the camera-space delta C = L_N^-1 * L_b = P * R^-1 * Rb * P^-1
+ * (R = the frame's room projection, Rb = its blend, paired and blended as the
+ * projection loads are; P = the plain perspective the sky was projected with)
+ * is applied to each sky vertex: rebuild its view point (x_c/sx, y_c/sy, -w),
+ * rotate by C's 3x3 (the sky is at infinity: no translation), re-project.
+ * S/T are plane coordinates and stay as they are. */
+static int s_sky_state = 0;          /* per pass: 0 unknown, 1 apply, -1 none */
+static float s_sky_C[3][3], s_sky_sx = 1.0f, s_sky_sy = 1.0f;
+static unsigned s_sky_cnt_pass = 0;
+
+static void gfx_sky_prepare(void) {
+    s_sky_state = -1;
+    if (s_interp_mode != INTERP_BLEND || s_interp_alpha >= 1.0f || interp_propcam_off() || s_pcam_conv < 0) {
+        return;
+    }
+    int32_t pw[16], rw[16];
+    if (!interpPortalCamMatrices(pw, rw)) {
+        return;
+    }
+    float P[4][4], R[4][4], Pinv[4][4], Rinv[4][4];
+    gfx_decode_mtx_words(pw, P);
+    gfx_decode_mtx_words(rw, R);
+    auto it = s_interp_prev.find(gfx_interp_key(0, true));
+    if (it == s_interp_prev.end() || it->second.empty() || !gfx_mat4_inverse(P, Pinv) || !gfx_mat4_inverse(R, Rinv) ||
+        fabsf(P[0][0]) < 1e-6f || fabsf(P[1][1]) < 1e-6f) {
+        return;
+    }
+    const InterpMtx* best = nullptr;
+    float bestd = 0.0f;
+    for (const InterpMtx& c : it->second) {
+        const float d = gfx_interp_dist(c.m, R);
+        if (!best || d < bestd) {
+            best = &c;
+            bestd = d;
+        }
+    }
+    if (!best || !gfx_interp_plausible(best->m, R, true)) {
+        return;
+    }
+    float Rb[4][4], t1[4][4], t2[4][4], C[4][4];
+    const float t = s_interp_alpha;
+    for (int i = 0; i < 4; i++) {
+        for (int j = 0; j < 4; j++) {
+            Rb[i][j] = best->m[i][j] + (R[i][j] - best->m[i][j]) * t;
+        }
+    }
+    gfx_matrix_mul(t1, P, Rinv);
+    gfx_matrix_mul(t2, t1, Rb);
+    gfx_matrix_mul(C, t2, Pinv);
+    for (int i = 0; i < 3; i++) {
+        for (int j = 0; j < 3; j++) {
+            s_sky_C[i][j] = C[i][j];
+        }
+    }
+    s_sky_sx = P[0][0];
+    s_sky_sy = P[1][1];
+    s_sky_state = 1;
+    s_sky_cnt_pass++;
+}
+
 /* D245 (M-201): G_FLOATVTX_EXT loader -- gfx_sp_vertex for pre-transformed
  * clip-space float vertices with float S/T (see port/include/floatvtx.h).
  * Only the unlit, unfogged path the sky/water fans use is supported. */
@@ -5423,8 +6350,23 @@ static void gfx_sp_vertex_float(size_t n_vertices, size_t dest_index, const Port
     for (size_t i = 0; i < n_vertices; i++, dest_index++) {
         const PortFloatVtx* v = &vertices[i];
         struct LoadedVertex* d = &rsp.loaded_vertices[dest_index];
-        float x = gfx_adjust_x_for_aspect_ratio(v->x, v->w);
-        float y = v->y, z = v->z, w = v->w;
+        float vx = v->x, vy = v->y, vw = v->w;
+        if (s_sky_state == 0) {
+            gfx_sky_prepare();   /* D955 (sky) */
+        }
+        if (s_sky_state > 0 && vw > 1e-6f) {
+            const float px = vx / s_sky_sx, py = vy / s_sky_sy, pz = -vw;
+            const float qx = px * s_sky_C[0][0] + py * s_sky_C[1][0] + pz * s_sky_C[2][0];
+            const float qy = px * s_sky_C[0][1] + py * s_sky_C[1][1] + pz * s_sky_C[2][1];
+            const float qz = px * s_sky_C[0][2] + py * s_sky_C[1][2] + pz * s_sky_C[2][2];
+            if (qz < -1e-6f) {
+                vx = qx * s_sky_sx;
+                vy = qy * s_sky_sy;
+                vw = -qz;
+            }
+        }
+        float x = gfx_adjust_x_for_aspect_ratio(vx, vw);
+        float y = vy, z = v->z, w = vw;
         d->u = v->s * (float)rsp.texture_scaling_factor.s / 65536.0f;
         d->v = v->t * (float)rsp.texture_scaling_factor.t / 65536.0f;
         d->color.r = v->r;
@@ -6086,7 +7028,7 @@ static void gfx_frame_body(Gfx* commands, bool emit_overlay, Gfx** overlay_io, u
      * a 16:9 TV shows black around 4:3 video), so clear those to black --
      * otherwise a blanket no-clear leaks stale game pixels into the bars (the
      * file-select regression). Depth is not cleared here either: the game emits
-     * G_CLEAR_DEPTH_EXT when it needs a depth reset (line 5536), exactly as on
+     * G_CLEAR_DEPTH_EXT when it needs a depth reset (see gfx_dp_set_scissor), exactly as on
      * N64, and the original port cleared color-only.
      */
     {
@@ -6239,6 +7181,10 @@ extern "C" void gfx_run(Gfx* commands) {
 }
 
 extern "C" void gfx_end_frame(void) {
+    if (g_n64_lod) {
+        static uint32_t s_n64lod_frames = 0;
+        if (++s_n64lod_frames % 300 == 0) gfx_n64lod_summary("running");
+    }
     const uint64_t perf_t0 = gfx_perfstat_on() ? gfx_perf_now_ns() : 0;
     if (!dropped_frame) {
         gfx_rapi->finish_render();
@@ -6308,6 +7254,15 @@ extern "C" void gfx_interp_reset(void) {
     s_interp_prev.clear();
     s_interp_cur.clear();
     s_interp_mode = INTERP_OFF;
+    s_fb_engaged = false;        /* D957 Q11 */
+    s_obj_prev.clear();          /* D957 Q7: D955 pose history */
+    s_obj_have_prev = false;
+    /* D958 P10: the D954 convention-disable is a circuit breaker, not a
+     * process-lifetime latch: retry the 8-check window after a reset. */
+    if (s_pcam_conv < 0) {
+        s_pcam_conv = 0;
+    }
+    s_pcam_fail = 0;
 }
 
 /* Draw one game frame `n` times; pass i blends its matrices at alphas[i]
@@ -6376,6 +7331,8 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n, int ba
         s_interp_cnt_pre_soft++;
     }
     s_interp_turn_max = 0.0f;
+    interpPortalPassBegin(commands);   /* D955: select this frame's snapshot before the passes */
+    gfx_obj_frame_begin();
     int passes = 0;
     bool record = true;        /* D583: record this pass's raw matrices (the first drawn) */
     bool exact_all = false;    /* D583: this pass is the frame's exact image: store it in every slot */
@@ -6405,6 +7362,9 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n, int ba
         s_interp_unmatched = 0;
         s_interp_clamp_req = 0.0f;
         s_interp_rooms_pass.clear();
+        s_pcam_armed = false;   /* D954 (rsp was restored from the snapshot above) */
+        s_pcam_applied = false;
+        s_sky_state = 0;        /* D955 (sky) */
         gfx_frame_body(commands, passes == 0, &overlay, 0, &unused0, &unused1);
         s_interp_body_runs++;
         record = false;
@@ -6544,7 +7504,8 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n, int ba
             const double passUs =
                 (double)std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - tick_t0).count() /
                 (double)(i + 1);
-            if (passUs * (double)(n + 1) > 0.75 * 16667.0) {
+            const double tickUs = videoIsPal() ? 20000.0 : 16667.0;   /* D957 Q12: 50 Hz tick on PAL */
+            if (passUs * (double)(n + 1) > 0.75 * tickUs) {
                 s_interp_clamp_req = 0.0f;
                 s_interp_cnt_soft_skipped++;
             }
@@ -6611,6 +7572,22 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n, int ba
             sysLogPrintf(LOG_NOTE, "D583 projection memo: %u repeat loads, %u where the pairing gave a different camera",
                          s_interp_pmemo_hit, s_interp_pmemo_diff);
             s_interp_pmemo_hit = s_interp_pmemo_diff = 0;
+            sysLogPrintf(LOG_NOTE, "D954 prop camera: %u passes corrected, %u prop projection loads, prop-vs-room camera offset removed: mean %.2f max %.2f deg, %u passes without a snapshot, %u ended at the gun",
+                         s_pcam_cnt_pass, s_pcam_cnt_load, s_pcam_cnt_pass ? s_pcam_deg_sum / (float)s_pcam_cnt_pass : 0.0f,
+                         s_pcam_deg_max, s_pcam_cnt_nosnap, s_pcam_cnt_gun);
+            s_pcam_cnt_pass = s_pcam_cnt_load = s_pcam_cnt_nosnap = s_pcam_cnt_gun = 0;
+            sysLogPrintf(LOG_NOTE, "D955 obj%s: %u frames (%u no prev, %u room-origin change), %u instances, groups %u blended / %u exact, joint loads %u blended of %u keyed, %u unkeyed in window, %u gate rejects, max step %.1f, static residual mean %.2g max %.2g (%u)",
+                         interp_obj_off() ? " (OFF)" : "", s_obj_cnt_frames, s_obj_cnt_noprev, s_obj_cnt_origin, s_obj_cnt_inst,
+                         s_obj_cnt_grp_blend, s_obj_cnt_grp_exact, s_obj_cnt_loads_blend, s_obj_cnt_loads, s_obj_cnt_unkeyed,
+                         s_obj_cnt_gate, s_obj_step_max, s_obj_cnt_static ? s_obj_res_sum / (float)s_obj_cnt_static : 0.0f,
+                         s_obj_res_max, s_obj_cnt_static);
+            s_obj_cnt_frames = s_obj_cnt_noprev = s_obj_cnt_origin = s_obj_cnt_inst = s_obj_cnt_grp_blend = 0;
+            s_obj_cnt_grp_exact = s_obj_cnt_loads = s_obj_cnt_loads_blend = s_obj_cnt_unkeyed = s_obj_cnt_gate = 0;
+            s_obj_cnt_static = 0;
+            sysLogPrintf(LOG_NOTE, "D955 sky: %u passes re-projected", s_sky_cnt_pass);
+            s_sky_cnt_pass = 0;
+            s_obj_res_sum = s_obj_res_max = s_obj_step_max = 0.0f;
+            s_pcam_deg_sum = s_pcam_deg_max = 0.0f;
             s_interp_cnt_ip_exact = s_interp_cnt_ip_soft = s_interp_cnt_late_exact = s_interp_cnt_late_soft = 0;
             if (s_interp_hid_entering > 0) {
                 sysLogPrintf(LOG_NOTE, "D583 entering rooms hidden in in-between passes: %u", s_interp_hid_entering);
@@ -6620,6 +7597,10 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n, int ba
     }
     s_interp_mode = INTERP_OFF;
     s_interp_record = false;
+    s_pcam_armed = false;   /* D954 */
+    s_pcam_applied = false;
+    s_sky_state = -1;       /* D955 (sky): outside interpolation, never */
+    gfx_obj_frame_end();    /* D955 */
     s_interp_prev.swap(s_interp_cur);
     s_interp_have_prev = true;
     if (s_interp_rooms_prev_valid && s_interp_rooms_pass != s_interp_rooms_prev) {
@@ -6652,7 +7633,7 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n, int ba
         }
     }
     {
-        const float softDeg = GE_ENVF("GE_INTERPFALLBACK_DEG", 1.5f);
+        const float softDeg = GE_ENVF("GE_INTERPFALLBACK_DEG", INTERP_SOFT_DEG_DEFAULT);
         s_interp_next_req = s_interp_turn_max > softDeg ? softDeg / s_interp_turn_max : 1.0f;
     }
     s_interp_hid_n = 0;
@@ -6679,7 +7660,7 @@ extern "C" void gfx_interp_present(int slot, int vsync) {
      * PC VRR fix relied on it). */
     static int s_gamescope = -1;
     if (s_gamescope < 0) {
-        s_gamescope = getenv("GAMESCOPE_WAYLAND_DISPLAY") != NULL || getenv("SteamDeck") != NULL;
+        s_gamescope = videoIsGamescope();   /* D957 Q18: one detection, in video.c */
     }
     if (vsync && !s_gamescope) {
         gfx_opengl_interp_sync();
@@ -6712,15 +7693,29 @@ extern "C" void gfx_set_mipmap_filter(enum MipmapFilteringMode mode) {
     gfx_rapi->set_mipmap_filter(mode);
 }
 
+/* D963: the texture-filter option sets both modes; one reset, not two. */
+extern "C" void gfx_set_texture_filters(enum FilteringMode mode, enum MipmapFilteringMode mip) {
+    reset_texture_state();
+    gfx_rapi->set_texture_filter(mode);
+    gfx_rapi->set_mipmap_filter(mip);
+}
+
 extern "C" void gfx_set_fix_mip_textures(int on) { g_fix_mip_textures = !!on; }
 
 extern "C" void gfx_set_detail_base_tile(int on) { g_detail_base_tile = !!on; }
+
+extern "C" void gfx_set_n64_lod(int on) { g_n64_lod = !!on; }
 
 /* D212: expose the (already-implemented) rendering-API anisotropy hook to the
  * port layer. Clamp to [1, GL max] so a stale ini value can't feed an invalid
  * GL_TEXTURE_MAX_ANISOTROPY. 1 = isotropic (driver default). */
 extern "C" void gfx_set_anisotropy_level(int level) {
-    reset_texture_state();
+    /* D963: anisotropy is sampler state only (no shader or texel depends on
+     * it). It used to run reset_texture_state() -- the whole texture cache and
+     * every shader rebuilt on each F10 slider step. Now cached textures pick
+     * the new level up through set_sampler_parameters on their next bind. */
+    gfx_flush();
+    ++s_sampler_gen;
     int max = gfx_rapi->get_max_anisotropy_level ? gfx_rapi->get_max_anisotropy_level() : 1;
     if (max < 1) max = 1;
     if (level < 1) level = 1;

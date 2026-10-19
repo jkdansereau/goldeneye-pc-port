@@ -9,7 +9,6 @@ D59-D68,RESOLVED,"intro render: blood-RLE clobber, DMA validate, OSMesgQueue, HE
 D70-D74,RESOLVED,"intro-logo pixels: C-array bswap, UV path, sinf/cosf DVAL(), texture-import truncation",resolved
 D75,FIXED,front-end 3D model transforms (D77 audio split out below —,FIXED 2026-10-02 (branch fix/fidelity-gaps; by-eye check owed):
 D76 · D164,FIXED,Legal screen only draws line 1 —,"FIXED — this row and the ## D164 entry below were stale; the proposed one-line #ifdef PORT fix was actually committed 8dfc578f4 (2026-08-31), well before this correction (2026-09-18)."
-D159,FIXED,"front-end wallet-Bond photo ""interlaced""/combed (RC1 / D149) —",FIXED (#ifdef PORT no-op the swap in image.c)
 D161,FIXED,Depot (-level_30) ceiling = bright-blue speckle + radial rays (B2).,FIXED (port/fast3d/gfx_pc.cpp)
 D165 · D166,FIXED,"Input-layer polish (M-31, port-only):",FIXED
 D180 · D181,FIXED,Native-PC input pass (QoL run):,FIXED (2026-09-26 bookkeeping:
@@ -38,8 +37,6 @@ D227,FIXED,Sky renders as two independently-moving halves —,"FIXED (M-100b, PR
 D229,FIXED,"IsWater-level water renders green, pulses blue<->green (M-101; Frigate -level_26).","FIXED (port-layer) — ZLIB+CI8 water image now imports via the CI8 palette path (gfx_pc.cpp); Frigate verified live (""looks better""); sweep + Surface 2 by-eye still owed."
 D230,FIXED,In-level music quality:,"FIXED (M-121, v0.2.0) —"
 D231,CLOSED,"QoL batch: mute-on-focus-loss + screenshot-hotkey productization (M-105, roadmap Tier 3, port-only).","CLOSED — PARKED/DEPRIORITIZED (user, 2026-09-25)."
-D233,FIXED,All levels (intermittent):,"FIXED (port/fast3d/gfx_pc.cpp, gfx_sp_tri1) —…"
-D234,FIXED,"Dam: guard towers along the dam structure invisible except the first one (M-106, user QA report).",VISUALLY VERIFIED FIXED (M-108) —…
 D244,OPEN,Self-hosted CI runner link failure:,"OPEN, not yet fixed. Next…"
 D228,FIXED,AK47 white missing-texture patches after D217's texpool fix —,"FIXED (port/fast3d/gfx_pc.cpp, palette_to_rgba32) —"
 D204,FIXED,PC audio ran ~2 % below real time permanently (AI feedback loop's 3 ms setpoint vs PC jitter).,"FIXED (port/src/audio.c, port/src/libultra.c, port/include/audio.h) —"
@@ -67,6 +64,7 @@ D179,FIXED,Packaged build crashes after the logos —,"Diagnosed, not fixed —"
 D180,FIXED,"Native-PC input pass (M-XX QoL run, qol/native-pc-input-menu, port-only).",FIXED (2026-09-26 bookkeeping:
 D181,FIXED,Game.ScreenShakeIntensity —,FIXED (2026-09-26 bookkeeping:
 D184,FIXED,F10 port-layer options overlay —,FIXED (2026-09-26 bookkeeping:
+D185,RESOLVED,A fresh d69_emit.py run produced a game-crashing data/pccg-<region>/ (M-38) —,RESOLVED (M-38: prepare-assets.py runs d43 + d69 + d88)
 D211,FIXED,"PC FOV slider — Video.FovScale (M-83 QoL wave, port-only, WIDESCREEN-FOV-PLAN.md Phase 4).",FIXED (2026-09-26 bookkeeping:
 D212,FIXED,Anisotropic-filtering config wiring —,FIXED (2026-09-26 bookkeeping:
 D213,FIXED,On-screen FPS readout —,FIXED (2026-09-26 bookkeeping:
@@ -130,8 +128,11 @@ D153,RESOLVED,"-level_09 frame ~900–1400 0xc0000005 = D117/D134 load flakiness
 D151,FIXED,Watch data all blank —,"FIXED (src/bondtypes.h, #ifdef PORT —…"
 D130,RESOLVED,"crash class C2 (Facility -level_34, Runway -level_35):",resolved — stage all 6 N64 fields in a local f[6] before writing any.
 D164,FIXED,"Disclaimer / legal screen only draws the first line (D76 root cause, M-31).",FIXED — corrected 2026-09-18:
+D159,FIXED,"Front-end wallet-Bond photo (and other large front-end I4/I8/IA8 textures) render ""interlaced"" / combed (M-31, user bug RC1 / D149).","FIXED (src/game/image.c, #ifdef PORT early-return in texSwapAltRowBytes —…"
 D165,FIXED,"Front-end menu cursor doesn't feel like a mouse pointer (M-31, user bug B5 follow-up).","FIXED (port/src/input.c; Input.MenuPointerMode, Input.HipfirePitchSpeed added)."
 D166,FIXED,Hipfire mouse pitch is digital while yaw is analog —,FIXED (port/src/input.c).…
+D233,FIXED,All levels (intermittent):,"FIXED + VISUALLY VERIFIED (M-107 fix, M-108 verify)."
+D234,FIXED,"Dam: guard towers along the dam structure invisible except the first one (M-106, user QA report).","VISUALLY VERIFIED FIXED (M-108), mechanism unexplained."
 D235,CLOSED,Wrong textures load after dying/restarting a level —,"CLOSED (user, 2026-09-26:"
 D236,CLOSED,"Surface 1: 2D billboard trees render as a wall/sheet of tree texture instead of discrete camera-facing tree sprites (M-106, user QA report).","CLOSED (M-198, pass 26, 425237f9; probes stripped 0503d335):"
 D237,FIXED,"QoL ask (M-106, user QA):","FIXED (2026-09-23): category headers + 5 more settings (SkipIntro, Show FPS, pad invert/deadzone/trigger); wheel scroll already existed."
@@ -322,13 +323,15 @@ D576,FIXED,"ge007.log written next to the ini (previous run kept as ge007.prev.l
 D577,FIXED,"F10 slider labels ended in "".."" at HUD 150:",FIXED 2026-10-07 (captures HUD 100 unchanged / HUD 150 whole)
 D578,OPEN,Frame interpolation above 60 fps (Video.FpsCap 90/120/144):,BUILT 2026-10-07 (Windows:
 D579,FIXED,Issue #150: hugging a wall makes geometry vanish (N64 native widescreen does not).,"FIXED 2026-10-09 (maintainer-verified, Dam gate 16:9; golden sweep owed)"
+D580,FIXED,#153 hatCreate -> setupFindObjForReuse crash:,"FIXED 2026-10-09 (#ifdef PORT REUSE_PDTYPE, ABI/endianness, Rule-2 exception); runtime-verified 2026-10-13 across all 21 solo levels (#156 = duplicate of #153)"
+D581,FIXED,"First launch opened on the leftmost monitor, not the primary (#151) —","FIXED 2026-10-09, corrected + runtime-verified 2026-10-13 (X11 KDE; Windows confidence high, native Wayland untested)"
+D582,?,#152 v0.5.0 Linux crash in the ending credits (Cuba):,MITIGATED (langGet returns an empty string for an offset >= 64 KiB and logs D582:; in mainline since v0.6.0).
 D583,FIXED,120 fps + VSync on G-Sync/VRR:,"FIXED on PC 2026-10-09 (G-Sync OLED, maintainer by eye); Deck 90 good on most levels (per-level pass 2026-10-10); open:"
 D584,FIXED,Cradle catwalk shadow flicker at every frame rate (regression from D579).,FIXED 2026-10-10 (maintainer Deck:
+D614,OPEN,Deck Bunker fight texture-cache thrash:,"OPEN: measured, fix not shipped (2026-10-10)"
 D605,FIXED,"Issue #145 (v0.6.0): F10 ""Invert look"" never reached the look stick in the HONEY role (game styles 1.1/1.3 -- left stick looks, right stick is the digital move…",FIXED 2026-10-09 (v0.6.0 line; port-only:
 D606,FIXED,Issue #144 (v0.6.0 triage):,"FIXED 2026-10-09 (v0.6.0 line; port-only in port/src/optionsoverlay.c, src/game zero-diff; off by default so goldens stay byte-identical; smoke-verified:"
-D614,OPEN,Deck Bunker fight texture-cache thrash:,"OPEN: measured, fix not shipped (2026-10-10)"
 D407,CLOSED,Tanks cannot be boarded/exited on PC —,CLOSED (2026-09-28 bookkeeping:
-D408,FIXED,Game.SkipIntro skips the post-mission failure dossier:,FIXED 2026-09-30 (SkipIntro hook gated to first boot; live dossier check owed).
 D415,FIXED,"Shooting a light fixture does not ""kill"" its flickering light (Bunker, Caverns):",FIXED (2026-09-29 bookkeeping:
 D416,RESOLVED,"2-player split-screen crashes (issue #99, v0.3.0 4827bc8, fault addr 0xa43a0ed4, PC 0x14009e758):",RESOLVED in-harness (converter + D417 + D418 fix the 2P crash and split-screen flicker; 18/18 2P/3P/4P x 6-stage load runs clean; live pad play still owed).
 D417,RESOLVED,enum PROP unsigned on GCC:,"RESOLVED (src/bondconstants.h PROP__PORT_SIGNED = -1, D3/D142 precedent; Rule-2 review done 2026-10-06:"
@@ -441,6 +444,7 @@ D534,FIXED,Pre-release review of the 2026-10-05 local batch —,FIXED 2026-10-05
 D540,FIXED,Fog rework (Deck playtest):,FIXED 2026-10-05 (port:
 D615,?,HD texture packs (first stage) —,"IMPLEMENTED 2026-10-06 (port/src/texpack.c, port/src/pngread.c, gfx_pc.cpp import, Video.TexturePack option; A/B-verified on -level_09; default inert; stage limitations listed in the entry)."
 D616,PARTIAL,"Rice texture packs (GLideN64/RT64 ""rice""-CRC-named PNGs) map onto the port's NNNN.png texpack format via a ROM-side dumper + pack importer —",TOOLING LANDED 2026-10-06 (tools_pc/texpack/rice_dumper.py + rice_pack_import.py; the pack CRC is the GlideHQ/PD big-endian-word RiceCRC32 —
+D408,OPEN,Game.SkipIntro skips the post-mission failure dossier:,"OPEN (cosmetic, not root-caused past the handoff site)."
 D409,RESOLVED,"Mod-loader M1: PERMANENT memory bank must grow for a drop-in mod's language/text banks (rommodPermanentExtra, fixed 64 KiB; measured GF64 delta for the seven s…","RESOLVED (M1, port-only)"
 D410,RESOLVED,"Mod-loader M1: ROM file-table identity is by NAME, not position —","RESOLVED (M1, port-only)"
 D411,RESOLVED,"Mod-loader M1: out-of-range texture numbers in a mod's display lists → zero-filled placeholder instead of FATAL (piServiceDma guard, mod-active only; supersede…",RESOLVED (M1 limitation documented)
@@ -461,12 +465,68 @@ D625,?,"texpack A5: downscale-to-GL-max instead of the D615 vanilla fallback, pl
 D626,FIXED,Windows DPI awareness was never declared:,FIXED 2026-10-10 (gfx_sdl2.cpp:
 D627,FIXED,DexDrive / GameFAQs .n64 saves import directly:,"FIXED 2026-10-10 (eepimport.c + eep_convert.py dexdrive-to-pc); byte-identical to the reference extraction, malformed inputs rejected untouched; by-eye mission select owed"
 D628,RESOLVED,"The exact-CRC CI half of the GoldenEye-007-HD join is sound (256 texnums, independently re-verified), but its structural half was scored against GE_TEXDUMP cap…","CI HALF ACCEPTED 2026-10-10 (256/256 (crc,fmt,siz) agreement with the rice census, 256 distinct texnums, palette-variant collision resolved by ROM palcrc, builder resolves all 256 sources); structura…"
-D630,FIXED,HD-pack stutter in Dam:,FIXED 2026-10-10 (feat/texpack-perf):
-D631,FIXED,HD-pack picture join:,BUILT 2026-10-10 (feat/texpack-perf):
-D635,?,The HD pack's font art IS keyed by the original glyph fingerprint:,MEASURED 2026-10-10 (offline; local-model probe + correction).
+D629,OPEN,"v0.7.0 step 5: six opt-in gameplay toggles behind the Rule-2 sign-off batch (Game.NoKnockback, NoHitstun, NoDamageSound, EndlessDeathCam, BodiesStay, ExtendedM…","IMPLEMENTED 2026-10-10 (branch feat/opt-in-gameplay, Windows link green); approved batch items 1-4 + 7 of RULE2-BATCH-v070.md (item 5 shoot-through dropped, item 6 #113 cheats deferred past 1.0); by-…"
 D632,OPEN,Exit BSOD 0x119 recurred (2026-10-10) despite D344; the first minidump shows it fires in the kernel's process-exit GPU cleanup (DXGPROCESS::Destroy -> DXGCONTE…,FIX BUILT 2026-10-10 (fix/d632-exit-teardown):
+D633,FIXED,"The Original N64 preset left an HD texture pack, the mission timer and the AI wide-view on - port/src/video.c (D440 preset table), port/src/texpack.c; full ##…","FIXED 2026-10-10 (fix/preset-gaps, maintainer OK):"
 D636,FIXED,Non-CI pack textures ARE fingerprint-keyed:,FIXED 2026-10-10 (feat/texpack-fp):
 D637,?,Fingerprint fallback in the loader:,BUILT 2026-10-10 (feat/texpack-fp); C CRC == Python on 80 ROM glyphs; not run-verified (game runs on hold)
+D638,FIXED,HD-pack ammo icon cut off:,FIXED 2026-10-10 (chore/v070-agentic-batch):
+D639,OPEN,Exclusive fullscreen picked the wrong resolution:,FIX BUILT 2026-10-10 (chore/v070-agentic-batch):
+D642,FIXED,Hipfire crosshair stayed centred while turning with the mouse (#147):,FIXED 2026-10-18 (src/game hook under #ifdef PORT; build clean; live mouse feel check owed)
+D643,FIXED,Issues #145 (b)(c) / #149:,FIXED 2026-10-12 (port-only; GE_PADMAPTEST PASS; maintainer pad pass vs the #145/#149 reports; 1:1 N64-pad stick check owed when an adapter is available)
+D644,FIXED,File-select royal crest drew on an opaque dark square (#146):,"FIXED 2026-10-12 (import_texture_ia4; 1964-confirmed symptom, maintainer-verified; Win sweep unchanged)"
+D645,FIXED,"Original 1.1: F10 ""Invert look"" did not invert vertical look (#145 a):",FIXED 2026-10-12 (F10 row and watch row synced in Original; maintainer-verified)
+D646,FIXED,"F10 dropdown popup drew over the hint/tooltip panel (popup bounded by the screen edge, not the settings box) —",FIXED 2026-10-12 (ddGeom bounded to the box; maintainer-verified)
+D951,OPEN,"v0.6.0 release gate: Windows golden sweep flags are timing noise in the test, not rendering changes —",OPEN (test-side; 2026-10-13)
+D952,FIXED,"macOS: black window, no frame, when the game starts while the display is asleep (SDL3 Cocoa VSync waits forever on a CVDisplayLink that never started) —","FIXED 2026-10-13 (port-only, gfx_sdl2.cpp; Mac A/B:"
+D953,FIXED,Deck: wide Field of view feels choppier while turning —,FIXED 2026-10-13 (v0.6.0; LOD + prop fog fade/visibility follow the game FOV; maintainer Deck-confirmed)
+D954,FIXED,"Doors and guards flicker at 90 fps, not at 60:","FIXED 2026-10-13 (port-only, gfx_pc.cpp + interpportal.c; maintainer Deck-confirmed)"
+D955,FIXED,"Objects (props, doors, guards) moved at the 60 Hz tick inside a 90 Hz picture:","FIXED 2026-10-13 (port-only, gfx_pc.cpp + interpportal.c; sky pass; maintainer Deck-confirmed)"
+D956,FIXED,Crash at Surface 1 -> Bunker 1 on the Deck at 90 fps:,"FIXED 2026-10-14 (port-only, interpportal.c + gfx_pc.cpp; maintainer Deck-confirmed Surface 1 -> Bunker 1)"
+D957,OPEN,v0.6.0 code review (2026-10-14):,OPEN (ROADMAP §8)
+D958,OPEN,v0.6.0 Windows playtest:,FIX WRITTEN 2026-10-14 (port-only; maintainer replay owed)
+D959,OPEN,Stutter / haze at 120 Hz under CPU load from another program:,FIX WRITTEN 2026-10-15 (port-only; maintainer A/B owed)
+D960,FIXED,Mid-frame shader compiles on a fresh install (8-45 ms hitches while playing):,FIXED 2026-10-16 (port-only)
+D961,FIXED,120 fps slowdown / haze that alt-tab fixes (Windows):,"FIXED 2026-10-16, maintainer:"
+D962,?,"81 ms stall at LAUNCH (frame 2 of the process, first interpolated present, while the title/boot frames show):",NOT CONFIRMED 2026-10-16:
+D963,FIXED,F10 anisotropic / texture-filter changes lag the game:,FIXED 2026-10-16 (port-only; Windows A/B + settings cycle PASS + verify.sh dam/facility/depot; maintainer feel check owed; Deck/Mac/Linux not run)
+D964,FIXED,PORT_N64PTR truncated host pointers (D957 R19):,FIXED 2026-10-16 (port header + 2 #ifdef PORT stores in bondview_r.c; startup self-test covers it)
+D965,FIXED,"Three v0.6.0 review/playtest items fixed instead of deferred (ROADMAP P5, P6, P9):",FIXED 2026-10-16 (port-only; Windows levelbench / settings cycle / verify.sh PASS)
+D966,FIXED,The golden sweep flags 9 levels on a >60 Hz machine:,"FIXED 2026-10-17 (tooling only; 21/21 PASS sequential, GPU idle; blended-path goldens still owed)"
+D967,FIXED,"settings_cycle.sh FAILs on Video.TextureFilter (296 ms frame, budget 50 ms):",FIXED 2026-10-17 (tooling only)
+D968,FIXED,release_gate.sh win reported FAIL:no summary for the fire-smoke row on a passing run:,FIXED 2026-10-17 (tooling only)
+D969,?,a copied ge007.x86_64.exe exits 127 with no output:,NOTED 2026-10-17 (packaging)
+D970,FIXED,pal-final did not compile after the v0.7.0 reconciliation:,FIXED 2026-10-18 (port layer; PAL + NTSC build clean)
+D971,FIXED,mod loader writes its extension through a cart address used as a host pointer:,"FIXED 2026-10-18 (code; Windows identity confirmed, dam PASS; arm64 macOS + mod run owed)"
+D972,FIXED,v0.7.0 reconciliation review (merge 1f3fc9e3):,FIXED 2026-10-18 (review; NTSC + PAL build clean; frigate PASS)
+D973,FIXED,port C called functions with no declaration:,FIXED 2026-10-18 (port layer; all 3 regions full-rebuild clean; dam PASS)
+D974,FIXED,Alt-tab haze / launch feels bad until an alt-tab (P17):,FIXED 2026-10-18 (port layer; dam PASS; maintainer alt-tab A/B owed)
+D975,OPEN,#157: v0.5.0 Windows window stays black when launched with no console (Explorer/shortcut); works with stdout/stderr redirected (reporter:,OPEN 2026-10-18 (not reproduced; Windows 11 box needed)
+D977,FIXED,"Mod management, first slice:",FIXED 2026-10-18 (port layer; missing-mod fallback run-checked; real-mod pick by the maintainer owed)
+D978,FIXED,A wrong-region exe now hands off to the right one:,BUILT + RUN-VERIFIED 2026-10-18 (Windows:
+D979,FIXED,Game.CutContent: the cut MP maps join the stage-select screen (Statue + Cradle first):,"BUILT 2026-10-18 on feat/cut-content-stages (3 regions clean; mpstages + Game.CutContent present in all 3 exes; dam PASS 0.40125, setting off; pairing pass PASS, its lv.c OOB finding fixed + re-built…"
+D980,OPEN,A Python 3.8 build of the first-run converter for Windows 7:,BUILT + VERIFIED 2026-10-18 (byte-identical output vs the 3.13 converter on all 3 ROMs; python38.dll embedded; no Win8+ imports found).
+D981,OPEN,Mod-loader M3: prepared mods carry a compat stamp (base ROM sha1 + region + importer version) and the loader refuses a mismatch:,BUILT + VERIFIED 2026-10-18 (3 regions; unit vectors; 7-case runtime matrix incl.
+D982,FIXED,main did not build on Ubuntu 24.04 (glibc 2.39 + GCC 14):,FIXED + VERIFIED 2026-10-18 (fresh ntsc/pal Linux builds in WSL Ubuntu-24.04; Windows 3 regions; dam PASS 1.593125)
+D983,OPEN,"Mod-loader M1: a prepared mod is Dab's per-file layout (files/<name>, segs/textures.bin, IMPORT.txt, internal .import/ cache) and no longer a full modded-ROM c…",BUILT + VERIFIED 2026-10-18 (GF64:
+D984,FIXED,"TND64 imports, then crashes at level load in modelPromoteNodeOffsetsToPointers:","FIXED 2026-10-18 (landed with M2, D985):"
+D985,RESOLVED,"Mod-loader M2: a patch (.xdelta/.vcdiff/.bps/.ips) or .z64 dropped into mods/ is imported at boot (rommodImportPending, Dab's rompatch.c, the converter's --mod…","RESOLVED 2026-10-18 (done); lead-verified cases A-E, 3-region build, Linux syntax check, dam PASS 0.40125 x2."
+D986,PARTIAL,"Mod corpus census: Setup Editor ROMs (GF64, TND64, Compilation) share a 1,107-word game + 472-word lib code layer; Bots / Random-eye-zer / Plus are recompiled…",PARTIAL 2026-10-18: census + importer fix done; shared blocks not decoded (needs the vanilla symbol map); gates closed in D987
+D987,OPEN,"The D986 change-set gates, re-run:","DONE 2026-10-18 (gates green, sweep recorded); crash/hang fixes open (rescale-group clustering lead; 40/51/56 stacks unrecorded)"
+D988,RESOLVED,Compilation mod level crashes fixed:,RESOLVED 2026-10-18 (all 16 broken levels clean:
+D989,RESOLVED,"D986 Task 2: the four shared Setup Editor code blocks decoded (A 0x7F01A61C 504w Spectrum-menu ctor, B 0x7F086FCC 368w stage-flow/Bond-view body, C 0x7F0BD48C+…","RESOLVED 2026-10-18 (decode done; closes the D986 row (h) ""port this layer once"" as *not required*; next ROADMAP item = M4 modconfig)"
+D990,?,GF64's capacity + content needs vs.,VERIFIED 2026-10-18: GF64 plays at full scale on PC —
+D991,OPEN,M4 modconfig.txt data core:,DONE 2026-10-18 (build-verified:
+D992,OPEN,M4 Rule-2 gameplay hooks:,DONE 2026-10-18 (build-verified:
+D993,OPEN,M4 config-only import + the shipped example mod:,DONE 2026-10-18 (build-verified:
+D994,FIXED,The M4 modconfig feel check was never a port bug:,FIXED 2026-10-18 (3-region build off the diagnostic-free tree + dam PASS 0.338125 + corrected-example import/runtime smoke + bad-id corpus + gen_modconfig_ids.py --check clean); no port or game-code…
+D995,?,Mod-template scaffolding + two M2 import follow-ups.,DONE 2026-10-18 (3-region build + Linux syntax OK + dam PASS 0.40125 + GF64 import gate 47/609 with the new flag + scaffolding round trip + live missing-converter run)
+D996,?,"The 8 ""unverified"" Compilation levels (control/tra/azt/cryp/jun/cave/crad/len = levels 23/25/28/32/37/39/41/54) load normally with objects —","DONE 2026-10-18 (9 headless single-level runs on a freshly re-imported mod, files 43 / sidecars 229); no code change"
+D630,FIXED,HD-pack stutter in Dam:,FIXED 2026-10-10 (feat/texpack-perf):
+D631,FIXED,HD-pack picture join:,BUILT 2026-10-10 (feat/texpack-perf):
+D634,OPEN,Title-screen attract demo plays 2-3x too fast:,"FIX BUILT 2026-10-10, re-applied onto main 2026-10-18 (Rule 2 approved, D155 class); maintainer check vs 1964 owed"
+D635,?,The HD pack's font art IS keyed by the original glyph fingerprint:,MEASURED 2026-10-10 (offline; local-model probe + correction).
+D950,FIXED,XBLA texture importer marked experimental:,FIXED 2026-10-13 (fix/v070-xbla-experimental); headless-verified both paths
 D607,OPEN,Address model unified into one header:,DONE 2026-10-07 (macos branch; Windows identity gate:
 D608,FIXED,D34 ANIM_DATA_x re-basing guard in assets/animationtable_data.h was __x86_64__-only:,"FIXED 2026-10-07 (macos branch; mechanical guard widening, arm64 link clean)"
 D609,FIXED,macOS arm64 SIGKILL at exec:,"FIXED 2026-10-07 (macos branch; probe-confirmed; arm64 keeps the 4 GiB pagezero, floor 11.0)"

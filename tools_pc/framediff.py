@@ -335,6 +335,16 @@ def save_png(path, w, h, px):
 
 
 # --------------------------------------------------------------------------
+# Exit codes: 0 clean, 1 regression, 2 structural (missing frame), 3 size mismatch.
+# Severity is not numeric order: a real verdict (1, 3) must never be lowered by
+# a later structural 2 (D957 R15).
+_RANK = {0: 0, 2: 1, 1: 2, 3: 3}
+
+
+def _worse(a, b):
+    return a if _RANK[a] >= _RANK[b] else b
+
+
 def main(argv):
     ap = argparse.ArgumentParser(
         description="visual regression check for GE_PCDUMP frames",
@@ -412,7 +422,7 @@ def main(argv):
         if stem not in cand:
             print("FAIL %s: no candidate frame" % stem)
             results.append({"frame": stem, "status": "missing"})
-            worst = 2
+            worst = _worse(worst, 2)
             continue
         gw, gh, gp = load_image(golden[stem])
         cw, ch, cp = load_image(cand[stem])
@@ -420,7 +430,7 @@ def main(argv):
             print("FAIL %s: size %dx%d vs golden %dx%d"
                   % (stem, cw, ch, gw, gh))
             results.append({"frame": stem, "status": "size"})
-            worst = max(worst, 3)
+            worst = _worse(worst, 3)
             continue
         mask = build_mask_bitmap(gw, gh, masks)
 
@@ -433,7 +443,7 @@ def main(argv):
             results.append({"frame": stem, "status": "ok" if ok else "fail",
                             "diff_pct": pct, "max_chan": maxd})
             if not ok:
-                worst = max(worst, 1)
+                worst = _worse(worst, 1)
             continue
 
         cells = grid_delta(gp, cp, gw, gh, gx, gy, mask)
@@ -462,7 +472,7 @@ def main(argv):
             "nonclear_cand": ncc, "phash_hamming": hd,
         })
         if fail:
-            worst = max(worst, 1)
+            worst = _worse(worst, 1)
 
     if args.json:
         print(json.dumps({"results": results, "exit": worst}, indent=2))
