@@ -60,6 +60,8 @@ int xblapropsRowIsGun(int row);
  * (opcode DL, model.c modelRenderNodeGundl) the list to draw instead, or
  * NULL to keep the N64 list. */
 void *xblagunNodeGdl(const void *model, const void *node, const void *orig, const void *base);
+/* D1006 A4: 1 when the HD gun built for this hand model carries the launcher's round */
+int xblagunHasRound(const void *model);
 
 /* The row's XBLA source ("prop/damgatedoor"), or NULL. */
 const char *xblapropsSource(int row);

@@ -28,6 +28,7 @@
 #include "xbla.h"
 #include "xblamat.h"
 #include "xblaleaf.h"
+#include "xblamesh.h"
 #include "xblapics.h"
 #include "xblachr.h"
 #include "xblatexfix.h"
@@ -82,6 +83,10 @@ struct XbpModel {
      * sleeve (Switches[4+cuff]: boiler, tuxedo, Connery, blue suit, jungle, snow),
      * [6] the base alone; NULL on every other model */
     Gfx *armvar[7];
+    /* D1006 A4: a part that carries the launcher's round: [0] the part's list with the round in the
+     * tube, [1] without it (spent); NULL on every other part */
+    Gfx *partvar[XBP_MAXPARTS][2];
+    int hasround;
 };
 
 static struct XbpModel s_models[XBP_MAXMODELS];
@@ -90,6 +95,7 @@ static int s_on = -1;
 static int s_bindStage = -1;
 extern s32 lvlGetCurrentStageToLoad(void);
 extern void *modelGetNodeRwData(void *model, void *node);   /* src/game/model.c */
+extern int portGunRocketLoaded(const void *model);        /* src/game/gunfire.c (D1006 A4) */
 
 /* A model header and its nodes live in the stage's memory, so another level
  * can put a different prop file at the same address. The HD list depends only
@@ -1282,6 +1288,11 @@ static int xbpBoneNameIs(const char *name, const char *joint)
     return 1;
 }
 
+static int xbpLauncherIs(const char *filename)
+{
+    return filename && !strcmp(filename, "GrocketlaunchZ");
+}
+
 static int xbpArmIs(const char *filename)
 {
     return filename && !strcmp(filename, "Csuit_lf_handZ");
@@ -1744,6 +1755,23 @@ static Gfx *xbpBuild(const char *filename, const Gfx *orig, const void *obj, str
                 const int ord = m.tex[tmi[i]];
                 tcls[i] = ord >= 4 && ord <= 8 ? (uint8_t)(ord - 3) : 0;
             }
+            /* D1006 A4 (Dab fpRound, gebean.c:766): the release's rocket launcher carries its rocket in
+             * the tube: Bean's draws 1-6 and 21-22 (draw 2 only its triangles not wholly behind z 1000
+             * of Bean's units: the back of the tube is the gun's); GoldenEye hangs its own rocket in the
+             * mouth. The gun is built with and without the round, and drawn by whether one is loaded */
+            for (i = 0; tcls && gun && xbpLauncherIs(filename) && i < (uint32_t)ntri; i++) {
+                uint32_t di;
+                for (di = 0; di < m.ndraws && m.draws[di].pc != m.draw[tmi[i]]; di++) {}
+                if (di == 1 || di == 3 || di == 4 || di == 5 || di == 6 || di == 21 || di == 22)
+                    tcls[i] = 1;
+                else if (di == 2) {
+                    int v2;
+                    float zmax = -1e30f;
+                    for (v2 = 0; v2 < 3; v2++)
+                        zmax = m.pos[tmi[i]][v2][2] > zmax ? m.pos[tmi[i]][v2][2] : zmax;
+                    tcls[i] = zmax >= 1000.0f / 4.7f ? 1 : 0;
+                }
+            }
             for (grp = 0; grp <= P.n && tp && so && sx && tcls; grp++) {
                 int nso = 0, nsx = 0;
                 Gfx *one;
@@ -1767,6 +1795,31 @@ static Gfx *xbpBuild(const char *filename, const Gfx *orig, const void *obj, str
                     e->partmtx[e->nparts] = P.mtx[grp - 1];
                     e->partnode[e->nparts] = P.node[grp - 1];
                     e->partgdl[e->nparts] = one ? one : NULL;
+                    if (gun && xbpLauncherIs(filename)) {
+                        int nr = 0, nrx = 0;
+                        Gfx *rl;
+                        for (i = 0; i < (uint32_t)nopa; i++)
+                            if (tp[opa[i]] == grp && tcls[opa[i]] == 1)
+                                so[nr++] = opa[i];
+                        for (i = 0; i < (uint32_t)nxlu; i++)
+                            if (tp[xlu[i]] == grp && tcls[xlu[i]] == 1)
+                                sx[nrx++] = xlu[i];
+                        rl = nr + nrx ? xbpEmit(tris, so, nr, sx, nrx, &lp, &P.cmd[grp - 1], &dropped, &nvtx, 1) : NULL;
+                        if (rl) {
+                            Gfx *with = (Gfx *)xblaArenaAlloc(3 * sizeof(Gfx)), *w = with;
+                            if (with) {
+                                if (one)
+                                    gSPDisplayList(w++, one);
+                                gSPDisplayList(w++, rl);
+                                gSPEndDisplayList(w);
+                                e->partvar[e->nparts][0] = with;
+                                e->partvar[e->nparts][1] = one ? one : e->empty;
+                                e->hasround = 1;
+                                sysLogPrintf(LOG_NOTE, "xblaprops: %s: part %d carries the round (%d opaque + %d translucent tris): built with and without it (A4)",
+                                             filename, e->nparts, nr, nrx);
+                            }
+                        }
+                    }
                     e->nparts++;
                     if (gun && one && xbpArmIs(filename)) {
                         /* D1006 A2 (Dab beanArmSleeve, :5083): a list per sleeve picture on the wrist part, then
@@ -2094,6 +2147,8 @@ void *xblagunNodeGdl(const void *modelv, const void *nodev, const void *orig, co
                 }
                 return b->e->armvar[6];
             }
+            if (b->e->partvar[k][0])   /* D1006 A4: the launcher's round, loaded or not */
+                return portGunRocketLoaded(model) ? b->e->partvar[k][0] : b->e->partvar[k][1];
             return b->e->partgdl[k] ? b->e->partgdl[k] : b->e->empty;
         }
     /* a list Bean's gun does not take: the muzzle flash (under part 1, the
@@ -2101,4 +2156,19 @@ void *xblagunNodeGdl(const void *modelv, const void *nodev, const void *orig, co
      * the hand and its cuffs (parts 29 on, bondviewSelectCuff), the shells -
      * are the HD gun's, whose hand is part of it */
     return xbgUnderFlash((const ModelFileHeader *)model->obj, node) ? NULL : b->e->empty;
+}
+
+/* D1006 A4: the HD gun for this hand model has the launcher's round in its tube (built both ways) */
+int xblagunHasRound(const void *modelv)
+{
+    const Model *model = (const Model *)modelv;
+    const char *fn;
+    int k;
+    if (!model || !model->obj || !xbgEnabled())
+        return 0;
+    fn = xbgFileName(model->obj);
+    for (k = 0; fn && k < s_nguns; k++)
+        if (s_guns[k].name && !strcmp(s_guns[k].name, fn))
+            return s_guns[k].state == 1 && s_guns[k].hasround;
+    return 0;
 }
