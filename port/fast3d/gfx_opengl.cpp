@@ -519,6 +519,13 @@ static struct ShaderProgram* gfx_opengl_create_and_load_new_shader(uint64_t shad
                 fs_len += sprintf(fs_buf + fs_len, "    vec4 texVal%d = hookTexture2D(uTex%d, vTexCoordAdj%d, texSize%d, three_point_filter%d);\n", i, i, i, i, i);
             else
                 fs_len += sprintf(fs_buf + fs_len, "    vec4 texVal%d = hookTexture2D(uTex%d, vTexCoordAdj%d, texSize%d);\n", i, i, i, i);
+            {   /* D1006 probe GE_UVDEBUG=1: the first texture shows its own coordinates (u red, v green) instead
+                 * of the picture, to tell a degenerate UV from a wrong sample */
+                static int uvdbg = -1;
+                if (uvdbg < 0) { const char *e = getenv("GE_UVDEBUG"); uvdbg = (e && *e == '1'); }
+                if (uvdbg && i == 0)
+                    append_line(fs_buf, &fs_len, "    texVal0 = vec4(fract(vTexCoordAdj0), 0.35, texVal0.a);");
+            }
         }
     }
 
