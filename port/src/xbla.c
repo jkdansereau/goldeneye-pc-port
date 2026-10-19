@@ -425,7 +425,7 @@ static void convertPath(int pi, int r0, int r1, struct XbStats *st)
 void xblaInit(void)
 {
     struct PackProbe pp;
-    int archives = 0, found = 0, missing = 0;
+    int archives = 0, found = 0, missing = 0, importer;
     uint64_t sig;
     char want[160], have[160];
     FILE *f;
@@ -435,16 +435,22 @@ void xblaInit(void)
     configForEachOption(probeCb, &pp);
 
     /* Experimental (parked 2026-10-13): nothing happens, not even the
-     * added-content/ folder, unless the ini selects the xbla pack. */
-    if (strcmp(pp.val, XB_PACK) != 0) {
+     * added-content/ folder, unless the ini selects the xbla pack or the HD
+     * layer (D997: the HD layer needs the dump search too; the early return
+     * left Mod.XblaDump unread, so only GE_XBLADUMP found a dump). */
+    importer = strcmp(pp.val, XB_PACK) == 0;
+    if (!importer && !cfgXblaHd && !cfgXblaChars) {
         sysLogPrintf(LOG_INFO, "xbla: experimental importer off (Video.TexturePack=xbla in the ini turns it on)");
         return;
     }
 
     /* added-content/ beside the exe (the working dir); data/ as the fallback
-     * when that is not writable. */
+     * when that is not writable. The HD layer alone only searches them. */
     snprintf(g_added, sizeof(g_added), "%s", XB_ADDED);
-    if (!ensureDir(g_added)) {
+    if (!importer) {
+        if (!isDir(g_added))
+            snprintf(g_added, sizeof(g_added), "data/%s", XB_ADDED);
+    } else if (!ensureDir(g_added)) {
         snprintf(g_added, sizeof(g_added), "data/%s", XB_ADDED);
         if (!ensureDir(g_added)) {
             sysLogPrintf(LOG_WARNING, "xbla: cannot create '%s'; importer off", XB_ADDED);
@@ -452,7 +458,8 @@ void xblaInit(void)
         }
         sysLogPrintf(LOG_INFO, "xbla: using fallback folder '%s'", g_added);
     }
-    writeReadme(g_added);
+    if (importer)
+        writeReadme(g_added);
 
     /* Mod.XblaDump names the folder outright (the Bean folder or its files/);
      * a wrong path falls back to the added-content/ search. */
@@ -470,10 +477,13 @@ void xblaInit(void)
                          g_added, archives ? "; archives found there must be unpacked first" : "");
         else if (archives)
             sysLogPrintf(LOG_INFO, "xbla: archive(s) in '%s' are not read; unpack them first", g_added);
+        else
+            sysLogPrintf(LOG_INFO, "xbla: no XBLA dump in '%s'%s%s%s (Mod.XblaDump names one elsewhere)", g_added,
+                         cfgXblaDump[0] ? "; Mod.XblaDump '" : "", cfgXblaDump, cfgXblaDump[0] ? "' neither" : "");
         return;
     }
     if (strcmp(pp.val, XB_PACK) != 0) {
-        sysLogPrintf(LOG_INFO, "xbla: dump found at '%s'; set Video.TexturePack=xbla to use it", g_files);
+        sysLogPrintf(LOG_INFO, "xbla: dump found at '%s' (texture importer off: Video.TexturePack=xbla turns it on)", g_files);
         return;
     }
 

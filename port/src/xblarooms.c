@@ -20,6 +20,7 @@
 
 #include "pccg.h"
 #include "xblarooms.h"
+#include "xbla.h"
 #include "envflag.h"
 #define OP_SETFOGLINE_EXT 0x4b      /* port/fast3d/gbiex.h G_SETFOGLINE_EXT */
 #define OP_FOGLINE_OFFSET 0x1       /* G_FOGLINE_OFFSET_EXT */
@@ -89,7 +90,8 @@ static void refresh(int stage)
         s_meshdiag = s_rtDiag;
         return;
     }
-    s_blob = (const uint8_t *)pccgFindBlob(name, &s_size);
+    /* D997: an offline-baked blob honours Mod.XblaHd (and the Original N64 preset) too */
+    s_blob = xblaHdOn() ? (const uint8_t *)pccgFindBlob(name, &s_size) : NULL;
     if (s_blob && (s_size < 16 || memcmp(s_blob, "XRM1", 4) != 0))
         s_blob = NULL;
     if (s_blob) {

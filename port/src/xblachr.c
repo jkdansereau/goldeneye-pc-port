@@ -639,6 +639,17 @@ static const Gfx *resolveList(const void *gv, const void *base)
                                                          : (const Gfx *)gv;
 }
 
+/* a Bean bone that skins: it names a joint whose matrix has a palette entry
+ * (drawBody skips the rest without renormalising: spikes) */
+static int xbcUsable(const struct XbcRig *rig, const int *sk, int bn, int w)
+{
+    int mx;
+    if (bn < 0 || bn >= 32 || sk[bn] < 0 || !w)
+        return 0;
+    mx = rig->mtx[sk[bn]];
+    return mx >= 0 && mx < XBC_MAXMTX && rig->haspal[mx];
+}
+
 static int buildBody(struct XbcBody *e, const char *filename, Gfx mtxcmd)
 {
     const char *files = xblaDumpFiles();
@@ -722,6 +733,14 @@ static int buildBody(struct XbcBody *e, const char *filename, Gfx mtxcmd)
                 dom = j;
         keep = dom >= 0 && m.tex[t] >= 0 && m.tex[t] < ntex && stand[m.tex[t]]
                && (e->hashead || dom != XBC_SK_NECK);
+        /* Dab :10112-10125/:10437: a vertex with no bone onto a matrix that has a
+         * palette entry drops its triangle (it would skin to the base joint's origin) */
+        for (v = 0; v < 3 && keep; v++) {
+            int any = 0;
+            for (j = 0; j < 4; j++)
+                any |= xbcUsable(&e->rig, sk, m.bone4[t][v][j], m.weight4[t][v][j]);
+            keep = any;
+        }
         tsk[t] = keep ? dom : -1;
         ntri += keep;
     }
@@ -776,7 +795,7 @@ static int buildBody(struct XbcBody *e, const char *filename, Gfx mtxcmd)
                     for (j = 0; j < 4; j++) {
                         const int bn = m.bone4[t][v][j], w = m.weight4[t][v][j];
                         int mx, at = -1;
-                        if (bn < 0 || bn >= 32 || sk[bn] < 0 || !w)
+                        if (!xbcUsable(&e->rig, sk, bn, w))
                             continue;
                         mx = e->rig.mtx[sk[bn]];
                         for (q = 0; q < nm; q++)
@@ -833,13 +852,13 @@ static int buildBody(struct XbcBody *e, const char *filename, Gfx mtxcmd)
                 if (!any)
                     continue;
                 gDPPipeSync(&g[ncmd++]);
-                /* D947: a cut-out (or translucent) picture alpha-tested at half,
-                 * the node's render mode being opaque (hair cards) */
+                /* D947: a cut-out (or translucent) picture alpha-tested, the node's
+                 * render mode being opaque (hair cards). No G_SETBLENDCOLOR: the
+                 * software RSP has no such case (D146 ended the list there, D997)
+                 * and its threshold does not read the blend alpha */
                 if ((pcls[pic] != XBLAPIC_OPAQUE) != alphaOn) {
                     alphaOn = pcls[pic] != XBLAPIC_OPAQUE;
                     gDPSetAlphaCompare(&g[ncmd++], alphaOn ? G_AC_THRESHOLD : G_AC_NONE);
-                    if (alphaOn)
-                        gDPSetBlendColor(&g[ncmd++], 0, 0, 0, 0x80);
                 }
                 {
                     /* gDPLoadTextureBlock is a statement macro writing several commands */
@@ -1124,8 +1143,6 @@ static Gfx *buildHead(const char *filename, Gfx mtxcmd, int *outtris)
         if ((pcls[pic] != XBLAPIC_OPAQUE) != alphaOn) {   /* D947 */
             alphaOn = pcls[pic] != XBLAPIC_OPAQUE;
             gDPSetAlphaCompare(&g[ncmd++], alphaOn ? G_AC_THRESHOLD : G_AC_NONE);
-            if (alphaOn)
-                gDPSetBlendColor(&g[ncmd++], 0, 0, 0, 0x80);
         }
         {
             Gfx tmp[8], *tg = tmp, *qq;

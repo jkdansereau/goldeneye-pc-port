@@ -276,8 +276,12 @@ static int readFileRooms(u8 *bgname, struct XblvFile *f, struct XlgFileTris *ft)
         int pass;
 
         f->pos[r][0] = pos[0]; f->pos[r][1] = pos[1]; f->pos[r][2] = pos[2];
-        if (!readBlob(bgname, rd->pPointTableBin, g_BgRoomInfo[r].csize_point_index_binary, packed, vbuf, &vlen))
+        if (!readBlob(bgname, rd->pPointTableBin, g_BgRoomInfo[r].csize_point_index_binary, packed, vbuf, &vlen)) {
+            if (g_BgRoomInfo[r].csize_point_index_binary > 0)
+                sysLogPrintf(LOG_WARNING, "xblalevel: room %d: vertex blob unread (csize %d, off 0x%x)", r,
+                             (int)g_BgRoomInfo[r].csize_point_index_binary, (unsigned)rd->pPointTableBin);
             continue;
+        }
         for (pass = 0; pass < 2; pass++) {
             const u32 off = pass ? rd->pSecMappingBin : rd->pPriMappingBin;
             const s32 cs = pass ? g_BgRoomInfo[r].csize_secondary_DL_binary : g_BgRoomInfo[r].csize_primary_DL_binary;
@@ -571,6 +575,22 @@ static int geometry(const struct XbdDoorIn *doors, int32_t ndoors)
     if (!hidden)
         goto out;
     nhidden = xblvHidden(&f, &d, &bean, fileTrisOf, &ft, hidden);
+    /* D997: which rooms are hidden, kept or dealt, and the doors, by box (a
+     * by-eye "missing walls" report is then a coordinate lookup) */
+    if (ndoors > 0) {
+        for (r = 1; r < n; r++) {
+            int32_t nf = 0;
+            for (i = 0; i < ft.n; i++)
+                nf += ft.room[i] == r;
+            if (hidden[r] || d.listlen[r] == 0 || d.listlen[r] * 4 < nf)
+                sysLogPrintf(LOG_NOTE, "xblalevel: room %d %s: %d dealt, %d file tris, box (%.0f %.0f %.0f)..(%.0f %.0f %.0f)",
+                             r, hidden[r] ? "hidden" : d.listlen[r] == 0 ? "kept" : "thin", d.listlen[r], nf,
+                             f.bbmin[r][0], f.bbmin[r][1], f.bbmin[r][2], f.bbmax[r][0], f.bbmax[r][1], f.bbmax[r][2]);
+        }
+        for (i = 0; i < ndoors; i++)
+            sysLogPrintf(LOG_NOTE, "xblalevel: door %d at (%.0f %.0f %.0f)", i, doors[i].pos[0], doors[i].pos[1],
+                         doors[i].pos[2]);
+    }
 
     /* Dab writeRoom per dealt room: opaque leaf -> primary, translucent -> secondary */
     s_rooms = (struct XlgRoom *)calloc(n + 1, sizeof(*s_rooms));

@@ -451,7 +451,8 @@ Gfx * applyRoomMatrixToDisplayList(Gfx *gdl,int roomID)
 
     roomIndex = setupRoomTransformationMatrix(roomID);
 #ifdef PORT
-    if (s_roomMtxIsFloat && s_roomMtxIsFloat[roomIndex])
+    /* D997: gated like the setup above - the flags outlive an XBLA stage */
+    if (s_roomMtxIsFloat && portXblaRoomsActive() && s_roomMtxIsFloat[roomIndex])
     {
         /* D909: room matrix outside s15.16 range — emit the 4x4 float matrix
            directly (software RSP decodes G_MTX_FLOATS, see port/fast3d).
