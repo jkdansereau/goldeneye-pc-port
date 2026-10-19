@@ -1722,16 +1722,39 @@ static void videoPreSwapCapture(void)
         }
     }
 
+    {   /* D1004: GE_SHOTFRAME=n - an F12 screenshot (and its camera line) at frame n, for scripted runs */
+        static int shotFrame = -2;
+        if (shotFrame == -2) {
+            const char *e = getenv("GE_SHOTFRAME");
+            shotFrame = e && *e ? atoi(e) : -1;
+        }
+        if (shotFrame >= 0 && (int)frames + s_dumpBias == shotFrame)
+            screenshotReq = 1;
+    }
+
     if (screenshotReq) {
         screenshotReq = 0;
         static int shotNum = 0;
         char path[128];
-        GE_MKDIR("ppm");
-        snprintf(path, sizeof(path), "ppm/shot_%03d.ppm", shotNum++);
+        /* D1004: PNG in screenshots/, numbered past the ones already there (a
+         * new session used to overwrite shot_000), with the camera that
+         * reproduces it (GE_CAMVIEW, port/src/camview.c) in the log */
+        GE_MKDIR("screenshots");
+        for (;;) {
+            FILE *probe;
+            snprintf(path, sizeof(path), "screenshots/shot_%03d.png", shotNum++);
+            if ((probe = fopen(path, "rb")) == NULL || shotNum > 9999) {
+                if (probe) fclose(probe);
+                break;
+            }
+            fclose(probe);
+        }
         if (gfx_opengl_dump_bound_fbo((uint32_t)gfx_current_window_dimensions.width,
                                       (uint32_t)gfx_current_window_dimensions.height, path)) {
-            sysLogPrintf(LOG_INFO, "video: screenshot -> %s "
-                         "(view with tools_pc/ppm2bmp.py)", path);
+            extern void portCamViewDescribe(char *out, size_t n);
+            char cam[192];
+            portCamViewDescribe(cam, sizeof(cam));
+            sysLogPrintf(LOG_INFO, "video: screenshot -> %s%s%s", path, cam[0] ? "; " : "", cam);
         } else {
             sysLogPrintf(LOG_WARNING, "video: screenshot failed");
         }

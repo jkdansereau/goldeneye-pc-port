@@ -1845,7 +1845,7 @@ void *xblagunNodeGdl(const void *modelv, const void *nodev, const void *orig, co
         return NULL;
     if (!xbgEnabled())
         return xblapropsNodeGdl(model->obj, node, orig, base);
-    b = xbgBinding(model->obj, (const Gfx *)orig);
+    b = xbgBinding(model->obj, xbpResolve(orig, base));   /* the list as the node holds it may be a segment address */
     if (!b->fn)   /* D1003: not a hand's first-person model: a prop drawn with plain DL nodes (the third-person guns) */
         return xblapropsNodeGdl(model->obj, node, orig, base);
     if (!b->e)

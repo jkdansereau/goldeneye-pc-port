@@ -8509,6 +8509,12 @@ Gfx *bondviewRenderDebugBondView(Gfx *gdl)
     }
 #endif
 
+#ifdef PORT
+    {   /* D1004: GE_CAMVIEW places the camera (port/src/camview.c; inert unset) */
+        extern void portCamViewTick(void);
+        portCamViewTick();
+    }
+#endif
     if (g_CurrentPlayer->cameramode == 1) {
         cam_pos.x = g_CurrentPlayer->pos.x;
         cam_pos.y = g_CurrentPlayer->pos.y;

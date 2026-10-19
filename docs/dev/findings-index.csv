@@ -529,6 +529,7 @@ D1000,FIXED,Grafted HD heads tore from the collar on leans/deaths:,"FIXED 2026-1
 D1001,FIXED,HD character torsos never leaned:,FIXED 2026-10-18; Train lean clean at 1920x1440; by eye owed
 D1002,OPEN,XBLA HD first-person guns (parity section 6):,DONE 2026-10-19; Dam survey HD vs N64 placement matches; dam golden PASS; by eye owed
 D1003,OPEN,HD Bond + third-person guns:,DONE 2026-10-19; Dam intro Bond + guard guns HD; dam golden PASS; by eye owed
+D1004,?,Placed camera + screenshots with their camera; gun build crash fixed:,DONE 2026-10-19; crash run now clean; dam golden PASS
 D630,FIXED,HD-pack stutter in Dam:,FIXED 2026-10-10 (feat/texpack-perf):
 D631,FIXED,HD-pack picture join:,BUILT 2026-10-10 (feat/texpack-perf):
 D634,OPEN,Title-screen attract demo plays 2-3x too fast:,"FIX BUILT 2026-10-10, re-applied onto main 2026-10-18 (Rule 2 approved, D155 class); maintainer check vs 1964 owed"
