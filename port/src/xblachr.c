@@ -535,8 +535,8 @@ static void fitCheck(const char *filename, struct XbcRig *rig)
  * rig (D943), is skinned on the CPU each time the body is drawn: a vertex
  * keeps up to three of its bones that name a rig joint, merged where two share
  * a matrix, renormalised (Dab :10410-10470); per matrix m, Q_m = RP[m] x
- * inverse(RP[base]) from the model's own pose (render_pos, fixed-point Mtx by
- * the time the lists draw: chr.c bondviewTransformManyPosToViewMatrix), and a
+ * inverse(RP[base]) from the model's own pose (render_pos: still Mtxf floats
+ * while the lists are built - D998 corrected 'fixed-point by then'), and a
  * vertex v_base = sum w (pal_m . v) Q_m, in the base joint's own space - which
  * keeps it within s16 - under the base matrix, loaded the way the model's own
  * lists load theirs (segment 3). A body GoldenEye draws with a separate head
@@ -578,6 +578,7 @@ struct XbcBody {
     int32_t *bsrc;             /* each batch vertex's unique vertex */
     float (*skinned)[3];
     Gfx *headlist;
+    float diag0;               /* D998 probe: the first draw's skinned box */
 };
 
 static struct XbcBody s_bodies[XBC_MAXBODIES];
@@ -982,6 +983,45 @@ static int inv4(const float a[4][4], float o[4][4])
     return 1;
 }
 
+/* D998: the matrices GoldenEye computed this frame. modelUpdateMatrices walks
+ * the live Child links, which an out-of-range LOD (or a switch) has cut, so a
+ * matrix under a cut branch is whatever the frame's fresh render_pos memory
+ * held. Same walk, marking each node's matrix slot. */
+static void reachedMtx(const Model *model, uint8_t *reached, int nm)
+{
+    ModelNode *node;
+    int walked = 0, mtx;
+    memset(reached, 0, (size_t)nm);
+    for (node = model->obj->RootNode; node && walked < 4096; node = nextNode(node), walked++) {
+        const int type = node->Opcode & 0xff;
+        if (type == MODELNODE_OPCODE_HEADER)
+            mtx = node->Data->Header.MatrixIndex;
+        else if (type == MODELNODE_OPCODE_GROUP)
+            mtx = node->Data->Group.MatrixID0;
+        else if (type == MODELNODE_OPCODE_GROUPSIMPLE)
+            mtx = node->Data->GroupSimple.Group1;
+        else
+            continue;
+        if (mtx >= 0 && mtx < nm)
+            reached[mtx] = 1;
+    }
+}
+
+/* D998: a model matrix as floats. GoldenEye converts render_pos to the
+ * fixed-point Mtx in place only after both of the chr's passes (chr.c, the
+ * withalpha pass: bondviewTransformManyPosToViewMatrix) - the RSP reads them
+ * later - so while the lists are being built (when the body is skinned) they
+ * are still Mtxf floats. A float pose matrix's m[3][3] is 1.0f (0x3f800000);
+ * the fixed layout keeps fractions there, never that pattern. */
+static void poseMtx(const Model *model, int i, float out[4][4])
+{
+    const RenderPosView *rp = &model->render_pos[i];
+    if (rp->pos.m[3][3] == 1.0f)
+        memcpy(out, rp->pos.m, sizeof(float) * 16);
+    else
+        guMtxL2F(out, (Mtx *)rp);
+}
+
 /* the body's list for this draw: its vertices skinned to the instance's pose */
 static Gfx *drawBody(struct XbcBody *e, const Model *model)
 {
@@ -995,13 +1035,13 @@ static Gfx *drawBody(struct XbcBody *e, const Model *model)
 
     if (!model->render_pos || e->basemtx < 0 || e->basemtx >= nm)
         return NULL;
-    guMtxL2F(rb, (Mtx *)&model->render_pos[e->basemtx]);
+    poseMtx(model, e->basemtx, rb);
     if (!inv4((const float (*)[4])rb, ib))
         return NULL;
     for (i = 0; i < nm; i++) {
         if (!e->mtxused[i] || !e->rig.haspal[i])
             continue;
-        guMtxL2F(rm, (Mtx *)&model->render_pos[i]);
+        poseMtx(model, i, rm);
         for (r = 0; r < 4; r++)
             for (j = 0; j < 4; j++)
                 q[i][r][j] = rm[r][0] * ib[0][j] + rm[r][1] * ib[1][j] + rm[r][2] * ib[2][j] + rm[r][3] * ib[3][j];
@@ -1043,6 +1083,39 @@ static Gfx *drawBody(struct XbcBody *e, const Model *model)
         sysLogPrintf(LOG_NOTE, "xblachr: %s: first skinned draw, in the base joint's space: x %.0f..%.0f y %.0f..%.0f z %.0f..%.0f (D944)",
                      e->name, (double)lo[0], (double)hi[0], (double)lo[1], (double)hi[1], (double)lo[2], (double)hi[2]);
     }
+    /* D998 probe: a draw whose skinned box outgrows the first one names the
+     * farthest vertex's matrices (explosion hunt) */
+    if (GE_ENVFLAG("GE_XBCHRRIG")) {
+        static int nbad;
+        const float dg = sqrtf((hi[0] - lo[0]) * (hi[0] - lo[0]) + (hi[1] - lo[1]) * (hi[1] - lo[1]) + (hi[2] - lo[2]) * (hi[2] - lo[2]));
+        if (e->diag0 <= 0.0f)
+            e->diag0 = dg;
+        else if (dg > e->diag0 * 1.6f && nbad < 40) {
+            float c[3], best = -1.0f;
+            int bi = 0;
+            for (k = 0; k < 3; k++)
+                c[k] = (lo[k] + hi[k]) * 0.5f;
+            for (i = 0; i < e->nu; i++) {
+                const float dx = e->skinned[i][0] - c[0], dy = e->skinned[i][1] - c[1], dz = e->skinned[i][2] - c[2];
+                const float d2 = dx * dx + dy * dy + dz * dz;
+                if (d2 > best) { best = d2; bi = i; }
+            }
+            uint8_t rch[XBC_MAXMTX];
+            char miss[160];
+            int mlen = 0, mi;
+            reachedMtx(model, rch, nm);
+            miss[0] = 0;
+            for (mi = 0; mi < nm && mlen < (int)sizeof(miss) - 8; mi++)
+                if (e->mtxused[mi] && !rch[mi])
+                    mlen += snprintf(miss + mlen, sizeof(miss) - (size_t)mlen, " %d", mi);
+            nbad++;
+            sysLogPrintf(LOG_NOTE, "xblachr: %s: used matrices not computed this frame:%s", e->name, mlen ? miss : " none");
+            sysLogPrintf(LOG_NOTE, "xblachr: %s: draw box %.0f (first %.0f); farthest vertex %d at (%.0f %.0f %.0f) mtx %d/%d/%d w %.2f/%.2f/%.2f, nm %d (D998)",
+                         e->name, (double)dg, (double)e->diag0, bi, (double)e->skinned[bi][0], (double)e->skinned[bi][1],
+                         (double)e->skinned[bi][2], e->vm[bi][0], e->vm[bi][1], e->vm[bi][2], (double)e->vw[bi][0],
+                         (double)e->vw[bi][1], (double)e->vw[bi][2], nm);
+        }
+    }
     memcpy(list, e->list, sizeof(Gfx) * (size_t)e->ncmd);
     for (i = 0; i < e->ncmd; i++)
         if ((uint32_t)(list[i].words.w0 >> 24) == 0x04)   /* G_VTX: index -> this draw's buffer */
@@ -1073,6 +1146,7 @@ static Gfx *buildHead(const char *filename, Gfx mtxcmd, int *outtris)
     int pcls[64], alphaOn = 0;
     Gfx *g = NULL;
     Vtx *vtx = NULL;
+    float neck[3] = { 0.0f, 0.0f, 0.0f };
 
     *outtris = 0;
     if (!files || !filename || filename[0] != 'C' || (len = strlen(filename)) < 3 || len - 2 >= sizeof(dir))
@@ -1087,6 +1161,24 @@ static Gfx *buildHead(const char *filename, Gfx mtxcmd, int *outtris)
         return NULL;
     if (!xbmeshBuild(&m, &c, 1.0, XBMESH_MODEL) || m.n == 0)
         goto out;
+    /* D998, Dab gebean.c:9849-9872 / :10325-10335: a head is rigid on the neck,
+     * in the head file's own space with its origin moved to the file's neck
+     * joint (rel = pos - bind[SK_NECK]); a head file of Bean's stands as it
+     * is. Without the move every grafted head floated above the collar. No
+     * neck: no head (Dab "has no neck"). */
+    {
+        int b2, found = 0;
+        for (b2 = 0; b2 < m.nbones && b2 < 32 && b2 < m.nbonenames; b2++)
+            if (xblaChrSkelOf(m.bonename[b2]) == XBC_SK_NECK) {
+                memcpy(neck, m.bind[b2], sizeof(neck));
+                found = 1;
+                break;
+            }
+        if (!found) {
+            sysLogPrintf(LOG_WARNING, "xblachr: head/%s has no neck joint; N64 head kept (D998)", dir);
+            goto out;
+        }
+    }
     for (t = 0; t < m.n; t++)
         for (k = 0; k < 3; k++) {
             const float a0 = m.uv[t][k][0] < 0 ? -m.uv[t][k][0] : m.uv[t][k][0];
@@ -1128,7 +1220,7 @@ static Gfx *buildHead(const char *filename, Gfx mtxcmd, int *outtris)
                 Vtx *o = &vtx[n];
                 const float su = (float)(m.uv[t][v][0] / uvs) * 1024.0f, sv = (float)(m.uv[t][v][1] / uvs) * 1024.0f;
                 for (k = 0; k < 3; k++) {
-                    const float p = m.pos[t][v][k] * XBC_HEAD_SCALE;
+                    const float p = (m.pos[t][v][k] - neck[k]) * XBC_HEAD_SCALE;
                     o->v.ob[k] = (int16_t)(p < -32768.0f ? -32768.0f : p > 32767.0f ? 32767.0f : p);
                 }
                 o->v.flag = 0;

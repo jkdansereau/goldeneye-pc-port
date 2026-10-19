@@ -523,6 +523,7 @@ D994,FIXED,The M4 modconfig feel check was never a port bug:,FIXED 2026-10-18 (3
 D995,?,Mod-template scaffolding + two M2 import follow-ups.,DONE 2026-10-18 (3-region build + Linux syntax OK + dam PASS 0.40125 + GF64 import gate 47/609 with the new flag + scaffolding round trip + live missing-converter run)
 D996,?,"The 8 ""unverified"" Compilation levels (control/tra/azt/cryp/jun/cave/crad/len = levels 23/25/28/32/37/39/41/54) load normally with objects —","DONE 2026-10-18 (9 headless single-level runs on a freshly re-imported mod, files 43 / sidecars 229); no code change"
 D997,FIXED,XBLA fast-track on mainline (feat/xbla-mainline = proto/xbla-rooms + main):,"FIXED 2026-10-18; dam PASS 0.338125 + facility PASS 0.198125 with HD off; HD-on Dam rc 0; by eye owed (characters, Dam gates)"
+D998,FIXED,HD character bodies exploded:,FIXED 2026-10-18; 0 oversized draws in 2400 frames on Dam + Facility (was dozens); by-eye owed
 D630,FIXED,HD-pack stutter in Dam:,FIXED 2026-10-10 (feat/texpack-perf):
 D631,FIXED,HD-pack picture join:,BUILT 2026-10-10 (feat/texpack-perf):
 D634,OPEN,Title-screen attract demo plays 2-3x too fast:,"FIX BUILT 2026-10-10, re-applied onto main 2026-10-18 (Rule 2 approved, D155 class); maintainer check vs 1964 owed"
