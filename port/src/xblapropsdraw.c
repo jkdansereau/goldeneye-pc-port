@@ -946,7 +946,8 @@ static Gfx *xbpBuild(const char *filename, const Gfx *orig, const void *obj, str
             npics++;
         }
     }
-    xbcaffFree(&c);
+    /* D997: the CAFF stays open until texs is freed - XbTex.gpu points into it
+     * and D940's xbpScreenFit decodes it below (a use-after-free: Silo crashed) */
 
     /* the material layer (xblamat, Dab's passes) over the pictured tris;
      * XbmTri.tex = picture index p */
@@ -967,7 +968,8 @@ static Gfx *xbpBuild(const char *filename, const Gfx *orig, const void *obj, str
     xlu = (int32_t *)malloc(sizeof(int32_t) * (m.n + 1));
     tmi = (int32_t *)malloc(sizeof(int32_t) * (m.n + 1));
     if (!tris || !opa || !xlu || !tmi) {
-        free(tris); free(opa); free(xlu); free(tmi);
+        free(tris); free(opa); free(xlu); free(tmi); free(texs);
+        xbcaffFree(&c);
         xblapropsFreeMesh(&m);
         return NULL;
     }
@@ -1185,6 +1187,7 @@ static Gfx *xbpBuild(const char *filename, const Gfx *orig, const void *obj, str
         }
         free(tp); free(so); free(sx);
         free(tris); free(opa); free(xlu); free(tmi); free(texs);
+        xbcaffFree(&c);
         if (!gdl) {
             xblapropsFreeMesh(&m);
             return NULL;

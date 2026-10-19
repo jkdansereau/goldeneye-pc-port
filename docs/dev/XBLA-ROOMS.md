@@ -1,6 +1,21 @@
 # XBLA level geometry in the PC port: Dam room spike (offline data route)
 
-## Status: PARKED 2026-10-13 (read this first)
+## Status: RESUMED 2026-10-18 on `feat/xbla-mainline` (read this first)
+
+The maintainer asked to fast-track XBLA HD on 2026-10-18. `proto/xbla-rooms` was merged with
+`main` as `feat/xbla-mainline` (worktree `<repos>/gh-fullhist-wt-xblgame`), and D997 fixed what
+the merge and the parked by-eye report turned up:
+- the HD layer now finds the dump from `Mod.XblaDump` / `added-content/` (D950's importer gate had
+  blocked the search);
+- the character lists no longer abort at their own `G_SETBLENDCOLOR` (the 20x D146 0xf9);
+- unusable bone influences are dropped as Dab drops them;
+- two stock-path leaks are gated.
+HD off is golden-identical (dam 0.338125, facility 0.198125). Regression B (Dam's between-gates
+walls) is still open: the hidden-room, door-pass and culling leads are ruled out in D997, and the
+next step is the by-eye toggles `GE_XBBD=0`, then `GE_XBPROPS=0`. The parked notes below still
+describe the remaining parity work.
+
+## Parked 2026-10-13 (history)
 
 The XBLA / Dab parity work (sessions 1–7, D903–D949) is parked so that work can
 go to v0.6.0 releases and GitHub issues. It stays experimental until the
