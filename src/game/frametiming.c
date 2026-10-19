@@ -8,6 +8,8 @@
  * at 60 Hz: covers a legitimately slow frame without letting a multi-second
  * stall spiral the anim/sim loops. */
 #define FRAMETIMING_PORT_MAX_CATCHUP 6
+/* D634: wall-time hold for a frame of N ticks (port/src/libultra.c). */
+extern void portPaceFrameTicks(u32 since, s32 frames);
 
 /* GE_D193=1 — per-second telemetry of the wall-clock timing keystone.
  * Prints: render frames this wall-second, sim ticks delivered (sum of the
@@ -68,6 +70,13 @@ void store_osgetcount(void)
  */
 void updateFrameCounters(s32 deltaFrames)
 {
+#ifdef PORT
+    /* D634 (timing compensation, D155 class): a frame worth deltaFrames VI
+     * ticks occupies that much wall time, as it did on the console. A no-op
+     * after waitForNextFrame(); it paces attract-demo replays, whose recorded
+     * tick counts reach here directly. */
+    portPaceFrameTicks(copy_of_osgetcount_value_1, deltaFrames);
+#endif
     copy_of_osgetcount_value_0 = (s32) copy_of_osgetcount_value_1;
     copy_of_osgetcount_value_1 = osGetCount();
 

@@ -78,7 +78,7 @@ static void portPrintHelp(const char *argv0)
            "                    memory pools are auto-injected)\n"
            "  --mod <name>      play a prepared drop-in mod from\n"
            "                    data/mods/<name>/ (tools_pc/modprepare.py;\n"
-           "                    no flag = vanilla baseline)\n\n"
+           "                    no flag = the F10 Game > Mod choice)\n\n"
            "config: ge007.ini in the data dir (written on first run).\n\n"
            "solo levels (-level_XX):\n", argv0 ? argv0 : "ge007");
     for (size_t i = 0; i < sizeof(kSoloLevels) / sizeof(kSoloLevels[0]); ++i) {
@@ -131,6 +131,25 @@ void portAllUnlockedApply(void)
     sysLogPrintf(LOG_INFO, "all-unlocked: Game.AllUnlocked=%d (levels flag %d, 007 flag %d)",
                  (int)portAllUnlocked, (int)debug_enable_all_levels_flag, (int)debug_007_unlock_flag);
 #endif
+}
+
+/* D629 item 7: Game.ExtendedMpRoster applies live. Called at boot and on every
+ * F10 row change. On writes num_chars_selectable_mp = 0x40, exactly what the
+ * N64 cheat's unlock_all_mp_chars() writes; front.c's reset block skips its
+ * recompute while the value is 0x40, so the full mp_chr_setup[] roster stays
+ * selectable. Off writes 8 and lets that block recompute (8 or 0x21 from the
+ * save's completion bits). Port-layer memory write only (AGENTS rule 2), no
+ * save bytes. Netplay must force this off until both peers agree a roster.
+ * D979: Game.CutContent folds under the same write (either setting on = the
+ * full roster), and the F10 hook for that row calls this too. */
+void portExtendedMpRosterApply(void)
+{
+    extern s32 portExtendedMpRoster;        /* port/src/video.c */
+    extern s32 portCutContent;              /* port/src/video.c, D979 */
+    extern s32 num_chars_selectable_mp;     /* src/game/front.c */
+    num_chars_selectable_mp = (portExtendedMpRoster || portCutContent) ? 0x40 : 8;
+    sysLogPrintf(LOG_INFO, "mp-roster: Game.ExtendedMpRoster=%d Game.CutContent=%d (num_chars_selectable_mp %d)",
+                 (int)portExtendedMpRoster, (int)portCutContent, (int)num_chars_selectable_mp);
 }
 
 int main(int argc, char **argv)
@@ -205,14 +224,42 @@ int main(int argc, char **argv)
      *     (fileGetIsCheatUnlocked, fileIsStageUnlockedAtDifficulty); the
      *     save is never patched. */
     portAllUnlockedApply();
+    portExtendedMpRosterApply();
 
     /* 1b. Mod-loader M1: a --mod <name> selects a prepared mod (C3' design).
      *     Must run before romdataInit() so the cart-base reservation sizes
      *     the mod ROM region in; with no flag every rommod* call is a no-op. */
+    /* M2 step B: a patch or full mod ROM dropped into a mods root is
+     *     imported first, so it can be selected on this same launch. */
+    rommodImportPending();
+    /* M3: a mod stamped for another region is not refused yet. romdataInit()
+     * hands a wrong-region exe off to the right one (D978), which then loads
+     * the mod; only if this exe keeps running is the mismatch real. */
+    int modRegionDeferred = 0;   /* 1 = --mod, 2 = Game.Mod */
     {
         const char *modName = sysArgGetString("--mod");
-        if (modName && rommodRequest(modName) != 0)
-            return 1;
+        if (modName) {
+            const int rc = rommodRequest(modName);
+            if (rc == ROMMOD_ERR_REGION)
+                modRegionDeferred = 1;
+            else if (rc != 0)
+                return 1;
+        }
+        /* D977: no --mod: boot the mod chosen in F10 (Game.Mod). A mod that
+         * is gone or broken falls back to vanilla instead of refusing to
+         * start; the setting is cleared so the next launch is clean too. */
+        if (!modName && rommodConfiguredName()[0]) {
+            char cfg[64];
+            snprintf(cfg, sizeof(cfg), "%s", rommodConfiguredName());
+            const int rc = rommodRequest(cfg);
+            if (rc == ROMMOD_ERR_REGION) {
+                modRegionDeferred = 2;   /* keep Game.Mod for the hand-off target */
+            } else if (rc != 0) {
+                sysLogPrintf(LOG_WARNING, "rommod: configured mod '%s' could not be loaded; "
+                             "starting the unmodded game (Game.Mod cleared)", cfg);
+                rommodSetConfiguredName("");
+            }
+        }
     }
 
     /* 2. Load the ROM and map segments. */
@@ -221,6 +268,18 @@ int main(int argc, char **argv)
                     "asset conversion failed, or it could not be mapped): "
                     "see the earlier log lines for the cause");
         return 1;
+    }
+
+    /* M3: still here, so no region hand-off happened: the mismatch is real. */
+    if (modRegionDeferred == 1) {
+        sysLogPrintf(LOG_ERROR, "rommod: --mod refused: the mod is for another region "
+                     "(see the line above)");
+        return 1;
+    }
+    if (modRegionDeferred == 2) {
+        sysLogPrintf(LOG_WARNING, "rommod: configured mod '%s' is for another region; "
+                     "starting the unmodded game (Game.Mod cleared)", rommodConfiguredName());
+        rommodSetConfiguredName("");
     }
 
     /* 2a. Sanity: the image MUST have loaded at its preferred base.

@@ -676,6 +676,8 @@ through a converter or a runtime bswap fixup reads scrambled.
 - **CPU-built RDP triangles need float vertices, not `Vtx` (D245).** Where GE builds RDP edge/texture coefficients on the CPU (sky/water), 32-bit S/T and positions are normal; squeezing them through s16 `tc`/`ob` costs visible precision on horizon-scale geometry. Use `G_FLOATVTX_EXT` (`port/include/floatvtx.h`).
 - **A first-run-only preset is skipped forever by any earlier launch that created the ini, and window keys are not an "untouched" signal (D283).** Seeding values *before* `configLoad()` only works when no `ge007.ini` exists; one launch in a different environment (SteamOS Desktop Mode has no `STEAMOS`) writes a plain ini and the preset never runs. Apply presets *after* the load, record a one-shot flag key, and gate on keys the user must change deliberately (`Video.Fullscreen`, `Window.Maximized`) — `Window.Width/Height` are rewritten from the live window on every clean exit (`videoSaveWindowState`), so "still at default" never holds for them.
 
+**SDL3 on macOS: a GL swap with VSync can wait forever (D952).** SDL3's Cocoa backend implements the GL swap interval itself: `SDL_GL_SwapWindow` waits, with no timeout, for a tick from a `CVDisplayLink` that SDL creates and starts once, with the context. If that link never runs (seen when the game starts while the display is asleep), the first swap never returns: black window, zero frames, every other thread waiting behind the render thread. Tells: `sample` shows `Cocoa_GL_SwapWindow -> SDL_WaitCondition*` on the render thread and the process has no `CVDisplayLink` thread. Fix pattern: leave SDL's interval at 0 and set `kCGLCPSwapInterval` on the context with `CGLSetParameter`, which waits in the driver (SDL2's behaviour). Reproduce with `pmset displaysleepnow` before launching.
+
 ## D. N64 hardware idioms fast3d does not emulate
 
 - **Appending a port-owned 2D overlay to the game frame: hook inside
@@ -1934,6 +1936,8 @@ A render worker that must post "task done" after drawing must not swap (a blocki
 
 ## D28. A "fall back to exact" gate on a per-tick rate needs a graded response, not a cliff (D578)
 
+**Revised (D958):** grading by pulling the in-between alphas toward 1 spaces a tick's images unevenly (0.75 / 1.0), which reads as a double image at 120 Hz; even spacing matters more than a smaller blended offset. Fix the hole at its source (REACH) and keep only a hard exact cutoff. Check that your motion metric sees the alphas actually drawn.
+
 A fallback that turns interpolation off for the whole frame above a low threshold (1.5 deg/tick view turn) fired on ordinary stick turns (9-64% of frames on a 90 Hz Deck). Prefer pulling the blend alphas toward 1 in proportion to threshold/measured (bounded offset, still smooth) and reserve full fallback for genuine cuts. Also: the display list references live game memory, so deferring a draw past SP/DP done is unsafe without copying every referenced buffer.
 
 A second, unscaled cliff hid behind the first: the modelview 6 deg/tick gate set "exact" directly, so softening the projection check changed nothing. When softening a fallback, grep every writer of the fallback flag. Also: a per-pass cost estimate must divide by passes actually drawn (discarded restarts included) and clamp single outliers, or one exact restart collapses the pass budget (D578).
@@ -1984,6 +1988,8 @@ On the Deck (Game Mode: stderr is dropped, so instruments must go to ge007.log v
 
 ## D41. A long frame time on one render thread is not draw cost until you line presents up against draws (D583)
 
+**Also (D958):** a "slow texture import" may be the driver, not your decode: one `glGenTextures(1, ...)` blocked 20-86 ms a few times per level load on NVIDIA while the next call took microseconds. Time GL object creation separately from decode, and generate names in bulk outside the draw path.
+
 Before optimising a "slow" interpolated frame, check what its time contains: with one worker that both draws and presents, a frame's measured draw includes nothing but work, yet the presents queued behind it go out late by up to the whole draw, and the symptom (uneven 8/14 ms gap pairs at full present rate) looks exactly like an over-budget pass. Profile on-CPU time (`perf` works on SteamOS, `perf_event_paranoid` 2 is enough for your own process) and rule out the GPU clock (QAM Manual GPU Clock) before touching batching; then log each draw's start/end next to each present's due/late time (`GE_INTERPLOG=<n>`). On the Deck in Game Mode, gamescope only shows windows Steam launched: a harness started over ssh runs hidden and throttled, so launch through a Steam shortcut (`tools_pc/deckrunner.sh`).
 ## D42.. Combiner alpha only reaches the framebuffer through the blender: no FORCE_BL, no blend (D414)
 
@@ -2004,3 +2010,63 @@ ground truth with the feature OFF (and record in the dump dir which switches
 were set), and before trusting a precision number, check that the hold-out's
 dims/format still look like the *source* data rather than the replacement.
 A 100 % score on a derived metric is a circularity smell, not a result.
+
+**"Faithful" input mode = emit native bits and add nothing (D643).** A port that routes pad buttons to PC *actions* (dedicated use/reload calls, crouch, gadget cycle) cannot also claim to be the N64 pad: the game's own handlers (e.g. B = use-else-reload) only run on the native bit, so a button bound to two actions double-fires, and a fixed menu lockout reinterprets faces. For a strict mode, give the published bind table a native-button layer, zero every port-action mask in it (so side paths that read the action bitset, like a dedicated use/reload hook, go inert without being touched), and make the pure mapper `orig`-flagged and context-free; prove it with the same boot self-test (per-source table across stage/menu/tank). Also stop role-swapping sticks to match the game's selected style: a virtual pad keeps left = analog, right = C.
+
+## D44. RDP IA4 is I3:A1; a decode tweak justified by "hardware layout" needs a texel dump (D644)
+
+IA4 = 3-bit intensity + 1-bit alpha (nibble = I<<1 | A). An I2:A2 decode (D266) turned the A=0 nibbles 2/4/6 into semi-opaque black and drew the file-select crest on a dark square. When a texture's transparent texels render opaque, histogram the raw nibbles/bytes (`GE_TEXRAW` + `GE_D526` for the draw's fmt/oml/comb) before touching blender or alpha-compare code: the importer's alpha expansion is the cheapest suspect.
+
+## D45. Interpolating GE: rooms carry the camera in the projection, props carry it in the modelview (D954)
+
+GE loads two projections per view: `field_10E0` = perspective * lookat for rooms (modelviews are scale*translation), and the plain perspective `projmatrix` for chrs, doors, props, glass, explosions and the gun (camera baked into each modelview; LOD reads `-m[3][2]` as view depth). An interpolator that blends only the projection moves the rooms and leaves every prop at the exact camera, which reads as props flickering against the world at high frame rates only. Give the plain perspective the room camera blend (`P * R^-1 * Rb`, row vectors, `R = L * P`), and stop before anything camera-attached (the gun inherits the loaded projection; its `gSPPerspNormalize` marks the boundary). Check the matrix order at runtime (`R * P^-1` affine) instead of assuming it.
+
+## D46. GE models are matrix-skinned; every view matrix is relative to the current room's origin (D955)
+
+Chrs and objects load per-joint matrices from `model->render_pos` through segment 3 (`gSPSegment(3, render_pos)` in `subdraw`); the vertices are the model file's shared static arrays, so per-object identity lives in the matrix block, not in vertex buffers (interpolate matrices, keyed by (Model*, joint); never by draw ordinal, which shifts with LOD, weapons, hats and decals). Those matrices have the camera baked in, and every view matrix (rooms, props, the lookat in `field_10E0`) is relative to `current_model_pos`, the current ROOM's origin, which jumps at a room change: anything that compares matrices across ticks must rebase by the camera delta and treat a room change as a discontinuity.
+
+## D47. A pointer the game thread snapshots for the render worker must be proven fresh, not just in range (D956, D957)
+
+`model->render_pos` is written only when the model is drawn; an on-screen prop that was not drawn this frame keeps old slot contents (D956: the Deck crashed decoding float bits as an address). "Points into this frame's half of the dyn pool" is necessary but not sufficient: the halves alternate, so a block last drawn an even number of frames ago passes and now holds unrelated data. Prefer render-side proof (the frame's DL actually loaded that block) over game flags such as `PROPFLAG_ONSCREEN`, and treat non-finite floats from such a block as untrusted (NaN passes every `<`/`>` gate). Write the range test as `p >= lo && p < hi && (hi - p) / size >= n`, never `p + n * size > hi`: a pointer of -1 (or a sign-extended 0xffffffff after widening) wraps the sum and passes (D958). A serial bumped once before the writes is not a seqlock; bump odd before and even after with release/acquire, and fill an array entry before publishing the count.
+
+## D48. GE prop child lists are newest-first: walk `->prev` (D957)
+
+`chrpropReparent` (`chrprop.c`) makes `host->child` the newest child and chains older siblings through `prev`; the head's `next` is NULL. Every game walk uses `child = child->prev` (`propobj.c:1021`). A port-layer walk with `->next` sees only the newest child.
+
+## D49. Kill switches guard the first read, and hot-path probes cache their getenv (D956, D957)
+
+`GE_INTERPOBJ_OFF` skipped the blend but still decoded `render_pos`, so it would not have avoided the D956 crash: check a switch before the first read of the data it guards. A debug probe's `getenv()` inside `import_texture()` (runs on every texture change) recreates the D250 ~50% render-thread cost: cache it in a static, and grep new `getenv(` calls in `port/fast3d` before each release.
+
+## D50. Port tables filled by a per-frame render hook need a valid flag and a reset (D957)
+
+If game code reads a port-side table that a render-time hook fills (D466's room table, read by AI in `propsTick`, which runs before `bgLevelRender`), the first tick after a level load or a live toggle reads the previous contents. Give the table a valid flag, reset it on level load and on activation, and fall back to the game's own value until the first store.
+
+## D51. Convert-then-overwrite must prove the backup before touching the original (D957)
+
+A save converter that writes `x.bak` and then truncates `x` must check the backup write and close (disk full, permissions) and should write the result to a temp file and rename it, so no failure leaves zero good copies.
+
+## D52. A shared N64 fallback macro is identity only where the original was a plain cast (D957)
+
+`#define PORT_N64PTR(T, x) ((T *)(x))` in a file's `#else` keeps the N64 build byte-identical only at sites that were already plain casts. Replacing `PHYS_TO_K0(x)` (or any other conversion) with it silently changes the N64 build (D957 R12, `texSelect`). When a game line needs a different PC expression, `#ifdef PORT` the line and keep the original in `#else`. Related: build every "is this mapped" test from the same base-aware constants the mapping used (`CART_HOST`, not `CART_BASE`), and give target-side scripts a stated list of required POSIX tools (stock macOS has no `timeout` or `md5sum` and ships bash 3.2).
+
+## D53. Dropping a per-frame clear makes every render target's lifetime your problem (D957)
+
+D579 removed the port's per-frame color clear to match persistent N64 VRAM. That is only correct while the targets really persist: FBOs reallocated on resize / fullscreen / MSAA change (`glTexImage2D(..., NULL)`) and the default framebuffer after a swap hold undefined contents. Clear once after every (re)allocation. Related: helpers that return one static buffer (`sysResolvePath`) must not be called from more than one thread; and agent role files rot like code, so grep them when a probe family is retired.
+
+## D54. `#include <math.h>` in port code gets the GAME header; implicit declarations truncate returns (D973)
+
+The `-I include` path puts the decomp's constants-only `include/math.h` ahead of the system one, so a plain `#include <math.h>` leaves `floor`/`sqrt`/`tanf`/... implicitly declared. Built-ins still get correct code (GCC says "incompatible implicit declaration of built-in"), which hides the problem. A non-built-in implicit declaration is `int`-returning: a `u8`/`bool` return reads undefined upper bits of `eax`, and a pointer return is truncated to 32 bits. Use `port_math.h` (`#include_next`), declare every cross-file call, and keep `-Werror=implicit-function-declaration` on `port/src` (CMakeLists.txt). Don't add that error to the decomp's own files.
+
+## D55. GCC 14 + a new glibc turn the shadowed-libc gap into a build break; and the game owns a function called `exit` (D982)
+
+Port files get only the libc prototypes `port/shim/stdlib.h` declares explicitly (the decomp's `include/stdlib.h` shadows the host one, D38/D324). Under GCC 14 an undeclared call is a hard error. glibc 2.39 (Ubuntu 24.04) leaks no prototypes, so a missing shim declaration breaks the Linux build, while older glibc (CI) and MinGW (`-Wno-error=implicit-function-declaration`) let it through as an implicit `int f()` (§D54). When a port file calls a new libc function: declare it in the shim (K&R form) or locally, and build once on a current glibc. Two traps: (1) **never declare libc `exit` in the shim**, because the game declares its own `void exit(void)` (`src/game/initBondDATAdefaults.h`); declare it in the port TU. (2) `_GNU_SOURCE` works only above the FIRST system header, and `platform.h` includes some. Keep it file-local, because a global define breaks `libultra.c`.
+
+## D56. A mod importer must never fall back to "serve the raw bytes" for a file class the PC reads only converted (D984)
+
+Models (`C/G/P…Z`) and bg/stan/setup files reach the PC loaders only as converted sidecars; raw N64 bytes produce wild promoted pointers (`modelPromoteNodeOffsetsToPointers`). An importer that judges "changed" from **raw** bytes but "convert" from **converted** bytes lets a file that was recompressed but is otherwise identical leak into the raw path. Equal content can have different compressed bytes, for example when an editor re-saves every file. Classify by file class first: a sidecar-class file is converted or skipped, never served raw.
+
+## D57. A mod-facing config keyed by raw engine enum values needs the importer to resolve and echo the name (D994)
+
+A wrong id in a hand-written config is not a parse error: it silently retunes a *different* weapon/ammo type, and the failure surfaces much later as "the feature doesn't work at all". Two GE enums make this near-certain, because both have a zero slot nobody wants: `ITEM_IDS` starts at `ITEM_UNARMED = 0` (so the PP7 is 4, and the gun you actually spawn holding on the Dam is `ITEM_WPPKSIL` = 5), and `AMMOTYPE` starts at `AMMO_NONE = 0` (so 9mm is 1, rifle 3). Both the M4 test config *and* the shipped example documented "9mm = 0". Resolve ids against a table generated from `src/bondconstants.h`, accept the symbolic name, echo `weapon 13 = ITEM_M16` on every import, and warn on the zero slot and on out-of-enum ids.
+
+Second half of the same lesson: **pick a test value that is observable without a second system**. A raised magazine size cannot show until the player carries that much ammo (`mag = min(carried + mag, MagSize)`), so "the mag still says 7" proves nothing. A value *below* vanilla (magSize 3) shows at spawn with no ammo logistics at all — and can be read from a headless run instead of a by-eye pass.

@@ -251,8 +251,23 @@ LEVELID langGetLangBankIndexFromStagenum(LEVELID level)
             #ifdef DEBUG
                 osSyncPrintf("gettextloadnum: level %d unknown. (HANG now.)\n",level);
             #endif
+#ifdef PORT
+            /* D988: a drop-in mod can add levels whose LEVELID has no text
+             * bank in this switch (vanilla GE007 hangs here with while(1)).
+             * Return a known bank (LDAM) so the level loads (its text will
+             * be DAM's, a cosmetic mismatch) instead of hanging. Vanilla runs
+             * never reach this case, so behavior is unchanged. Rule-2
+             * sign-off (maintainer 2026-10-18): N64 keeps the while(1); the
+             * PORT build degrades gracefully. */
+            sysLogPrintf(LOG_ERROR,
+                         "D988: no text bank for level %d; using default bank",
+                         level);
+            return_id = LDAM;
+            break;
+#else
             /* infinite loop on invalid text bank */
             while(1) {};
+#endif
         }
     }
 

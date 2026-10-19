@@ -13,7 +13,7 @@
 /* GE_SAVELOG=1: trace the campaign-unlock -> EEPROM write/validate chain
  * (progression not persisting across restart -- M-30). No logic change. */
 #include <stdlib.h>
-#define SAVELOG(...) do { if (getenv("GE_SAVELOG")) osSyncPrintf("SAVELOG: " __VA_ARGS__); } while (0)
+#define SAVELOG(...) do { static int s_savelog = -1; if (s_savelog < 0) s_savelog = getenv("GE_SAVELOG") != NULL; if (s_savelog) osSyncPrintf("SAVELOG: " __VA_ARGS__); } while (0)
 #else
 #define SAVELOG(...) ((void)0)
 #endif

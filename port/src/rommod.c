@@ -14,11 +14,31 @@ extern void *malloc(unsigned long long size);
 extern void  free(void *ptr);
 extern void *calloc(unsigned long long n, unsigned long long size);
 extern int   snprintf(char *str, size_t maxsize, const char *format, ...);
+extern int   remove(const char *path);   /* M2 step B: delete the temp mod ROM */
 
 #include "platform.h"
 #include "system.h"
 #include "fs.h"
+#include "romdata.h"  /* M3: romdataResolveBasePath (stamp check pre-romdataInit) */
 #include "rommod.h"
+#include "romconvert.h" /* M2 step B: romConvertImportMod */
+#include "rompatch.h"   /* M2 step B: drop-in patch decoder (xdelta/BPS/IPS) */
+#include "portaddr.h"   /* D971: cart address -> host pointer */
+#include "sha1.h"       /* M3: base-ROM compat stamp */
+#include "config.h"
+#include "video.h"  /* M4 Rule-2 (D992): videoPresetIsActive (Original N64 preset) */
+#include <dirent.h>
+#include <strings.h>   /* M2: strcasecmp (host header, not shadowed) */
+
+/* M2 step B: create the <root>/<stem>/ mod dir before writing a failure
+ * stamp (best effort; the write itself reports a failure). */
+#if defined(PLATFORM_WINDOWS)
+  #include <direct.h>
+  #define RMI_MKDIR(p) _mkdir(p)
+#else
+  #include <sys/stat.h>
+  #define RMI_MKDIR(p) mkdir(p, 0777)
+#endif
 
 /* Order matters: <ultra64.h> must finish first — its PR/ucode.h anchor pulls
  * in pc_protos.h, which itself includes game/ob.h (see pcmodels.c). */
@@ -39,6 +59,8 @@ extern int   snprintf(char *str, size_t maxsize, const char *format, ...);
 #include "game/bg.h"         /* struct levelentry */
 #include "game/bgfog.h"      /* EnvironmentRecord (fog_tables) */
 #include "game/chr.h"        /* list_of_bodies / random_*_heads pointers */
+#include "game/gun.h"        /* M4: WeaponStats / AmmoStats / ITEM_IDS / get_ptr_item_statistics */
+extern AmmoStats ammo_related[30];  /* M4: gunfire.c's per-ammo-type table (AMMO_RELATED_MAX=30) */
 #include "boss.h"            /* struct memallocstring */
 
 extern struct memallocstring memallocstringtable[];
@@ -62,6 +84,11 @@ extern const int rommod_header_slot_count;
 #define ROMMOD_MAX_FILES      1024  /* C1 tables run to 730 rows (GE+) */
 #define ROMMOD_MAX_SIDECARS   1024  /* GF64: 591 changed sidecar-class files */
 #define ROMMOD_MAX_REDIRECTS  64
+/* Mod-loader M3 compat stamp: must equal tools_pc/modprepare.py's
+ * IMPORTER_VERSION. A bump forces every installed mod to be re-imported.
+ * v3 = the per-file layout (files/ + segs/ + .import/; no mod ROM image).
+ */
+#define ROMMOD_IMPORTER_VERSION 3
 
 /* D410: `counter` is the C1 table row (identity index in the ROM's
  * fileoff table); `table_index` is the slot in the compiled per-region
@@ -71,8 +98,11 @@ extern const int rommod_header_slot_count;
 /* rename: non-NULL when the mod's file has a name the compiled table lacks
  * and modprepare reused the slot of a vanilla name the mod dropped; the
  * slot's filename is rewritten so fileGetIndex() finds it by name. */
+/* M1 per-file layout: `file` is the row's packed file under the mod root
+ * ("files/<NAME>"); `off` is filled by rommodRequest() when it packs the
+ * per-file image (the manifest carries no ROM offset any more). */
 struct rommodFileRow { int counter, table_index; unsigned int off, size;
-                       char *rename; };
+                       char *file, *rename; };
 /* ns/nt: the (numSwitches, numtextures) the sidecar image was laid out with
  * (0/0 = absent, pccg-class rows). Applied to the compiled MODELFILEHEADER
  * at patch time — a mod that remodeled a file also patched those header
@@ -85,9 +115,14 @@ struct rommodRedirect { unsigned int vanOff, modOff, size; };
 static int   s_active = 0;
 static char  s_name[64] = "";
 static u32   s_baseRomSize = 0;
-static char  s_romPath[1024] = "";   /* resolved mod ROM path */
-static u8   *s_romImg = NULL;        /* heap copy until the cart map is live */
-static u32   s_romSize = 0;
+/* M3 compat stamp (missing = a pre-stamp v1 manifest). */
+static u8    s_baseSha1[20];
+static int   s_baseSha1Have = 0;
+static char  s_modRegion[32] = "";
+static int   s_importerVersion = 1;
+static int   s_importerVersionHave = 0;  /* field present? (missing = legacy) */
+static u8   *s_romImg = NULL;        /* packed per-file image, heap until mapped */
+static u32   s_romSize = 0;          /* the packed image size (M1) */
 
 static struct rommodFileRow    s_files[ROMMOD_MAX_FILES];
 static int                     s_fileCount = 0;
@@ -102,10 +137,13 @@ static int                     s_redirectCount = 0;
 static u32  *s_texWords = NULL;      /* (hit byte << 24) | size, per texnum */
 static int   s_texCount = 0;
 static int   s_texTableLive = 0;   /* g_Textures actually repointed */
-static u32   s_texBandOff = 0;       /* mod ROM offset of its images band */
+static u32   s_texBandOff = 0;       /* packed offset of the band copy */
 static u32   s_texBandSize = 0;
 static u32   s_texReserve = 0;       /* band copy bytes at extension start */
 static uintptr_t s_texBase = 0;      /* cart address of the band copy */
+/* M1: the mod-root-relative band file ("segs/textures.bin"); empty when the
+ * manifest has no texture band. Packed into the image in rommodRequest(). */
+static char  s_texBandFile[256] = "";
 
 /* Model tables (mod.json "props" -> PitemZ_entries, "chrs" ->
  * c_item_entries; absent = vanilla). pov/male/head are chrs-only. */
@@ -144,6 +182,40 @@ static s32 *s_bodies = NULL, *s_maleHeads = NULL, *s_femaleHeads = NULL;
 struct rommodMemRow { int id; char *tokens; };
 static struct rommodMemRow *s_mem = NULL;
 static int s_memCount = 0;
+
+/* Per-level setup file names (mod.json "setups"; absent = vanilla). Indexed
+ * like setup_text_pointers[] (level ID); NULL slot = keep. */
+#define ROMMOD_SETUP_SLOTS 57
+static char *s_setupNames[ROMMOD_SETUP_SLOTS];
+static int s_setupCount = 0;
+
+/* M4 modconfig.txt data core: per-weapon WeaponStats overrides + per-ammo-type
+ * MaxAmmo. Parsed from the manifest's "modconfig" section (emitted by
+ * modprepare from the mod's modconfig.txt); applied in rommodPatchTable()
+ * after obInit. Absent section = vanilla (nothing written). */
+#define ROMMOD_MAX_WEAPONCFG 64
+#define ROMMOD_MAX_AMMOCFG   32
+#define ROMMOD_ITEM_MAX 89   /* ITEM_IDS_MAX (src/bondconstants.h) */
+#define ROMMOD_AMMO_MAX  30  /* AMMO_RELATED_MAX (src/game/gunfire.c) */
+#define ROMMOD_WCFG_FIELDS 12
+static const char *const s_wcfgKeys[ROMMOD_WCFG_FIELDS] = {
+    "magSize", "autoFiringRate", "singleFiringRate", "objectsShootThrough",
+    "destructionAmount", "inaccuracy", "zoom", "crosshairSpeed",
+    "aimLockSpeed", "sway", "forceOfImpact", "ammoType" };
+struct rommodWeaponCfgRow { int item; int have[ROMMOD_WCFG_FIELDS]; f32 val[ROMMOD_WCFG_FIELDS]; };
+static struct rommodWeaponCfgRow s_weaponCfg[ROMMOD_MAX_WEAPONCFG];
+static int s_weaponCfgCount = 0;
+struct rommodAmmoCfgRow { int type; int max; };
+static struct rommodAmmoCfgRow s_ammoCfg[ROMMOD_MAX_AMMOCFG];
+static int s_ammoCfgCount = 0;
+/* M4 Rule-2 gameplay hooks (D992): a mod's damage multiplier (x the
+ * difficulty-set g_AiDamageModifier / g_AutogunDamageScalar), a per-ammo-type
+ * pickup override, and an "All unlocked" request. Inert by default (1.0 /
+ * not-set / off) and forced off by the Original N64 preset. */
+static f32  s_rommodDamage = 1.0f;
+static s32  s_rommodAmmoPickup[ROMMOD_AMMO_MAX];
+static char s_rommodAmmoPickupSet[ROMMOD_AMMO_MAX];  /* 0-init = not set */
+static int  s_rommodUnlocksAll = 0;
 
 
 static uintptr_t s_romBase = 0;      /* cart address of the mod ROM copy */
@@ -432,6 +504,24 @@ static int rommodFindDataFile(const char *rel, char *out, size_t outsz)
     return 0;
 }
 
+/* M3: 40 hex chars (either case) -> 20 raw bytes. 1 on success. */
+static int rommodHexToSha1(const char *hex, u8 out[20])
+{
+    for (int i = 0; i < 40; i++) {
+        const char c = hex[i];
+        int nib;
+        if (c >= '0' && c <= '9')       nib = c - '0';
+        else if (c >= 'a' && c <= 'f')  nib = c - 'a' + 10;
+        else if (c >= 'A' && c <= 'F')  nib = c - 'A' + 10;
+        else
+            return 0;
+        out[i / 2] = (i & 1)
+            ? (u8)(out[i / 2] | (u8)nib)
+            : (u8)(nib << 4);
+    }
+    return 1;
+}
+
 static int rommodReadFile(const char *path, u8 **out, u32 *outSize)
 {
     FSFile *f = fsOpen(path, "rb");
@@ -451,6 +541,34 @@ static int rommodReadFile(const char *path, u8 **out, u32 *outSize)
     *out = buf;
     *outSize = size;
     return 1;
+}
+
+/* M1: read exactly `want` bytes of `path` into `dst` (a chunk of the
+ * packed mod image). A missing file or a size that disagrees with the
+ * manifest is a hard error — the mod was prepared against a different
+ * layout and must be re-imported. */
+static int rommodReadExact(const char *path, u8 *dst, u32 want)
+{
+    FSFile *f = fsOpen(path, "rb");
+    if (!f) {
+        sysLogPrintf(LOG_ERROR,
+                     "rommod: mod file %s is missing; re-import the mod "
+                     "(tools_pc/modprepare.py)", path);
+        return 0;
+    }
+    u32 got = (u32)fsSize(f);
+    if (got != want) {
+        sysLogPrintf(LOG_ERROR,
+                     "rommod: %s is %u bytes, the manifest says %u; "
+                     "re-import the mod", path, got, want);
+        fsClose(f);
+        return 0;
+    }
+    int ok = fsRead(f, dst, (int32_t)want) == (int32_t)want;
+    fsClose(f);
+    if (!ok)
+        sysLogPrintf(LOG_ERROR, "rommod: short read of %s", path);
+    return ok;
 }
 
 static int rommodParseManifest(const char *jsonPath, const u8 *js, u32 jsSize)
@@ -479,23 +597,18 @@ static int rommodParseManifest(const char *jsonPath, const u8 *js, u32 jsSize)
     else
         ok = 0;
 
-    if ((v = jpGet(root, "rom_file")) && v->type == JV_STR) {
-        /* rom_file is relative to the manifest's directory. */
-        char dir[1024];
-        snprintf(dir, sizeof(dir), "%s", jsonPath);
-        char *slash = 0;
-        for (const char *p = dir; *p; p++)
-            if (*p == '/' || *p == '\\')
-                slash = p;
-        if (slash) {
-            size_t dlen = (size_t)(slash - dir);
-            snprintf(s_romPath, sizeof(s_romPath), "%.*s/%s",
-                     (int)dlen, dir, v->str);
-        } else {
-            snprintf(s_romPath, sizeof(s_romPath), "%s", v->str);
-        }
-    } else {
-        ok = 0;
+    /* M3 compat stamp: base ROM sha1 (lowercase hex of the base ROM file
+     * bytes) + region + importer version. All three missing = a pre-stamp
+     * v1 manifest; the checks in rommodRequest() reject it. */
+    if ((v = jpGet(root, "base_rom_sha1")) && v->type == JV_STR) {
+        if (rommodHexToSha1(v->str, s_baseSha1))
+            s_baseSha1Have = 1;
+    }
+    if ((v = jpGet(root, "region")) && v->type == JV_STR)
+        snprintf(s_modRegion, sizeof(s_modRegion), "%s", v->str);
+    if ((v = jpGet(root, "importer_version"))) {
+        s_importerVersion = (int)v->num;
+        s_importerVersionHave = 1;   /* missing = legacy v1 manifest */
     }
 
     if ((v = jpGet(root, "rom_size")))
@@ -503,19 +616,28 @@ static int rommodParseManifest(const char *jsonPath, const u8 *js, u32 jsSize)
     else
         ok = 0;
 
+    /* M1: raw rows carry a file ("files/<NAME>") under the mod root, not a
+     * ROM offset; the packed offset (row.off) is filled in rommodRequest()
+     * when the per-file image is built. */
     if ((v = jpGet(root, "files")) && v->type == JV_ARR) {
         for (int i = 0; i < v->nchild && s_fileCount < ROMMOD_MAX_FILES; i++) {
             /* cap check below: a silently-truncated manifest is worse than a loud one */
             const struct jval *e = v->child[i];
             const struct jval *c = jpGet(e, "counter");
-            const struct jval *o = jpGet(e, "off");
+            const struct jval *fl = jpGet(e, "file");
             const struct jval *z = jpGet(e, "size");
             const struct jval *ti = jpGet(e, "table_index");
-            if (!c || !o || !z || !ti) { ok = 0; break; }
+            if (!c || !fl || fl->type != JV_STR || !fl->str || !z || !ti) {
+                ok = 0; break;
+            }
             s_files[s_fileCount].counter = (int)c->num;
             s_files[s_fileCount].table_index = (int)ti->num;
-            s_files[s_fileCount].off = (u32)o->num;
+            s_files[s_fileCount].off = 0;   /* filled at pack time */
             s_files[s_fileCount].size = (u32)z->num;
+            s_files[s_fileCount].file = jpDupField(e, "file");
+            if (!s_files[s_fileCount].file) {
+                ok = 0; break;
+            }
             s_files[s_fileCount].rename = jpDupField(e, "rename");
             s_fileCount++;
         }
@@ -580,6 +702,7 @@ static int rommodParseManifest(const char *jsonPath, const u8 *js, u32 jsSize)
     if ((v = jpGet(root, "textures")) && v->type == JV_OBJ) {
         const struct jval *bo = jpGet(v, "band_off");
         const struct jval *bs = jpGet(v, "band_size");
+        const struct jval *bf = jpGet(v, "band_file");
         const struct jval *ws = jpGet(v, "words");
         if (!bo || !bs || !ws || ws->type != JV_ARR ||
                 ws->nchild > ROMMOD_MAX_TEXTURES) {
@@ -595,12 +718,15 @@ static int rommodParseManifest(const char *jsonPath, const u8 *js, u32 jsSize)
                 for (int i = 0; i < ws->nchild; i++)
                     s_texWords[i] = (u32)ws->child[i]->num;
                 s_texCount = ws->nchild;
-                s_texBandOff = (u32)bo->num;
+                s_texBandOff = (u32)bo->num;   /* record; pack overwrites it */
                 s_texBandSize = (u32)bs->num;
                 /* +0x20 slack: texLoad rounds each DMA up to 16 bytes past
                  * an 8-aligned start, so the last texture reads a little
                  * beyond the band end. Keep the mod ROM 16-aligned after. */
                 s_texReserve = (s_texBandSize + 0x20 + 15) & ~15u;
+                if (bf && bf->type == JV_STR)
+                    snprintf(s_texBandFile, sizeof(s_texBandFile), "%s",
+                             bf->str);
             }
         }
     }
@@ -640,6 +766,21 @@ static int rommodParseManifest(const char *jsonPath, const u8 *js, u32 jsSize)
         const struct jval *pl = jpGet(v, "props");
         if (pl)
             s_propLimit = (int)pl->num;
+    }
+
+    if ((v = jpGet(root, "setups")) && v->type == JV_OBJ) {
+        const struct jval *ns = jpGet(v, "names");
+        if (!ns || ns->type != JV_ARR) {
+            ok = 0;
+        } else {
+            for (int i = 0; i < ns->nchild && i < ROMMOD_SETUP_SLOTS; i++) {
+                if (ns->child[i]->type == JV_STR && ns->child[i]->str &&
+                    ns->child[i]->str[0]) {
+                    s_setupNames[i] = strdup(ns->child[i]->str);
+                    s_setupCount++;
+                }
+            }
+        }
     }
 
     if ((v = jpGet(root, "memstrings")) && v->type == JV_OBJ) {
@@ -723,24 +864,153 @@ static int rommodParseManifest(const char *jsonPath, const u8 *js, u32 jsSize)
         }
     }
 
+    /* M4 modconfig.txt data core: weapon/ammo stat overrides. Absent = vanilla. */
+    if ((v = jpGet(root, "modconfig")) && v->type == JV_OBJ) {
+        const struct jval *wn = jpGet(v, "weapons");
+        if (wn && wn->type == JV_ARR) {
+            for (int i = 0; i < wn->nchild && s_weaponCfgCount < ROMMOD_MAX_WEAPONCFG; i++) {
+                const struct jval *e = wn->child[i];
+                const struct jval *it = jpGet(e, "item");
+                if (!it || it->type != JV_NUM) { ok = 0; break; }
+                struct rommodWeaponCfgRow *r = &s_weaponCfg[s_weaponCfgCount];
+                r->item = (int)it->num;
+                for (int k = 0; k < ROMMOD_WCFG_FIELDS; k++) {
+                    const struct jval *fv = jpGet(e, s_wcfgKeys[k]);
+                    r->have[k] = (fv && fv->type == JV_NUM);
+                    r->val[k] = r->have[k] ? (f32)fv->num : 0.0f;
+                }
+                s_weaponCfgCount++;
+            }
+            if (wn->nchild > s_weaponCfgCount)
+                sysLogPrintf(LOG_ERROR,
+                             "rommod: %d weapon-config row(s) exceed ROMMOD_MAX_WEAPONCFG, dropped",
+                             wn->nchild - s_weaponCfgCount);
+        }
+        const struct jval *am = jpGet(v, "ammos");
+        if (am && am->type == JV_ARR) {
+            for (int i = 0; i < am->nchild && s_ammoCfgCount < ROMMOD_MAX_AMMOCFG; i++) {
+                const struct jval *e = am->child[i];
+                const struct jval *ty = jpGet(e, "type");
+                const struct jval *mx = jpGet(e, "max");
+                if (!ty || !mx) { ok = 0; break; }
+                s_ammoCfg[s_ammoCfgCount].type = (int)ty->num;
+                s_ammoCfg[s_ammoCfgCount].max = (int)mx->num;
+                s_ammoCfgCount++;
+            }
+        }
+        /* M4 Rule-2 gameplay hooks (D992): damage / pickupqty / unlocks. */
+        {
+            const struct jval *dm = jpGet(v, "damage");
+            if (dm && dm->type == JV_OBJ) {
+                const struct jval *g = jpGet(dm, "global");
+                if (g && g->type == JV_NUM)
+                    s_rommodDamage = (f32)g->num;
+            }
+            const struct jval *pq = jpGet(v, "pickupqty");
+            if (pq && pq->type == JV_ARR) {
+                for (int i = 0; i < pq->nchild; i++) {
+                    const struct jval *e = pq->child[i];
+                    const struct jval *ty = jpGet(e, "type");
+                    const struct jval *qq = jpGet(e, "qty");
+                    if (!ty || !qq || ty->type != JV_NUM || qq->type != JV_NUM)
+                        continue;
+                    int t = (int)ty->num;
+                    if (t < 0 || t >= ROMMOD_AMMO_MAX)
+                        continue;
+                    s_rommodAmmoPickup[t] = (s32)qq->num;
+                    s_rommodAmmoPickupSet[t] = 1;
+                }
+            }
+            const struct jval *uk = jpGet(v, "unlocks");
+            if (uk && uk->type == JV_OBJ) {
+                const struct jval *al = jpGet(uk, "all");
+                s_rommodUnlocksAll = (al && al->type == JV_NUM) ? (int)al->num : 0;
+            }
+        }
+    }
+
     jpFree(root);
     return ok;
+}
+
+/* D977: mod management (see rommod.h). */
+static char s_cfgMod[64];
+#define ROMMOD_LIST_MAX 32
+static char s_modList[ROMMOD_LIST_MAX][64];
+static int s_modListN;
+
+PD_CONSTRUCTOR static void rommodConfigInit(void)
+{
+    configRegisterString("Game.Mod", s_cfgMod, sizeof(s_cfgMod));
+}
+
+const char *rommodConfiguredName(void) { return s_cfgMod; }
+
+void rommodSetConfiguredName(const char *name)
+{
+    snprintf(s_cfgMod, sizeof(s_cfgMod), "%s", name ? name : "");
+}
+
+
+int rommodListRefresh(void)
+{
+    static const char *locs[3] = { "$S/mods", "$E/mods", "./mods" };
+    s_modListN = 0;
+    for (int l = 0; l < 3; l++) {
+        char base[1024];
+        snprintf(base, sizeof(base), "%s", sysResolvePath(locs[l]));
+        DIR *d = opendir(base);
+        if (!d)
+            continue;
+        struct dirent *de;
+        while ((de = readdir(d)) != NULL && s_modListN < ROMMOD_LIST_MAX) {
+            const char *fn = de->d_name;
+            if (fn[0] == '.' || strlen(fn) >= sizeof(s_modList[0]))
+                continue;
+            char mj[1200];
+            snprintf(mj, sizeof(mj), "%s/%s/.import/mod.json", base, fn);
+            if (!fsExists(mj))
+                continue;   /* e.g. a texture-pack-only mods/<name>/textures */
+            int dup = 0;
+            for (int k = 0; k < s_modListN; k++)
+                if (!strcmp(s_modList[k], fn)) dup = 1;
+            if (!dup)
+                snprintf(s_modList[s_modListN++], sizeof(s_modList[0]), "%s", fn);
+        }
+        closedir(d);
+    }
+    /* sorted by name (insertion sort; the game's include/stdlib.h hides qsort) */
+    for (int i = 1; i < s_modListN; i++) {
+        char t[64];
+        snprintf(t, sizeof(t), "%s", s_modList[i]);
+        int j = i - 1;
+        for (; j >= 0 && strcmp(s_modList[j], t) > 0; j--)
+            memcpy(s_modList[j + 1], s_modList[j], sizeof(s_modList[0]));
+        memcpy(s_modList[j + 1], t, sizeof(t));
+    }
+    return s_modListN;
+}
+
+const char *rommodListName(int i)
+{
+    return (i >= 0 && i < s_modListN) ? s_modList[i] : "";
 }
 
 int rommodRequest(const char *name)
 {
     char jsonPath[1024];
-    u8 *js, *rom;
-    u32 jsSize, romSize;
+    u8 *js;
+    u32 jsSize;
 
     if (!name || !*name)
         return 0; /* no mod: everything stays a no-op */
 
-    snprintf(jsonPath, sizeof(jsonPath), "mods/%s/mod.json", name);
+    snprintf(jsonPath, sizeof(jsonPath), "mods/%s/.import/mod.json", name);
     if (!rommodFindDataFile(jsonPath, jsonPath, sizeof(jsonPath))) {
         sysLogPrintf(LOG_ERROR,
-                     "rommod: mods/%s/mod.json not found (run tools_pc/"
-                     "modprepare.py first; searched $S/, $E/, ./)", name);
+                     "rommod: mods/%s/.import/mod.json not found (run "
+                     "tools_pc/modprepare.py first; searched $S/, $E/, ./)",
+                     name);
         return -1;
     }
 
@@ -754,30 +1024,195 @@ int rommodRequest(const char *name)
     }
     free(js);
 
-    if (!s_romSize || !s_baseRomSize) {
-        sysLogPrintf(LOG_ERROR, "rommod: manifest missing rom_size/base_rom_size");
+    /* M4 config-only mod (D993): a modconfig.txt-only mod (no ROM bytes) has
+     * rom_size 0 + no file rows + no texture band; it applies the modconfig
+     * section into the game's tables over the vanilla base. Accept it when it
+     * is exactly that shape (no content rows that would need a backing image).
+     * A content mod with a zero-size image is still an error. */
+    int configOnly = (s_romSize == 0 && s_fileCount == 0 && !s_texBandFile[0]);
+    if (!s_baseRomSize) {
+        sysLogPrintf(LOG_ERROR, "rommod: manifest missing base_rom_size");
         return -1;
     }
-    if (!rommodReadFile(s_romPath, &rom, &romSize)) {
-        sysLogPrintf(LOG_ERROR, "rommod: cannot read mod ROM %s", s_romPath);
+    if (!configOnly && !s_romSize) {
+        sysLogPrintf(LOG_ERROR, "rommod: manifest missing rom_size");
         return -1;
     }
-    if (romSize != s_romSize) {
-        sysLogPrintf(LOG_ERROR, "rommod: %s is %u bytes, manifest says %u",
-                     s_romPath, romSize, s_romSize);
-        free(rom);
+    if (configOnly)
+        sysLogPrintf(LOG_INFO,
+                     "rommod: config-only mod '%s' (no ROM bytes; "
+                     "modconfig overrides only)", name);
+
+    /* M3 compat stamp: an importer bump, a region mismatch, or a different
+     * base ROM is a hard error — re-importing the mod is the fix. Hash the
+     * base ROM FILE on disk: rommodRequest() runs before romdataInit(), so
+     * the ROM is not in memory yet, and romdataInit byte-swaps ranges in
+     * place afterwards anyway. */
+    static const char buildRegion[] =
+#if defined(VERSION_EU)
+        "pal-final"
+#elif defined(VERSION_JP)
+        "jpn-final"
+#else
+        "ntsc-final"
+#endif
+        ;
+    if (s_importerVersion != ROMMOD_IMPORTER_VERSION) {
+        if (s_importerVersionHave)
+            sysLogPrintf(LOG_ERROR,
+                         "rommod: mod '%s' was imported by importer v%d, "
+                         "this build needs v%d: re-import it "
+                         "(tools_pc/modprepare.py)",
+                         name, s_importerVersion, ROMMOD_IMPORTER_VERSION);
+        else
+            sysLogPrintf(LOG_ERROR,
+                         "rommod: mod '%s' has no compat stamp (legacy "
+                         "manifest): re-import it (tools_pc/modprepare.py)",
+                         name);
         return -1;
     }
-    static const u8 magic[4] = { 0x80, 0x37, 0x12, 0x40 };
-    if (memcmp(rom, magic, 4) != 0) {
-        sysLogPrintf(LOG_ERROR, "rommod: %s: bad N64 magic", s_romPath);
-        free(rom);
+    if (strcmp(s_modRegion, buildRegion) != 0) {
+        sysLogPrintf(LOG_ERROR,
+                     "rommod: mod '%s' was prepared for %s, this build is %s",
+                     name, s_modRegion[0] ? s_modRegion : "(unstamped)",
+                     buildRegion);
+        return ROMMOD_ERR_REGION;   /* main.c defers this past the D978 hand-off */
+    }
+    {
+        char basePath[1024];
+        u8 got[20];
+        int have = 0;
+        if (romdataResolveBasePath(basePath, sizeof(basePath))) {
+            /* sysResolvePath() returns a static buffer; use it now. */
+            char resolved[1024];
+            snprintf(resolved, sizeof(resolved), "%s",
+                     sysResolvePath(basePath));
+            have = sha1File(resolved, got) == 0;
+        }
+        if (!s_baseSha1Have || !have ||
+                memcmp(s_baseSha1, got, 20) != 0) {
+            char want[41], thisr[41];
+            sha1Hex(s_baseSha1, want);
+            if (have)
+                sha1Hex(got, thisr);
+            else
+                snprintf(thisr, sizeof(thisr), "unreadable");
+            sysLogPrintf(LOG_ERROR,
+                         "rommod: mod '%s' was prepared against a "
+                         "different base ROM (sha1 %.12s, this ROM %.12s)",
+                         name, want, thisr);
+            return -1;
+        }
+    }
+    /* M1 per-file layout: the mod image is one heap pack of the per-row
+     * files (<modroot>/<row.file>, "files/<NAME>") and, when the manifest
+     * carries a texture band file, <modroot>/<band_file>
+     * ("segs/textures.bin"); every chunk starts 16-byte aligned (zero
+     * padding). Each row's off is rewritten to its packed offset,
+     * s_texBandOff to the band's packed offset, and s_romSize becomes the
+     * packed total — everything downstream (rommodLoadExtension /
+     * rommodPatchTable / the texture patch) keeps working on
+     * s_romImg/s_romSize/row offsets unchanged. The whole-ROM image and
+     * its N64-magic/size checks are gone with the layout: the files are
+     * verified against their manifest rows instead. */
+    /* Audio redirects still name offsets in a mod ROM image, which this
+     * layout no longer has; no importer writes them, so refuse instead of
+     * remapping DMA to the wrong bytes. */
+    if (s_redirectCount) {
+        sysLogPrintf(LOG_ERROR,
+                     "rommod: mod '%s' has %d audio redirect(s), which the "
+                     "per-file layout does not support yet", name,
+                     s_redirectCount);
         return -1;
+    }
+    char mdir[1024];
+    snprintf(mdir, sizeof(mdir), "%s", jsonPath);
+    /* modListDir hands us "<modsdir><sep><name>/.import/mod.json" with any
+     * mix of separators (the mods dir comes back from the ini as e.g.
+     * "data\\mods"). Find the ".import" path segment and strip it: the
+     * per-file rows resolve against the directory BEFORE it. */
+    char *ip = 0;
+    for (char *p = mdir; (p = strstr(p, ".import")) != 0; p++) {
+        if ((p == mdir || p[-1] == '/' || p[-1] == '\\') &&
+            (p[7] == 0 || p[7] == '/' || p[7] == '\\'))
+            ip = p;
+    }
+    if (!ip) {
+        sysLogPrintf(LOG_ERROR, "rommod: %s is not under a .import/ dir",
+                     jsonPath);
+        return -1;
+    }
+    char modroot[1024];
+    size_t n = (size_t)(ip - mdir);
+    while (n && (mdir[n - 1] == '/' || mdir[n - 1] == '\\'))
+        n--;
+    memcpy(modroot, mdir, n);
+    modroot[n] = 0;
+
+    /* The band file holds the runtime's copy range verbatim (band_size +
+     * 0x20 DMA slack, clamped at the mod ROM end exactly as
+     * rommodLoadExtension clamps it); s_romSize is still the manifest's
+     * (informational) mod ROM size here, so the same clamp applies. */
+    u32 bandSize = 0;
+    if (s_texBandFile[0]) {
+        bandSize = s_texBandSize + 0x20;
+        if (s_texBandOff >= s_romSize)
+            bandSize = 0;
+        else if (s_texBandOff + bandSize > s_romSize)
+            bandSize = s_romSize - s_texBandOff;
     }
 
+    u32 total = 0;
+    for (int i = 0; i < s_fileCount; i++) {
+        total = (total + 15) & ~15u;
+        total += s_files[i].size;
+    }
+    if (bandSize) {
+        total = (total + 15) & ~15u;
+        total += bandSize;
+    }
+    /* calloc: the 16-byte alignment gaps must read as zero. A DMA that
+     * rounds up past a file's end (texLoad does) must see stable bytes. */
+    u8 *img = (u8 *)calloc(1, (size_t)total + 16);
+    if (!img)
+        return -1;
+    u32 pos = 0;
+    for (int i = 0; i < s_fileCount; i++) {
+        char fpath[2048];
+        u32 start = (pos + 15) & ~15u;
+        snprintf(fpath, sizeof(fpath), "%s/%s", modroot, s_files[i].file);
+        if (!rommodReadExact(fpath, img + start, s_files[i].size)) {
+            free(img);
+            return -1;
+        }
+        s_files[i].off = start;
+        pos = start + s_files[i].size;
+    }
+    if (bandSize) {
+        char fpath[2048];
+        u32 start = (pos + 15) & ~15u;
+        snprintf(fpath, sizeof(fpath), "%s/%s", modroot, s_texBandFile);
+        if (!rommodReadExact(fpath, img + start, bandSize)) {
+            free(img);
+            return -1;
+        }
+        s_texBandOff = start;
+        pos = start + bandSize;
+    }
+    s_romSize = pos;
+    s_romImg = img;
+
     snprintf(s_name, sizeof(s_name), "%s", name);
-    s_romImg = rom;
     s_active = 1;
+
+    {
+        char stamp[41];
+        sha1Hex(s_baseSha1, stamp);
+        sysLogPrintf(LOG_INFO,
+                     "rommod: mod '%s' stamp ok (sha1 %.12s, %s, "
+                     "importer v%d)",
+                     s_name, stamp, s_modRegion, s_importerVersion);
+    }
 
     /* Prop pool (g_Props): Setup Editor mods built for the 8 MB Expansion
      * Pak place more props than vanilla's 600 (GF64 Dam exhausts it; the
@@ -788,10 +1223,11 @@ int rommodRequest(const char *name)
     if (g_MaxProps < MAX_PROPS)
         g_MaxProps = MAX_PROPS;
     sysLogPrintf(LOG_INFO,
-                 "rommod: mod '%s' requested (ROM %u bytes, base %u; %d raw "
-                 "file rows, %d sidecar rows, %d audio redirects)",
-                 s_name, s_romSize, s_baseRomSize, s_fileCount,
-                 s_sidecarCount, s_redirectCount);
+                 "rommod: mod '%s' requested (packed %u bytes from %d "
+                 "files%s, base %u; %d sidecar rows, %d audio redirects)",
+                 s_name, s_romSize, s_fileCount,
+                 s_texBandFile[0] ? " + 1 texture band" : "",
+                 s_baseRomSize, s_sidecarCount, s_redirectCount);
     return 0;
 }
 
@@ -812,13 +1248,17 @@ int rommodLoadExtension(unsigned int base)
         u32 n = s_texBandSize + 0x20;
         if (s_texBandOff + n > s_romSize)
             n = s_romSize - s_texBandOff;
-        memset((void *)(uintptr_t)base, 0, s_texReserve);
-        memcpy((void *)(uintptr_t)base, s_romImg + s_texBandOff, n);
+        /* D971: `base` and the s_*Base values are N64 cart addresses (the
+         * texture-band delta and rommodRedirectCartAddr need cart space);
+         * memory is written through portN64ToHost, which is the identity on
+         * Windows/Linux and adds PORT_ADDR_BASE on arm64 macOS. */
+        memset(portN64ToHost(base), 0, s_texReserve);
+        memcpy(portN64ToHost(base), s_romImg + s_texBandOff, n);
         s_texBase = base;
         base += s_texReserve;
     }
 
-    memcpy((void *)(uintptr_t)(base), s_romImg, s_romSize);
+    memcpy(portN64ToHost(base), s_romImg, s_romSize);
     free(s_romImg);
     s_romImg = NULL;
     s_romBase = base;
@@ -829,7 +1269,7 @@ int rommodLoadExtension(unsigned int base)
             sysLogPrintf(LOG_ERROR, "rommod: cannot open %s", s_sidePath);
             return 0;
         }
-        int ok = fsRead(f, (void *)(uintptr_t)(base + s_romSize),
+        int ok = fsRead(f, portN64ToHost(base + s_romSize),
                         (int32_t)s_sideTotal) == (int32_t)s_sideTotal;
         fsClose(f);
         if (!ok) {
@@ -860,6 +1300,11 @@ unsigned int rommodRomBase(void)
  * full-content mod overflows it. 64 KiB covers GF64 with margin; a mod that
  * still overflows spins in mempAllocBytesInBank (loud heartbeat dump). */
 #define ROMMOD_PERMANENT_EXTRA_BYTES  0x10000
+
+const char *rommodActiveName(void)
+{
+    return s_active ? s_name : "";
+}
 
 unsigned int rommodPermanentExtra(void)
 {
@@ -1115,6 +1560,15 @@ static void rommodPatchFog(void)
 {
     if (!s_fogCount)
         return;
+#if defined(VERSION_EU)
+    /* D970: the PAL EnvironmentRecord is a different layout (src/game/bgfog.h:
+     * s16 blend/far fog, s16 fog intensities, no MinVisrange/Intensity tail,
+     * a different sky record). Mod fog rows are authored against the NTSC
+     * f32 layout, so writing them here would truncate/misplace values. */
+    sysLogPrintf(LOG_WARNING, "rommod: mod fog tables are NTSC-layout; "
+                 "keeping vanilla fog on PAL");
+    return;
+#else
     if (s_fogCount > s_fogVanillaRows) {
         sysLogPrintf(LOG_ERROR, "rommod: mod fog table has %d rows, vanilla "
                      "%d; keeping vanilla fog", s_fogCount, s_fogVanillaRows);
@@ -1152,6 +1606,101 @@ static void rommodPatchFog(void)
     }
     sysLogPrintf(LOG_INFO, "rommod: fog table patched (%d rows)",
                  s_fogCount);
+#endif /* VERSION_EU */
+}
+
+/* M4 modconfig.txt data core: write the mod's weapon/ammo overrides into the
+ * game's own tables (WeaponStats via get_ptr_item_statistics,
+ * ammo_related[].MaxAmmo). Runs from rommodPatchTable() after obInit, like the
+ * other patches. No modconfig section -> counts are 0 -> nothing written
+ * (vanilla byte-identical). Out-of-bounds rows are skipped, not a crash. A row
+ * targeting a model-less item writes the shared default stats (a modconfig
+ * should target weapon items); that is a modauthor error, not a fault. */
+static void rommodPatchWeaponConfig(void)
+{
+    int wn = 0, an = 0;
+    for (int i = 0; i < s_weaponCfgCount; i++) {
+        const struct rommodWeaponCfgRow *r = &s_weaponCfg[i];
+        if (r->item < 0 || r->item >= ROMMOD_ITEM_MAX)
+            continue;
+        WeaponStats *w = get_ptr_item_statistics((ITEM_IDS)r->item);
+        if (!w)
+            continue;
+        for (int k = 0; k < ROMMOD_WCFG_FIELDS; k++) {
+            if (!r->have[k])
+                continue;
+            switch (k) {
+            case 0:  w->MagSize = (s16)r->val[k]; break;
+            case 1:  w->AutomaticFiringRate = (u8)r->val[k]; break;
+            case 2:  w->SingleFiringRate = (s8)r->val[k]; break;
+            case 3:  w->ObjectsShootThrough = (u8)r->val[k]; break;
+            case 4:  w->DestructionAmount = r->val[k]; break;
+            case 5:  w->Inaccuracy = r->val[k]; break;
+            case 6:  w->Zoom = r->val[k]; break;
+            case 7:  w->CrosshairSpeed = r->val[k]; break;
+            case 8:  w->AimLockSpeed = r->val[k]; break;
+            case 9:  w->Sway = r->val[k]; break;
+            case 10: w->ForceOfImpact = r->val[k]; break;
+            case 11: w->AmmoType = (s32)r->val[k]; break;
+            }
+        }
+        wn++;
+    }
+    for (int i = 0; i < s_ammoCfgCount; i++) {
+        int t = s_ammoCfg[i].type;
+        if (t < 0 || t >= ROMMOD_AMMO_MAX)
+            continue;
+        ammo_related[t].MaxAmmo = (u32)s_ammoCfg[i].max;
+        an++;
+    }
+    if (wn || an)
+        sysLogPrintf(LOG_INFO,
+                     "rommod: modconfig applied (%d weapon, %d ammo override(s))",
+                     wn, an);
+}
+
+/* M4 Rule-2 gameplay hooks (D992): the game code (src/game/lv.c damage,
+ * src/game/propobj.c pickup) calls these. Each returns the vanilla value
+ * (1.0 / -1) when the hook is off (no modconfig block, or the Original N64
+ * preset is active, which forces every M4 gameplay override off). */
+f32 rommodDamageGlobal(void)
+{
+    if (videoPresetIsActive(VIDEO_PRESET_N64))
+        return 1.0f;
+    return s_rommodDamage;
+}
+s32 rommodAmmoPickupOverride(s32 ammotype)
+{
+    if (videoPresetIsActive(VIDEO_PRESET_N64))
+        return -1;
+    if (ammotype < 0 || ammotype >= ROMMOD_AMMO_MAX || !s_rommodAmmoPickupSet[ammotype])
+        return -1;
+    return s_rommodAmmoPickup[ammotype];
+}
+static void rommodApplyGameplayOverrides(void)
+{
+    /* M4 Rule-2 unlocks (D992): enable the existing D257/D442 "All unlocked"
+     * live flag (portAllUnlocked), so the mod unlocks every level + 007 mode.
+     * The query-time hooks in file2.c read portAllUnlocked live; the Original
+     * N64 preset forces this off. */
+    if (s_rommodUnlocksAll && !videoPresetIsActive(VIDEO_PRESET_N64)) {
+        extern s32 portAllUnlocked;            /* port/src/video.c */
+        extern void portAllUnlockedApply(void); /* port/src/main.c */
+        portAllUnlocked = 1;
+        portAllUnlockedApply();
+        sysLogPrintf(LOG_INFO, "rommod: modconfig 'unlocks' enabled (All unlocked)");
+    }
+    /* M4 Rule-2 damage/pickupqty (D992): the query-time hooks (rommodDamageGlobal
+     * / rommodAmmoPickupOverride) read these same values during play; log them at
+     * apply time so a mod that sets them is observable (inert at the defaults). */
+    int pk = 0;
+    for (int t = 0; t < ROMMOD_AMMO_MAX; t++)
+        if (s_rommodAmmoPickupSet[t])
+            pk++;
+    if (s_rommodDamage != 1.0f || pk)
+        sysLogPrintf(LOG_INFO,
+                     "rommod: modconfig gameplay hooks (damage x%.2f, %d pickupqty override(s))",
+                     (double)s_rommodDamage, pk);
 }
 
 void rommodPatchTable(void)
@@ -1170,7 +1719,7 @@ void rommodPatchTable(void)
             continue;
         }
         file_resource_table[r->table_index].hw_address =
-            (u8 *)(s_romBase + r->off);
+            (u8 *)portN64ToHost((u32)(s_romBase + r->off));   /* D971: host pointer, as pcmodels stores */
         resource_lookup_data_array[r->table_index].rom_size = r->size;
         if (r->rename)
             file_resource_table[r->table_index].filename = r->rename;
@@ -1186,7 +1735,7 @@ void rommodPatchTable(void)
             continue;
         }
         file_resource_table[r->table_index].hw_address =
-            (u8 *)(s_sideBase + r->offset);
+            (u8 *)portN64ToHost((u32)(s_sideBase + r->offset));   /* D971 */
         resource_lookup_data_array[r->table_index].rom_size = r->size;
         if (r->rename)
             file_resource_table[r->table_index].filename = r->rename;
@@ -1212,7 +1761,18 @@ void rommodPatchTable(void)
     rommodPatchProps();
     rommodPatchChrs();
     rommodPatchLevels();
+    /* Setup file names per level (compiled setup_text_pointers[]): a Setup
+     * Editor mod renames them, and the vanilla name would miss its table. */
+    if (s_setupCount) {
+        for (int i = 0; i < ROMMOD_SETUP_SLOTS; i++)
+            if (s_setupNames[i])
+                setup_text_pointers[i] = s_setupNames[i];
+        sysLogPrintf(LOG_INFO, "rommod: setup names patched (%d slots)",
+                     s_setupCount);
+    }
     rommodPatchFog();
+    rommodPatchWeaponConfig();   /* M4: modconfig weapon/ammo overrides */
+    rommodApplyGameplayOverrides();  /* M4 Rule-2: unlocks (D992) */
     /* Per-level memory tokens (-ma room heap, -mgfx/-mvtx/-mt buffers):
      * Expansion-Pak mods raise them for heavier levels. Matched by row id;
      * read by boss.c at every stage load (and the PC -level_XX injection),
@@ -1248,6 +1808,21 @@ void rommodPatchTable(void)
                  "for '%s')", hit, hdrPatched, s_name);
 }
 
+/* D988: resource-presence query for level-load crash-site guards. A drop-in
+ * mod can ship a level-table row without its geometry or setup (a size-0
+ * placeholder in the mod's C1 table, with no vanilla fallback); the file
+ * loader then serves empty data and the room-build / model-load faults. This
+ * lets the game code detect the absence (non-zero rom_size == present) and
+ * degrade gracefully instead of SIGSEGV. Vanilla files are always non-zero,
+ * so this never fires for a vanilla run. */
+int rommodFilePresent(const char *resname)
+{
+    /* fileGetIndex takes `char *` (the N64 ob.h signature, §11) but only reads
+     * the name; the cast is const-safe. */
+    s32 i = fileGetIndex((char *) resname);
+    return (i > 0) && (resource_lookup_data_array[i].rom_size != 0);
+}
+
 unsigned int rommodRedirectCartAddr(unsigned int srcPA, unsigned int size)
 {
     if (!s_active || !s_redirectCount)
@@ -1260,4 +1835,268 @@ unsigned int rommodRedirectCartAddr(unsigned int srcPA, unsigned int size)
                    (srcPA - vanStart);
     }
     return 0;
+}
+
+/* ------------------------------------------------------------------------ */
+/* M2 step B: boot-time import of drop-in patches and full mod ROMs.        */
+/*                                                                          */
+/* A patch (.xdelta/.vcdiff/.bps/.ips) or full mod ROM (.z64) dropped into */
+/* a mods root is turned into the per-file layout by the bundled converter: */
+/* the patch is applied to the base ROM in-process (rompatch), the result  */
+/* is staged as <root>/.import-tmp-<stem>.z64, and the converter's         */
+/* --mod-import mode runs it through modprepare into <root>/<stem>/.      */
+/* Dab's stamp rule: a file is imported only when <root>/<stem>/IMPORT.txt */
+/* is missing, or its line 1 `importer: N` carries N <                     */
+/* ROMMOD_IMPORTER_VERSION; a failed import writes a failure stamp         */
+/* (importer line + `error:` line) so it is NOT retried at the next boot   */
+/* (the user deletes the folder to retry, as in Dab).                      */
+/* ------------------------------------------------------------------------ */
+
+/* A regular file (MSVCRT's fopen rejects directories, so a successful open */
+/* says it is not one; glibc's does not, so stat there).                    */
+static int rmiIsRegular(const char *path)
+{
+#if defined(PLATFORM_WINDOWS)
+    FSFile *f = fsOpen(path, "rb");
+    if (!f)
+        return 0;
+    fsClose(f);
+    return 1;
+#else
+    struct stat st;
+    return stat(path, &st) == 0 && S_ISREG(st.st_mode);
+#endif
+}
+
+/* Dab's rule: import when there is no stamp, or line 1 says               */
+/* `importer: N` with N < the current importer version. A failure stamp    */
+/* (N == current + `error:` line) and an up-to-date stamp are both left    */
+/* alone; the user deletes the folder to force a retry.                    */
+static int rmiImportNeeded(const char *importTxt)
+{
+    FSFile *f = fsOpen(importTxt, "rb");
+    if (!f)
+        return 1;   /* no stamp: import */
+    char line[256] = "";
+    int32_t n = fsRead(f, line, sizeof(line) - 1);
+    fsClose(f);
+    if (n <= 0)
+        return 1;   /* empty stamp: import */
+    while (n > 0 && (line[n - 1] == '\n' || line[n - 1] == '\r'))
+        line[--n] = 0;
+    if (strncmp(line, "importer:", 9) == 0) {
+        const char *p = line + 9;
+        while (*p == ' ' || *p == '\t')
+            p++;
+        int ver = atoi(p);   /* unrecognised line 1: atoi() -> 0 < 3, import */
+        return ver < ROMMOD_IMPORTER_VERSION;
+    }
+    return 1;   /* not an importer stamp: import */
+}
+
+/* A failed import (decoder or stage error) stamps the folder so the        */
+/* boot scan will not retry it; the error line tells the user why.        */
+static void rmiWriteFailStamp(const char *modDir, const char *msg)
+{
+    (void)RMI_MKDIR(modDir);
+    char path[1400];
+    snprintf(path, sizeof(path), "%s/IMPORT.txt", modDir);
+    char body[448];
+    int len = snprintf(body, sizeof(body), "importer: %d\nerror: %s\n",
+                       ROMMOD_IMPORTER_VERSION, msg);
+    FSFile *f = fsOpen(path, "wb");
+    if (f) {
+        fsWrite(f, body, len);
+        fsClose(f);
+    } else {
+        sysLogPrintf(LOG_ERROR, "rommod: cannot write %s", path);
+    }
+}
+
+static int rmiReadAll(const char *path, u8 **out, u32 *outSize)
+{
+    FSFile *f = fsOpen(path, "rb");
+    if (!f)
+        return 0;
+    u32 size = (u32)fsSize(f);
+    u8 *buf = (u8 *)malloc((size_t)size);
+    int ok = buf && fsRead(f, buf, (int32_t)size) == (int32_t)size;
+    fsClose(f);
+    if (!ok) {
+        free(buf);
+        return 0;
+    }
+    *out = buf;
+    *outSize = size;
+    return 1;
+}
+
+static int rmiWriteAll(const char *path, const u8 *buf, u32 size)
+{
+    FSFile *f = fsOpen(path, "wb");
+    if (!f)
+        return 0;
+    int ok = fsWrite(f, buf, (int32_t)size) == (int32_t)size;
+    fsClose(f);
+    return ok;
+}
+
+int rommodImportPending(void)
+{
+    /* Same mods roots as rommodListRefresh(); import into the root the */
+    /* source file was found in.                                         */
+    static const char *locs[3] = { "$S/mods", "$E/mods", "./mods" };
+    int imported = 0, pending = 0;
+
+    for (int l = 0; l < 3; l++) {
+        char root[1024];
+        snprintf(root, sizeof(root), "%s", sysResolvePath(locs[l]));
+        DIR *d = opendir(root);
+        if (!d)
+            continue;
+        struct dirent *de;
+        while ((de = readdir(d)) != NULL) {
+            const char *fn = de->d_name;
+            if (fn[0] == '.')
+                continue;
+            size_t fnlen = strlen(fn);
+            int isPatch = rompatchIsPatchName(fn) != 0;
+            int isFullRom = fnlen > 4 &&
+                            strcasecmp(fn + fnlen - 4, ".z64") == 0;
+            if (!isPatch && !isFullRom)
+                continue;
+
+            char path[1200];
+            snprintf(path, sizeof(path), "%s/%s", root, fn);
+            if (!rmiIsRegular(path))
+                continue;
+
+            /* stem = the file name minus its last extension. */
+            char stem[64];
+            const char *dot = strrchr(fn, '.');
+            size_t slen = dot ? (size_t)(dot - fn) : fnlen;
+            if (slen >= sizeof(stem)) {
+                sysLogPrintf(LOG_ERROR, "rommod: '%s' is too long to import "
+                             "(the mod name fits in %d chars)", fn,
+                             (int)sizeof(stem) - 1);
+                continue;
+            }
+            memcpy(stem, fn, slen);
+            stem[slen] = 0;
+
+            char modDir[1400];
+            snprintf(modDir, sizeof(modDir), "%s/%s", root, stem);
+            char importTxt[1600];
+            snprintf(importTxt, sizeof(importTxt), "%s/IMPORT.txt", modDir);
+            if (!rmiImportNeeded(importTxt))
+                continue;   /* stamp current (or a recorded failure) */
+
+            /* Both import forms need the base ROM (patches against it;
+             * the converter's region comes from its SHA-1). */
+            char baseRel[1024] = "", baseAbs[1024] = "";
+            if (!romdataResolveBasePath(baseRel, sizeof(baseRel))) {
+                sysLogPrintf(LOG_ERROR,
+                    "rommod: no base ROM found for the import of '%s' "
+                    "(put it at data/ge007.<region>.z64); retry after "
+                    "adding it", fn);
+                continue;   /* no stamp: retry once the ROM is present */
+            }
+            snprintf(baseAbs, sizeof(baseAbs), "%s", sysResolvePath(baseRel));
+
+            u8 *modRom = NULL;
+            u32 modRomLen = 0;
+            if (isPatch) {
+                u8 *base = NULL, *patchImg = NULL;
+                u32 baseLen = 0, patchLen = 0;
+                char errbuf[256] = "";
+                if (!rmiReadAll(baseAbs, &base, &baseLen) ||
+                    !rmiReadAll(path, &patchImg, &patchLen)) {
+                    sysLogPrintf(LOG_ERROR,
+                        "rommod: cannot read the base ROM or '%s'", fn);
+                    rmiWriteFailStamp(modDir, "cannot read the base ROM "
+                                               "or the patch file");
+                    continue;
+                }
+                u8 *applied = NULL;
+                u32 appliedLen = 0;
+                /* success: the kind (XDELTA/BPS/IPS); failure: -1, the
+                 * reason in errbuf (rompatch.h). */
+                s32 kind = rompatchApply(base, baseLen, patchImg, patchLen,
+                                         &applied, &appliedLen, errbuf,
+                                         sizeof(errbuf));
+                free(base);
+                free(patchImg);
+                if (kind < 0) {
+                    sysLogPrintf(LOG_ERROR, "rommod: applying '%s' failed: %s",
+                                 fn, errbuf[0] ? errbuf : "unknown error");
+                    rmiWriteFailStamp(modDir, errbuf[0] ? errbuf
+                                                        : "unknown error");
+                    continue;
+                }
+                modRom = applied;
+                modRomLen = appliedLen;
+            } else {
+                if (!rmiReadAll(path, &modRom, &modRomLen)) {
+                    sysLogPrintf(LOG_ERROR, "rommod: cannot read '%s'", fn);
+                    rmiWriteFailStamp(modDir, "cannot read the mod ROM file");
+                    continue;
+                }
+                /* N64 big-endian magic (80 37 12 40), or it is not a mod
+                 * ROM and there is nothing to import. */
+                if (modRomLen < 4 || modRom[0] != 0x80 || modRom[1] != 0x37 ||
+                        modRom[2] != 0x12 || modRom[3] != 0x40) {
+                    sysLogPrintf(LOG_ERROR,
+                        "rommod: '%s' does not start with the N64 magic "
+                        "(80 37 12 40); not a mod ROM", fn);
+                    free(modRom);
+                    rmiWriteFailStamp(modDir, "not an N64 ROM (missing the "
+                                               "80 37 12 40 magic)");
+                    continue;
+                }
+            }
+
+            /* Stage the full mod ROM; the converter reads it from here. */
+            char tmp[1400];
+            snprintf(tmp, sizeof(tmp), "%s/.import-tmp-%s.z64", root, stem);
+            int staged = rmiWriteAll(tmp, modRom, modRomLen);
+            free(modRom);
+            modRom = NULL;
+            if (!staged) {
+                sysLogPrintf(LOG_ERROR, "rommod: cannot write %s", tmp);
+                rmiWriteFailStamp(modDir, "cannot write the staged mod ROM");
+                continue;
+            }
+
+            pending++;
+            /* D995: `fn` (what the user dropped in) is what the IMPORT.txt
+             * `source:` line must name — `tmp` is the staged ROM. */
+            int rc = romConvertImportMod(baseAbs, tmp, stem, root, fn);
+            /* ALWAYS delete the temp file (success or failure). */
+            if (remove(tmp) != 0)
+                sysLogPrintf(LOG_WARNING,
+                    "rommod: cannot delete %s (delete it by hand)", tmp);
+            if (rc == 0) {
+                imported++;
+                sysLogPrintf(LOG_INFO, "rommod: imported '%s' from %s",
+                             stem, fn);
+            } else if (rc == ROMCONVERT_NO_CONVERTER) {
+                /* An environment gap, not a bad mod: the converter stamps
+                 * nothing of its own here, so leave the folder unstamped
+                 * (like the missing-base-ROM case) and say so plainly. */
+                sysLogPrintf(LOG_ERROR,
+                    "rommod: '%s' not imported — the converter is missing; "
+                    "it will be retried at the next launch", fn);
+            } else {
+                sysLogPrintf(LOG_ERROR,
+                    "rommod: importing '%s' failed (converter exit %d); see "
+                    "%s/IMPORT.txt", fn, rc, modDir);
+            }
+        }
+        closedir(d);
+    }
+
+    if (pending)
+        sysLogPrintf(LOG_INFO, "rommod: import scan done (%d of %d imported)",
+                     imported, pending);
+    return imported;
 }

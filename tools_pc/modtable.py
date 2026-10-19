@@ -164,37 +164,54 @@ def extract_rom_names(rom, data, toff, n):
     """Per-row filenames read from the ROM's own name pool (the same inflated
     segment as the table). Returns [name or None] * n. Row 0 (NULLFILE) is ''.
 
-    Method: collect all printable null-terminated string starts in the pool
-    region (from the first 'bg/bg_sev_all_p.seg' onward — present in every GE
-    ROM), then pick the constant base (inflated_off = nameptr + base) that
-    makes the most row pointers land exactly on pool string starts."""
+    Method: the pool lives in the RZ data segment, loaded at a constant vaddr
+    in every GE ROM, so inflated_off = nameptr - 0x80020D90. That base is
+    tried first and accepted when >= 90% of rows land on a printable
+    NUL-terminated string. Otherwise fall back to a most-hits base search over
+    the string starts at/after the lowest pointed-to offset. No literal file
+    name is relied on (a mod may rename any of them, e.g. Compilation's first
+    bg file; TND64's first pool string is a setup file)."""
     rows = [struct.unpack_from(">III", data, toff + 12 * i) for i in range(n)]
-    p0 = data.find(b"bg/bg_sev_all_p.seg\x00")
-    if p0 < 0:
-        return [None] * n
-    starts = set()
-    for m in re.finditer(rb'[\x20-\x7e]{1,48}\x00', data[p0:]):
-        starts.add(p0 + m.start())
     ptrs = [r[1] for r in rows]
+
+    def read_name(off):
+        if not (0 <= off < len(data)):
+            return None
+        end = data.find(b"\x00", off)
+        if end < 0:
+            return None
+        s = data[off:end]
+        if len(s) == 0:
+            return ""
+        if len(s) < 49 and all(32 <= b < 127 for b in s):
+            return s.decode("latin-1")
+        return None
+
+    def resolve(base):
+        return [read_name(p + base) for p in ptrs]
+
+    def good(names):
+        return sum(1 for s in names if s) >= 0.9 * (n - 1)
+
+    out = resolve(-0x80020D90)
+    if good(out):
+        return out
+
+    lo = min(p for p in ptrs[1:] if p)
     best_ok, best_base = -1, None
+    # candidate bases: any printable string start q makes row 1 land on q
+    p0 = max(0, min(lo, ptrs[1]) - 0x80020D90 - 0x2000)
+    starts = set(p0 + m.start()
+                 for m in re.finditer(rb'[ -~]{1,48}\x00', data[p0:]))
     for q in starts:
-        base = q - ptrs[1]  # anchor candidate: row 1 is always the first bg
+        base = q - ptrs[1]
         ok = sum(1 for p in ptrs if (p + base) in starts)
         if ok > best_ok:
             best_ok, best_base = ok, base
-    if best_base is None:
-        return [None] * n
-    out = []
-    for c, np_, hw in rows:
-        off = best_base + np_
-        if not (0 <= off < len(data)):
-            out.append(None)
-            continue
-        end = data.find(b"\x00", off)
-        s = data[off:end]
-        out.append(s.decode("latin-1")
-                   if 0 < len(s) < 49 and all(32 <= b < 127 for b in s)
-                   else ("" if len(s) == 0 else None))
+    out = resolve(best_base) if best_base is not None else [None] * n
+    if not good(out):
+        print("WARNING: extract_rom_names: only %d/%d name rows resolved"
+              % (sum(1 for s in out if s), n - 1), file=sys.stderr)
     return out
 
 

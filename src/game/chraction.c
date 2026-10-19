@@ -2227,7 +2227,17 @@ void triggered_on_shot_hit(ChrRecord *self, coord3d *arg1, f32 arg2, s32 req_ani
                         impact_force = 6.0f;
                     }
 
+#if defined(PORT)
+                    /* D629: Game.NoKnockback -- skip only the extraspeed seed.
+                     * timeextra was zeroed above (act_die.timeextra = 0.0f), so
+                     * the death plays with no launch. Default 0 takes the
+                     * original branch; nothing else in this path changes and no
+                     * RNG draw is added or removed. */
+                    extern s32 portNoKnockback;
+                    if ((struck_anib->knockback != 0) && (impact_force > 0.0f) && !portNoKnockback)
+#else
                     if ((struck_anib->knockback != 0) && (impact_force > 0.0f))
+#endif
                     {
                         self->act_die.elapseextra = 0.0f;
                         self->act_die.timeextra = ((impact_force * 90.0f) / 6.0f);
@@ -2248,6 +2258,21 @@ void triggered_on_shot_hit(ChrRecord *self, coord3d *arg1, f32 arg2, s32 req_ani
         }
         else
         {
+#if defined(PORT)
+            /* D629: Game.NoHitstun -- skip the whole non-lethal reaction (the
+             * butt-hit special and the table flinch below), so a wounded chr
+             * keeps doing what it was doing. Damage was applied before this
+             * point, so hits still count and chrs still die. `flag9c = 0` at
+             * the end of this block is kept either way, which is what vanilla
+             * leaves set on every non-lethal path, so the weapon-drop test
+             * below behaves exactly as it does now. Default 0 = original.
+             * ON skips randomGetNext() draws: the RNG stream shifts, so an ON
+             * run is not frame-comparable with a flag-0 recording. */
+            extern s32 portNoHitstun;
+            if (portNoHitstun) {
+                /* nothing: no flinch */
+            } else
+#endif
             if ((req_animation_id == 7) && (arg2 > 2.3561945f) && (arg2 < 3.926991f) && ((u32) (randomGetNext() % (u32)5) < 2U))
             {
                 u32 sp54 = randomGetNext() % (u32)5;
@@ -2430,6 +2455,15 @@ void play_sound_for_shot_actor(ChrRecord *self)
     PropRecord *prop;
     bool male;
     ALSoundState *sndstate;
+#if defined(PORT)
+    /* D629: Game.NoDamageSound -- the guards' cry when hit. The yelp
+     * counters below are static and not RNG-driven, so returning early
+     * shifts nothing else. Default 0 = original. */
+    extern s32 portNoDamageSound;
+    if (portNoDamageSound) {
+        return;
+    }
+#endif
  
     static s32 male_guard_yelp_counter = 0;
     static s32 female_guard_yelp_counter = 0;
@@ -5331,6 +5365,18 @@ void chrlvTickSurrender(ChrRecord *self)
 */
 void chrlvTickDead(ChrRecord *self)
 {
+#if defined(PORT)
+    /* D629: Game.BodiesStay -- never fade and never set CHRHIDDEN_REMOVE, so
+     * the body keeps its alpha where it fell. Dead chrs are already excluded
+     * from hit tests (chr.c chrCheckTarget). Script-driven removal
+     * (chrai.c) is a separate path and still runs. Default 0 = original.
+     * ON holds a chr slot and model per corpse: spawn-heavy levels can run
+     * short of slots and lose frames. */
+    extern s32 portBodiesStay;
+    if (portBodiesStay) {
+        return;
+    }
+#endif
     if (self->act_init.padding[0] >= 0)
     {
         self->act_init.padding[0] += g_ClockTimer;

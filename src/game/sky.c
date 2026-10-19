@@ -1515,6 +1515,7 @@ bool skyVerticesAreTheSame(SkyRelated38 *arg0, SkyRelated38 *arg1)
 }
 
 #ifdef PORT
+#include "port_math.h"   /* floorf below: real system math (D973) */
 /* D227 (M-95): the two fan-drawing blocks below (the sp274[]/sp94[] arrays
  * further down this file) each populate up to 5 SkyRelated38 verts once,
  * then issue 1-3 separate skyRenderTri/skyRenderFull calls that each draw a

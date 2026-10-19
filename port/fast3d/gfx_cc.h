@@ -40,6 +40,7 @@ enum {
 #define SHADER_OPT_TEXEL1_CLAMP_S (1 << 10)
 #define SHADER_OPT_TEXEL1_CLAMP_T (1 << 11)
 #define SHADER_OPT_BLUR (1 << 12)
+#define SHADER_OPT_ZUPD_EDGE (1 << 13)   /* D958: texture-edge pass that writes depth */
 
 struct ColorCombinerKey {
     uint64_t combine_mode;
@@ -61,6 +62,7 @@ struct CCFeatures {
     bool opt_invisible;
     bool opt_grayscale;
     bool opt_blur;
+    bool opt_zupd_edge;
     bool used_textures[2];
     bool clamp[2][2];
     int num_inputs;

@@ -40,6 +40,22 @@ rm -rf "$OUT"
 mkdir -p "$OUT/licenses"
 cp "$EXE" "$OUT/"
 
+# --- sibling-region executables -----------------------------------------
+# port/src/romdata.c relaunches the exe matching the ROM the user actually has
+# (region re-exec guard), so shipping all three region builds makes a single
+# bundle work for US/PAL/JP ROMs. CI builds all three into build-pc/; a local
+# bundle only has the region it built, and the rest are skipped with a message.
+SIBLING_EXES=()
+for sib in build-pc/ge007.pal.x86_64.exe build-pc/ge007.jpn.x86_64.exe; do
+  if [ -f "$sib" ]; then
+    cp "$sib" "$OUT/"
+    SIBLING_EXES+=("$sib")
+    echo "    + $(basename "$sib") (region re-exec)"
+  else
+    echo "    . $(basename "$sib") not built — skipped (run ./build-pc.sh pal-final / jpn-final to include it)"
+  fi
+done
+
 # --- runtime DLLs ---------------------------------------------------------
 # Explicit allowlist; the closure check below fails the build if the exe needs
 # a MinGW DLL that is not on this list.
@@ -63,12 +79,16 @@ done
 # --- verify the dependency closure --------------------------------------
 missing=0
 if command -v ldd >/dev/null 2>&1; then
-  while read -r name _ path _; do
-    case "$path" in
-      "$MINGW"/*|*/mingw64/*)
-        [ -f "$OUT/$name" ] || { echo "    MISSING: $name  ($path)" >&2; missing=1; } ;;
-    esac
-  done < <(ldd "$EXE")
+  # Every exe in the bundle (main + region siblings) must find its MinGW DLLs
+  # from the ones copied above.
+  for ex in "$EXE" ${SIBLING_EXES[@]+"${SIBLING_EXES[@]}"}; do
+    while read -r name _ path _; do
+      case "$path" in
+        "$MINGW"/*|*/mingw64/*)
+          [ -f "$OUT/$name" ] || { echo "    MISSING: $name  ($path)" >&2; missing=1; } ;;
+      esac
+    done < <(ldd "$ex")
+  done
 else
   echo "    (ldd unavailable — skipping closure check)"
 fi
@@ -86,9 +106,35 @@ sed -e "s|@VERSION@|${VERSION}|g" \
 cp NOTICE  "$OUT/licenses/NOTICE"
 cp LICENSE "$OUT/licenses/LICENSE-port-MIT.txt"
 [ -f port/fast3d/LICENSE.txt ] && cp port/fast3d/LICENSE.txt "$OUT/licenses/LICENSE-fast3d.txt"
-for l in SDL2 zlib gcc-libs libwinpthread mingw-w64; do
+# D957 R18: the MSYS2 package names are libwinpthread / winpthreads and
+# mingw-w64-libraries / mingw-w64-crt (the bare `mingw-w64` never existed).
+for l in SDL2 zlib gcc-libs libwinpthread winpthreads mingw-w64 mingw-w64-libraries mingw-w64-crt; do
   [ -d "$MINGW/share/licenses/$l" ] && cp -r "$MINGW/share/licenses/$l" "$OUT/licenses/$l"
 done
+# Some MSYS2 installs (CI's) have no share/licenses dir for gcc-libs or SDL2;
+# the bundled libstdc++/libgcc_s (GPL-3.0 + GCC Runtime Library Exception) and
+# SDL2 (zlib) still carry their texts, from the tree.
+if [ ! -d "$OUT/licenses/gcc-libs" ]; then
+  mkdir -p "$OUT/licenses/gcc-libs"
+  cp tools_pc/dist/GPL-3.0.txt "$OUT/licenses/gcc-libs/COPYING3"
+  cp tools_pc/dist/GCC-RUNTIME-EXCEPTION.txt "$OUT/licenses/gcc-libs/COPYING.RUNTIME"
+fi
+if [ ! -d "$OUT/licenses/SDL2" ]; then
+  mkdir -p "$OUT/licenses/SDL2"
+  cp tools_pc/dist/SDL2-LICENSE.txt "$OUT/licenses/SDL2/LICENSE.txt"
+fi
+if [ ! -d "$OUT/licenses/zlib" ]; then   # D957 R18: in-tree fallback, as for SDL2
+  mkdir -p "$OUT/licenses/zlib"
+  cp tools_pc/dist/ZLIB-LICENSE.txt "$OUT/licenses/zlib/LICENSE.txt"
+fi
+# D957 R18: libwinpthread and the mingw-w64 runtime have no in-tree fallback.
+# Say so loudly rather than ship a download that silently lacks their texts.
+if [ ! -d "$OUT/licenses/libwinpthread" ] && [ ! -d "$OUT/licenses/winpthreads" ]; then
+  echo "WARNING: no license text for the bundled libwinpthread (checked $MINGW/share/licenses/{libwinpthread,winpthreads}); check the package before release" >&2
+fi
+if ! ls -d "$OUT"/licenses/mingw-w64* >/dev/null 2>&1; then
+  echo "WARNING: no mingw-w64 runtime license text (checked $MINGW/share/licenses/mingw-w64*); check the package before release" >&2
+fi
 
 # --- save converter (D492): emulator .eep <-> port .eep, stdlib-only -----
 mkdir -p "$OUT/tools"
@@ -106,7 +152,7 @@ mkdir -p "$PREP/vendor/scripts" "$PREP/vendor/assets/obseg"
 cp tools_pc/dist/prepare-assets/prepare-assets.py "$PREP/"
 cp tools_pc/d43_emit.py tools_pc/d69_emit.py       "$PREP/"
 cp tools_pc/d88_emit.py tools_pc/d88_propdefs.py   "$PREP/"   # d88 = per-level stage setup (+ its only local import)
-cp scripts/filelist.u.csv                          "$PREP/vendor/scripts/"
+cp scripts/filelist.u.csv scripts/filelist.e.csv scripts/filelist.j.csv "$PREP/vendor/scripts/"
 cp assets/obseg/file_resource_table.inc.c          "$PREP/vendor/assets/obseg/"
 # d43_emit.py os.walk()s assets/ for every *modelFileHeader.inc.c — preserve paths.
 ( cd . && find assets -iname 'modelfileheader.inc.c' -print0 \
@@ -114,6 +160,20 @@ cp assets/obseg/file_resource_table.inc.c          "$PREP/vendor/assets/obseg/"
 nmh="$(find "$PREP/vendor/assets" -iname 'modelfileheader.inc.c' | wc -l)"
 echo "    + prepare-assets/ (emit scripts + $nmh model headers)"
 [ "$nmh" -gt 400 ] || { echo "error: prepare-assets vendored only $nmh model headers — expected ~512" >&2; exit 1; }
+
+# Mod import at boot (mod-loader M2): the converter imports a dropped-in mod
+# or full mod ROM through modprepare + its helpers, run with CWD=vendor/.
+# Their repo-relative reads ride along under vendor/: gen_romassets.py
+# (the filelist CSVs it parses live in vendor/scripts/) and the vanilla band
+# constants port/src/romassets_<r>.s (read by modtextures for the texture
+# band, via modprepare's --tree vendor).
+cp tools_pc/modprepare.py tools_pc/modtable.py tools_pc/modtextures.py \
+    tools_pc/modprops.py "$PREP/"
+cp scripts/gen_romassets.py "$PREP/vendor/scripts/"
+mkdir -p "$PREP/vendor/port/src"
+cp port/src/romassets_u.s port/src/romassets_e.s port/src/romassets_j.s \
+    "$PREP/vendor/port/src/"
+echo "    + prepare-assets/ (mod importer: modprepare + helpers + vendor port/src)"
 
 # Frozen first-run converter (drop-in ROM support): the engine spawns this
 # when data/pcmodels-* / data/pccg-* are missing (port/src/romconvert.c).

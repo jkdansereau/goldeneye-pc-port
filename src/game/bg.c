@@ -10,6 +10,8 @@
 #include "lightfixture.h"
 #if defined(PORT)
 #include "portaddr.h"
+#include "rommod.h"   /* D988: rommodFilePresent (level-geometry presence) */
+#include "system.h"   /* D988: sysLogPrintf (level-geometry guard log) */
 #else
 /* N64 build: the port address window is the identity (see port_addr.h). */
 #define PORT_N64PTR(T, x) ((T *)(x))
@@ -901,6 +903,26 @@ void load_bg_file(LEVEL_INDEX levelid)
         uint32_t hdr_lo = (uint32_t)(uintptr_t)header;
         osSyncPrintf("D590HDR header=%p low32=0x%08x in-window=%d\n", (void *)header,
                      (unsigned)hdr_lo, (unsigned)(hdr_lo >= 0x40000000u && hdr_lo < 0x70000000u));
+    }
+#endif
+#ifdef PORT
+    /* D988: a drop-in mod can ship a level-table row without its geometry
+     * (size-0 bg/stan in the mod's C1 table, no vanilla fallback). A level with
+     * no rooms cannot run -- the positioning/room code (stanBuildRoomData,
+     * sub_GAME_7F0AFB78, the portal loop at bg.c:980) all assume rooms exist --
+     * so instead of SIGSEGV'ing mid-load, log the absent file and abort the
+     * level load cleanly (sysExit). Never fires for a vanilla run (all vanilla
+     * files are non-zero, rommodFilePresent returns true). */
+    if (!rommodFilePresent(levelinfotable[levelentry_index].bg_seg_filename) ||
+        !rommodFilePresent(levelinfotable[levelentry_index].bg_stan_filename))
+    {
+        sysLogPrintf(LOG_ERROR,
+                     "D988: level %d: bg/stan absent "
+                     "('%s'/'%s'); aborting level load",
+                     levelid,
+                     (const char *)levelinfotable[levelentry_index].bg_seg_filename,
+                     (const char *)levelinfotable[levelentry_index].bg_stan_filename);
+        sysExit(1);
     }
 #endif
     obLoadBGFileBytesAtOffset(levelinfotable[levelentry_index].bg_seg_filename, (u8 *) ptr_bg_data, 0, 0x40);

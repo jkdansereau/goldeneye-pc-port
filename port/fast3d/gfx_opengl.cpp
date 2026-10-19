@@ -6,8 +6,10 @@
 #include <map>
 #include <unordered_map>
 #include <vector>
+#include <algorithm>
 
 #include <SDL.h>
+#include <chrono>
 
 #ifndef _LANGUAGE_C
 #define _LANGUAGE_C
@@ -243,7 +245,24 @@ static void append_formula(char* buf, size_t* len, uint8_t c[2][4], bool do_sing
     }
 }
 
+/* D958: SLOW-line GL cost counters (shader build, texture upload), read + reset by gfx_tick_counts2(). */
+static unsigned s_gl_shN = 0, s_gl_upN = 0, s_gl_upW = 0, s_gl_upH = 0;
+static uint64_t s_gl_shNs = 0, s_gl_upNs = 0;
+struct GlCostTimer {
+    unsigned* n; uint64_t* ns; std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
+    GlCostTimer(unsigned* n_, uint64_t* ns_) : n(n_), ns(ns_) {}
+    ~GlCostTimer() { (*n)++; *ns += (uint64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count(); }
+};
+extern "C" void gfx_gl_tick_counts(unsigned* shN, unsigned* shUs, unsigned* upN, unsigned* upUs) {
+    static unsigned s_upN_last = 0;   /* s_gl_upN is a running count (import snapshots it): report the delta */
+    *shN = s_gl_shN; *shUs = (unsigned)(s_gl_shNs / 1000); *upN = s_gl_upN - s_upN_last; *upUs = (unsigned)(s_gl_upNs / 1000);
+    s_upN_last = s_gl_upN;
+    s_gl_shN = 0; s_gl_shNs = 0; s_gl_upNs = 0;
+}
+extern "C" unsigned gfx_gl_upload_serial(unsigned* w, unsigned* h) { *w = s_gl_upW; *h = s_gl_upH; return s_gl_upN; }
+
 static struct ShaderProgram* gfx_opengl_create_and_load_new_shader(uint64_t shader_id0, uint32_t shader_id1) {
+    GlCostTimer gl_cost_timer(&s_gl_shN, &s_gl_shNs);   /* D958 */
     struct CCFeatures cc_features = { 0 };
     gfx_cc_get_features(shader_id0, shader_id1, &cc_features);
 
@@ -559,6 +578,10 @@ static struct ShaderProgram* gfx_opengl_create_and_load_new_shader(uint64_t shad
         if (cc_features.opt_noise) {
             append_line(fs_buf, &fs_len,
                         "    if (texel.a < ((random(vec3(floor(gl_FragCoord.xy * noise_scale), float(frame_count))) + 1.0) / 2.0)) discard;");
+        } else if (cc_features.opt_zupd_edge) {
+            /* D958: depth-writing cut-out -> binary. */
+            append_line(fs_buf, &fs_len, "    if (texel.a < 0.5) discard;");
+            append_line(fs_buf, &fs_len, "    texel.a = 1.0;");
         } else if (cc_features.opt_alpha_threshold) {
             append_line(fs_buf, &fs_len, "    if (texel.a < 1.0 / 256.0) discard;");
         } else {
@@ -729,9 +752,46 @@ static void gfx_opengl_clear_shaders(void) {
     shader_program_pool.clear();
 }
 
+/* D958: texture names come from a pool generated in bulk. Single glGenTextures
+ * calls blocked for 20-86 ms a few times per level load on the NVIDIA driver
+ * (the next call took microseconds): the in-play hitches. The first request
+ * (boot / menu) generates enough for the whole texture cache, which recycles
+ * names through free_texture_ids. */
 static GLuint gfx_opengl_new_texture(void) {
-    GLuint ret;
-    glGenTextures(1, &ret);
+    static std::vector<GLuint> s_pool;
+    if (s_pool.empty()) {
+        static bool first = true;
+        const GLsizei n = first ? 1280 : 256;
+        const auto t0 = std::chrono::steady_clock::now();
+        s_pool.resize((size_t)n);
+        glGenTextures(n, s_pool.data());
+        /* A failed bulk call leaves zeros (binding 0 is legal: untextured, no
+         * error); fall back to single calls for those, say so once. */
+        int zeros = 0;
+        for (GLuint& name : s_pool) {
+            if (name == 0) {
+                zeros++;
+                glGenTextures(1, &name);
+            }
+        }
+        if (zeros > 0) {
+            static bool warned = false;
+            if (!warned) {
+                warned = true;
+                sysLogPrintf(LOG_WARNING, "D958: bulk glGenTextures returned %d zero names (GL error 0x%x); regenerated singly",
+                             zeros, (unsigned)glGetError());
+            }
+        }
+        const long long us =
+            (long long)std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count();
+        if (first || us > 2000) {
+            sysLogPrintf(LOG_NOTE, "D958: generated %d texture names in %lld us", (int)n, us);
+        }
+        first = false;
+        std::reverse(s_pool.begin(), s_pool.end());   /* hand out in ascending order */
+    }
+    const GLuint ret = s_pool.back();
+    s_pool.pop_back();
     return ret;
 }
 
@@ -746,7 +806,12 @@ static void gfx_opengl_select_texture(int tile, GLuint texture_id, bool linear_f
     current_textures_linear_filter[tile] = linear_filter;
 }
 
+int g_gfx_upload_level = -1;      /* Video.N64Lod: -1 = normal upload */
+int g_gfx_upload_maxlevel = 0;
+
 static void gfx_opengl_upload_texture(const uint8_t* rgba32_buf, uint32_t width, uint32_t height, bool gen_mipmaps) {
+    GlCostTimer gl_cost_timer(&s_gl_upN, &s_gl_upNs);   /* D958 */
+    s_gl_upW = width; s_gl_upH = height;
 #ifdef PORT
     /* GE_TEXDUMP: PPM-dump every uploaded texture (first N) for B2/D161 triage.
      * D250: this runs on every texture upload -- cache the getenv() like the
@@ -808,6 +873,24 @@ static void gfx_opengl_upload_texture(const uint8_t* rgba32_buf, uint32_t width,
                 fclose(fb);
             }
         }
+    }
+#endif
+#ifdef PORT
+    /* Real RDP LOD (Video.N64Lod, docs/dev/RDP-LOD-PLAN.md Part A): an authored
+     * mip level. gfx_pc.cpp sets g_gfx_upload_level >= 0 around each level's
+     * importer call; level k goes to GL level k, no glGenerateMipmap, and the
+     * chain is capped at g_gfx_upload_maxlevel. Never set when the toggle is
+     * off, so the normal path below is untouched. */
+    static bool s_max_level_dirty = false;
+    if (g_gfx_upload_level >= 0) {
+        glTexImage2D(GL_TEXTURE_2D, g_gfx_upload_level, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba32_buf);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, g_gfx_upload_maxlevel);
+        s_max_level_dirty = true;
+        return;
+    }
+    if (s_max_level_dirty) {
+        /* GL texture ids are recycled by the cache; undo a previous owner's cap. */
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 1000);
     }
 #endif
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba32_buf);
@@ -1331,18 +1414,34 @@ extern "C" void gfx_opengl_interp_store(int slot, uint32_t width, uint32_t heigh
     }
     if (width != s_islot_tw[slot] || height != s_islot_th[slot]) {
         /* D583: each slot is sized on its first store at a new window size, so
-         * slots a mode never uses (5-8 below 240 Hz) never take VRAM. */
-        GLint prevTex = 0;
-        glGetIntegerv(GL_TEXTURE_BINDING_2D, &prevTex);   /* fast3d caches its bindings */
-        glBindTexture(GL_TEXTURE_2D, s_islot_tex[slot]);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, (GLsizei)width, (GLsizei)height, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-        glBindFramebuffer(GL_FRAMEBUFFER, s_islot_fbo[slot]);
-        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, s_islot_tex[slot], 0);
-        glBindTexture(GL_TEXTURE_2D, (GLuint)prevTex);
-        s_islot_tw[slot] = width;
-        s_islot_th[slot] = height;
+         * slots a mode never uses (5-8 below 240 Hz) never take VRAM.
+         * D962: a 120 Hz tick fills 2 slots and keeps up to 2 more waiting, so
+         * create and clear slots 0-3 together on the first store at a size.
+         * A 32 MB texture at 4K first touched by the first present stalled it
+         * ~80 ms at every level start. */
+        const int first = (slot < 4) ? 0 : slot;
+        const int last = (slot < 4) ? 3 : slot;
+        for (int k = first; k <= last; k++) {
+            if (width == s_islot_tw[k] && height == s_islot_th[k]) {
+                continue;
+            }
+            GLint prevTex = 0;
+            glGetIntegerv(GL_TEXTURE_BINDING_2D, &prevTex);   /* fast3d caches its bindings */
+            glBindTexture(GL_TEXTURE_2D, s_islot_tex[k]);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, (GLsizei)width, (GLsizei)height, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+            glBindFramebuffer(GL_FRAMEBUFFER, s_islot_fbo[k]);
+            glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, s_islot_tex[k], 0);
+            if (k != slot) {
+                glDisable(GL_SCISSOR_TEST);
+                glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+                glClear(GL_COLOR_BUFFER_BIT);   /* commit the storage now */
+            }
+            glBindTexture(GL_TEXTURE_2D, (GLuint)prevTex);
+            s_islot_tw[k] = width;
+            s_islot_th[k] = height;
+        }
     }
     s_islot_w = width;
     s_islot_h = height;
@@ -1370,7 +1469,12 @@ extern "C" void gfx_opengl_interp_show(int slot) {
     glReadBuffer(GL_COLOR_ATTACHMENT0);
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
     /* The slot's own size: one stored before a window resize can still be pending (D583 ring). */
-    glBlitFramebuffer(0, 0, (GLint)s_islot_tw[slot], (GLint)s_islot_th[slot], 0, 0, (GLint)s_islot_tw[slot], (GLint)s_islot_th[slot],
+    /* D957 R22: a slot recorded at the old size is scaled to the current
+     * window size (last stored) instead of sitting in a corner of an
+     * uncleared back buffer. */
+    const GLint dw = (s_islot_w != 0) ? (GLint)s_islot_w : (GLint)s_islot_tw[slot];
+    const GLint dh = (s_islot_h != 0) ? (GLint)s_islot_h : (GLint)s_islot_th[slot];
+    glBlitFramebuffer(0, 0, (GLint)s_islot_tw[slot], (GLint)s_islot_th[slot], 0, 0, dw, dh,
                       GL_COLOR_BUFFER_BIT, GL_NEAREST);
     gfx_opengl_interp_restore_binding();
 }
@@ -1410,6 +1514,8 @@ static int gfx_opengl_create_framebuffer() {
     return i;
 }
 
+void gfx_opengl_clear_framebuffer(bool clear_color, bool clear_depth);
+
 static void gfx_opengl_update_framebuffer_parameters(int fb_id, uint32_t width, uint32_t height, uint32_t msaa_level,
                                                      bool opengl_invert_y, bool render_target, bool has_depth_buffer,
                                                      bool can_extract_depth) {
@@ -1431,6 +1537,14 @@ static void gfx_opengl_update_framebuffer_parameters(int fb_id, uint32_t width, 
             msaa_level = (uint32_t)maxSamples;
         }
     }
+
+    /* D957 R21: (re)allocated attachments are GL-undefined, and since D579 the
+     * port no longer clears every frame (N64 VRAM persists), so any region the
+     * game does not draw would show driver garbage after a resize / fullscreen /
+     * MSAA change. Clear once, right after the (re)allocation. */
+    const bool reallocated = gfx_framebuffers_enabled && fb_id != 0 &&
+        (fb.width != width || fb.height != height || fb.msaa_level != msaa_level ||
+         (has_depth_buffer && !fb.has_depth_buffer));
 
     if (gfx_framebuffers_enabled) {
         glBindFramebuffer(GL_FRAMEBUFFER, fb.fbo);
@@ -1465,6 +1579,10 @@ static void gfx_opengl_update_framebuffer_parameters(int fb_id, uint32_t width, 
                 glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, fb.rbo);
             } else if (fb.has_depth_buffer && !has_depth_buffer) {
                 glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, 0);
+            }
+
+            if (reallocated) {
+                gfx_opengl_clear_framebuffer(true, has_depth_buffer);
             }
         }
     } else {

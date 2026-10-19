@@ -263,6 +263,22 @@ jobs:
       - name: Build (ntsc-final)
         run: cmake --build build-linux -j"$(nproc)"
 
+      # Region coverage: the same source list builds the PAL and JP regions.
+      # Separate build dirs so the ntsc ccache/build tree is untouched.
+      - name: Configure (pal-final)
+        run: cmake -S . -B build-linux-pal -DROMID=pal-final
+             -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14
+
+      - name: Build (pal-final)
+        run: cmake --build build-linux-pal -j"$(nproc)"
+
+      - name: Configure (jpn-final)
+        run: cmake -S . -B build-linux-jpn -DROMID=jpn-final
+             -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14
+
+      - name: Build (jpn-final)
+        run: cmake --build build-linux-jpn -j"$(nproc)"
+
       - name: ccache stats
         run: ccache -s
 
@@ -473,6 +489,18 @@ jobs:
       - name: ABI warning ratchet (D441)
         run: python tools_pc/abi_ratchet.py build-pc
 
+      # Region coverage: the PAL and JP executables ship in the bundle so the
+      # region re-exec guard (port/src/romdata.c) can hand off to the exe that
+      # matches the user's ROM. Same three regions as the Linux job; build-pc.sh
+      # configures + builds into build-pc/, where bundle-win.sh picks them up.
+      # Runs after the ratchet, which re-runs build-pc/compile_commands.json
+      # (the ntsc configuration).
+      - name: Build (pal-final)
+        run: ./build-pc.sh pal-final
+
+      - name: Build (jpn-final)
+        run: ./build-pc.sh jpn-final
+
       - name: ccache stats
         run: ccache -s
 
@@ -509,8 +537,18 @@ jobs:
   # publishing. This job — and only this job — gets contents: write, and it
   # is also the only job that attests build provenance (id-token: write +
   # attestations: write; attest-build-provenance needs both).
+  #
+  # D957 R17: macOS is experimental and not a required check, so a macOS
+  # failure must not block the Windows + Linux draft. The release job runs
+  # whenever the required jobs passed; the macOS bundle is attached if it was
+  # built and simply absent otherwise (the draft is human-reviewed).
   release:
-    if: github.ref_type == 'tag'
+    if: >-
+      always() && github.ref_type == 'tag' &&
+      needs.changes.result == 'success' &&
+      needs.validate.result == 'success' &&
+      needs.windows-build.result == 'success' &&
+      needs.linux-build.result == 'success'
     needs: [ changes, validate, windows-build, linux-build, macos-build ]
     runs-on: ubuntu-22.04
     permissions:
@@ -542,6 +580,7 @@ jobs:
           path: dist
 
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        continue-on-error: true   # D957 R17: experimental; absent if macos-build failed
         with:
           name: goldeneye-pc-port-macos-arm64
           path: dist

@@ -46,6 +46,14 @@
  *   +0x800000  end of region (8 MB, like an 8-MB-RAM N64)
  */
 
+/* D982: memfd_create() is a GNU extension: <sys/mman.h> declares it only
+ * under _GNU_SOURCE, which must come before the first system header (the old
+ * define sat after platform.h, which already pulls system headers in). Kept
+ * file-local, because a global -D_GNU_SOURCE breaks libultra.c (cpu_set_t). */
+#if defined(__linux__) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE
+#endif
+
 #include "platform.h"
 #include "system.h"
 #include "portaddr.h"
@@ -53,7 +61,6 @@
 #if defined(PLATFORM_WINDOWS)
 #include <windows.h>
 #else
-#define _GNU_SOURCE /* memfd_create — must precede all system headers */
 #include <fcntl.h>
 #include <stdio.h>
 #include <sys/mman.h>

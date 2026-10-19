@@ -102,6 +102,7 @@ int  inputPadPresetStep(int cur, int dir);
 int *inputPadPresetPtr(int seat);                 /* D518: per-seat preset value */
 void inputPadBindingText(int seat, int act, int slot, char *out, int n);
 int  inputPadBindingSet(int seat, int act, int slot, int src);   /* src < 0 clears */
+int  inputPadBindingConflict(int seat, int act, int slot);   /* D394: other action sharing the source, or -1 */
 int  inputPadBindingReset(int act);                /* all seats; returns seats changed */
 
 /* D345(b): 1 while the 1:1 menu pointer owns cursor_h/v_pos (in a menu,

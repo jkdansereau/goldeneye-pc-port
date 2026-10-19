@@ -27,6 +27,10 @@ Context is scarce. Load by tier; do not blind-read whole files.
     status), then read only the specific `## Dxx` entry in
     `docs/dev/findings.md` (multi-pass labels like D202/D176(a) have large
     sections — grep within or offset/limit). Never linear-read.
+    Size: ≈22.6k lines / 522 index rows (2026-10-18). Recipe:
+    `grep -n '^## D<nnn>' docs/dev/findings.md`, then read with
+    `offset`/`limit`. Combined-label rows (`D266-D269`) are one index entry;
+    a search for `D267` coming up "missing" is expected.
   - `docs/dev/HANDOFF-ARCHIVE.md` — prior-session narrative (M-2…). Only
     when tracing the history of one fix.
   - `docs/dev-process.md` — before dispatching a subagent (also Tier 1
@@ -78,36 +82,73 @@ Full template: `docs/dev-process.md` -> "Investigation-brief template".
 - **Per batch / integration checkpoint:** one 60s `-level_09` crash-free run.
 - Subagents on small disjoint subsystems (input, audio, saves, converters)
   don't run the game — the overseer verifies.
+- **A sweep result is not evidence; a reproduced result is.** Gate verdicts
+  run at `-j 1` with the GPU idle. `-j 2`/`-j 3` is coverage smoke only —
+  parallel runs drift the wall-clock pacing and give false REGRESSION rows
+  (D966 class). A REGRESSION row is actionable only after one single-level
+  rerun (`tools_pc/verify.sh <level> --json`) confirms it.
+- **Sweep-log provenance.** Name/head every sweep log with branch, tip sha,
+  exe md5 and date (e.g. `<branch>-<tip>-<md5>-<date>.log`) so a verdict is
+  attributable to a binary.
 
-## Local Qwen dispatch (cost-free, data-local worker)
+## Branch topology — before claiming something is not implemented
 
-A local Qwen3.8-27B is wired in via the `delegate-local` MCP server (see
-`<repos>\20260902-qwen38claudepair`). Use it as a
-*subagent whose compute runs on-machine* for scoped, checkable work — the lead
-still owns judgment, planning, and the verification gate.
+History is squashed and there are many branches/worktrees. Check, in order:
 
-- **Tools:** `local_backend_status()` (run once before first dispatch),
-  `list_local_agents()`, `delegate_to_local_agent(agent_name, task, workdir, max_turns?, max_tokens?)`.
-- **Workers** (`~/.claude/agents/`): `repo-mapper` (read-only ingest/map),
-  `mechanical-coder`, `test-writer`, `triage` (read-only root-cause + patch),
-  `refactor-bot`.
+1. `git grep <symbol> HEAD` — the tree is ground truth, the log is not (a fix
+   can be live while its commit is unreachable).
+2. `git branch --contains <sha>` / `git ls-tree <branch> <path>` — a feature
+   can exist only on an unmerged branch; then the deliverable is "cherry-pick
+   it", not "write it".
+
+Never infer implementation status from a doc mention: findings and ROADMAP can
+be ahead of, or behind, the tree on either line.
+
+## Worktree discipline
+
+Every handoff states, in its FIRST line: **cwd, branch, tip sha**. Never assume
+the current checkout is the branch the task means (`git worktree list`). One
+writer per worktree; if two agents need the same area, one gets a worktree.
+
+## Local LLM dispatch (cost-free, data-local worker)
+
+Local models run on this machine through **pi**. The providers are in
+`~/.pi/agent/models.json`. Each server and its launch profiles live under
+`$HOME/tools/`: ninfer (`ninfer-coding.bat` / `ninfer-quality.bat`, :8080),
+basalt (`basalt-{balanced,quality}.bat`, :8081), Strata, and unsloth (:8888).
+Only one big model fits in VRAM at a time, and **the maintainer chooses which
+one is loaded**. Treat the worker as a subagent whose compute runs on-machine,
+for scoped, checkable work. The lead still owns judgment, planning, and the
+verification gate.
+
+- **Method (decided 2026-10-18; replaces the `delegate-local` MCP /
+  LiteLLM route, which cost too much Claude usage: long blocking calls let
+  the prompt cache expire, and failed runs were re-sent):**
+  1. Check that a server is up: GET `<baseUrl>/models` for each local provider in
+     `models.json`.
+  2. Write the brief to `scratch/briefs/<task>.md` (FILES / BUDGET / VERIFY /
+     REPORT, exact facts, "report only what you ran"; the report goes to
+     `scratch/out/<task>.md`).
+  3. Launch it from the task's own worktree, as a **background** Bash call:
+     `PI_OFFLINE=1 pi -p --no-session --no-approve --model <provider/id>
+     @scratch/briefs/<task>.md "Do the task in the brief." < /dev/null >
+     scratch/out/<task>.log 2>&1`
+  4. When it exits, read only the report, **re-run its VERIFY yourself**, and
+     review the diff.
+- **Gotcha:** without `--no-approve` and `< /dev/null`, pi blocks on its
+  project-trust prompt for any directory missing from `~/.pi/agent/trust.json`.
+  The process stays alive but never contacts the server (no TCP connection,
+  empty log).
+- **pi has no permission gate.** The worker can run any shell command, so
+  give each run its own worktree and a file allowlist in the brief, and
+  review the diff before landing.
 - **Dispatch when ALL hold:** narrow blast radius, clear spec, output checkable
   by a build/test/diff. Keep on Claude: ABI/handedness/format reasoning, novel
   debugging, anything you can't cheaply verify.
-- **Backend reality:** ~1 inference slot, slow per token — dispatch
-  **sequentially**, `max_tokens` ~4–8K, treat as batch work. Needs the LiteLLM
-  proxy (`litellm/run.ps1`) + Unsloth Studio both up.
-- **Corrected 2026-09-04:** the "worker's shell is `cmd.exe`, no grep/cat"
-  claim that used to live here was WRONG — verified directly against the
-  harness's own `_run_bash` (the local `claude-code-delegate-local` harness dir):
-  `grep`, `sed`, `cat`, `ls`, `head`, pipes, and `grep -rn` all work fine
-  (Git-for-Windows/MSYS2 toolchain on PATH). The stale claim, baked into 4 of
-  5 local agent `.md` files, caused a real dispatch (a multi-file
-  cross-referencing investigation) to burn its whole turn budget
-  full-`read_file`-ing files instead of grepping them, hit the turn limit, and
-  returned nothing. Agent files fixed. Always still spot-check the returned
-  artifact against the real files before integrating — the 27B will
-  confidently fabricate if a read fails, independent of this.
+- **Backend reality:** one inference slot, so dispatch **sequentially**. A
+  27B-class worker will confidently fabricate when a read fails, so always
+  spot-check its artifact against the real files. Shell tools (`grep`, `sed`,
+  pipes) work in its shell (corrected 2026-09-04).
 - **Landing delegate output on its own branch: branch off `main` explicitly,
   never off whatever's currently checked out.** (2026-09-12: a delegate's
   docs-only writeup got `git branch <name> <sha>` where `<sha>` happened to
@@ -120,4 +161,4 @@ still owns judgment, planning, and the verification gate.
   `git log --oneline main..<branch>` that it contains only the commit(s) the
   delegate's task actually produced.
 - Fits the **dispatch preflight** rules above (FILES / BUDGET / ON EXPIRY /
-  CONSTRAINTS / REPORT) — write the `task` string to that shape.
+  CONSTRAINTS / REPORT): write the brief file to that shape.

@@ -32,9 +32,12 @@
 #                          modified). Verdicts print in level order. Each game
 #                          quits via GE_QUITFRAME (never hard-killed). PIXEL
 #                          RESULTS ASSUME EACH INSTANCE HOLDS 60 fps (D117: the
-#                          intro flyby is wall-clock paced): use -j 2-3 on a
-#                          strong GPU with nothing else loading it (no local
-#                          LLM loaded); use -j 1 on weak boxes.
+#                          intro flyby is wall-clock paced): a gate VERDICT
+#                          is -j 1 with the GPU idle (no local LLM loaded);
+#                          -j 2+ is a coverage smoke test only (pacing drift
+#                          gives false REGRESSION rows, D966 class). Confirm
+#                          any REGRESSION with a single-level rerun. Name
+#                          sweep logs with branch, tip sha, exe md5 and date.
 #   --dump lo-hi:step      GE_PCDUMP window (default: 900-1500:300, the golden
 #                          capture window for every level and both modes)
 #   --script "..."         GE_INPUTSCRIPT (default "20:START": skip the intro
@@ -224,6 +227,15 @@ if [ ! -d "$BUILD_DIR" ]; then
   echo "  cmake -S . -B build-linux -G Ninja -DROMID=ntsc-final for linux)" >&2
   exit 2
 fi
+# D981: the goldens are NTSC frames and $EXE is the ntsc-final output name.
+# A build dir last configured for pal/jpn would rebuild THAT region here and
+# leave $EXE stale, and the gate would then pass on an old binary.
+cached_romid=$(sed -n 's/^ROMID:STRING=//p' "$BUILD_DIR/CMakeCache.txt" 2>/dev/null)
+if [ -n "$cached_romid" ] && [ "$cached_romid" != "ntsc-final" ]; then
+  echo "error: $BUILD_DIR is configured for $cached_romid; the gate needs ntsc-final" >&2
+  echo "  (run ./build-pc.sh ntsc-final first)" >&2
+  exit 2
+fi
 BUILD_LOG=$(mktemp)
 if ! cmake --build "$BUILD_DIR" -j 8 >"$BUILD_LOG" 2>&1; then
   echo "BUILD FAILED"
@@ -272,7 +284,14 @@ stage_workdir() {
   cp "$CANON_EEP" "$d/data/ge007.eep" &&
   # Video.DeckPresetApplied: the D283 Steam Deck preset would otherwise switch
   # a fresh ini to fullscreen 1280x800 on a Deck, and no frame would compare.
-  printf '[Window]\nWidth = 640\nHeight = 480\n[Video]\nDeckPresetApplied = 1\n' > "$d/data/ge007.ini" &&
+  # Video.FpsCap = 60 (D966): the goldens are 60 Hz frame stems. With the shipped
+  # default (Auto) on a >60 Hz panel, D578 interpolation runs presents at the
+  # display rate and the sim state at a given stem drifts run to run -- measured
+  # 2026-10-17 on a 120 Hz display: dam 2.74%/4.13% vs 0.01% pinned, frigate
+  # 1.26%/1.94% vs 0.09% (pinned runs byte-identical to each other). Pin it so the
+  # gate is reproducible on any panel; the interpolated path needs its own golden
+  # set (ROADMAP: "golden re-capture on the blended path").
+  printf '[Window]\nWidth = 640\nHeight = 480\n[Video]\nDeckPresetApplied = 1\nFpsCap = 60\n' > "$d/data/ge007.ini" &&
   # VERIFY_INI_EXTRA: extra ini lines for an option-specific gate (D578:
   # '[Video]\nFpsCap = 120\nVSync = 0'); the goldens are captured without it.
   { [ -z "${VERIFY_INI_EXTRA:-}" ] || printf '%b\n' "$VERIFY_INI_EXTRA" >> "$d/data/ge007.ini"; }
@@ -310,6 +329,7 @@ run_one() {
     [ -n "$quitframe" ] && export GE_QUITFRAME="$quitframe"
     [ -n "$script" ] && export GE_INPUTSCRIPT="$script"
     export GE_RSEED="$GOLDEN_SEED"
+    unset GE_DETERM GE_DETERM_TRACE   # D958: goldens assume default wall-clock timing (Dam phase re-base)
     export GE_FAKE_DECK=0   # the D283 Deck preset forces 1280x800 fullscreen over the pinned ini
     exec "$EXE" "-level_$num" ) >"$capdir/run.log" 2>&1 &
   local gamepid=$!

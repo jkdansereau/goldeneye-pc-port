@@ -526,6 +526,11 @@ list(APPEND LIBS "${EXTRA_LIBRARIES}")
 # Port layer (shims + software RSP).
 file(GLOB_RECURSE SRC_PORT      "${CMAKE_SOURCE_DIR}/port/src/*.c")
 file(GLOB_RECURSE SRC_PORT_CXX  "${CMAKE_SOURCE_DIR}/port/src/*.cpp")
+# D973: our own C must declare what it calls. An implicit declaration is
+# int-returning, which silently truncates a pointer or u8/bool return on
+# 64-bit; the global -Wno-error above exists only for the decomp's files.
+set_source_files_properties(${SRC_PORT} PROPERTIES
+  COMPILE_OPTIONS "-Werror=implicit-function-declaration")
 file(GLOB_RECURSE SRC_FAST3D    "${CMAKE_SOURCE_DIR}/port/fast3d/*.cpp"
                                "${CMAKE_SOURCE_DIR}/port/fast3d/glad/*.c")
 

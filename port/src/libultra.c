@@ -27,7 +27,7 @@
 #include <string.h>
 #include <stdint.h>
 #include <time.h>
-#include <math.h>   /* D583: floor/fabs in the present grid */
+#include "port_math.h"   /* D583: floor/fabs in the present grid (plain <math.h> is the game constants header) */
 
 #include <SDL.h>
 
@@ -68,6 +68,7 @@ extern int gfx_interp_body_runs(void);
 extern void gfx_interp_trigger_counts(unsigned* turn, unsigned* clamp, unsigned* set, unsigned* room);
 extern int gfx_interp_tick(Gfx *commands, const float *alphas, int n, int base);
 extern void gfx_tick_counts(unsigned *batches, unsigned *tris, unsigned *texloads, unsigned *texmiss, unsigned *dynbytes, unsigned *texus);   /* D583 SLOW line */
+extern void gfx_tick_counts2(unsigned *shN, unsigned *shUs, unsigned *upN, unsigned *upUs, unsigned *bigN, unsigned *bigUs, unsigned *bigW, unsigned *bigH);   /* D958 */
 extern void videoSyncSplitScreen(void); /* D416 */
 
 /* ------------------------------------------------------------------------ */
@@ -153,6 +154,34 @@ u32 osGetCount(void)
     return (u32)(((uint64_t)sysGetMicroseconds() * 465525ull) / 10000ull);
 }
 
+/* D634: hold the frame that starts now until `frames` VI ticks have passed
+ * since the previous frame started (`since`, an osGetCount value). On the N64
+ * a frame that took N ticks also occupied N ticks of wall time, because
+ * drawing it did; the port draws far faster. Normal play is unaffected:
+ * waitForNextFrame() derives `frames` from the time that has already passed
+ * (same rounding as below), so the condition already holds. An attract-demo
+ * replay instead feeds the recorded tick count (ramromreplay.c), and without
+ * this hold it plays 2-3x too fast. Skipped under GE_DETERM (its counter does
+ * not advance with wall time). */
+void portPaceFrameTicks(u32 since, s32 frames)
+{
+    if (g_determEnabled || frames <= 0) {
+        return;
+    }
+    if (frames > 6) {
+        frames = 6;   /* = FRAMETIMING_PORT_MAX_CATCHUP: never hold > ~100 ms */
+    }
+    const u32 need = (u32)frames * g_determQuantum - g_determQuantum / 2;
+    for (;;) {
+        const u32 elapsed = osGetCount() - since;
+        if (elapsed >= need) {
+            break;
+        }
+        const u32 left_us = (u32)(((uint64_t)(need - elapsed) * 10000ull) / 465525ull);
+        sysSleep(left_us > 2000 ? left_us - 1000 : 200);   /* coarse, then fine */
+    }
+}
+
 /* ------------------------------------------------------------------------ */
 /* Real-OS-thread kernel                                                     */
 /* ------------------------------------------------------------------------
@@ -200,6 +229,7 @@ static int g_pqCount = 0;
 static uint64_t g_lastFrameUs = 0;
 static uint64_t g_lastHeartbeatUs = 0;
 static int g_framesRendered = 0;
+int portFramesRendered(void) { return g_framesRendered; }   /* D963: settings-cycle log stamps (= D583 SLOW numbering - 1) */
 
 /* Forward decls: the VI retrace registration lives further down. */
 static OSMesgQueue *g_viRetraceMQ = NULL;
@@ -309,6 +339,7 @@ static void portHeartbeatCheck(void)
 static void *portTickThread(void *arg)
 {
     (void)arg;
+    sysThreadRaisePriority("tick", 2);   /* D959 */
     for (;;) {
         /* GE_DETERM (§D117, M-52 2nd attempt): retrace generation lives in
          * osRecvMesg() now (see there) -- synchronous with the sole
@@ -421,6 +452,10 @@ static void *portThreadWrapper(void *arg)
         for (;;) sysSleep(1000000);
         return NULL;
     }
+    /* D959: scheduler (2), main (3), audio (4); not rmon / crash. */
+    if (pt->id == 2) sysThreadRaisePriority("sched", 1);
+    else if (pt->id == 3) sysThreadRaisePriority("main", 1);
+    else if (pt->id == 4) sysThreadRaisePriority("audio", 1);
 
     pt->entry(pt->arg);
     imThreadExitRelease();   /* D152: don't leak an OS_IM_NONE section on exit */
@@ -1203,9 +1238,11 @@ static u8 g_contConnected = 0x1; /* controller 0 connected */
  * That module owns the keyboard/mouse/gamepad -> N64 mapping and the
  * mouse-look -> C-button bridge; this just marshals its output into the
  * OSContPad / OSContStatus arrays joy.c reads via osContGetReadData(). */
+extern void optionsSettingsCycleTick(void);   /* D963 (optionsoverlay.c) */
 static void contSnapshotFromKeyboard(void)
 {
     inputUpdate();
+    optionsSettingsCycleTick();   /* D963: GE_SETTINGSCYCLE harness (inert unless set) */
 
     const s32 mask = inputConnectedMask();
     g_contConnected = (u8)mask;
@@ -1293,6 +1330,7 @@ static void geEepromLoad(void)
     /* D514: before the game's first EEPROM read, convert an emulator-format
      * save in place (port/src/eepimport.c). Runs before fopen so the load
      * below sees the converted bytes; no-op for a port-format save. */
+    extern int geEepImportEmulatorSave(const char *path); /* port/src/eepimport.c (D514) */
     geEepImportEmulatorSave(path);
     FILE *fp = fopen(path, "rb");
     if (fp) {
@@ -1318,7 +1356,6 @@ static void geEepromStore(void)
 }
 
 extern int geLegacyCrcMaybeMigrateSlots(u8 *slots5); /* port/src/legacycrc.c (D297) */
-extern int geEepImportEmulatorSave(const char *path); /* port/src/eepimport.c (D514) */
 
 /* D442: Game.AllUnlocked is a pure RAM/query-time override (file2.c
  * fileGetIsCheatUnlocked + the debug flags seeded in main.c). The EEPROM
@@ -1535,6 +1572,10 @@ static uint8_t s_ipIdx[IP_SLOTS];     /* position within its game frame */
 static uint8_t s_ipWhy[IP_SLOTS];      /* D583 hold causes: 0 blended, 1 exact fallback, 2 alpha clamped to 0, 3 clamped to 1 (late/stale) */
 static double s_ipSim[IP_SLOTS];      /* D583: sim time each slot shows (prevS + alpha * dS), us */
 static int s_qHead, s_qLen;
+/* D974: set by a window focus change (event pump), consumed by the render
+ * worker: the pacing model is re-measured from scratch instead of carrying
+ * state learned while the window was in the background. */
+static SDL_atomic_t s_focusReset;
 /* D583: one continuous present grid. s_gNext = the next grid point no frame
  * has taken yet; each game frame takes the next round(dS / period) points
  * (2 per tick at 120 Hz), so presents are evenly spaced whatever the game
@@ -1811,6 +1852,8 @@ static void portRenderGfxTaskInterp(Gfx *dl, uint64_t viUs, int hz)
     s_qLen += filled;
     unsigned tkB = 0, tkT = 0, tkX = 0, tkM = 0, tkD = 0, tkU = 0;
     gfx_tick_counts(&tkB, &tkT, &tkX, &tkM, &tkD, &tkU);
+    unsigned tkShN = 0, tkShUs = 0, tkUpN = 0, tkUpUs = 0, tkBigN = 0, tkBigUs = 0, tkBigW = 0, tkBigH = 0;
+    gfx_tick_counts2(&tkShN, &tkShUs, &tkUpN, &tkUpUs, &tkBigN, &tkBigUs, &tkBigW, &tkBigH);   /* D958: shader/upload/slow-import cost */
     if (filled > 0) {
         /* Capped: a shader prewarm or level-load frame (50-100 ms) is not a
          * draw time, and learning it held ~40 ms of latency for seconds. */
@@ -1820,9 +1863,10 @@ static void portRenderGfxTaskInterp(Gfx *dl, uint64_t viUs, int hz)
              * (dS > 1 tick, a large submit delay) or slow to draw here. */
             static int s_slowLog = 0;
             if (s_slowLog++ < 300)
-                sysLogPrintf(LOG_NOTE, "D583 SLOW frame %d: dS %lld us, submit delay %lld us (game %lld, blocked by us %lld, pickup %lld), draw %.0f us (%d passes, %u batches, %u tris, %u texture lookups: %u misses, %u dyn-hash bytes, %u us in import)",
+                sysLogPrintf(LOG_NOTE, "D583 SLOW frame %d: dS %lld us, submit delay %lld us (game %lld, blocked by us %lld, pickup %lld), draw %.0f us (%d passes, %u batches, %u tris, %u texture lookups: %u misses, %u dyn-hash bytes, %u us in import), shaders %u (%u us), uploads %u (%u us), slow imports %u (max %u us %ux%u)",
                              g_framesRendered + 1, (long long)(S - s_ipPrevS), (long long)(A - S), (long long)gameUs,
-                             (long long)blockUs, (long long)pickUs, drew, gfx_interp_body_runs(), tkB, tkT, tkX, tkM, tkD, tkU);
+                             (long long)blockUs, (long long)pickUs, drew, gfx_interp_body_runs(), tkB, tkT, tkX, tkM, tkD, tkU,
+                             tkShN, tkShUs, tkUpN, tkUpUs, tkBigN, tkBigUs, tkBigW, tkBigH);
         }
         if (drew > 0.4 * (double)tick) drew = 0.4 * (double)tick;
         s_ipDrawPk = drew > s_ipDrawPk ? drew : s_ipDrawPk - 0.05 * (s_ipDrawPk - drew);
@@ -2042,6 +2086,7 @@ static void portInterpPresentBeforeDraw(uint64_t viUs)
 static void *portRenderWorker(void *arg)
 {
     (void)arg;
+    sysThreadRaisePriority("render", 2);   /* D959 */
     for (;;) {
         int presentDue = 0;
         pthread_mutex_lock(&s_rwLock);
@@ -2114,6 +2159,18 @@ static void *portRenderWorker(void *arg)
          * the previous frame's unshown slots stay queued (ring), they are not
          * dropped: the new frame's slots come after them on the grid. */
         const int hz = videoInterpHz();
+        if (SDL_AtomicSet(&s_focusReset, 0)) {
+            /* D974: same reset as interpolation switching off, plus the
+             * slow-decay estimates P17 found holding launch/background spikes
+             * (a stale pass EMA can cut the in-between passes to one). The
+             * interpolation history goes too, so nothing is blended against a
+             * frame from before the focus change (the alt-tab haze report). */
+            s_vbLast = 0; s_vbP = 0.0; s_vbOut = 0;
+            s_qLen = 0; s_gNext = 0.0;
+            s_ipLag = 0.0; s_ipPassEma = 0.0; s_ipDrawPk = 0.0;
+            gfx_interp_reset();
+            sysLogPrintf(LOG_NOTE, "D974 focus change: present pacing re-measured");
+        }
         if (hz > 0 && viUs != 0) {
             portInterpPresentBeforeDraw(viUs);
             const int64_t d0 = (int64_t)sysGetMicroseconds();
@@ -2585,4 +2642,15 @@ void geTracePrintf(const char *path, const char *fmt, ...)
     }
 
     __sync_lock_release(&geTraceLock);
+}
+
+/* D974: window focus lost/gained (both SDL event pumps). GE_FOCUSRESET_OFF
+ * keeps the pre-D974 behaviour for an A/B. */
+void portPresentFocusChanged(int gained)
+{
+    static int off = -1;
+    if (off < 0) off = getenv("GE_FOCUSRESET_OFF") != NULL;
+    if (off) return;
+    if (gained) sysTimerReassert();
+    SDL_AtomicSet(&s_focusReset, 1);
 }

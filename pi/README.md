@@ -11,7 +11,7 @@ loss mode is model + discipline, not retrieval.
 
 ```sh
 pi install ./pi                      # local package: agents + compaction-ledger
-pi install npm:pi-subagents@0.76.1   # the subagent runtime (pinned; audit: docs/dev/notes/)
+pi install npm:pi-subagents@0.76.1   # the subagent runtime (pinned; the local audit notes are gitignored, so re-audit before bumping)
 ```
 
 `.pi/` is gitignored, so the install declarations land in machine-local

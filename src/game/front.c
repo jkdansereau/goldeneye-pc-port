@@ -582,6 +582,23 @@ struct mp_stage_setup multi_stage_setups[] = {
   //{getStringID(LTITLE, TITLE_STR_138_DEPOT), getStringID(LTITLE, TITLE_STR_138_DEPOT), IMG_MP_DEPOT, LEVELID_DEPOT, SP_LEVEL_DEPOT, 1, 4}, //depot (xbla setup)
 };
 
+#ifdef PORT
+/* D979: the MP maps the cartridge leaves commented out above. Game.CutContent
+ * restores them on the stage-select screen via port/src/mpstages.c (the table
+ * above stays the vanilla 12 entries; the port's registry is vanilla + the
+ * set below). Statue and Cradle first -- the two the dev comments mark
+ * "works". */
+struct mp_stage_setup port_cut_stage_setups[] = {
+    {getStringID(LTITLE, TITLE_STR_178_STAT), getStringID(LTITLE, TITLE_STR_179_STAT2), IMG_MP_STATUE, LEVELID_STATUE, SP_LEVEL_STATUE, 1, 2},
+    {getStringID(LTITLE, TITLE_STR_180_CRAD), getStringID(LTITLE, TITLE_STR_181_CRADLE2), IMG_MP_CRADLE, LEVELID_CRADLE, SP_LEVEL_CRADLE, 1, 2}
+};
+
+const s32 port_cut_stage_count = 2;
+
+#include "mpstages.h"
+#define multi_stage_setups (mpStagesTable())
+#endif
+
 s32 num_chars_selectable_mp = 8;
 
 #ifdef BUGFIX_R0
@@ -1422,6 +1439,53 @@ u32 frontCheckCursorOnNextTab(void)
 
     return FALSE;
 }
+
+#ifdef PORT
+/* D979: the MP stage-select screen leaves its NEXT tab slot unused (only
+ * the PREVIOUS tab is drawn, and both tab actions return to the MP options
+ * screen). When the stage grid pages (Game.CutContent) we draw a real,
+ * clickable "NEXT" tab in that slot as the pager control. */
+Gfx* frontAddNextTabMoreText(Gfx* DL)
+{
+    s32 v;
+    s32 h;
+
+    s32 textWidth;
+    s32 textHeight;
+
+    g_textPtrTAB2 = "NEXT";
+    setTextSpacingInverted(TRUE);
+    textHeight = 0;
+    textWidth = 0;
+    //text is sideways so textWidth and textHeight are flipped
+    textMeasure(&textWidth, &textHeight, g_textPtrTAB2, ptrFontBankGothicChars, ptrFontBankGothic, 0);
+    /* D979: the MP stage screen's only unused tab slot is the TOP (START)
+     * shape (v 40-130.5); it is NOT the middle NEXT shape. Align the text
+     * to the START-tab geometry, the same way PREVIOUS uses PREVTAB_*.
+     * nextLabelHShift is a maintainer by-eye tuning knob that nudges the
+     * label horizontally so it lines up with PREVIOUS: h (the label's
+     * screen-x in the 390-411 tab column) is TABS_RIGHT_EDGE - textWidth/2
+     * MINUS this knob, so a POSITIVE value moves the label LEFT (toward
+     * 390) and a negative one moves it right. 0 = the clean START-tab
+     * baseline. */
+    const s32 nextLabelHShift = 6;
+    v = STARTTAB_TEXT_TOP;
+    h = TABS_RIGHT_EDGE - (textWidth / 2) - nextLabelHShift;
+
+    if (tab_next_highlight != 0)
+    {
+        DL = microcode_constructor_related_to_menus(DL, (h - textWidth) + 1, STARTTAB_TEXT_TOP, h, STARTTAB_TEXT_BOTTOM, 50);
+    }
+
+    setTextOrientation(ROT_90CW);
+
+    v = STARTTAB_TEXT_HALF - (textHeight / 2);
+    DL = textRender(DL, &v, &h, g_textPtrTAB2, ptrFontBankGothicChars, ptrFontBankGothic, 0xFF, viGetY(), viGetX(), 0, 0);
+    setTextOrientation(ROT_NORMAL);
+    setTextSpacingInverted(FALSE);
+    return DL;
+}
+#endif
 
 
 
@@ -4186,6 +4250,15 @@ u32 get_player_control_style(s32 playernum)
 s32 check_if_mp_stage_unlocked(s32 stage)
 {
     s32 players;
+#ifdef PORT
+    /* D979: the table is the port's stage registry, so an out-of-range
+     * index (e.g. a stale highlight right after a page change) means
+     * "not unlocked" instead of a wild read. */
+    if (stage < 0 || stage >= mpStagesCount())
+    {
+        return FALSE;
+    }
+#endif
     if (!multi_stage_setups[stage].min_player)
     {
         return FALSE;
@@ -4874,7 +4947,11 @@ Gfx * constructor_menu0E_mpoptions(Gfx *DL)
   y = 0x8d;
   DL = frontPrintText(DL,&x,&y,text,ptrFontZurichBoldChars,ptrFontZurichBold,0xff,viGetX(),viGetY(),0,0);
 
+#ifdef PORT
+  text = mpStageFolderText(MP_stage_selected);
+#else
   text = langGet(multi_stage_setups[MP_stage_selected].folder_text_preset);
+#endif
   x = 0xa0;
   y = 0xa1;
   if (unlock_stage_select) {
@@ -4958,10 +5035,12 @@ void init_menu0f_mpcharsel(void)
 #if defined(PORT)
     /* Mod-loader M1 (capacity class): a drop-in mod's texture table may
      * extend past the compiled MAX_TEXTURES; rommodTextureCap() returns the
-     * vanilla cap unchanged without a mod. */
+     * vanilla cap unchanged without a mod. The non-PORT form expands to the
+     * original expression so the N64 build's code is unchanged. */
     u32 mpPhotoTexCap = rommodTextureCap(MAX_TEXTURES - 1);
+#define MPPHOTO_TEXCAP mpPhotoTexCap
 #else
-    const u32 mpPhotoTexCap = MAX_TEXTURES - 1;
+#define MPPHOTO_TEXCAP (u32)(MAX_TEXTURES - 1)
 #endif
 
     for ( i = 0; i < 64; i += 1)
@@ -4971,25 +5050,25 @@ void init_menu0f_mpcharsel(void)
         // Multiplayer character images are composed of 4 textures.
 
         // upper left
-        if (mpcharselimages[selected_photo * 4 + 0].index < mpPhotoTexCap)
+        if (mpcharselimages[selected_photo * 4 + 0].index < MPPHOTO_TEXCAP)
         {
             texLoadFromTextureNum(mpcharselimages[selected_photo * 4 + 0].index, 0);
         }
 
         // upper right
-        if (mpcharselimages[selected_photo * 4 + 1].index < mpPhotoTexCap)
+        if (mpcharselimages[selected_photo * 4 + 1].index < MPPHOTO_TEXCAP)
         {
             texLoadFromTextureNum(mpcharselimages[selected_photo * 4 + 1].index, 0);
         }
 
         // lower left
-        if (mpcharselimages[selected_photo * 4 + 2].index < mpPhotoTexCap)
+        if (mpcharselimages[selected_photo * 4 + 2].index < MPPHOTO_TEXCAP)
         {
             texLoadFromTextureNum(mpcharselimages[selected_photo * 4 + 2].index, 0);
         }
 
         // lower right
-        if (mpcharselimages[selected_photo * 4 + 3].index < mpPhotoTexCap)
+        if (mpcharselimages[selected_photo * 4 + 3].index < MPPHOTO_TEXCAP)
         {
             texLoadFromTextureNum(mpcharselimages[selected_photo * 4 + 3].index, 0);
         }
@@ -5903,6 +5982,12 @@ void init_menu12_mpstage(void)
   tab_start_highlight = FALSE;
   current_mp_stage_highlighted = MP_STAGE_RANDOM;
   load_walletbond();
+#ifdef PORT
+  /* D979: rebuild the registry from the current Game.CutContent setting and
+   * always open on the original page. */
+  mpStagesRebuild();
+  g_MpStagePage = 0;
+#endif
 }
 
 void update_menu12_mpstage(void) {
@@ -5915,11 +6000,23 @@ void interface_menu12_mpstage(void)
 {
     s32 row;
     s32 column;
+#ifdef PORT
+    s32 stage_base;
+#endif
 
     viSetFovY(FOV_Y_F);
     viSetAspect(ASPECT_RATIO_SD);
     viSetZRange(100.0f, 10000.0f);
     viSetUseZBuf(FALSE);
+#ifdef PORT
+    /* D979: L/R page the stage grid once per frame; a changed page drops the
+     * highlight until it is recomputed below. */
+    if (mpStagesHandlePageInput())
+    {
+        current_mp_stage_highlighted = -1;
+    }
+    stage_base = g_MpStagePage * MPSTAGES_PER_PAGE;
+#endif
     if (joyGetButtons(PLAYER_1, START_BUTTON|Z_TRIG|A_BUTTON) == 0)
     {
         tab_prev_highlight = FALSE;
@@ -5929,7 +6026,16 @@ void interface_menu12_mpstage(void)
         {
             tab_prev_highlight = TRUE;
         }
+#ifdef PORT
+        else if ((mpStagesPageCount() > 1) && frontCheckCursorOnStartTab())
+        {
+            /* D979: the MORE tab (pager) owns the top (START-slot) tab when
+             * the grid pages; its click region mirrors how PREVIOUS uses
+             * frontCheckCursorOnPreviousTab(). */
+            tab_next_highlight = TRUE;
+        }
         else
+#endif
         {
             if ((s32)cursor_v_pos >= 240)
             {
@@ -5961,10 +6067,25 @@ void interface_menu12_mpstage(void)
             }
 
             current_mp_stage_highlighted = (row * 4) + column;
+#ifdef PORT
+            current_mp_stage_highlighted = stage_base + current_mp_stage_highlighted;
+            /* Walk back to the nearest unlocked stage, but never below the
+             * page base: if nothing on this page is unlocked there is no
+             * highlight. */
+            while (current_mp_stage_highlighted > stage_base && check_if_mp_stage_unlocked(current_mp_stage_highlighted) == 0)
+            {
+                current_mp_stage_highlighted = current_mp_stage_highlighted - 1;
+            }
+            if (check_if_mp_stage_unlocked(current_mp_stage_highlighted) == 0)
+            {
+                current_mp_stage_highlighted = -1;
+            }
+#else
             while (check_if_mp_stage_unlocked(current_mp_stage_highlighted) == 0)
             {
                 current_mp_stage_highlighted = current_mp_stage_highlighted - 1;
             }
+#endif
         }
     }
     if (joyGetButtonsPressedThisFrame(PLAYER_1, START_BUTTON|Z_TRIG|A_BUTTON))
@@ -5973,7 +6094,20 @@ void interface_menu12_mpstage(void)
         {
             tab_prev_selected = TRUE;
         }
+#ifdef PORT
+        else if (tab_next_highlight)
+        {
+            /* D979: the MORE tab ALWAYS cycles the grid pages, wrapping on
+             * the last page; it never exits. The bottom PREVIOUS tab and a
+             * highlighted tile are the only ways out. This matches
+             * mpStagesHandlePageInput (port/src/mpstages.c), which wraps on
+             * every page source (L/R trigger, C/D, PageUp/PageDown). Only
+             * reachable when mpStagesPageCount() > 1, so % is safe. */
+            g_MpStagePage = (g_MpStagePage + 1) % mpStagesPageCount();
+            current_mp_stage_highlighted = -1;
+        }
         else
+#endif
         {
             if (current_mp_stage_highlighted >= MP_STAGE_RANDOM)
             {
@@ -6067,6 +6201,9 @@ Gfx * constructor_menu12_mpstage(Gfx *DL)
     spD8.f[1] = spD0.f[1] + 108.0f + 4.0f;
 
     count = 0;
+#ifdef PORT
+    s32 stage_base = g_MpStagePage * MPSTAGES_PER_PAGE;
+#endif
 
     for (spB4 = 0; spB4 != 3; spB4++)
     {
@@ -6074,13 +6211,25 @@ Gfx * constructor_menu12_mpstage(Gfx *DL)
 
         for (i_3 = 0; i_3 < 4; i_3++)
         {
+#ifdef PORT
+            if (stage_base + count < mpStagesCount())
+#else
             if (count < 12)
+#endif
             {
+#ifdef PORT
+                simage = &mpstageselimages[multi_stage_setups[stage_base + count].photo];
+#else
                 simage = &mpstageselimages[multi_stage_setups[count].photo];
+#endif
 
                 texSelect(&DL, simage, 1, 0, 2);
 
+#ifdef PORT
+                if (stage_base + count == current_mp_stage_highlighted)
+#else
                 if (count == current_mp_stage_highlighted)
+#endif
                 {
                     gDPSetCycleType(DL++, G_CYC_2CYCLE);
                     gDPSetFogColor(DL++, 0xff, 0xff, 0xff, 0x0a);
@@ -6088,7 +6237,11 @@ Gfx * constructor_menu12_mpstage(Gfx *DL)
 
                     display_image_at_position(&DL, &spD8.f[0], &spD0.f[0], 0x44, 0x2C, 0, 0, 1, 0xFF, 0xFF, 0xFF, 0xFF, simage->level > 0, 1);
                 }
+#ifdef PORT
+                else if (check_if_mp_stage_unlocked(stage_base + count) != 0)
+#else
                 else if (check_if_mp_stage_unlocked(count) != 0)
+#endif
                 {
                     display_image_at_position(&DL, &spD8.f[0], &spD0.f[0], 0x44, 0x2C, 0, 0, 1, 0x6E, 0x6E, 0x6E, 0xFF, simage->level > 0, 0);
                 }
@@ -6127,28 +6280,49 @@ Gfx * constructor_menu12_mpstage(Gfx *DL)
 
             for (i_4 = 0; i_4 < 4; i_4++)
             {
+#ifdef PORT
+                if (stage_base + count_2 < mpStagesCount() && check_if_mp_stage_unlocked(stage_base + count_2))
+#else
                 if (count_2 < 12 && check_if_mp_stage_unlocked(count_2))
+#endif
                 {
                     var_s2_2 = 0x96969600;
 
+#ifdef PORT
+                    if (stage_base + count_2 == current_mp_stage_highlighted)
+#else
                     if (count_2 == current_mp_stage_highlighted)
+#endif
                     {
                         var_s2_2 = -0x100;
                     }
 
+#ifdef PORT
+                    textMeasure(&sp128, &sp124, mpStageSelectText(stage_base + count_2), ptrFontBankGothicChars, ptrFontBankGothic, 0);
+#else
                     textMeasure(&sp128, &sp124, langGet(multi_stage_setups[count_2].select_screen_text_preset), ptrFontBankGothicChars, ptrFontBankGothic, 0);
+#endif
 
                     sp130 = var_s6 - 0x1F;
                     sp12C = sp90 - sp128;
 
                     DL = microcode_constructor_related_to_menus(DL, sp130, sp12C, sp130 + sp124, sp12C + sp128, 0);
 
+#ifdef PORT
+                    DL = textRender(DL, &sp130, &sp12C, mpStageSelectText(stage_base + count_2), ptrFontBankGothicChars, ptrFontBankGothic, var_s2_2 | 0xFF, viGetX(), viGetY(), 0, 0);
+
+                    sp130 = var_s6 - 0x1F;
+                    sp12C = sp90 - sp128;
+
+                    DL = textRender(DL, &sp130, &sp12C, mpStageSelectText(stage_base + count_2), ptrFontBankGothicChars, ptrFontBankGothic, var_s2_2 | 0x64, viGetX(), viGetY(), 0, 0);
+#else
                     DL = textRender(DL, &sp130, &sp12C, langGet(multi_stage_setups[count_2].select_screen_text_preset), ptrFontBankGothicChars, ptrFontBankGothic, var_s2_2 | 0xFF, viGetX(), viGetY(), 0, 0);
 
                     sp130 = var_s6 - 0x1F;
                     sp12C = sp90 - sp128;
 
                     DL = textRender(DL, &sp130, &sp12C, langGet(multi_stage_setups[count_2].select_screen_text_preset), ptrFontBankGothicChars, ptrFontBankGothic, var_s2_2 | 0x64, viGetX(), viGetY(), 0, 0);
+#endif
                 }
 
                 var_s6 += 0x55;
@@ -6160,6 +6334,15 @@ Gfx * constructor_menu12_mpstage(Gfx *DL)
     }
 
     DL = microcode_constructor(DL);
+#ifdef PORT
+    /* D979: when the grid pages, the pager is the screen's (otherwise
+     * unused) top tab, drawn as a clickable "MORE" tab; the bottom
+     * PREVIOUS tab still exits to the MP menu. */
+    if (mpStagesPageCount() > 1)
+    {
+        DL = frontAddNextTabMoreText(DL);
+    }
+#endif
     DL = frontAddPreviousTabText(DL);
     DL = frontDrawCursor(DL);
 

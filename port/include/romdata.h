@@ -22,6 +22,14 @@ extern "C" {
  * Returns 0 on success, non-zero on failure.
  */
 int romdataInit(void);
+/*
+ * Mod-loader M3: resolve the base ROM file on disk (the one romdataInit()
+ * will load) without loading it, for the mod compat-stamp check that runs
+ * before romdataInit. Same candidate list + locations as romdataInit().
+ * Fills out with the loc+candidate form ("$S/ge007.<r>.z64"); pass it
+ * through sysResolvePath() before opening. 1 if found, 0 otherwise.
+ */
+int romdataResolveBasePath(char *out, size_t n);
 void romdataDestroy(void);
 
 /* Pointer to the loaded ROM image (start of the .z64). When the image is

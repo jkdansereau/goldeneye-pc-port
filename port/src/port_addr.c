@@ -80,6 +80,19 @@ static void portAddrSelfTest(void)
         ok &= portAddrCheck("n64->host image",
                             portN64ToHost(0x40001234u) == (void *)(g_portImageBase + 0x1234u));
     }
+    {
+        /* D964 (R19): PORT_N64PTR on an expression that is already a host
+         * pointer must return it unchanged, including a pointer into the
+         * executable image (D582's empty string lives there). */
+        static char s_imageStr[2];
+        char *dram = (char *)(B + 0x70001234u);
+        ok &= portAddrCheck("N64PTR(host ptr, image)",
+                            PORT_N64PTR(char, s_imageStr) == s_imageStr);
+        ok &= portAddrCheck("N64PTR(host ptr, DRAM)",
+                            PORT_N64PTR(char, dram) == dram);
+        ok &= portAddrCheck("N64PTR(u32 DRAM addr)",
+                            PORT_N64PTR(char, 0x70001234u) == dram);
+    }
     sysLogPrintf(ok ? LOG_INFO : LOG_ERROR, "portAddr: selftest %s",
                  ok ? "ALL PASS" : "FAILURES");
 }

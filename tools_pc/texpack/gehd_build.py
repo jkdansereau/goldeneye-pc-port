@@ -51,6 +51,14 @@ def main():
     ap.add_argument("--game", required=True, help="target game dir (data/ under it)")
     ap.add_argument("--packroot", default=DEFAULT_PACKROOT)
     ap.add_argument("--join", default=DEFAULT_JOIN)
+    ap.add_argument("--extra", default=None,
+                    help="optional extra join csv (gehd_join_extra.csv): rows with "
+                         "confidence=auto are applied; confidence=needs-pick rows only "
+                         "when listed in --picks")
+    ap.add_argument("--picks", default=None,
+                    help="csv with a pack_relpath column (optional texnum column "
+                         "overrides the proposed one) marking needs-pick --extra rows "
+                         "the maintainer approved")
     ap.add_argument("--force", action="store_true",
                     help="proceed even if the pack folder already exists")
     ap.add_argument("--dry-run", action="store_true", help="report, copy nothing")
@@ -67,6 +75,29 @@ def main():
                  "holding Areas/ Effects/ Objects/ UI/")
 
     rows = list(csv.DictReader(open(a.join, newline="")))
+    n_extra = 0
+    if a.extra:
+        picks = {}
+        if a.picks:
+            for p in csv.DictReader(open(a.picks, newline="")):
+                picks[p["pack_relpath"]] = (p.get("texnum") or "").strip()
+        taken = {((r.get("stage") or "").strip(), int(r["texnum"])) for r in rows}
+        for r in csv.DictReader(open(a.extra, newline="")):
+            conf = r.get("confidence", "")
+            if conf == "needs-pick":
+                if r["pack_relpath"] not in picks:
+                    continue
+                if picks[r["pack_relpath"]]:
+                    r = dict(r, texnum=picks[r["pack_relpath"]])
+            elif conf != "auto":
+                continue
+            key = ((r.get("stage") or "").strip(), int(r["texnum"]))
+            if key in taken:
+                continue  # exact-CRC joins win; one source per (stage, texnum)
+            taken.add(key)
+            rows.append(r)
+            n_extra += 1
+        print("extra: %s (+%d rows applied)" % (a.extra, n_extra))
     dest_root = os.path.join(a.game, "mods", PACKNAME, "textures")
 
     # --- refuse to overwrite an existing pack folder without --force

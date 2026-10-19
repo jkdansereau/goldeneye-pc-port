@@ -6,6 +6,9 @@
 #include "loadobjectmodel.h"
 #include "stan.h"
 #include "model.h"
+#ifdef PORT
+#include "system.h"   /* D988: sysLogPrintf (modelid guard log) */
+#endif
 
 /**
  * Address 0x7F056850.
@@ -401,6 +404,20 @@ s32 setupGetCommandIndexByProp(struct PropRecord *prop)
 
 s32 modelLoad(s32 modelid)
 {
+#ifdef PORT
+    /* D988: a drop-in mod can ship a level whose setup is absent (the mod's
+     * setup_text_pointers name has no file), so the object->model reference
+     * reads as a garbage modelid (out of range). Guard against it instead of
+     * indexing PitemZ_entries out of bounds (fault addr 0x101). Vanilla
+     * modelids are always in range, so this never fires for a vanilla run. */
+    if (modelid < 0 || modelid >= g_PitemZCount)
+    {
+        sysLogPrintf(LOG_ERROR,
+                     "D988: modelLoad bad modelid %d (range %d); skipping",
+                     modelid, g_PitemZCount);
+        return FALSE;
+    }
+#endif
     if (PitemZ_entries[modelid].header->RootNode == NULL)
     {
         fileLoad(PitemZ_entries[modelid].header,PitemZ_entries[modelid].filename/*, "prop"*/);
