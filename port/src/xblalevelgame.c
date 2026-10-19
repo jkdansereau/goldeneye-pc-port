@@ -1462,3 +1462,60 @@ const void *xblaLevelRoomData(int room, int kind, int *len)
     }
     return NULL;
 }
+
+/* D1004 (dev, reusable): GE_XBONLYROOMS=r1,r2,... draws only those rooms
+ * (any level, HD or not) - which room a piece of the picture comes from, and
+ * whether a room draws where it should. 0 (draw it) unless set. */
+int xblaLevelRoomSkip(int room)
+{
+    static int parsed;
+    static uint8_t only[256];
+    static int on;
+    if (!parsed) {
+        const char *e = getenv("GE_XBONLYROOMS");
+        parsed = 1;
+        if (e && *e) {
+            char buf[512], *tok;
+            snprintf(buf, sizeof(buf), "%s", e);
+            for (tok = strtok(buf, ","); tok; tok = strtok(NULL, ","))
+                if (atoi(tok) >= 0 && atoi(tok) < 256) {
+                    only[atoi(tok)] = 1;
+                    on = 1;
+                }
+            sysLogPrintf(LOG_NOTE, "xblalevel: GE_XBONLYROOMS=%s: only those rooms drawn (D1004)", e);
+        }
+    }
+    return on && (room < 0 || room >= 256 || !only[room]);
+}
+
+/* D1005, Dab gebeanStageFogRoom (gebeanstage.c:3818): after bg.c's fog swap
+ * (DL_LUT_PRIMARY/SECONDARY_ADDFOG), every render mode of a served room takes
+ * G_RM_FOG_SHADE_A as its first cycle - cut-outs, decals and whatever the
+ * swap did not know. Dam's far mountainside drew as a scatter of unfogged
+ * triangles over fogged ones (the fogged ones sky-coloured at that distance:
+ * "broken triangles in the sky"). Called only on a fogged level. */
+void xblaLevelFogRoom(int room, void *priv, int prilen, void *secv, int seclen)
+{
+    const uint32_t cycle1 = 0xcccc0000u;   /* the first cycle's blender (P, A, M, B) */
+    const uint32_t fog = (uint32_t)G_RM_FOG_SHADE_A & cycle1;
+    int pass, n = 0;
+
+    if (s_built != 1 || room <= 0 || room >= s_nrooms || (int)lvlGetCurrentStageToLoad() != s_stage
+        || !s_rooms[room].served)
+        return;
+    for (pass = 0; pass < 2; pass++) {
+        Gfx *g = (Gfx *)(pass ? secv : priv);
+        const int len = pass ? seclen : prilen;
+        int i;
+        for (i = 0; g && i < len / (int)sizeof(Gfx); i++)
+            if ((uint32_t)(g[i].words.w0 >> 24) == 0xB9 && ((uint32_t)g[i].words.w0 & 0xffffu) == 0x031d) {
+                const uint32_t w1 = (uint32_t)g[i].words.w1;
+                if ((w1 & cycle1) != fog) {
+                    g[i].words.w1 = (w1 & ~cycle1) | fog;
+                    n++;
+                }
+            }
+    }
+    if (n && GE_ENVFLAG("GE_XBROOMLOG"))
+        sysLogPrintf(LOG_NOTE, "xblalevel: room %d: %d render modes fogged (D1005)", room, n);
+}

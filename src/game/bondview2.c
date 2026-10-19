@@ -8373,6 +8373,12 @@ void bondviewUpdateCameraMatrices(coord3d* cam_pos, coord3d* cam_look_dir, coord
     s32 j;
     s32 i;
 
+#ifdef PORT
+    {   /* D1004: the camera actually drawn, for the F12 line (port/src/camview.c) */
+        extern void portCamViewNote(const void *pos, const void *look);
+        portCamViewNote(cam_pos, cam_look_dir);
+    }
+#endif
     i = bondviewGetCurrentPlayersRoom();
     bondviewUpdateCurrentRoomPosition(i);
 

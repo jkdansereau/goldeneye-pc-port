@@ -2532,6 +2532,10 @@ s32 bgLoadRoomVtxData(s32 roomnum, u8 *dst, s32 len)
         const void *xb = xblaLevelRoomData(roomnum, XBLALEVEL_VTX, &xblen);
 
         if (xb != NULL) {
+            if (xblen > len) {   /* D1004: never past the buffer the load was given */
+                osSyncPrintf("xblalevel: room %d HD vertices %d bytes, buffer %d: not loaded (D1004)\n", roomnum, xblen, len);
+                return -1;
+            }
             __builtin_memcpy(dst, xb, xblen);
             room->vertices = (Vtx *)dst;
             room->usize_point_index_binary = xblen;
@@ -2610,6 +2614,10 @@ s32 bgLoadRoomPrimaryGdl(s32 roomnum, u8 *dst, s32 allocsize)
         const void *xb = xblaLevelRoomData(roomnum, XBLALEVEL_PRIMARY, &xblen);
 
         if (xb != NULL) {
+            if (xblen > allocsize) {   /* D1004: never past the buffer the load was given */
+                osSyncPrintf("xblalevel: room %d HD list %d bytes, buffer %d: not loaded (D1004)\n", roomnum, xblen, allocsize);
+                return -1;
+            }
             __builtin_memcpy(dst, xb, xblen);
             expanded_size = xblen;
             goto xbla_served;
@@ -2707,6 +2715,10 @@ s32 bgLoadRoomSecondaryGdl(s32 roomnum, u8 *dst, s32 allocsize)
         const void *xb = xblaLevelRoomData(roomnum, XBLALEVEL_SECONDARY, &xblen);
 
         if (xb != NULL) {
+            if (xblen > allocsize) {   /* D1004: never past the buffer the load was given */
+                osSyncPrintf("xblalevel: room %d HD list %d bytes, buffer %d: not loaded (D1004)\n", roomnum, xblen, allocsize);
+                return -1;
+            }
             __builtin_memcpy(dst, xb, xblen);
             expanded_size = xblen;
             goto xbla_served;
@@ -2934,6 +2946,15 @@ void bgLoadRoomModelData(s32 roomID)
                 (Gfx *)((u8 *)g_BgRoomInfo[roomID].ptr_secondary_expanded_mapping_info + g_BgRoomInfo[roomID].usize_secondary_DL_binary),
                 5);
         }
+#ifdef PORT
+        {   /* D1005 (XBLA, pre-approved inert hook; Dab gebeanStageFogRoom): a
+             * served HD room fogs every surface - the swap above misses some
+             * of the leaf's modes, which then drew unfogged among fogged ones */
+            extern void xblaLevelFogRoom(int room, void *pri, int prilen, void *sec, int seclen);
+            xblaLevelFogRoom(roomID, g_BgRoomInfo[roomID].ptr_expanded_mapping_info, (s32)g_BgRoomInfo[roomID].usize_primary_DL_binary,
+                             g_BgRoomInfo[roomID].ptr_secondary_expanded_mapping_info, (s32)g_BgRoomInfo[roomID].usize_secondary_DL_binary);
+        }
+#endif
     }
     else
     {
@@ -3092,6 +3113,13 @@ Gfx *bgRenderRoomPrimary(Gfx *gdl, s32 room_index)
         {
             gdl = applyRoomMatrixToDisplayList(gdl, room_index);
 
+#ifdef PORT
+            {   /* D1004: GE_XBONLYROOMS isolates rooms (dev; inert unset) */
+                extern int xblaLevelRoomSkip(int room);
+                if (xblaLevelRoomSkip(room_index))
+                    return gdl;
+            }
+#endif
             gSPSegment(gdl++, SPSEGMENT_BG_VTX, OS_K0_TO_PHYSICAL(g_BgRoomInfo[room_index].vertices));
 #ifdef PORT
             /* D921: a served XBLA room's culling (Dab bg.c:3883); unchanged otherwise */
@@ -3131,6 +3159,13 @@ Gfx *bgRenderRoomSecondary(Gfx *gdl, s32 room_index)
         {
             gdl = applyRoomMatrixToDisplayList(gdl, room_index);
 
+#ifdef PORT
+            {   /* D1004: GE_XBONLYROOMS (above) */
+                extern int xblaLevelRoomSkip(int room);
+                if (xblaLevelRoomSkip(room_index))
+                    return gdl;
+            }
+#endif
             gSPSegment(gdl++, SPSEGMENT_BG_VTX, OS_K0_TO_PHYSICAL(g_BgRoomInfo[room_index].vertices));
             gSPDisplayList(gdl++, OS_K0_TO_PHYSICAL(g_BgRoomInfo[room_index].ptr_secondary_expanded_mapping_info));
 

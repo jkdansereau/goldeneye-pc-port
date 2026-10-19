@@ -1,11 +1,13 @@
 /*
  * D1004: a placed camera for any level, through GoldenEye's own cutscene
- * camera (cameramode 1, bondviewSetCurrentPlayerPosition: the camera's floor
- * tile and room are found by walking the stand tiles from the player's, and
- * the room drawing follows that room). Dev / capture tool, inert unless set:
+ * camera (cameramode 1, bondviewSetCurrentPlayerPosition). The room drawing
+ * follows the camera's stand tile: the floor tile under the eye
+ * (stanFindTileBelowPos, in `room` when given), else the tile the walk from
+ * the player's reaches. Dev / capture tool, inert unless set:
  *
- *   GE_CAMVIEW="x,y,z,lx,ly,lz"      eye and the point it looks at (world units)
- *   GE_CAMVIEW="x,y,z,lx,ly,lz,from" the same from the from'th rendered frame on
+ *   GE_CAMVIEW="x,y,z,lx,ly,lz"           eye and the point it looks at (world units)
+ *   GE_CAMVIEW="x,y,z,lx,ly,lz,from"      from the from'th rendered frame on
+ *   GE_CAMVIEW="x,y,z,lx,ly,lz,from,room" the floor tile looked for in that room
  *
  * Pair with GE_PCDUMP / GE_QUITFRAME for a headless capture of a reported view.
  * F12 (video.c) logs the live camera in this form, so a maintainer's
@@ -14,6 +16,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+extern float sqrtf(float);   /* not <math.h>: the game header shadows it (porting-notes D54) */
 #include <ultra64.h>
 #include "bondtypes.h"
 #include "game/player.h"
@@ -22,11 +25,12 @@
 extern void currentPlayerSetCameraMode(s32 mode);
 extern void bondviewSetCurrentPlayerPosition(coord3d *pos, coord3d *pos2, coord3d *offset, StandTile *tile, coord3d *stan_walk_start);
 extern s32 lvlGetCurrentStageToLoad(void);
+extern StandTile *stanFindTileBelowPos(coord3d *pos, u8 *rooms, f32 *yRtn);
 
 static int s_parsed;
 static int s_on;
 static float s_eye[3], s_at[3];
-static int s_from, s_frames, s_logged;
+static int s_from, s_frames, s_logged, s_room = -1;
 
 /* Called by bondviewRenderDebugBondView (bondview2.c) before it reads the
  * camera: with GE_CAMVIEW set, the camera is the placed one. */
@@ -36,9 +40,9 @@ void portCamViewTick(void)
         const char *e = getenv("GE_CAMVIEW");
         s_parsed = 1;
         if (e && *e)
-            s_on = sscanf(e, "%f,%f,%f,%f,%f,%f,%d", &s_eye[0], &s_eye[1], &s_eye[2], &s_at[0], &s_at[1], &s_at[2], &s_from) >= 6;
+            s_on = sscanf(e, "%f,%f,%f,%f,%f,%f,%d,%d", &s_eye[0], &s_eye[1], &s_eye[2], &s_at[0], &s_at[1], &s_at[2], &s_from, &s_room) >= 6;
         if (e && *e && !s_on)
-            sysLogPrintf(LOG_WARNING, "camview: GE_CAMVIEW='%s' is not x,y,z,lx,ly,lz[,from]", e);
+            sysLogPrintf(LOG_WARNING, "camview: GE_CAMVIEW='%s' is not x,y,z,lx,ly,lz[,from[,room]]", e);
     }
     if (!s_on || !g_CurrentPlayer || !g_CurrentPlayer->field_488.current_tile_ptr_for_portals)
         return;
@@ -46,39 +50,61 @@ void portCamViewTick(void)
         return;
     {
         coord3d eye, at, up;
+        StandTile *under;
+        u8 rooms[2];
+        f32 floory;
         eye.x = s_eye[0]; eye.y = s_eye[1]; eye.z = s_eye[2];
         at.x = s_at[0]; at.y = s_at[1]; at.z = s_at[2];
         up.x = 0.0f; up.y = 1.0f; up.z = 0.0f;
+        rooms[0] = (u8)s_room;
+        rooms[1] = 0xff;
+        under = stanFindTileBelowPos(&eye, s_room >= 0 ? rooms : NULL, &floory);
         currentPlayerSetCameraMode(1);
-        bondviewSetCurrentPlayerPosition(&eye, &at, &up, g_CurrentPlayer->field_488.current_tile_ptr_for_portals,
-                                         &g_CurrentPlayer->field_488.pos);
+        if (under) {
+            g_CurrentPlayer->cameratile = NULL;   /* walk from the tile under the eye to the eye itself */
+            bondviewSetCurrentPlayerPosition(&eye, &at, &up, under, &eye);
+        } else
+            bondviewSetCurrentPlayerPosition(&eye, &at, &up, g_CurrentPlayer->field_488.current_tile_ptr_for_portals,
+                                             &g_CurrentPlayer->field_488.pos);
         if (!s_logged++)
-            sysLogPrintf(LOG_NOTE, "camview: stage %d, camera at (%.0f %.0f %.0f) looking at (%.0f %.0f %.0f), room %d (D1004)",
+            sysLogPrintf(LOG_NOTE, "camview: stage %d, camera at (%.0f %.0f %.0f) looking at (%.0f %.0f %.0f), room %d (%s) (D1004)",
                          (int)lvlGetCurrentStageToLoad(), s_eye[0], s_eye[1], s_eye[2], s_at[0], s_at[1], s_at[2],
-                         g_CurrentPlayer->cameratile ? (int)g_CurrentPlayer->cameratile->room : -1);
+                         g_CurrentPlayer->cameratile ? (int)g_CurrentPlayer->cameratile->room : -1,
+                         under ? "the floor under the eye" : "no floor under the eye: walked from the player");
     }
 }
 
-/* The live camera as a GE_CAMVIEW string (eye, and a point 1000 units along
- * the view), for the F12 log line; out empty when there is no player. */
+/* Called by bondviewUpdateCameraMatrices (bondview2.c) with the camera it
+ * builds the view from - every mode's (gameplay, intro, cutscene, death) */
+static float s_noteEye[3], s_noteLook[3];
+static int s_noted;
+
+void portCamViewNote(const void *posv, const void *lookv)
+{
+    const coord3d *pos = (const coord3d *)posv, *look = (const coord3d *)lookv;
+    s_noteEye[0] = pos->x; s_noteEye[1] = pos->y; s_noteEye[2] = pos->z;
+    s_noteLook[0] = look->x; s_noteLook[1] = look->y; s_noteLook[2] = look->z;
+    s_noted = 1;
+}
+
+/* The camera last drawn as a GE_CAMVIEW string (the eye, and a point 1000
+ * units along the view), for the F12 log line; out empty before the first. */
 void portCamViewDescribe(char *out, size_t n)
 {
-    const struct collision434 *c;
+    float len, k;
+    int room = -1;
     if (!n)
         return;
     out[0] = 0;
-    if (!g_CurrentPlayer)
+    if (!s_noted || !g_CurrentPlayer)
         return;
-    c = &g_CurrentPlayer->field_488;
-    if (g_CurrentPlayer->cameramode == 1)
-        snprintf(out, n, "stage %d room %d GE_CAMVIEW=\"%.0f,%.0f,%.0f,%.0f,%.0f,%.0f\"", (int)lvlGetCurrentStageToLoad(),
-                 g_CurrentPlayer->cameratile ? (int)g_CurrentPlayer->cameratile->room : -1,
-                 g_CurrentPlayer->pos.x, g_CurrentPlayer->pos.y, g_CurrentPlayer->pos.z,
-                 g_CurrentPlayer->pos2.x, g_CurrentPlayer->pos2.y, g_CurrentPlayer->pos2.z);
-    else
-        snprintf(out, n, "stage %d room %d GE_CAMVIEW=\"%.0f,%.0f,%.0f,%.0f,%.0f,%.0f\"", (int)lvlGetCurrentStageToLoad(),
-                 c->current_tile_ptr_for_portals ? (int)c->current_tile_ptr_for_portals->room : -1,
-                 c->pos.x, c->pos.y, c->pos.z,
-                 c->pos.x + c->applied_view.x * 1000.0f, c->pos.y + c->applied_view.y * 1000.0f,
-                 c->pos.z + c->applied_view.z * 1000.0f);
+    len = sqrtf(s_noteLook[0] * s_noteLook[0] + s_noteLook[1] * s_noteLook[1] + s_noteLook[2] * s_noteLook[2]);
+    k = len > 0.0f ? 1000.0f / len : 0.0f;
+    if (g_CurrentPlayer->cameramode == 1 && g_CurrentPlayer->cameratile)
+        room = g_CurrentPlayer->cameratile->room;
+    else if (g_CurrentPlayer->field_488.current_tile_ptr_for_portals)
+        room = g_CurrentPlayer->field_488.current_tile_ptr_for_portals->room;
+    snprintf(out, n, "stage %d room %d GE_CAMVIEW=\"%.0f,%.0f,%.0f,%.0f,%.0f,%.0f,0,%d\"", (int)lvlGetCurrentStageToLoad(), room,
+             s_noteEye[0], s_noteEye[1], s_noteEye[2],
+             s_noteEye[0] + s_noteLook[0] * k, s_noteEye[1] + s_noteLook[1] * k, s_noteEye[2] + s_noteLook[2] * k, room);
 }

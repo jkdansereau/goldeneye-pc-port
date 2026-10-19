@@ -346,6 +346,8 @@ static struct GfxWindowManagerAPI* gfx_wapi;
 static struct GfxRenderingAPI* gfx_rapi;
 
 static uintptr_t segmentPointers[16];
+static bool gfx_dev_nofog(void);     /* D1004 dev switches, defined by seg_addr */
+static bool gfx_dev_nodepth(void);
 
 struct FBInfo {
     uint32_t orig_width, orig_height;
@@ -4508,7 +4510,8 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
          * clipped + emitted). */
         }
     }
-    bool depth_test = ((rsp.geometry_mode & G_ZBUFFER) == G_ZBUFFER || (rdp.other_mode_l & G_ZS_PRIM) == G_ZS_PRIM) &&
+    bool depth_test = !gfx_dev_nodepth() &&   /* D1004 GE_NODEPTH */
+                      ((rsp.geometry_mode & G_ZBUFFER) == G_ZBUFFER || (rdp.other_mode_l & G_ZS_PRIM) == G_ZS_PRIM) &&
                       ((rdp.other_mode_h & G_CYC_1CYCLE) == G_CYC_1CYCLE || (rdp.other_mode_h & G_CYC_2CYCLE) == G_CYC_2CYCLE);
     bool depth_update = (rdp.other_mode_l & Z_UPD) == Z_UPD;
     bool depth_compare = (rdp.other_mode_l & Z_CMP) == Z_CMP;
@@ -5566,6 +5569,8 @@ static void gfx_sp_moveword(uint8_t index, uint16_t offset, uintptr_t data) {
         case G_MW_FOG:
             rsp.fog_mul = (int16_t)(data >> 16);
             rsp.fog_offset = (int16_t)data;
+            if (gfx_dev_nofog())   /* D1004 GE_NOFOG */
+                rsp.fog_mul = rsp.fog_offset = 0.0f;
             break;
         case G_MW_PERSPNORM:
             if (s_pcam_armed || s_pcam_applied) {
@@ -6393,6 +6398,19 @@ static void gfx_sp_vertex_float(size_t n_vertices, size_t dest_index, const Port
     }
 }
 
+/* D1004 dev switches (diagnosis of what hides geometry; inert unset):
+ * GE_NOFOG=1 zeroes every fog line, GE_NODEPTH=1 turns the depth test off */
+static bool gfx_dev_nofog(void) {
+    static int on = -1;
+    if (on < 0) { const char* e = getenv("GE_NOFOG"); on = e && *e == '1'; }
+    return on != 0;
+}
+static bool gfx_dev_nodepth(void) {
+    static int on = -1;
+    if (on < 0) { const char* e = getenv("GE_NODEPTH"); on = e && *e == '1'; }
+    return on != 0;
+}
+
 static inline void *seg_addr(uintptr_t w1) {
     // A full 64-bit host pointer (the gSP* macros pack full pointers into w1;
     // the window base makes every real host pointer >= 4 GiB) passes through
@@ -6649,6 +6667,8 @@ static void gfx_run_dl(Gfx* cmd) {
                 } else {
                     rsp.fog_mul = line.f;
                 }
+                if (gfx_dev_nofog())   /* D1004 GE_NOFOG */
+                    rsp.fog_mul = rsp.fog_offset = 0.0f;
                 break;
             }
             case G_SETSUBPIXELOFFSET_EXT: {
