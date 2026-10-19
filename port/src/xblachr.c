@@ -579,6 +579,11 @@ struct XbcBody {
     float (*skinned)[3];
     Gfx *headlist;
     float diag0;               /* D998 probe: the first draw's skinned box */
+    /* D1000, Dab neckback: a head file's lowest neck ring is weighted to the
+     * back; each vertex keeps that share and follows the body's back by it */
+    Vtx *hvtx;                 /* the head list's vertices (arena) */
+    float *hwb;                /* per vertex: the back's share, 0..1 */
+    int hnv, hncmd, hback, hmtx;
 };
 
 static struct XbcBody s_bodies[XBC_MAXBODIES];
@@ -1131,7 +1136,7 @@ static Gfx *drawBody(struct XbcBody *e, const Model *model)
  * nodes (glasses, hats, a second hair: Bean's head has them) nothing. Built
  * once into the arena (a static list). Bond's heads have no Bean file (Dab
  * leaves them out) and stay GoldenEye's. */
-static Gfx *buildHead(const char *filename, Gfx mtxcmd, int *outtris)
+static Gfx *buildHead(const char *filename, Gfx mtxcmd, int *outtris, struct XbcBody *he)
 {
     const char *files = xblaDumpFiles();
     char dir[64], path[512];
@@ -1147,6 +1152,8 @@ static Gfx *buildHead(const char *filename, Gfx mtxcmd, int *outtris)
     Gfx *g = NULL;
     Vtx *vtx = NULL;
     float neck[3] = { 0.0f, 0.0f, 0.0f };
+    float *wb = NULL;
+    int bsk[32], nback = 0;
 
     *outtris = 0;
     if (!files || !filename || filename[0] != 'C' || (len = strlen(filename)) < 3 || len - 2 >= sizeof(dir))
@@ -1178,6 +1185,8 @@ static Gfx *buildHead(const char *filename, Gfx mtxcmd, int *outtris)
             sysLogPrintf(LOG_WARNING, "xblachr: head/%s has no neck joint; N64 head kept (D998)", dir);
             goto out;
         }
+        for (b2 = 0; b2 < 32; b2++)
+            bsk[b2] = b2 < m.nbones && b2 < m.nbonenames ? xblaChrSkelOf(m.bonename[b2]) : -1;
     }
     for (t = 0; t < m.n; t++)
         for (k = 0; k < 3; k++) {
@@ -1201,7 +1210,8 @@ static Gfx *buildHead(const char *filename, Gfx mtxcmd, int *outtris)
         ntri += m.tex[t] >= 0 && m.tex[t] < ntex && stand[m.tex[t]] != NULL;
     vtx = (Vtx *)xblaArenaAlloc(sizeof(Vtx) * ((size_t)ntri * 3 + 1));
     g = (Gfx *)xblaArenaAlloc(sizeof(Gfx) * ((size_t)ntri * 2 + (size_t)ntex * 12 + 16));
-    if (!vtx || !g) {
+    wb = (float *)calloc((size_t)ntri * 3 + 1, sizeof(float));
+    if (!vtx || !g || !wb) {
         g = NULL;
         goto out;
     }
@@ -1222,6 +1232,22 @@ static Gfx *buildHead(const char *filename, Gfx mtxcmd, int *outtris)
                 for (k = 0; k < 3; k++) {
                     const float p = (m.pos[t][v][k] - neck[k]) * XBC_HEAD_SCALE;
                     o->v.ob[k] = (int16_t)(p < -32768.0f ? -32768.0f : p > 32767.0f ? 32767.0f : p);
+                }
+                {
+                    /* Dab gebean.c:10340-10360: the back's share over the bones that
+                     * name a joint (a stray bone stays on the neck) */
+                    float back = 0.0f, sum = 0.0f;
+                    int j;
+                    for (j = 0; j < 4; j++) {
+                        const int bn = m.bone4[t][v][j];
+                        if (bn < 0 || bn >= 32 || bsk[bn] < 0 || !m.weight4[t][v][j])
+                            continue;
+                        sum += (float)m.weight4[t][v][j];
+                        if (bsk[bn] == XBC_SK_BACK)
+                            back += (float)m.weight4[t][v][j];
+                    }
+                    wb[n] = sum > 0.0f ? back / sum : 0.0f;
+                    nback += wb[n] > 0.0f;
                 }
                 o->v.flag = 0;
                 o->v.tc[0] = (int16_t)(su < -32768.0f ? -32768.0f : su > 32767.0f ? 32767.0f : su);
@@ -1255,12 +1281,107 @@ static Gfx *buildHead(const char *filename, Gfx mtxcmd, int *outtris)
         gDPSetAlphaCompare(&g[ncmd++], G_AC_NONE);
     gSPEndDisplayList(&g[ncmd++]);
     *outtris = ntri;
-    sysLogPrintf(LOG_NOTE, "xblachr: %s <- head/%s: %d triangles, rigid at scale %.3f, uv 1/%.0f (D945)",
-                 filename, dir, ntri, (double)XBC_HEAD_SCALE, uvs);
+    he->hvtx = vtx;
+    he->hnv = n;
+    he->hncmd = ncmd;
+    he->hmtx = (int)(((uint32_t)mtxcmd.words.w1 & 0xffffffu) / 64u);
+    he->hback = nback > 0;
+    he->hwb = wb;
+    wb = NULL;
+    sysLogPrintf(LOG_NOTE, "xblachr: %s <- head/%s: %d triangles, rigid at scale %.3f, uv 1/%.0f, %d vertices partly on the back (D945, D1000)",
+                 filename, dir, ntri, (double)XBC_HEAD_SCALE, uvs, nback);
 out:
+    free(wb);
     xbmeshFree(&m);
     xbcaffFree(&c);
     return g;
+}
+
+static void mul4(const float a[4][4], const float b[4][4], float o[4][4])
+{
+    int r, c;
+    for (r = 0; r < 4; r++)
+        for (c = 0; c < 4; c++)
+            o[r][c] = a[r][0] * b[0][c] + a[r][1] * b[1][c] + a[r][2] * b[2][c] + a[r][3] * b[3][c];
+}
+
+/* D1000, Dab neckback (gebean.c:10340, xblamesh.c xblaMeshNeckBack): this
+ * draw's head with each vertex blended between the head's matrix H and the
+ * body's back B by its back share w: p' = (1-w) p + w p X, X = T(o) T(d) B
+ * inv(H), where T(o) = H inv(N) is the head's seat on the neck N and d the
+ * neck's rest offset from the back (row vectors, as GoldenEye's Mtxf). At
+ * rest N = T(d) B, so X is the identity and the head is unchanged; posed, the
+ * lowest neck ring follows the back as Bean skins it instead of swinging out
+ * of the collar with the head (leaning, deaths). NULL: draw the rigid list. */
+static Gfx *drawHeadBack(const struct XbcBody *e, const Model *model)
+{
+    const struct XbcBody *body = NULL;
+    float H[4][4], N[4][4], B[4][4], iH[4][4], iN[4][4], To[4][4], Td[4][4], t1[4][4], t2[4][4], X[4][4];
+    int i, k, nm, nk, bk;
+    Vtx *vtx;
+    Gfx *list;
+
+    for (i = 0; i < s_nbodies; i++)
+        if (s_bodies[i].obj == model->obj && s_bodies[i].state == 1 && !s_bodies[i].ishead) {
+            body = &s_bodies[i];
+            break;
+        }
+    if (!body || !model->render_pos)
+        return NULL;
+    nm = model->obj->numMatrices;
+    nk = body->rig.mtx[XBC_SK_NECK];
+    bk = body->rig.mtx[XBC_SK_BACK];
+    {
+        static int told;
+        if (told < 8) {
+            told++;
+            sysLogPrintf(LOG_NOTE, "xblachr: %s on %s: head matrix %d, neck %d, back %d of %d (D1000)", e->name, body->name,
+                         e->hmtx, nk, bk, nm);
+        }
+    }
+    if (nk < 0 || bk < 0 || nk >= nm || bk >= nm || e->hmtx < 0 || e->hmtx >= nm || nk >= XBC_MAXMTX || bk >= XBC_MAXMTX
+        || !body->rig.hasrest[nk] || !body->rig.hasrest[bk])
+        return NULL;
+    poseMtx(model, e->hmtx, H);
+    poseMtx(model, nk, N);
+    poseMtx(model, bk, B);
+    if (!inv4((const float (*)[4])H, iH) || !inv4((const float (*)[4])N, iN))
+        return NULL;
+    mul4((const float (*)[4])H, (const float (*)[4])iN, To);
+    memset(Td, 0, sizeof(Td));
+    for (k = 0; k < 4; k++)
+        Td[k][k] = 1.0f;
+    for (k = 0; k < 3; k++)
+        Td[3][k] = body->rig.rest[nk][k] - body->rig.rest[bk][k];
+    mul4((const float (*)[4])To, (const float (*)[4])Td, t1);
+    mul4((const float (*)[4])t1, (const float (*)[4])B, t2);
+    mul4((const float (*)[4])t2, (const float (*)[4])iH, X);
+    vtx = (Vtx *)ringAlloc(sizeof(Vtx) * (size_t)e->hnv);
+    list = (Gfx *)ringAlloc(sizeof(Gfx) * (size_t)e->hncmd);
+    if (!vtx || !list)
+        return NULL;
+    memcpy(vtx, e->hvtx, sizeof(Vtx) * (size_t)e->hnv);
+    for (i = 0; i < e->hnv; i++) {
+        const float w = e->hwb[i];
+        float p[3], q;
+        if (w <= 0.0f)
+            continue;
+        for (k = 0; k < 3; k++)
+            p[k] = vtx[i].v.ob[k];
+        for (k = 0; k < 3; k++) {
+            q = p[0] * X[0][k] + p[1] * X[1][k] + p[2] * X[2][k] + X[3][k];
+            q = (1.0f - w) * p[k] + w * q;
+            vtx[i].v.ob[k] = (int16_t)(q < -32768.0f ? -32768.0f : q > 32767.0f ? 32767.0f : q);
+        }
+    }
+    memcpy(list, e->headlist, sizeof(Gfx) * (size_t)e->hncmd);
+    for (i = 0; i < e->hncmd; i++)
+        if ((uint32_t)(list[i].words.w0 >> 24) == 0x04) {
+            const uintptr_t w1 = (uintptr_t)list[i].words.w1, lo = (uintptr_t)e->hvtx;
+            if (w1 >= lo && w1 < lo + sizeof(Vtx) * (size_t)e->hnv)
+                list[i].words.w1 = (uintptr_t)vtx + (w1 - lo);
+        }
+    return list;
 }
 
 /* D945: a grafted head's node - Bean's head (rigid) on the first head node
@@ -1294,7 +1415,7 @@ static void *headNodeGdl(const Model *model, const void *hh, const void *origv, 
     if (e->state == 0) {
         int nt = 0;
         e->state = -1;
-        if (listMtx(resolveList(origv, base), &cmd) >= 0 && (e->headlist = buildHead(e->name, cmd, &nt)) != NULL) {
+        if (listMtx(resolveList(origv, base), &cmd) >= 0 && (e->headlist = buildHead(e->name, cmd, &nt, e)) != NULL) {
             gSPEndDisplayList(&empty[0]);
             e->state = 1;
         }
@@ -1303,9 +1424,12 @@ static void *headNodeGdl(const Model *model, const void *hh, const void *origv, 
         return NULL;
     key = ((uintptr_t)g_GfxActiveBufferIndex << 1) ^ (uintptr_t)g_CurrentPlayer;
     if (model != lastHead || key != lastHeadKey) {
+        Gfx *g = NULL;
         lastHead = model;
         lastHeadKey = key;
-        return e->headlist;
+        if (e->hback)
+            g = drawHeadBack(e, model);
+        return g ? g : e->headlist;
     }
     return empty;
 }
