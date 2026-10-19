@@ -15,6 +15,7 @@
  */
 #include <stdint.h>
 #include <string.h>
+#include <stdlib.h>
 #include <ultra64.h>
 #include "bondtypes.h"
 #include "bondconstants.h"
@@ -747,6 +748,19 @@ static int buildBody(struct XbcBody *e, const char *filename, Gfx mtxcmd)
                 any |= xbcUsable(&e->rig, sk, m.bone4[t][v][j], m.weight4[t][v][j]);
             keep = any;
         }
+        /* D1000: under a grafted HD head, the body's triangles with any corner on
+         * the neck go too (not only the neck-dominant ones): that ring of skin,
+         * skinned partly to the neck, stood out behind the head on every lean
+         * (Train intro). The head file brings its own neck into the collar,
+         * which neckback keeps seated. Dab keeps a clamped filler of the
+         * body's neck instead (gebeanmats.neckfill, headfit.c) - not ported. */
+        if (keep && !e->hashead)
+            for (v = 0; v < 3 && keep; v++)
+                for (j = 0; j < 4; j++) {
+                    const int bn = m.bone4[t][v][j];
+                    if (bn >= 0 && bn < 32 && sk[bn] == XBC_SK_NECK && m.weight4[t][v][j])
+                        keep = 0;
+                }
         tsk[t] = keep ? dom : -1;
         ntri += keep;
     }
@@ -1313,6 +1327,46 @@ static void mul4(const float a[4][4], const float b[4][4], float o[4][4])
  * rest N = T(d) B, so X is the identity and the head is unchanged; posed, the
  * lowest neck ring follows the back as Bean skins it instead of swinging out
  * of the collar with the head (leaning, deaths). NULL: draw the rigid list. */
+/* Dab xblaMeshNeckBack (xblamesh.c:7323-7390): the neck is the body's
+ * position node on the head's matrix (not into a grafted head); the back is
+ * its nearest position ancestor - NOT the rig's SKEL_BACK, which on
+ * GoldenEye's bodies sits at the base with joints between (D1000 first cut:
+ * the ring was bound there and stretched on every lean); d = the origins from
+ * the neck up to, not including, the back. 0 when there is none. */
+static int neckBack(const Model *model, int neckmtx, int *outback, float d[3])
+{
+    ModelNode *node, *neck = NULL, *back;
+    int walked = 0;
+    for (node = model->obj->RootNode; node && walked < 4096; walked++) {
+        const int type = node->Opcode & 0xff;
+        if (type == MODELNODE_OPCODE_GROUP && node->Data->Group.MatrixID0 == neckmtx) {
+            neck = node;
+            break;
+        }
+        if (node->Child && type != MODELNODE_OPCODE_HEAD) {
+            node = node->Child;
+            continue;
+        }
+        while (node && !node->Next)
+            node = node->Parent;
+        node = node ? node->Next : NULL;
+    }
+    for (back = neck ? neck->Parent : NULL; back; back = back->Parent)
+        if ((back->Opcode & 0xff) == MODELNODE_OPCODE_GROUP)
+            break;
+    if (!back || back->Data->Group.MatrixID0 <= 0 || back->Data->Group.MatrixID0 >= model->obj->numMatrices)
+        return 0;
+    *outback = back->Data->Group.MatrixID0;
+    d[0] = d[1] = d[2] = 0.0f;
+    for (node = neck; node && node != back; node = node->Parent)
+        if ((node->Opcode & 0xff) == MODELNODE_OPCODE_GROUP) {
+            d[0] += node->Data->Group.Origin.x;
+            d[1] += node->Data->Group.Origin.y;
+            d[2] += node->Data->Group.Origin.z;
+        }
+    return 1;
+}
+
 static Gfx *drawHeadBack(const struct XbcBody *e, const Model *model)
 {
     const struct XbcBody *body = NULL;
@@ -1328,9 +1382,11 @@ static Gfx *drawHeadBack(const struct XbcBody *e, const Model *model)
         }
     if (!body || !model->render_pos)
         return NULL;
+    float dn[3];
     nm = model->obj->numMatrices;
-    nk = body->rig.mtx[XBC_SK_NECK];
-    bk = body->rig.mtx[XBC_SK_BACK];
+    nk = e->hmtx;   /* the head is drawn on the neck's matrix (Dab: matrix 0) */
+    if (!neckBack(model, nk, &bk, dn))
+        return NULL;
     {
         static int told;
         if (told < 8) {
@@ -1339,8 +1395,7 @@ static Gfx *drawHeadBack(const struct XbcBody *e, const Model *model)
                          e->hmtx, nk, bk, nm);
         }
     }
-    if (nk < 0 || bk < 0 || nk >= nm || bk >= nm || e->hmtx < 0 || e->hmtx >= nm || nk >= XBC_MAXMTX || bk >= XBC_MAXMTX
-        || !body->rig.hasrest[nk] || !body->rig.hasrest[bk])
+    if (nk < 0 || bk < 0 || nk >= nm || bk >= nm)
         return NULL;
     poseMtx(model, e->hmtx, H);
     poseMtx(model, nk, N);
@@ -1352,7 +1407,7 @@ static Gfx *drawHeadBack(const struct XbcBody *e, const Model *model)
     for (k = 0; k < 4; k++)
         Td[k][k] = 1.0f;
     for (k = 0; k < 3; k++)
-        Td[3][k] = body->rig.rest[nk][k] - body->rig.rest[bk][k];
+        Td[3][k] = dn[k];
     mul4((const float (*)[4])To, (const float (*)[4])Td, t1);
     mul4((const float (*)[4])t1, (const float (*)[4])B, t2);
     mul4((const float (*)[4])t2, (const float (*)[4])iH, X);
