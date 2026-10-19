@@ -532,6 +532,7 @@ D1003,OPEN,HD Bond + third-person guns:,DONE 2026-10-19; Dam intro Bond + guard 
 D1004,?,Placed camera + screenshots with their camera; gun build crash fixed:,DONE 2026-10-19; crash run now clean; dam golden PASS
 D1005,?,"Dam's far-mountain 'broken triangles' are fog, not missing geometry:",DIAGNOSED 2026-10-19; release fog next
 D1006,PARTIAL,"XBLA release fog: HD stages are fogged as the release fogs them - the default.xex environment table (56-byte rows, 57 found), linear in distance, in the releas…","LANDED 2026-10-19 (rooms, backdrop, props); hole cause open"
+D1007,PARTIAL,"The watch arm in HD (plan A2, first pass):",LANDED 2026-10-19; by eye owed
 D630,FIXED,HD-pack stutter in Dam:,FIXED 2026-10-10 (feat/texpack-perf):
 D631,FIXED,HD-pack picture join:,BUILT 2026-10-10 (feat/texpack-perf):
 D634,OPEN,Title-screen attract demo plays 2-3x too fast:,"FIX BUILT 2026-10-10, re-applied onto main 2026-10-18 (Rule 2 approved, D155 class); maintainer check vs 1964 owed"

@@ -78,6 +78,10 @@ struct XbpModel {
      * the HD mesh does not have) */
     int gun;
     int clearpart;
+    /* D1006 A2: the watch arm's HD list by cuff: [0..5] the base + that outfit's
+     * sleeve (Switches[4+cuff]: boiler, tuxedo, Connery, blue suit, jungle, snow),
+     * [6] the base alone; NULL on every other model */
+    Gfx *armvar[7];
 };
 
 static struct XbpModel s_models[XBP_MAXMODELS];
@@ -85,6 +89,7 @@ static int s_nmodels;
 static int s_on = -1;
 static int s_bindStage = -1;
 extern s32 lvlGetCurrentStageToLoad(void);
+extern void *modelGetNodeRwData(void *model, void *node);   /* src/game/model.c */
 
 /* A model header and its nodes live in the stage's memory, so another level
  * can put a different prop file at the same address. The HD list depends only
@@ -1034,6 +1039,28 @@ static void xbpGunDump(const void *obj, const char *filename)
         } else
             sysLogPrintf(LOG_NOTE, "xbgun: %s node %d (parent %d) opcode %d", filename, k, par, op);
     }
+    {   /* D1006 A2: which node each Switches[] entry is, and the lists under it */
+        const ModelFileHeader *hdr = (const ModelFileHeader *)obj;
+        int s;
+        for (s = 0; hdr && hdr->Switches && s < hdr->numSwitches && s < 16; s++) {
+            int at = -1, under[8], nu = 0;
+            for (k = 0; k < nn; k++)
+                if (nodes[k] == hdr->Switches[s])
+                    at = k;
+            for (k = 0; k < nn && nu < 8; k++) {
+                const ModelNode *a;
+                int walked = 0;
+                if ((nodes[k]->Opcode & 0xff) != MODELNODE_OPCODE_DL)
+                    continue;
+                for (a = nodes[k]->Parent; a && walked < 64; a = a->Parent, walked++)
+                    if (a == hdr->Switches[s]) {
+                        under[nu++] = k;
+                        break;
+                    }
+            }
+            sysLogPrintf(LOG_NOTE, "xbgun: %s switch %d is node %d, lists under it: %d (first %d)", filename, s, at, nu, nu ? under[0] : -1);
+        }
+    }
 }
 
 /* Dab gebeanBuildFirstPerson (gebean.c; ge-bean.md "each Bean bone goes on
@@ -1065,6 +1092,10 @@ static void xbpGunParts(const void *obj, const char *filename, const struct XbPr
             if (bn >= 0 && bn < 32)
                 used[bn]++;
         }
+    if (xbpGunLog())
+        for (b = 0; b < m->nbones && b < 32; b++)
+            sysLogPrintf(LOG_NOTE, "xbgun: %s Bean bone %d '%s' bind %.1f %.1f %.1f, %d vertices", filename, b,
+                         b < m->nbonenames ? m->bonename[b] : "?", m->bind[b][0], m->bind[b][1], m->bind[b][2], used[b]);
     /* vertices on no bone (the Klobb is all of them) are in the model's frame
      * like the rest: they go on the root group (bone index 32 here) */
     for (i = 0; i < ntri; i++)
@@ -1225,6 +1256,150 @@ static Gfx *xbpEmit(struct XbmTri *tris, int32_t *opa, int nopa, int32_t *xlu, i
     return gdl;
 }
 
+/* D1006 A2, the watch's arm (Csuit_lf_handZ, drawn through the gun path as
+ * ITEM_SUIT_LF_HAND). Bean's copy is char/suitlfhand: a whole figure's skeleton
+ * in its own frame and units, bone names carrying the exporter's flags
+ * (SKEL_LF_WRIST_ER), with every vertex of the forearm, the hand and the watch
+ * on the wrist bone (SKEL_HOUR/MINUTE/SECOND, at the wrist's case, are fitted
+ * as the wrist: Dab gebean.c:3662). GoldenEye's model is the left arm and
+ * nothing else: three chained groups, shoulder, elbow, wrist, along +x. As
+ * Dab's beanRigArmFill, the upper arm gives the scale and the turn that lay
+ * Bean's onto the model's (the forearm is checked against it); the mesh and
+ * the binds move onto the model's wrist group by that. */
+static int xbpBoneNameIs(const char *name, const char *joint)
+{
+    const size_t len = strlen(joint);
+    const char *c;
+    if (strncmp(name, joint, len) != 0)
+        return 0;
+    if (name[len] == '\0')
+        return 1;
+    if (name[len] != '_')
+        return 0;
+    for (c = name + len; *c; c++)
+        if (*c != '_' && *c != 'W' && *c != 'P' && *c != 'R' && *c != 'E')
+            return 0;
+    return 1;
+}
+
+static int xbpArmIs(const char *filename)
+{
+    return filename && !strcmp(filename, "Csuit_lf_handZ");
+}
+
+static void xbpArmMap(const float R[3][3], float kk, const float *wb, const float *wm, float *p)
+{
+    float d[3], r[3];
+    int q, a;
+    for (q = 0; q < 3; q++)
+        d[q] = (p[q] - wb[q]) * kk;
+    for (a = 0; a < 3; a++)
+        r[a] = R[a][0] * d[0] + R[a][1] * d[1] + R[a][2] * d[2];
+    for (q = 0; q < 3; q++)
+        p[q] = wm[q] + r[q];
+}
+
+static int xbpArmFit(const void *obj, const char *filename, struct XbPropMesh *m)
+{
+    static ModelNode *nodes[XBP_MAXNODES];
+    const int nn = xbpNodes(obj, nodes, XBP_MAXNODES);
+    float limb[8][3];
+    int nl = 0, k, q, i, v, a, b, bs = -1, be = -1, bw = -1;
+    float sm[3], em[3], wm[3], wb[3], db[3], dj[3], ldb, ldj, kk, R[3][3], cr[3], c, f;
+
+    for (k = 0; k < nn && nl < 8; k++) {
+        const ModelNode *g = nodes[k];
+        if ((g->Opcode & 0xff) != MODELNODE_OPCODE_GROUP)
+            continue;
+        if (fabsf(g->Data->Group.Origin.x) < 30.0f)
+            continue;   /* the root and the hips; the limb's joints stand out along x */
+        xbpGroupPlace(g, limb[nl], 1);
+        nl++;
+    }
+    if (nl != 3) {
+        sysLogPrintf(LOG_NOTE, "xblaprops: %s: %d limb groups, not the arm's three (A2): kept N64", filename, nl);
+        return 0;
+    }
+    for (a = 0; a < 3; a++)   /* shoulder, elbow, wrist by how far out along the arm */
+        for (b = a + 1; b < 3; b++)
+            if (limb[b][0] < limb[a][0])
+                for (q = 0; q < 3; q++) {
+                    const float t = limb[a][q];
+                    limb[a][q] = limb[b][q];
+                    limb[b][q] = t;
+                }
+    memcpy(sm, limb[0], sizeof(sm));
+    memcpy(em, limb[1], sizeof(em));
+    memcpy(wm, limb[2], sizeof(wm));
+    for (b = 0; b < m->nbones && b < m->nbonenames && b < 32; b++) {
+        if (xbpBoneNameIs(m->bonename[b], "SKEL_LF_SHOULDER"))
+            bs = b;
+        else if (xbpBoneNameIs(m->bonename[b], "SKEL_LF_ELBOW"))
+            be = b;
+        else if (xbpBoneNameIs(m->bonename[b], "SKEL_LF_WRIST"))
+            bw = b;
+    }
+    if (bs < 0 || be < 0 || bw < 0) {
+        sysLogPrintf(LOG_NOTE, "xblaprops: %s: Bean's arm bones not found (shoulder %d elbow %d wrist %d) (A2): kept N64", filename, bs, be, bw);
+        return 0;
+    }
+    for (q = 0; q < 3; q++) {
+        db[q] = m->bind[be][q] - m->bind[bs][q];
+        dj[q] = em[q] - sm[q];
+        wb[q] = m->bind[bw][q];
+    }
+    ldb = sqrtf(db[0] * db[0] + db[1] * db[1] + db[2] * db[2]);
+    ldj = sqrtf(dj[0] * dj[0] + dj[1] * dj[1] + dj[2] * dj[2]);
+    if (ldb < 1e-3f || ldj < 1e-3f)
+        return 0;
+    kk = ldj / ldb;
+    for (q = 0; q < 3; q++) {
+        db[q] /= ldb;
+        dj[q] /= ldj;
+    }
+    /* the turn that takes db to dj (Rodrigues; never opposed on this file) */
+    cr[0] = db[1] * dj[2] - db[2] * dj[1];
+    cr[1] = db[2] * dj[0] - db[0] * dj[2];
+    cr[2] = db[0] * dj[1] - db[1] * dj[0];
+    c = db[0] * dj[0] + db[1] * dj[1] + db[2] * dj[2];
+    if (c < -0.999f)
+        return 0;
+    f = 1.0f / (1.0f + c);
+    R[0][0] = 1.0f + f * (-cr[2] * cr[2] - cr[1] * cr[1]);
+    R[0][1] = -cr[2] + f * (cr[0] * cr[1]);
+    R[0][2] = cr[1] + f * (cr[0] * cr[2]);
+    R[1][0] = cr[2] + f * (cr[0] * cr[1]);
+    R[1][1] = 1.0f + f * (-cr[2] * cr[2] - cr[0] * cr[0]);
+    R[1][2] = -cr[0] + f * (cr[1] * cr[2]);
+    R[2][0] = -cr[1] + f * (cr[0] * cr[2]);
+    R[2][1] = cr[0] + f * (cr[1] * cr[2]);
+    R[2][2] = 1.0f + f * (-cr[1] * cr[1] - cr[0] * cr[0]);
+    {   /* the forearm against the model's: where Bean's wrist lands from the shoulder */
+        float w[3], lw = 0.0f, lm = 0.0f;
+        memcpy(w, m->bind[bw], sizeof(w));
+        xbpArmMap(R, kk, m->bind[bs], sm, w);
+        for (q = 0; q < 3; q++) {
+            lw += (w[q] - wm[q]) * (w[q] - wm[q]);
+            lm += (wm[q] - em[q]) * (wm[q] - em[q]);
+        }
+        sysLogPrintf(LOG_NOTE, "xblaprops: %s: arm fit scale %.4f, Bean's wrist lands %.1f units from the model's (its forearm is %.0f) (A2)",
+                     filename, kk, sqrtf(lw), sqrtf(lm));
+    }
+    for (i = 0; i < (int)m->n; i++)
+        for (v = 0; v < 3; v++)
+            xbpArmMap(R, kk, wb, wm, m->pos[i][v]);
+    for (b = 0; b < m->nbones && b < 32; b++)
+        xbpArmMap(R, kk, wb, wm, m->bind[b]);
+    /* the watch's three hands hang off the wrist and are drawn on it */
+    for (i = 0; i < (int)m->n; i++)
+        for (v = 0; v < 3; v++)
+            for (b = 0; b < m->nbonenames && b < 32; b++)
+                if (m->bone[i][v] == b && (!strcmp(m->bonename[b], "SKEL_HOUR") || !strcmp(m->bonename[b], "SKEL_MINUTE")
+                                           || !strcmp(m->bonename[b], "SKEL_SECOND")))
+                    m->bone[i][v] = (int16_t)bw;
+    return 1;
+}
+
 static Gfx *xbpBuild(const char *filename, const Gfx *orig, const void *obj, struct XbpModel *e)
 {
     const char *files = xblaDumpFiles();
@@ -1258,6 +1433,10 @@ static Gfx *xbpBuild(const char *filename, const Gfx *orig, const void *obj, str
 
     if (row < 0 || xblapropsBuildMesh(files, row, &m) <= 0)
         return NULL;
+    if (gun && xbpArmIs(filename) && !xbpArmFit(obj, filename, &m)) {
+        xblapropsFreeMesh(&m);
+        return NULL;
+    }
 
     memset(&c, 0, sizeof(c));
     snprintf(path, sizeof(path), "%s/new/%s/default.bin", files, xblapropsSource(row));
@@ -1352,7 +1531,12 @@ static Gfx *xbpBuild(const char *filename, const Gfx *orig, const void *obj, str
         /* D1002, Dab ge-bean.md: Bean's muzzle flashes are 32x32 sprites on
          * the muzzle bones that the release switches itself; GoldenEye keeps
          * its own flash (left drawing N64). Every gun picture of 64 or less. */
-        if (gun && texs && m.tex[i] < ntexAll && texs[m.tex[i]].w <= 64 && texs[m.tex[i]].h <= 64)
+        if (gun && texs && m.tex[i] < ntexAll && texs[m.tex[i]].w <= 64 && texs[m.tex[i]].h <= 64 && !xbpArmIs(filename))
+            continue;
+        /* D1006 A2: the arm file's pictures are the watch's edge, frame and face (0-2), the hand (3), the
+         * five outfits' sleeves (4-8, Dab beanArmSleeve) and the communicator's sliver and a stray pair of
+         * Boris's (9-11, dropped as Dab does) */
+        if (gun && xbpArmIs(filename) && m.tex[i] >= 9)
             continue;
         memcpy(t->pos, m.pos[i], sizeof(t->pos));
         memcpy(t->uv, m.uv[i], sizeof(t->uv));
@@ -1516,7 +1700,7 @@ static Gfx *xbpBuild(const char *filename, const Gfx *orig, const void *obj, str
         Gfx bodycmd;
         const int bodymtx = xbpListMtx(orig, &bodycmd);
         struct XbpParts P;
-        uint8_t *tp = (uint8_t *)calloc((size_t)ntri + 1, 1);
+        uint8_t *tp = (uint8_t *)calloc((size_t)ntri + 1, 1), *tcls = NULL;
         int32_t *so = (int32_t *)malloc(sizeof(int32_t) * ((size_t)ntri + 1));
         int32_t *sx = (int32_t *)malloc(sizeof(int32_t) * ((size_t)ntri + 1));
         int grp, nvtx = 0, mixed = 0, partTris = 0;
@@ -1554,14 +1738,20 @@ static Gfx *xbpBuild(const char *filename, const Gfx *orig, const void *obj, str
             gdl = NULL;
         } else {
             gdl = NULL;
-            for (grp = 0; grp <= P.n && tp && so && sx; grp++) {
+            /* D1006 A2: the arm's sleeve pictures (file order 4-8) are lists of their own, 1..5 */
+            tcls = (uint8_t *)calloc((size_t)ntri + 1, 1);
+            for (i = 0; tcls && gun && xbpArmIs(filename) && i < (uint32_t)ntri; i++) {
+                const int ord = m.tex[tmi[i]];
+                tcls[i] = ord >= 4 && ord <= 8 ? (uint8_t)(ord - 3) : 0;
+            }
+            for (grp = 0; grp <= P.n && tp && so && sx && tcls; grp++) {
                 int nso = 0, nsx = 0;
                 Gfx *one;
                 for (i = 0; i < (uint32_t)nopa; i++)
-                    if (tp[opa[i]] == grp)
+                    if (tp[opa[i]] == grp && tcls[opa[i]] == 0)
                         so[nso++] = opa[i];
                 for (i = 0; i < (uint32_t)nxlu; i++)
-                    if (tp[xlu[i]] == grp)
+                    if (tp[xlu[i]] == grp && tcls[xlu[i]] == 0)
                         sx[nsx++] = xlu[i];
                 if (gun && grp == 0)
                     continue;
@@ -1578,6 +1768,39 @@ static Gfx *xbpBuild(const char *filename, const Gfx *orig, const void *obj, str
                     e->partnode[e->nparts] = P.node[grp - 1];
                     e->partgdl[e->nparts] = one ? one : NULL;
                     e->nparts++;
+                    if (gun && one && xbpArmIs(filename)) {
+                        /* D1006 A2 (Dab beanArmSleeve, :5083): a list per sleeve picture on the wrist part, then
+                         * one chain per cuff (boiler 7, tuxedo 4, Connery 8, blue suit 8, jungle 5, snow 6) */
+                        static const int8_t sleeveOf[6] = { 3, 0, 4, 4, 1, 2 };   /* cuff -> list (picture - 4) */
+                        Gfx *slv[5] = { NULL, NULL, NULL, NULL, NULL };
+                        int cls, cuff;
+                        for (cls = 1; cls <= 5; cls++) {
+                            int ns = 0, nx2 = 0;
+                            for (i = 0; i < (uint32_t)nopa; i++)
+                                if (tp[opa[i]] == grp && tcls[opa[i]] == cls)
+                                    so[ns++] = opa[i];
+                            for (i = 0; i < (uint32_t)nxlu; i++)
+                                if (tp[xlu[i]] == grp && tcls[xlu[i]] == cls)
+                                    sx[nx2++] = xlu[i];
+                            if (ns + nx2)
+                                slv[cls - 1] = xbpEmit(tris, so, ns, sx, nx2, &lp, &P.cmd[grp - 1], &dropped, &nvtx, 1);
+                        }
+                        for (cuff = 0; cuff < 7; cuff++) {
+                            Gfx *chain = (Gfx *)xblaArenaAlloc(3 * sizeof(Gfx));
+                            Gfx *sl = cuff < 6 ? slv[sleeveOf[cuff]] : NULL;
+                            Gfx *w = chain;
+                            if (!chain)
+                                break;
+                            gSPDisplayList(w++, one);
+                            if (sl)
+                                gSPDisplayList(w++, sl);
+                            gSPEndDisplayList(w);
+                            e->armvar[cuff] = chain;
+                        }
+                        sysLogPrintf(LOG_NOTE, "xblaprops: %s: HD sleeves %s %s %s %s %s, one chain per cuff (A2)", filename,
+                                     slv[0] ? "tux" : "-", slv[1] ? "jungle" : "-", slv[2] ? "snow" : "-", slv[3] ? "boiler" : "-",
+                                     slv[4] ? "blue" : "-");
+                    }
                 }
             }
             if (gun && e->nparts)
@@ -1589,7 +1812,7 @@ static Gfx *xbpBuild(const char *filename, const Gfx *orig, const void *obj, str
                              filename, P.n, P.mtx[0], P.n > 1 ? P.mtx[1] : -1, P.n > 2 ? P.mtx[2] : -1,
                              P.n > 3 ? P.mtx[3] : -1, partTris, mixed, P.unhosted);
         }
-        free(tp); free(so); free(sx);
+        free(tp); free(so); free(sx); free(tcls);
         free(tris); free(opa); free(xlu); free(tmi); free(texs);
         xbcaffFree(&c);
         if (!gdl) {
@@ -1858,8 +2081,21 @@ void *xblagunNodeGdl(const void *modelv, const void *nodev, const void *orig, co
     if (!b->e)
         return NULL;
     for (k = 0; k < b->e->nparts; k++)
-        if (node == b->partnode[k])
+        if (node == b->partnode[k]) {
+            if (b->e->armvar[6]) {
+                /* D1006 A2: the watch arm draws the sleeve of the cuff the game has switched on
+                 * (bondviewSelectCuff sets Switches[4..9]'s flags: boiler, tuxedo, Connery, blue, jungle, snow) */
+                const ModelFileHeader *hdr = (const ModelFileHeader *)model->obj;
+                int c;
+                for (c = 0; c < 6 && c + 4 < hdr->numSwitches && hdr->Switches[c + 4]; c++) {
+                    const s32 *rw = (const s32 *)modelGetNodeRwData((void *)model, (void *)hdr->Switches[c + 4]);
+                    if (rw && *rw && b->e->armvar[c])
+                        return b->e->armvar[c];
+                }
+                return b->e->armvar[6];
+            }
             return b->e->partgdl[k] ? b->e->partgdl[k] : b->e->empty;
+        }
     /* a list Bean's gun does not take: the muzzle flash (under part 1, the
      * switch gunfire.c turns on for a shot) stays GoldenEye's; the rest -
      * the hand and its cuffs (parts 29 on, bondviewSelectCuff), the shells -

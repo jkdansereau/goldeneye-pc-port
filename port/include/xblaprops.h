@@ -47,6 +47,8 @@ struct XbPropMesh {
     uint32_t (*vi)[3];      /*       triangles (Dab beanScreenFit) */
     int nbones;
     float bind[32][3];      /* D937: the bones' bind positions in the N64 model's space (the row's fit) */
+    char bonename[32][32];  /* D1006: XbMesh.bonename (the pose record's SKEL_ names), nbonenames of them */
+    int nbonenames;
 };
 int xblapropsBuildMesh(const char *files, int row, struct XbPropMesh *out);
 void xblapropsFreeMesh(struct XbPropMesh *m);

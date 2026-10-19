@@ -47,6 +47,8 @@ static const struct XbPropRow s_rows[] = {
 #define XBGUNROW(f, s) XBPROPROW(f, "gun/" s, 0, 1, 2, 1, 1, 1, XBGUN_SCALE, 0, 0, 0, 0, 0, 0)
 
 static const struct XbPropRow s_gunrows[] = {
+    /* D1006 A2: the watch arm, drawn through the gun path (ITEM_SUIT_LF_HAND); Bean's copy is a character file, char/suitlfhand, in its own frame (probe row) */
+    XBPROPROW("Csuit_lf_handZ", "char/suitlfhand", 0, 1, 2, 1, 1, 1, 1.0f, 0, 0, 0, 0, 0, 0),
     XBGUNROW("GfistZ", "fist"),
     XBGUNROW("GknifeZ", "knife"),
     XBGUNROW("GthrowknifeZ", "throwingknife"),
@@ -346,6 +348,8 @@ int xblapropsBuildMesh(const char *files, int row, struct XbPropMesh *out)
     out->n = j;
     /* D937: the bones' bind positions through the row's fit, as the vertices */
     out->nbones = m.nbones;
+    out->nbonenames = m.nbonenames < 32 ? m.nbonenames : 32;
+    memcpy(out->bonename, m.bonename, sizeof(out->bonename));
     for (q = 0; q < m.nbones && q < 32; q++)
         for (k = 0; k < 3; k++)
             out->bind[q][k] = ((float)r->sign[k] * m.bind[q][r->perm[k]] - r->beanc[k]) * r->scale + r->n64c[k];
