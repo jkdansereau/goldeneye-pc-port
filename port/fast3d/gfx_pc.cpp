@@ -5579,9 +5579,14 @@ static void gfx_sp_moveword(uint8_t index, uint16_t offset, uintptr_t data) {
             // Values that fit in 32 bits are N64-space (a small physical
             // offset, or a V1 address); full 64-bit values are already host
             // pointers. Identity at PORT_ADDR_BASE==0.
+            // D999: a physical offset is anything below PORT_DRAM_SIZE, as in
+            // seg_addr() - the big (XBLA HD) layout puts the room pool above
+            // the console's 8 MB, and a room loaded there registered its
+            // vertex segment as a raw 0x8xxxxx (Frigate crashed in
+            // gfx_sp_vertex). Below 8 MB, unchanged.
             uintptr_t v = (uintptr_t)data;
             if (v < 0x100000000ULL) {
-                if (v < 0x800000) v += 0x80000000u;
+                if (v < PORT_DRAM_SIZE) v += 0x80000000u;
                 v = (uintptr_t)portN64ToHost((u32)v);
             }
             segmentPointers[(offset >> 2) & 0xff] = v;

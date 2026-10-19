@@ -30,8 +30,11 @@
 #include <stdint.h>
 #include <stddef.h>
 #include <string.h>
+#include <stdlib.h>
+#include <stdio.h>
 
 #include <ultra64.h>
+#include "envflag.h"
 #include "bondtypes.h"
 #include "game/bg.h"
 #include "system.h"
@@ -582,10 +585,80 @@ static int geometry(const struct XbdDoorIn *doors, int32_t ndoors)
             int32_t nf = 0;
             for (i = 0; i < ft.n; i++)
                 nf += ft.room[i] == r;
-            if (hidden[r] || d.listlen[r] == 0 || d.listlen[r] * 4 < nf)
+            if (hidden[r] || d.listlen[r] == 0 || d.listlen[r] * 4 < nf || GE_ENVFLAG("GE_XBROOMLOG"))
                 sysLogPrintf(LOG_NOTE, "xblalevel: room %d %s: %d dealt, %d file tris, box (%.0f %.0f %.0f)..(%.0f %.0f %.0f)",
-                             r, hidden[r] ? "hidden" : d.listlen[r] == 0 ? "kept" : "thin", d.listlen[r], nf,
+                             r, hidden[r] ? "hidden" : d.listlen[r] == 0 ? "kept" : d.listlen[r] * 4 < nf ? "thin" : "served", d.listlen[r], nf,
                              f.bbmin[r][0], f.bbmin[r][1], f.bbmin[r][2], f.bbmax[r][0], f.bbmax[r][1], f.bbmax[r][2]);
+        }
+        /* D999 probe: GE_XBPROBEROOM=<room> - the Bean triangles whose middle
+         * lies in that room's box (+30), with the room the deal gave them */
+        if (getenv("GE_XBPROBEROOM") && atoi(getenv("GE_XBPROBEROOM")) > 0 && atoi(getenv("GE_XBPROBEROOM")) < n) {
+            const int32_t pr = atoi(getenv("GE_XBPROBEROOM"));
+            int32_t shown = 0, inbox = 0;
+            for (t = 0; t < num; t++) {
+                float c[3], e1[3], e2[3], nn[3], ln;
+                int k2, in = 1;
+                for (k2 = 0; k2 < 3; k2++) {
+                    c[k2] = (tris[t].pos[0][k2] + tris[t].pos[1][k2] + tris[t].pos[2][k2]) / 3.0f;
+                    in &= c[k2] >= f.bbmin[pr][k2] - 30.0f && c[k2] <= f.bbmax[pr][k2] + 30.0f;
+                    e1[k2] = tris[t].pos[1][k2] - tris[t].pos[0][k2];
+                    e2[k2] = tris[t].pos[2][k2] - tris[t].pos[0][k2];
+                }
+                if (!in)
+                    continue;
+                inbox++;
+                nn[0] = e1[1] * e2[2] - e1[2] * e2[1];
+                nn[1] = e1[2] * e2[0] - e1[0] * e2[2];
+                nn[2] = e1[0] * e2[1] - e1[1] * e2[0];
+                ln = sqrtf(nn[0] * nn[0] + nn[1] * nn[1] + nn[2] * nn[2]);
+                if (ln > 0.0f) { nn[0] /= ln; nn[1] /= ln; nn[2] /= ln; }
+                if (shown++ < 120)
+                    sysLogPrintf(LOG_NOTE, "xblalevel: probe %d: tri %d mid (%.0f %.0f %.0f) n (%.2f %.2f %.2f) area %.0f -> room %d tex %d%s%s",
+                                 pr, t, c[0], c[1], c[2], nn[0], nn[1], nn[2], ln * 0.5f, (int)tris[t].room, (int)tris[t].tex,
+                                 hidden[tris[t].room < (uint32_t)n ? tris[t].room : 0] ? " HIDDEN" : "",
+                                 tris[t].room == 0 ? " UNDEALT" : "");
+            }
+            for (i = 0; i < ft.n; i++)
+                if (ft.room[i] == pr)
+                    sysLogPrintf(LOG_NOTE, "xblalevel: probe %d: file tri (%.0f %.0f %.0f)(%.0f %.0f %.0f)(%.0f %.0f %.0f)", pr,
+                                 ft.tri[i][0][0], ft.tri[i][0][1], ft.tri[i][0][2], ft.tri[i][1][0], ft.tri[i][1][1], ft.tri[i][1][2],
+                                 ft.tri[i][2][0], ft.tri[i][2][1], ft.tri[i][2][2]);
+            sysLogPrintf(LOG_NOTE, "xblalevel: probe %d: %d Bean tris in its box, %d dealt to it", pr, inbox, d.listlen[pr]);
+        }
+        /* D999 probe: GE_XBPROBEBOX=x0,y0,z0,x1,y1,z1 - every Bean and file
+         * triangle with a vertex in the box, full coordinates (offline diff) */
+        if (getenv("GE_XBPROBEBOX")) {
+            float bx[6];
+            if (sscanf(getenv("GE_XBPROBEBOX"), "%f,%f,%f,%f,%f,%f", &bx[0], &bx[1], &bx[2], &bx[3], &bx[4], &bx[5]) == 6) {
+                int v2, k2;
+                for (t = 0; t < num; t++)
+                    for (v2 = 0; v2 < 3; v2++) {
+                        int in = 1;
+                        for (k2 = 0; k2 < 3; k2++)
+                            in &= tris[t].pos[v2][k2] >= bx[k2] && tris[t].pos[v2][k2] <= bx[3 + k2];
+                        if (in) {
+                            sysLogPrintf(LOG_NOTE, "PB B %d %d %d %.1f %.1f %.1f %.1f %.1f %.1f %.1f %.1f %.1f %d", t, (int)tris[t].room,
+                                         (int)tris[t].tex, tris[t].pos[0][0], tris[t].pos[0][1], tris[t].pos[0][2], tris[t].pos[1][0],
+                                         tris[t].pos[1][1], tris[t].pos[1][2], tris[t].pos[2][0], tris[t].pos[2][1], tris[t].pos[2][2],
+                                         (int)tris[t].backed);
+                            break;
+                        }
+                    }
+                for (i = 0; i < ft.n; i++)
+                    for (v2 = 0; v2 < 3; v2++) {
+                        int in = 1;
+                        for (k2 = 0; k2 < 3; k2++)
+                            in &= ft.tri[i][v2][k2] >= bx[k2] && ft.tri[i][v2][k2] <= bx[3 + k2];
+                        if (in) {
+                            const int fr = ft.room[i];
+                            sysLogPrintf(LOG_NOTE, "PB F %d %d %s %.1f %.1f %.1f %.1f %.1f %.1f %.1f %.1f %.1f", i, fr,
+                                         hidden[fr] ? "hidden" : d.listlen[fr] ? "served" : "kept", ft.tri[i][0][0], ft.tri[i][0][1],
+                                         ft.tri[i][0][2], ft.tri[i][1][0], ft.tri[i][1][1], ft.tri[i][1][2], ft.tri[i][2][0],
+                                         ft.tri[i][2][1], ft.tri[i][2][2]);
+                            break;
+                        }
+                    }
+            }
         }
         for (i = 0; i < ndoors; i++)
             sysLogPrintf(LOG_NOTE, "xblalevel: door %d at (%.0f %.0f %.0f)", i, doors[i].pos[0], doors[i].pos[1],
@@ -1130,6 +1203,30 @@ static int shellRay(const float *o, const float *d)
  * faces too. GE deltas from Dab: the camera comes from the world-to-camera
  * matrix (GE has no cam_pos/look/up), whose input is file units x the bg
  * scale; tan(fov) from the projection's diagonal (aspect included). */
+/* D999 probe: GE_XBPROBEROOMS=r1,r2,... - once, at the 300th camera tick,
+ * the rooms' live state (drawn, loaded, bounds, sizes) */
+static void probeRooms(void)
+{
+    static int ticks;
+    const char *e = getenv("GE_XBPROBEROOMS");
+    char buf[256], *tok;
+    if (!e || ++ticks != 300)
+        return;
+    snprintf(buf, sizeof(buf), "%s", e);
+    for (tok = strtok(buf, ","); tok; tok = strtok(NULL, ",")) {
+        const int r = atoi(tok);
+        if (r <= 0 || r >= g_MaxNumRooms)
+            continue;
+        sysLogPrintf(LOG_NOTE, "xblalevel: live room %d: rendered %d loaded %d bounds (%.0f %.0f %.0f)..(%.0f %.0f %.0f) csize v%d p%d s%d served %d hidden %d",
+                     r, (int)g_BgRoomInfo[r].room_rendered, (int)g_BgRoomInfo[r].model_bin_loaded,
+                     g_BgRoomInfo[r].minbounds.f[0], g_BgRoomInfo[r].minbounds.f[1], g_BgRoomInfo[r].minbounds.f[2],
+                     g_BgRoomInfo[r].maxbounds.f[0], g_BgRoomInfo[r].maxbounds.f[1], g_BgRoomInfo[r].maxbounds.f[2],
+                     (int)g_BgRoomInfo[r].csize_point_index_binary, (int)g_BgRoomInfo[r].csize_primary_DL_binary,
+                     (int)g_BgRoomInfo[r].csize_secondary_DL_binary, r < s_nrooms && s_rooms ? s_rooms[r].served : -1,
+                     r < s_nrooms && s_rooms ? s_rooms[r].hidden : -1);
+    }
+}
+
 void xblaLevelTickCamera(int authored, const float view[4][4], const float proj[4][4], float scale)
 {
     float inv[3][3], det, o[3], right[3], up[3], look[3], tx, ty;
@@ -1138,6 +1235,7 @@ void xblaLevelTickCamera(int authored, const float view[4][4], const float proj[
     static int logged;
     const int was = s_cullOutside;
 
+    probeRooms();
     s_cullOutside = 0;
     if (!authored || s_built != 1 || (int)lvlGetCurrentStageToLoad() != s_stage || !s_shellTri
         || !view || !proj || scale <= 0.0f || proj[0][0] == 0.0f || proj[1][1] == 0.0f)
@@ -1221,7 +1319,37 @@ void *xblaLevelRoomCull(void *gdlv, int room)
  * other sliding kinds; a swinging, eye, iris or chair door does not slide).
  * Then the geometry again with Dab's closeDoorGaps, before any room loads. */
 extern stagesetup g_CurrentSetup;
+extern struct ItemModelFileRecord *PitemZ_entries;
+extern s32 g_PitemZCount;
 extern s32 sizepropdef(struct PropDefHeaderRecord *pdef);
+
+/* D999: the door pass rebuilt the rooms (vertices pulled onto the doors'
+ * edges, reveal strips added) after GoldenEye had sized them and cached each
+ * one's block size (cur_room_totalsize, bgLoadRoomModelData). A room that grew
+ * then failed every load (D914's "xbla need > size" guard) and was never drawn
+ * - Dam's room 113 between the two middle gates (need 2224 > 2208) and 117.
+ * Each served room whose block no longer fits gets the size it now needs (a
+ * loaded one is unloaded first with GoldenEye's own delete_room_data). Not -1
+ * ("unknown"): that takes the longest free block per load and, with D909's
+ * every-room budget, ran the room pool dry on the first frame. Runs before the
+ * first frame. */
+extern void delete_room_data(s32 roomID);
+static void resetRoomLoads(void)
+{
+    int32_t r, nre = 0, nfix = 0;
+    for (r = 1; r < s_nrooms && r < g_MaxNumRooms; r++) {
+        const s32 need = (s32)((xblaLevelRoomNeed(r) + 0xf) & ~0xf);
+        if (need <= 0 || g_BgRoomInfo[r].cur_room_totalsize <= 0 || g_BgRoomInfo[r].cur_room_totalsize >= need)
+            continue;
+        if (g_BgRoomInfo[r].model_bin_loaded) {
+            delete_room_data(r);
+            nre++;
+        }
+        g_BgRoomInfo[r].cur_room_totalsize = need;
+        nfix++;
+    }
+    sysLogPrintf(LOG_NOTE, "xblalevel: door pass: %d room blocks grown (%d loaded rooms unloaded first) (D999)", nfix, nre);
+}
 
 void xblaLevelDoorsReady(void)
 {
@@ -1249,6 +1377,9 @@ void xblaLevelDoorsReady(void)
         }
         pad = &g_CurrentSetup.boundpads[door->pad];
         in = &doors[nd++];
+        sysLogPrintf(LOG_NOTE, "xblalevel: door %d is %s (type %d)", nd - 1,
+                     door->obj >= 0 && door->obj < g_PitemZCount && PitemZ_entries[door->obj].filename
+                         ? PitemZ_entries[door->obj].filename : "?", (int)door->doorType);
         for (k = 0; k < 3; k++) {
             in->pos[k] = pad->pos.f[k] / scale;
             in->up[k] = pad->up.f[k];
@@ -1267,8 +1398,10 @@ void xblaLevelDoorsReady(void)
                 in->slide[k] = pad->up.f[k] * (pad->bbox.ymin - pad->bbox.ymax);
         }
     }
-    if (nd > 0 && geometry(doors, nd))
+    if (nd > 0 && geometry(doors, nd)) {
         applyRoomSizes();
+        resetRoomLoads();
+    }
     else if (nd > 0)
         s_built = -1;   /* geometry failed: freeRooms ran, the file's rooms draw */
     free(doors);

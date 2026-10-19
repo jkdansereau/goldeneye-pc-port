@@ -4091,8 +4091,8 @@ static const struct { const char *key, *help; } kRowHelp[] = {
     { "Game.CutContent", "Restores the cut multiplayer maps (Statue Park, Cradle) on the stage select screen." },   /* D979 */
     { "Game.HudScale", "Scales ammo, pickup text, dialogue and this menu." },
     { "Game.SkipIntro", "Skips the intro and opens the file select screen." },
-    { "Mod.XblaHd", "Experimental. Uses the Xbox Live Arcade HD level and objects from your own files in added-content. Applies after a restart." },
-    { "Mod.XblaChars", "Experimental preview: draws characters with the Xbox Live Arcade HD models (needs XBLA HD level). Applies after a restart." },
+    { "Mod.XblaHd", "Experimental: Xbox Live Arcade HD level and objects from your own dump. Applies after a restart." },
+    { "Mod.XblaChars", "Experimental: Xbox Live Arcade HD characters (needs XBLA HD level). Applies after a restart." },
     { "Game.AllUnlocked", "Unlocks all levels, 007 mode and every cheat." },
     { "Game.CheckUpdates", "Notifies you when a new version is available." },
     { "Game.MissionTimer", "Shows the mission elapsed time on screen (top-right, under the FPS readout)." },
