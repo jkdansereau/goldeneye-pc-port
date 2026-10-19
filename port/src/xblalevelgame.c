@@ -59,6 +59,7 @@ extern void free(void *ptr);
 extern char *getenv(const char *name);
 extern int snprintf(char *str, size_t size, const char *format, ...);
 extern float sqrtf(float);
+extern float fabsf(float);
 extern void obLoadBGFileBytesAtOffset(u8 *bgname, u8 *target, s32 offset, s32 len);
 extern s32 lvlGetCurrentStageToLoad(void);
 
@@ -142,6 +143,8 @@ static double uvScaleOf(const struct XbCaff *c, double table, const char *dir)
 
 #define XLG_SCRATCH (4u << 20)   /* one inflated room blob */
 
+#define XLG_VS_MAX 256.0f      /* D1009: the finest corner unit written, relative to the level's room unit */
+
 struct XlgRoom {
     uint8_t served;              /* 1: vtx + primary (+ secondary) are ours */
     uint8_t hidden;              /* Dab roomHidden: drawn as nothing */
@@ -151,6 +154,7 @@ struct XlgRoom {
     uint32_t npri;
     uintptr_t (*sec)[2];
     uint32_t nsec;
+    float vs;                    /* D1009: the room's corners are written times this (power of two) */
 };
 
 static int s_stage = -2;         /* stage the build below is for */
@@ -709,6 +713,28 @@ static int geometry(const struct XbdDoorIn *doors, int32_t ndoors)
         memset(&lp, 0, sizeof(lp));
         lp.pics = &pics;
         lp.origin = f.pos[r];
+        {   /* D1009: the N64 Vtx holds whole numbers, so a room's corners are rounded to whole room units. On a level
+             * whose room unit is coarse (Statue: a head is 30 units, its triangles 2) that warps every small
+             * triangle while the UVs stay exact - a mosaic face, collapsed slivers. Write the corners at the finest
+             * power of two that still fits an s16 and let the room matrix divide it out (bgroomtrans.c). */
+            float maxabs = 1.0f, vs = 1.0f;
+            int32_t ti;
+            for (ti = 0; ti < d.listlen[r]; ti++) {
+                const struct XbmTri *tt = &tris[d.lists[r][ti]];
+                int v3, k3;
+                for (v3 = 0; v3 < 3; v3++)
+                    for (k3 = 0; k3 < 3; k3++) {
+                        const float a = fabsf(tt->pos[v3][k3] - f.pos[r][k3]) + 3.0f;   /* + a decal's lift */
+                        maxabs = a > maxabs ? a : maxabs;
+                    }
+            }
+            while (vs < XLG_VS_MAX && maxabs * vs * 2.0f < 32000.0f)
+                vs *= 2.0f;
+            if (GE_ENVFLAG("GE_XBNOVSCALE"))
+                vs = 1.0f;
+            o->vs = vs;
+            lp.vscale = vs;
+        }
         lp.flipv = 1;                       /* pictures bound bottom row first (Dab) */
         lp.cc[0] = 0xFCFFFE04u; lp.cc[1] = 0xFFFCF3FCu;            /* TEXEL0 only (emit.py) */
         lp.ccAlpha[0] = 0xFCFF9804u; lp.ccAlpha[1] = 0xFFFCFFF8u;  /* alpha TEXEL0 x SHADE */
@@ -886,6 +912,27 @@ static int build(int row, u8 *bgname)
         tsrc[num] = i;
         if (tmask[num] + 1 > ntex)
             ntex = tmask[num] + 1;
+        {   /* D1009 probe: GE_XBDRAWBOX=x0,y0,z0,x1,y1,z1 - the triangles with a vertex in the box, with the draw and
+             * vertex indices they come from (which draw a mosaic's pieces are in) */
+            static float db[6];
+            static int dbOn = -1;
+            if (dbOn < 0) {
+                const char *e = getenv("GE_XBDRAWBOX");
+                dbOn = e && sscanf(e, "%f,%f,%f,%f,%f,%f", &db[0], &db[1], &db[2], &db[3], &db[4], &db[5]) == 6;
+            }
+            if (dbOn) {
+                int v2, k2, hit = 0;
+                for (v2 = 0; v2 < 3 && !hit; v2++) {
+                    hit = 1;
+                    for (k2 = 0; k2 < 3; k2++)
+                        hit &= x->pos[v2][k2] >= db[k2] && x->pos[v2][k2] <= db[3 + k2];
+                }
+                if (hit)
+                    sysLogPrintf(LOG_NOTE, "DB %d pic %d draw %u vb %u vi %u %u %u uv %.6f %.6f %.6f %.6f %.6f %.6f", i, (int)m.tex[i],
+                                 (unsigned)m.draw[i], (unsigned)m.vbo[i], (unsigned)m.vi[i][0], (unsigned)m.vi[i][1], (unsigned)m.vi[i][2],
+                                 x->uv[0][0], x->uv[0][1], x->uv[1][0], x->uv[1][1], x->uv[2][0], x->uv[2][1]);
+            }
+        }
         num++;
     }
 
@@ -957,6 +1004,8 @@ static int build(int row, u8 *bgname)
                                        keyable, 1, glass, &pic);
                 nglass += glass;
             }
+            if (got && GE_ENVFLAG("GE_XBROOMLOG"))   /* D1009: the picture's own size (a mosaic is a small picture magnified) */
+                sysLogPrintf(LOG_NOTE, "xblalevel: %s: picture %d (%s) is %dx%d", s_rows[row].dir, ord, texs[ord].name, pic.w, pic.h);
             if (got) {
                 stand[ord] = pic.stand;
                 alpha[ord] = pic.cls != XBLAPIC_OPAQUE;
@@ -1536,4 +1585,13 @@ void xblaLevelFogRoom(int room, void *priv, int prilen, void *secv, int seclen)
     }
     if (n && GE_ENVFLAG("GE_XBROOMLOG"))
         sysLogPrintf(LOG_NOTE, "xblalevel: room %d: %d render modes fogged (D1005)", room, n);
+}
+
+/* D1009: what a served room's corners were written times (1 for every other room): bgroomtrans.c divides it out of the
+ * room matrix, so the picture is the same and the corners are that much finer. */
+float portXblaRoomVtxScale(int room)
+{
+    if (s_built != 1 || room <= 0 || room >= s_nrooms || (int)lvlGetCurrentStageToLoad() != s_stage || !s_rooms[room].served)
+        return 1.0f;
+    return s_rooms[room].vs > 0.0f ? s_rooms[room].vs : 1.0f;
 }

@@ -424,7 +424,19 @@ s32 setupRoomTransformationMatrix(s32 room)
      * N64. */
     if (s_roomMtxIsFloat && portXblaRoomsActive())
     {
-        s_roomMtxIsFloat[mtx] = (fabsf(roomTransformMatrix.m[3][0]) >= 32767.0f
+        /* D1009: a served HD room's corners were written times vs (a finer whole-number unit, see
+         * xblalevelgame.c); the matrix divides it out so the room is where it was, and stays exact as floats.
+         * vs is 1 for every other room and off the XBLA route. */
+        extern float portXblaRoomVtxScale(int room);
+        const float vs = portXblaRoomVtxScale(room);
+        if (vs != 1.0f)
+        {
+            roomTransformMatrix.m[0][0] /= vs;
+            roomTransformMatrix.m[1][1] /= vs;
+            roomTransformMatrix.m[2][2] /= vs;
+        }
+        s_roomMtxIsFloat[mtx] = (vs != 1.0f
+            || fabsf(roomTransformMatrix.m[3][0]) >= 32767.0f
             || fabsf(roomTransformMatrix.m[3][1]) >= 32767.0f
             || fabsf(roomTransformMatrix.m[3][2]) >= 32767.0f);
         if (s_roomMtxIsFloat[mtx])

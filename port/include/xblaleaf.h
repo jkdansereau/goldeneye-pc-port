@@ -39,6 +39,7 @@ struct XblLeaf {
 struct XblLeafParams {
     const struct XbmPics *pics;
     const float *origin;     /* subtracted from every corner (the room's position); NULL = 0 */
+    float vscale;            /* D1009: corners are written times this (a power of two; the room matrix divides it out); 0 = 1 */
     int xlu;                 /* the translucent leaf (Dab's xlu) */
     int flipv;               /* v turned over (Dab rooms: pictures decoded bottom row first) */
     int propModes;           /* render mode as separate fast3d-read fields (keeps the node's fog) */

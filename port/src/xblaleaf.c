@@ -189,6 +189,7 @@ int xblLeafWrite(struct XblLeaf *l, const struct XbmTri *tris, int32_t *list, in
 {
     static const float zero[3] = { 0, 0, 0 };
     const float *roompos = p->origin ? p->origin : zero;
+    const float vs = p->vscale > 0.0f ? p->vscale : 1.0f;   /* D1009: whole-number s16 corners at a finer unit */
     const int xlu = p->xlu;
     struct batch b;
     int32_t curtex = -2, curdecal = -1, curalpha = -1, curnofog = 0, curbacked = -1;
@@ -338,9 +339,9 @@ int xblLeafWrite(struct XblLeaf *l, const struct XbmTri *tris, int32_t *list, in
                 ok = 1;
                 for (k = 0; k < 3 && ok; k++) {
                     const float tv = p->flipv ? b.shiftv - t->uv[k][1] : t->uv[k][1] - b.shiftv;
-                    ok = clampS16(t->pos[k][0] + lift[0] - roompos[0], &rv[k].ob[0])
-                      && clampS16(t->pos[k][1] + lift[1] - roompos[1], &rv[k].ob[1])
-                      && clampS16(t->pos[k][2] + lift[2] - roompos[2], &rv[k].ob[2])
+                    ok = clampS16((t->pos[k][0] + lift[0] - roompos[0]) * vs, &rv[k].ob[0])
+                      && clampS16((t->pos[k][1] + lift[1] - roompos[1]) * vs, &rv[k].ob[1])
+                      && clampS16((t->pos[k][2] + lift[2] - roompos[2]) * vs, &rv[k].ob[2])
                       && clampS16((t->uv[k][0] - b.shiftu) * ss, &rv[k].tc[0])
                       && clampS16(tv * ts, &rv[k].tc[1]);
                     /* inline colour (GE Vtx), A R G B -> R G B A */

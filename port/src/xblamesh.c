@@ -8,6 +8,7 @@
 #include <string.h>
 
 #include "xblamesh.h"
+#include "system.h"
 
 /* The N64 include/stdlib.h shadows the host one here (see pngread.c). */
 extern void *malloc(size_t size);
@@ -705,6 +706,27 @@ int xbmeshBuild(struct XbMesh *m, const struct XbCaff *c, double uvscale, int fl
                     }
                     if (!good)
                         continue;
+                    {   /* D1009 probe GE_XBVTXDBG=<buffer .gpu offset>: stride and raw records of its first triangles */
+                        static unsigned dbgOff = 0xffffffffu, dbgLeft = 0;
+                        static int dbgInit;
+                        if (!dbgInit) {
+                            const char *e = getenv("GE_XBVTXDBG");
+                            dbgInit = 1;
+                            if (e) { dbgOff = (unsigned)atoi(e); dbgLeft = 3; }
+                        }
+                        if (voff == dbgOff && dbgLeft && !model) {
+                            int vv, bb;
+                            dbgLeft--;
+                            for (vv = 0; vv < 3; vv++) {
+                                char hex[200];
+                                int n = 0;
+                                rec = gpu + voff + (size_t)tri[i][vv] * stride;
+                                for (bb = 0; bb < (int)stride && n < 190; bb++)
+                                    n += snprintf(hex + n, sizeof(hex) - n, "%02x%s", rec[bb], (bb & 3) == 3 ? " " : "");
+                                sysLogPrintf(LOG_NOTE, "VD vb %u stride %u col28 %d uv20 %d u0 %d vi %u: %s", voff, stride, col28, uv20, u0, (unsigned)tri[i][vv], hex);
+                            }
+                        }
+                    }
                     if (m->n == m->cap && !grow(m))
                         goto out;
                     for (v = 0; v < 3; v++) {
