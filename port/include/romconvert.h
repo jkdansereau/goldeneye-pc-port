@@ -22,10 +22,18 @@ int romConvertEnsureSidecars(const unsigned char *romImg, const char *romRelPath
  * .z64). baseRomPath: the base ROM on disk (with --mod-import, --rom is the
  * BASE ROM); modRomPath: the staged full mod ROM; name: the mod's stem
  * (<modsRoot>/<name>/); modsRoot: the mods root the source file was found
- * in. Returns the converter's exit code (0 = imported), or -1 when the
- * converter binary could not be found or started. */
+ * in; sourceName (may be NULL): the file the user actually dropped in, for
+ * the IMPORT.txt `source:` line — without it the stamp names the staged
+ * temp ROM (D995). Returns the converter's exit code (0 = imported), or
+ * ROMCONVERT_NO_CONVERTER when the converter binary could not be found or
+ * started: that is an environment gap, not a bad mod, so the caller must
+ * NOT write a failure stamp for it (the import retries once the converter
+ * is installed). */
+#define ROMCONVERT_NO_CONVERTER (-1)
+
 int romConvertImportMod(const char *baseRomPath, const char *modRomPath,
-                        const char *name, const char *modsRoot);
+                        const char *name, const char *modsRoot,
+                        const char *sourceName);
 
 #ifdef __cplusplus
 }

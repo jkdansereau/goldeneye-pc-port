@@ -191,6 +191,18 @@ pack art itself is not included, so you download it yourself:
    `mods/gehd/textures/` beside the game's `data/`.
 3. Set `Video.TexturePack=gehd` in `ge007.ini`.
 
+### Starting a mod
+
+```
+python tools_pc/modprepare.py --name <name> --new-mod --out <mods folder>
+```
+
+writes `<mods folder>/<name>/` with a commented `modconfig.txt` (every line
+switched off, so it changes nothing until you edit it), a `textures/` folder
+and a README explaining which parts you author and which an import writes
+(`files/`, `segs/`, `.import/`). The template itself is
+[`tools_pc/mods-template/`](tools_pc/mods-template/).
+
 ### Prepared ROM mods (experimental)
 
 The port can load a console GoldenEye mod, given as a patch (xdelta, BPS or IPS) or

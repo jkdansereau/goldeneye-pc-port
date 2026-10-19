@@ -2068,15 +2068,29 @@ int rommodImportPending(void)
             }
 
             pending++;
-            int rc = romConvertImportMod(baseAbs, tmp, stem, root);
+            /* D995: `fn` (what the user dropped in) is what the IMPORT.txt
+             * `source:` line must name — `tmp` is the staged ROM. */
+            int rc = romConvertImportMod(baseAbs, tmp, stem, root, fn);
             /* ALWAYS delete the temp file (success or failure). */
             if (remove(tmp) != 0)
                 sysLogPrintf(LOG_WARNING,
                     "rommod: cannot delete %s (delete it by hand)", tmp);
-            if (rc == 0)
+            if (rc == 0) {
                 imported++;
-            sysLogPrintf(LOG_INFO, "rommod: imported '%s' from %s (rc %d)",
-                         stem, fn, rc);
+                sysLogPrintf(LOG_INFO, "rommod: imported '%s' from %s",
+                             stem, fn);
+            } else if (rc == ROMCONVERT_NO_CONVERTER) {
+                /* An environment gap, not a bad mod: the converter stamps
+                 * nothing of its own here, so leave the folder unstamped
+                 * (like the missing-base-ROM case) and say so plainly. */
+                sysLogPrintf(LOG_ERROR,
+                    "rommod: '%s' not imported — the converter is missing; "
+                    "it will be retried at the next launch", fn);
+            } else {
+                sysLogPrintf(LOG_ERROR,
+                    "rommod: importing '%s' failed (converter exit %d); see "
+                    "%s/IMPORT.txt", fn, rc, modDir);
+            }
         }
         closedir(d);
     }

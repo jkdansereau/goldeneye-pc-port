@@ -42,6 +42,7 @@ extern int snprintf(char *str, size_t maxsize, const char *format, ...);
 
 #include "system.h"
 #include "fs.h"
+#include "romconvert.h"
 
 /* Same country→region map as pcmodels.c / pccg.c (finding: plan Q3). */
 static const char *rcRegionForCountry(unsigned char country)
@@ -247,19 +248,28 @@ static int rcFindConverter(char *out, size_t n)
  * converter's exit code, or -1 when the binary could not be found or
  * started. */
 int romConvertImportMod(const char *baseRomPath, const char *modRomPath,
-                        const char *name, const char *modsRoot)
+                        const char *name, const char *modsRoot,
+                        const char *sourceName)
 {
     char convPath[1024] = "";
     if (!rcFindConverter(convPath, sizeof(convPath))) {
         sysLogPrintf(LOG_ERROR,
             "romconvert: no ge007-convert binary was found (looked in "
-            "<exedir>/prepare-assets/); cannot import mod '%s'", name);
-        return -1;
+            "<exedir>/prepare-assets/); cannot import mod '%s' — install the "
+            "converter beside the exe and relaunch (the import is retried, "
+            "not given up on)", name);
+        return ROMCONVERT_NO_CONVERTER;
     }
-    const char *argv[10] = { convPath, "--mod-import", name,
+    /* D995: `source:` must name the file the user dropped in, not the
+     * staged temp ROM the patch was applied into. */
+    const char *argv[12] = { convPath, "--mod-import", name,
                              "--mod-rom", modRomPath,
                              "--rom", baseRomPath,
-                             "--out", modsRoot, NULL };
+                             "--out", modsRoot, NULL, NULL, NULL };
+    if (sourceName && sourceName[0]) {
+        argv[9] = "--mod-source";
+        argv[10] = sourceName;
+    }
     sysLogPrintf(LOG_INFO, "romconvert: importing mod '%s' via %s",
                  name, convPath);
     int code = rcSpawn(argv);

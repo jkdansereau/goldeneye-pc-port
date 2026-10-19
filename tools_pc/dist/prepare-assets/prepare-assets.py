@@ -139,6 +139,12 @@ def main():
                          "--rom is the base ROM (region from its SHA-1), --mod-rom the "
                          "mod image, --out the mods dir (default: <bundle>/mods)")
     ap.add_argument("--mod-rom", help="full mod .z64, for --mod-import")
+    ap.add_argument("--mod-source", metavar="NAME",
+                    help="with --mod-import: the file the user actually "
+                         "dropped in, recorded on the IMPORT.txt 'source:' "
+                         "line. The engine applies a dropped patch to the "
+                         "base ROM and stages the result as a temp .z64, so "
+                         "without this the stamp names the temp file (D995).")
     ap.add_argument("--keep-temp", action="store_true", help="keep the temporary ROM copy under vendor/data/")
     args = ap.parse_args()
 
@@ -271,7 +277,7 @@ def mod_import(args):
         "--out", str(modsdir),
         "--tree", str(VENDOR),
         "--quiet",
-    ])
+    ] + (["--source-name", args.mod_source] if args.mod_source else []))
     if rc == 0:
         print(f"\nprepare-assets: mod '{args.mod_import}' imported "
               f"-> {modsdir / args.mod_import}")

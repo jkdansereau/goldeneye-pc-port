@@ -534,12 +534,57 @@ def parse_modconfig(path):
     return mc or None
 
 
+def scaffold_new_mod(name, out, tree):
+    """Create <out>/<name>/ from tools_pc/mods-template/ (the mod-template
+    scaffolding): the hand-authored parts of a mod -- modconfig.txt and
+    textures/ -- plus a README. The generated parts (files/, segs/,
+    .import/) are written by an import and are deliberately absent."""
+    template = os.path.join(tree, "tools_pc", "mods-template")
+    if not os.path.isdir(template):
+        print(f"modprepare: template not found: {template}", file=sys.stderr)
+        return 1
+    dest = os.path.join(out, name)
+    if os.path.exists(dest):
+        print(f"modprepare: {dest} already exists; pick another --name or "
+              f"delete it", file=sys.stderr)
+        return 1
+    for dirpath, _dirnames, filenames in os.walk(template):
+        rel = os.path.relpath(dirpath, template)
+        target_dir = dest if rel == "." else os.path.join(dest, rel)
+        os.makedirs(target_dir, exist_ok=True)
+        for fn in filenames:
+            with open(os.path.join(dirpath, fn), "rb") as f:
+                body = f.read()
+            # The template says <modname> wherever the author's own name goes.
+            body = body.replace(b"<modname>", name.encode("utf-8"))
+            with open(os.path.join(target_dir, fn), "wb") as f:
+                f.write(body)
+    print(f"modprepare: created {dest}")
+    print( "  modconfig.txt  gameplay tweaks (weapon/ammo/damage/pickupqty/"
+           "unlocks)")
+    print( "  textures/      replacement textures, loaded by name -- no "
+           "import needed")
+    print( "  README.txt     what each part is, and what an import adds")
+    print("")
+    print(f"Next: edit modconfig.txt, then run the game with --mod {name} "
+          f"(textures only), or import the config with:")
+    print(f"  python tools_pc/modprepare.py --name {name} --config-only "
+          f"--modconfig {os.path.join(dest, 'modconfig.txt')}")
+    return 0
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--name", required=True, help="mod dir name under --out")
     g = ap.add_mutually_exclusive_group(required=True)
     g.add_argument("--patch", help="console ROM patch (xdelta/vcdiff/bps/ips)")
     g.add_argument("--rom", help="full mod .z64 (copied as-is)")
+    g.add_argument("--new-mod", action="store_true",
+                   help="scaffolding: create an empty mod folder from "
+                        "tools_pc/mods-template/ (modconfig.txt + textures/ "
+                        "+ a README) under --out and exit. Nothing is "
+                        "imported; edit the files, then import or just run "
+                        "the game.")
     g.add_argument("--config-only", action="store_true",
                    help="M4: a modconfig.txt-only mod (no ROM bytes) — "
                         "imports just the gameplay-config section over the "
@@ -557,9 +602,20 @@ def main(argv=None):
                          "core: weapon/ammo) to fold into the manifest's "
                          "modconfig section (runtime applies it into the "
                          "game's tables); absent = vanilla")
+    ap.add_argument("--source-name",
+                    help="M2: the name to record on the IMPORT.txt 'source:' "
+                         "line. The boot importer applies a dropped patch to "
+                         "the base ROM and stages the result as a temp .z64, "
+                         "so without this the stamp names the temp file "
+                         "instead of what the user dropped in (D995).")
     ap.add_argument("--quiet", action="store_true")
     a = ap.parse_args(argv)
     tree = os.path.abspath(a.tree)
+
+    # Scaffolding (--new-mod): copy the tracked template, substitute the mod
+    # name, and stop. No base ROM, no import, no stamp.
+    if a.new_mod:
+        return scaffold_new_mod(a.name, a.out, tree)
 
     # Any failure after argument parsing writes a failure IMPORT.txt into the
     # dest mod dir (see _write_failure) and exits non-zero.
@@ -613,7 +669,7 @@ def main(argv=None):
                 f.write(f"base: {os.path.basename(base)}\n")
                 f.write(f"base_sha1: {hashlib.sha1(base_rom).hexdigest()}\n")
                 f.write(f"region: {a.region}\n")
-                f.write(f"source: {os.path.basename(a.modconfig)}\n")
+                f.write("source: " + (a.source_name or os.path.basename(a.modconfig)) + "\n")
                 f.write("config-only: yes (no ROM bytes; modconfig only)\n")
             print(f"[config-only] wrote {dest} "
                   f"({len(mc.get('weapons', []))} weapon, "
@@ -1137,7 +1193,7 @@ def main(argv=None):
             f.write(f"base: {os.path.basename(base)}\n")
             f.write(f"base_sha1: {base_sha1}\n")
             f.write(f"region: {a.region}\n")
-            f.write(f"source: {os.path.basename(a.patch or a.rom)}\n")
+            f.write("source: " + (a.source_name or os.path.basename(a.patch or a.rom)) + "\n")
             f.write(f"files: {len(raw_rows)}\n")
             f.write(f"sidecars: {len(sidecars)}\n")
             f.write(f"textures: {'yes' if tex else 'no'}\n")
