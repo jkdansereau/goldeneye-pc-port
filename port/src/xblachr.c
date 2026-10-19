@@ -78,7 +78,7 @@ int xblaChrRig(const void *obj, struct XbcRig *rig)
     };
     const ModelFileHeader *hdr = (const ModelFileHeader *)obj;
     struct { float ax; ModelNode *node; } limbs[4][8];
-    int numlimb[4] = { 0, 0, 0, 0 }, walked = 0, limb, i, j, s;
+    int numlimb[4] = { 0, 0, 0, 0 }, walked = 0, limb, i, j, s, hips = 0;
     ModelNode *node;
 
     memset(rig, 0, sizeof(*rig));
@@ -101,7 +101,19 @@ int xblaChrRig(const void *obj, struct XbcRig *rig)
         }
         if (type == MODELNODE_OPCODE_HEADER)
             skel = rig->have[XBC_SK_BASE] ? -1 : XBC_SK_BASE;
-        else if (fabsf(rest[0]) < 30.0f) {
+        else if (!hips && node->Parent && (node->Parent->Opcode & 0xff) == MODELNODE_OPCODE_HEADER
+                 && fabsf(rest[0]) < 1.0f && fabsf(rest[1]) < 1.0f && fabsf(rest[2]) < 1.0f) {
+            /* D1001: GoldenEye's header applies no joint turn; its own child at
+             * (0,0,0) is the hips (animation part 1) and turns them. Dab's
+             * converter folds that group into the chrinfo (written as
+             * POSITIONHELD, which his rig skips; ge-bean.md "The hips were
+             * turned twice"), so his SK_BASE is the hips and his SK_BACK the
+             * torso. Here the hips took SK_BACK and the torso (the joint the
+             * arms and the neck hang from, which leans) had no role: the HD
+             * chest stood upright while the head and arms leaned away. */
+            hips = 1;
+            skel = XBC_SK_BASE;
+        } else if (fabsf(rest[0]) < 30.0f) {
             skel = rest[1] < 200.0f ? XBC_SK_BACK : XBC_SK_NECK;
             if (rig->have[skel])
                 skel = -1;
@@ -117,6 +129,19 @@ int xblaChrRig(const void *obj, struct XbcRig *rig)
             rig->have[skel] = 1;
             rig->mtx[skel] = mtx;
             memcpy(rig->joint[skel], rest, sizeof(rest));
+        }
+        if (GE_ENVFLAG("GE_XBCHRRIG")) {   /* D1001 probe: every joint, its parent's matrix and role */
+            const ModelNode *up;
+            int pm = -1;
+            for (up = node->Parent; up; up = up->Parent)
+                if ((up->Opcode & 0xff) == MODELNODE_OPCODE_GROUP) {
+                    pm = up->Data->Group.MatrixID0;
+                    break;
+                } else if ((up->Opcode & 0xff) == MODELNODE_OPCODE_HEADER) {
+                    pm = up->Data->Header.MatrixIndex;
+                    break;
+                }
+            sysLogPrintf(LOG_NOTE, "xblachr: rig node mtx %d parent %d rest (%.0f %.0f %.0f) skel %d", mtx, pm, rest[0], rest[1], rest[2], skel);
         }
     }
     /* limb 0 left arm, 1 left leg, 2 right arm, 3 right leg */
@@ -748,19 +773,6 @@ static int buildBody(struct XbcBody *e, const char *filename, Gfx mtxcmd)
                 any |= xbcUsable(&e->rig, sk, m.bone4[t][v][j], m.weight4[t][v][j]);
             keep = any;
         }
-        /* D1000: under a grafted HD head, the body's triangles with any corner on
-         * the neck go too (not only the neck-dominant ones): that ring of skin,
-         * skinned partly to the neck, stood out behind the head on every lean
-         * (Train intro). The head file brings its own neck into the collar,
-         * which neckback keeps seated. Dab keeps a clamped filler of the
-         * body's neck instead (gebeanmats.neckfill, headfit.c) - not ported. */
-        if (keep && !e->hashead)
-            for (v = 0; v < 3 && keep; v++)
-                for (j = 0; j < 4; j++) {
-                    const int bn = m.bone4[t][v][j];
-                    if (bn >= 0 && bn < 32 && sk[bn] == XBC_SK_NECK && m.weight4[t][v][j])
-                        keep = 0;
-                }
         tsk[t] = keep ? dom : -1;
         ntri += keep;
     }
