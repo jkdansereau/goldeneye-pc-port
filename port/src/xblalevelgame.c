@@ -1210,6 +1210,7 @@ out:
 }
 
 static void applyRoomSizes(void);
+extern void portHeartbeatLoadHold(int on);
 
 void xblaLevelLoad(void *bgname)
 {
@@ -1225,7 +1226,13 @@ void xblaLevelLoad(void *bgname)
         s_stage = stage;
         s_built = -1;
         if (row >= 0 && xblaHdRoomsWanted())
+        {
+            const uint64_t t0 = sysGetMicroseconds();
+            portHeartbeatLoadHold(1);   /* a big stage's build outlasts the 8 s frame watchdog */
             s_built = build(row, (u8 *)bgname) ? 1 : -1;
+            portHeartbeatLoadHold(0);
+            sysLogPrintf(LOG_NOTE, "xblalevel: stage %d built in %llu ms", stage, (unsigned long long)((sysGetMicroseconds() - t0) / 1000));
+        }
     }
     if (s_built != 1)
         return;

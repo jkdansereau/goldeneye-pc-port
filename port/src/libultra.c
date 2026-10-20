@@ -277,6 +277,18 @@ static void portPostVIEvent(void);
 static void portServiceTimers(void);
 static uint64_t portNextTimerUs(void);
 
+/* The XBLA HD stage build (xblalevelgame.c) can run longer than the 8 s frame
+ * window on a big stage (Frigate). While it runs the check below stands down,
+ * for at most PORT_LOAD_HOLD_MAX_US so a real hang still reports. */
+#define PORT_LOAD_HOLD_MAX_US 120000000ull
+static volatile uint64_t g_loadHoldSinceUs = 0;
+
+void portHeartbeatLoadHold(int on)
+{
+    g_loadHoldSinceUs = on ? sysGetMicroseconds() : 0;
+    if (!on) g_lastFrameUs = sysGetMicroseconds();
+}
+
 static void portHeartbeatCheck(void)
 {
     /* A real hang is a permanent stall; transient >3 s gaps are normal on a
@@ -285,6 +297,7 @@ static void portHeartbeatCheck(void)
      * dumps. Use a longer window and stop after a few reports. */
     static int fired = 0;
     uint64_t now = sysGetMicroseconds();
+    if (g_loadHoldSinceUs && now - g_loadHoldSinceUs < PORT_LOAD_HOLD_MAX_US) return;
     if (fired < 3 && now - g_lastFrameUs > 8000000 && now - g_lastHeartbeatUs > 5000000) {
         fired++;
         g_lastHeartbeatUs = now;

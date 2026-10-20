@@ -1,18 +1,57 @@
+# PC port — finding log
 
+The raw, chronological engineering record for the port: every runtime bug,
+its root cause, and the fix. Kept unedited for transparency — with one
+documented exception: on 2026-09-15 (ctx-opt) ~122 fat §F table cells were
+moved verbatim into `## Dxx` sections at the end of this file (nothing
+deleted; three rows, D250/D252/D255, gained a status derived from their own
+verdict text — flagged in-section). Recurring patterns are distilled in
+[../porting-notes.md](../porting-notes.md).
 
-## D1017: C2 - window panes fade to GoldenEye's grey with distance (Dab xblamesh.c xblaMeshTintCopy :5072, the fading span :2906, :11000-11020)
+**Lookup:** use `docs/dev/findings-index.csv` (label, one-liner, status;
+regenerate with `tools_pc/gen_findings_index.py`), then read only the specific
+`## Dxx` entry — never linear-read this file. Known index gaps: four rows whose
+label format the CSV generator's `LABEL_RE` can't parse (`D69 · D78–D84`,
+`RC3 · D167`, `D88.1–D88.3 · D88.5–D88.6`, `D118d`) — grep this file directly
+for those.
 
-**Status:** DONE in code 2026-10-20 on `feat/xbla-mainline`; checked headless (below); the look - how the pane fades, whether the grey matches the N64 pane, the pane's own opacity - is OWED to the visual session. Kill switches: `GE_XBNOTINT=1` (no far-grey layer), `GE_XBNOGLASSFADE=1` (panes stay in the main translucent leaf at a constant alpha, as before).
+---
+## 11. Scaffolding review: findings & resolutions
 
-**GoldenEye already carries Dab's signal.** For a tinted window or a windowed door the game draws with `mrData.PropType = 9` and `envcolour.word = calculatedopacity << 8` (propobj.c:7532-7548, from `glassCalculateOpacity`: clear inside `TintDist`, opaque past `CullDist`); its Type 4 render mode (`PROP_TYPE_SMOKE+1`, model.c:4222) sets the primitive alpha to that opacity and its combiner adds it to the pane's alpha, so the N64 pane goes opaque in its own flat dark glass picture past opadist. The HD props skipped the node's secondary list (`!xblapropsModelIsHd`), so an HD pane stayed at a constant alpha 119 (D934) at every distance.
+The initial scaffolding was reviewed against the sources. Each finding below
+was verified and resolved in the same change. Code comments in `CMakeLists.txt`
+and `port/src/` reference these labels (A1–A4, B1–B4).
 
-**What (port/src/xblapropsdraw.c, src/game/model.c hook, XBLA pre-approval, inert without these lists).** (1) The panes (XbMesh.glass bit 0) of a prop's body are built as a list of their own (`glassgdl`) under Dab's fade combiner - texel times vertex, then the primitive alpha laid over it, `(1 - a) * prim + a` - and left out of the body's main translucent leaf when that list built. (2) The tinted panes (glass bit 1: the window's reflection map) are built once more as `tintgdl`, a flat colour 22 21 20 (Dab `XBLAMESH_TINT_R/G/B`, set through the environment colour so the primitive alpha is left alone) at the primitive alpha: Dab `xblaMeshTintCopy`, the pane's "far grey". (3) After the HD list, model.c sets the primitive alpha - the game's pane opacity under PropType 9, else 0 - and calls the glass list, then the far-grey list when PropType 9 and the opacity is non-zero (Dab :11003-11020). With a primitive alpha of 0 the new combiner is the old one, so ordinary glass should draw as before.
+### A. Build-blocking issues
 
-**Check.** Facility headless: `Pgasplant_clear_doorZ` (2 pane triangles, both tinted: glass list and a 17-command far-grey list) and `Pglassware4Z` (480 pane triangles) build their lists; rc 0, no errors. All 32 level ids scanned for tinted-pane props: only the gas plant's door builds one (the window prop, `PwindowZ`, is kept as GoldenEye's own model - its N64 list has no matrix load before the first vertices - and so already has the N64 fade). Level 40 is not a level (it crashes on pure N64 too). Three-region syntax clean.
+* **A1 — Region/version macros.** The N64 `Makefile` defines a full per-region
+  macro set (`VERSION_*`, `LANG_*`, `REFRESH_*`, `LEFTOVERDEBUG`,
+  `LEFTOVERSPECTRUM`, `BUGFIX_R*`, `BYTEMATCH`) that the game code `#ifdef`s
+  heavily (e.g. `VERSION_EU` in 60+ files). **Resolved:** `CMakeLists.txt`
+  now emits the matching `REGION_DEFS` per `ROMID`, mirroring the Makefile
+  exactly.
+* **A2 — Missing source files.** The initial `SRC_ENGINE` list + "exclude all
+  `io/*.c`" strategy missed files the included code depends on. **Resolved:**
+  added `src/cfb.c` (defines `cfb_16`, the framebuffer),
+  `src/libultrare/audio/*.c` (`drvrNew`/`env`/`reverb` — the audio "New"
+  driver `synthesizer.c` calls), and `src/libultrare/io/vitbl.c` (defines
+  `osViModeTable`, referenced ~15× by `fr.c`). `motor.c` / `pfsinit.c` /
+  `pfsisplug.c` are **not** compiled — `joy.c` calls `osMotor*`/`osPfs*` only
+  for accessory detection, so they are shimmed as no-ops (see B2).
+* **A3 — `mainproc()` / `init.c` + the excluded engine files' symbols.**
+  `mainproc()` is defined only in `src/init.c`, which the initial build
+  excluded, contradicting `main.c` calling it. **Resolved:** `init.c` is now
+  **compiled** (it provides `mainproc()` + the thread-setup helpers). Its
+  N64-only `init()` is compiled but not called.
 
-**Not done / by eye:** Dab's fade is general to the release's FADE span (volumetric lights, vertex-alpha fades); only the glass half is here, because that is what the game's mode 9 drives. Whether the HD pane's fade should also reach windowed doors' panes beyond the ones the gas plant and glassware show cannot be seen headless.
-RIG=1` logs each list node's joint (`neck probe`).
-*`port/src/gesched.c`** (replaces `sched.c`) — scheduler globals
+  Compiling `init.c` (and the other included engine files) pulls in a set of
+  symbols that live in the EXCLUDED files (`sched.c`, `rmon.c`, `vi.c`,
+  `stacks.c`). Each is now provided:
+  * **`src/stacks.c`** (added to `SRC_ENGINE`) — thread-stack arrays
+    `sp_boot`/`sp_rmon`/`sp_idle`/`sp_shed`/`sp_main`/`sp_audi` (+ `sp_debug`
+    under `LEFTOVERDEBUG`). Pure data; the `SP_*_SZ` sizes in
+    `bondconstants.h` match exactly, so `sizeof()` is correct.
+  * **`port/src/gesched.c`** (replaces `sched.c`) — scheduler globals
     `os_scheduler`, `gfxClient[3]`, `g_schedViCurrentFrameBuffer`,
     `g_ViChangeVideoModes`, `g_ViModes`, `g_ViModePtrs`, plus
     `get_counters()` and `permit_stderr()`.
@@ -902,6 +941,13 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D1010 | **HD room corners rounded to whole room units** (Statue's mosaic face, Dam's wall wedges): the writer rounds each corner to whole units of a coarse room unit; fixed with a per-room finer corner unit (power of two, up to 256) divided out of the room matrix. Corrects D1006's and D1009's readings (data was fine). `GE_XBNOVSCALE=1` = off. `## D1010` | FIXED 2026-10-19; Statue face by eye OK, Dam wall by eye owed |
 | D1011 | **Release fog follows the gas / sky-switch fade** (Facility): `fogSwitchToSolosky2`'s share closes the release fog in and tints it to the second sky (Dab :3783). `GE_XBFOGFRAC` dev override. `## D1011` | LANDED 2026-10-19; gas by eye owed |
 | D1012 | **Dam intro: Bond "up in the sky", road gone**: float room matrices lacked the x0.2 matrix scale `matrix_4x4_f32_to_s32` folds in (rooms 5x too large); worsened by D1010 putting every scaled room on the float path. Fixed; cached matrices also rebuilt when a room's vertex scale changes. `## D1012` | FIXED 2026-10-19; by eye owed |
+| D1013 | **HD characters: soft pictures (glows, lenses, shadows) were alpha-tested as solid cut-outs**; character audit lines added. Fixed. `## D1013` | FIXED 2026-10-20; by eye OK |
+| D1014 | **HD Caverns doors, Caverns water, static muzzle flash on pickup guns**: iris/eyelid leaf parts, GoldenEye water motion, flash draws found by plane (Dab beanGunFlashDraws); `GE_XBFLASHLOG`, `GE_XBPICSTATS`. `## D1014` | FIXED 2026-10-20; by eye OK |
+| D1015 | **E1: the XBLA release is read straight from its .7z** (LZMA SDK 9.20 vendored, Dab's 7z streaming extraction ported; unpacked once to `data/xbla-cache`). `## D1015` | DONE 2026-10-20; verified headless |
+| D1016 | **B1: the neck under a head GoldenEye grafts on**: N64 neck measured, collar triangles kept as a fill clamped under it, N64 stub blanked, neck/back weights smoothed (Dab headfit.c); `GE_XBNOFILL`, `GE_XBNOSMOOTH`. `## D1016` | DONE in code 2026-10-20; by eye owed |
+| D1017 | **C2: window panes fade to GoldenEye's grey with distance**: panes in their own list under Dab's fade combiner, tinted panes' far grey (Dab xblaMeshTintCopy); `GE_XBNOGLASSFADE`, `GE_XBNOTINT`. `## D1017` | DONE in code 2026-10-20; by eye owed |
+| D1018 | **C1: the gas tank's reflection**: material shape and normals read, spot x landscape baked as a sphere map, drawn lit and texture-generated, added over the picture (`G_ADDITIVE_EXT`); `GE_XBNOREFL`. `## D1018` | DONE in code 2026-10-20; by eye owed |
+| D1019 | **The HD stage build no longer trips the 8 s "no frame rendered" watchdog** (load-phase hold, capped at 120 s); `findings.md` head restored after the D1016/D1017 commits overwrote it. `## D1019` | DONE 2026-10-20; original trip not reproduced |
 | D630 | **HD-pack stutter in Dam: `import_texture` fetched (and, if evicted, re-decoded) the pack PNG *before* the GL texture-cache lookup, so a texture still resident on the GPU was re-decoded on every import after its CPU copy was evicted - 130 decodes of ~47 files, 82 evictions, worst frame 3.5 s** - ROADMAP #100; `port/src/texpack.c`, `port/include/texpack.h`, `port/fast3d/gfx_pc.cpp`; full `## D630` entry at file tail | FIXED 2026-10-10 (`feat/texpack-perf`): key-only `texpackLookup` before the cache lookup, pixels fetched on a miss; per-file LRU over the 512 MiB budget replaces the 128-slot FIFO; decode-side cap `GE_TEXPACK_MAXDIM` (default 2048, 2x2 alpha-weighted box halving). plus a quadratic IDAT realloc in `pngread.c`, an offline cap (`tools_pc/texpack/pack_cap.py`, `gehd_build.py --maxdim`), and the D615 Fix-1 CI check testing only palette entries the texels use (11 opaque Dam textures incl. the spawn gate had fallen back to vanilla). Dam spawn, 900 frames: 37 decodes, 0 evictions, 0 vanilla fallbacks, worst file 97 ms, worst frame 0.6 s (was 860 ms / 3.5 s). Async/pre-warm decode only if play still hitches |
 | D631 | **HD-pack picture join: the pack art is a repaint at a shifted tile phase (and often featureless grunge), so pixel-aligned NCC finds the exact-CRC answer only 42 % of the time; circular-shift NCC on grey + gradients plus colour statistics reaches 62 % over all ROM textures, 68-79 % level-scoped, and a calibrated pre-select tier is ~97 % right** - ROADMAP #100; `tools_pc/texpack/pack_match.py` (run / apply / calibrate); full `## D631` entry at file tail | BUILT 2026-10-10 (`feat/texpack-perf`): per-level questionnaire with confident matches pre-selected, answer code -> join rows + capped pack PNGs + labels file, `calibrate` refits on all labels. Whole pack: 195 cards (23 pre-selected) in 51 s. Tooling merged from the stale `feature/texpack` worktree (decode-fixed renderer, 125/125 renders pixel-identical) |
 | D634 | **Title-screen attract demo plays 2-3x too fast: a replay feeds each frame's *recorded* tick count (2-3 on the N64) into `updateFrameCounters`, but nothing holds the frame that long on the PC - on the console the drawing time did** - `src/game/frametiming.c` (#ifdef PORT, D155 timing-compensation class), `port/src/libultra.c`; full `## D634` entry at file tail | FIX BUILT 2026-10-10, re-applied onto `main` 2026-10-18 (Rule 2 approved, D155 class); maintainer check vs 1964 owed |
@@ -24120,6 +24166,31 @@ Dab `gebeanstage.c:3783` (`envGetTransition`). GoldenEye fades the level's fog f
 **Not done / by eye:** nothing visual. The unpack runs synchronously on the first start (Dab runs it on a thread with a progress notice, `archiveGetProgress`); `xblaArchiveGetProgress` is there for that. A notice while it runs is a UI job for the visual session.
 
 
+## D1016: B1 - the neck under a head GoldenEye grafts on (Dab headfit.c, gebean.c:5793 / :10270-10410 / :10629)
+
+**Status:** DONE in code 2026-10-20 on `feat/xbla-mainline`; checked headless (below); the look - collar, jaw line, N64-head cases - is OWED to the visual session. Kill switches: `GE_XBNOFILL=1` (N64 neck stub back), `GE_XBNOSMOOTH=1` (weights as Bean painted them).
+
+**What (port/src/xblachr.c).** Three parts of Dab's neck path, for a body that names no head of its own (GoldenEye grafts one on; Bond's Brosnan heads are cut off the body, D1003, and are not filled):
+1. **Measure the N64 neck** (`measureNeck`, Dab `headfitMeasureBodyAt` + `headfitEachVertex`): the top of GoldenEye's own neck lists by direction round the neck joint (16 sectors of atan2(x, z)) and how far out the neck is near that top, over the vertices of the lists under the neck's joint, each in the space of the matrix that was loaded when it was (a neck list holds its lower ring in the back's space: `listVertexMatrices` walks the list's `G_MTX` / `G_VTX`). Read off the model's live lists and the rig's rest offsets.
+2. **The filler** (Dab :10270-10290, :10387-10410): a neck-dominant triangle with a corner the back still moves is the neck at the collar and is kept (the other neck triangles are still dropped); its vertices above the N64 neck's top in the front half are brought down to it and drawn in to the N64 neck's width there, then pinned wholly to the neck matrix (they turn with the head). The N64 neck stub is then blanked (Dab `neckblank`) because Bean's fill replaces it. The fill triangles are ordinary triangles of the one skinned body list.
+3. **`beanSmoothNeckWeights`** (:5793, :10629): a vertex whose neck/back share is far (> 0.3) from its neighbours' (>= 4 of them) takes theirs, except the parka hood's rim and lining; the seam's and the filler's pins are applied again afterwards, as Dab does. Applies to every body.
+
+**Numbers (headless, Caverns / Dam / level 24).** The N64 neck's top measures 199-202 units above the neck joint on every guard body (64-77 vertices measured); 62-114 collar triangles are kept as the fill, 4-9 fill vertices clamped, 0-3 weights smoothed per guard body, 28 on the Bond bodies (their hood vertices exempt). A body with no list under the neck joint (Trevelyan: his neck is in the torso lists) has nothing to measure and keeps the stub, as in Dab. No skinned-box explosion on Dam (`GE_XBCHRRIG`), rc 0, no errors. Three-region syntax clean.
+
+**Differences from Dab, so the visual session knows where to look.** Dab swaps the fill in only when the head was fitted (headfit) and keeps the N64 stub for an N64 head; here the body is built once, so the fill is always in and the stub always blanked for such a body - for a head that is not HD the Bean neck under the N64 head replaces the stub. If that looks wrong on a guard with an N64 head, the fix is a second list variant. Bond's smoothing (28 vertices) is as Dab's but his pins differ from ours. Probe: `GE_XBCHRRIG=1` logs each list node's joint (`neck probe`).
+
+## D1017: C2 - window panes fade to GoldenEye's grey with distance (Dab xblamesh.c xblaMeshTintCopy :5072, the fading span :2906, :11000-11020)
+
+**Status:** DONE in code 2026-10-20 on `feat/xbla-mainline`; checked headless (below); the look - how the pane fades, whether the grey matches the N64 pane, the pane's own opacity - is OWED to the visual session. Kill switches: `GE_XBNOTINT=1` (no far-grey layer), `GE_XBNOGLASSFADE=1` (panes stay in the main translucent leaf at a constant alpha, as before).
+
+**GoldenEye already carries Dab's signal.** For a tinted window or a windowed door the game draws with `mrData.PropType = 9` and `envcolour.word = calculatedopacity << 8` (propobj.c:7532-7548, from `glassCalculateOpacity`: clear inside `TintDist`, opaque past `CullDist`); its Type 4 render mode (`PROP_TYPE_SMOKE+1`, model.c:4222) sets the primitive alpha to that opacity and its combiner adds it to the pane's alpha, so the N64 pane goes opaque in its own flat dark glass picture past opadist. The HD props skipped the node's secondary list (`!xblapropsModelIsHd`), so an HD pane stayed at a constant alpha 119 (D934) at every distance.
+
+**What (port/src/xblapropsdraw.c, src/game/model.c hook, XBLA pre-approval, inert without these lists).** (1) The panes (XbMesh.glass bit 0) of a prop's body are built as a list of their own (`glassgdl`) under Dab's fade combiner - texel times vertex, then the primitive alpha laid over it, `(1 - a) * prim + a` - and left out of the body's main translucent leaf when that list built. (2) The tinted panes (glass bit 1: the window's reflection map) are built once more as `tintgdl`, a flat colour 22 21 20 (Dab `XBLAMESH_TINT_R/G/B`, set through the environment colour so the primitive alpha is left alone) at the primitive alpha: Dab `xblaMeshTintCopy`, the pane's "far grey". (3) After the HD list, model.c sets the primitive alpha - the game's pane opacity under PropType 9, else 0 - and calls the glass list, then the far-grey list when PropType 9 and the opacity is non-zero (Dab :11003-11020). With a primitive alpha of 0 the new combiner is the old one, so ordinary glass should draw as before.
+
+**Check.** Facility headless: `Pgasplant_clear_doorZ` (2 pane triangles, both tinted: glass list and a 17-command far-grey list) and `Pglassware4Z` (480 pane triangles) build their lists; rc 0, no errors. All 32 level ids scanned for tinted-pane props: only the gas plant's door builds one (the window prop, `PwindowZ`, is kept as GoldenEye's own model - its N64 list has no matrix load before the first vertices - and so already has the N64 fade). Level 40 is not a level (it crashes on pure N64 too). Three-region syntax clean.
+
+**Not done / by eye:** Dab's fade is general to the release's FADE span (volumetric lights, vertex-alpha fades); only the glass half is here, because that is what the game's mode 9 drives. Whether the HD pane's fade should also reach windowed doors' panes beyond the ones the gas plant and glassware show cannot be seen headless.
+
 ## D1018: C1 - the gas tank's reflection (Dab gebean.c:3430-3510 reflform, :6526 beanReflectSample / beanReflectPicture, xblamesh.c reflection pass, gfx_pc.cpp G_ADDITIVE_EXT)
 
 **Status:** DONE in code 2026-10-20 on `feat/xbla-mainline`; checked headless and by numbers (below); the look - the reflection's strength and orientation on the tank, whether the sphere lookup (RSP texture generation) matches the release's, additive brightening at the rim - is OWED to the visual session. Kill switch: `GE_XBNOREFL=1`.
@@ -24131,3 +24202,13 @@ Dab `gebeanstage.c:3783` (`envGetTransition`). GoldenEye fades the level's fog f
 **Check.** Facility (the gas plant) headless: `PgastankZ` reports every draw with the tank's material shape (spot 0, landscape 1, amount 143 = 0.56 x 255: Dab's 0.56), 539 of its 603 triangles reflect, list built; the baked map's centre is near black (rgb 3 4 4: the spot map's disc) and its two rims differ as sky and ground (129 121 107 at the "up" end, 75 75 66 at the "down" end). rc 0, no errors on 10 HD levels; Dam golden (HD off) PASS 1.593, unchanged by the renderer change; three-region syntax clean.
 
 **Not done / by eye.** The other reflecting props, as in Dab. Dab's per-pixel `G_ENVMAP_EXT` lookup (view ray reflected in an interpolated normal, in a sphere-map atlas) is NOT ported: the tank uses the RSP's per-vertex texture generation, which is what Dab's own "sheen" pass does for the N64-way look; the release's cube maps (record 0e93 on) are not read. If the tank's rim looks too coarse a per-pixel lookup is the next step.
+
+## D1019: the HD stage build no longer trips the "no frame rendered" watchdog; findings.md head restored
+
+**Status:** DONE in code 2026-10-20 on `feat/xbla-mainline`. Confidence: the exemption is in and inert otherwise; the original trip (Frigate, HD stage build longer than the 8 s heartbeat) was NOT reproduced here - warm, the build takes about 4.1 s (`xblalevel: stage 26 built in 4125 ms` in the log), so the trip was on a colder or slower load.
+
+**What.** `portHeartbeatLoadHold(on)` (port/src/libultra.c): while on, `portHeartbeatCheck` stands down; capped at 120 s so a real hang still reports; clearing it restarts the frame clock. `xblaLevelLoad` (port/src/xblalevelgame.c) holds around `build()` only and logs the build time. The global 8 s window is unchanged. Port layer only; no game code.
+
+**Repair.** The D1016 commit (2f48be26) overwrote the first ~57 lines of this file (title, intro, the section-11 heading and A1-A3 text) with the D1016 text, and the D1017 commit overwrote that again, so D1016 had no header in the file. The original head is restored from the commit before D1016 (a diff against it now shows no deleted lines), and the D1016 and D1017 sections sit in order before D1018.
+
+**Gates (this branch, 2026-10-20).** Three-region builds fresh; Dam golden with HD forced off (`GE_XBROOMS/PROPS/CHARS/GUNS=0`): PASS, worst_cell 0.40125; HD-on `-level_09` 60 s: rc 0, no heartbeat, no errors; HD-on `-level_26` (Frigate) 900 frames: rc 0, no heartbeat.

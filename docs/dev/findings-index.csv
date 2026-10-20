@@ -538,6 +538,13 @@ D1009,OPEN,"Statue's blocky face/fist is in the release mesh's own UVs (picture 
 D1010,FIXED,"HD room corners rounded to whole room units (Statue's mosaic face, Dam's wall wedges):","FIXED 2026-10-19; Statue face by eye OK, Dam wall by eye owed"
 D1011,PARTIAL,Release fog follows the gas / sky-switch fade (Facility):,LANDED 2026-10-19; gas by eye owed
 D1012,FIXED,"Dam intro: Bond ""up in the sky"", road gone:",FIXED 2026-10-19; by eye owed
+D1013,FIXED,"HD characters: soft pictures (glows, lenses, shadows) were alpha-tested as solid cut-outs; character audit lines added.",FIXED 2026-10-20; by eye OK
+D1014,FIXED,"HD Caverns doors, Caverns water, static muzzle flash on pickup guns:",FIXED 2026-10-20; by eye OK
+D1015,?,"E1: the XBLA release is read straight from its .7z (LZMA SDK 9.20 vendored, Dab's 7z streaming extraction ported; unpacked once to data/xbla-cache).",DONE 2026-10-20; verified headless
+D1016,OPEN,B1: the neck under a head GoldenEye grafts on:,DONE in code 2026-10-20; by eye owed
+D1017,OPEN,C2: window panes fade to GoldenEye's grey with distance:,DONE in code 2026-10-20; by eye owed
+D1018,OPEN,C1: the gas tank's reflection:,DONE in code 2026-10-20; by eye owed
+D1019,?,"The HD stage build no longer trips the 8 s ""no frame rendered"" watchdog (load-phase hold, capped at 120 s); findings.md head restored after the D1016/D1017 com…",DONE 2026-10-20; original trip not reproduced
 D630,FIXED,HD-pack stutter in Dam:,FIXED 2026-10-10 (feat/texpack-perf):
 D631,FIXED,HD-pack picture join:,BUILT 2026-10-10 (feat/texpack-perf):
 D634,OPEN,Title-screen attract demo plays 2-3x too fast:,"FIX BUILT 2026-10-10, re-applied onto main 2026-10-18 (Rule 2 approved, D155 class); maintainer check vs 1964 owed"
