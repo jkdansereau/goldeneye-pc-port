@@ -728,8 +728,12 @@ static int geometry(const struct XbdDoorIn *doors, int32_t ndoors)
                         maxabs = a > maxabs ? a : maxabs;
                     }
             }
-            while (vs < XLG_VS_MAX && maxabs * vs * 2.0f < 32000.0f)
-                vs *= 2.0f;
+            {   /* GE_XBVSMAX=<n>: dev cap on the scale (a bisect), inert unset */
+                const char *cap = GE_ENVSTR("GE_XBVSMAX");
+                const float vsmax = cap ? (float)atoi(cap) : XLG_VS_MAX;
+                while (vs < XLG_VS_MAX && vs * 2.0f <= vsmax && maxabs * vs * 2.0f < 32000.0f)
+                    vs *= 2.0f;
+            }
             if (GE_ENVFLAG("GE_XBNOVSCALE"))
                 vs = 1.0f;
             o->vs = vs;
@@ -777,8 +781,11 @@ static int geometry(const struct XbdDoorIn *doors, int32_t ndoors)
             if (stand[pk] && alpha[pk])
                 s_passTiles[s_npass++] = (uintptr_t)stand[pk];
         sysLogPrintf(LOG_NOTE, "xblalevel: %s: %d cut-out/translucent pictures pass bullets (D919)", s_rows[row].dir, s_npass);
-        for (pk = 0, t = 0; waterPic && pk < ntex; pk++)
+        for (pk = 0, t = 0; waterPic && pk < ntex; pk++) {
             t += waterPic[pk] && stand[pk] != NULL;
+            if (waterPic[pk] && GE_ENVFLAG("GE_XBROOMLOG"))   /* D1012: which picture(s) the water treatment goes to */
+                sysLogPrintf(LOG_NOTE, "xblalevel: %s: picture %d is a water picture (D1012)", s_rows[row].dir, pk);
+        }
         sysLogPrintf(LOG_NOTE, "xblalevel: %s: %d water pictures take GoldenEye's moving water (D922)%s", s_rows[row].dir, t,
                      s_waterGdl ? "" : " - no arena, still");
     }
@@ -936,6 +943,8 @@ static int build(int row, u8 *bgname)
         num++;
     }
 
+    if (num != (int32_t)m.n)
+        sysLogPrintf(LOG_NOTE, "xblalevel: %s: %d of the mesh's %u triangles have no picture and are left out (D1012)", s_rows[row].dir, (int)m.n - num, (unsigned)m.n);
     /* D922: Dab's level->water (gebean.c:11044): a picture a stride-36 draw uses */
     waterPic = (uint8_t *)calloc(ntex + 1, 1);
     for (i = 0; waterPic && i < (int32_t)m.n; i++)
@@ -1004,6 +1013,9 @@ static int build(int row, u8 *bgname)
                                        keyable, 1, glass, &pic);
                 nglass += glass;
             }
+            if (!got && (blendAny[ord] || maskUsed[ord] || 1))   /* D1012: a picture that will not decode leaves its triangles out */
+                sysLogPrintf(LOG_NOTE, "xblalevel: %s: picture %d (%s, %dx%d, fmt %d) did not decode: its triangles are left out (D1012)",
+                             s_rows[row].dir, ord, texs[ord].name, (int)texs[ord].w, (int)texs[ord].h, (int)texs[ord].fmt);
             if (got && GE_ENVFLAG("GE_XBROOMLOG"))   /* D1009: the picture's own size (a mosaic is a small picture magnified) */
                 sysLogPrintf(LOG_NOTE, "xblalevel: %s: picture %d (%s) is %dx%d", s_rows[row].dir, ord, texs[ord].name, pic.w, pic.h);
             if (got) {
@@ -1046,6 +1058,8 @@ static int build(int row, u8 *bgname)
     for (i = 0, t = 0; i < num; i++)
         if (stand[tris[i].tex])
             tris[t++] = tris[i];
+    if (t != num)
+        sysLogPrintf(LOG_NOTE, "xblalevel: %s: %d of %d triangles left out for want of a picture (D1012)", s_rows[row].dir, num - t, num);
     num = t;
     memset(&pics, 0, sizeof(pics));
     pics.n = ntex;

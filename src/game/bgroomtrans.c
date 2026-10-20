@@ -70,6 +70,8 @@ static s32 *s_roomOwners = roomOwners;
 static Mtx *s_roomMatrices = roomMatrices;
 static Mtxf *s_roomMatricesFloat;
 static u8 *s_roomMtxIsFloat;
+static float *s_roomMtxVs;   /* D1012: the vertex scale (portXblaRoomVtxScale) each cached matrix was built with */
+extern float portXblaRoomVtxScale(int room);
 static s32 s_roomMtxCap = AMT300;
 
 #define roomMtxCap() s_roomMtxCap
@@ -92,6 +94,8 @@ static void roomMtxEnsureCap(s32 wanted)
     Mtx *m;
     Mtxf *mf;
     u8 *fl;
+    float *vsa;
+    s32 k;
 
     if (wanted < s_roomMtxCap)
         wanted = s_roomMtxCap;
@@ -101,11 +105,15 @@ static void roomMtxEnsureCap(s32 wanted)
             return;
         mf = (Mtxf *)xblaArenaAlloc(wanted * sizeof(Mtxf));
         fl = (u8 *)malloc(wanted);
-        if (!mf || !fl)
+        vsa = (float *)malloc(wanted * sizeof(float));
+        if (!mf || !fl || !vsa)
             return;                /* no float path; the s32 pack runs as before */
         memset(fl, 0, wanted);
+        for (k = 0; k < wanted; k++)
+            vsa[k] = 1.0f;
         s_roomMatricesFloat = mf;
         s_roomMtxIsFloat = fl;
+        s_roomMtxVs = vsa;
         return;
     }
     st = (u8 *)malloc(wanted);
@@ -114,7 +122,8 @@ static void roomMtxEnsureCap(s32 wanted)
     m = (Mtx *)xblaArenaAlloc(wanted * sizeof(Mtx));
     mf = (Mtxf *)xblaArenaAlloc(wanted * sizeof(Mtxf));
     fl = (u8 *)malloc(wanted);
-    if (!st || !ri || !ro || !m || !mf || !fl)
+    vsa = (float *)malloc(wanted * sizeof(float));
+    if (!st || !ri || !ro || !m || !mf || !fl || !vsa)
         return;                    /* keep the current cache */
     /* carry over the live slots; the new tail is initialized by the
      * initializeRoomData reset loop (its bound is roomMtxCap()) */
@@ -123,10 +132,14 @@ static void roomMtxEnsureCap(s32 wanted)
     memcpy(ro, s_roomOwners, s_roomMtxCap * sizeof(s32));
     memcpy(m, s_roomMatrices, s_roomMtxCap * sizeof(Mtx));
     memset(fl, 0, wanted);
+    for (k = 0; k < wanted; k++)
+        vsa[k] = 1.0f;
     if (s_roomMatricesFloat)
     {
         memcpy(mf, s_roomMatricesFloat, s_roomMtxCap * sizeof(Mtxf));
         memcpy(fl, s_roomMtxIsFloat, s_roomMtxCap);
+        if (s_roomMtxVs)
+            memcpy(vsa, s_roomMtxVs, s_roomMtxCap * sizeof(float));
     }
     s_roomStatusFlags = st;
     s_roomIndices = ri;
@@ -134,6 +147,7 @@ static void roomMtxEnsureCap(s32 wanted)
     s_roomMatrices = m;
     s_roomMatricesFloat = mf;
     s_roomMtxIsFloat = fl;
+    s_roomMtxVs = vsa;
     s_roomMtxCap = wanted;
 }
 
@@ -375,6 +389,12 @@ s32 setupRoomTransformationMatrix(s32 room)
 
     mtx = g_BgRoomInfo[room].field_36;//mtxid
 
+#ifdef PORT
+    /* D1012: a served HD room's corners are written times its scale, and the door pass can rebuild the room with
+     * another: a matrix cached with the old one would draw the room at the wrong size. Rebuild it. */
+    if (mtx != -1 && s_roomMtxVs && portXblaRoomsActive() && s_roomMtxVs[mtx] != portXblaRoomVtxScale(room))
+        roomOwners[mtx] = -1;
+#endif
     if ((mtx == -1) || (g_CurrentPlayer->curRoomIndex != roomOwners[mtx]))
     {
         if (mtx != -1)
@@ -435,12 +455,24 @@ s32 setupRoomTransformationMatrix(s32 room)
             roomTransformMatrix.m[1][1] /= vs;
             roomTransformMatrix.m[2][2] /= vs;
         }
+        if (s_roomMtxVs)
+            s_roomMtxVs[mtx] = vs;
         s_roomMtxIsFloat[mtx] = (vs != 1.0f
             || fabsf(roomTransformMatrix.m[3][0]) >= 32767.0f
             || fabsf(roomTransformMatrix.m[3][1]) >= 32767.0f
             || fabsf(roomTransformMatrix.m[3][2]) >= 32767.0f);
         if (s_roomMtxIsFloat[mtx])
         {
+            /* D1012: matrix_4x4_f32_to_s32 is not a pure pack: it scales the first three columns of every row
+             * (translation included) by D_80032310[0] / 65536, the game's matrix scale (0.2 in play), and the camera
+             * and projection matrices make that up. A float matrix has to carry the same factor or the room draws
+             * 1 / scale times too large (Dam's intro: the cliffs huge, the road gone). */
+            extern f32 D_80032310[2];
+            const float k = D_80032310[0] / 65536.0f;
+            s32 ri, ci;
+            for (ri = 0; ri < 4; ri++)
+                for (ci = 0; ci < 3; ci++)
+                    roomTransformMatrix.m[ri][ci] *= k;
             s_roomMatricesFloat[mtx] = roomTransformMatrix;
             return mtx;
         }
