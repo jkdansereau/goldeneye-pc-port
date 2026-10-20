@@ -1045,6 +1045,13 @@ def main(argv=None):
             sp = os.path.join(dest, stale)
             if os.path.isfile(sp):
                 os.remove(sp)
+        # D1046: the game lists a mod as soon as .import/mod.json exists, and
+        # a mid-session import (drag-and-drop) runs while F10 can refresh that
+        # list. A re-import drops the old manifest first, so the folder is
+        # unlisted while files/ and the band are rewritten.
+        old_manifest = os.path.join(import_dir, "mod.json")
+        if os.path.isfile(old_manifest):
+            os.remove(old_manifest)
         os.makedirs(os.path.join(dest, "files"), exist_ok=True)
         os.makedirs(import_dir, exist_ok=True)
         chunks, sidecars, off = [], [], 0
@@ -1202,9 +1209,13 @@ def main(argv=None):
         # reader does not normalise line endings; CRLF from a Windows default
         # text write bloats the file and (with the pre-D412 unterminated
         # buffer) made the EOF check read out of bounds.
-        with open(os.path.join(import_dir, "mod.json"), "w", newline="\n") as f:
+        # D1046: written last and renamed into place, so a list refresh never
+        # sees a partial manifest.
+        mj_tmp = os.path.join(import_dir, ".mod.json.tmp")
+        with open(mj_tmp, "w", newline="\n") as f:
             json.dump(manifest, f, indent=1)
             f.write("\n")
+        os.replace(mj_tmp, os.path.join(import_dir, "mod.json"))
 
         # IMPORT.txt: the human-readable import stamp, mod root (line 1 is
         # the importer version; the machine-readable manifest lives in

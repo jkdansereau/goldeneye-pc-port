@@ -754,13 +754,13 @@ static int mdWorker(void *unused)
                 mdNotice(0, "Importing mod '%.32s'", j.stem);
                 sysLogPrintf(LOG_INFO, "moddrop: importing '%s' on the worker thread (%lu) "
                              "via the boot-scan path", j.stem, (unsigned long)SDL_ThreadID());
-                /* TODO(D1046, scratch/moddrop/rommod-api.patch): call
-                 * rommodImportFile(<kRoots[j.rootIdx] resolved>, j.name, 1)
-                 * once the hardening branch has merged: one file, no
-                 * console window. Until then the whole scan runs, which
-                 * imports only this drop plus anything the boot scan left
-                 * unstamped (no converter / no base ROM). */
-                rommodImportPending();
+                /* Just this file, and no console window over the game.
+                 * rommod opens paths through the ANSI CRT: hand it the
+                 * root as sysResolvePath() spells it. */
+                char native[MD_PATH];
+                snprintf(native, sizeof(native), "%s", sysResolvePath(kRoots[j.rootIdx]));
+                int r = rommodImportFile(native, j.name, 1);
+                sysLogPrintf(LOG_INFO, "moddrop: rommodImportFile('%s') = %d", j.name, r);
             }
             mdReport(&j);
         }

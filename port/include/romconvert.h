@@ -28,12 +28,15 @@ int romConvertEnsureSidecars(const unsigned char *romImg, const char *romRelPath
  * ROMCONVERT_NO_CONVERTER when the converter binary could not be found or
  * started: that is an environment gap, not a bad mod, so the caller must
  * NOT write a failure stamp for it (the import retries once the converter
- * is installed). */
+ * is installed). background (D1046): on Windows, start the converter
+ * without a console window (a mid-session import from the GUI game would
+ * otherwise open one over the game and take the focus); its output is then
+ * discarded and IMPORT.txt carries any failure. */
 #define ROMCONVERT_NO_CONVERTER (-1)
 
 int romConvertImportMod(const char *baseRomPath, const char *modRomPath,
                         const char *name, const char *modsRoot,
-                        const char *sourceName);
+                        const char *sourceName, int background);
 
 #ifdef __cplusplus
 }

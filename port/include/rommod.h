@@ -160,6 +160,20 @@ unsigned int rommodCartExtent(void);
  * imports (0 = nothing pending, including a missing mods dir). */
 int rommodImportPending(void);
 
+/* D1046: import one candidate file `fn` in mods root `root` (the boot scan's
+ * per-file step; safe off the main thread: files and locals only).
+ * background = spawn the converter without a console window (mid-session
+ * imports). Returns one of: */
+#define ROMMOD_IMPORT_OK             0  /* imported */
+#define ROMMOD_IMPORT_NOT_CANDIDATE  1  /* not a patch/.z64, a dot-file, or not a regular file */
+#define ROMMOD_IMPORT_CURRENT        2  /* stamp current or a recorded failure: left alone */
+#define ROMMOD_IMPORT_FAILED         3  /* patch/read/stage failure, stamped in IMPORT.txt */
+#define ROMMOD_IMPORT_CONVERT_FAILED 4  /* the converter ran and failed (it stamped IMPORT.txt) */
+#define ROMMOD_IMPORT_NO_CONVERTER   5  /* not stamped: retried at the next launch */
+#define ROMMOD_IMPORT_NO_BASE        6  /* not stamped: retried once the base ROM is present */
+#define ROMMOD_IMPORT_NAME_TOO_LONG  7  /* the stem does not fit a mod name */
+int rommodImportFile(const char *root, const char *fn, int background);
+
 #ifdef __cplusplus
 }
 #endif

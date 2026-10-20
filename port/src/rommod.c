@@ -2775,6 +2775,151 @@ static int rmiWriteAll(const char *path, const u8 *buf, u32 size)
     return ok;
 }
 
+/* One candidate in one mods root: the boot scan's per-file step, also the
+ * D1046 drop entry point (any thread: it touches only files and locals).
+ * `background` = spawn the converter without a console window (a mid-
+ * session import must not pop one over the game). */
+int rommodImportFile(const char *root, const char *fn, int background)
+{
+    if (fn[0] == '.')
+        return ROMMOD_IMPORT_NOT_CANDIDATE;
+    size_t fnlen = strlen(fn);
+    int isPatch = rompatchIsPatchName(fn) != 0;
+    int isFullRom = fnlen > 4 &&
+                    strcasecmp(fn + fnlen - 4, ".z64") == 0;
+    if (!isPatch && !isFullRom)
+        return ROMMOD_IMPORT_NOT_CANDIDATE;
+
+    char path[1200];
+    snprintf(path, sizeof(path), "%s/%s", root, fn);
+    if (!rmiIsRegular(path))
+        return ROMMOD_IMPORT_NOT_CANDIDATE;
+
+    /* stem = the file name minus its last extension. */
+    char stem[64];
+    const char *dot = strrchr(fn, '.');
+    size_t slen = dot ? (size_t)(dot - fn) : fnlen;
+    if (slen >= sizeof(stem)) {
+        sysLogPrintf(LOG_ERROR, "rommod: '%s' is too long to import "
+                     "(the mod name fits in %d chars)", fn,
+                     (int)sizeof(stem) - 1);
+        return ROMMOD_IMPORT_NAME_TOO_LONG;
+    }
+    memcpy(stem, fn, slen);
+    stem[slen] = 0;
+
+    char modDir[1400];
+    snprintf(modDir, sizeof(modDir), "%s/%s", root, stem);
+    char importTxt[1600];
+    snprintf(importTxt, sizeof(importTxt), "%s/IMPORT.txt", modDir);
+    if (!rmiImportNeeded(importTxt))
+        return ROMMOD_IMPORT_CURRENT;   /* stamp current (or a recorded failure) */
+
+    /* Both import forms need the base ROM (patches against it;
+     * the converter's region comes from its SHA-1). */
+    char baseRel[1024] = "", baseAbs[1024] = "";
+    if (!romdataResolveBasePath(baseRel, sizeof(baseRel))) {
+        sysLogPrintf(LOG_ERROR,
+            "rommod: no base ROM found for the import of '%s' "
+            "(put it at data/ge007.<region>.z64); retry after "
+            "adding it", fn);
+        return ROMMOD_IMPORT_NO_BASE;   /* no stamp: retry once the ROM is present */
+    }
+    snprintf(baseAbs, sizeof(baseAbs), "%s", sysResolvePath(baseRel));
+
+    u8 *modRom = NULL;
+    u32 modRomLen = 0;
+    if (isPatch) {
+        u8 *base = NULL, *patchImg = NULL;
+        u32 baseLen = 0, patchLen = 0;
+        char errbuf[256] = "";
+        if (!rmiReadAll(baseAbs, &base, &baseLen) ||
+            !rmiReadAll(path, &patchImg, &patchLen)) {
+            sysLogPrintf(LOG_ERROR,
+                "rommod: cannot read the base ROM or '%s'", fn);
+            free(base);
+            free(patchImg);
+            rmiWriteFailStamp(modDir, "cannot read the base ROM "
+                                       "or the patch file");
+            return ROMMOD_IMPORT_FAILED;
+        }
+        u8 *applied = NULL;
+        u32 appliedLen = 0;
+        /* success: the kind (XDELTA/BPS/IPS); failure: -1, the
+         * reason in errbuf (rompatch.h). */
+        s32 kind = rompatchApply(base, baseLen, patchImg, patchLen,
+                                 &applied, &appliedLen, errbuf,
+                                 sizeof(errbuf));
+        free(base);
+        free(patchImg);
+        if (kind < 0) {
+            sysLogPrintf(LOG_ERROR, "rommod: applying '%s' failed: %s",
+                         fn, errbuf[0] ? errbuf : "unknown error");
+            rmiWriteFailStamp(modDir, errbuf[0] ? errbuf
+                                                : "unknown error");
+            return ROMMOD_IMPORT_FAILED;
+        }
+        modRom = applied;
+        modRomLen = appliedLen;
+    } else {
+        if (!rmiReadAll(path, &modRom, &modRomLen)) {
+            sysLogPrintf(LOG_ERROR, "rommod: cannot read '%s'", fn);
+            rmiWriteFailStamp(modDir, "cannot read the mod ROM file");
+            return ROMMOD_IMPORT_FAILED;
+        }
+        /* N64 big-endian magic (80 37 12 40), or it is not a mod
+         * ROM and there is nothing to import. */
+        if (modRomLen < 4 || modRom[0] != 0x80 || modRom[1] != 0x37 ||
+                modRom[2] != 0x12 || modRom[3] != 0x40) {
+            sysLogPrintf(LOG_ERROR,
+                "rommod: '%s' does not start with the N64 magic "
+                "(80 37 12 40); not a mod ROM", fn);
+            free(modRom);
+            rmiWriteFailStamp(modDir, "not an N64 ROM (missing the "
+                                       "80 37 12 40 magic)");
+            return ROMMOD_IMPORT_FAILED;
+        }
+    }
+
+    /* Stage the full mod ROM; the converter reads it from here. */
+    char tmp[1400];
+    snprintf(tmp, sizeof(tmp), "%s/.import-tmp-%s.z64", root, stem);
+    int staged = rmiWriteAll(tmp, modRom, modRomLen);
+    free(modRom);
+    modRom = NULL;
+    if (!staged) {
+        sysLogPrintf(LOG_ERROR, "rommod: cannot write %s", tmp);
+        rmiWriteFailStamp(modDir, "cannot write the staged mod ROM");
+        return ROMMOD_IMPORT_FAILED;
+    }
+
+    /* D995: `fn` (what the user dropped in) is what the IMPORT.txt
+     * `source:` line must name — `tmp` is the staged ROM. */
+    int rc = romConvertImportMod(baseAbs, tmp, stem, root, fn, background);
+    /* ALWAYS delete the temp file (success or failure). */
+    if (remove(tmp) != 0)
+        sysLogPrintf(LOG_WARNING,
+            "rommod: cannot delete %s (delete it by hand)", tmp);
+    if (rc == 0) {
+        sysLogPrintf(LOG_INFO, "rommod: imported '%s' from %s",
+                     stem, fn);
+        return ROMMOD_IMPORT_OK;
+    }
+    if (rc == ROMCONVERT_NO_CONVERTER) {
+        /* An environment gap, not a bad mod: the converter stamps
+         * nothing of its own here, so leave the folder unstamped
+         * (like the missing-base-ROM case) and say so plainly. */
+        sysLogPrintf(LOG_ERROR,
+            "rommod: '%s' not imported — the converter is missing; "
+            "it will be retried at the next launch", fn);
+        return ROMMOD_IMPORT_NO_CONVERTER;
+    }
+    sysLogPrintf(LOG_ERROR,
+        "rommod: importing '%s' failed (converter exit %d); see "
+        "%s/IMPORT.txt", fn, rc, modDir);
+    return ROMMOD_IMPORT_CONVERT_FAILED;
+}
+
 int rommodImportPending(void)
 {
     /* Same mods roots as rommodListRefresh(); import into the root the */
@@ -2790,141 +2935,12 @@ int rommodImportPending(void)
             continue;
         struct dirent *de;
         while ((de = readdir(d)) != NULL) {
-            const char *fn = de->d_name;
-            if (fn[0] == '.')
-                continue;
-            size_t fnlen = strlen(fn);
-            int isPatch = rompatchIsPatchName(fn) != 0;
-            int isFullRom = fnlen > 4 &&
-                            strcasecmp(fn + fnlen - 4, ".z64") == 0;
-            if (!isPatch && !isFullRom)
-                continue;
-
-            char path[1200];
-            snprintf(path, sizeof(path), "%s/%s", root, fn);
-            if (!rmiIsRegular(path))
-                continue;
-
-            /* stem = the file name minus its last extension. */
-            char stem[64];
-            const char *dot = strrchr(fn, '.');
-            size_t slen = dot ? (size_t)(dot - fn) : fnlen;
-            if (slen >= sizeof(stem)) {
-                sysLogPrintf(LOG_ERROR, "rommod: '%s' is too long to import "
-                             "(the mod name fits in %d chars)", fn,
-                             (int)sizeof(stem) - 1);
-                continue;
-            }
-            memcpy(stem, fn, slen);
-            stem[slen] = 0;
-
-            char modDir[1400];
-            snprintf(modDir, sizeof(modDir), "%s/%s", root, stem);
-            char importTxt[1600];
-            snprintf(importTxt, sizeof(importTxt), "%s/IMPORT.txt", modDir);
-            if (!rmiImportNeeded(importTxt))
-                continue;   /* stamp current (or a recorded failure) */
-
-            /* Both import forms need the base ROM (patches against it;
-             * the converter's region comes from its SHA-1). */
-            char baseRel[1024] = "", baseAbs[1024] = "";
-            if (!romdataResolveBasePath(baseRel, sizeof(baseRel))) {
-                sysLogPrintf(LOG_ERROR,
-                    "rommod: no base ROM found for the import of '%s' "
-                    "(put it at data/ge007.<region>.z64); retry after "
-                    "adding it", fn);
-                continue;   /* no stamp: retry once the ROM is present */
-            }
-            snprintf(baseAbs, sizeof(baseAbs), "%s", sysResolvePath(baseRel));
-
-            u8 *modRom = NULL;
-            u32 modRomLen = 0;
-            if (isPatch) {
-                u8 *base = NULL, *patchImg = NULL;
-                u32 baseLen = 0, patchLen = 0;
-                char errbuf[256] = "";
-                if (!rmiReadAll(baseAbs, &base, &baseLen) ||
-                    !rmiReadAll(path, &patchImg, &patchLen)) {
-                    sysLogPrintf(LOG_ERROR,
-                        "rommod: cannot read the base ROM or '%s'", fn);
-                    rmiWriteFailStamp(modDir, "cannot read the base ROM "
-                                               "or the patch file");
-                    continue;
-                }
-                u8 *applied = NULL;
-                u32 appliedLen = 0;
-                /* success: the kind (XDELTA/BPS/IPS); failure: -1, the
-                 * reason in errbuf (rompatch.h). */
-                s32 kind = rompatchApply(base, baseLen, patchImg, patchLen,
-                                         &applied, &appliedLen, errbuf,
-                                         sizeof(errbuf));
-                free(base);
-                free(patchImg);
-                if (kind < 0) {
-                    sysLogPrintf(LOG_ERROR, "rommod: applying '%s' failed: %s",
-                                 fn, errbuf[0] ? errbuf : "unknown error");
-                    rmiWriteFailStamp(modDir, errbuf[0] ? errbuf
-                                                        : "unknown error");
-                    continue;
-                }
-                modRom = applied;
-                modRomLen = appliedLen;
-            } else {
-                if (!rmiReadAll(path, &modRom, &modRomLen)) {
-                    sysLogPrintf(LOG_ERROR, "rommod: cannot read '%s'", fn);
-                    rmiWriteFailStamp(modDir, "cannot read the mod ROM file");
-                    continue;
-                }
-                /* N64 big-endian magic (80 37 12 40), or it is not a mod
-                 * ROM and there is nothing to import. */
-                if (modRomLen < 4 || modRom[0] != 0x80 || modRom[1] != 0x37 ||
-                        modRom[2] != 0x12 || modRom[3] != 0x40) {
-                    sysLogPrintf(LOG_ERROR,
-                        "rommod: '%s' does not start with the N64 magic "
-                        "(80 37 12 40); not a mod ROM", fn);
-                    free(modRom);
-                    rmiWriteFailStamp(modDir, "not an N64 ROM (missing the "
-                                               "80 37 12 40 magic)");
-                    continue;
-                }
-            }
-
-            /* Stage the full mod ROM; the converter reads it from here. */
-            char tmp[1400];
-            snprintf(tmp, sizeof(tmp), "%s/.import-tmp-%s.z64", root, stem);
-            int staged = rmiWriteAll(tmp, modRom, modRomLen);
-            free(modRom);
-            modRom = NULL;
-            if (!staged) {
-                sysLogPrintf(LOG_ERROR, "rommod: cannot write %s", tmp);
-                rmiWriteFailStamp(modDir, "cannot write the staged mod ROM");
-                continue;
-            }
-
-            pending++;
-            /* D995: `fn` (what the user dropped in) is what the IMPORT.txt
-             * `source:` line must name — `tmp` is the staged ROM. */
-            int rc = romConvertImportMod(baseAbs, tmp, stem, root, fn);
-            /* ALWAYS delete the temp file (success or failure). */
-            if (remove(tmp) != 0)
-                sysLogPrintf(LOG_WARNING,
-                    "rommod: cannot delete %s (delete it by hand)", tmp);
-            if (rc == 0) {
+            int r = rommodImportFile(root, de->d_name, 0);
+            if (r == ROMMOD_IMPORT_OK)
                 imported++;
-                sysLogPrintf(LOG_INFO, "rommod: imported '%s' from %s",
-                             stem, fn);
-            } else if (rc == ROMCONVERT_NO_CONVERTER) {
-                /* An environment gap, not a bad mod: the converter stamps
-                 * nothing of its own here, so leave the folder unstamped
-                 * (like the missing-base-ROM case) and say so plainly. */
-                sysLogPrintf(LOG_ERROR,
-                    "rommod: '%s' not imported — the converter is missing; "
-                    "it will be retried at the next launch", fn);
-            } else {
-                sysLogPrintf(LOG_ERROR,
-                    "rommod: importing '%s' failed (converter exit %d); see "
-                    "%s/IMPORT.txt", fn, rc, modDir);
-            }
+            if (r == ROMMOD_IMPORT_OK || r == ROMMOD_IMPORT_NO_CONVERTER ||
+                    r == ROMMOD_IMPORT_CONVERT_FAILED)
+                pending++;   /* the converter was asked (as before) */
         }
         closedir(d);
     }
