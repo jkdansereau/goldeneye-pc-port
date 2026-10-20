@@ -8,6 +8,7 @@
 #include <string.h>
 
 #include "xblamesh.h"
+#include "envflag.h"
 #include "system.h"
 
 /* The N64 include/stdlib.h shadows the host one here (see pngread.c). */
@@ -581,6 +582,7 @@ int xbmeshBuild(struct XbMesh *m, const struct XbCaff *c, double uvscale, int fl
             m->draws[m->ndraws].vs = vs;
             m->draws[m->ndraws].blend = (uint8_t)(blend != 0);
             m->draws[m->ndraws].atest = (uint16_t)(alphatest ? 0x100 | alpharef : 0);
+            m->draws[m->ndraws].prim = (uint8_t)ub(st, pc + 4);
             m->ndraws++;
         }
         if (typ == 0x2e && size >= 12) {
@@ -626,6 +628,9 @@ int xbmeshBuild(struct XbMesh *m, const struct XbCaff *c, double uvscale, int fl
                     && (uint64_t)voff + vsize <= glen) {
                     nv = vsize / stride; vok = 1;
                 }
+                if (stride == 36 && GE_ENVFLAG("GE_XBROOMLOG"))   /* D1013: why a level has no water pictures */
+                    sysLogPrintf(LOG_NOTE, "xblamesh: stride-36 vertex buffer at %u: %u bytes at %u of %u, %s", (unsigned)vb,
+                                 (unsigned)vsize, (unsigned)voff, (unsigned)glen, vok ? "read" : "NOT read");
             }
             h = (ib * 2654435761u) & hmask;
             while (tab[h].w) {

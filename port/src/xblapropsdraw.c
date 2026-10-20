@@ -21,6 +21,7 @@
 #include "bondtypes.h"
 #include "game/chrobjdata.h"
 #include "game/player.h"
+#include "envflag.h"
 #include "system.h"
 #include "texpack.h"
 #include "xblacaff.h"
@@ -46,7 +47,7 @@ extern void *xblaArenaAlloc(size_t n);   /* xblaarena.c: >= 4 GiB, GBI-safe */
 
 #define XBP_MAXMODELS 256   /* every xblaproptable.h row (184), kept across levels */
 #define XBP_MAXPICS 32
-#define XBP_MAXPARTS 8      /* D937: moving parts with a list of their own */
+#define XBP_MAXPARTS 16     /* D937: moving parts with a list of their own */
 #define XBP_MAXNODES 1024
 extern s32 modelFindNodeMtxIndex(ModelNode *node, s32 arg1);
 
@@ -279,7 +280,7 @@ static void xbpTakeBone(struct XbpParts *P, ModelNode **nodes, int nn, int b, in
  * part (the tank's barrel under its turret): the node's place is its origin
  * plus each parent group's up to the body's, and the nearest bone within 100
  * takes it. GoldenEye has no held-position nodes (Dab's helicopter rotors). */
-static void xbpFindParts(const void *obj, int mtx, const struct XbPropMesh *m, struct XbpParts *P)
+static void xbpFindParts(const void *obj, int mtx, const struct XbPropMesh *m, struct XbpParts *P, int leaves)
 {
     static ModelNode *nodes[XBP_MAXNODES];
     const ModelFileHeader *hdr = (const ModelFileHeader *)obj;
@@ -357,6 +358,64 @@ static void xbpFindParts(const void *obj, int mtx, const struct XbPropMesh *m, s
         }
         if (bpm >= 0)
             xbpTakeBone(P, nodes, nn, b, bpm, bo);
+    }
+
+    /* D1013, Dab gebeanBuildRigid :7618-7700: Caverns' eye and iris doors - every leaf a part of its own, and the
+     * first list is a leaf's. The mesh was fitted in that leaf's space and laid whole on its matrix, so an open iris
+     * drew as one closed iris swung out with leaf 0 and the doors never opened to the eye. Bean's rigs have a
+     * bone on each leaf's hinge, which the two passes above only look for under the first list's matrix. Here a
+     * hosted matrix's place is the sum of the group origins up to the root, the mesh is in the first list's
+     * part's space, and a bone takes the hosted matrix standing nearest it within 100 (so the game's door code
+     * turns each leaf on its own). */
+    if (leaves && P->n == 0 && mtx != 0) {
+        float places[XBP_MAXNODES][3], mtxplace[3] = { 0, 0, 0 };
+        int hostmtx[XBP_MAXNODES], nh = 0, found = 0;
+        for (k = 0; k < nn && nh < XBP_MAXNODES; k++) {
+            ModelNode *dn = nodes[k], *up;
+            const union ModelRoData *rd = dn->Data;
+            float place[3] = { 0, 0, 0 };
+            int pm, walked = 0;
+            if ((dn->Opcode & 0xff) != MODELNODE_OPCODE_DLCOLLISION)
+                continue;
+            pm = xbpListMtx(xbpResolve(rd->DisplayListCollisions.Primary, rd->DisplayListCollisions.BaseAddr), NULL);
+            if (pm <= 0 || pm >= hdr->numMatrices)
+                continue;
+            for (up = dn->Parent; up && walked < 64; up = up->Parent, walked++)
+                if ((up->Opcode & 0xff) == MODELNODE_OPCODE_GROUP) {
+                    place[0] += up->Data->Group.Origin.x;
+                    place[1] += up->Data->Group.Origin.y;
+                    place[2] += up->Data->Group.Origin.z;
+                }
+            memcpy(places[nh], place, sizeof(place));
+            hostmtx[nh++] = pm;
+            if (pm == mtx) {
+                memcpy(mtxplace, place, sizeof(place));
+                found = 1;
+            }
+        }
+        for (b = 0; found && b < m->nbones && b < 32; b++) {
+            float best = 100.0f * 100.0f, bo[3] = { 0, 0, 0 };
+            int bpm = -1, h;
+            for (h = 0; h < nh; h++) {
+                const float dx = m->bind[b][0] + mtxplace[0] - places[h][0];
+                const float dy = m->bind[b][1] + mtxplace[1] - places[h][1];
+                const float dz = m->bind[b][2] + mtxplace[2] - places[h][2];
+                const float dist = dx * dx + dy * dy + dz * dz;
+                if (hostmtx[h] != mtx && dist < best) {
+                    best = dist;
+                    bpm = hostmtx[h];
+                    bo[0] = places[h][0] - mtxplace[0];   /* relative to the part, in the first list's space */
+                    bo[1] = places[h][1] - mtxplace[1];
+                    bo[2] = places[h][2] - mtxplace[2];
+                }
+            }
+            if (bpm >= 0) {
+                if (GE_ENVFLAG("GE_XBROOMLOG"))   /* how far each bone is from the hinge it was matched to */
+                    sysLogPrintf(LOG_NOTE, "xblaprops: leaf bone %d -> matrix %d, %.1f units from its hinge (D1013)", b, bpm,
+                                 (double)sqrtf(best < 100.0f * 100.0f ? best : 0.0f));
+                xbpTakeBone(P, nodes, nn, b, bpm, bo);
+            }
+        }
     }
 }
 
@@ -802,7 +861,7 @@ static void xbpScreenFit(struct XbpScreen *sc, const char *filename, const struc
 static int xbpNoParts(const void *obj, const struct XbPropMesh *m)
 {
     struct XbpParts P;
-    xbpFindParts(obj, 0, m, &P);
+    xbpFindParts(obj, 0, m, &P, 0);
     return P.n == 0;
 }
 
@@ -1288,6 +1347,127 @@ static int xbpBoneNameIs(const char *name, const char *joint)
     return 1;
 }
 
+/* D1013, Dab beanGunFlashDraws (gebean.c:5920): a gun's own muzzle flash is geometry in the release's file - a quad
+ * list lying flat across the barrel at one end of it (the RC-P90, AR33 and D5K; the Automatic Shotgun's two layers
+ * quad by quad), or a small alpha-tested triangle sprite there (the Moonraker) - and nothing switches it off, so it
+ * burned on the muzzle in every frame ("some guns like the M16 have a static muzzle flash"). Found by its plane, not
+ * its picture's size. The barrel is the axis the whole gun is longest along (Dab's is Bean's y; the first-person
+ * files are not in one fixed frame). flash[di] = 1 for a flash draw (ndraws entries). Returns how many. */
+static int xbpFlashDraws(const struct XbPropMesh *m, uint8_t *flash)
+{
+    const int nd = (int)m->ndraws;
+    float lo3[3] = { 1e18f, 1e18f, 1e18f }, hi3[3] = { -1e18f, -1e18f, -1e18f };
+    float *dlo, *dhi;
+    uint8_t *qflat;
+    int *ntris, *seen, ax = 0, di, k, num = 0;
+    uint32_t t;
+    float lo, hi, end;
+
+    if (nd <= 0 || !m->draw)
+        return 0;
+    dlo = (float *)malloc(sizeof(float) * (size_t)nd);
+    dhi = (float *)malloc(sizeof(float) * (size_t)nd);
+    qflat = (uint8_t *)malloc((size_t)nd);
+    ntris = (int *)calloc((size_t)nd, sizeof(int));
+    seen = (int *)calloc((size_t)nd, sizeof(int));
+    if (!dlo || !dhi || !qflat || !ntris || !seen) {
+        free(dlo); free(dhi); free(qflat); free(ntris); free(seen);
+        return 0;
+    }
+    for (t = 0; t < m->n; t++)
+        for (k = 0; k < 3; k++) {
+            int v;
+            for (v = 0; v < 3; v++) {
+                lo3[k] = m->pos[t][v][k] < lo3[k] ? m->pos[t][v][k] : lo3[k];
+                hi3[k] = m->pos[t][v][k] > hi3[k] ? m->pos[t][v][k] : hi3[k];
+            }
+        }
+    for (k = 1; k < 3; k++)
+        if (hi3[k] - lo3[k] > hi3[ax] - lo3[ax])
+            ax = k;
+    for (di = 0; di < nd; di++) {
+        dlo[di] = 1e18f;
+        dhi[di] = -1e18f;
+        qflat[di] = m->draws[di].prim == 13;
+        flash[di] = 0;
+    }
+    lo = 1e18f;
+    hi = -1e18f;
+    for (t = 0; t < m->n; t++) {
+        int v;
+        for (di = 0; di < nd && m->draws[di].pc != m->draw[t]; di++) {}
+        if (di == nd)
+            continue;
+        ntris[di]++;
+        /* a quad list's triangles come two to a quad: pair them in order within the draw */
+        if (qflat[di] && (seen[di]++ & 1) == 1 && t > 0) {
+            float qlo = 1e18f, qhi = -1e18f;
+            uint32_t u;
+            for (u = t - 1; u <= t; u++)
+                for (v = 0; v < 3; v++) {
+                    qlo = m->pos[u][v][ax] < qlo ? m->pos[u][v][ax] : qlo;
+                    qhi = m->pos[u][v][ax] > qhi ? m->pos[u][v][ax] : qhi;
+                }
+            if (qhi - qlo >= 1.0f / 4.7f)   /* Dab's 1.0 in Bean's units; ours are Bean / 4.7 */
+                qflat[di] = 0;
+        }
+        for (v = 0; v < 3; v++) {
+            dlo[di] = m->pos[t][v][ax] < dlo[di] ? m->pos[t][v][ax] : dlo[di];
+            dhi[di] = m->pos[t][v][ax] > dhi[di] ? m->pos[t][v][ax] : dhi[di];
+        }
+    }
+    for (di = 0; di < nd; di++)
+        if (dlo[di] <= dhi[di]) {
+            lo = dlo[di] < lo ? dlo[di] : lo;
+            hi = dhi[di] > hi ? dhi[di] : hi;
+        }
+    end = (hi - lo) * 0.15f;
+    for (di = 0; hi > lo && di < nd; di++) {
+        const float flat = 1.0f / 4.7f;
+        if (m->draws[di].prim == 13 && dlo[di] <= dhi[di]
+            && ((dhi[di] - dlo[di] < flat && (dlo[di] <= lo + end || dhi[di] >= hi - end))
+                || (qflat[di] && (dhi[di] <= lo + end || dlo[di] >= hi - end))))
+            flash[di] = 1;
+        if (m->draws[di].prim == 4 && m->draws[di].atest && ntris[di] > 0 && ntris[di] <= 8 && dlo[di] <= dhi[di]
+            && dhi[di] - dlo[di] < (hi - lo) * 0.01f && (dlo[di] <= lo + end || dhi[di] >= hi - end))
+            flash[di] = 1;
+        /* the first-person files: the flash is a small quad list in the blended pass with a picture of its own, lying
+         * wholly in the muzzle end of the barrel with some depth (the M16's is 7 quads, 50 units deep on a 1160 gun),
+         * which Dab's flat-plane test does not take */
+        if (!flash[di] && m->draws[di].blend && ntris[di] > 0 && ntris[di] <= 32 && dlo[di] <= dhi[di]
+            && (dlo[di] >= hi - end || dhi[di] <= lo + end))
+            flash[di] = 1;
+        num += flash[di];
+    }
+    if (GE_ENVFLAG("GE_XBFLASHLOG"))   /* every draw: its primitive, size and extent along the barrel (axis ax) */
+        for (di = 0; di < nd; di++)
+            if (ntris[di])
+                sysLogPrintf(LOG_NOTE, "xblaprops: flash scan: draw %d prim %d tex %d %s%s%d tris, axis %d from %.1f to %.1f (gun %.1f..%.1f)%s",
+                             di, (int)m->draws[di].prim, (int)m->draws[di].tex, m->draws[di].atest ? "alpha-tested " : "",
+                             m->draws[di].blend ? "blended " : "", ntris[di],
+                             ax, (double)dlo[di], (double)dhi[di], (double)lo, (double)hi, flash[di] ? "  <- FLASH" : "");
+    free(dlo); free(dhi); free(qflat); free(ntris); free(seen);
+    return num;
+}
+
+/* D1013: a weapon's pickup / held model (the guards' guns, the floor pickups): Pchr + a gun, as Dab's weaponnum >= 0 */
+static int xbpWeaponPropIs(const char *filename)
+{
+    static const char *const kGuns[] = { "grenadelaunch", "laser", "m16", "mp5k", "ruger", "wppk", "shotgun", "skorpion",
+                                         "spectre", "uzi", "fnp90", "wppksil", "tt33", "mp5ksil", "autoshot", "golden",
+                                         "sniperrifle", "rocketlaunch", "silverwppk", "goldwppk", "ak47" };
+    size_t k, len;
+    if (!filename || strncmp(filename, "Pchr", 4))
+        return 0;
+    len = strlen(filename);
+    if (len < 6 || filename[len - 1] != 'Z')
+        return 0;
+    for (k = 0; k < sizeof(kGuns) / sizeof(kGuns[0]); k++)
+        if (strlen(kGuns[k]) == len - 5 && !strncmp(filename + 4, kGuns[k], len - 5))
+            return 1;
+    return 0;
+}
+
 static int xbpLauncherIs(const char *filename)
 {
     return filename && !strcmp(filename, "GrocketlaunchZ");
@@ -1421,6 +1601,8 @@ static Gfx *xbpBuild(const char *filename, const Gfx *orig, const void *obj, str
     int npics = 0, pord[XBP_MAXPICS], pcls[XBP_MAXPICS], p;
     void *pstand[XBP_MAXPICS];
     uint8_t alpha[XBP_MAXPICS], soft[XBP_MAXPICS], clampV[XBP_MAXPICS], edgeOk[XBP_MAXPICS];
+    uint8_t *flashDraw = NULL;   /* D1013 */
+    int nflash = 0, nflashTris = 0;
     int16_t clampShift[XBP_MAXPICS];
     int32_t edgeFirst[XBP_MAXPICS], edgeLast[XBP_MAXPICS];
     struct XbmPics pics;
@@ -1523,6 +1705,14 @@ static Gfx *xbpBuild(const char *filename, const Gfx *orig, const void *obj, str
         edgeOk[p] = 0;   /* no edge alpha yet: xbmClampCutouts leaves them wrapping */
         edgeFirst[p] = edgeLast[p] = 0;
     }
+    {
+        /* D1013: a gun's own flash draws, found by their plane */
+        uint8_t *fd = ((gun && !xbpArmIs(filename)) || (!gun && xbpWeaponPropIs(filename))) && m.ndraws ? (uint8_t *)calloc((size_t)m.ndraws, 1) : NULL;
+        nflash = fd ? xbpFlashDraws(&m, fd) : 0;
+        flashDraw = nflash ? fd : NULL;
+        if (!nflash)
+            free(fd);
+    }
     tris = (struct XbmTri *)calloc(m.n + 1, sizeof(*tris));
     opa = (int32_t *)malloc(sizeof(int32_t) * (m.n + 1));
     xlu = (int32_t *)malloc(sizeof(int32_t) * (m.n + 1));
@@ -1544,6 +1734,15 @@ static Gfx *xbpBuild(const char *filename, const Gfx *orig, const void *obj, str
          * its own flash (left drawing N64). Every gun picture of 64 or less. */
         if (gun && texs && m.tex[i] < ntexAll && texs[m.tex[i]].w <= 64 && texs[m.tex[i]].h <= 64 && !xbpArmIs(filename))
             continue;
+        /* D1013: and the flash draws Dab finds by their plane (xbpFlashDraws) */
+        if (flashDraw) {
+            uint32_t fd;
+            for (fd = 0; fd < m.ndraws && m.draws[fd].pc != m.draw[i]; fd++) {}
+            if (fd < m.ndraws && flashDraw[fd]) {
+                nflashTris++;
+                continue;
+            }
+        }
         /* D1006 A2: the arm file's pictures are the watch's edge, frame and face (0-2), the hand (3), the
          * five outfits' sleeves (4-8, Dab beanArmSleeve) and the communicator's sliver and a stray pair of
          * Boris's (9-11, dropped as Dab does) */
@@ -1559,6 +1758,10 @@ static Gfx *xbpBuild(const char *filename, const Gfx *orig, const void *obj, str
         tmi[ntri] = (int32_t)i;
         ntri++;
     }
+    if (flashDraw)
+        sysLogPrintf(LOG_NOTE, "xblaprops: %s: %d flash draws (%d triangles) left out, found by their plane (D1013)", filename, nflash,
+                     nflashTris);
+    free(flashDraw);
     /* D1002: the gold guns' tint, on the gun's pictures (not the hand: the
      * one 512x511 picture, Dab ge-bean.md) */
     pickupTint = !gun && filename && !strcmp(filename, "PchrgoldenZ");
@@ -1722,7 +1925,8 @@ static Gfx *xbpBuild(const char *filename, const Gfx *orig, const void *obj, str
             if (tp && so && sx && obj)
                 xbpGunParts(obj, filename, &m, tris, tmi, ntri, tp, &P, &e->clearpart);
         } else if (bodymtx >= 0 && tp && so && sx && obj)
-            xbpFindParts(obj, bodymtx, &m, &P);
+            xbpFindParts(obj, bodymtx, &m, &P,
+                         !strcmp(filename, "Pdoor_eyelidZ") || !strcmp(filename, "Pdoor_irisZ"));   /* D1013 */
         for (i = 0; P.n && !gun && i < (uint32_t)ntri; i++) {
             const int16_t *bn = m.bone[tmi[i]];
             int pv[3], v;

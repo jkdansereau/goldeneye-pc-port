@@ -60,6 +60,9 @@ extern char *getenv(const char *name);
 extern int snprintf(char *str, size_t size, const char *format, ...);
 extern float sqrtf(float);
 extern float fabsf(float);
+extern double sqrt(double);
+extern double fabs(double);
+extern float fabsf(float);
 extern void obLoadBGFileBytesAtOffset(u8 *bgname, u8 *target, s32 offset, s32 len);
 extern s32 lvlGetCurrentStageToLoad(void);
 
@@ -950,6 +953,93 @@ static int build(int row, u8 *bgname)
     for (i = 0; waterPic && i < (int32_t)m.n; i++)
         if (m.water[i] && m.tex[i] >= 0 && m.tex[i] < ntex)
             waterPic[m.tex[i]] = 1;
+    /* D1013: Caverns' water. Its release level has no stride-36 water buffer (Dam's reservoir does), so no picture was
+     * flagged and GoldenEye's moving water (1508) never reached the HD lake. The lake is the picture that is wholly
+     * level and made of a few huge triangles: on Caverns picture 7 has 41 triangles, all horizontal, averaging 5.6
+     * million area units each, 36 times the next flat picture's (floors and ledges are hundreds of small ones). */
+    if (waterPic && s_rows[row].stage == 39) {
+        int32_t any = 0, pk, best = -1;
+        double bestAvg = 0.0;
+        for (pk = 0; pk < ntex; pk++)
+            any |= waterPic[pk];
+        for (pk = 0; !any && pk < ntex; pk++) {
+            double area = 0.0, harea = 0.0;
+            int32_t nt = 0;
+            for (i = 0; i < (int32_t)m.n; i++) {
+                float e1[3], e2[3], nn[3], a;
+                int k2;
+                if (m.tex[i] != pk)
+                    continue;
+                for (k2 = 0; k2 < 3; k2++) {
+                    e1[k2] = m.pos[i][1][k2] - m.pos[i][0][k2];
+                    e2[k2] = m.pos[i][2][k2] - m.pos[i][0][k2];
+                }
+                nn[0] = e1[1] * e2[2] - e1[2] * e2[1];
+                nn[1] = e1[2] * e2[0] - e1[0] * e2[2];
+                nn[2] = e1[0] * e2[1] - e1[1] * e2[0];
+                a = 0.5f * sqrtf(nn[0] * nn[0] + nn[1] * nn[1] + nn[2] * nn[2]);
+                nt++;
+                area += a;
+                if (a > 0.0f && fabsf(nn[1]) > 0.97f * 2.0f * a)
+                    harea += a;
+            }
+            if (nt >= 4 && harea >= 0.99 * area && area / nt > bestAvg) {
+                bestAvg = area / nt;
+                best = pk;
+            }
+        }
+        if (best >= 0 && bestAvg >= 1.0e6) {
+            waterPic[best] = 1;
+            sysLogPrintf(LOG_NOTE, "xblalevel: %s: picture %d is the lake (all level, triangles averaging %.0f): water by shape (D1013)",
+                         s_rows[row].dir, (int)best, bestAvg);
+        }
+    }
+    if (GE_ENVFLAG("GE_XBROOMLOG")) {   /* D1013: why a level has no water pictures */
+        int32_t nw = 0, nwNoPic = 0, nwOut = 0;
+        for (i = 0; i < (int32_t)m.n; i++)
+            if (m.water[i]) {
+                nw++;
+                nwNoPic += m.tex[i] < 0;
+                nwOut += m.tex[i] >= ntex;
+            }
+        sysLogPrintf(LOG_NOTE, "xblalevel: %d water triangles of %d (%d with no picture, %d past the picture count %d)", (int)nw,
+                     (int)m.n, (int)nwNoPic, (int)nwOut, (int)ntex);
+        if (GE_ENVFLAG("GE_XBPICSTATS")) {   /* per picture: where a lake would show (large, flat, level) */
+            int32_t pk;
+            for (pk = 0; pk < ntex; pk++) {
+                double area = 0.0, harea = 0.0, ysum = 0.0, y2 = 0.0;
+                int32_t nt = 0, nblend = 0, ndraw = 0;
+                for (i = 0; i < (int32_t)m.n; i++) {
+                    float e1[3], e2[3], nn[3], a;
+                    int k2;
+                    if (m.tex[i] != pk)
+                        continue;
+                    for (k2 = 0; k2 < 3; k2++) {
+                        e1[k2] = m.pos[i][1][k2] - m.pos[i][0][k2];
+                        e2[k2] = m.pos[i][2][k2] - m.pos[i][0][k2];
+                    }
+                    nn[0] = e1[1] * e2[2] - e1[2] * e2[1];
+                    nn[1] = e1[2] * e2[0] - e1[0] * e2[2];
+                    nn[2] = e1[0] * e2[1] - e1[1] * e2[0];
+                    a = 0.5f * sqrtf(nn[0] * nn[0] + nn[1] * nn[1] + nn[2] * nn[2]);
+                    nt++;
+                    nblend += m.blend[i] != 0;
+                    area += a;
+                    if (a > 0.0f && fabsf(nn[1]) > 0.97f * 2.0f * a) {
+                        const double y = (m.pos[i][0][1] + m.pos[i][1][1] + m.pos[i][2][1]) / 3.0;
+                        harea += a;
+                        ysum += y * a;
+                        y2 += y * y * a;
+                    }
+                }
+                (void)ndraw;
+                if (nt)
+                    sysLogPrintf(LOG_NOTE, "xblalevel: PICSTAT %d: %d tris (%d blended), area %.0f, horizontal %.0f at y %.0f +- %.0f", (int)pk,
+                                 (int)nt, (int)nblend, area, harea, harea > 0 ? ysum / harea : 0.0,
+                                 harea > 0 ? sqrt(fabs(y2 / harea - (ysum / harea) * (ysum / harea))) : 0.0);
+            }
+        }
+    }
     if (!s_waterGdl)
         s_waterGdl = (Gfx *)xblaArenaAlloc(sizeof(Gfx) * XLG_WATER_CMDS);
     waterBuild();

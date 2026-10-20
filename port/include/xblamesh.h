@@ -72,6 +72,7 @@ struct XbDraw {
     uint32_t vs;           /* the vertex shader record's word (0x02 +4): draws of one kind share it */
     uint8_t blend;         /* 1 = blended pass */
     uint16_t atest;        /* 0 off, else 0x100 | reference */
+    uint8_t prim;          /* D1013: the draw's primitive (4 triangle list, 13 quad list, 5 strip) */
 };
 
 /* Walk the rendergraph of an opened CAFF. uvscale divides the s16 UVs.
