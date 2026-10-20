@@ -291,6 +291,20 @@ weapon and the mod then looks as if it does nothing in game. Write the enum
 name instead of the number (`weapon ITEM_M16 { magSize 36 }`), and check the
 `modconfig: weapon 13 = ITEM_M16` lines the import prints.
 
+### If a mod is refused
+
+A mod file is untrusted input: the import and load path checks every number
+in its manifest and the shape of every file it carries before any of it
+reaches the game. A bad value, a corrupt or oversized compressed stream, a
+truncated file, a path that tries to escape the mod folder, or a text bank
+missing its terminator is refused with one line in the log naming the field
+or file and why — never a crash or a hang. `.rar` archives are refused
+outright (unpack them by hand first); a `.zip`/`.7z` with no mod inside it,
+or with more than one patch/`.z64`/mod folder, is refused with a list of what
+was found. A refused mod leaves the game running unmodded (or on the
+previous mod, for a live swap) and is not retried; fix the mod or re-import
+it to try again.
+
 ## FAQ
 
 **Is this an emulator?**

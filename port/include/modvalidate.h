@@ -47,14 +47,38 @@ int modvalidateIsTextBankName(const char *name, int *bankIdOut);
 int modvalidateTextBank(const char *name, const u8 *decBuf, u32 decSize,
                          char *why, unsigned long whyLen);
 
-/* Runs modvalidateTextBank() over every vanilla language bank the current
- * build's LnameX_lookuptable names, reading each one from the now-mapped
- * base ROM (file_resource_table[]/resource_lookup_data_array[], valid only
- * after romdataInit() -- call this after that, never before). Logs a
- * pass/fail line per bank and a final summary; returns the fail count (0 =
- * every vanilla bank validates, i.e. the checks above never reject real
- * data). Gated by GE_MODVALIDATE_SELFTEST=1 in main.c, which exits right
- * after calling this. */
+/* D1052: like modvalidateIsTextBankName(), but for a stage setup file
+ * (`setup_text_pointers[]`, src/game/chraidata.c) -- matches either the
+ * single-player name or its "Ump_" multiplayer variant. */
+int modvalidateIsSetupName(const char *name, int *stageIdOut);
+
+/* Validate a decompressed stage-setup blob against the PC layout `struct
+ * stagesetup` (bondtypes.h) and tools_pc/d88_emit.py emit: a fixed 0x50-byte
+ * header of 10 pointer-shaped fields (pathwaypoints, waypointgroups, intro,
+ * propDefs, patrolpaths, ailists, pads, boundpads, padnames, boundpadnames),
+ * each a little-endian u32 byte-offset-from-file-start in its low 4 bytes
+ * (the high 4 bytes are always zero -- the N64 4-byte field widened to an
+ * 8-byte pointer-shaped slot, D88). `padnames`/`boundpadnames` are optional
+ * (0 = absent, src/game/prop.c); every other field is used unconditionally
+ * by the level-load path. Checks: the blob holds at least the 0x50-byte
+ * header, and every non-zero field's offset lies inside the blob (< decSize).
+ * This is the header-level bound only -- it cannot also prove each list ends
+ * before the file's end, because that needs walking each list's own record
+ * count, which (like the model node walk, D1052 Limits) is a bigger check
+ * than this hook's budget covered. Returns 1 (ok) or 0 with a reason in why.
+ */
+int modvalidateSetupFile(const char *name, const u8 *decBuf, u32 decSize,
+                          char *why, unsigned long whyLen);
+
+/* Runs modvalidateTextBank()/modvalidateSetupFile() over every vanilla
+ * language bank / stage setup file the current build names, reading each
+ * one from the now-mapped base ROM (file_resource_table[]/
+ * resource_lookup_data_array[], valid only after romdataInit() -- call this
+ * after that, never before). Logs a pass/fail line per file and a final
+ * summary; returns the fail count (0 = every vanilla file validates, i.e.
+ * the checks above never reject real data). Gated by
+ * GE_MODVALIDATE_SELFTEST=1 in main.c, which exits right after calling
+ * this. */
 int modvalidateSelftest(void);
 
 #endif /* MODVALIDATE_H */

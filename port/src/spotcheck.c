@@ -136,7 +136,13 @@ static const char *propModelName(const PropRecord *p, float *radius)
     case PROP_TYPE_DOOR:
     case PROP_TYPE_WEAPON: {
         const ObjectRecord *o = p->obj;
-        if (!o)
+        /* D1052: like the m/m->obj check below -- a prop not yet (or no
+         * longer) fully instantiated can hold a small raw offset here
+         * instead of a real pointer (seen as a crash at a near-null fault
+         * address when the stage's props are stale, e.g. the attract-loop
+         * cast roll after a demo/level leaves g_CurrentPlayer set but
+         * g_Props pointing at torn-down data). */
+        if (!o || (unsigned long)(size_t)o < 0x100000UL)
             return NULL;
         m = o->model;
         if (p->type != PROP_TYPE_WEAPON && PitemZ_entries && o->obj >= 0 && o->obj < g_PitemZCount)
@@ -145,7 +151,7 @@ static const char *propModelName(const PropRecord *p, float *radius)
     }
     case PROP_TYPE_CHR: {
         const ChrRecord *c = p->chr;
-        if (!c)
+        if (!c || (unsigned long)(size_t)c < 0x100000UL)
             return NULL;
         m = c->model;
         if (c_item_entries && c->bodynum >= 0)
@@ -165,11 +171,17 @@ static void spotPropDump(const char *path)
 {
     FILE *f = fopen(path, "w");
     int i, n = 0;
+    s32 max = g_MaxProps;
     if (!f) {
         sysLogPrintf(LOG_WARNING, "spotcheck: cannot write GE_PROPDUMP '%s'", path);
         return;
     }
-    for (i = 0; i < g_MaxProps; i++) {
+    /* D1052: g_Props[] is a fixed-size array (PORT_PROPS_CEIL), never NULL,
+     * but g_MaxProps is not otherwise bound-checked against it here; clamp
+     * defensively so a corrupted count can't walk off the array. */
+    if (max < 0 || max > PORT_PROPS_CEIL)
+        max = PORT_PROPS_CEIL;
+    for (i = 0; i < max; i++) {
         const PropRecord *p = &g_Props[i];
         static const char *const kType[] = { "nul", "obj", "door", "chr", "weapon" };
         const char *name;

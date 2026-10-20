@@ -25,6 +25,12 @@ extern int   snprintf(char *str, size_t maxsize, const char *format, ...);
  * fires regardless of which column this build compiled live. */
 extern void *LnameX_lookuptable[45][2];
 
+/* D1052: src/game/chraidata.c's per-level setup filename table
+ * (chrai.h, pulled in above, also brings in bondconstants.h's LEVELID_MAX --
+ * the same enum bound prop.c checks against before indexing the table,
+ * `stageId <= LEVELID_MAX + 1`). */
+#include "game/chrai.h"
+
 /* port/src/rommod.c's own extern-declaration pattern for the compiled
  * per-region file table (src/game/ob.c, assets/obseg/file_resource_table.inc.c).
  * Only used here by modvalidateSelftest(), after romdataInit() has repointed
@@ -123,6 +129,79 @@ int modvalidateTextBank(const char *name, const u8 *decBuf, u32 decSize,
     return 1;
 }
 
+/* D1052: tools_pc/d88_emit.py's header spec -- 10 pointer-shaped fields,
+ * 8 bytes each (the N64's 4-byte offset widened to a PC pointer-sized
+ * slot, high 4 bytes always zero), low 4 bytes a little-endian byte offset
+ * from the start of the (RZ-decompressed) file. Order matches `struct
+ * stagesetup` (bondtypes.h) exactly. */
+#define MODVALIDATE_SETUP_HEADER 0x50u
+#define MODVALIDATE_SETUP_NFIELDS 10
+
+static const char *const kModvalidateSetupFields[MODVALIDATE_SETUP_NFIELDS] = {
+    "pathwaypoints", "waypointgroups", "intro", "propDefs", "patrolpaths",
+    "ailists", "pads", "boundpads", "padnames", "boundpadnames"
+};
+
+int modvalidateIsSetupName(const char *name, int *stageIdOut)
+{
+    const char *bn = modvalidateBasename(name);
+    int i;
+
+    for (i = 0; i <= LEVELID_MAX + 1; i++) {
+        const char *n = setup_text_pointers[i];
+        if (!n)
+            continue;
+        /* SP: the table's own name ("UsetupXXXZ"). MP: "U" + "mp_" + the
+         * table entry with its leading 'U' dropped ("Ump_setupXXXZ"),
+         * src/game/prop.c's strResource assembly. */
+        if (!strcmp(bn, n) ||
+            (!strncmp(bn, "Ump_", 4) && !strcmp(bn + 4, n + 1))) {
+            if (stageIdOut)
+                *stageIdOut = i;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static u32 modvalidateSetupFieldOffset(const u8 *blob, int i)
+{
+    return (u32)blob[8 * i] | ((u32)blob[8 * i + 1] << 8) |
+           ((u32)blob[8 * i + 2] << 16) | ((u32)blob[8 * i + 3] << 24);
+}
+
+int modvalidateSetupFile(const char *name, const u8 *decBuf, u32 decSize,
+                          char *why, unsigned long whyLen)
+{
+    int i;
+
+    (void)name; /* kept for the same reason as modvalidateTextBank's */
+
+    if (decSize < MODVALIDATE_SETUP_HEADER) {
+        snprintf(why, whyLen, "is %u bytes, too short for the %u-byte setup header",
+                 decSize, MODVALIDATE_SETUP_HEADER);
+        return 0;
+    }
+    for (i = 0; i < MODVALIDATE_SETUP_NFIELDS; i++) {
+        u32 off = modvalidateSetupFieldOffset(decBuf, i);
+        /* padnames/boundpadnames: 0 = absent (src/game/prop.c checks this
+         * before using either). Every other field is used unconditionally,
+         * but a mod's own (possibly stripped-down) setup is not required to
+         * use every field either -- 0 is accepted everywhere, same as the
+         * game's own `if (local_stage->padnames != 0)` pattern applies to
+         * its own optional pair; a non-zero value is the only thing that
+         * has to land inside the file. */
+        if (off == 0)
+            continue;
+        if (off >= decSize) {
+            snprintf(why, whyLen, "field %s offset 0x%x is past the file's 0x%x bytes",
+                     kModvalidateSetupFields[i], off, decSize);
+            return 0;
+        }
+    }
+    return 1;
+}
+
 int modvalidateSelftest(void)
 {
     int b, c, fails = 0, checked = 0;
@@ -187,6 +266,24 @@ int modvalidateSelftest(void)
             }
         }
     }
+
+    /* D1052: no in-game selftest for modvalidateSetupFile(). The bank
+     * selftest above gets each vanilla file's real compressed size from
+     * "gap to the next file_resource_table entry's hw_address", which only
+     * holds when the table happens to list that file's successor
+     * contiguously in ROM -- true for every language bank (88/88 passed
+     * above), false for at least one setup file tried here (UsetupsevbunkerZ:
+     * gap-derived size 6704 vs the asset manifest's true 7125, a truncated
+     * RZ stream that decompresses to the wrong bytes from byte 0). Nothing
+     * at this hook point (before obInit() fills resource_lookup_data_array[]
+     * .rom_size) gives the real size any other way -- the same "nothing to
+     * compare against is mapped yet" shape as D65, for size instead of
+     * hw_address. modvalidateSetupFile() itself was checked by hand instead:
+     * decompressing UsetupsevbunkerZ straight from data/pccg-ntsc-final/
+     * pccg.bin at its manifest.csv offset/size (zlib, raw deflate, skip the
+     * 2-byte RZ magic) gives a 47540-byte blob whose 10 header fields (0xa3c0,
+     * 0xa034, 0x9c24, 0x28b0, 0xa9c8, 0xaf50, 0x50, 0x1780, 0xa810, 0xa0f4)
+     * are all well inside the file, which modvalidateSetupFile() accepts. */
     sysLogPrintf(LOG_INFO, "modvalidate: selftest done: %d checked, %d failed", checked, fails);
     return fails;
 }

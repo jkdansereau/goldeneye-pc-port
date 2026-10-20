@@ -1659,12 +1659,15 @@ static int rommodCheckRow(const char *what, int idx, const char *name, const u8 
 {
     u32 out = size;
     const char *why = "";
-    /* D1050: a text-bank row needs its decompressed bytes kept (not just
-     * checked and discarded, as rzCheckStream does) so modvalidateTextBank
-     * can walk the offset table below. NULL for every other row class, and
-     * for a raw (non-RZ) bank, which validates straight out of `buf`. */
+    /* D1050/D1052: a text-bank or setup-file row needs its decompressed
+     * bytes kept (not just checked and discarded, as rzCheckStream does) so
+     * modvalidateTextBank()/modvalidateSetupFile() can walk its content
+     * below. NULL for every other row class, and for a raw (non-RZ) file,
+     * which validates straight out of `buf`. */
     u8 *bankBuf = NULL;
     int isTextBank = modvalidateIsTextBankName(name, NULL);
+    int isSetupFile = modvalidateIsSetupName(name, NULL);
+    int needsKeptBytes = isTextBank || isSetupFile;
     /* The briefing loader (front.c, load_briefing_text_for_stage) reads a
      * Ubrief*Z file into a fixed 0x200-byte buffer, in place: a larger
      * compressed file would be DMA'd to before the buffer (ob.c
@@ -1675,7 +1678,7 @@ static int rommodCheckRow(const char *what, int idx, const char *name, const u8 
         return 0;
     }
     if (size >= 2 && buf[0] == 0x11 && buf[1] == 0x72) {
-        if (isTextBank) {
+        if (needsKeptBytes) {
             bankBuf = (u8 *)malloc(ROMMOD_MAX_INFLATE);
             if (!bankBuf || !rzInflateToBuffer(buf, size, bankBuf, ROMMOD_MAX_INFLATE, &out, &why)) {
                 sysLogPrintf(LOG_ERROR, "rommod: %s[%d] (%s) refused: compressed stream %s "
@@ -1702,6 +1705,17 @@ static int rommodCheckRow(const char *what, int idx, const char *name, const u8 
         u32 tbSize = bankBuf ? out : size;
         if (!modvalidateTextBank(name, tbBuf, tbSize, reason, sizeof(reason))) {
             sysLogPrintf(LOG_ERROR, "rommod: %s[%d] (%s) refused: text bank %s",
+                         what, idx, name, reason);
+            free(bankBuf);
+            return 0;
+        }
+    }
+    if (isSetupFile) {
+        char reason[256];
+        const u8 *sfBuf = bankBuf ? bankBuf : buf;
+        u32 sfSize = bankBuf ? out : size;
+        if (!modvalidateSetupFile(name, sfBuf, sfSize, reason, sizeof(reason))) {
+            sysLogPrintf(LOG_ERROR, "rommod: %s[%d] (%s) refused: setup file %s",
                          what, idx, name, reason);
             free(bankBuf);
             return 0;
