@@ -1600,6 +1600,16 @@ void videoPumpEvents(void)
             moddropHandleDropText(ev.drop.file);
             SDL_free(ev.drop.file);
             break;
+#if SDL_VERSION_ATLEAST(2, 0, 14)
+        case SDL_CONTROLLERSENSORUPDATE:   /* D1048: every gyro report, integrated per pad */
+            if (ev.csensor.sensor == SDL_SENSOR_GYRO)
+#if SDL_VERSION_ATLEAST(2, 26, 0)
+                inputGyroEvent(ev.csensor.which, ev.csensor.data, ev.csensor.timestamp_us);
+#else
+                inputGyroEvent(ev.csensor.which, ev.csensor.data, 0);
+#endif
+            break;
+#endif
         case SDL_AUDIODEVICEREMOVED:
             /* D470: an open output device vanished; audio.c falls back to default. */
             if (!ev.adevice.iscapture) audioNotifyDeviceRemoved(ev.adevice.which);

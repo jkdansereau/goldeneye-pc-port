@@ -128,6 +128,9 @@ void inputRequestRescan(void);   /* D450: from either SDL event pump; consumed b
  * GE_GYROFAKE is set); the F10 gyro rows are shown only then. Calibrate asks
  * every slot to average ~2 s of still readings into its bias. */
 int  inputGyroAvailable(void);
+/* One SDL gyro report (main-thread event pump): rate in rad/s, the sensor's
+ * own timestamp in us (0 if not supplied). */
+void inputGyroEvent(int instanceId, const float *rate, unsigned long long tsUs);
 void inputGyroCalibrate(void);
 int  inputGyroCalibrating(void);
 

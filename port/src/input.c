@@ -4011,8 +4011,8 @@ static int padDirectCompute(int dx, int dy)
  * of Harkinian does: yaw = pad Y, pitch = pad X.
  * ------------------------------------------------------------------------ */
 #define GYRO_RAD2DEG        57.29577951308232
-#define GYRO_STILL_DPS      2.0     /* |rate - bias| under this counts as "still" */
-#define GYRO_STILL_SEC      0.5     /* still this long before the bias estimate runs */
+#define GYRO_STILL_DPS      1.0     /* |rate - bias| under this counts as "still" (a held pad's tremor is above it) */
+#define GYRO_STILL_SEC      1.0     /* still this long before the bias estimate runs (a slow aim must not be absorbed) */
 #define GYRO_BIAS_TAU       2.0     /* slow average time constant, s */
 #define GYRO_CALIB_SEC      2.0     /* F10 Calibrate: hold still this long */
 #define GYRO_DT_MAX         0.05    /* clamp one poll's dt (a stalled poll must not jump the view) */
@@ -4028,9 +4028,78 @@ struct gyroSeat {
     int    calN;
     int    togOn;              /* mode 3: 1 = toggled on (the mode starts off) */
     int    togglePrev;
+    int    evSeen;             /* this pad has delivered SDL sensor events */
 };
 static struct gyroSeat s_gy[4];
 static int s_gyCalReq;         /* F10 Calibrate pressed: bit per slot, cleared as each slot starts */
+
+/* Every SDL gyro report, integrated as it arrives (the main thread pumps the
+ * events, video.c; the poll thread takes the sum). A pad reports at 250 Hz or
+ * more, so reading only the latest rate once per poll aliases hand tremor
+ * into the step: the maintainer's DualSense test saw a jittery crosshair.
+ * Slots are keyed by joystick instance id (id & 7; a clash resets the slot). */
+#define GYRO_EV_SLOTS 8
+static SDL_SpinLock s_gyEvLock;
+static struct gyroEvAcc {
+    int    used;
+    SDL_JoystickID id;
+    unsigned long long lastUs; /* sensor timestamp of the previous report (0 = none / not supplied) */
+    double ang[3];             /* rad integrated since the last take */
+    double secs;               /* sensor time covered by ang */
+    double sum[3];             /* rate sum, rad/s (mean for bias and stillness) */
+    int    n;
+} s_gyEv[GYRO_EV_SLOTS];
+
+static struct gyroEvAcc *gyroEvSlot(SDL_JoystickID id)   /* s_gyEvLock held */
+{
+    struct gyroEvAcc *a = &s_gyEv[(unsigned)id & (GYRO_EV_SLOTS - 1)];
+    if (!a->used || a->id != id) {
+        memset(a, 0, sizeof *a);
+        a->used = 1;
+        a->id = id;
+    }
+    return a;
+}
+
+void inputGyroEvent(int instanceId, const float *rate, unsigned long long tsUs)
+{
+    if (gyroMode == 0) return;
+    SDL_AtomicLock(&s_gyEvLock);
+    struct gyroEvAcc *a = gyroEvSlot((SDL_JoystickID)instanceId);
+    if (tsUs && a->lastUs && tsUs > a->lastUs) {
+        double dt = (double)(tsUs - a->lastUs) * 1e-6;
+        if (dt > GYRO_DT_MAX) dt = GYRO_DT_MAX;
+        for (int i = 0; i < 3; i++) a->ang[i] += rate[i] * dt;
+        a->secs += dt;
+    }
+    a->lastUs = tsUs;
+    for (int i = 0; i < 3; i++) a->sum[i] += rate[i];
+    a->n++;
+    SDL_AtomicUnlock(&s_gyEvLock);
+}
+
+/* Take the reports since the last call: mean rate, integrated angle and the
+ * sensor time it covers (0 when the backend gives no timestamps). Returns the
+ * report count. */
+static int gyroTakeEvents(SDL_JoystickID id, double w[3], double ang[3], double *secs)
+{
+    int n = 0;
+    SDL_AtomicLock(&s_gyEvLock);
+    struct gyroEvAcc *a = gyroEvSlot(id);
+    if (a->n > 0) {
+        n = a->n;
+        for (int i = 0; i < 3; i++) {
+            w[i] = a->sum[i] / n;
+            ang[i] = a->ang[i];
+            a->sum[i] = a->ang[i] = 0.0;
+        }
+        *secs = a->secs;
+        a->secs = 0.0;
+        a->n = 0;
+    }
+    SDL_AtomicUnlock(&s_gyEvLock);
+    return n;
+}
 
 /* Settings (ini keys registered in inputRegisterConfig). */
 static int gyroMode       = 0;     /* 0 Off, 1 Always, 2 While aiming, 3 Toggle */
@@ -4097,7 +4166,9 @@ int  inputGyroCalibrating(void)
 static int gyroSample(int idx, SDL_GameController *pad, double *yawDeg, double *pitchDeg)
 {
     struct gyroSeat *g;
-    double w[3] = { 0.0, 0.0, 0.0 };
+    double w[3] = { 0.0, 0.0, 0.0 };     /* mean rate this poll, rad/s */
+    double ang[3] = { 0.0, 0.0, 0.0 };   /* rotation this poll, rad */
+    double secs = 0.0;                   /* sensor time ang covers (0 = derive from w and dt) */
     int src = 0;
 
     if (gyroMode == 0 || idx < 0 || idx > 3) return 0;
@@ -4119,14 +4190,26 @@ static int gyroSample(int idx, SDL_GameController *pad, double *yawDeg, double *
             g->pad = pad;
             g->lastT = 0;
             g->stillT = 0.0;
+            g->evSeen = 0;
             sysLogPrintf(LOG_NOTE, "input: gyro %s on slot %d '%s'", g->on ? "enabled" : "FAILED to enable",
                          idx, SDL_GameControllerName(pad));
         }
         if (g->on) {
-            float fw[3];
-            if (SDL_GameControllerGetSensorData(pad, SDL_SENSOR_GYRO, fw, 3) == 0) {
-                w[0] = fw[0]; w[1] = fw[1]; w[2] = fw[2];
+            SDL_JoystickID jid = SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(pad));
+            if (gyroTakeEvents(jid, w, ang, &secs) > 0) {
+                g->evSeen = 1;
                 src = 1;
+            } else if (g->evSeen) {
+                /* No report since the last poll: no motion, and no "still" sample for the bias. */
+                g->lastT = SDL_GetPerformanceCounter();
+                return 0;
+            } else {
+                /* No events from this backend (yet): the latest rate, as before. */
+                float fw[3];
+                if (SDL_GameControllerGetSensorData(pad, SDL_SENSOR_GYRO, fw, 3) == 0) {
+                    w[0] = fw[0]; w[1] = fw[1]; w[2] = fw[2];
+                    src = 1;
+                }
             }
         }
     }
@@ -4140,6 +4223,12 @@ static int gyroSample(int idx, SDL_GameController *pad, double *yawDeg, double *
     g->lastT = now;
     if (dt <= 0.0) return 0;
     if (dt > GYRO_DT_MAX) dt = GYRO_DT_MAX;
+    /* Without sensor timestamps (fake, the latest-rate fallback, or a backend
+     * that supplies none) the step is the mean rate over the poll. */
+    if (secs <= 0.0) {
+        for (int i = 0; i < 3; i++) ang[i] = w[i] * dt;
+        secs = dt;
+    }
 
     /* Bias: F10 Calibrate (hold still), else a slow average while still. */
     if (s_gyCalReq & (1 << idx)) {
@@ -4191,11 +4280,20 @@ static int gyroSample(int idx, SDL_GameController *pad, double *yawDeg, double *
         if (!p || !p->insightaimmode) return 0;
     }
 
+    /* This poll's rotation in degrees, bias removed. Yaw space: pad Y = yaw
+     * (+Y is left), pad X = pitch. */
+    double yaw   = -(ang[1] - g->bias[1] * secs) * GYRO_RAD2DEG;
+    double pitch =  (ang[0] - g->bias[0] * secs) * GYRO_RAD2DEG;
+    /* Soft deadzone ("tightening"): below the threshold rate the step scales
+     * down with the rate instead of cutting to zero, so a slow aim that hovers
+     * around the threshold does not flip between stop and full speed. */
     double dz = (double)gyroDeadzone;
-    double yaw = -c[1], pitch = c[0];   /* Yaw space: pad Y = yaw (+Y is left), pad X = pitch */
-    if (fabs(yaw) < dz) yaw = 0.0;
-    if (fabs(pitch) < dz) pitch = 0.0;
-    double k = (gyroSens / 100.0) * dt;
+    double rate = sqrt(c[0] * c[0] + c[1] * c[1]);
+    if (dz > 0.0 && rate < dz) {
+        yaw *= rate / dz;
+        pitch *= rate / dz;
+    }
+    double k = gyroSens / 100.0;
     *yawDeg = yaw * k;
     *pitchDeg = (gyroInvertY ? -pitch : pitch) * k;
     return 1;
