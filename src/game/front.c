@@ -6826,6 +6826,16 @@ void load_briefing_text_for_stage(void)
     Gfx *temp_s0;
     s32 argg;
 
+#ifdef PORT
+    {
+        /* D1043: a files-only mod picked in F10 from the menus applies here,
+         * before this briefing reads its files, rather than at the next stage
+         * load (the mission start). Inert unless a swap is pending. */
+        extern void rommodSwapApply(void);
+        rommodSwapApply();
+    }
+#endif
+
     // what is this
 #ifdef PORT
     /* File-select folders (M-201): past the PC wallet model's 0x17000

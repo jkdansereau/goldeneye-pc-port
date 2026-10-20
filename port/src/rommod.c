@@ -1293,7 +1293,9 @@ const char *rommodSwapTag(void)
     return s_swapVerdict ? "(next stage)" : "(restart)";
 }
 
-/* Called at the top of lvlStageLoad (#ifdef PORT): inert unless a swap is pending. */
+/* Called at the top of lvlStageLoad and of the front end's
+ * load_briefing_text_for_stage (D1043), both #ifdef PORT and on the game
+ * thread: inert unless a swap is pending. */
 void rommodSwapApply(void)
 {
     const char *why = "";
@@ -1319,7 +1321,7 @@ void rommodSwapApply(void)
         s_swapVerdict = 0;
         return;
     }
-    sysLogPrintf(LOG_INFO, "rommod: live swap '%s' -> '%s' at stage load",
+    sysLogPrintf(LOG_INFO, "rommod: live swap '%s' -> '%s' (stage load or briefing, D1043)",
                  old[0] ? old : "(none)", s_swapName[0] ? s_swapName : "(none)");
     {
         char want[64];
