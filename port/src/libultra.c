@@ -1134,9 +1134,13 @@ static void piServiceDma(s32 direction, u32 srcPA, void *dstVA, u32 size)
          * w*h capped at 0x2000 by texInflateNonZlib before the switch), so
          * anything that passes here decodes to junk pixels, not a hang. */
         {
-            extern unsigned int rommodTotalSize(void);
+            /* D1042: only a mod that ships its own texture table can produce a
+             * garbage texnum; a files-only mod keeps vanilla's table, and this
+             * heuristic rejects some real vanilla textures (it zero-filled the
+             * font and level textures under such a mod). */
+            extern unsigned int rommodTextureCount(void);
             extern u8 _imagesSegmentRomStart, _imagesSegmentRomEnd;
-            if (rommodTotalSize() != 0 && size <= 0xFC8 &&
+            if (rommodTextureCount() != 0 && size <= 0xFC8 &&
                 srcPA >= (unsigned int)(uintptr_t)&_imagesSegmentRomStart &&
                 srcPA <  (unsigned int)(uintptr_t)&_imagesSegmentRomEnd) {
                 const u8 *buf = (const u8 *)dstVA;

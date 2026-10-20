@@ -550,6 +550,7 @@ D1030,PARTIAL,D984's five open TND64 items re-checked:,"PARTIAL 2026-10-20 (item
 D1031,?,LLM spot-check harness:,DONE 2026-10-20; 3-region builds clean
 D1040,CLOSED,"TND64 intro Bond models look wrong (tiny/offset gun-barrel Bond, small body with exploding polygons on the cast pan):",CLOSED 2026-10-20 as a known limitation (option 2):
 D1041,OPEN,Mod-loader live swap:,BUILT + VERIFIED 2026-10-20 on feat/m1-live-swap (swap in/out frame-identical to a --mod boot; GF64 briefing frames identical to main; by-eye + Dam gate owed)
+D1042,FIXED,"A files-only mod blanked vanilla textures (font, level, models):",FIXED 2026-10-20 (maintainer by-eye found it in the D1041 live-swap test)
 D630,FIXED,HD-pack stutter in Dam:,FIXED 2026-10-10 (feat/texpack-perf):
 D631,FIXED,HD-pack picture join:,BUILT 2026-10-10 (feat/texpack-perf):
 D634,OPEN,Title-screen attract demo plays 2-3x too fast:,"FIX BUILT 2026-10-10, re-applied onto main 2026-10-18 (Rule 2 approved, D155 class); maintainer check vs 1964 owed"
