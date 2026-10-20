@@ -526,6 +526,16 @@ list(APPEND LIBS "${EXTRA_LIBRARIES}")
 # Port layer (shims + software RSP).
 file(GLOB_RECURSE SRC_PORT      "${CMAKE_SOURCE_DIR}/port/src/*.c")
 file(GLOB_RECURSE SRC_PORT_CXX  "${CMAKE_SOURCE_DIR}/port/src/*.cpp")
+# E1: the LZMA SDK (Igor Pavlov, public domain; port/src/external/lzma, as it came) that reads the XBLA release's .7z.
+# Built as a library of its own with the host headers only: the repo's N64 stubs (include/stddef.h, stdlib.h) shadow
+# the host ones for every port source, and nothing in the SDK should be edited to fit them.
+file(GLOB SRC_LZMA "${CMAKE_SOURCE_DIR}/port/src/external/lzma/*.c")
+list(FILTER SRC_PORT EXCLUDE REGEX "/external/lzma/")
+add_library(xbla_lzma STATIC ${SRC_LZMA})
+set_target_properties(xbla_lzma PROPERTIES INCLUDE_DIRECTORIES "")
+# (only the generated versioninfo.h dir, which the global flags force-include and which shadows nothing)
+target_include_directories(xbla_lzma PRIVATE "${CMAKE_BINARY_DIR}/port/include")
+list(APPEND LIBS xbla_lzma)
 # D973: our own C must declare what it calls. An implicit declaration is
 # int-returning, which silently truncates a pointer or u8/bool return on
 # 64-bit; the global -Wno-error above exists only for the decomp's files.

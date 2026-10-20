@@ -31,6 +31,7 @@
 #include "xbla.h"
 #include "xblaprops.h"
 #include "xblacaff.h"
+#include "xblaarchive.h"
 
 /* The N64 include/stdlib.h shadows the host one here (see pngread.c). */
 extern void *malloc(size_t size);
@@ -197,6 +198,11 @@ static int dumpAt(const char *base)
     return 0;
 }
 
+/* E1: .7z archives met while searching, to be looked into when no folder holds the dump */
+#define XB_MAXARCHIVES 8
+static char g_archive7z[XB_MAXARCHIVES][760];
+static int g_nArchive7z;
+
 /* Search base and up to two directory levels below it. */
 static int findDump(const char *base, int depth, int *archives)
 {
@@ -213,11 +219,13 @@ static int findDump(const char *base, int depth, int *archives)
         if (fn[0] == '.')
             continue;
         dot = strrchr(fn, '.');
+        snprintf(sub, sizeof(sub), "%s/%s", base, fn);
         if (dot && (!strcmp(dot, ".7z") || !strcmp(dot, ".zip") || !strcmp(dot, ".rar") || !strcmp(dot, ".gz")))
             (*archives)++;
+        if (dot && !strcmp(dot, ".7z") && g_nArchive7z < XB_MAXARCHIVES)   /* E1: looked into once the folders fail */
+            snprintf(g_archive7z[g_nArchive7z++], sizeof(g_archive7z[0]), "%s", sub);
         if (depth >= 2)
             continue;
-        snprintf(sub, sizeof(sub), "%s/%s", base, fn);
         if (isDir(sub) && findDump(sub, depth + 1, archives)) {
             closedir(d);
             return 1;
@@ -424,10 +432,81 @@ static void convertPath(int pi, int r0, int r1, struct XbStats *st)
     xbcaffFree(&c);
 }
 
+/* E1: the part of the release the HD layer and the importer read - files/new and files/original (not the hit
+ * files), and default.xex, whose environment table the release fog reads. */
+static int wantEntry(const char *name, void *arg)
+{
+    char lower[600];
+    size_t i;
+    (void)arg;
+    for (i = 0; name[i] && i + 1 < sizeof(lower); i++)
+        lower[i] = name[i] == '\\' ? '/' : (name[i] >= 'A' && name[i] <= 'Z' ? (char)(name[i] + 32) : name[i]);
+    lower[i] = 0;
+    if (strstr(lower, "_hits/"))
+        return 0;
+    return strstr(lower, "files/new/") != NULL || strstr(lower, "files/original/") != NULL || strstr(lower, "default.xex") != NULL;
+}
+
+/* E1 (Dab gebean.c:1856-1930, the same shape): unpack the release's .7z once into data/xbla-cache/<name>/ and find the
+ * dump there, so every loader reads the ordinary folder it always did. A marker stamped with the archive's size and
+ * time says the cache is current; a changed archive unpacks again. The first start reads the whole archive (it is one
+ * solid block, decoded in order; minutes for the 740MB release), later starts do not touch it. */
+static int unpackAndFind(const char *archive)
+{
+    char cache[420], marker[460], want[160], have[160], name[200];
+    const char *base = strrchr(archive, '/'), *bs = strrchr(archive, '\\'), *dot;
+    struct stat st;
+    FILE *f;
+    int dummy = 0, written;
+    clock_t t0;
+
+    if (bs && (!base || bs > base))
+        base = bs;
+    base = base ? base + 1 : archive;
+    snprintf(name, sizeof(name), "%s", base);
+    dot = strrchr(name, '.');
+    if (dot)
+        name[dot - name] = 0;
+    if (stat(archive, &st) != 0)
+        return 0;
+    snprintf(cache, sizeof(cache), "data/xbla-cache/%s", name);
+    snprintf(marker, sizeof(marker), "%s/.unpacked", cache);
+    snprintf(want, sizeof(want), "xbla-unpack 1 size=%lld mtime=%lld", (long long)st.st_size, (long long)st.st_mtime);
+    have[0] = 0;
+    f = fopen(marker, "rb");
+    if (f) {
+        size_t n = fread(have, 1, sizeof(have) - 1, f);
+        have[n] = 0;
+        fclose(f);
+        while (n && (have[n - 1] == '\n' || have[n - 1] == '\r'))
+            have[--n] = 0;
+    }
+    if (!strcmp(have, want) && findDump(cache, 0, &dummy)) {
+        sysLogPrintf(LOG_INFO, "xbla: '%s' already unpacked in '%s'", archive, cache);
+        return 1;
+    }
+    sysLogPrintf(LOG_INFO, "xbla: unpacking '%s' into '%s' (first start only; the archive is read once, in order)", archive, cache);
+    remove(marker);
+    t0 = clock();
+    written = xblaArchiveExtractMatching(archive, cache, wantEntry, NULL);
+    if (written <= 0) {
+        sysLogPrintf(LOG_WARNING, "xbla: could not unpack '%s' (%d files written)", archive, written);
+        return 0;
+    }
+    sysLogPrintf(LOG_INFO, "xbla: unpacked %d files from '%s' in %d s", written, archive, (int)((clock() - t0) / CLOCKS_PER_SEC));
+    f = fopen(marker, "wb");
+    if (f) {
+        fprintf(f, "%s\n", want);
+        fclose(f);
+    }
+    dummy = 0;
+    return findDump(cache, 0, &dummy);
+}
+
 void xblaInit(void)
 {
     struct PackProbe pp;
-    int archives = 0, found = 0, missing = 0, importer;
+    int archives = 0, found = 0, missing = 0, importer, ai;
     uint64_t sig;
     char want[160], have[160];
     FILE *f;
@@ -465,7 +544,9 @@ void xblaInit(void)
 
     /* Mod.XblaDump names the folder outright (the Bean folder or its files/);
      * a wrong path falls back to the added-content/ search. */
-    if (cfgXblaDump[0]) {
+    if (cfgXblaDump[0] && xblaArchiveIsSupported(cfgXblaDump))   /* E1: the release's .7z itself */
+        found = unpackAndFind(cfgXblaDump);
+    else if (cfgXblaDump[0]) {
         found = dumpAt(cfgXblaDump);
         if (!found)
             sysLogPrintf(LOG_WARNING, "xbla: Mod.XblaDump '%s' holds no files/new + files/original; searching '%s'",
@@ -473,12 +554,15 @@ void xblaInit(void)
     }
     if (!found)
         found = findDump(g_added, 0, &archives);
+    for (ai = 0; !found && ai < g_nArchive7z; ai++)   /* E1: an archive that holds the release */
+        if (xblaArchiveFindEntry(g_archive7z[ai], "files/new/char/"))
+            found = unpackAndFind(g_archive7z[ai]);
     if (!found) {
         if (!strcmp(pp.val, XB_PACK))
             sysLogPrintf(LOG_WARNING, "xbla: Video.TexturePack=xbla but no XBLA dump (files/new + files/original) found in '%s'%s",
                          g_added, archives ? "; archives found there must be unpacked first" : "");
         else if (archives)
-            sysLogPrintf(LOG_INFO, "xbla: archive(s) in '%s' are not read; unpack them first", g_added);
+            sysLogPrintf(LOG_INFO, "xbla: archive(s) in '%s' hold no GoldenEye release (.zip / .rar are not read; unpack them first)", g_added);
         else
             sysLogPrintf(LOG_INFO, "xbla: no XBLA dump in '%s'%s%s%s (Mod.XblaDump names one elsewhere)", g_added,
                          cfgXblaDump[0] ? "; Mod.XblaDump '" : "", cfgXblaDump, cfgXblaDump[0] ? "' neither" : "");
