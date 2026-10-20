@@ -36,6 +36,18 @@ static int s_from, s_frames, s_logged, s_room = -1;
  * camera: with GE_CAMVIEW set, the camera is the placed one. */
 void portCamViewTick(void)
 {
+    {   /* D1031: GE_SHOTLIST drives the camera view by view (spotcheck.c) */
+        extern int portSpotTick(float eye[3], float at[3], int *room);
+        static int s_spot;
+        if (portSpotTick(s_eye, s_at, &s_room)) {
+            s_spot = 1;
+            s_on = 1;
+            s_from = 0;
+            s_frames = 1;
+            s_parsed = 1;
+        } else if (s_spot)
+            return;
+    }
     if (!s_parsed) {
         const char *e = getenv("GE_CAMVIEW");
         s_parsed = 1;

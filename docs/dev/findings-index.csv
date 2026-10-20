@@ -545,6 +545,7 @@ D1016,OPEN,B1: the neck under a head GoldenEye grafts on:,DONE in code 2026-10-2
 D1017,OPEN,C2: window panes fade to GoldenEye's grey with distance:,DONE in code 2026-10-20; by eye owed
 D1018,OPEN,C1: the gas tank's reflection:,DONE in code 2026-10-20; by eye owed
 D1019,?,"The HD stage build no longer trips the 8 s ""no frame rendered"" watchdog (load-phase hold, capped at 120 s); findings.md head restored after the D1016/D1017 com…",DONE 2026-10-20; original trip not reproduced
+D1031,?,LLM spot-check harness:,DONE 2026-10-20; 3-region builds clean
 D630,FIXED,HD-pack stutter in Dam:,FIXED 2026-10-10 (feat/texpack-perf):
 D631,FIXED,HD-pack picture join:,BUILT 2026-10-10 (feat/texpack-perf):
 D634,OPEN,Title-screen attract demo plays 2-3x too fast:,"FIX BUILT 2026-10-10, re-applied onto main 2026-10-18 (Rule 2 approved, D155 class); maintainer check vs 1964 owed"
