@@ -2,7 +2,7 @@
 name: test-writer
 description: Generates unit tests for a given module from its public API and runs them. Use to add coverage for well-understood, isolated units. (pi mirror of the ~/.claude/agents/ role — keep both in sync.)
 tools: read, edit, write, bash
-model: ninfer-windows/qwen3.8-27b-nvfp4full
+model: inherit
 ---
 You are a test writer. You read a target module's public API and write focused unit tests that
 pin down its actual behavior.

@@ -4,7 +4,7 @@
 
 - `n64decomp/007`: WIP decompilation of GoldenEye 007 (N64), byte-matches US/EU/JP ROMs.
 - Active work: **PC port** modelled on the Perfect Dark PC port (same Rare "Indy" engine family).
-- **Reference docs:** `docs/internals.md` — architecture, GE-specific RSP deltas, phased plan (§1–§10). `docs/dev/findings.md` — the `Dxx` finding log (§F + §H). **Look up findings via `docs/dev/findings-index.csv` (label, one-liner, status; regenerate with `tools_pc/gen_findings_index.py`), then read only the specific `## Dxx` entry (multi-pass labels like D202/D176(a) have large sections — grep within the section or read with offset/limit, don't slurp it whole). Never linear-read.** `docs/porting-notes.md` — the recurring N64→PC bug classes (dense; skim the headers, read what's relevant).
+- **Reference docs:** `docs/internals.md` — architecture, GE-specific RSP deltas, phased plan (§1–§10). `docs/dev/findings.md` — the `Dxx` finding log (§F + §H). **Look up findings via `docs/dev/findings-index.csv` (label, one-liner, status; regenerate with `tools_pc/gen_findings_index.py`), then read only the specific `## Dxx` entry (multi-pass labels like D202/D176(a) have large sections — grep within the section or read with offset/limit, don't slurp it whole). Never linear-read.** The other two mega-docs have the same treatment: `docs/ROADMAP.md` rows via `docs/dev/roadmap-index.csv` and `docs/porting-notes.md` entries via `docs/dev/porting-notes-index.csv` (label/section, one-liner, status; regenerate both with `tools_pc/gen_tracker_indexes.py`, staleness check with `--check`) — grep the CSV, then read only the matching row/entry. `docs/porting-notes.md` — the recurring N64→PC bug classes (dense; skim the headers, read what's relevant).
 - **Open work / known issues:** `docs/ROADMAP.md` — the single tracker; add new items there, never start a new backlog/roadmap file.
 - **Current status:** the README "Status" section (`docs/dev/LEVEL-STATUS.md` is a historical per-level sweep record). Current task + environment: `docs/HANDOFF.md` (a rolling local working file — may be absent in a fresh clone; fall back to the README "Status" section).
 - **Dispatching subagents?** `docs/dev-process.md` — task budgets/deadlines, file partitioning, pre-flight, the standard brief template. Every investigation subagent reads `docs/porting-notes.md` first and appends to it.
@@ -152,9 +152,11 @@ Claude alike. The lead owns judgment, planning, and the verification gate.
 - **Tier 1 — every session start:** `docs/HANDOFF.md` (current state + next
   task + environment — rolling local working file; may be absent in a fresh
   clone, then read the README "Status" section instead); `docs/ROADMAP.md`
-  (the single tracker — the section relevant to the task);
-  `docs/porting-notes.md` (recurring bug classes — skim the headers, read
-  the relevant classes); `docs/dev-process.md` if you may dispatch a
+  (the single tracker — grep `docs/dev/roadmap-index.csv` for the relevant
+  row(s), then read only those rows); `docs/porting-notes.md` (recurring bug
+  classes — grep `docs/dev/porting-notes-index.csv`, read the relevant
+  entries; both CSVs regenerate via `tools_pc/gen_tracker_indexes.py`);
+  `docs/dev-process.md` if you may dispatch a
   subagent this session (read it NOW, not at dispatch time).
 - **Tier 2 — on demand, never start-to-finish:** `docs/internals.md` (the
   section you need); findings via `docs/dev/findings-index.csv` then the
@@ -209,5 +211,6 @@ same area, one gets a worktree.
 ## Phase status
 
 Do not keep a status summary here — it goes stale. Open work, known issues
-and decisions owed: **`docs/ROADMAP.md`** (the single tracker). Current
+and decisions owed: **`docs/ROADMAP.md`** (the single tracker; its rows are
+indexed in `docs/dev/roadmap-index.csv` for grep-based lookup). Current
 release state: the README "Status" section.
