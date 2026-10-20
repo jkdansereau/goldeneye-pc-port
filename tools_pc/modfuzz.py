@@ -434,6 +434,70 @@ def m_nonrz_garbage(d, m, rng):
             "stream check; the game inflates it anyway)" % STAGE_BANK)
 
 
+def _build_text_bank(strings):
+    """A big-endian GE language-bank blob: [u32 BE offsets x N][text], the
+    format romdataFixupLangBank()/modvalidateTextBank() parse (D50/D1050).
+    `strings`: list of str or None (None = an unloaded slot, offset 0)."""
+    n = len(strings)
+    pos = n * 4
+    offsets = []
+    texts = []
+    for s in strings:
+        if s is None:
+            offsets.append(0)
+            continue
+        offsets.append(pos)
+        b = s.encode("ascii") + b"\0"
+        texts.append(b)
+        pos += len(b)
+    table = b"".join(o.to_bytes(4, "big") for o in offsets)
+    return table + b"".join(texts)
+
+
+def _rz_compress(blob):
+    import zlib
+    c = zlib.compressobj(9, zlib.DEFLATED, -15)
+    return b"\x11\x72" + c.compress(blob) + c.flush()
+
+
+# D1050: text-bank content fuzz classes. All four build a short (well under
+# any real level's LsevE) bank, so modvalidateTextBank()'s "fewer slots than
+# vanilla" check is the expected refusal path for every one of them; what
+# differs is how each gets there, exercising a different part of the parse.
+def m_bank_offset_past(d, m, rng):
+    blob = bytearray(_build_text_bank(["hello", "world", "aa", "bb", "cc", None]))
+    bad = len(blob) + 0x1000
+    blob[20:24] = bad.to_bytes(4, "big")  # slot 5's offset: past the blob end
+    data = _rz_compress(bytes(blob))
+    _put_row(d, m, STAGE_BANK[0], STAGE_BANK[1], data)
+    return ("%s (row %d): slot 5's offset (0x%x) points past the bank's %d "
+            "bytes" % (STAGE_BANK[0], STAGE_BANK[1], bad, len(blob)))
+
+
+def m_bank_no_nul(d, m, rng):
+    blob = bytearray(_build_text_bank(["hello", "world", "aa", "bb", "cc"]))
+    assert blob[-1:] == b"\0"
+    blob = blob[:-1]  # drop the last string's terminating NUL
+    data = _rz_compress(bytes(blob))
+    _put_row(d, m, STAGE_BANK[0], STAGE_BANK[1], data)
+    return "%s (row %d): the last string's NUL is missing" % STAGE_BANK
+
+
+def m_bank_short_table(d, m, rng):
+    blob = _build_text_bank(["only one slot"])
+    data = _rz_compress(blob)
+    _put_row(d, m, STAGE_BANK[0], STAGE_BANK[1], data)
+    return "%s (row %d): bank has 1 slot (vanilla has far more)" % STAGE_BANK
+
+
+def m_bank_offset_into_table(d, m, rng):
+    blob = bytearray(_build_text_bank(["hello", "world", "aa", "bb", "cc"]))
+    blob[16:20] = (4).to_bytes(4, "big")  # slot 4's offset: back into the table itself
+    data = _rz_compress(bytes(blob))
+    _put_row(d, m, STAGE_BANK[0], STAGE_BANK[1], data)
+    return "%s (row %d): slot 4's offset (0x4) points back into the table" % STAGE_BANK
+
+
 def m_brief_big(d, m, rng):
     import zlib
     rows = [r for r in (m.get("files") or []) if "/Ubrief" in r["file"]]
@@ -528,6 +592,10 @@ MUTATIONS = [
     ("brief-big", m_brief_big),
     ("model-overbuf", m_model_overbuf),
     ("bg-overrun", m_bg_table_overrun),
+    ("bank-offset-past", m_bank_offset_past),
+    ("bank-no-nul", m_bank_no_nul),
+    ("bank-short-table", m_bank_short_table),
+    ("bank-offset-into-table", m_bank_offset_into_table),
 ]
 
 

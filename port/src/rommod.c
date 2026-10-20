@@ -24,6 +24,7 @@ extern int   remove(const char *path);   /* M2 step B: delete the temp mod ROM *
 #include "romconvert.h" /* M2 step B: romConvertImportMod */
 #include "rompatch.h"   /* M2 step B: drop-in patch decoder (xdelta/BPS/IPS) */
 #include "modarchive.h" /* D1049: .zip/.7z mod import */
+#include "modvalidate.h" /* D1050: per-class content validators */
 #include "portaddr.h"   /* D971: cart address -> host pointer */
 #include "sha1.h"       /* M3: base-ROM compat stamp */
 #include "config.h"
@@ -131,6 +132,9 @@ static u8   *s_sideImg = NULL;
 /* port/src/rzdecomp.c: 1 when buf[0..len) is a complete RZ stream whose
  * output fits maxOut (*outSize = its decompressed size). */
 extern int rzCheckStream(const u8 *buf, u32 len, u32 maxOut, u32 *outSize, const char **why);
+/* port/src/rzdecomp.c: like rzCheckStream, but keeps the decompressed bytes
+ * (D1050: modvalidateTextBank needs the actual content, not just the size). */
+extern int rzInflateToBuffer(const u8 *buf, u32 len, u8 *out, u32 outCap, u32 *outSize, const char **why);
 
 static struct rommodFileRow    s_files[ROMMOD_MAX_FILES];
 static int                     s_fileCount = 0;
@@ -1655,6 +1659,12 @@ static int rommodCheckRow(const char *what, int idx, const char *name, const u8 
 {
     u32 out = size;
     const char *why = "";
+    /* D1050: a text-bank row needs its decompressed bytes kept (not just
+     * checked and discarded, as rzCheckStream does) so modvalidateTextBank
+     * can walk the offset table below. NULL for every other row class, and
+     * for a raw (non-RZ) bank, which validates straight out of `buf`. */
+    u8 *bankBuf = NULL;
+    int isTextBank = modvalidateIsTextBankName(name, NULL);
     /* The briefing loader (front.c, load_briefing_text_for_stage) reads a
      * Ubrief*Z file into a fixed 0x200-byte buffer, in place: a larger
      * compressed file would be DMA'd to before the buffer (ob.c
@@ -1664,17 +1674,40 @@ static int rommodCheckRow(const char *what, int idx, const char *name, const u8 
                      "loaded into a 0x200-byte buffer", what, idx, name, size);
         return 0;
     }
-    if (size >= 2 && buf[0] == 0x11 && buf[1] == 0x72 &&
-            !rzCheckStream(buf, size, ROMMOD_MAX_INFLATE, &out, &why)) {
-        sysLogPrintf(LOG_ERROR, "rommod: %s[%d] (%s) refused: compressed stream %s "
-                     "(limit 0x%X bytes)", what, idx, name, why, ROMMOD_MAX_INFLATE);
-        return 0;
+    if (size >= 2 && buf[0] == 0x11 && buf[1] == 0x72) {
+        if (isTextBank) {
+            bankBuf = (u8 *)malloc(ROMMOD_MAX_INFLATE);
+            if (!bankBuf || !rzInflateToBuffer(buf, size, bankBuf, ROMMOD_MAX_INFLATE, &out, &why)) {
+                sysLogPrintf(LOG_ERROR, "rommod: %s[%d] (%s) refused: compressed stream %s "
+                             "(limit 0x%X bytes)", what, idx, name,
+                             bankBuf ? why : "could not be checked (out of memory)", ROMMOD_MAX_INFLATE);
+                free(bankBuf);
+                return 0;
+            }
+        } else if (!rzCheckStream(buf, size, ROMMOD_MAX_INFLATE, &out, &why)) {
+            sysLogPrintf(LOG_ERROR, "rommod: %s[%d] (%s) refused: compressed stream %s "
+                         "(limit 0x%X bytes)", what, idx, name, why, ROMMOD_MAX_INFLATE);
+            return 0;
+        }
     }
     if (ns >= 0 && nt >= 0 && 8ull * (u32)ns + 12ull * (u32)nt > out) {
         sysLogPrintf(LOG_ERROR, "rommod: %s[%d] (%s) refused: ns %d / nt %d put the root "
                      "node past the file's 0x%X bytes", what, idx, name, ns, nt, out);
+        free(bankBuf);
         return 0;
     }
+    if (isTextBank) {
+        char reason[256];
+        const u8 *tbBuf = bankBuf ? bankBuf : buf;
+        u32 tbSize = bankBuf ? out : size;
+        if (!modvalidateTextBank(name, tbBuf, tbSize, reason, sizeof(reason))) {
+            sysLogPrintf(LOG_ERROR, "rommod: %s[%d] (%s) refused: text bank %s",
+                         what, idx, name, reason);
+            free(bankBuf);
+            return 0;
+        }
+    }
+    free(bankBuf);
     if (dsize)
         *dsize = out;
     return 1;
