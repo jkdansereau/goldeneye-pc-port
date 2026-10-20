@@ -1022,6 +1022,15 @@ static int aimModeGet(void)
  * deflected pad stick (inputComputePad). */
 static int s_aimDevMouse = 0;
 
+/* D1051: same idea as s_aimDevMouse, but per seat -- gyro can drive any
+ * polled slot's aim (unlike the mouse, which only ever owns slot 0, D416),
+ * so one flag isn't enough. Set while gyroApply is actively turning that
+ * seat's aim through the PD integrator; cleared when a deflected stick hands
+ * aim back (gyroApply's stickActive path) or aim is released. Read by
+ * portMouseAimPdGetTurn to decide whether that seat's hook pickup fires. */
+static int s_aimDevGyro[4];
+#define GYRODEV (s_aimDevGyro[(s_slot > 0 && s_slot < 4) ? s_slot : 0])
+
 /* D338: Input.AimRange -- how far the N64-mode crosshair can travel.
  *   0 = PC (default, the GEPD/mouse-injector feel): the crosshair reaches the
  *       screen edge, camera edge-scroll from 72% of the way there.
@@ -3256,6 +3265,10 @@ static unsigned inputComputePadSlot(int idx, signed char *stick_x, signed char *
      * stream carries the recorded degrees instead, applied in inputRecordReplay. */
     if (gyroMode != 0) {
         inputRecordReplayInit();
+        /* D1051 review: a deflected stick takes aim back from gyro even on a
+         * poll where gyro has no motion and gyroApply never runs (D337, as
+         * s_aimDevMouse above). */
+        if ((sx || sy) && idx >= 0 && idx < 4) s_aimDevGyro[idx] = 0;
         if (!(idx == 0 && s_replayActive)) {
             double gyaw = 0.0, gpit = 0.0;
             if (gyroSample(idx, slotPad(idx), &gyaw, &gpit) && (gyaw != 0.0 || gpit != 0.0) &&
@@ -4247,6 +4260,7 @@ static int gyroSample(int idx, SDL_GameController *pad, double *yawDeg, double *
             sysLogPrintf(LOG_NOTE, "input: gyro calibrated slot %d bias=(%.3f,%.3f,%.3f) dps", idx,
                          g->bias[0] * GYRO_RAD2DEG, g->bias[1] * GYRO_RAD2DEG, g->bias[2] * GYRO_RAD2DEG);
         }
+        s_aimDevGyro[idx] = 0;   /* D1051 review: gyro idle hands aim back to the stick */
         return 0;   /* no look while calibrating */
     }
     double c[3];
@@ -4273,11 +4287,11 @@ static int gyroSample(int idx, SDL_GameController *pad, double *yawDeg, double *
         }
         if (dn && !g->togglePrev) g->togOn ^= 1;
         g->togglePrev = dn;
-        if (!g->togOn) return 0;
+        if (!g->togOn) { s_aimDevGyro[idx] = 0; return 0; }   /* D1051 review: toggled off */
     }
     if (gyroMode == 2) {
         struct player *p = slotPlayer();
-        if (!p || !p->insightaimmode) return 0;
+        if (!p || !p->insightaimmode) { s_aimDevGyro[idx] = 0; return 0; }
     }
 
     /* This poll's rotation in degrees, bias removed. Yaw space: pad Y = yaw
@@ -4317,7 +4331,7 @@ static int gyroApply(double yawDeg, double pitchDeg, int stickActive)
     f32 scale = (fov > 0.0f) ? fov / GEPD_BASE_FOV : 1.0f;
     int aiming = p->insightaimmode;
 
-    if (!aiming) AIMS.gepdHeldPrev = 0;
+    if (!aiming) { AIMS.gepdHeldPrev = 0; GYRODEV = 0; }
 
     if (aiming && aimModeGet() == AIMMODE_N64) {
         /* N64 aim: the crosshair travels (D338 range) and the view edge-scrolls.
@@ -4328,7 +4342,10 @@ static int gyroApply(double yawDeg, double pitchDeg, int stickActive)
             AIMS.crossY = (double)p->crosshair_y_pos / aimRangeScale();
         }
         AIMS.gepdHeldPrev = 1;
-        if (stickActive) return 1;
+        if (stickActive) {
+            GYRODEV = 0;   /* the stick drives this seat's aim now (D337) */
+            return 1;
+        }
         double vfov = (fov > 0.0f) ? (double)fov : (double)GEPD_BASE_FOV;
         double hfov = 2.0 * atan(tan(vfov * 0.5 * 3.14159265358979 / 180.0) * (4.0 / 3.0)) * 180.0 / 3.14159265358979;
         AIMS.crossX += yawDeg / (hfov * 0.5) * GEPD_CROSSHAIR_LIMIT;
@@ -4337,11 +4354,26 @@ static int gyroApply(double yawDeg, double pitchDeg, int stickActive)
         if (AIMS.crossX < -GEPD_CROSSHAIR_LIMIT) AIMS.crossX = -GEPD_CROSSHAIR_LIMIT;
         if (AIMS.crossY >  GEPD_CROSSHAIR_LIMIT) AIMS.crossY =  GEPD_CROSSHAIR_LIMIT;
         if (AIMS.crossY < -GEPD_CROSSHAIR_LIMIT) AIMS.crossY = -GEPD_CROSSHAIR_LIMIT;
-        p->crosshair_x_pos = (f32)(AIMS.crossX * aimRangeScale());
-        p->crosshair_y_pos = (f32)(AIMS.crossY * aimRangeScale());
-        /* Gun/arm pose follows the crosshair, as in aimGepdCompute (GEPD formulas). */
-        p->gun_azimuth_angle   = (f32)(AIMS.crossX * (1.11f + 0.15f * 1.5f) + scale - 1.0f);
-        p->gun_azimuth_turning = (f32)(AIMS.crossY * 1.11f + scale - 1.0f);
+        if (pdMouseAimEnabled()) {
+            /* D1051: route through the same PD integrator the mouse uses
+             * (D332) instead of overwriting the crosshair/gun pose once per
+             * poll. The once-per-poll overwrite steps by damp^k against the
+             * game's once-per-tick auto-centre damp (D332's class) -- this
+             * was the gyro flicker the mouse path stopped having when it
+             * moved to accumulate-only (D337). The hook
+             * (sub_GAME_7F067FBC -> portMouseAimPdGetTurn) picks up this
+             * seat's AIMS.crossX/Y as the turn and lets the game's own
+             * integrator write crosshair_x/y_pos and the gun pose, exactly
+             * as it does for the mouse. */
+            GYRODEV = 1;
+        } else {
+            /* Input.AimLegacyGepd: keep the retired GEPD overwrite model
+             * byte-for-byte (pre-D1051 behaviour, flicker and all). */
+            p->crosshair_x_pos = (f32)(AIMS.crossX * aimRangeScale());
+            p->crosshair_y_pos = (f32)(AIMS.crossY * aimRangeScale());
+            p->gun_azimuth_angle   = (f32)(AIMS.crossX * (1.11f + 0.15f * 1.5f) + scale - 1.0f);
+            p->gun_azimuth_turning = (f32)(AIMS.crossY * 1.11f + scale - 1.0f);
+        }
         aimGepdEdgeScroll();
         if (configGetInputLog())
             sysLogPrintf(LOG_NOTE, "GE_INPUTLOG gyroaim d=(%.3f,%.3f) cross=(%.3f,%.3f) cam=(%.1f,%.1f)",
@@ -4378,16 +4410,31 @@ int portMouseAimPdActive(void)
     return pdMouseAimEnabled() && mouseGrabbed && s_aimDevMouse;
 }
 
+/* D1051: gyro's half of the same gate, per seat (gyro, unlike the mouse, can
+ * drive any polled slot's aim, not just player 0 -- D416 keeps the mouse
+ * restricted to seat 0 below, untouched). */
+static int portGyroAimPdActive(int seat)
+{
+    return pdMouseAimEnabled() && gyroMode != 0 &&
+           seat >= 0 && seat < 4 && s_aimDevGyro[seat];
+}
+
 int portMouseAimPdGetTurn(f32 *tx, f32 *ty)
 {
-    if (!portMouseAimPdActive() || g_CurrentPlayer == NULL)
-        return 0;
-    if (inputMpSplit() && player_num != 0)   /* D416: the mouse owns player 0 only */
-        return 0;
     /* Game thread: never AIMS (s_slot belongs to the poll thread). The mouse
-     * lives on slot 0 (D422). */
-    if (tx) *tx = (f32) (s_aimSt[0].crossX / GEPD_CROSSHAIR_LIMIT * aimRangeScale());   /* D338 */
-    if (ty) *ty = (f32) (s_aimSt[0].crossY / GEPD_CROSSHAIR_LIMIT * aimRangeScale());
+     * lives on slot 0 (D422); a split-screen seat beyond 0 can still be
+     * gyro-driven, so resolve the seat from player_num the same way the
+     * mouse's own D416 restriction already does. */
+    int seat = (inputMpSplit()) ? player_num : 0;
+    if (seat < 0 || seat >= 4) seat = 0;
+
+    int mouseActive = (seat == 0) && portMouseAimPdActive();   /* D416 */
+    int gyroActive  = portGyroAimPdActive(seat);
+
+    if (g_CurrentPlayer == NULL || (!mouseActive && !gyroActive))
+        return 0;
+    if (tx) *tx = (f32) (s_aimSt[seat].crossX / GEPD_CROSSHAIR_LIMIT * aimRangeScale());   /* D338 */
+    if (ty) *ty = (f32) (s_aimSt[seat].crossY / GEPD_CROSSHAIR_LIMIT * aimRangeScale());
     return 1;
 }
 
