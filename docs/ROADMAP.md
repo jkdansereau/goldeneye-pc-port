@@ -171,11 +171,6 @@ below).
 | The first frame of a level takes a little longer while its textures upload | Brief FPS-counter dip | None needed | D475, D480 |
 | Far objects almost fully in fog are now hidden as on the N64, except in widescreen, where the wider view can still show a faint distant building edge (e.g. Surface's dish from the start area). 4:3 matches the N64 | Cosmetic | None; higher Draw/LOD distance shows more | D503, §5c |
 | Windows: an occasional one-off render-thread stall can trip the "no frame rendered for N ms" watchdog (rare; observed once, during heavy `GE_`-debug I/O; seen twice more on 2026-10-14 as no-frame startup hangs in `verify.sh` sweeps, which run with `GE_PCDUMP`, while another game and a browser were using the GPU; not reproduced in 20 plain starts) | Brief one-off stall / recover | Normal play (no `GE_` dump probes) is unaffected; a flake, not a deterministic hang | D593 (root-cause owed: probe I/O cost vs a genuine render-thread hang) |
-| macOS is Apple Silicon only and experimental; no Intel macOS or ARM Linux builds | Platform | Intel Macs: none yet (#154) | #88, #101, #154, §4 |
-| After the Facility the game can crash on the credits/ending (null object pointer in `setupFindObjForReuse`) | Crash at the end of the campaign | None yet; the root cause is known (D580/D582, AI-pool exhaustion), the candidate fix is not merged | #152, #153, D580, D582 |
-| Bunker II can crash during play | Crash | Not reproduced; untracked | #158 |
-| PAL mission definitions read `PropDefHeaderRecord` fields in the wrong byte order | PAL/JP data fidelity | None; the region conversion already handles the other PropDef fields | #156 |
-| Windows: the game can open on a non-primary display and be mis-centred | Display | Move the window to the primary monitor | D581 (fix landed in the v0.6.0 line; multi-monitor live check owed) |
 
 ---
 
