@@ -487,3 +487,10 @@ exact row counts UNVERIFIED at runtime):**
   tex_width/tex_height for slot texnums (log only, no visual pass).
 - Alternative rejected: picking only no-mip 32x32 dummies (Dab's stand-ins
   have no mips) — only 5 exist, 68 needed.
+
+## 2026-10-20 additions (D1013-D1018; findings carry the detail)
+
+- **Dump from a `.7z` (D1015):** `Mod.XblaDump` may name the release's `.7z`; one in `added-content/` that holds `files/new/char/` is found without being named. Unpacked once into `data/xbla-cache/<name>/` (stamped with size + time), then read as a folder.
+- **Dev switches added** (all inert unset; each ported Dab feature has its own off switch so a visual pass can A/B it): `GE_XBNOFILL`, `GE_XBNOSMOOTH` (B1 neck, D1016); `GE_XBNOGLASSFADE`, `GE_XBNOTINT` (C2 panes, D1017); `GE_XBNOREFL` (C1 gas tank reflection, D1018). Probes: `GE_XBCHRCENSUS=1` (characters the game flags on screen vs drawn, any mode: first stop for "invisible in HD"), `GE_XBFLASHLOG=1` (gun flash scan), `GE_XBPICSTATS=1` (per-picture area/height), `GE_XBROOMLOG=1` (more lines), `GE_XBCHRRIG=1` (neck probe).
+- **`src/game` hooks added** (XBLA pre-approval, inert off an XBLA stage or without the lists): `bg.c` `bgOrderPortal` orients portals by GoldenEye's room-box centres (D1014); `model.c` draws the pane list, far-grey list and reflection list after a prop's HD list (D1017, D1018).
+- **Renderer:** `G_ADDITIVE_EXT` and `SHADER_OPT_FOG_FADE` (port/fast3d, D1018).
