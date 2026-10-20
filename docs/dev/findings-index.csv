@@ -522,6 +522,7 @@ D993,OPEN,M4 config-only import + the shipped example mod:,DONE 2026-10-18 (buil
 D994,FIXED,The M4 modconfig feel check was never a port bug:,FIXED 2026-10-18 (3-region build off the diagnostic-free tree + dam PASS 0.338125 + corrected-example import/runtime smoke + bad-id corpus + gen_modconfig_ids.py --check clean); no port or game-code…
 D995,?,Mod-template scaffolding + two M2 import follow-ups.,DONE 2026-10-18 (3-region build + Linux syntax OK + dam PASS 0.40125 + GF64 import gate 47/609 with the new flag + scaffolding round trip + live missing-converter run)
 D996,?,"The 8 ""unverified"" Compilation levels (control/tra/azt/cryp/jun/cave/crad/len = levels 23/25/28/32/37/39/41/54) load normally with objects —","DONE 2026-10-18 (9 headless single-level runs on a freshly re-imported mod, files 43 / sidecars 229); no code change"
+D1030,PARTIAL,D984's five open TND64 items re-checked:,"PARTIAL 2026-10-20 (item 1 fixed in modprops.py; GF64 import identical, TND64 raw 60 / 359 / 32, -level_09 rc 0; item 3 owed a maintainer go + by-eye)"
 D630,FIXED,HD-pack stutter in Dam:,FIXED 2026-10-10 (feat/texpack-perf):
 D631,FIXED,HD-pack picture join:,BUILT 2026-10-10 (feat/texpack-perf):
 D634,OPEN,Title-screen attract demo plays 2-3x too fast:,"FIX BUILT 2026-10-10, re-applied onto main 2026-10-18 (Rule 2 approved, D155 class); maintainer check vs 1964 owed"
