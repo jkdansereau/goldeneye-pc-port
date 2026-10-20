@@ -199,6 +199,29 @@ int xblaArchiveFindEntry(const char *path, const char *needle)
     return found;
 }
 
+/* D1049: lists non-directory entries (name + the SDK's own uncompressed size) without extracting. */
+int xblaArchiveList(const char *path, xblaarchivelistfn fn, void *arg)
+{
+    struct archive7z a;
+    UInt32 i;
+    int n = 0;
+
+    if (!xblaArchiveIsSupported(path) || !archive7zOpen(&a, path))
+        return -1;
+    for (i = 0; i < a.db.db.NumFiles; i++) {
+        char name[ARCHIVE_MAXNAME];
+
+        if (a.db.db.Files[i].IsDir)
+            continue;
+        if (archive7zName(&a.db, i, name)) {
+            fn(name, (uint64_t)a.db.db.Files[i].Size, arg);
+            n++;
+        }
+    }
+    archive7zClose(&a);
+    return n;
+}
+
 /* The next entry at or after i that has data in folder fi, or NumFiles. */
 static UInt32 archive7zNextInFolder(const CSzArEx *db, UInt32 i, UInt32 fi)
 {

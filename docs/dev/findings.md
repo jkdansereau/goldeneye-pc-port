@@ -959,6 +959,7 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D1045 | **Mod data is untrusted input: mod path bounds-hardened.** One checked-number helper for every manifest field (one ERROR line naming the field and value), 64-bit band ends, indices/head lists/fog rows bounded by the compiled tables, JSON depth cap, `modside.bin` + RZ streams checked at load (complete, <= 1 MiB inflated, root node inside the file), paths inside the mod, briefing <= 0x200, a refused mod resets its state, mod-file inflate bounded by its in-place buffer (`rzdecomp.c`, thread-local DMA note). Fuzzer `tools_pc/modfuzz.py`: 12 crash/hang rows before, 0 after. `## D1045` | DONE 2026-10-20 (port side); Rule-2 R1/R2 open; Dam gate owed |
 | D1046 | **Mod drag-and-drop**: a patch, `.z64` or prepared mod folder dropped on the running window (or on the exe/shortcut) is copied into the mods root and imported on a worker thread, with a notice and no restart; `GE_MODDROP` dev switch; first-drop thread-creation hitch fixed by starting the worker early; rommod API patch pending in `scratch/moddrop/`. `## D1046` | BUILT 2026-10-20; Dam gate + by-eye drag owed; API patch for the lead |
 | D1047 | **Rule-2 R1/R2 (D1045): two mod-only load guards in `src/game/ob.c`** - `load_resource` refuses a mod file larger than its load buffer; `obLoadBGFileBytesAtOffset` logs and returns instead of `while(1)` on a bg read past the file. Both act only while a mod is active (no mod = original code path). `## D1047` | LANDED 2026-10-20 |
+| D1049 | **Import mods shipped as `.zip`/`.7z`**: a new `port/src/modarchive.c` (hardened zip reader + the existing XBLA LZMA-SDK reader for 7z) extracts to a staging folder, picks the one patch/`.z64`/mod-folder inside (top level or one folder in), and imports it under the archive's own stem; both `rommodImportFile()` (boot scan) and `moddrop.c` (drag-and-drop/boot-arg) share the scanner. `.rar` still refused. `## D1049` | DONE 2026-10-20 (port side); checked against the real corpus (goldfinger64/tnd64/GE_Compilation/Murks) + 6 zip-fuzz classes, 0 crash/hang; D1047's two follow-up fuzz classes added but neither reached its guard (written up); Dam gate owed |
 | D630 | **HD-pack stutter in Dam: `import_texture` fetched (and, if evicted, re-decoded) the pack PNG *before* the GL texture-cache lookup, so a texture still resident on the GPU was re-decoded on every import after its CPU copy was evicted - 130 decodes of ~47 files, 82 evictions, worst frame 3.5 s** - ROADMAP #100; `port/src/texpack.c`, `port/include/texpack.h`, `port/fast3d/gfx_pc.cpp`; full `## D630` entry at file tail | FIXED 2026-10-10 (`feat/texpack-perf`): key-only `texpackLookup` before the cache lookup, pixels fetched on a miss; per-file LRU over the 512 MiB budget replaces the 128-slot FIFO; decode-side cap `GE_TEXPACK_MAXDIM` (default 2048, 2x2 alpha-weighted box halving). plus a quadratic IDAT realloc in `pngread.c`, an offline cap (`tools_pc/texpack/pack_cap.py`, `gehd_build.py --maxdim`), and the D615 Fix-1 CI check testing only palette entries the texels use (11 opaque Dam textures incl. the spawn gate had fallen back to vanilla). Dam spawn, 900 frames: 37 decodes, 0 evictions, 0 vanilla fallbacks, worst file 97 ms, worst frame 0.6 s (was 860 ms / 3.5 s). Async/pre-warm decode only if play still hitches |
 | D631 | **HD-pack picture join: the pack art is a repaint at a shifted tile phase (and often featureless grunge), so pixel-aligned NCC finds the exact-CRC answer only 42 % of the time; circular-shift NCC on grey + gradients plus colour statistics reaches 62 % over all ROM textures, 68-79 % level-scoped, and a calibrated pre-select tier is ~97 % right** - ROADMAP #100; `tools_pc/texpack/pack_match.py` (run / apply / calibrate); full `## D631` entry at file tail | BUILT 2026-10-10 (`feat/texpack-perf`): per-level questionnaire with confident matches pre-selected, answer code -> join rows + capped pack PNGs + labels file, `calibrate` refits on all labels. Whole pack: 195 cards (23 pre-selected) in 51 s. Tooling merged from the stale `feature/texpack` worktree (decode-fixed renderer, 125/125 renders pixel-identical) |
 | D634 | **Title-screen attract demo plays 2-3x too fast: a replay feeds each frame's *recorded* tick count (2-3 on the N64) into `updateFrameCounters`, but nothing holds the frame that long on the PC - on the console the drawing time did** - `src/game/frametiming.c` (#ifdef PORT, D155 timing-compensation class), `port/src/libultra.c`; full `## D634` entry at file tail | FIX BUILT 2026-10-10, re-applied onto `main` 2026-10-18 (Rule 2 approved, D155 class); maintainer check vs 1964 owed |
@@ -24555,3 +24556,171 @@ Built and run with the patch applied (then reverted): `r3`/`r5` imported through
 **Vanilla impact: none by construction.** Both guards are conditioned on `rommodActiveName()[0]` (a mod is active). With no mod the function bodies run exactly the original code, including R2's hang. With a mod active, a vanilla file that legitimately fit before still fits (the R1 test only trips when the old code would already have written outside the buffer).
 
 **Verified.** Three-region build (pal 16:55:51, jpn 16:56:03, ntsc 16:56:15), `D1047` strings in the exes, no new warnings in `ob.c`. With `swaptest` active: `-level_09`, `-level_33`, `-level_34` (intro skipped, `GE_QUITFRAME=900`) rc 0, clean quit, mod requested, **0 `D1047` lines** (valid data never trips the guards). **Not exercised:** the firing path itself; `tools_pc/modfuzz.py` has no mutation class that oversizes a model file against its buffer or corrupts a bg room table. Adding those two classes is the follow-up. Dam gate owed (no-mod path, unchanged by construction).
+
+## D1049: import mods shipped as .zip / .7z (ROADMAP §5a "Mod/patch support", archives)
+
+**Status:** DONE 2026-10-20 (`feat/mod-archive-import`), port-side. Confidence: high for the core
+extract-classify-import path (every acceptance case below ran against the real corpus); medium for
+the two added D1047 fuzz classes, which did not reach either guard (see "D1047 follow-up", a
+negative result worth keeping). Dam gate owed (not run here, by instruction).
+
+**Problem.** The M2 mod standard (2026-10-18) says a patch, zip or folder in `mods/` is imported.
+Before this, nothing read an archive: `moddrop.c` refused `.zip`/`.7z`/`.rar` with "unpack it", and
+the boot scan (`rommodImportPending()` -> `rommodImportFile()`) only took patches and `.z64`.
+
+**What exists, reused as planned.** `.7z` calls into `port/src/xblaarchive.c` (the LZMA-SDK reader
+already vendored for the XBLA release, D1015); one small addition, `xblaArchiveList()` (name + the
+SDK's own uncompressed size per entry, directory-only, no behaviour change to the existing XBLA
+calls), lets a caller sum sizes and cap entries before extracting. `.zip` is **not** Dab's
+`archive.c` zip reader ported verbatim (it loads the whole file into memory, trusts the central
+directory's claimed sizes, and has no CRC check) — `port/src/modarchive.c` is a reader written for
+this port's D1045 rules: the central directory and each entry are read in bounded chunks rather
+than the whole archive at once, a zip64 or multi-disk archive is refused outright rather than
+truncating a 64-bit size to 32 bits, every entry is inflated through a small fixed buffer with a
+running CRC32 and a hard cap on the **actual** output bytes (never the header's claim), and a size
+or CRC mismatch after inflation stops the whole extraction. Declared in `NOTICE` (Dab's field
+layout as the reference, MIT, Copyright (c) 2022 Ryan Dwyer).
+
+**Caps (`port/include/modarchive.h`).** `MOD_ARCHIVE_MAX_ENTRIES` 512, `MOD_ARCHIVE_MAX_ENTRY` 32
+MiB (matches `rommod.c`'s own mod-file size bound, D1045 item 1 — an archived file is never held to
+a looser rule than a loose one), `MOD_ARCHIVE_MAX_TOTAL` 128 MiB. Headroom over the real corpus:
+goldfinger64.zip one 12.8 MB entry; tnd64.zip 24 entries / ~46 MB unpacked (one entry up to 6.1 MB);
+`GE_Compilation_v1-1.zip` 4 entries / 3.7 MB; the Murks `.xdelta.7z` one 285 KB entry (non-solid
+LZMA2, inside `xblaArchiveExtractMatching`'s streamed path unchanged).
+
+**What counts as a mod inside an archive (`modArchiveFindCandidate()`, `port/src/modarchive.c`).**
+After extraction to a staging folder, the scan looks for exactly one of: a patch/`.z64` (the
+caller's own test — `rompatchIsPatchName()`/`.z64` for the boot scan, `mdIsImportable()` for
+moddrop) or a folder carrying `.import/mod.json`, at the top of the tree **or one folder inside
+it** (not deeper — see `docs/porting-notes.md` D64 for why the depth cap matters). Zero or several
+candidates refuses with a message naming what was found (names truncated to 6 + a count past
+that); the staging folder is always removed before returning, on every exit path. Exactly one
+candidate imports **under the archive's own stem**, never the inner file's name (D64): the final
+mod is `<root>/<archive-stem>` for a folder, or `<root>/<archive-stem><candidate's-own-extension>`
+for a file, so the existing "strip the last extension" stem rule (both call sites already had one)
+lands back on the archive's name when `rommodImportFile()`/`mdClassify()` run it again.
+
+**Both entry points, one scanner.** `rommodImportFile()` (`port/src/rommod.c`) gained
+`rmiImportArchive()`: extracts to `<root>/.archive-tmp-<stem>`, classifies, then either copies a
+folder candidate into place (`rmiCopyTree()`) or hands a file candidate to the refactored
+`rmiImportStaged()` (the old function body, unchanged logic, parametrized so `stem`/`modDir` can
+come from the archive rather than the dropped file). `moddrop.c` gained `mdClassifyArchive()`,
+called from `mdClassify()` for a `.zip`/`.7z` (`.rar` still refused immediately with the old "unpack
+it" message); `mdIntake()` now picks the mods root **before** classifying (not after, as it used
+to) because an archive needs somewhere writable to stage its extraction before anything about its
+contents is known — this reordering applies to every drop kind, not just archives, since having two
+different call orders to keep straight was a worse trade than moving the pick earlier uniformly.
+
+**Checked against the real corpus (headless, this build).**
+- `goldfinger64.zip`: imported via the boot scan (placed in `mods/`) and via `GE_MODDROP` (drag
+  simulation), both under the stem the dropped file's own name gives (`goldfinger64` for the boot
+  scan; `gf64drop` when the GE_MODDROP test used a renamed copy, proving the rule is general, not a
+  string match on "goldfinger64"). Gate numbers byte-identical to the D1045 reference: raw 47 /
+  sidecars 609 / 47 files, `source: goldfinger64.zip`. `--mod goldfinger64 -level_09`: rc 0, clean
+  quit, `rommod: mod ... requested` with the same table-patch lines as a direct-patch import.
+- `tnd64.zip` actually holds **eight** `.xdelta` files (three archived revisions each under
+  `expanded/archived_releases/` and `original/archived_releases/`, two levels deep, plus the two
+  current builds one level deep) — more than the two the lead's 2026-10-20 note anticipated from an
+  older listing. The depth-limited scan (top + one level) finds exactly the **two current** ones
+  (`expanded/TND64_Expanded_06-22.xdelta`, `original/TND64_V4.xdelta`) and refuses naming both,
+  matching the intended lead decision without any special-casing of "archived_releases" (D64). Gate:
+  a repacked zip holding only the 06-22 patch imported byte-identically to a direct import of the
+  same patch (`files/`, `segs/`, `.import/modside.bin` identical; `.import/mod.json` identical
+  except the `name` field, which differs only because the two test imports were given different mod
+  names on purpose).
+- `GE_Compilation_v1-1.zip` holds two `.xdelta` files at the top level (`archived/` one level in,
+  the current one at the root) — refused naming both, by the same exactly-one rule.
+- The Murks `.xdelta.7z` (one entry, non-solid LZMA2): extracted and classified correctly (one
+  candidate, named under the archive's own stem), reached the converter, and failed there with
+  `FATAL: table_index 13 claimed by both counter 12 and counter 14` — **confirmed unrelated to
+  archive handling**: the same patch, extracted by hand and dropped directly as a `.xdelta` (no
+  archive involved at all), fails with the byte-identical error. A pre-existing converter/patch
+  compatibility gap, not a D1049 regression.
+- `.rar` still refused with the "unpack it" message (moddrop); silently not a candidate for the
+  boot scan (same as any other unrecognised file sitting in `mods/`, unchanged from before).
+- Zip fuzz classes, driven through `GE_MODDROP` in one headless run (`-level_09`, intro skipped,
+  `GE_QUITFRAME`): **nested archive** (a zip inside a zip; no candidate found, refused), **zip-slip
+  name** (`../../evil.xdelta`; refused the same way — the name-safety check skips the entry before
+  it is ever a candidate, so nothing escaped the staging folder: checked by hand, nothing written
+  outside it), **bad CRC** (one byte flipped in a valid entry's compressed data; refused with "CRC32
+  mismatch after decoding"), **truncated central directory** (last 20 bytes of a valid zip cut off;
+  refused with "central directory entry N is corrupt"), **two patches at the top level** (the
+  ambiguous-candidate case again, confirmed via a hand-built fixture), **a real zip bomb** (one
+  entry, ~204 KB compressed, honestly declaring 200 MiB uncompressed; refused pre-extraction by the
+  declared-size cap, `"... claims 209715200 bytes (cap 33554432)"`, never decoded at all). All six:
+  zero crashes/hangs, one refusal line each, clean quit (rc 0), nothing left in `mods/` afterward.
+
+**D1047 follow-up (the two fuzz classes it asked for) — both added to `tools_pc/modfuzz.py`
+(`model-overbuf`, `bg-overrun`), neither reached its guard; written up rather than left silent.**
+- `model-overbuf` (inflate a model-class sidecar's declared size past the 0x23000/0x25000
+  cast/bondview buffers): D1045's own range check accepted it (32 MiB cap, well above 0x30000), the
+  mod loaded, and `-level_09` quit clean with **no `D1047` line**. This is very likely not a gap in
+  the guard but in the harness: `load_resource()`'s only two call sites are the briefing buffer
+  (already refused port-side under 0x200 bytes, before this guard ever runs, D1045 item 7) and the
+  cast/bondview screens (`objecthandler_2.c:148`) — a headless `-level_09` run never opens either,
+  the same limitation D1030 already hit ("no run reaches the cast screen headless"). Exercising R1
+  needs a harness that can navigate to Bond's cast/bondview screen, not a bigger mutation.
+- `bg-overrun` (shrink every non-model sidecar's declared size by 95%, hoping one is the active
+  level's bg segment and its real, unmodified room-table offsets now read past the shrunk size): **refused before import even completed**, by an earlier D1045 check (item 6, the in-place inflate
+  bound) — `"sidecars[502] (Tbg_ame_all_p_stanZ) refused: compressed stream ends early (truncated)
+  (limit 0x100000 bytes)"`. Shrinking the manifest's declared size also shrinks the load-time
+  test-inflate bound applied to that row's real (unchanged, larger) compressed bytes, so the
+  mismatch is caught at import time by a *different* guard before R2's runtime check is ever
+  reached. A genuine R2 repro needs an accepted mod whose bg room table content (not its manifest
+  size field) is corrupted — which means editing decompressed bytes inside a real sidecar, format
+  unknown to this session; left as the next step, not attempted further under this budget.
+  **Reading this together:** D1045's layered checks are doing real work — the shrink-the-manifest
+  shortcut that would have been the easy way to reach R2 is itself caught by a different,
+  independent check first. That is a good sign for the hardening generally, even though it means
+  this particular fuzz class doesn't exercise R2.
+
+**Three-region build** (this session): pal 17:44, jpn 17:44, ntsc 17:45 (last) — `ge007.pal.x86_64.exe`,
+`ge007.jpn.x86_64.exe`, `ge007.x86_64.exe`, mtimes in that order. No warnings in `modarchive.c`,
+`xblaarchive.c`, `moddrop.c` or `rommod.c` (one pre-existing unrelated warning each in `rommod.c`
+line 1565 and `xblaarchive.c` line 41, neither touched by this branch). `gcc -fsyntax-only` was not
+run separately; the three real builds above cover all three `REGION_DEFS` sets more strongly (they
+link, not just parse).
+
+**Converter note.** No frozen `ge007-convert.exe` existed in this worktree; one was built with
+PyInstaller 6.22.3 (the same version the CI bundle pins) against the system Python 3.13 and the
+emit-script + `modprepare` bundle `tools_pc/bundle-win.sh` already assembles, frozen into the
+worktree's gitignored `build-pc/prepare-assets/` (never committed), same as the D1046 tab did.
+
+**Lead review (2026-10-20): Windows name rules added.** The first `maNameIsSafe` (and
+`xblaarchive.c`'s `archiveNameIsSafe`, which the 7z path used) only refused a leading slash, a
+drive prefix and a literal `..` component. On Windows that misses three escapes: Win32 strips
+trailing dots and spaces from a path component when it opens a file, so `.. /x` or `... /x`
+becomes `../x` (a zip-slip past the `..` test); a `:` writes an NTFS alternate data stream (and a
+bare `C:` passed); and a reserved device name (`CON`, `NUL`, `COM1`, `LPT1`..., with or without an
+extension) opens the device instead of a file (`COM1` can block). `maNameIsSafe` now checks each
+component: no trailing `.` or space (this also covers `.`, `..`, `. .`), no device name, and only
+printable ASCII without `:<>"|?*`. The 7z mod path passes it as the filter to
+`xblaArchiveExtractMatching` (`sevenZFilterSafe`), so XBLA's own extraction is unchanged. Checked
+with a hostile zip dropped through `GE_MODDROP` (`.. /evil-dotspace.xdelta`, `... /evil-dots.xdelta`,
+`ok.txt:stream.xdelta`, `CON`, `sub/COM1.xdelta`, `trail./evil-trail.xdelta`): all six skipped,
+one refusal line, rc 0, no `evil*` file written anywhere. None of the 56 entries in the corpus
+archives (goldfinger64, tnd64, GE_Compilation, betaconversion, Murks `.7z`) is rejected by the new
+rule. Three-region build clean.
+
+**Limits.**
+- The zip reader's `maScanDir()`/`maHasModJson()` candidate scan opens directories with the plain
+  (ANSI) CRT, like the rest of `rommod.c`'s scans. Entry names are now printable ASCII only (lead
+  review above), so a non-ASCII component can no longer reach the scan.
+- `rmiRemoveTree` follows a directory junction if one sits inside the staging folder. Nothing
+  extraction writes can create one (zip symlinks are skipped, the 7z writer only makes files), so
+  only a hand-made junction in `mods/` could; not guarded.
+- 7z CRC32 is **not** verified by this path (matches `xblaarchive.c`'s existing streamed-extraction
+  behaviour, which never checked it either): the real defence for a 7z is the folder's own declared
+  unpack size, summed and capped before extraction, which hard-bounds what the LZMA decoder can
+  write regardless of what any one file's header claims.
+- A zip entry using a compression method other than stored (0) or deflate (8) is skipped (logged),
+  not treated as an archive-wide failure — matches Dab's own behaviour for the same case, and no
+  mod in the real corpus uses one.
+- The browser-drag by-eye checks (D1046's own "owed" list) were not repeated for archives
+  specifically; they exercise the same `mdIntake()` path a patch drop already covers.
+
+**By-eye (owed to the maintainer):** drag `goldfinger64.zip` from Explorer onto the running game
+window, and watch the F10 notice and the `Game > Mod` row pick it up under the name `goldfinger64`
+(not `Goldfinger64_1_0`).
+
+**Gates.** Dam gate (`tools_pc/verify.sh dam`) owed, per instruction (not run here).
