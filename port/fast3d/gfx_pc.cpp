@@ -136,7 +136,9 @@ static struct RSP {
     bool lights_changed;
 
     uint32_t geometry_mode;
-    int16_t fog_mul, fog_offset;
+    /* G_MW_FOG's s16 pair, or G_SETFOGLINE_EXT's floats (D918) */
+    float fog_mul, fog_offset;
+    bool fog_linear;   /* D1006: the line is evaluated at the eye depth (clip w), not z/w */
 
     uint32_t extra_geometry_mode;
 
@@ -229,12 +231,17 @@ static struct RDP {
 
     int16_t subpixel_ofs_x;
     int16_t subpixel_ofs_y;
+
+    /* G_SETDEPTHBIAS_EXT: triangles pushed away from the eye by this many depth-buffer
+     * steps (Dab gfx_pc.cpp:286); 0 except inside XBLA leaves, reset every frame */
+    int16_t depth_bias;
 } rdp;
 
 static struct RenderingState {
-    uint8_t depth_mode;
+    uint32_t depth_mode;
     bool alpha_blend;
     bool modulate;
+    bool additive;   /* D1018 */
     struct XYWidthHeight viewport, scissor;
     struct ShaderProgram* shader_program;
     TextureCacheNode* textures[SHADER_MAX_TEXTURES];
@@ -341,6 +348,9 @@ static struct GfxWindowManagerAPI* gfx_wapi;
 static struct GfxRenderingAPI* gfx_rapi;
 
 static uintptr_t segmentPointers[16];
+static bool gfx_dev_nofog(void);     /* D1004 dev switches, defined by seg_addr */
+static bool gfx_dev_nodepth(void);
+static bool gfx_dev_nocull(void);   /* D1006 GE_NOCULL */
 
 struct FBInfo {
     uint32_t orig_width, orig_height;
@@ -1503,11 +1513,32 @@ static void import_texture(int i, int tile, bool importReplacement) {
      * which legitimately has extra rows -- the D74 sub-tile / Rare-logo case):
      * clip to the SETTILESIZE base-tile height. GL then builds correct mips
      * from a correct base image. */
-    if (g_fix_mip_textures && rdp.tex_lod &&
+    /* XBLA rooms: a pack-replaced texnum drawn with G_TL_TILE (the XBLA slot
+     * stand-ins) still uploads GE's whole mip chain (tex.c texGetDepthAndSize),
+     * so without the clip the tri path normalises v by ~43/47 rows instead of
+     * the 32-row base and every whole-repeat s/t shift lands at a different
+     * phase of the pack picture (Dam's mountain patchwork). The pack image IS
+     * the base level: clip it too. Pack-off rendering is unchanged. */
+    uint32_t clip_tag = 0;
+    const bool clip_pack_tile = !rdp.tex_lod &&
+        texpackLookup(texpackTexNumFor(loaded_texture.addr), &clip_tag);
+    if (g_fix_mip_textures && (rdp.tex_lod || clip_pack_tile) &&
         loaded_texture.line_size_bytes == loaded_texture.full_image_line_size_bytes) {
         const uint32_t row = rdp.texture_tile[tile].line_size_bytes;
         const uint32_t tile_h =
             ((uint32_t)(rdp.texture_tile[tile].lrt - rdp.texture_tile[tile].ult) >> 2) + 1;
+        if (clip_pack_tile) {   /* GE_XBDBG: one line per texnum (XBLA slot clip check) */
+            static const bool dbg = getenv("GE_XBDBG") != nullptr;
+            static uint8_t seen[8192];   /* pack texnums 0-4095, host pictures (TEXPACK_HOST_BASE) 4096-8191 */
+            const int tn = texpackTexNumFor(loaded_texture.addr);
+            const int sk = tn >= TEXPACK_HOST_BASE ? 4096 + (tn - TEXPACK_HOST_BASE) : tn;
+            if (dbg && sk >= 0 && sk < 8192 && !seen[sk]) {
+                seen[sk] = 1;
+                fprintf(stderr, "XBCLIP tn=%d tile=%d row=%u tile_h=%u size=%u -> rows %u\n", tn, tile, row,
+                        tile_h, loaded_texture.size_bytes, row ? (row * tile_h < loaded_texture.size_bytes ? tile_h
+                                                                     : loaded_texture.size_bytes / row) : 0);
+            }
+        }
         if (row && tile_h > 1) {
             uint32_t base_bytes = row * tile_h;
             if (siz == G_IM_SIZ_32b)
@@ -3522,6 +3553,11 @@ static void gfx_sp_matrix(uint8_t parameters, const int32_t* addr) {
     if (addr_bad) {
         memset(matrix, 0, sizeof(matrix));
         matrix[0][0] = matrix[1][1] = matrix[2][2] = matrix[3][3] = 1.0f;
+    } else if (parameters & G_MTX_FLOATS) {
+        /* D909: an XBLA room matrix held as floats (Dab's G_MTX_FLOATS
+         * flag, set by bgroomtrans for room translations past s16) -
+         * the source is an Mtxf, copy it straight in. */
+        memcpy(matrix, addr, sizeof(matrix));
     } else
     gfx_decode_mtx_words((const int32_t*)addr, matrix);   /* D957 Q1: one decode (fixed point or GBI_FLOATS) */
 
@@ -4193,7 +4229,7 @@ static void gfx_sp_vertex(size_t n_vertices, size_t dest_index, const Vtx* verti
             d->clip_rej |= 8; // CLIP_TOP
         }
         // if (z < -w) d->clip_rej |= 16; // CLIP_NEAR
-        if (z > w) {
+        if (z > w && !gfx_dev_nocull()) {   /* D1006: GE_NOCULL also skips the far reject, a probe */
             d->clip_rej |= 32; // CLIP_FAR
         }
 
@@ -4219,14 +4255,19 @@ static void gfx_sp_vertex(size_t n_vertices, size_t dest_index, const Vtx* verti
                 winv = std::numeric_limits<int16_t>::max();
             }
 
-            float fog_z = z * winv * rsp.fog_mul + rsp.fog_offset;
+            float fog_z = rsp.fog_linear ? w * rsp.fog_mul + rsp.fog_offset
+                                         : z * winv * rsp.fog_mul + rsp.fog_offset;
             d->fog = clampf(fog_z, 0.f, 255.f);
             /* D543 default: the per-vertex RSP value (as the N64; D543's CPU
              * near clip lerps it for clip-created vertices like the RSP).
              * GE_FOGPIXEL=1 (D540): the GPU gets fog * w (z*mul + w*off,
              * linear in clip space) and the shader divides by w -- exact
              * per-pixel fog. The D503 full-fog snap is opt-in (GE_FOGSNAP=1). */
-            d->fog_n = gfx_fog_vertex ? d->fog
+            /* D1006 linear fog: the line is affine in clip w, so the unclamped
+             * value interpolates exactly (perspective-correct) and the shader
+             * clamps it per pixel */
+            d->fog_n = rsp.fog_linear ? fog_z
+                     : gfx_fog_vertex ? d->fog
                                       : d->z * rsp.fog_mul + d->w * rsp.fog_offset;
         } else {
             d->fog = rdp.fog_color.a;
@@ -4402,7 +4443,7 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
         }
     }
 
-    if ((rsp.geometry_mode & G_CULL_BOTH) != 0) {
+    if ((rsp.geometry_mode & G_CULL_BOTH) != 0 && !gfx_dev_nocull()) {
         { /* D579 (#150) fix: the cull test is a 2-D face-orientation
          * check, well-defined only when all three vertices sit in front of
          * the camera (all w > 0). The shipped NDC form (per-vertex x/w) is
@@ -4477,16 +4518,18 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
          * clipped + emitted). */
         }
     }
-    bool depth_test = ((rsp.geometry_mode & G_ZBUFFER) == G_ZBUFFER || (rdp.other_mode_l & G_ZS_PRIM) == G_ZS_PRIM) &&
+    bool depth_test = !gfx_dev_nodepth() &&   /* D1004 GE_NODEPTH */
+                      ((rsp.geometry_mode & G_ZBUFFER) == G_ZBUFFER || (rdp.other_mode_l & G_ZS_PRIM) == G_ZS_PRIM) &&
                       ((rdp.other_mode_h & G_CYC_1CYCLE) == G_CYC_1CYCLE || (rdp.other_mode_h & G_CYC_2CYCLE) == G_CYC_2CYCLE);
     bool depth_update = (rdp.other_mode_l & Z_UPD) == Z_UPD;
     bool depth_compare = (rdp.other_mode_l & Z_CMP) == Z_CMP;
     bool depth_source_prim = (rdp.other_mode_l & G_ZS_PRIM) == G_ZS_PRIM /* && gDP.primDepth.z == 1.0f */;
     uint16_t zmode = rdp.other_mode_l & ZMODE_DEC;
-    uint8_t depth_mode = (depth_test ? 1 : 0) | (depth_update ? 2 : 0) | (depth_compare ? 4 : 0) | (depth_source_prim ? 8 : 0) | (zmode >> 6);
+    uint32_t depth_mode = (depth_test ? 1 : 0) | (depth_update ? 2 : 0) | (depth_compare ? 4 : 0) | (depth_source_prim ? 8 : 0) | (zmode >> 6) |
+                          ((uint32_t)(uint16_t)rdp.depth_bias << 8);
     if (depth_mode != rendering_state.depth_mode) {
         gfx_flush();
-        gfx_rapi->set_depth_mode(depth_test, depth_update, depth_compare, depth_source_prim, zmode);
+        gfx_rapi->set_depth_mode(depth_test, depth_update, depth_compare, depth_source_prim, zmode, rdp.depth_bias);
         rendering_state.depth_mode = depth_mode;
     }
 
@@ -4521,6 +4564,7 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
     const bool invisible = (rdp.other_mode_l & (3 << 24)) == (G_BL_0 << 24) && (rdp.other_mode_l & (3 << 20)) == (G_BL_CLR_MEM << 20);
     const bool use_grayscale = rdp.grayscale;
     const bool use_modulate = use_alpha && (rsp.extra_geometry_mode & G_MODULATE_EXT) != 0;
+    const bool use_additive = use_alpha && !use_modulate && (rsp.extra_geometry_mode & G_ADDITIVE_EXT) != 0;   /* D1018 */
     const bool use_blur = (rdp.other_mode_h & (3U << G_MDSFT_TEXTFILT)) == G_TF_BLUR_EXT;
 
     if ((rdp.other_mode_l & CVG_X_ALPHA) == CVG_X_ALPHA) {
@@ -4532,6 +4576,10 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
     }
     if (use_fog) {
         cc_options |= (uint64_t)SHADER_OPT_FOG;
+        if (rsp.fog_linear)
+            cc_options |= (uint64_t)SHADER_OPT_FOG_LINEAR;   /* D1006 */
+        if (use_additive)   /* D1018, Dab :2348: what an additive draw adds fades out with the fog */
+            cc_options |= (uint64_t)SHADER_OPT_FOG_FADE;
     }
     if (texture_edge) {
         cc_options |= (uint64_t)SHADER_OPT_TEXTURE_EDGE;
@@ -4868,11 +4916,13 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
      * blender inputs but no FORCE_BL and combiner alpha 0 (GF64 room walls)
      * comes out fully transparent. Alpha stays in the shader for discards. */
     const bool do_blend = use_alpha && (rdp.other_mode_l & (FORCE_BL | CVG_X_ALPHA)) != 0;
-    if (do_blend != rendering_state.alpha_blend || use_modulate != rendering_state.modulate) {
+    const bool do_add = do_blend && use_additive;
+    if (do_blend != rendering_state.alpha_blend || use_modulate != rendering_state.modulate || do_add != rendering_state.additive) {
         gfx_flush();
-        gfx_rapi->set_use_alpha(do_blend, use_modulate);
+        gfx_rapi->set_use_alpha(do_blend, use_modulate, do_add);
         rendering_state.alpha_blend = do_blend;
         rendering_state.modulate = use_modulate;
+        rendering_state.additive = do_add;
     }
     uint8_t num_inputs;
     bool used_textures[2];
@@ -4969,14 +5019,17 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
                              * near-plane value so D553's static haze at
                              * the player's feet is unchanged. */
                             const float zw = std::max(o->z * winv, -1.0f);
-                            o->fog = clampf(zw * rsp.fog_mul + rsp.fog_offset, 0.f, 255.f);
+                            o->fog = clampf(rsp.fog_linear ? o->w * rsp.fog_mul + rsp.fog_offset
+                                                           : zw * rsp.fog_mul + rsp.fog_offset, 0.f, 255.f);
                         } else {
                             o->fog = a->fog;
                         }
                     } else {
                         o->fog = (uint8_t)clampf(floorf(a->fog + ((float)b->fog - (float)a->fog) * t + 0.5f), 0.f, 255.f);
                     }
-                    if (gfx_fog_vertex) o->fog_n = o->fog; // as gfx_sp_vertex
+                    if (rsp.fog_linear && (rsp.geometry_mode & G_FOG))
+                        o->fog_n = o->w * rsp.fog_mul + rsp.fog_offset; // D1006, as gfx_sp_vertex
+                    else if (gfx_fog_vertex) o->fog_n = o->fog; // as gfx_sp_vertex
                     poly[n_poly++] = o;
                 }
             }
@@ -5534,6 +5587,9 @@ static void gfx_sp_moveword(uint8_t index, uint16_t offset, uintptr_t data) {
         case G_MW_FOG:
             rsp.fog_mul = (int16_t)(data >> 16);
             rsp.fog_offset = (int16_t)data;
+            rsp.fog_linear = false;
+            if (gfx_dev_nofog())   /* D1004 GE_NOFOG */
+                rsp.fog_mul = rsp.fog_offset = 0.0f;
             break;
         case G_MW_PERSPNORM:
             if (s_pcam_armed || s_pcam_applied) {
@@ -5547,9 +5603,14 @@ static void gfx_sp_moveword(uint8_t index, uint16_t offset, uintptr_t data) {
             // Values that fit in 32 bits are N64-space (a small physical
             // offset, or a V1 address); full 64-bit values are already host
             // pointers. Identity at PORT_ADDR_BASE==0.
+            // D999: a physical offset is anything below PORT_DRAM_SIZE, as in
+            // seg_addr() - the big (XBLA HD) layout puts the room pool above
+            // the console's 8 MB, and a room loaded there registered its
+            // vertex segment as a raw 0x8xxxxx (Frigate crashed in
+            // gfx_sp_vertex). Below 8 MB, unchanged.
             uintptr_t v = (uintptr_t)data;
             if (v < 0x100000000ULL) {
-                if (v < 0x800000) v += 0x80000000u;
+                if (v < PORT_DRAM_SIZE) v += 0x80000000u;
                 v = (uintptr_t)portN64ToHost((u32)v);
             }
             segmentPointers[(offset >> 2) & 0xff] = v;
@@ -6356,6 +6417,24 @@ static void gfx_sp_vertex_float(size_t n_vertices, size_t dest_index, const Port
     }
 }
 
+/* D1004 dev switches (diagnosis of what hides geometry; inert unset):
+ * GE_NOFOG=1 zeroes every fog line, GE_NODEPTH=1 turns the depth test off */
+static bool gfx_dev_nofog(void) {
+    static int on = -1;
+    if (on < 0) { const char* e = getenv("GE_NOFOG"); on = e && *e == '1'; }
+    return on != 0;
+}
+static bool gfx_dev_nocull(void) {
+    static int on = -1;
+    if (on < 0) { const char* e = getenv("GE_NOCULL"); on = e && *e == '1'; }
+    return on != 0;
+}
+static bool gfx_dev_nodepth(void) {
+    static int on = -1;
+    if (on < 0) { const char* e = getenv("GE_NODEPTH"); on = e && *e == '1'; }
+    return on != 0;
+}
+
 static inline void *seg_addr(uintptr_t w1) {
     // A full 64-bit host pointer (the gSP* macros pack full pointers into w1;
     // the window base makes every real host pointer >= 4 GiB) passes through
@@ -6385,7 +6464,7 @@ static inline void *seg_addr(uintptr_t w1) {
     // (seg 4 = runtime vtx buffer, seg 5 = file base), G_SETTIMG w1=0x05xxxxxx
     // (embedded image blob). Convention: segment in bits 24-27, 24-bit offset.
     // Runtime pointers never land here: DRAM lives at >= 0x70000000 and
-    // K0-physical values are < 0x800000 (nibble 24 == 0).
+    // K0-physical values are < PORT_DRAM_SIZE (16 MB; nibble 24 == 0).
     if (w1 < 0x10000000 && ((w1 >> 24) & 0xf)) {
         const uintptr_t seg = (w1 >> 24) & 0xf;
         if (segmentPointers[seg]) {
@@ -6399,8 +6478,9 @@ static inline void *seg_addr(uintptr_t w1) {
     // image base is 0x140000000, so this reproduces the old mod_hi|w1 exactly).
     // GE passes OS_K0_TO_PHYSICAL(ptr) == ptr - V1 base for RAM that lives in
     // the reserved N64-DRAM region (port/src/dram.c); map it back into the V2
-    // view. The region is 8 MB, so any offset below 0x800000 came from there.
-    if (w1 < 0x800000) {
+    // view. The region is PORT_DRAM_SIZE (16 MB: the GE_BIGDRAM vtx pool sits at
+    // +0xF00000), so any offset below it came from there.
+    if (w1 < PORT_DRAM_SIZE) {
         return portN64ToHost((u32)(w1 + 0x80000000));
     }
     // Everything else is a 32-bit N64-space address: DRAM V1 (0x70xxxxxx),
@@ -6596,6 +6676,26 @@ static void gfx_run_dl(Gfx* cmd) {
                 break;
             // G_SETPRIMCOLOR, G_CCMUX_PRIMITIVE, G_ACMUX_PRIMITIVE, is used by Goddard
             // G_CCMUX_TEXEL1, LOD_FRACTION is used in Bowser room 1
+            case G_SETDEPTHBIAS_EXT:
+                rdp.depth_bias = (int16_t)(int32_t)cmd->words.w1;
+                break;
+            case G_SETFOGLINE_EXT: {
+                union {
+                    uint32_t u;
+                    float f;
+                } line;
+
+                line.u = (uint32_t)cmd->words.w1;
+                if (C0(0, 1)) {
+                    rsp.fog_offset = line.f;
+                } else {
+                    rsp.fog_mul = line.f;
+                }
+                rsp.fog_linear = C0(1, 1) != 0;   /* D1006 */
+                if (gfx_dev_nofog())   /* D1004 GE_NOFOG */
+                    rsp.fog_mul = rsp.fog_offset = 0.0f;
+                break;
+            }
             case G_SETSUBPIXELOFFSET_EXT: {
                 gfx_dp_set_subpixel_offset(C0(0, 16), C1(0, 16));
                 break;
@@ -7025,6 +7125,7 @@ static void gfx_frame_body(Gfx* commands, bool emit_overlay, Gfx** overlay_io, u
         }
     }
     rdp.viewport_or_scissor_changed = true;
+    rdp.depth_bias = 0;
     rendering_state.viewport = {};
     rendering_state.scissor = {};
     interpPortalPassBegin(commands);   /* D578: select the frame snapshot, drop the cached replay */

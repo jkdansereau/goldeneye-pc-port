@@ -180,7 +180,7 @@ model's own scale/frame; not cheap within the budget. Phase-1 bridge stays for t
 The user drops their own **unpacked** XBLA folder (`Bean/`, with `default.xex` and `files/new`, `files/original`) into
 `added-content/` beside the exe (fallback `data/added-content/` when not writable). `xblaInit()` (one call in `main.c`, after
 `configLoad`, before `texpackInit`) creates the folder with `WHAT GOES HERE.txt` (no source named), looks for the dump up to two
-levels deep, and logs a hint if only archives (.7z/.zip/.rar) are found (not read).
+levels deep. A `.7z` of the release (named in `Mod.XblaDump`, or found in `added-content/` holding `files/new/char/`) is unpacked once into `data/xbla-cache/<name>/` (D1015) and read from there; `.zip` / `.rar` are logged and not read.
 
 - **Default off.** Nothing is converted unless `Video.TexturePack = xbla` is set and a dump is found; otherwise one log line.
 - **Table.** `tools_pc/xbla/gen_xblamap.py xbla_map.csv port/src/xblamap.h` emits the confirmed `new/` rows (649 texnums over

@@ -41,6 +41,12 @@ enum {
 #define SHADER_OPT_TEXEL1_CLAMP_T (1 << 11)
 #define SHADER_OPT_BLUR (1 << 12)
 #define SHADER_OPT_ZUPD_EDGE (1 << 13)   /* D958: texture-edge pass that writes depth */
+/* D1006, Dab's SHADER_OPT_FOG_LINEAR: G_SETFOGLINE_EXT's linear fog -- the line is
+ * evaluated at the eye depth (clip w), not z/w. Bit 28: 16-27 are cleared for a
+ * draw without alpha. */
+#define SHADER_OPT_FOG_LINEAR (1 << 28)
+/* D1018, Dab's SHADER_OPT_FOG_FADE: an additive draw under fog (G_ADDITIVE_EXT) fades what it adds out with the fog. */
+#define SHADER_OPT_FOG_FADE (1 << 15)
 
 struct ColorCombinerKey {
     uint64_t combine_mode;
@@ -55,6 +61,8 @@ struct CCFeatures {
     uint8_t c[2][2][4];
     bool opt_alpha;
     bool opt_fog;
+    bool opt_fog_linear;
+    bool opt_fog_fade;
     bool opt_texture_edge;
     bool opt_noise;
     bool opt_2cyc;

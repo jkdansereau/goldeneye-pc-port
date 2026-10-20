@@ -2011,6 +2011,97 @@ were set), and before trusting a precision number, check that the hold-out's
 dims/format still look like the *source* data rather than the replacement.
 A 100 % score on a derived metric is a circularity smell, not a result.
 
+## XBLA CAFF/Xenos reader is shared (port/src/xblacaff.c)
+
+The CAFF container + Xenos texture decoder live in `port/src/xblacaff.c`
+(`xbcaff*` / `xbtex*`), oracle `tools_pc/xbla/{caff,x360tex}.py`. Check any change with
+`python tools_pc/xbla/xbcaffcheck.py <default.bin>` (needs numpy; builds the C side with
+mingw gcc). Quirk: writing C source from a Python/heredoc generator on Windows mangles
+`\0` and `'\'` escapes and emits CRLF; verify with `od -c` and `grep -c $'\r'`.
+
+## XBLA rendergraph walk is shared (port/src/xblamesh.c)
+
+`xbmeshBuild()` ports `tools_pc/xbla/xbla_rooms/mesh.py` `xbla_mesh()`/`material_texture()`;
+check with `python tools_pc/xbla/xbmeshcheck.py <default.bin> <uvscale>` (needs numpy). Quirks
+carried over on purpose: the ibs table is first-wins (`setdefault`); prim 13 emits all (0,1,2)
+tris then all (0,2,3) tris (not interleaved); vertex colour bytes are A B G R. Writing the
+Python-side check via a shell heredoc that also pipes to `python -` hangs the tool shell; use
+the file-write tool for source files.
+
+- **Host buffers referenced from GBI words must live at or above 4 GiB (D913).** fast3d's `seg_addr()` passes a `w1` through untouched only when it is >= 4 GiB; anything lower is decoded as an N64 segment/DRAM/cart address. The port reserves only parts of the low 4 GiB (DRAM, cart, stacks), so plain host `malloc()` can return e.g. `0x71482268`, which then reads as garbage (XBLA prop stand-in tile -> AV in `gfx_tex_normalize_source`). Runtime-built vertices, display lists and texture images go through `xblaArenaAlloc()` (`port/src/xblaarena.c`, mapped at a 64 GiB+ hint). A headless run can pass by allocation luck; this crashed only on the maintainer's run.
+- **Port-side growth of a STAGE-bank budget must leave the level load what the N64 bank left it (D929).** boss.c sizes the room pool and dyn.c the display-list halves *before* `lvlStageLoad` runs, so any scale-up (D294 pool scale, the XBLA route's every-room pool, D917's x8 halves) clamped only to "bank minus a little" starves the load: `mempAllocBytesInBank` spins = a black window, `frames=0` heartbeat, a `memp OOM` line. Keep the load its N64-equivalent leftover (+ margin for PC struct growth) and log the need against the pool (`every room X KB, room pool Y KB`; `STAGE bank after level load`). A level that loads by luck at one `-ma`/`-mgfx` pair (Surface) fails at the next (Surface 2).
+- **XBLA dump: the route reads `new/background/<dir>/default.bin`, not `original/` (D929).** Host oracles pointed at `original/` see a different, smaller mesh (Bunker 4913 vs 23717 tris, other shader literal counts) and every per-triangle comparison fails.
+- **Never pass XBLA-arena memory through `osVirtualToPhysical` (D946).** It is `portHostToN64`, which truncates anything outside the DRAM window / image to 32 bits; arena pointers (>= 4 GiB) go into GBI words raw (`w1` is `uintptr_t`). A truncated address can land inside the DRAM window and read garbage without crashing - the D930 sky passed its smoke that way.
+- **CAFF asset ids are 1-based (D934).** A file record's asset id names table entry `asset - 1` (Dab `caffAssetName`); reading entry `asset` gives the *next* asset's name. C = Python oracles cannot catch it when both readers share the mistake - check a name rule against a file whose names you know (the window prop: pane `_0x05828295.bin`, reflection map `_0x00B5FD45.bin`). Our `XbTex.name` keeps the old reading only because the texture-map guard and `xbla_map.csv` were written from it; name rules use `aname`.
+
+## XBLA material pass is shared (port/src/xblamat.c)
+
+`port/src/xblamat.c` ports the triangle passes Dab's `gebeanstage.c` `build()` runs (markBacked
+gebeanstage.c:1794, markFights :1861, markDecals :2046, clampCutouts :2292)
+against `tools_pc/xbla/xbla_rooms/` (mesh/emit/decals). Check with
+`python tools_pc/xbla/xbmatcheck.py <default.bin> <uvscale>` (needs numpy +
+mingw gcc on PATH; builds `tools_pc/xbla/xbmatcheck.c`). Carried over on
+purpose: the grid cell-product is `long` where Dab keeps `s32`
+(`xblamat.c:65`) because the product can overflow s32 before the >4096 check.
+Known Dab-vs-Python delta: Dab's `decalOnOther`/`markDecals` keep back-to-back
+candidates (cosang <= -DECAL_COS) unless *both* triangles are culled
+(`backed||fights`), while the Python `decals.mark_decals` skips all
+back-facing pairs. On the Dam level that is 9/110444 triangles (all C=1/py=0,
+cosang ~= -1.0); the driver gates on the Dab rule (0 diffs) and reports the
+strict comparison informationally. float32 vs float64 shows no observable
+difference on Dam.
+
+## XBLA level deal is shared (port/src/xblalevel.c)
+
+`port/src/xblalevel.c` ports the build() level route of Dab's `gebeanstage.c`
+(takeBackdrop :2184, the deal + far-triangle move + per-room lists
+:3115-3203, the hidden-room test :3197-3225 with fileTriNearBean :549)
+against `tools_pc/xbla/xblevelcheck.py` (N64 file-room seg vs XBLA mesh;
+backdrop ordinals vs `backdrop.classify`, the deal vs a brute-force point-
+triangle distance over every file triangle, s16 fit, conservation,
+optional offline-assign comparison). Quirks the oracle pinned down:
+
+- **The room boxes are the room file's own boxes, not the grid's.** Dab's
+takeBackdrop level extent comes from `g_Rooms[r].bbmin/bbmax` (the room
+file's bounding boxes: every file triangle). `xbmGridAdd` skips a triangle
+that spans more than 4096 cells, so deriving the boxes from the grid (the
+first draft of `xblvFileFinish`) under-reports the extent and changes the
+backdrop's `past > size/3` test. They are accumulated per triangle in
+`xblvFileAddTri` instead; a room with nothing keeps min > max.
+- **The walk includes water.** `xblevelcheck.c` builds the mesh with
+XBMESH_WATER: Dam has 20000 stride-36 water triangles (material's last
+picture as the colour) that Dab's collect() deals like any other triangle;
+the Python side must pass `water=[]` to `mesh.xbla_mesh` to match (110444
+tris, not 90444).
+- **`outside == total` short-circuits the reach test.** A picture is the
+backdrop when every one of its triangles is outside the level's X/Z extent,
+regardless of how far it reaches past. Dam's ordinal 45 (64 triangles,
+all outside) rides this branch with `past` 5883 < size/3 6287.
+- **XBLV_DBG:** `xblvTakeBackdrop` prints the decision inputs of every
+flagged material (total/outside/past/reach/size) on stdout, env-gated,
+before the oracle's counts line.
+
+## XBLA C files: the N64 headers shadow libc in the game build
+
+`include/stdlib.h` and `include/math.h` (the N64 decomp's) win over the host headers when a
+`port/src/*.c` file is built into the game, so `qsort`, `floorf`, `fabsf`, `sqrtf`, `roundf`,
+`realloc` etc. come out as implicit declarations. GCC happens to fall back to the built-in
+signatures for some of them, but not all. Host oracles (`tools_pc/xbla/*check.c`) build with the
+real headers and hide this; declare what you use with `extern` (see the top of `xblamesh.c`,
+`xblamat.c`, `xblaleaf.c`) and grep the game build log for `implicit declaration` in new files.
+
+## XBLA runtime rooms: serve a room whole, and GE's opcodes are signed (D914)
+
+- **GE's GBI opcode macros are `s8`.** `G_ENDDL` is `(G_IMMFIRST-7)` = `(s8)0xB8`, so
+  `(uintptr_t)G_ENDDL << 24` sign-extends into a 64-bit Gfx word (`0xffffffffb8000000`) and
+  fast3d ends the list with D146 `unknown GBI opcode 0xffffffb8`. Port code that builds raw Gfx
+  words from GE's opcode macros casts through `uint8_t` first; `gSP*` macros mask and are safe.
+- **A served room loads whole or not at all.** `bgLoadRoomModelData` checks each part (Vtx,
+  primary, secondary) against what is left of its block on its own. The N64 file's rooms always
+  fit, but an HD room's Vtx can miss a first load's block (`memaGetLongestFree`) while its display
+  list still fits, and the room is then drawn with segment 0x0E = 0 (a fault at the D441 DRAM
+  base 0x90000000). Anything that replaces room data with something bigger must check the whole
+  size up front (`xblaLevelRoomNeed`) and size the room pool for it (`portRoomPoolScale`).
 **"Faithful" input mode = emit native bits and add nothing (D643).** A port that routes pad buttons to PC *actions* (dedicated use/reload calls, crouch, gadget cycle) cannot also claim to be the N64 pad: the game's own handlers (e.g. B = use-else-reload) only run on the native bit, so a button bound to two actions double-fires, and a fixed menu lockout reinterprets faces. For a strict mode, give the published bind table a native-button layer, zero every port-action mask in it (so side paths that read the action bitset, like a dedicated use/reload hook, go inert without being touched), and make the pure mapper `orig`-flagged and context-free; prove it with the same boot self-test (per-source table across stage/menu/tank). Also stop role-swapping sticks to match the game's selected style: a virtual pad keeps left = analog, right = C.
 
 ## D44. RDP IA4 is I3:A1; a decode tweak justified by "hardware layout" needs a texel dump (D644)
@@ -2070,3 +2161,27 @@ Models (`C/G/P…Z`) and bg/stan/setup files reach the PC loaders only as conver
 A wrong id in a hand-written config is not a parse error: it silently retunes a *different* weapon/ammo type, and the failure surfaces much later as "the feature doesn't work at all". Two GE enums make this near-certain, because both have a zero slot nobody wants: `ITEM_IDS` starts at `ITEM_UNARMED = 0` (so the PP7 is 4, and the gun you actually spawn holding on the Dam is `ITEM_WPPKSIL` = 5), and `AMMOTYPE` starts at `AMMO_NONE = 0` (so 9mm is 1, rifle 3). Both the M4 test config *and* the shipped example documented "9mm = 0". Resolve ids against a table generated from `src/bondconstants.h`, accept the symbolic name, echo `weapon 13 = ITEM_M16` on every import, and warn on the zero slot and on out-of-enum ids.
 
 Second half of the same lesson: **pick a test value that is observable without a second system**. A raised magazine size cannot show until the player carries that much ammo (`mag = min(carried + mag, MagSize)`), so "the mag still says 7" proves nothing. A value *below* vanilla (magSize 3) shows at spawn with no ammo logistics at all — and can be read from a headless run instead of a by-eye pass.
+
+## D997: port-built display lists must use only opcodes the software RSP decodes; views into a parsed file die with it
+
+**Port-emitted GBI is checked against `port/fast3d`, not the GBI headers.** A port layer that writes its own display lists (XBLA characters, props, rooms) can call any `gDP*`/`gSP*` macro the headers offer, but the software RSP only decodes what GE's microcode emits. `G_SETBLENDCOLOR` (0xF9) has no case. D146 then ends the list there and logs `unknown GBI opcode … ending DL` (20 times at most), and the list's own trailing state resets never run, so the state leaks into whatever draws next. Tell: a D146 line whose `w0`/`w1` decode to a command you wrote yourself. Before emitting a new command from port code, grep `gfx_pc.cpp`'s opcode switch for it.
+
+**A header struct that points into a parsed buffer must not outlive the buffer.** `XbTex.gpu` is a view into the CAFF's bytes, so freeing the CAFF leaves every saved `XbTex` dangling. A decode added later in the same function (D940's screen fit) read freed memory and crashed only one level (Silo); on the others the freed pages were still mapped. Free the container where the last view is freed, and treat a crash on a single level after a pass was "added late in the build" as a lifetime bug first.
+
+## D999: every place that turns an N64 physical offset back into a host pointer must use the same bound; a size cached at first load outlives a rebuild
+
+**One bound for "physical".** fast3d converts `OS_K0_TO_PHYSICAL` values back to host pointers in two places: `seg_addr()` (command operands) and `G_MW_SEGMENT` (segment bases). They disagreed (16 MB against 8 MB). That only showed once the big XBLA layout put real data above 8 MB: rooms loaded there drew from raw low addresses. Tell: a fault address in 0x00800000-0x00ffffff (an untranslated physical offset; the DRAM view is at 0x70000000). Any new "is this physical?" test must use `PORT_DRAM_SIZE`.
+
+**GE caches a room's block size at its first load** (`cur_room_totalsize`) and reuses it for every later load. Port code that rewrites room data after level load (the XBLA door pass) must update that cache, or a room that grew is refused forever: on the draw list, never loaded, invisible. Tell: `GE_D104=1` prints `FAIL xbla need=N size=M` for the same room every frame. Don't reset it to -1 under an every-room load budget: that path takes the longest free block per load and runs the pool dry.
+
+## D58. GoldenEye draws first-person guns with no depth buffer; a replacement mesh must bring its own (D1002)
+
+`gunRenderFirstPersonGunModels` sets `renderdata.zbufferenabled = 0`: the N64 gun lists are authored to draw correctly in list order, and the gun always lands over the world. Any substitute geometry for a first-person model (an HD mesh, a model pack) has no such order, so drawn the same way its back faces and inner parts show through. Give it depth of its own: clear depth (`G_CLEAR_DEPTH_EXT`) once before the first replaced list, then `G_ZBUFFER` + Z_CMP/Z_UPD render modes on its lists. That keeps "over the world" and sorts the gun against itself. Pieces still drawn by the N64 lists after it (the muzzle flash) stay depth-less and lie on top, as on the N64. Second half: GoldenEye loads every gun into the **same** per-hand `ModelFileHeader` (`copy_of_body_obj_header[hand]`), so anything cached by header pointer must also key on the file in it. The intro does the same to Bond (D1003): `solo_char_load` loads his body, head and held gun into header *copies*, so a lookup by the original's address never finds them - map copies back to their originals at load, and compare only the file-naming fields (`numRecords` changes at runtime).
+
+## D59. "Missing" distant geometry may be fully fogged in the sky's colour; switch fog off before chasing the mesh (D1005)
+
+Fully fogged geometry takes the fog colour, and GoldenEye's outdoor fog colour is its sky colour, so a fogged mountainside reads as holes onto the sky - and if some of its triangles get less fog than their neighbours, as a scatter of floating triangles. Before tracing rooms, deals, matrices and depth, run the view once with `GE_NOFOG=1` (and `GE_NODEPTH=1`): if the geometry appears, it was there all along. D1005 spent a dozen runs ruling out loading, data and transforms first. The general method that got there: reproduce the reported camera exactly (F12 logs a `GE_CAMVIEW`), then one A/B switch per hypothesis, cheapest first, and an offline render of the dumped data as ground truth.
+
+## D60. Give an agent eyes with a view list and an A/B contact sheet, not one screenshot per run (D1031)
+
+A visual question ("does this door draw wrong, and which switch fixes it?") costs a maintainer round trip unless the agent can place the camera itself. `GE_SHOTLIST` + `GE_PROPDUMP` + `tools_pc/spotcheck.py` do it: find the target by model name in the prop dump (never guess coordinates), orbit it, run once per env-switch variant, and read ONE labelled sheet; the per-cell pixel-diff % against the first variant answers "does this switch change anything here" without looking (0.00% = it does not, so it is not the cause). Level numbers are `-level_NN` stage ids (Facility is 34, Bunker 1 is 09): check `verify.sh`'s table. Wait ~400 frames before the first shot or the mission title card is in the frame.

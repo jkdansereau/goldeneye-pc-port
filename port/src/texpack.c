@@ -447,8 +447,58 @@ static int texpackResolve(int texnum)
     return fi;
 }
 
+/* --- host images (XBLA HD mesh layer) --------------------------------------
+ * Pictures the port decodes itself (XBLA HD meshes) are served through the
+ * same pack path: a synthetic texnum >= TEXPACK_HOST_BASE, registered with
+ * texpackRegister() against a stand-in tile the HD display list loads, so
+ * the renderer's pack branch (cache key, base-height clip, upload) handles
+ * them unchanged. Independent of pack selection. The pixels stay owned by
+ * the caller and must outlive their use. */
+#define TEXPACK_HOST_MAX 4096
+struct texpack_host { const uint8_t *px; int w, h, opaque; };
+static struct texpack_host g_host[TEXPACK_HOST_MAX];
+static int g_nhost;
+
+int texpackHostAdd(const uint8_t *rgba, int w, int h)
+{
+    int n, opaque = 1;
+    size_t k;
+
+    if (!rgba || w <= 0 || h <= 0)
+        return -1;
+    for (k = 0; k < (size_t)w * (size_t)h && opaque; k++)
+        opaque = rgba[4 * k + 3] == 255;
+    pthread_mutex_lock(&g_lock);
+    n = g_nhost < TEXPACK_HOST_MAX ? g_nhost++ : -1;
+    if (n >= 0) {
+        g_host[n].px = rgba;
+        g_host[n].w = w;
+        g_host[n].h = h;
+        g_host[n].opaque = opaque;
+    }
+    pthread_mutex_unlock(&g_lock);
+    return n < 0 ? -1 : TEXPACK_HOST_BASE + n;
+}
+
+void texpackHostReset(void)
+{
+    pthread_mutex_lock(&g_lock);
+    g_nhost = 0;
+    pthread_mutex_unlock(&g_lock);
+}
+
+static const struct texpack_host *texpackHost(int texnum)
+{
+    const int n = texnum - TEXPACK_HOST_BASE;
+    return (n >= 0 && n < g_nhost && g_host[n].px) ? &g_host[n] : NULL;
+}
+
 int texpackLookup(int texnum, uint32_t *outSrcTag)
 {
+    if (texnum >= TEXPACK_HOST_BASE) {
+        *outSrcTag = 0;
+        return texpackHost(texnum) != NULL;
+    }
     const int fi = texpackResolve(texnum);
 
     *outSrcTag = 0;
@@ -485,11 +535,20 @@ static const uint8_t *texpackFetch(int fi, int *outWidth, int *outHeight,
 const uint8_t *texpackReplacement(int texnum, int *outWidth, int *outHeight,
                                   int *outOpaque, uint32_t *outSrcTag)
 {
-    const int fi = texpackResolve(texnum);
-
     *outWidth = *outHeight = 0;
     *outOpaque = 0;
     *outSrcTag = 0;
+
+    if (texnum >= TEXPACK_HOST_BASE) {
+        const struct texpack_host *hi = texpackHost(texnum);
+        if (!hi)
+            return NULL;
+        *outWidth = hi->w;
+        *outHeight = hi->h;
+        *outOpaque = hi->opaque;
+        return hi->px;
+    }
+    const int fi = texpackResolve(texnum);
 
     if (fi < 0)
         return NULL;
