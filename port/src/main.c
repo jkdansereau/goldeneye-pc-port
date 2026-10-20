@@ -37,6 +37,7 @@
 #include "mixer.h"
 #include "crash.h"
 #include "thread_config.h"
+#include "moddrop.h"   /* D1046: a mod dropped on the exe */
 #include "game/language.h" /* D295/M-148: JPN glyph-cache types + j_text_trigger */
 
 /* Defined in the game (src/init.c). The port calls into the real game entry. */
@@ -230,8 +231,13 @@ int main(int argc, char **argv)
      *     Must run before romdataInit() so the cart-base reservation sizes
      *     the mod ROM region in; with no flag every rommod* call is a no-op. */
     /* M2 step B: a patch or full mod ROM dropped into a mods root is
-     *     imported first, so it can be selected on this same launch. */
+     *     imported first, so it can be selected on this same launch.
+     * D1046: a bare file/folder path argument (a drop on the exe or a
+     *     shortcut) is copied into the mods root first, so this same scan
+     *     imports it; it is not selected (the player picks it in F10). */
+    moddropBootArgs(argc, argv);
     rommodImportPending();
+    moddropBootReport();
     /* M3: a mod stamped for another region is not refused yet. romdataInit()
      * hands a wrong-region exe off to the right one (D978), which then loads
      * the mod; only if this exe keeps running is the mismatch real. */

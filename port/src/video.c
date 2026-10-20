@@ -36,6 +36,7 @@ extern void exit(int status);
 #include "input.h"
 #include "optionsoverlay.h"
 #include "audio.h"
+#include "moddrop.h"   /* D1046: mod drag-and-drop */
 
 #include "../fast3d/gfx_api.h"
 #include "../fast3d/gfx_sdl.h"
@@ -1585,9 +1586,19 @@ void videoPumpEvents(void)
     inputApplyMouseRequests();   /* D287: mouse mode/cursor, same rule */
     videoHostExitIfRequested();  /* D344: quit posted last pump or by another thread */
 
+    moddropPumpTick(frames);   /* D1046: GE_MODDROP + import progress */
+
     SDL_Event ev;
     while (SDL_PollEvent(&ev)) {
         switch (ev.type) {
+        case SDL_DROPFILE:   /* D1046: a mod dropped on the window */
+            moddropHandleDrop(ev.drop.file);
+            SDL_free(ev.drop.file);
+            break;
+        case SDL_DROPTEXT:
+            moddropHandleDropText(ev.drop.file);
+            SDL_free(ev.drop.file);
+            break;
         case SDL_AUDIODEVICEREMOVED:
             /* D470: an open output device vanished; audio.c falls back to default. */
             if (!ev.adevice.iscapture) audioNotifyDeviceRemoved(ev.adevice.which);

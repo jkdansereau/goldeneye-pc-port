@@ -553,6 +553,7 @@ D1041,OPEN,Mod-loader live swap:,"DONE 2026-10-20, maintainer by-eye pass (after
 D1042,FIXED,"A files-only mod blanked vanilla textures (font, level, models):",FIXED 2026-10-20 (maintainer by-eye found it in the D1041 live-swap test)
 D1043,OPEN,"A mod picked in F10 from the menus now applies before the next briefing, not only at the next stage load:",DONE 2026-10-20; by-eye owed
 D1044,OPEN,Spot-check harness follow-ups:,"DONE 2026-10-20; Dam gate owed; black-capture flake logged, retried"
+D1046,OPEN,"Mod drag-and-drop: a patch, .z64 or prepared mod folder dropped on the running window (or on the exe/shortcut) is copied into the mods root and imported on a w…",BUILT 2026-10-20; Dam gate + by-eye drag owed; API patch for the lead
 D630,FIXED,HD-pack stutter in Dam:,FIXED 2026-10-10 (feat/texpack-perf):
 D631,FIXED,HD-pack picture join:,BUILT 2026-10-10 (feat/texpack-perf):
 D634,OPEN,Title-screen attract demo plays 2-3x too fast:,"FIX BUILT 2026-10-10, re-applied onto main 2026-10-18 (Rule 2 approved, D155 class); maintainer check vs 1964 owed"
