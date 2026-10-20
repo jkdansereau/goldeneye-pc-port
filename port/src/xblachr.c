@@ -213,6 +213,30 @@ extern float sqrtf(float);
 
 #define XBC_HEAD_SCALE 0.213f   /* Dab GEBEAN_HEAD_SCALE: a head file has no skeleton to measure */
 
+/* D1013: vertex positions are N64 s16 and were cast (truncated) to whole model units - a face's eyes and
+ * lips are a few units across, so every HD face and torso was quantised to a coarse grid. They are now
+ * written at XBC_UNIT times finer units, rounded, and a pushed 1/XBC_UNIT scale matrix (float, multiplied
+ * onto the node's own matrix, so that matrix and its interpolation tracking are untouched) divides it out;
+ * popped at the list's end. s16 reaches +-32767/XBC_UNIT model units (a body is about 1000 across). */
+#define XBC_UNIT 16.0f
+extern void *xblaArenaAlloc(size_t n);
+extern float roundf(float);
+static float *xbcUnitMtx(void)
+{
+    static float *m;
+    if (!m && (m = (float *)xblaArenaAlloc(sizeof(float) * 16)) != NULL) {
+        memset(m, 0, sizeof(float) * 16);
+        m[0] = m[5] = m[10] = 1.0f / XBC_UNIT;
+        m[15] = 1.0f;
+    }
+    return m;
+}
+static int16_t xbcFine(float v)
+{
+    v = roundf(v * XBC_UNIT);
+    return (int16_t)(v < -32768.0f ? -32768.0f : v > 32767.0f ? 32767.0f : v);
+}
+
 /* the joint each bone's segment runs to; -1 for the ends of the chains */
 static const int8_t kChild[XBC_SK_COUNT] = {
     XBC_SK_BACK, XBC_SK_NECK, -1, -1,
@@ -781,6 +805,26 @@ static int xbcUsable(const struct XbcRig *rig, const int *sk, int bn, int w)
     return mx >= 0 && mx < XBC_MAXMTX && rig->haspal[mx];
 }
 
+/* D1013 (Dab xblamesh.c XBLAMESH_SPAN_FADE): a soft picture (under 1% of its texels opaque: a glow, a
+ * tinted lens, a shadow) is blended in the translucent pass, never alpha-tested - a cut-out of it is a
+ * solid slab wherever its alpha clears the threshold. Cycle 2's blender and the mode flags switch to
+ * AA_ZB_XLU_SURF as the HD prop leaves do (xblaleaf.c renderMode, propModes), so the node's cycle-1 fog
+ * blender stays as the game set it. */
+#define XBC_RM_XLU 0x0c184dd8u
+static void xbcXluMode(Gfx *g, int *ncmd)
+{
+    static const struct { int shift, len; uint32_t mask; } f[5] = {
+        { 3, 13, 0xfff8u }, { 16, 2, 3u << 16 }, { 20, 2, 3u << 20 }, { 24, 2, 3u << 24 }, { 28, 2, 3u << 28 }
+    };
+    int i;
+    gDPPipeSync(&g[(*ncmd)++]);
+    for (i = 0; i < 5; i++) {
+        g[*ncmd].words.w0 = ((uintptr_t)0xBAu << 24) | ((uintptr_t)f[i].shift << 8) | (uintptr_t)f[i].len;
+        g[*ncmd].words.w1 = XBC_RM_XLU & f[i].mask;
+        (*ncmd)++;
+    }
+}
+
 static int buildBody(struct XbcBody *e, const char *filename, Gfx mtxcmd)
 {
     const char *files = xblaDumpFiles();
@@ -789,7 +833,8 @@ static int buildBody(struct XbcBody *e, const char *filename, Gfx mtxcmd)
     struct XbMesh m;
     float bind[XBC_SK_COUNT][3];
     int havebind[XBC_SK_COUNT], b, k, ntri = 0, keep, *tsk = NULL, sk[64];
-    int bondhead = -1, nseam = 0, npinned = 0;
+    int bondhead = -1, nseam = 0, npinned = 0, pass, xluOn = 0;
+    int dropPic = 0, dropNeck = 0, dropBone = 0, dropNoDom = 0, nPh = 0, nBlend = 0;   /* D1013 audit */
     float (*seam)[3] = NULL;
     uint32_t t;
     size_t len;
@@ -797,6 +842,7 @@ static int buildBody(struct XbcBody *e, const char *filename, Gfx mtxcmd)
     float maxuv = 0.0f;
     void *stand[64];
     int pcls[64];
+    struct XbTex texs[64];
     int ntex = 0, alphaOn = 0;
 
     if (!files || !filename || filename[0] != 'C' || (len = strlen(filename)) < 3 || len - 2 >= sizeof(dir))
@@ -842,6 +888,7 @@ static int buildBody(struct XbcBody *e, const char *filename, Gfx mtxcmd)
         uint32_t cur = 0;
         while (ntex < 64 && xbtexNext(&c, &cur, &tx)) {
             struct XblaPic pic;
+            texs[ntex] = tx;
             stand[ntex] = xblaPicFromTex(&tx, 0, 0, &pic) ? pic.stand : NULL;
             pcls[ntex] = stand[ntex] ? pic.cls : XBLAPIC_OPAQUE;
             ntex++;
@@ -879,12 +926,20 @@ static int buildBody(struct XbcBody *e, const char *filename, Gfx mtxcmd)
                 dom = j;
         keep = dom >= 0 && m.tex[t] >= 0 && m.tex[t] < ntex && stand[m.tex[t]]
                && (e->hashead || dom != XBC_SK_NECK || (bondhead >= 0 && m.tex[t] != bondhead));
+        if (dom < 0)
+            dropNoDom++;
+        else if (!(m.tex[t] >= 0 && m.tex[t] < ntex && stand[m.tex[t]]))
+            dropPic++;
+        else if (!keep)
+            dropNeck++;
         /* Dab :10112-10125/:10437: a vertex with no bone onto a matrix that has a
          * palette entry drops its triangle (it would skin to the base joint's origin) */
         for (v = 0; v < 3 && keep; v++) {
             int any = 0;
             for (j = 0; j < 4; j++)
                 any |= xbcUsable(&e->rig, sk, m.bone4[t][v][j], m.weight4[t][v][j]);
+            if (keep && !any)
+                dropBone++;
             keep = any;
         }
         tsk[t] = keep ? dom : -1;
@@ -986,7 +1041,7 @@ static int buildBody(struct XbcBody *e, const char *filename, Gfx mtxcmd)
             tpic[nt++] = m.tex[t];
         }
         {
-            int nb = 0, pic, ncmd = 0, cap = 8 + ntri * 2 + ntex * 12, i2;
+            int nb = 0, pic, ncmd = 0, cap = 32 + ntri * 2 + ntex * 12, i2;
             Gfx *g = (Gfx *)malloc(sizeof(Gfx) * (size_t)cap);
             if (!g) {
                 free(hkey); free(hval); free(uvU); free(tu); free(tpic);
@@ -995,23 +1050,40 @@ static int buildBody(struct XbcBody *e, const char *filename, Gfx mtxcmd)
             g[ncmd++] = mtxcmd;
             /* the base matrix: the node's own G_MTX with the base's slot */
             g[0].words.w1 = (g[0].words.w1 & ~(uintptr_t)0xffffff) | (uintptr_t)(e->basemtx * 64);
+            if (!xbcUnitMtx()) {
+                free(hkey); free(hval); free(uvU); free(tu); free(tpic);
+                free(g);
+                goto fail;
+            }
+            gSPMatrix(&g[ncmd++], xbcUnitMtx(), G_MTX_MODELVIEW | G_MTX_MUL | G_MTX_PUSH | G_MTX_FLOATS);   /* D1013 */
             gDPPipeSync(&g[ncmd++]);
             gDPSetCombineMode(&g[ncmd++], G_CC_MODULATERGBA, G_CC_PASS2);
             gDPSetTextureLOD(&g[ncmd++], G_TL_TILE);
             gSPTexture(&g[ncmd++], 0xFFFF, 0xFFFF, 0, G_TX_RENDERTILE, G_ON);
+            for (pass = 0; pass < 2; pass++)
             for (pic = 0; pic < ntex; pic++) {
                 int any = 0, i;
+                if ((pcls[pic] == XBLAPIC_BLEND) != pass)   /* D1013: the soft pictures last, blended */
+                    continue;
                 for (i = 0; i < nt && !any; i++)
                     any = tpic[i] == pic;
                 if (!any)
                     continue;
+                if (pass && !xluOn) {
+                    xluOn = 1;
+                    if (alphaOn) {
+                        gDPSetAlphaCompare(&g[ncmd++], G_AC_NONE);
+                        alphaOn = 0;
+                    }
+                    xbcXluMode(g, &ncmd);
+                }
                 gDPPipeSync(&g[ncmd++]);
                 /* D947: a cut-out (or translucent) picture alpha-tested, the node's
                  * render mode being opaque (hair cards). No G_SETBLENDCOLOR: the
                  * software RSP has no such case (D146 ended the list there, D997)
                  * and its threshold does not read the blend alpha */
-                if ((pcls[pic] != XBLAPIC_OPAQUE) != alphaOn) {
-                    alphaOn = pcls[pic] != XBLAPIC_OPAQUE;
+                if ((pcls[pic] == XBLAPIC_CUTOUT) != alphaOn) {
+                    alphaOn = pcls[pic] == XBLAPIC_CUTOUT;
                     gDPSetAlphaCompare(&g[ncmd++], alphaOn ? G_AC_THRESHOLD : G_AC_NONE);
                 }
                 {
@@ -1073,6 +1145,7 @@ static int buildBody(struct XbcBody *e, const char *filename, Gfx mtxcmd)
             }
             if (alphaOn)
                 gDPSetAlphaCompare(&g[ncmd++], G_AC_NONE);
+            gSPPopMatrix(&g[ncmd++], G_MTX_MODELVIEW);   /* D1013 */
             gSPEndDisplayList(&g[ncmd++]);
             e->list = g;
             e->ncmd = ncmd;
@@ -1093,6 +1166,17 @@ static int buildBody(struct XbcBody *e, const char *filename, Gfx mtxcmd)
         }
         free(hkey); free(hval); free(uvU); free(tu); free(tpic);
     }
+    {
+        int pi;
+        for (pi = 0; pi < ntex; pi++) {
+            int sub;
+            uint32_t paint;
+            nBlend += stand[pi] && pcls[pi] == XBLAPIC_BLEND;
+            nPh += xblaPicPlaceholder(m.draws, m.ndraws, texs, ntex, pi, &sub, &paint);
+        }
+    }
+    sysLogPrintf(LOG_NOTE, "xblachr: AUDIT %s <- char/%s: %u source tris, kept %d; dropped: %d no-bone-dominant, %d no picture (of %d pictures), %d neck (no head), %d unusable bones; %d soft pictures drawn blended (D1013), %d placeholder pictures",
+                 filename, dir, (unsigned)m.n, ntri, dropNoDom, dropPic, ntex, dropNeck, dropBone, nBlend, nPh);
     sysLogPrintf(LOG_NOTE, "xblachr: %s <- char/%s: %d triangles skinned (%s), scale %.4f, uv 1/%.0f, %d unique vertices in %d loaded, %d list commands (D944, D948)",
                  filename, dir, ntri, e->hashead ? "Bean's head drawn" : "Bean's head left out, N64 neck kept",
                  (double)e->rig.scale, uvs, e->nu, e->nv, e->ncmd);
@@ -1234,7 +1318,7 @@ static Gfx *drawBody(struct XbcBody *e, const Model *model)
     for (i = 0; i < e->nv; i++)
         for (k = 0; k < 3; k++) {
             const float o2 = e->skinned[e->bsrc[i]][k];
-            vtx[i].v.ob[k] = (int16_t)(o2 < -32768.0f ? -32768.0f : o2 > 32767.0f ? 32767.0f : o2);
+            vtx[i].v.ob[k] = xbcFine(o2);   /* D1013: finer units, rounded */
         }
     if (!e->logged && GE_ENVFLAG("GE_XBCHRRIG")) {
         e->logged = 1;
@@ -1301,7 +1385,8 @@ static Gfx *buildHead(const char *filename, Gfx mtxcmd, int *outtris, struct Xbc
     float maxuv = 0.0f;
     double uvs;
     void *stand[64];
-    int pcls[64], alphaOn = 0;
+    int pcls[64], alphaOn = 0, nPh = 0, nBlend = 0, dropPic = 0, pass, xluOn = 0;   /* D1013 audit */
+    struct XbTex texs[64];
     Gfx *g = NULL;
     Vtx *vtx = NULL;
     float neck[3] = { 0.0f, 0.0f, 0.0f };
@@ -1367,27 +1452,47 @@ static Gfx *buildHead(const char *filename, Gfx mtxcmd, int *outtris, struct Xbc
         uint32_t cur = 0;
         while (ntex < 64 && xbtexNext(&c, &cur, &tx)) {
             struct XblaPic pic2;
+            texs[ntex] = tx;
             stand[ntex] = xblaPicFromTex(&tx, 0, 0, &pic2) ? pic2.stand : NULL;
             pcls[ntex] = stand[ntex] ? pic2.cls : XBLAPIC_OPAQUE;
             ntex++;
         }
     }
-    for (t = 0; t < m.n; t++)
-        ntri += m.tex[t] >= 0 && m.tex[t] < ntex && stand[m.tex[t]] != NULL && XBC_HEADTRI(t);
+    for (t = 0; t < m.n; t++) {
+        const int has = m.tex[t] >= 0 && m.tex[t] < ntex && stand[m.tex[t]] != NULL;
+        ntri += has && XBC_HEADTRI(t);
+        dropPic += !has && XBC_HEADTRI(t);
+    }
+    for (k = 0; k < ntex; k++) {
+        int sub;
+        uint32_t paint;
+        nBlend += stand[k] && pcls[k] == XBLAPIC_BLEND;
+        nPh += xblaPicPlaceholder(m.draws, m.ndraws, texs, ntex, k, &sub, &paint);
+    }
+    sysLogPrintf(LOG_NOTE, "xblachr: AUDIT head %s: %u source tris, kept %d, %d dropped for no picture (of %d pictures); %d soft pictures drawn blended (D1013), %d placeholder pictures",
+                 dir, (unsigned)m.n, ntri, dropPic, ntex, nBlend, nPh);
     vtx = (Vtx *)xblaArenaAlloc(sizeof(Vtx) * ((size_t)ntri * 3 + 1));
-    g = (Gfx *)xblaArenaAlloc(sizeof(Gfx) * ((size_t)ntri * 2 + (size_t)ntex * 12 + 16));
+    g = (Gfx *)xblaArenaAlloc(sizeof(Gfx) * ((size_t)ntri * 2 + (size_t)ntex * 12 + 40));
     wb = (float *)calloc((size_t)ntri * 3 + 1, sizeof(float));
     if (!vtx || !g || !wb) {
         g = NULL;
         goto out;
     }
+    if (!xbcUnitMtx()) {
+        g = NULL;
+        goto out;
+    }
     g[ncmd++] = mtxcmd;
+    gSPMatrix(&g[ncmd++], xbcUnitMtx(), G_MTX_MODELVIEW | G_MTX_MUL | G_MTX_PUSH | G_MTX_FLOATS);   /* D1013 */
     gDPPipeSync(&g[ncmd++]);
     gDPSetCombineMode(&g[ncmd++], G_CC_MODULATERGBA, G_CC_PASS2);
     gDPSetTextureLOD(&g[ncmd++], G_TL_TILE);
     gSPTexture(&g[ncmd++], 0xFFFF, 0xFFFF, 0, G_TX_RENDERTILE, G_ON);
+    for (pass = 0; pass < 2; pass++)
     for (pic = 0; pic < ntex; pic++) {
         int first = n, s;
+        if (stand[pic] && (pcls[pic] == XBLAPIC_BLEND) != pass)   /* D1013: the soft pictures last, blended */
+            continue;
         for (t = 0; t < m.n; t++) {
             int v;
             if (m.tex[t] != pic || !stand[pic] || !XBC_HEADTRI(t))
@@ -1395,10 +1500,8 @@ static Gfx *buildHead(const char *filename, Gfx mtxcmd, int *outtris, struct Xbc
             for (v = 0; v < 3; v++, n++) {
                 Vtx *o = &vtx[n];
                 const float su = (float)(m.uv[t][v][0] / uvs) * 1024.0f, sv = (float)(m.uv[t][v][1] / uvs) * 1024.0f;
-                for (k = 0; k < 3; k++) {
-                    const float p = (m.pos[t][v][k] - neck[k]) * XBC_HEAD_SCALE;
-                    o->v.ob[k] = (int16_t)(p < -32768.0f ? -32768.0f : p > 32767.0f ? 32767.0f : p);
-                }
+                for (k = 0; k < 3; k++)
+                    o->v.ob[k] = xbcFine((m.pos[t][v][k] - neck[k]) * XBC_HEAD_SCALE);
                 {
                     /* Dab gebean.c:10340-10360: the back's share over the bones that
                      * name a joint (a stray bone stays on the neck) */
@@ -1423,9 +1526,17 @@ static Gfx *buildHead(const char *filename, Gfx mtxcmd, int *outtris, struct Xbc
         }
         if (n == first)
             continue;
+        if (pass && !xluOn) {
+            xluOn = 1;
+            if (alphaOn) {
+                gDPSetAlphaCompare(&g[ncmd++], G_AC_NONE);
+                alphaOn = 0;
+            }
+            xbcXluMode(g, &ncmd);
+        }
         gDPPipeSync(&g[ncmd++]);
-        if ((pcls[pic] != XBLAPIC_OPAQUE) != alphaOn) {   /* D947 */
-            alphaOn = pcls[pic] != XBLAPIC_OPAQUE;
+        if ((pcls[pic] == XBLAPIC_CUTOUT) != alphaOn) {   /* D947; D1013: only a cut-out is alpha-tested */
+            alphaOn = pcls[pic] == XBLAPIC_CUTOUT;
             gDPSetAlphaCompare(&g[ncmd++], alphaOn ? G_AC_THRESHOLD : G_AC_NONE);
         }
         {
@@ -1445,6 +1556,7 @@ static Gfx *buildHead(const char *filename, Gfx mtxcmd, int *outtris, struct Xbc
     }
     if (alphaOn)
         gDPSetAlphaCompare(&g[ncmd++], G_AC_NONE);
+    gSPPopMatrix(&g[ncmd++], G_MTX_MODELVIEW);   /* D1013 */
     gSPEndDisplayList(&g[ncmd++]);
     *outtris = ntri;
     he->hvtx = vtx;
@@ -1577,10 +1689,10 @@ static Gfx *drawHeadBack(const struct XbcBody *e, const Model *model)
         if (w <= 0.0f)
             continue;
         for (k = 0; k < 3; k++)
-            p[k] = vtx[i].v.ob[k];
+            p[k] = vtx[i].v.ob[k];   /* in 1/XBC_UNIT units: the translation is scaled to match (D1013) */
         for (k = 0; k < 3; k++) {
-            q = p[0] * X[0][k] + p[1] * X[1][k] + p[2] * X[2][k] + X[3][k];
-            q = (1.0f - w) * p[k] + w * q;
+            q = p[0] * X[0][k] + p[1] * X[1][k] + p[2] * X[2][k] + X[3][k] * XBC_UNIT;
+            q = roundf((1.0f - w) * p[k] + w * q);
             vtx[i].v.ob[k] = (int16_t)(q < -32768.0f ? -32768.0f : q > 32767.0f ? 32767.0f : q);
         }
     }
