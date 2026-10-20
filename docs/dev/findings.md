@@ -1,57 +1,18 @@
-# PC port — finding log
 
-The raw, chronological engineering record for the port: every runtime bug,
-its root cause, and the fix. Kept unedited for transparency — with one
-documented exception: on 2026-09-15 (ctx-opt) ~122 fat §F table cells were
-moved verbatim into `## Dxx` sections at the end of this file (nothing
-deleted; three rows, D250/D252/D255, gained a status derived from their own
-verdict text — flagged in-section). Recurring patterns are distilled in
-[../porting-notes.md](../porting-notes.md).
 
-**Lookup:** use `docs/dev/findings-index.csv` (label, one-liner, status;
-regenerate with `tools_pc/gen_findings_index.py`), then read only the specific
-`## Dxx` entry — never linear-read this file. Known index gaps: four rows whose
-label format the CSV generator's `LABEL_RE` can't parse (`D69 · D78–D84`,
-`RC3 · D167`, `D88.1–D88.3 · D88.5–D88.6`, `D118d`) — grep this file directly
-for those.
+## D1016: B1 - the neck under a head GoldenEye grafts on (Dab headfit.c, gebean.c:5793 / :10270-10410 / :10629)
 
----
-## 11. Scaffolding review: findings & resolutions
+**Status:** DONE in code 2026-10-20 on `feat/xbla-mainline`; checked headless (below); the look - collar, jaw line, N64-head cases - is OWED to the visual session. Kill switches: `GE_XBNOFILL=1` (N64 neck stub back), `GE_XBNOSMOOTH=1` (weights as Bean painted them).
 
-The initial scaffolding was reviewed against the sources. Each finding below
-was verified and resolved in the same change. Code comments in `CMakeLists.txt`
-and `port/src/` reference these labels (A1–A4, B1–B4).
+**What (port/src/xblachr.c).** Three parts of Dab's neck path, for a body that names no head of its own (GoldenEye grafts one on; Bond's Brosnan heads are cut off the body, D1003, and are not filled):
+1. **Measure the N64 neck** (`measureNeck`, Dab `headfitMeasureBodyAt` + `headfitEachVertex`): the top of GoldenEye's own neck lists by direction round the neck joint (16 sectors of atan2(x, z)) and how far out the neck is near that top, over the vertices of the lists under the neck's joint, each in the space of the matrix that was loaded when it was (a neck list holds its lower ring in the back's space: `listVertexMatrices` walks the list's `G_MTX` / `G_VTX`). Read off the model's live lists and the rig's rest offsets.
+2. **The filler** (Dab :10270-10290, :10387-10410): a neck-dominant triangle with a corner the back still moves is the neck at the collar and is kept (the other neck triangles are still dropped); its vertices above the N64 neck's top in the front half are brought down to it and drawn in to the N64 neck's width there, then pinned wholly to the neck matrix (they turn with the head). The N64 neck stub is then blanked (Dab `neckblank`) because Bean's fill replaces it. The fill triangles are ordinary triangles of the one skinned body list.
+3. **`beanSmoothNeckWeights`** (:5793, :10629): a vertex whose neck/back share is far (> 0.3) from its neighbours' (>= 4 of them) takes theirs, except the parka hood's rim and lining; the seam's and the filler's pins are applied again afterwards, as Dab does. Applies to every body.
 
-### A. Build-blocking issues
+**Numbers (headless, Caverns / Dam / level 24).** The N64 neck's top measures 199-202 units above the neck joint on every guard body (64-77 vertices measured); 62-114 collar triangles are kept as the fill, 4-9 fill vertices clamped, 0-3 weights smoothed per guard body, 28 on the Bond bodies (their hood vertices exempt). A body with no list under the neck joint (Trevelyan: his neck is in the torso lists) has nothing to measure and keeps the stub, as in Dab. No skinned-box explosion on Dam (`GE_XBCHRRIG`), rc 0, no errors. Three-region syntax clean.
 
-* **A1 — Region/version macros.** The N64 `Makefile` defines a full per-region
-  macro set (`VERSION_*`, `LANG_*`, `REFRESH_*`, `LEFTOVERDEBUG`,
-  `LEFTOVERSPECTRUM`, `BUGFIX_R*`, `BYTEMATCH`) that the game code `#ifdef`s
-  heavily (e.g. `VERSION_EU` in 60+ files). **Resolved:** `CMakeLists.txt`
-  now emits the matching `REGION_DEFS` per `ROMID`, mirroring the Makefile
-  exactly.
-* **A2 — Missing source files.** The initial `SRC_ENGINE` list + "exclude all
-  `io/*.c`" strategy missed files the included code depends on. **Resolved:**
-  added `src/cfb.c` (defines `cfb_16`, the framebuffer),
-  `src/libultrare/audio/*.c` (`drvrNew`/`env`/`reverb` — the audio "New"
-  driver `synthesizer.c` calls), and `src/libultrare/io/vitbl.c` (defines
-  `osViModeTable`, referenced ~15× by `fr.c`). `motor.c` / `pfsinit.c` /
-  `pfsisplug.c` are **not** compiled — `joy.c` calls `osMotor*`/`osPfs*` only
-  for accessory detection, so they are shimmed as no-ops (see B2).
-* **A3 — `mainproc()` / `init.c` + the excluded engine files' symbols.**
-  `mainproc()` is defined only in `src/init.c`, which the initial build
-  excluded, contradicting `main.c` calling it. **Resolved:** `init.c` is now
-  **compiled** (it provides `mainproc()` + the thread-setup helpers). Its
-  N64-only `init()` is compiled but not called.
-
-  Compiling `init.c` (and the other included engine files) pulls in a set of
-  symbols that live in the EXCLUDED files (`sched.c`, `rmon.c`, `vi.c`,
-  `stacks.c`). Each is now provided:
-  * **`src/stacks.c`** (added to `SRC_ENGINE`) — thread-stack arrays
-    `sp_boot`/`sp_rmon`/`sp_idle`/`sp_shed`/`sp_main`/`sp_audi` (+ `sp_debug`
-    under `LEFTOVERDEBUG`). Pure data; the `SP_*_SZ` sizes in
-    `bondconstants.h` match exactly, so `sizeof()` is correct.
-  * **`port/src/gesched.c`** (replaces `sched.c`) — scheduler globals
+**Differences from Dab, so the visual session knows where to look.** Dab swaps the fill in only when the head was fitted (headfit) and keeps the N64 stub for an N64 head; here the body is built once, so the fill is always in and the stub always blanked for such a body - for a head that is not HD the Bean neck under the N64 head replaces the stub. If that looks wrong on a guard with an N64 head, the fix is a second list variant. Bond's smoothing (28 vertices) is as Dab's but his pins differ from ours. Probe: `GE_XBCHRRIG=1` logs each list node's joint (`neck probe`).
+*`port/src/gesched.c`** (replaces `sched.c`) — scheduler globals
     `os_scheduler`, `gfxClient[3]`, `g_schedViCurrentFrameBuffer`,
     `g_ViChangeVideoModes`, `g_ViModes`, `g_ViModePtrs`, plus
     `get_counters()` and `permit_stderr()`.

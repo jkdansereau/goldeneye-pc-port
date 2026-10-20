@@ -625,6 +625,7 @@ struct XbcBody {
     int mtxused[XBC_MAXMTX];
     const char *name;
     int logged;
+    int fillOn;                /* D1016: the neck's fill is in the list and the N64 neck is blanked */
     int ishead;                /* D945: a separate head, rigid */
     int nu;                    /* D948: unique vertices (skinned once a draw) */
     int32_t *bsrc;             /* each batch vertex's unique vertex */
@@ -825,6 +826,251 @@ static void xbcXluMode(Gfx *g, int *ncmd)
     }
 }
 
+/* ------------------------------------------------------------------------- *
+ * D1016 (B1) - the neck under a head GoldenEye grafts on. Dab headfit.c (headfitMeasureBodyAt, headfitSector,
+ * headfitNeckTopToward / headfitNeckRadiusToward), gebean.c:9925-10050 and :10387-10410 (the filler: the neck's
+ * triangles at the collar, drawn in place of GoldenEye's N64 neck stub, clamped under its top) and :5793
+ * beanSmoothNeckWeights. Under such a head nothing filled the collar but the N64 neck stub: low, flat, wider than an HD
+ * neck and short of it, so it showed as a tan block at the back and a dark line under the chin (Dab: Boris's head on the
+ * suited Bond). GE_XBNOFILL=1 puts the stub back; GE_XBNOSMOOTH=1 leaves the weights as Bean painted them.
+ * ------------------------------------------------------------------------- */
+#define XBC_NECKFILL_TUCK 0.0f   /* Dab BEAN_NECKFILL_TUCK */
+#define XBC_NECK_MAXV 8192
+
+struct XbcNeck {
+    float necktop;
+    float top[16];      /* the neck's top by direction round its joint: sector k covers atan2(x, z) from -pi + k*2pi/16; -1e9 empty */
+    float radius[16];   /* how far out from the joint the neck is there, near that top */
+    int ok, nverts;
+};
+
+extern double atan2(double, double);
+extern double floor(double);
+
+static int neckSector(float dx, float dz)
+{
+    /* libm's atan2, -pi..pi (Dab: the game's own atan2f() answers 0..tau and folded every direction into one half) */
+    const int k = (int)floor((atan2((double)dx, (double)dz) + 3.14159265358979323846) / (2.0 * 3.14159265358979323846) * 16.0);
+    return k < 0 ? 0 : k > 15 ? 15 : k;
+}
+
+static float neckRadiusToward(const struct XbcNeck *n, float dx, float dz)
+{
+    const int k = neckSector(dx, dz);
+    if (n->radius[k] > 0.0f)
+        return n->radius[k];
+    {
+        const float a = n->radius[(k + 15) % 16], b = n->radius[(k + 1) % 16];
+        return a > 0.0f && b > 0.0f ? (a < b ? a : b) : a > b ? a : b > 0.0f ? b : 1e9f;
+    }
+}
+
+static float neckTopToward(const struct XbcNeck *n, float dx, float dz)
+{
+    const int k = neckSector(dx, dz);
+    /* an empty sector (a low-poly ring has twelve or so vertices) takes its neighbours', the lower of the two */
+    if (n->top[k] > -1e8f)
+        return n->top[k];
+    {
+        const float a = n->top[(k + 15) % 16], b = n->top[(k + 1) % 16];
+        if (a > -1e8f && b > -1e8f)
+            return a < b ? a : b;
+        return a > -1e8f ? a : b > -1e8f ? b : n->necktop;
+    }
+}
+
+/* the matrix a node's lists are drawn under: its nearest group's */
+static int nodeJointMtx(const ModelNode *node)
+{
+    for (node = node ? node->Parent : NULL; node; node = node->Parent) {
+        const int t = node->Opcode & 0xff;
+        if (t == MODELNODE_OPCODE_GROUP)
+            return node->Data->Group.MatrixID0;
+        if (t == MODELNODE_OPCODE_HEADER)
+            return node->Data->Header.MatrixIndex;
+    }
+    return 0;
+}
+
+/* Dab headfitEachVertex (walkmatrices): a list's vertices are in the space of the matrix loaded when they were, which
+ * is not always the node's - a body's neck list holds its lower ring in the back's space and its upper in the neck's,
+ * which put "the top of the neck" 400 units up until it was walked that way. vm[i] = that matrix, -1 before any. */
+static void listVertexMatrices(const Gfx *list, int *vm, int nv)
+{
+    int i, cur = -1;
+    for (i = 0; i < nv; i++)
+        vm[i] = -1;
+    for (i = 0; list && i < 4096; i++) {
+        const uint32_t op = (uint32_t)(list[i].words.w0 >> 24);
+        if (op == 0x01) {   /* G_MTX: the slot */
+            cur = (int)(((uint32_t)list[i].words.w1 & 0xffffffu) / 64u);
+        } else if (op == 0x04) {   /* G_VTX: n vertices from the node's array */
+            const int n = (int)(((uint32_t)list[i].words.w0 >> 20) & 0xf) + 1;
+            const int first = (int)(((uint32_t)list[i].words.w1 & 0xffffffu) / 16u);
+            int k;
+            for (k = 0; k < n; k++)
+                if (first + k >= 0 && first + k < nv)
+                    vm[first + k] = cur;
+        } else if (op == 0xB8)   /* G_ENDDL */
+            break;
+    }
+}
+
+/* Dab headfitMeasureBodyAt: the top of a body's N64 neck by direction round its joint, and how far out the neck is near
+ * that top, over the vertices of the lists under the neck's joint, each in the space of the matrix it was loaded under.
+ * 0 when the body has no neck list to measure. */
+static int measureNeck(const void *obj, const struct XbcRig *rig, struct XbcNeck *out)
+{
+    const ModelFileHeader *hdr = (const ModelFileHeader *)obj;
+    const int neckmtx = rig->mtx[XBC_SK_NECK];
+    float *ys = NULL, *xs = NULL, *zs = NULL, origin[3];
+    ModelNode *node;
+    int walked = 0, n = 0, i, k;
+
+    memset(out, 0, sizeof(*out));
+    if (!hdr || neckmtx < 0 || neckmtx >= XBC_MAXMTX || !rig->hasrest[neckmtx])
+        return 0;
+    memcpy(origin, rig->rest[neckmtx], sizeof(origin));
+    ys = (float *)malloc(sizeof(float) * XBC_NECK_MAXV);
+    xs = (float *)malloc(sizeof(float) * XBC_NECK_MAXV);
+    zs = (float *)malloc(sizeof(float) * XBC_NECK_MAXV);
+    if (!ys || !xs || !zs) {
+        free(ys);
+        free(xs);
+        free(zs);
+        return 0;
+    }
+    for (k = 0; k < 16; k++) {
+        out->top[k] = -1e9f;
+        out->radius[k] = 0.0f;
+    }
+    for (node = hdr->RootNode; node && walked < 4096; node = nextNode(node), walked++) {
+        const union ModelRoData *rd;
+        const Vertex *vx;
+        const Gfx *list;
+        int nv, own, *vm;
+        float nrest[3];
+
+        if ((node->Opcode & 0xff) == MODELNODE_OPCODE_DLCOLLISION && GE_ENVFLAG("GE_XBCHRRIG")) {   /* D1016 probe */
+            Gfx first;
+            sysLogPrintf(LOG_NOTE, "xblachr: neck probe: list node under joint matrix %d (neck %d), its first list loads matrix %d, %d vertices",
+                         nodeJointMtx(node), neckmtx,
+                         listMtx(resolveList(node->Data->DisplayListCollisions.Primary, node->Data->DisplayListCollisions.BaseAddr), &first),
+                         (int)node->Data->DisplayListCollisions.numVertices);
+        }
+        if ((node->Opcode & 0xff) != MODELNODE_OPCODE_DLCOLLISION || (own = nodeJointMtx(node)) != neckmtx)
+            continue;
+        rd = node->Data;
+        vx = (const Vertex *)resolveList(rd->DisplayListCollisions.Vertices, rd->DisplayListCollisions.BaseAddr);
+        list = resolveList(rd->DisplayListCollisions.Primary, rd->DisplayListCollisions.BaseAddr);
+        nv = (int)rd->DisplayListCollisions.numVertices;
+        if (!vx || !list || nv <= 0)
+            continue;
+        vm = (int *)malloc(sizeof(int) * (size_t)nv);
+        if (!vm)
+            continue;
+        listVertexMatrices(list, vm, nv);
+        restOffset(node, nrest);
+        for (i = 0; i < nv && n < XBC_NECK_MAXV; i++) {
+            const int mx = vm[i] >= 0 ? vm[i] : own;
+            const float *r = mx >= 0 && mx < XBC_MAXMTX && rig->hasrest[mx] ? rig->rest[mx] : nrest;
+            const float dx = (float)vx[i].coord.x + r[0] - origin[0];
+            const float y = (float)vx[i].coord.y + r[1] - origin[1];
+            const float dz = (float)vx[i].coord.z + r[2] - origin[2];
+            const int sec = neckSector(dx, dz);
+            xs[n] = dx;
+            ys[n] = y;
+            zs[n] = dz;
+            if (y > out->top[sec])
+                out->top[sec] = y;
+            n++;
+        }
+        free(vm);
+    }
+    /* each direction's radius: the widest of its vertices within 20 of its top */
+    for (i = 0; i < n; i++) {
+        const int sec = neckSector(xs[i], zs[i]);
+        const float r = sqrtf(xs[i] * xs[i] + zs[i] * zs[i]);
+        if (ys[i] >= out->top[sec] - 20.0f && r > out->radius[sec])
+            out->radius[sec] = r;
+    }
+    out->necktop = -1e9f;
+    for (i = 0; i < n; i++)
+        out->necktop = ys[i] > out->necktop ? ys[i] : out->necktop;
+    out->nverts = n;
+    out->ok = n > 0;
+    free(ys);
+    free(xs);
+    free(zs);
+    return out->ok;
+}
+
+/* Dab beanSmoothNeckWeights (gebean.c:5793): a vertex whose share between the neck and the back is far from its
+ * neighbours' takes theirs. Natalya's mouth has one two thirds on her back among neighbours on it by a thirtieth: Bean's
+ * own bind hid it, but the game turns the head against the torso, and that vertex went with the torso and drew a spike
+ * through her upper lip. keep[v] vertices (the parka hood's rim and lining, painted with the share jumping on purpose)
+ * are left. Returns how many vertices took their neighbours' share. */
+static int smoothNeckWeights(struct XbcBody *e, const int32_t (*tu)[3], int nt, const uint8_t *keep, int neck, int back)
+{
+    float *share, *sum;
+    int *count, v, t, i, k, changed = 0;
+
+    if (neck < 0 || back < 0 || neck == back || e->nu <= 0)
+        return 0;
+    share = (float *)malloc(sizeof(float) * (size_t)e->nu);
+    sum = (float *)calloc((size_t)e->nu, sizeof(float));
+    count = (int *)calloc((size_t)e->nu, sizeof(int));
+    if (!share || !sum || !count) {
+        free(share);
+        free(sum);
+        free(count);
+        return 0;
+    }
+    for (v = 0; v < e->nu; v++) {
+        float nn = 0.0f, bb = 0.0f, other = 0.0f;
+        for (k = 0; k < 3; k++) {
+            const float w = e->vw[v][k];
+            if (w <= 0.0f)
+                continue;
+            if (e->vm[v][k] == neck)
+                nn += w;
+            else if (e->vm[v][k] == back)
+                bb += w;
+            else
+                other += w;
+        }
+        share[v] = nn > 0.0f && other <= 0.0f ? bb / (nn + bb) : -1.0f;
+    }
+    for (t = 0; t < nt; t++)
+        for (i = 0; i < 3; i++) {
+            const int a = tu[t][i], c = tu[t][(i + 1) % 3];
+            if (a == c || share[a] < 0.0f || share[c] < 0.0f)
+                continue;
+            sum[a] += share[c];
+            count[a]++;
+            sum[c] += share[a];
+            count[c]++;
+        }
+    for (v = 0; v < e->nu; v++) {
+        float mean, d;
+        if (share[v] < 0.0f || count[v] < 4 || (keep && keep[v]))
+            continue;
+        mean = sum[v] / (float)count[v];
+        d = share[v] - mean;
+        if ((d < 0.0f ? -d : d) <= 0.3f)
+            continue;
+        for (k = 0; k < 3; k++) {
+            e->vm[v][k] = (uint8_t)(k == 1 ? back : neck);
+            e->vw[v][k] = k == 0 ? 1.0f - mean : k == 1 ? mean : 0.0f;
+        }
+        changed++;
+    }
+    free(share);
+    free(sum);
+    free(count);
+    return changed;
+}
+
 static int buildBody(struct XbcBody *e, const char *filename, Gfx mtxcmd)
 {
     const char *files = xblaDumpFiles();
@@ -844,7 +1090,12 @@ static int buildBody(struct XbcBody *e, const char *filename, Gfx mtxcmd)
     int pcls[64];
     struct XbTex texs[64];
     int ntex = 0, alphaOn = 0;
+    struct XbcNeck neck;   /* D1016 */
+    int fillOn = 0, nfill = 0, nclamped = 0, nsmooth = 0, npins = 0;
+    uint8_t *tfill = NULL, *vkeep = NULL;
+    int *pins = NULL;
 
+    memset(&neck, 0, sizeof(neck));
     if (!files || !filename || filename[0] != 'C' || (len = strlen(filename)) < 3 || len - 2 >= sizeof(dir))
         return 0;
     for (k = 0; k < (int)len - 2; k++)
@@ -911,9 +1162,15 @@ static int buildBody(struct XbcBody *e, const char *filename, Gfx mtxcmd)
                 for (v = 0; v < 3; v++)
                     memcpy(seam[nseam++], m.pos[t][v], sizeof(seam[0]));
             }
+    /* D1016: a body that names no head of its own (GoldenEye grafts one on) takes Bean's neck at the collar in place of
+     * the N64 stub, clamped under the stub's top; Bond's Brosnan heads are cut off the body (D1003) and keep that way */
+    if (!e->hashead && bondhead < 0 && !GE_ENVFLAG("GE_XBNOFILL"))
+        fillOn = measureNeck(e->live ? e->live : e->obj, &e->rig, &neck);
+    e->fillOn = fillOn;
+    tfill = (uint8_t *)calloc(m.n + 1, 1);
     for (t = 0; t < m.n; t++) {
         float total[XBC_SK_COUNT];
-        int v, j, dom = -1;
+        int v, j, dom = -1, collar = 0;
         memset(total, 0, sizeof(total));
         for (v = 0; v < 3; v++)
             for (j = 0; j < 4; j++) {
@@ -924,8 +1181,17 @@ static int buildBody(struct XbcBody *e, const char *filename, Gfx mtxcmd)
         for (j = 0; j < XBC_SK_COUNT; j++)
             if (total[j] > 0.0f && (dom < 0 || total[j] > total[dom]))
                 dom = j;
+        /* Dab :10270-10290: a neck triangle with a corner the back still moves is the neck where it meets the collar */
+        for (v = 0; fillOn && dom == XBC_SK_NECK && v < 3 && !collar; v++)
+            for (j = 0; j < 4; j++) {
+                const int bn = m.bone4[t][v][j];
+                if (bn >= 0 && bn < 32 && sk[bn] == XBC_SK_BACK && m.weight4[t][v][j] > 0) {
+                    collar = 1;
+                    break;
+                }
+            }
         keep = dom >= 0 && m.tex[t] >= 0 && m.tex[t] < ntex && stand[m.tex[t]]
-               && (e->hashead || dom != XBC_SK_NECK || (bondhead >= 0 && m.tex[t] != bondhead));
+               && (e->hashead || dom != XBC_SK_NECK || (bondhead >= 0 && m.tex[t] != bondhead) || collar);
         if (dom < 0)
             dropNoDom++;
         else if (!(m.tex[t] >= 0 && m.tex[t] < ntex && stand[m.tex[t]]))
@@ -943,6 +1209,10 @@ static int buildBody(struct XbcBody *e, const char *filename, Gfx mtxcmd)
             keep = any;
         }
         tsk[t] = keep ? dom : -1;
+        if (keep && collar && tfill) {
+            tfill[t] = 1;
+            nfill++;
+        }
         ntri += keep;
     }
     /* D948: each vertex of a Bean draw once (its draw + index, D935), skinned
@@ -959,7 +1229,9 @@ static int buildBody(struct XbcBody *e, const char *filename, Gfx mtxcmd)
         e->vm = (uint8_t (*)[3])malloc(sizeof(*e->vm) * ((size_t)ntri * 3 + 1));
         e->vw = (float (*)[3])malloc(sizeof(*e->vw) * ((size_t)ntri * 3 + 1));
         e->bsrc = (int32_t *)malloc(sizeof(int32_t) * ((size_t)ntri * 3 + 1));
-        if (!hkey || !hval || !uvU || !tu || !tpic || !e->sb || !e->vm || !e->vw || !e->bsrc) {
+        vkeep = (uint8_t *)calloc((size_t)ntri * 3 + 1, 1);
+        pins = (int *)malloc(sizeof(int) * ((size_t)ntri * 3 + 1));
+        if (!hkey || !hval || !uvU || !tu || !tpic || !e->sb || !e->vm || !e->vw || !e->bsrc || !vkeep || !pins) {
             free(hkey); free(hval); free(uvU); free(tu); free(tpic);
             goto fail;
         }
@@ -987,8 +1259,32 @@ static int buildBody(struct XbcBody *e, const char *filename, Gfx mtxcmd)
                     hkey[h * 2] = kb;
                     hkey[h * 2 + 1] = ki;
                     hval[h] = n;
+                    int clamped = 0;
                     for (k = 0; k < 3; k++)
                         e->sb[n][k] = m.pos[t][v][k] * e->rig.scale;
+                    /* Dab :10387-10410: only the front half - under the jaw is where a taller neck shows; behind, the
+                     * head's hair covers it, and bringing the nape down folded its triangles into a flap that stood out
+                     * over the collar when the head looked down ("hump back"). A vertex above the N64 neck's top (read by
+                     * direction, a little under it so the edge tucks under a jaw resting on it) is brought down to it
+                     * rather than its triangle dropped, which opened a hole in the throat, and drawn in to the N64
+                     * neck's width there, or a neck wider than the head's flares round its jaw. */
+                    if (tfill && tfill[t] && neck.ok && havebind[XBC_SK_NECK]) {
+                        const float bx = bind[XBC_SK_NECK][0] * e->rig.scale, by = bind[XBC_SK_NECK][1] * e->rig.scale,
+                                    bz = bind[XBC_SK_NECK][2] * e->rig.scale;
+                        if (e->sb[n][2] - bz > 0.0f) {
+                            const float top = neckTopToward(&neck, e->sb[n][0] - bx, e->sb[n][2] - bz) - XBC_NECKFILL_TUCK;
+                            if (e->sb[n][1] - by > top) {
+                                const float dx = e->sb[n][0] - bx, dz = e->sb[n][2] - bz;
+                                const float dist = sqrtf(dx * dx + dz * dz), radius = neckRadiusToward(&neck, dx, dz);
+                                clamped = 1;
+                                e->sb[n][1] = by + top;
+                                if (dist > radius && dist > 0.0f) {
+                                    e->sb[n][0] = bx + dx * radius / dist;
+                                    e->sb[n][2] = bz + dz * radius / dist;
+                                }
+                            }
+                        }
+                    }
                     uvU[n][0] = (float)(m.uv[t][v][0] / uvs);
                     uvU[n][1] = (float)(m.uv[t][v][1] / uvs);
                     /* Dab :10410-10470: bones naming a joint, merged by matrix,
@@ -1015,8 +1311,16 @@ static int buildBody(struct XbcBody *e, const char *filename, Gfx mtxcmd)
                             mw[0] = 1.0f;
                             nm = 1;
                             npinned++;
+                            pins[npins++] = n;   /* D1016: re-pinned after the weights are smoothed (Dab) */
                             break;
                         }
+                    if (clamped) {   /* a filler vertex brought down to the N64 neck's top stands where the head's underside does: it turns with the head */
+                        mm[0] = e->rig.mtx[XBC_SK_NECK];
+                        mw[0] = 1.0f;
+                        nm = 1;
+                        nclamped++;
+                        pins[npins++] = n;
+                    }
                     for (j = 0; j < nm; j++)
                         for (q = j + 1; q < nm; q++)
                             if (mw[q] > mw[j]) {
@@ -1037,8 +1341,26 @@ static int buildBody(struct XbcBody *e, const char *filename, Gfx mtxcmd)
                     }
                 }
                 tu[nt][v] = hval[h];
+                /* the parka hood's rim and lining (a neck triangle off the face's picture, D1003) keep Bean's weights */
+                if (bondhead >= 0 && tsk[t] == XBC_SK_NECK && m.tex[t] != bondhead)
+                    vkeep[hval[h]] = 1;
             }
             tpic[nt++] = m.tex[t];
+        }
+        /* D1016, Dab :10629: the neck/back share, smoothed; then the seam's and the filler's pins again */
+        if (!GE_ENVFLAG("GE_XBNOSMOOTH") && e->rig.have[XBC_SK_NECK] && e->rig.have[XBC_SK_BACK]) {
+            const int nk = e->rig.mtx[XBC_SK_NECK], bk = e->rig.mtx[XBC_SK_BACK];
+            int pi;
+            nsmooth = smoothNeckWeights(e, (const int32_t (*)[3])tu, nt, vkeep, nk, bk);
+            for (pi = 0; pi < npins; pi++) {
+                e->vm[pins[pi]][0] = e->vm[pins[pi]][1] = e->vm[pins[pi]][2] = (uint8_t)nk;
+                e->vw[pins[pi]][0] = 1.0f;
+                e->vw[pins[pi]][1] = e->vw[pins[pi]][2] = 0.0f;
+            }
+            if (nk >= 0 && nk < XBC_MAXMTX)
+                e->mtxused[nk] = 1;
+            if (bk >= 0 && bk < XBC_MAXMTX && nsmooth)
+                e->mtxused[bk] = 1;
         }
         {
             int nb = 0, pic, ncmd = 0, cap = 32 + ntri * 2 + ntex * 12, i2;
@@ -1180,17 +1502,27 @@ static int buildBody(struct XbcBody *e, const char *filename, Gfx mtxcmd)
     sysLogPrintf(LOG_NOTE, "xblachr: %s <- char/%s: %d triangles skinned (%s), scale %.4f, uv 1/%.0f, %d unique vertices in %d loaded, %d list commands (D944, D948)",
                  filename, dir, ntri, e->hashead ? "Bean's head drawn" : "Bean's head left out, N64 neck kept",
                  (double)e->rig.scale, uvs, e->nu, e->nv, e->ncmd);
+    if (!e->hashead || nsmooth)
+        sysLogPrintf(LOG_NOTE, "xblachr: %s: neck (D1016): %s; %d collar triangles kept as the fill, %d fill vertices clamped under the N64 neck top (%.0f, %d vertices measured), %d neck/back weights smoothed",
+                     filename, fillOn ? "N64 stub blanked, Bean's fill drawn" : "N64 stub kept", nfill, nclamped,
+                     (double)(neck.ok ? neck.necktop : 0.0f), neck.nverts, nsmooth);
     if (bondhead >= 0)
         sysLogPrintf(LOG_NOTE, "xblachr: %s: Bond body, face picture %d cut off for the Brosnan head, %d seam vertices pinned to the neck (D1003)",
                      filename, bondhead, npinned);
     free(seam);
     free(tsk);
+    free(tfill);
+    free(vkeep);
+    free(pins);
     xbmeshFree(&m);
     xbcaffFree(&c);
     return 1;
 fail:
     free(seam);
     free(tsk);
+    free(tfill);
+    free(vkeep);
+    free(pins);
     xbmeshFree(&m);
     xbcaffFree(&c);
     return 0;
@@ -1940,7 +2272,7 @@ void *xblaChrNodeGdl(const void *modelv, const void *nodev, const void *origv, c
 
     /* the neck's own lists stay where Bean's head is left out */
     if (!e->hashead && mtx == e->neckmtx)
-        return (void *)origv;
+        return e->fillOn ? (void *)empty : (void *)origv;   /* D1016: Bean's fill replaces the N64 stub (Dab neckblank) */
     /* the whole body on the first list node drawn of each draw of the model:
      * a new draw is another model, another master list half (every frame) or
      * another player (split screen) */
