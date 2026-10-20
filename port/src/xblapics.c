@@ -5,6 +5,8 @@
 #include <stddef.h>
 #include <string.h>
 
+extern char *getenv(const char *name);   /* the N64 stdlib.h shadows the host one (see pngread.c) */
+#include "envflag.h"
 #include "texpack.h"
 #include "system.h"
 #include "xblapics.h"
@@ -59,11 +61,16 @@ static int picFrom(const struct XbTex *t, const struct XbTex *src, int32_t paint
      * it at a flat 119; one that went to DXT1 lost it (Frigate's speedboat
      * windscreen drew as a solid sheet) and takes 119 */
     if (glass) {
-        int opaque = 1;
+        int opaque = 1, ga = 119;
+        const char *gs = GE_ENVSTR("GE_XBGLASSA");   /* dev: the pane's flat alpha, to see whether it blends */
+        if (gs && *gs) {
+            for (ga = 0; *gs >= '0' && *gs <= '9'; gs++)
+                ga = ga * 10 + (*gs - '0');
+        }
         for (q = 0; opaque && q < (size_t)t->w * (size_t)t->h; q++)
             opaque = px[4 * q + 3] == 0xff;
         for (q = 0; opaque && q < (size_t)t->w * (size_t)t->h; q++)
-            px[4 * q + 3] = 119;
+            px[4 * q + 3] = (uint8_t)ga;
     }
     /* Dab gebean.c: the bleed at decode (:4299), then the key at bind (:4754) */
     xbtfBleedCutout(px, (uint32_t)t->w, (uint32_t)t->h);
@@ -91,6 +98,13 @@ static int picFrom(const struct XbTex *t, const struct XbTex *src, int32_t paint
     n = (size_t)t->w * (size_t)t->h;
     for (q = 0; q < n; q++)
         opq += px[4 * q + 3] >= 0xF0;
+    if (glass && GE_ENVFLAG("GE_XBPROPLOG")) {   /* a glass pane's alpha as drawn: how many texels are (nearly) opaque, the mean */
+        unsigned long sum = 0;
+        for (q = 0; q < n; q++)
+            sum += px[4 * q + 3];
+        sysLogPrintf(LOG_NOTE, "xblapics: glass pane %dx%d: %lu of %lu texels >= 0xF0, mean alpha %lu", t->w, t->h,
+                     (unsigned long)opq, (unsigned long)n, sum / (unsigned long)n);
+    }
     out->cls = opq == n ? XBLAPIC_OPAQUE : opq * 100 < n ? XBLAPIC_BLEND : XBLAPIC_CUTOUT;
     for (x = 0; x < t->w; x++) {
         first += px[x * 4 + 3];

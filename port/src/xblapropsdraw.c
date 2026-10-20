@@ -1696,6 +1696,49 @@ static Gfx *xbpBuild(const char *filename, const Gfx *orig, const void *obj, str
             if (got) {
                 pstand[npics] = pic.stand;
                 pcls[npics] = pic.cls;
+                if (GE_ENVFLAG("GE_XBPROPLOG")) {   /* what each picture of a prop is: class, blended material, triangles */
+                    uint32_t t, nt = 0, nb = 0, va = 0;
+                    float lo[3] = { 1e30f, 1e30f, 1e30f }, hi[3] = { -1e30f, -1e30f, -1e30f };
+                    int c, v;
+                    for (t = 0; t < m.n; t++)
+                        if (m.tex[t] == m.tex[i]) {
+                            nt++;
+                            nb += m.blend[t] ? 1 : 0;
+                            va += (uint32_t)m.col[t][0][3];
+                            for (v = 0; v < 3; v++)
+                                for (c = 0; c < 3; c++) {
+                                    lo[c] = m.pos[t][v][c] < lo[c] ? m.pos[t][v][c] : lo[c];
+                                    hi[c] = m.pos[t][v][c] > hi[c] ? m.pos[t][v][c] : hi[c];
+                                }
+                        }
+                    if (m.tex[i] == 0) {   /* the opaque picture's triangles inside the pane's rectangle (|x| < 263, |y| < 876) */
+                        uint32_t inr = 0;
+                        float zl = 1e30f, zh = -1e30f;
+                        for (t = 0; t < m.n; t++) {
+                            int in = m.tex[t] == 0;
+                            for (v = 0; v < 3 && in; v++)
+                                in = m.pos[t][v][0] > -263.0f && m.pos[t][v][0] < 263.0f && m.pos[t][v][1] > -876.0f && m.pos[t][v][1] < 876.0f;
+                            if (in) {
+                                const float *a = m.pos[t][0], *b = m.pos[t][1], *c2 = m.pos[t][2];
+                                const float ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], wx = c2[0] - a[0], wy = c2[1] - a[1], wz = c2[2] - a[2];
+                                const float cx = uy * wz - uz * wy, cy = uz * wx - ux * wz, cz = ux * wy - uy * wx;
+                                const float area = 0.5f * sqrtf(cx * cx + cy * cy + cz * cz);
+                                if (area > 20000.0f)
+                                    sysLogPrintf(LOG_NOTE, "xblaprops: %s:   big opaque tri %u: area %.0f, z %.2f %.2f %.2f, x %.0f..%.0f, y %.0f..%.0f", filename, t, area,
+                                                 a[2], b[2], c2[2], a[0] < b[0] ? a[0] : b[0], a[0] > b[0] ? a[0] : b[0], a[1] < b[1] ? a[1] : b[1], a[1] > b[1] ? a[1] : b[1]);
+                                inr++;
+                                for (v = 0; v < 3; v++) {
+                                    zl = m.pos[t][v][2] < zl ? m.pos[t][v][2] : zl;
+                                    zh = m.pos[t][v][2] > zh ? m.pos[t][v][2] : zh;
+                                }
+                            }
+                        }
+                        sysLogPrintf(LOG_NOTE, "xblaprops: %s: %u opaque tris lie inside the pane's rectangle, z %.2f .. %.2f", filename, inr, zl, zh);
+                    }
+                    sysLogPrintf(LOG_NOTE, "xblaprops: %s: picture ord %d class %d, %u tris (%u in a blended material), glass %d, vertex alpha %u, box %.2f %.2f %.2f .. %.2f %.2f %.2f",
+                                 filename, m.tex[i], (int)pic.cls, nt, nb, m.glass && (uint32_t)m.tex[i] < m.nglass ? m.glass[m.tex[i]] : -1, nt ? va / nt : 0,
+                                 lo[0], lo[1], lo[2], hi[0], hi[1], hi[2]);
+                }
                 if (pic.keyed)
                     sysLogPrintf(LOG_NOTE, "xblaprops: %s: picture %d is lettering on black, the black made clear", filename, m.tex[i]);
             }

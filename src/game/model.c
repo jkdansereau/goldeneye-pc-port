@@ -4725,9 +4725,21 @@ void modelRenderNodeDl(ModelRenderData *renderdata, Model *model, ModelNode *nod
                         Gfx *glass = (Gfx *)xblapropsNodeGlassGdl(model->obj, node);
                         if (glass)
                         {
+                            /* the panes blend: the game's own translucent mode for this model type (its secondary list's), the HD
+                             * list sets none for a prop - under the primary's opaque mode the pane ignored its alpha - then the
+                             * primary's again for what follows */
+                            const s32 mtype = rodata->DisplayListCollisions.ModelType;
+                            if (mtype == 4)
+                                modelApplyRenderModeType4(renderdata, FALSE);
+                            else if (mtype == 3)
+                                modelApplyRenderModeType3(renderdata, FALSE);
                             gDPSetPrimColor(renderdata->gdl++, 0, 0, 0, 0, 0,
                                             renderdata->PropType == PROP_TYPE_SMOKE+1 ? ((renderdata->envcolour.word >> 8) & 0xFF) : 0);
                             gSPDisplayList(renderdata->gdl++, glass);
+                            if (mtype == 4)
+                                modelApplyRenderModeType4(renderdata, TRUE);
+                            else if (mtype == 3)
+                                modelApplyRenderModeType3(renderdata, TRUE);
                         }
                     }
                     {
@@ -4736,14 +4748,38 @@ void modelRenderNodeDl(ModelRenderData *renderdata, Model *model, ModelNode *nod
                         extern void *xblapropsNodeReflGdl(const void *obj, const void *node);
                         Gfx *refl = (Gfx *)xblapropsNodeReflGdl(model->obj, node);
                         if (refl)
+                        {
+                            /* added over the picture, so blended: the translucent mode for the model type, the primary's after */
+                            const s32 mtype = rodata->DisplayListCollisions.ModelType;
+                            if (mtype == 4)
+                                modelApplyRenderModeType4(renderdata, FALSE);
+                            else if (mtype == 3)
+                                modelApplyRenderModeType3(renderdata, FALSE);
                             gSPDisplayList(renderdata->gdl++, refl);
+                            if (mtype == 4)
+                                modelApplyRenderModeType4(renderdata, TRUE);
+                            else if (mtype == 3)
+                                modelApplyRenderModeType3(renderdata, TRUE);
+                        }
                     }
                     if (renderdata->PropType == PROP_TYPE_SMOKE+1 && ((renderdata->envcolour.word >> 8) & 0xFF) != 0)
                     {
                         extern void *xblapropsNodeTintGdl(const void *obj, const void *node);
                         Gfx *tint = (Gfx *)xblapropsNodeTintGdl(model->obj, node);
                         if (tint)
+                        {
+                            /* at the pane's opacity, so blended: the translucent mode as for the pane, the primary's again after */
+                            const s32 mtype = rodata->DisplayListCollisions.ModelType;
+                            if (mtype == 4)
+                                modelApplyRenderModeType4(renderdata, FALSE);
+                            else if (mtype == 3)
+                                modelApplyRenderModeType3(renderdata, FALSE);
                             gSPDisplayList(renderdata->gdl++, tint);
+                            if (mtype == 4)
+                                modelApplyRenderModeType4(renderdata, TRUE);
+                            else if (mtype == 3)
+                                modelApplyRenderModeType3(renderdata, TRUE);
+                        }
                     }
                 }
 #else
