@@ -88,6 +88,10 @@ struct XbpModel {
      * tube, [1] without it (spent); NULL on every other part */
     Gfx *partvar[XBP_MAXPARTS][2];
     int hasround;
+    /* D1017 (C2): the tinted panes alone, as a flat far grey the game's pane opacity fades in (Dab tintgdl) */
+    Gfx *tintgdl;
+    /* D1017 (C2): the glass panes alone, drawn with the primitive alpha laid over their own (Dab's fading span) */
+    Gfx *glassgdl;
 };
 
 static struct XbpModel s_models[XBP_MAXMODELS];
@@ -1601,6 +1605,8 @@ static Gfx *xbpBuild(const char *filename, const Gfx *orig, const void *obj, str
     int npics = 0, pord[XBP_MAXPICS], pcls[XBP_MAXPICS], p;
     void *pstand[XBP_MAXPICS];
     uint8_t alpha[XBP_MAXPICS], soft[XBP_MAXPICS], clampV[XBP_MAXPICS], edgeOk[XBP_MAXPICS];
+    uint8_t glassPic[XBP_MAXPICS] = { 0 };    /* D1017: a glass pane's picture (XbMesh.glass bit 0) */
+    uint8_t tintedPic[XBP_MAXPICS] = { 0 };   /* D1017: a GoldenEye tinted pane's picture (glass under the window's reflection map) */
     uint8_t *flashDraw = NULL;   /* D1013 */
     int nflash = 0, nflashTris = 0;
     int16_t clampShift[XBP_MAXPICS];
@@ -1678,6 +1684,11 @@ static Gfx *xbpBuild(const char *filename, const Gfx *orig, const void *obj, str
                 if (glass)
                     sysLogPrintf(LOG_NOTE, "xblaprops: %s: picture %d is a glass pane%s (D934)", filename, dec,
                                  (m.glass[dec] & 2) ? ", tinted" : "");
+            }
+            if (got && m.tex[i] >= 0 && texs && m.tex[i] < ntexAll) {
+                const int dec2 = ph && sub >= 0 ? sub : m.tex[i];
+                tintedPic[npics] = m.glass && (uint32_t)dec2 < m.nglass && (m.glass[dec2] & 3) == 3;
+                glassPic[npics] = m.glass && (uint32_t)dec2 < m.nglass && (m.glass[dec2] & 1);
             }
             if (got) {
                 pstand[npics] = pic.stand;
@@ -2014,6 +2025,26 @@ static Gfx *xbpBuild(const char *filename, const Gfx *orig, const void *obj, str
                     tcls[i] = zmax >= 1000.0f / 4.7f ? 1 : 0;
                 }
             }
+            /* D1017, Dab's fading span (xblamesh.c:2906, :3051, :11000): a window pane (a tinted one, or a windowed door's) goes
+             * opaque with distance, by the opacity the game gives it. The panes are their own list under Dab's combiner - texel
+             * times vertex, then the primitive alpha laid over it, (1 - a) * prim + a - and model.c sets the primitive alpha (the
+             * game's pane opacity under PropType 9, else 0) before drawing it. The body's main list leaves them out when this built. */
+            if (!gun && e && tp && so && sx && tcls && !GE_ENVFLAG("GE_XBNOGLASSFADE")) {
+                int nsg = 0;
+                for (i = 0; i < (uint32_t)nxlu; i++)
+                    if (tp[xlu[i]] == 0 && tcls[xlu[i]] == 0 && tris[xlu[i]].tex >= 0 && glassPic[tris[xlu[i]].tex])
+                        sx[nsg++] = xlu[i];
+                if (nsg) {
+                    struct XblLeafParams lpg = lp;
+                    Gfx ccg[2];
+                    gDPSetCombineLERP(ccg, TEXEL0, 0, SHADE, 0, TEXEL0, 0, SHADE, 0, 0, 0, 0, COMBINED, 1, COMBINED, PRIMITIVE, COMBINED);
+                    lpg.cc[0] = lpg.ccAlpha[0] = (uint32_t)ccg[0].words.w0;
+                    lpg.cc[1] = lpg.ccAlpha[1] = (uint32_t)ccg[0].words.w1;
+                    e->glassgdl = xbpEmit(tris, so, 0, sx, nsg, &lpg, &bodycmd, &dropped, &nvtx, 0);
+                    if (e->glassgdl)
+                        sysLogPrintf(LOG_NOTE, "xblaprops: %s: %d glass pane triangles in a list of their own, fading with the game's pane opacity (D1017)", filename, nsg);
+                }
+            }
             for (grp = 0; grp <= P.n && tp && so && sx && tcls; grp++) {
                 int nso = 0, nsx = 0;
                 Gfx *one;
@@ -2021,7 +2052,8 @@ static Gfx *xbpBuild(const char *filename, const Gfx *orig, const void *obj, str
                     if (tp[opa[i]] == grp && tcls[opa[i]] == 0)
                         so[nso++] = opa[i];
                 for (i = 0; i < (uint32_t)nxlu; i++)
-                    if (tp[xlu[i]] == grp && tcls[xlu[i]] == 0)
+                    if (tp[xlu[i]] == grp && tcls[xlu[i]] == 0
+                        && !(grp == 0 && e && e->glassgdl && tris[xlu[i]].tex >= 0 && glassPic[tris[xlu[i]].tex]))   /* D1017: in the glass list */
                         sx[nsx++] = xlu[i];
                 if (gun && grp == 0)
                     continue;
@@ -2032,6 +2064,55 @@ static Gfx *xbpBuild(const char *filename, const Gfx *orig, const void *obj, str
                     if (!gdl) {
                         sysLogPrintf(LOG_NOTE, "xblaprops: %s: leaf build failed; kept N64", filename);
                         break;
+                    }
+                    if (!gun && e && !GE_ENVFLAG("GE_XBNOTINT")) {
+                        /* D1017, Dab xblaMeshTintCopy (xblamesh.c:5072): GoldenEye's tinted pane goes opaque in its own glass
+                         * picture past opadist, a flat dark grey on screen; Bean's pane is a light blue that went opaque as it
+                         * is. The tinted panes alone, under a combiner that is a flat colour and the primitive alpha and nothing
+                         * else, drawn over the pane at the pane's own opacity: nothing up close, GoldenEye's grey past opadist.
+                         * The primitive alpha is the game's own (model.c: PropType 9 sets it to the pane's calculated
+                         * opacity before the node's list); the colour is Dab's XBLAMESH_TINT_R/G/B 22 21 20, in the
+                         * environment colour so the primitive's alpha is left as the game set it. */
+                        int32_t *st = (int32_t *)malloc(sizeof(int32_t) * ((size_t)nxlu + 1));
+                        int nst = 0, nTintAll = 0, nTintOpa = 0;
+                        for (i = 0; i < (uint32_t)ntri; i++)
+                            nTintAll += tris[i].tex >= 0 && tintedPic[tris[i].tex];
+                        for (i = 0; i < (uint32_t)nopa; i++)
+                            nTintOpa += tris[opa[i]].tex >= 0 && tintedPic[tris[opa[i]].tex];
+                        if (nTintAll)
+                            sysLogPrintf(LOG_NOTE, "xblaprops: %s: %d tinted-pane triangles (%d in the opaque leaf, %d translucent) (D1017)", filename, nTintAll, nTintOpa, nxlu);
+                        for (i = 0; st && i < (uint32_t)nxlu; i++)
+                            if (tp[xlu[i]] == 0 && tcls[xlu[i]] == 0 && tris[xlu[i]].tex >= 0 && tintedPic[tris[xlu[i]].tex])
+                                st[nst++] = xlu[i];
+                        if (nst) {
+                            struct XblLeafParams lpt = lp;
+                            Gfx cct[1], *tg;
+                            gDPSetCombineLERP(cct, 0, 0, 0, ENVIRONMENT, 0, 0, 0, PRIMITIVE, 0, 0, 0, ENVIRONMENT, 0, 0, 0, PRIMITIVE);
+                            lpt.cc[0] = lpt.ccAlpha[0] = (uint32_t)cct[0].words.w0;
+                            lpt.cc[1] = lpt.ccAlpha[1] = (uint32_t)cct[0].words.w1;
+                            tg = xbpEmit(tris, so, 0, st, nst, &lpt, &bodycmd, &dropped, &nvtx, 0);
+                            if (tg) {
+                                /* the prop leaf sets no environment colour (the game's mode did, white): this wrapper sets the tint,
+                                 * then the list; the primitive alpha is left as the game set it */
+                                Gfx *wr = (Gfx *)xblaArenaAlloc(3 * sizeof(Gfx));
+                                int gi, ntri2 = 0;
+                                for (gi = 0; gi < 200000; gi++) {
+                                    const uint32_t op = (uint32_t)(tg[gi].words.w0 >> 24);
+                                    if (op == 0xBF || op == 0xB1)   /* G_TRI1 / G_TRI2 */
+                                        ntri2++;
+                                    else if (op == 0xB8)
+                                        break;
+                                }
+                                if (wr) {
+                                    gDPSetEnvColor(&wr[0], 22, 21, 20, 255);   /* Dab XBLAMESH_TINT_R / G / B */
+                                    gSPDisplayList(&wr[1], tg);
+                                    gSPEndDisplayList(&wr[2]);
+                                    e->tintgdl = wr;
+                                    sysLogPrintf(LOG_NOTE, "xblaprops: %s: %d tinted-pane triangles also drawn as the far grey: %d commands, %d triangle commands (D1017)", filename, nst, gi + 1, ntri2);
+                                }
+                            }
+                        }
+                        free(st);
                     }
                 } else if (e && e->nparts < XBP_MAXPARTS) {
                     e->partmtx[e->nparts] = P.mtx[grp - 1];
@@ -2225,6 +2306,26 @@ void xblapropsScreenQuad(const void *obj, const void *node, void *verticesv)
                 }
         return;
     }
+}
+
+/* D1017: the node's far-grey list (a tinted-pane model's first node), NULL otherwise; model.c draws it after the HD list when
+ * the game gives the pane an opacity (PropType 9, Dab xblamesh.c:11013). */
+void *xblapropsNodeGlassGdl(const void *obj, const void *node)
+{
+    int k;
+    for (k = 0; obj && k < s_nmodels; k++)
+        if (s_models[k].obj == obj)
+            return s_models[k].state == 1 && s_models[k].glassgdl && node == s_models[k].firstnode ? (void *)s_models[k].glassgdl : NULL;
+    return NULL;
+}
+
+void *xblapropsNodeTintGdl(const void *obj, const void *node)
+{
+    int k;
+    for (k = 0; obj && k < s_nmodels; k++)
+        if (s_models[k].obj == obj)
+            return s_models[k].state == 1 && s_models[k].tintgdl && node == s_models[k].firstnode ? (void *)s_models[k].tintgdl : NULL;
+    return NULL;
 }
 
 int xblapropsModelIsHd(const void *obj)

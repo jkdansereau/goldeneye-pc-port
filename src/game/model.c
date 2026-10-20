@@ -4716,6 +4716,27 @@ void modelRenderNodeDl(ModelRenderData *renderdata, Model *model, ModelNode *nod
                     if (!hd)
                         hd = (Gfx *)xblapropsNodeGdl(model->obj, node, rwdata->DisplayListCollisions.gdl, rodata->DisplayListCollisions.BaseAddr);
                     gSPDisplayList(renderdata->gdl++, hd ? hd : rwdata->DisplayListCollisions.gdl);
+                    /* D1017 (C2, Dab xblamesh.c:11013): a tinted pane's far grey over the HD pane, by the opacity the game
+                     * gave it (PropType 9, envcolour >> 8). NULL for every model without one: inert. */
+                    {
+                        /* the glass panes, with the primitive alpha laid over their own: the game's pane opacity under PropType 9
+                         * (a tinted pane, a windowed door), nought elsewhere (Dab xblamesh.c:11003-11010) */
+                        extern void *xblapropsNodeGlassGdl(const void *obj, const void *node);
+                        Gfx *glass = (Gfx *)xblapropsNodeGlassGdl(model->obj, node);
+                        if (glass)
+                        {
+                            gDPSetPrimColor(renderdata->gdl++, 0, 0, 0, 0, 0,
+                                            renderdata->PropType == PROP_TYPE_SMOKE+1 ? ((renderdata->envcolour.word >> 8) & 0xFF) : 0);
+                            gSPDisplayList(renderdata->gdl++, glass);
+                        }
+                    }
+                    if (renderdata->PropType == PROP_TYPE_SMOKE+1 && ((renderdata->envcolour.word >> 8) & 0xFF) != 0)
+                    {
+                        extern void *xblapropsNodeTintGdl(const void *obj, const void *node);
+                        Gfx *tint = (Gfx *)xblapropsNodeTintGdl(model->obj, node);
+                        if (tint)
+                            gSPDisplayList(renderdata->gdl++, tint);
+                    }
                 }
 #else
                 gSPDisplayList(renderdata->gdl++, rwdata->DisplayListCollisions.gdl);
