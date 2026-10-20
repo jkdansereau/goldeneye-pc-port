@@ -2189,3 +2189,11 @@ A visual question ("does this door draw wrong, and which switch fixes it?") cost
 ## A live swap of file-table content must reset the per-file cached size (D1041)
 
 `resource_lookup_data_array[row].poolRemaining` is the decompressed size of the LAST load of that file, and `fileIndexLoadToBank`/`fileIndexLoadToAddr` reuse it as the allocation size of the next load (the D48.3 class). Re-pointing a row's `hw_address`/`rom_size` at different bytes (a mod swap) without clearing `poolRemaining`, `pc_size` and `rom_remaining` under-allocates or over-allocates the next load. Also: `rommodTotalSize() != 0` doubles as the "a mod is active" switch for the D411/D412 texture-DMA guards, so a bound check on the cart mapping must use `rommodCartExtent()`, never the total. Files a stage never re-reads (the seven text banks `langInit()` loads into PERMANENT) cannot be swapped live.
+
+### Harness-detection quirks (D1044)
+
+- The player struct's `cameramode` is only 0 / 1 (1 = the cutscene camera `GE_CAMVIEW` borrows); the game's `enum CAMERAMODE` (INTRO, SWIRL, FP...) lives in the global `g_CameraMode`. "Gameplay began" is `g_CameraMode == CAMERAMODE_FP`.
+- At gameplay start some prop models are not instantiated: `Model::obj` holds a small offset, not a pointer; guard before dereferencing in dev dumps.
+- Hiding a chr for a background pass: `chr->chrflags |= CHRFLAG_HIDDEN` (the AI hide command's flag). Clearing `PROPFLAG_ENABLED` (`chrpropDisable`) blacked the whole frame.
+- Whole headless-capture passes occasionally come out black (about 3 in 14 runs, cause unknown); sample and rerun the pass, do not trust a single sweep.
+
