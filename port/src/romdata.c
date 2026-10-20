@@ -856,7 +856,7 @@ int romdataCartAddrValid(u32 addr, u32 size)
      * mod active, the mod ROM + its sidecar image) extend the valid cart
      * region (concatenated: ROM, pcmodels, pccg, mod). */
     return off + size <= romSize + pcmodelsTotalSize() + pccgTotalSize() +
-                           rommodTotalSize();
+                           rommodCartExtent();   /* D1041: boot mod region + swap arena */
 }
 
 /* D573: see portaddr.h. DRAM views first (the common case), then the cart

@@ -1808,8 +1808,9 @@ static void rowAdjust(struct Row *r, int dir)
             if (!strcmp(rommodListName(k), rommodConfiguredName())) idx = k + 1;
         idx = (idx + (dir >= 0 ? 1 : n)) % (n + 1);
         rommodSetConfiguredName(idx == 0 ? "" : rommodListName(idx - 1));
+        rommodRequestSwap(rommodConfiguredName());   /* D1041: live at the next stage load when files-only */
         configSave();
-        sysLogPrintf(LOG_INFO, "optionsoverlay: mod -> \"%s\" (next launch)", idx == 0 ? "None" : rommodListName(idx - 1));
+        sysLogPrintf(LOG_INFO, "optionsoverlay: mod -> \"%s\" (%s)", idx == 0 ? "None" : rommodListName(idx - 1), rommodSwapTag());
         break;
     }
     case ROW_ACTION:
@@ -2147,6 +2148,7 @@ static void ddConfirm(int k)
         break;
     case ROW_MOD:
         rommodSetConfiguredName(val == 0 ? "" : rommodListName(val - 1));
+        rommodRequestSwap(rommodConfiguredName());   /* D1041 */
         configSave();
         break;
     case ROW_ACTION:   /* Display mode */
@@ -3912,8 +3914,10 @@ static Gfx *overlayEmitLocked(void)
         }
         if (r->restart) {
             s32 tagX = o.labelX + bodyWidth(r->label) + 4;
-            if (tagX + bodyWidth("(restart)") < labelEnd - 2)
-                gdl = drawBody(gdl, tagX, rowY, "(restart)", PD_ITEM_DISABLED);
+            /* D1041: the Mod row is live at the next stage load for a files-only mod */
+            const char *tag = r->kind == ROW_MOD ? rommodSwapTag() : "(restart)";
+            if (tagX + bodyWidth(tag) < labelEnd - 2)
+                gdl = drawBody(gdl, tagX, rowY, tag, PD_ITEM_DISABLED);
         }
         if (!checkbox && val[0])   /* sliders: PD shows the value text right of the wedge */
             gdl = drawBodyR(gdl, o.valueR, rowY, val,
