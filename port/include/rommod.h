@@ -130,6 +130,23 @@ const char *rommodActiveName(void);     /* "" when no mod is running */
 int rommodListRefresh(void);            /* installed mods (mods/<name>/.import/mod.json); returns the count */
 const char *rommodListName(int i);      /* valid until the next refresh */
 
+/* D1041: live swap. A files-only mod (it only replaces raw file-table rows,
+ * and none of the text banks langInit() loads once at boot) is swapped in or
+ * out at the next stage load; any other mod keeps the restart.
+ *   rommodRequestSwap  F10 / dev: the mod to run from the next stage load
+ *                      ("" = none). Cheap; decides the F10 tag.
+ *   rommodSwapApply    top of lvlStageLoad (#ifdef PORT); inert unless a swap
+ *                      is pending (also set by GE_MODSWAP=<name>|none at boot).
+ *   rommodSwapTag      F10 tag: "(next stage)" when the pending/current choice
+ *                      applies live, "(restart)" when it does not.
+ *   rommodCartExtent   valid cart bytes past the vanilla images: the boot mod
+ *                      region plus the swap arena (reserved only when mods are
+ *                      installed or GE_MODSWAP is set). */
+void rommodRequestSwap(const char *name);
+void rommodSwapApply(void);
+const char *rommodSwapTag(void);
+unsigned int rommodCartExtent(void);
+
 /* M2 step B: import a drop-in patch (.xdelta/.vcdiff/.bps/.ips) or full
  * mod ROM (.z64) found in a mods root, through the bundled converter's
  * --mod-import mode (see rommod.c's M2 section). Runs once at boot,

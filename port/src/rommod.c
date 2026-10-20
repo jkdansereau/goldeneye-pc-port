@@ -230,6 +230,25 @@ static uintptr_t s_romBase = 0;      /* cart address of the mod ROM copy */
 static uintptr_t s_sideBase = 0;     /* cart address of the mod sidecar img */
 static int       s_patched = 0;
 
+/* D1041 live swap (files-only mods). A mod that only replaces raw file-table
+ * rows can be swapped at the next stage load: the old rows are restored from
+ * the snapshot taken when they were patched, and the new mod's packed image
+ * is copied into a swap arena reserved at the end of the cart mapping (the
+ * file DMA path only reads inside that mapping). Everything else keeps the
+ * restart. See docs/dev/findings.md D1041. */
+#define ROMMOD_SWAP_ARENA (16u << 20)   /* cart-mapping bytes for a swapped-in pack */
+struct rommodSnap { int ti; u8 *hw; u32 romSize; char *filename; };
+static struct rommodSnap s_snap[ROMMOD_MAX_FILES];   /* vanilla rows the active mod replaced */
+static int       s_snapCount = 0;
+static u32       s_arenaSize = 0;      /* 0 until rommodReserveSize() decides */
+static int       s_arenaDecided = 0;
+static uintptr_t s_arenaBase = 0;      /* cart address of the arena (0 = none) */
+static int       s_swapPending = 0;
+static char      s_swapName[64] = "";  /* "" = back to vanilla */
+static int       s_bootNote = 0;       /* GE_MODSWAP env consumed */
+static int       s_swapLive = 1;       /* the running state can be swapped out */
+static int       s_swapVerdict = 1;    /* last requested transition can be live */
+
 /* ------------------------------------------------------------------------ */
 /* Minimal JSON parser — just enough for the flat mod.json schema (objects,  */
 /* arrays, strings, numbers). The file is our own emission, a few KB.        */
@@ -1010,6 +1029,315 @@ const char *rommodListName(int i)
     return (i >= 0 && i < s_modListN) ? s_modList[i] : "";
 }
 
+/* ------------------------------------------------------------------------ */
+/* D1041: live swap of a files-only mod at the next stage load.             */
+/* ------------------------------------------------------------------------ */
+
+/* langInit() loads these seven text banks into the PERMANENT bank once, at
+ * boot (L<bank><E|J|P>); a stage-load swap cannot reach them. */
+static int rommodIsBootResident(const char *name)
+{
+    static const char *const banks[] = { "gun", "title", "mpmenu", "propobj",
+                                         "mpweapons", "options", "misc" };
+    size_t n = strlen(name);
+    if (n < 3 || name[0] != 'L')
+        return 0;
+    if (name[n - 1] != 'E' && name[n - 1] != 'J' && name[n - 1] != 'P')
+        return 0;
+    for (size_t i = 0; i < sizeof(banks) / sizeof(banks[0]); i++)
+        if (strlen(banks[i]) == n - 2 && !strncmp(name + 1, banks[i], n - 2))
+            return 1;
+    return 0;
+}
+
+/* The parsed state is "live" when the mod only replaces raw file rows that a
+ * stage load re-reads: no sidecars, texture band, table patches, limits,
+ * modconfig or code, and no boot-resident text bank. */
+static int rommodStateIsLive(const char **why)
+{
+    int pk = 0;
+    for (int t = 0; t < ROMMOD_AMMO_MAX; t++)
+        pk |= s_rommodAmmoPickupSet[t];
+    if (s_sidecarCount)                       { *why = "it has model/level sidecars"; return 0; }
+    if (s_texCount || s_texBandFile[0])       { *why = "it replaces the texture table"; return 0; }
+    if (s_propTbl.count || s_chrTbl.count)    { *why = "it patches the prop/character tables"; return 0; }
+    if (s_levelCount || s_fogCount || s_setupCount || s_memCount || s_bodies)
+                                              { *why = "it patches level/fog/setup/memory tables"; return 0; }
+    if (s_propLimit || s_castBufReq || s_itemBufReq)
+                                              { *why = "it raises a capacity limit"; return 0; }
+    if (s_weaponCfgCount || s_ammoCfgCount || s_rommodDamage != 1.0f || pk || s_rommodUnlocksAll)
+                                              { *why = "it carries a modconfig gameplay layer"; return 0; }
+    if (s_redirectCount)                      { *why = "it has audio redirects"; return 0; }
+    for (int i = 0; i < s_fileCount; i++) {
+        const char *nm = s_files[i].rename;
+        if (!nm && s_files[i].table_index > 0 && s_files[i].table_index < file_entry_max)
+            nm = file_resource_table[s_files[i].table_index].filename;
+        if (nm && rommodIsBootResident(nm)) {
+            *why = "it replaces a text bank that is loaded once at boot";
+            return 0;
+        }
+    }
+    *why = "";
+    return 1;
+}
+
+/* Same verdict from the manifest alone, for F10 and as the pre-check before
+ * anything is torn down. Any table key counts as "not live", even when empty. */
+static int rommodPeekLive(const char *name, const char **why)
+{
+    char path[1024];
+    u8 *js;
+    u32 jsSize;
+    struct jval *root;
+    const struct jval *v;
+    int live = 0;
+    u32 total = 0;
+
+    *why = "its manifest cannot be read";
+    snprintf(path, sizeof(path), "mods/%s/.import/mod.json", name);
+    if (!rommodFindDataFile(path, path, sizeof(path)) ||
+            !rommodReadFile(path, &js, &jsSize))
+        return 0;
+    jpPos = (const char *)js;
+    jpErr = 0;
+    root = jpValue();
+    if (!root || jpErr) {
+        if (root) jpFree(root);
+        free(js);
+        return 0;
+    }
+    {
+        static const char *const keys[] = { "textures", "levels", "limits", "setups",
+            "memstrings", "headlists", "fog", "props", "chrs", "modconfig" };
+        const char *bad = 0;
+        if ((v = jpGet(root, "importer_version")) && (int)v->num != ROMMOD_IMPORTER_VERSION)
+            bad = "it needs a re-import";
+        for (size_t i = 0; !bad && i < sizeof(keys) / sizeof(keys[0]); i++)
+            if (jpGet(root, keys[i]))
+                bad = "it patches tables beyond file rows";
+        if (!bad && (v = jpGet(root, "sidecars")) && v->nchild > 0)
+            bad = "it has model/level sidecars";
+        if (!bad && (v = jpGet(root, "audio")) &&
+                (v = jpGet(v, "redirects")) && v->nchild > 0)
+            bad = "it has audio redirects";
+        if (!bad && (v = jpGet(root, "files")) && v->type == JV_ARR) {
+            for (int i = 0; !bad && i < v->nchild; i++) {
+                const struct jval *e = v->child[i];
+                const struct jval *f = jpGet(e, "file");
+                const struct jval *z = jpGet(e, "size");
+                const struct jval *r = jpGet(e, "rename");
+                const char *nm = (r && r->type == JV_STR && r->str) ? r->str :
+                                 (f && f->type == JV_STR && f->str) ? f->str : "";
+                const char *sl = strrchr(nm, '/');
+                if (sl) nm = sl + 1;
+                if (rommodIsBootResident(nm))
+                    bad = "it replaces a text bank that is loaded once at boot";
+                total = (total + 15) & ~15u;
+                total += z ? (u32)z->num : 0;
+            }
+        }
+        if (!bad && total > s_arenaSize)
+            bad = "its files do not fit the swap arena";
+        if (!bad && !s_arenaBase)
+            bad = "no swap arena was reserved at boot";
+        if (bad) *why = bad; else { *why = ""; live = 1; }
+    }
+    jpFree(root);
+    free(js);
+    return live;
+}
+
+/* Everything the manifest and the active mod put into global state, back to
+ * the vanilla values. Rows must be restored first (rommodRestoreRows). */
+static void rommodResetState(void)
+{
+    for (int i = 0; i < s_fileCount; i++) {
+        free(s_files[i].file);
+        free(s_files[i].rename);
+    }
+    s_fileCount = 0;
+    for (int i = 0; i < s_sidecarCount; i++)
+        free(s_sidecars[i].rename);
+    s_sidecarCount = 0; s_sideTotal = 0; s_sidePath[0] = 0; s_sideBase = 0;
+    s_redirectCount = 0;
+    free(s_texWords); s_texWords = NULL; s_texCount = 0; s_texTableLive = 0;
+    s_texBandOff = 0; s_texBandSize = 0; s_texReserve = 0; s_texBase = 0;
+    s_texBandFile[0] = 0;
+    memset(&s_propTbl, 0, sizeof(s_propTbl));
+    memset(&s_chrTbl, 0, sizeof(s_chrTbl));
+    s_propLimit = 0; s_castBufReq = 0; s_itemBufReq = 0;
+    s_levels = NULL; s_levelCount = 0;
+    s_fog = NULL; s_fogCount = 0; s_fogVanillaRows = 0;
+    s_bodies = s_maleHeads = s_femaleHeads = NULL;
+    s_mem = NULL; s_memCount = 0;
+    for (int i = 0; i < ROMMOD_SETUP_SLOTS; i++) s_setupNames[i] = NULL;
+    s_setupCount = 0;
+    s_weaponCfgCount = 0; s_ammoCfgCount = 0;
+    s_rommodDamage = 1.0f; s_rommodUnlocksAll = 0;
+    memset(s_rommodAmmoPickupSet, 0, sizeof(s_rommodAmmoPickupSet));
+    free(s_romImg); s_romImg = NULL; s_romSize = 0; s_romBase = 0;
+    s_baseRomSize = 0; s_baseSha1Have = 0; s_modRegion[0] = 0;
+    s_importerVersion = 1; s_importerVersionHave = 0;
+    s_patched = 0; s_active = 0; s_name[0] = 0;
+    g_MaxProps = MAX_PROPS;
+}
+
+/* Forget the per-file state a stage load cached: poolRemaining is the
+ * decompressed size of the LAST load of that file and is reused as the
+ * allocation size of the next one (D48.3), so a swapped row must start over. */
+static void rommodInvalidateRow(int ti)
+{
+    if (resource_lookup_data_array[ti].poolRemaining)
+        sysLogPrintf(LOG_INFO, "rommod: swap cleared a cached size (0x%X) for file-table row %d (%s)",
+                     resource_lookup_data_array[ti].poolRemaining, ti,
+                     file_resource_table[ti].filename ? file_resource_table[ti].filename : "?");
+    resource_lookup_data_array[ti].poolRemaining = 0;
+    resource_lookup_data_array[ti].pc_size = 0;
+    resource_lookup_data_array[ti].rom_remaining = 0;
+}
+
+/* Put the file-table rows the active mod replaced back. */
+static void rommodRestoreRows(void)
+{
+    for (int i = 0; i < s_snapCount; i++) {
+        const struct rommodSnap *n = &s_snap[i];
+        file_resource_table[n->ti].hw_address = n->hw;
+        file_resource_table[n->ti].filename = n->filename;
+        resource_lookup_data_array[n->ti].rom_size = n->romSize;
+        rommodInvalidateRow(n->ti);
+    }
+    s_snapCount = 0;
+}
+
+/* Returns 0 on success; on failure the state is vanilla. */
+static int rommodSwapTo(const char *name)
+{
+    const char *why = "";
+
+    rommodRestoreRows();
+    rommodResetState();
+    if (!name[0])
+        return 0;
+    if (rommodRequest(name) != 0) {
+        rommodResetState();
+        return -1;
+    }
+    if (!rommodStateIsLive(&why) || !s_arenaBase || s_romSize > s_arenaSize) {
+        sysLogPrintf(LOG_WARNING, "rommod: swap to '%s' refused after load: %s",
+                     name, why[0] ? why : "its files do not fit the swap arena");
+        rommodResetState();
+        return -1;
+    }
+    memcpy(portN64ToHost(s_arenaBase), s_romImg, s_romSize);
+    memset((u8 *)portN64ToHost(s_arenaBase) + s_romSize, 0, 64);
+    free(s_romImg);
+    s_romImg = NULL;
+    s_romBase = s_arenaBase;
+    rommodPatchTable();
+    for (int i = 0; i < s_fileCount; i++)
+        if (s_files[i].table_index > 0 && s_files[i].table_index < file_entry_max)
+            rommodInvalidateRow(s_files[i].table_index);
+    s_swapLive = 1;
+    return 0;
+}
+
+/* GE_MODSWAP=<name>|none[,<name>|none...]: dev request, one entry per stage
+ * load (the first is applied at the first stage load). */
+static char s_envSeq[256] = "";
+
+static void rommodSwapNextFromEnv(void)
+{
+    char *comma;
+    char *e = s_envSeq;
+    if (!e[0])
+        return;
+    comma = strchr(e, ',');
+    if (comma)
+        *comma = 0;
+    snprintf(s_swapName, sizeof(s_swapName), "%s", strcmp(e, "none") ? e : "");
+    s_swapPending = 1;
+    if (comma)
+        memmove(s_envSeq, comma + 1, strlen(comma + 1) + 1);
+    else
+        s_envSeq[0] = 0;
+}
+
+static void rommodSwapEnvInit(void)
+{
+    const char *e;
+    if (s_bootNote)
+        return;
+    s_bootNote = 1;
+    e = getenv("GE_MODSWAP");
+    if (e && *e) {
+        snprintf(s_envSeq, sizeof(s_envSeq), "%s", e);
+        rommodSwapNextFromEnv();
+    }
+}
+
+void rommodRequestSwap(const char *name)
+{
+    const char *why = "";
+    snprintf(s_swapName, sizeof(s_swapName), "%s", name ? name : "");
+    s_swapPending = strcmp(s_swapName, s_active ? s_name : "") != 0;
+    s_swapVerdict = s_swapLive && (!s_swapName[0] || rommodPeekLive(s_swapName, &why));
+    if (s_swapPending && !s_swapVerdict)
+        sysLogPrintf(LOG_INFO, "rommod: '%s' needs a restart to apply%s%s",
+                     s_swapName[0] ? s_swapName : "(none)",
+                     s_swapLive ? ": " : ": the running mod cannot be swapped out live",
+                     s_swapLive ? why : "");
+}
+
+const char *rommodSwapTag(void)
+{
+    return s_swapVerdict ? "(next stage)" : "(restart)";
+}
+
+/* Called at the top of lvlStageLoad (#ifdef PORT): inert unless a swap is pending. */
+void rommodSwapApply(void)
+{
+    const char *why = "";
+    char old[64];
+
+    if (!s_swapPending)
+        return;
+    s_swapPending = 0;
+    snprintf(old, sizeof(old), "%s", s_active ? s_name : "");
+    if (!strcmp(s_swapName, old)) {
+        rommodSwapNextFromEnv();
+        return;
+    }
+    if (!s_swapLive) {
+        sysLogPrintf(LOG_WARNING, "rommod: swap to '%s' needs a restart: the running mod "
+                     "'%s' cannot be swapped out live",
+                     s_swapName[0] ? s_swapName : "(none)", old);
+        s_swapVerdict = 0;
+        return;
+    }
+    if (s_swapName[0] && !rommodPeekLive(s_swapName, &why)) {
+        sysLogPrintf(LOG_WARNING, "rommod: swap to '%s' needs a restart: %s", s_swapName, why);   /* s_swapName is non-empty here */
+        s_swapVerdict = 0;
+        return;
+    }
+    sysLogPrintf(LOG_INFO, "rommod: live swap '%s' -> '%s' at stage load",
+                 old[0] ? old : "(none)", s_swapName[0] ? s_swapName : "(none)");
+    {
+        char want[64];
+        snprintf(want, sizeof(want), "%s", s_swapName);
+        if (rommodSwapTo(want) != 0) {
+            sysLogPrintf(LOG_WARNING, "rommod: swap to '%s' failed; restoring '%s'",
+                         want, old[0] ? old : "(none)");
+            if (rommodSwapTo(old) != 0) {
+                sysLogPrintf(LOG_ERROR, "rommod: could not restore '%s'; running unmodded", old);
+                rommodSetConfiguredName("");
+            }
+            s_swapVerdict = 0;
+        }
+    }
+    s_swapLive = 1;
+    rommodSwapNextFromEnv();
+}
+
 int rommodRequest(const char *name)
 {
     char jsonPath[1024];
@@ -1236,6 +1564,15 @@ int rommodRequest(const char *name)
         g_MaxProps = PORT_PROPS_CEIL;
     if (g_MaxProps < MAX_PROPS)
         g_MaxProps = MAX_PROPS;
+    {
+        const char *why = "";
+        s_swapLive = rommodStateIsLive(&why);
+        s_swapVerdict = s_swapLive;
+        if (s_swapLive)
+            sysLogPrintf(LOG_INFO, "rommod: mod '%s' is files-only (live-swappable at a stage load)", s_name);
+        else
+            sysLogPrintf(LOG_INFO, "rommod: mod '%s' is restart-only: %s", s_name, why);
+    }
     sysLogPrintf(LOG_INFO,
                  "rommod: mod '%s' requested (packed %u bytes from %d "
                  "files%s, base %u; %d sidecar rows, %d audio redirects)",
@@ -1245,13 +1582,34 @@ int rommodRequest(const char *name)
     return 0;
 }
 
+static u32 s_cartExtra = 0;   /* bytes past the vanilla images in the cart mapping */
+
 unsigned int rommodReserveSize(void)
 {
-    return s_active ? s_texReserve + s_romSize + s_sideTotal : 0;
+    rommodSwapEnvInit();
+    if (!s_arenaDecided) {
+        s_arenaDecided = 1;
+        /* D1041: the swap arena exists only when a swap is possible (an
+         * installed mod, or the GE_MODSWAP dev request): an install with no
+         * mods keeps the exact old mapping. */
+        if (s_swapPending || rommodListRefresh() > 0)
+            s_arenaSize = ROMMOD_SWAP_ARENA;
+    }
+    s_cartExtra = (s_active ? s_texReserve + s_romSize + s_sideTotal : 0) + s_arenaSize;
+    return s_cartExtra;
+}
+
+/* Valid cart bytes past the vanilla images: the boot mod region AND the swap
+ * arena, whether or not a mod is active right now. */
+unsigned int rommodCartExtent(void)
+{
+    return s_cartExtra;
 }
 
 int rommodLoadExtension(unsigned int base)
 {
+    if (s_arenaSize)
+        s_arenaBase = base + (s_active ? s_texReserve + s_romSize + s_sideTotal : 0);
     if (!s_active)
         return 0;
 
@@ -1745,6 +2103,18 @@ void rommodPatchTable(void)
         if (r->table_index <= 0 || r->table_index >= file_entry_max) {
             bad++;
             continue;
+        }
+        {   /* D1041: remember the vanilla row once, for a live swap-out */
+            int k;
+            for (k = 0; k < s_snapCount && s_snap[k].ti != r->table_index; k++)
+                ;
+            if (k == s_snapCount && s_snapCount < ROMMOD_MAX_FILES) {
+                s_snap[k].ti = r->table_index;
+                s_snap[k].hw = file_resource_table[r->table_index].hw_address;
+                s_snap[k].romSize = resource_lookup_data_array[r->table_index].rom_size;
+                s_snap[k].filename = file_resource_table[r->table_index].filename;
+                s_snapCount++;
+            }
         }
         file_resource_table[r->table_index].hw_address =
             (u8 *)portN64ToHost((u32)(s_romBase + r->off));   /* D971: host pointer, as pcmodels stores */
