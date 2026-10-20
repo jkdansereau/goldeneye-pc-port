@@ -50,10 +50,21 @@ settings; the reviewable source of truth is this directory, committed.
 - `extensions/compaction-ledger/` — overrides the compaction summary
   with an evidence-ledger prompt (every live hypothesis must be tagged
   `refuted` / `unvalidated` / `validated (<artifact>)`; "diagnosed"
-  without a maintainer A/B or golden sweep is forbidden) and, when
-  `GE_COMPACT_MODEL` is set (e.g. `openrouter/deepseek/deepseek-v4-pro` or
-  `strata/strata-coder-hard`), summarizes with that
-  stronger model instead of the session model. The 01a11ec6 session
+  without a maintainer A/B or golden sweep is forbidden), and runs the
+  summarization on a strong model: `GE_COMPACT_MODEL` (fully-qualified
+  "provider/model", e.g. `strata/strata-coder-hard` or
+  `openrouter/deepseek/deepseek-v4-pro`) overrides the committed package
+  default (`openrouter/minimax/minimax-m3.1-flash:free`, a $0-cap free
+  model — one call per compaction; needs a working OpenRouter key in the
+  machine's pi config, which never lives in this repo); `GE_COMPACT_MODEL=
+  session` forces the session model. When the chosen model is not the
+  session model the transcript digest handed to the summarizer is raised
+  from 24 000 to 80 000 chars (the strong model has the room to read the
+  whole span; the session-model fallback keeps the small cap to stay fast
+  and within a local window). A remote failure (model unregistered, no key,
+  401, $0-cap rejection, rate limit, network, 120 s wall cap) automatically
+  retries the same ledger compaction on the session model -- the local host
+  serving the session -- before falling back to built-in compaction. The 01a11ec6 session
   lost the evening because a mid-session compaction promoted an
   unvalidated hypothesis to "diagnosed" and the post-compaction turns
   built on it.
