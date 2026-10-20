@@ -841,8 +841,10 @@ def main(argv=None):
         # mod: --soft (capacity overflows are reported, not fatal; a model or
         # setup that does not convert is dropped, so vanilla's serves it)
         mfl = os.path.join(tmp, "mod_filelist.csv")
+        chains_json = os.path.join(tmp, "mod_chains.json")
         for script, outdir, extra in (
-                (d43, "mod-pcmodels", ["--soft", "--extra-models", extra_csv]),
+                (d43, "mod-pcmodels", ["--soft", "--extra-models", extra_csv,
+                                       "--chains-json", chains_json]),
                 (d69, "mod-pccg", ["--soft"]),
                 (d88, "mod-pccg", ["--soft"])):
             r = _run_script(script,
@@ -1168,6 +1170,26 @@ def main(argv=None):
                 if r["name"] in mod_hdr_nsnt:
                     r["ns"], r["nt"] = mod_hdr_nsnt[r["name"]]
             manifest[key] = t   # props / chrs / levels
+        # D1030: the PC cast-screen / bondview model buffers (front.c 0x25000,
+        # gun.c size_item_buffer 0x23000) are fixed; a mod whose heads/bodies
+        # are bigger than vanilla's needs more. d43's chain totals (worst
+        # body + head + weapon) go into limits only when they exceed the PC
+        # constants, so a mod that fits writes nothing and stays byte-identical.
+        try:
+            with open(chains_json) as f:
+                chains = json.load(f)
+        except (OSError, ValueError):
+            chains = {}
+        lim = {}
+        for key, name, pc in (("cast", "cast_buf", 0x25000),
+                              ("bondview", "item_buf", 0x23000)):
+            need = (int(chains.get(key, 0)) + 0x3F) & ~0x3F
+            if need > pc:
+                lim[name] = need
+        if lim:
+            manifest["limits"] = lim
+            print(f"  limits: {lim} (PC cast 0x25000 / bondview 0x23000 "
+                  f"buffers too small for this mod's worst chain)")
         # M4 modconfig.txt data core: a mod-authored gameplay-config file. Parse
         # the Dab-grammar subset (weapon/ammo) into a "modconfig" manifest
         # section; the runtime applies it into the game's tables. Absent = the

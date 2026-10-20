@@ -321,11 +321,20 @@ def extract_headlists(base_rom, mod_rom, chr_rows, log=print):
         return None
     ml = _s32_lists(mdata, voff, 3)
     nchr = len(chr_rows) if chr_rows else 0
-    if ml is None or (nchr and any(x >= nchr for lst in ml for x in lst)):
-        log("  headlists: mod lists not at the vanilla offset or out of "
-            "range - leaving vanilla (a Guard List reorder then mispicks "
-            "heads)")
+    if ml is None or any(not lst for lst in ml):
+        log("  headlists: mod lists not at the vanilla offset - leaving "
+            "vanilla (a Guard List reorder then mispicks heads)")
         return None
+    # An index at or past the Guard List would, on the N64, read whatever
+    # .data follows the table (TND64's male-head list holds 83 against 80
+    # rows: junk floats). Drop such entries rather than reject the whole
+    # list; the other rows keep the mod's order.
+    if nchr:
+        bad = [x for lst in ml for x in lst if x >= nchr]
+        if bad:
+            log(f"  headlists: WARN dropping {len(bad)} index(es) {bad} "
+                f">= Guard List size {nchr} (read past the table)")
+            ml = [[x for x in lst if x < nchr] for lst in ml]
     log(f"  headlists: vanilla {[len(x) for x in vl]}, mod "
         f"{[len(x) for x in ml]} entries")
     if ml == vl:

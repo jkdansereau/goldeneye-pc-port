@@ -8145,7 +8145,7 @@ void init_menu18_displaycast(void)
     /* PC port (D45/D46): cast-screen chain strict bound is 0x240DC (rifle);
      * D46 overlap-safety analysis: R >= P_conv + 16*M_actual, so the zbuf
      * below must not be clobbered by marker expansion into [P_conv, R). */
-    bufferRemaining = 0x25000; 
+    bufferRemaining = rommodCastBufSize(); /* D1030: 0x25000 unless a mod's models need more */
 #else
     bufferRemaining = 0x18160; 
 #endif

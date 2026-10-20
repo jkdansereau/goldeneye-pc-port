@@ -92,6 +92,14 @@ unsigned int rommodTextureCount(void);
  * unchanged, so every compare site stays byte-identical. */
 unsigned int rommodTextureCap(unsigned int vanillaCap);
 
+/* D1030 capacity-class helpers: the PC cast-screen model buffer (front.c,
+ * 0x25000) and bondview/weapon buffer (gun.c size_item_buffer, 0x23000),
+ * raised to the importer's required size (mod.json "limits") only when a
+ * mod's models outgrow them. No mod, or a mod that fits: the PC constant,
+ * unchanged. The logo/cast allocation (initmenus.c) grows by the cast delta. */
+unsigned int rommodCastBufSize(void);
+unsigned int rommodItemBufSize(void);
+
 /* One-shot table patch: re-points every modded counter's
  * file_resource_table[].hw_address / resource_lookup_data_array[].rom_size
  * at the mod ROM or mod sidecar image. Must run after obInit() (rom_size is

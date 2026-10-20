@@ -4,6 +4,9 @@
 #include "initmenus.h"
 #include "initintromatrices.h"
 #include <macro.h>
+#ifdef PORT
+#include "rommod.h"   /* D1030: rommodCastBufSize */
+#endif
 
 void init_menus_or_reset(void)
 {
@@ -35,7 +38,8 @@ void init_menus_or_reset(void)
     /* PC port (D45/D46): texpool 0x19000 + model region 0x25000 (D46) +
      * zbuf @ALIGN64(0x3E000) size 440x330x2=0x46B80 -> 0x84B80, rounded to
      * 0x85000; logo/gunbarrel/wallet usage is unchanged. */
-    ptr_logo_and_walletbond_DL = (u8 *)mempAllocBytesInBank(0x85000, MEMPOOL_STAGE); // allocation in bytes so cast to u8 from gfx
+    /* D1030: grows by the cast-buffer delta (zero without a mod) */
+    ptr_logo_and_walletbond_DL = (u8 *)mempAllocBytesInBank(0x85000 + (rommodCastBufSize() - 0x25000), MEMPOOL_STAGE); // allocation in bytes so cast to u8 from gfx
 #else
     ptr_logo_and_walletbond_DL = (u8 *)mempAllocBytesInBank(0x78000, MEMPOOL_STAGE); // allocation in bytes so cast to u8 from gfx
 #endif

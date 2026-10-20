@@ -37,6 +37,7 @@ REGION = "ntsc-final"
 CHECK_ONLY = False
 SOFT_CHECKS = False   # mod use: capacity-check failures warn, don't fail
 EXTRA_MODELS = None   # mod use: CSV name,ns,nt from the mod's item table
+CHAINS_JSON = None    # mod use: write the cast/bondview chain totals here
 if len(sys.argv) > 1:
     if sys.argv[1] == "--check-only":
         CHECK_ONLY = True
@@ -57,6 +58,7 @@ for _i, _a in enumerate(sys.argv):
     elif _a == "--out" and _i + 1 < len(sys.argv): OUT_DIR = sys.argv[_i + 1]
     elif _a == "--soft": SOFT_CHECKS = True
     elif _a == "--extra-models" and _i + 1 < len(sys.argv): EXTRA_MODELS = sys.argv[_i + 1]
+    elif _a == "--chains-json" and _i + 1 < len(sys.argv): CHAINS_JSON = sys.argv[_i + 1]
 
 rom = open(ROM_PATH, "rb").read()
 rows = list(csv.reader(open(FILELIST)))
@@ -991,6 +993,8 @@ chk(worst_w[0] <= WEAPON_BUF and worst_w[2]["D"] + round8(worst_w[2]["C"]) <= WE
     f"worst gun-buffer item {worst_w[1]}: P_est={worst_w[0]:#x}, D+r8C={worst_w[2]['D']+round8(worst_w[2]['C']):#x} "
     f"r8C+8={round8(worst_w[2]['C'])+8:#x} vs {WEAPON_BUF:#x}")
 
+CHAIN_TOTALS = {}
+
 def chain_check(label, slots, buf_pc):
     """Chain fit: the game advances bufferPtr by each file's post-load
     poolRemaining (>= its actual footprint P_off), so the chain works iff
@@ -1013,6 +1017,7 @@ def chain_check(label, slots, buf_pc):
             chk(False, f"{label}/{sl}: no candidates"); continue
         per_slot.append((sl, best[1], best[2]))
     total = sum(r["Pest"] for _, _, r in per_slot)
+    CHAIN_TOTALS[label] = total
     chk(total <= buf_pc,
         f"{label}: worst combination {total:#x} vs buffer {buf_pc:#x} "
         + " ".join(f"{sl}:{n}(P_est={r['Pest']:#x})" for sl, n, r in per_slot))
@@ -1064,6 +1069,13 @@ chain_check("title", [("brosnan", t1), ("bond", t2), ("wppk", t3)],
 print("\n== bondview2 chain (bondview2.c:490/502/571; PC 0x23000, N64 0x14820) ==")
 chain_check("bondview", [("body", bodies), ("head", heads), ("prop", BONDVIEW_PROPS)],
             0x23000)
+
+if CHAINS_JSON:
+    # The importer turns these into mod.json "limits" (rommod.c raises the PC
+    # cast / bondview model buffers to them when they exceed the PC constants).
+    import json as _json
+    with open(CHAINS_JSON, "w", newline="\n") as _f:
+        _json.dump({k: int(v) for k, v in CHAIN_TOTALS.items()}, _f)
 
 print("\n== stage bank (dst==0 fresh loads) ==")
 maxr = max(round8(r["C"]) + 8 for r in results.values())
