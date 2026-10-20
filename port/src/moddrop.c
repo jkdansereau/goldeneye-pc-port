@@ -27,6 +27,7 @@
 #include "system.h"
 #include "rommod.h"
 #include "rompatch.h"   /* rompatchIsPatchName: the boot scan's own patch test */
+#include "modarchive.h" /* D1049: .zip/.7z mod import */
 #include "moddrop.h"
 
 #if defined(PLATFORM_WINDOWS)
@@ -454,14 +455,75 @@ struct mdJob {
     char root[MD_PATH];   /* the mods root it went to (UTF-8) */
     int rootIdx;          /* ... as kRoots[rootIdx] */
     int kind;
+    char archTmp[MD_PATH]; /* D1049: an archive's extraction staging folder, removed once src is
+                            * copied out of it (empty when this drop was not an archive) */
 };
 
-/* 1 = a mod to copy (job filled), 0 = refused (why says so). */
-static int mdClassify(const char *in, struct mdJob *j, char *why, size_t wn,
+/* D1049: mdIsImportable() as a modarchiveiscandidatefn, for picking the one patch/.z64 out of an
+ * extracted archive the same way mdFindImportable() already does for a dropped folder. */
+static int mdIsImportableCand(const char *name, void *arg)
+{
+    (void)arg;
+    return mdIsImportable(name);
+}
+
+/* D1049: `archiveSrc` is a .zip/.7z; extracts it under `root`'s staging folder and picks the one
+ * patch/.z64/mod-folder inside (top level or one folder in). On success, `*kindOut`/`*srcOut` name the
+ * candidate (inside the staging folder, which the caller must remove once done with it - left in
+ * `tmpOut`), and `dispName` gets the name the mod takes in the mods root: the ARCHIVE's own stem, plus
+ * the candidate's own extension for a file (so rommodImportFile()'s stem computation, run later on that
+ * name, lands back on the archive's stem - never the inner file's own name). 0 = refused (why says why;
+ * the staging folder is removed before returning). */
+static int mdClassifyArchive(const char *archiveSrc, const char *root, int *kindOut, char *srcOut,
+                             size_t srcOutN, char *dispName, size_t dispNameN, char *tmpOut, size_t tmpOutN,
+                             char *why, size_t wn, const char **brief)
+{
+    char stage[MD_PATH], cand[MD_PATH], archStem[MD_NAME], reason[220];
+    const char *archFn = mdBaseName(archiveSrc);
+    int kind;
+
+    mdStem(archFn, 1, archStem, sizeof(archStem));
+    if (snprintf(stage, sizeof(stage), "%s/.moddrop-arch-tmp", root) >= (int)sizeof(stage)) {
+        snprintf(why, wn, "the mods folder path is too long");
+        return 0;
+    }
+    mdRemoveTree(stage);   /* our own leftover from an interrupted extraction */
+
+    if (modArchiveExtract(archiveSrc, stage, reason, sizeof(reason)) < 0) {
+        snprintf(why, wn, "%s", reason);
+        *brief = "Archive refused";
+        mdRemoveTree(stage);
+        return 0;
+    }
+    kind = modArchiveFindCandidate(stage, mdIsImportableCand, NULL, cand, sizeof(cand), why, wn);
+    if (!kind) {
+        *brief = "Ambiguous archive";
+        mdRemoveTree(stage);
+        return 0;
+    }
+
+    snprintf(srcOut, srcOutN, "%s", cand);
+    snprintf(tmpOut, tmpOutN, "%s", stage);
+    if (kind == MODARCHIVE_FOUND_FOLDER) {
+        snprintf(dispName, dispNameN, "%s", archStem);
+    } else {
+        const char *base = mdBaseName(cand);
+        const char *dot = strrchr(base, '.');
+        snprintf(dispName, dispNameN, "%s%s", archStem, dot ? dot : "");
+    }
+    *kindOut = kind == MODARCHIVE_FOUND_FOLDER ? MDK_FOLDER : MDK_FILE;
+    return 1;
+}
+
+/* 1 = a mod to copy (job filled), 0 = refused (why says so). `root` is the mods root the job will go to
+ * (D1049: an archive is extracted into a staging folder there before anything else is known about it). */
+static int mdClassify(const char *in, const char *root, struct mdJob *j, char *why, size_t wn,
                       const char **brief)
 {
     *brief = "Not a mod";
     char src[MD_PATH];
+    char dispName[MD_PATH];
+    int haveDispName = 0;
     snprintf(src, sizeof(src), "%s", in);
     for (size_t l = strlen(src); l > 1 && (src[l - 1] == '/' || src[l - 1] == '\\'); l--)
         src[l - 1] = 0;
@@ -495,22 +557,32 @@ static int mdClassify(const char *in, struct mdJob *j, char *why, size_t wn,
         }
     } else if (st == MD_ISFILE) {
         const char *fn = mdBaseName(src);
-        if (mdHasExt(fn, ".zip") || mdHasExt(fn, ".7z") || mdHasExt(fn, ".rar")) {
-            snprintf(why, wn, "archives are not read; unpack it and drop the patch or the mod folder");
+        if (mdHasExt(fn, ".rar")) {
+            snprintf(why, wn, "RAR archives are not read; unpack it and drop the patch or the mod folder");
             *brief = "Unpack it first";
             return 0;
         }
-        if (!mdIsImportable(fn)) {
-            snprintf(why, wn, "not a mod (expected a .xdelta/.vcdiff/.bps/.ips patch, a .z64 ROM or a mod folder)");
+        if (modArchiveIsSupported(fn)) {
+            int kind;
+            if (!mdClassifyArchive(src, root, &kind, j->src, sizeof(j->src), dispName, sizeof(dispName),
+                                   j->archTmp, sizeof(j->archTmp), why, wn, brief))
+                return 0;
+            j->kind = kind;
+            haveDispName = 1;
+            snprintf(src, sizeof(src), "%s", j->src);   /* so the generic checks below see the real file */
+        } else if (!mdIsImportable(fn)) {
+            snprintf(why, wn, "not a mod (expected a .xdelta/.vcdiff/.bps/.ips patch, a .z64 ROM, a mod "
+                     "folder, or a .zip/.7z holding one of those)");
             return 0;
+        } else {
+            j->kind = MDK_FILE;
         }
-        j->kind = MDK_FILE;
     } else {
         snprintf(why, wn, "links and special files are not copied");
         return 0;
     }
 
-    const char *fn = mdBaseName(src);
+    const char *fn = haveDispName ? dispName : mdBaseName(src);
     *brief = "Rename it first";
     if (fn[0] == '.') {
         snprintf(why, wn, "a name starting with '.' is hidden from the mod list");
@@ -519,11 +591,15 @@ static int mdClassify(const char *in, struct mdJob *j, char *why, size_t wn,
     for (const char *p = fn; *p; p++)
         if ((unsigned char)*p < 0x20 || (unsigned char)*p >= 0x7f) {
             snprintf(why, wn, "rename it to plain ASCII letters first");
+            if (j->archTmp[0])
+                mdRemoveTree(j->archTmp);
             return 0;
         }
     mdStem(fn, j->kind == MDK_FILE, j->stem, sizeof(j->stem));
     if (strlen(j->kind == MDK_FILE ? j->stem : fn) >= MD_NAME - 1 || !j->stem[0]) {
         snprintf(why, wn, "the mod name must be 1-%d characters", MD_NAME - 2);
+        if (j->archTmp[0])
+            mdRemoveTree(j->archTmp);
         return 0;
     }
     snprintf(j->src, sizeof(j->src), "%s", src);
@@ -603,7 +679,15 @@ static int mdIntake(const char *in, struct mdJob *j)
 {
     char why[200] = "", hit[MD_PATH];
     const char *shown = mdBaseName(in), *brief = "";
-    if (!mdClassify(in, j, why, sizeof(why), &brief)) {
+    /* The root is picked before classifying (not after, as it used to be): an archive (D1049) needs a
+     * writable root to stage its extraction in before anything about its contents is known. */
+    if (!mdPickRoot(j->root, sizeof(j->root), &j->rootIdx)) {
+        sysLogPrintf(LOG_ERROR, "moddrop: '%s' refused: no mods folder is writable "
+                     "(tried $S/mods, $E/mods, ./mods)", in);
+        mdNotice(8000, "No writable mods folder");
+        return 0;
+    }
+    if (!mdClassify(in, j->root, j, why, sizeof(why), &brief)) {
         sysLogPrintf(LOG_WARNING, "moddrop: '%s' refused: %s", in, why);
         mdNotice(8000, "%s: %.40s", brief, shown);
         return 0;
@@ -612,12 +696,8 @@ static int mdIntake(const char *in, struct mdJob *j)
         sysLogPrintf(LOG_WARNING, "moddrop: '%s' refused: a mod named '%s' already exists "
                      "(%s); nothing was overwritten (delete or rename it first)", in, j->stem, hit);
         mdNotice(8000, "Mod '%.32s' already exists", j->stem);
-        return 0;
-    }
-    if (!mdPickRoot(j->root, sizeof(j->root), &j->rootIdx)) {
-        sysLogPrintf(LOG_ERROR, "moddrop: '%s' refused: no mods folder is writable "
-                     "(tried $S/mods, $E/mods, ./mods)", in);
-        mdNotice(8000, "No writable mods folder");
+        if (j->archTmp[0])
+            mdRemoveTree(j->archTmp);
         return 0;
     }
     char tmp[MD_PATH], dst[MD_PATH];
@@ -625,6 +705,8 @@ static int mdIntake(const char *in, struct mdJob *j)
             !mdJoin(dst, sizeof(dst), j->root, j->name)) {
         sysLogPrintf(LOG_ERROR, "moddrop: '%s' refused: the mods folder path is too long", in);
         mdNotice(8000, "Mod path too long");
+        if (j->archTmp[0])
+            mdRemoveTree(j->archTmp);
         return 0;
     }
     mdRemoveTree(tmp);   /* our own leftover from an interrupted copy */
@@ -643,6 +725,8 @@ static int mdIntake(const char *in, struct mdJob *j)
         ok = 0;
         snprintf(c.err, sizeof(c.err), "cannot rename the copy into place");
     }
+    if (j->archTmp[0])
+        mdRemoveTree(j->archTmp);   /* the archive's extraction staging folder: done with it either way */
     if (!ok) {
         mdRemoveTree(tmp);
         sysLogPrintf(LOG_ERROR, "moddrop: '%s' not added: %s", in, c.err);

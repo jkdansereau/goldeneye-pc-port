@@ -448,6 +448,40 @@ def m_brief_big(d, m, rng):
     return "%s = a valid 0x%X-byte RZ file (the briefing buffer is 0x200)" % (r["file"], len(body))
 
 
+def m_model_overbuf(d, m, rng):
+    """D1047 R1: a model-class sidecar's declared size, once rounded by (rom_size+7)&-8, over a
+    fixed load buffer (objecthandler_2.c's cast/bondview buffers, 0x23000/0x25000 PC constants).
+    Likely NOT reachable from a headless -level_09 run: load_resource()'s only two call sites are
+    the briefing buffer (already refused port-side under 0x200 bytes before this guard, D1045 item
+    7) and the cast/bondview screens, which a headless run never opens (D1030 noted the same gap:
+    "no run reaches the cast screen headless"). Kept for a harness that can navigate those screens.
+    """
+    rows = [r for r in (m.get("sidecars") or []) if "ns" in r]
+    if not rows:
+        return None
+    r = max(rows, key=lambda r: r["size"])
+    r["size"] = 0x30000
+    save_manifest(d, m)
+    return ("sidecars[%d] size -> 0x30000 (over the 0x23000/0x25000 cast/bondview buffers; "
+            "R1's call sites are not reached from -level_09 headless, see D1049)" % rows.index(r))
+
+
+def m_bg_table_overrun(d, m, rng):
+    """D1047 R2: shrinks every non-model sidecar's declared size so resource_lookup_data_array[].rom_size
+    ends up smaller than offsets the level's own bg room table (left untouched -- that table is
+    decompressed content the port does not parse at request time, D1045 limits) still reads. One of
+    these rows is the active level's bg segment; obLoadBGFileBytesAtOffset() should then log and skip
+    instead of hanging.
+    """
+    rows = [r for r in (m.get("sidecars") or []) if "ns" not in r]
+    if not rows:
+        return None
+    for r in rows:
+        r["size"] = max(16, r["size"] // 20)
+    save_manifest(d, m)
+    return "%d non-model sidecar sizes cut to 5%% (the level's bg room table should then read past one)" % len(rows)
+
+
 MUTATIONS = [
     ("trunc-file", m_trunc_file),
     ("trunc-stream", m_trunc_stream),
@@ -492,6 +526,8 @@ MUTATIONS = [
     ("rz-at-cap", m_rz_at_cap),
     ("nonrz-garbage", m_nonrz_garbage),
     ("brief-big", m_brief_big),
+    ("model-overbuf", m_model_overbuf),
+    ("bg-overrun", m_bg_table_overrun),
 ]
 
 

@@ -39,6 +39,12 @@ Third-party code vendored into the port layer keeps its own license:
     patch decoder (xdelta/VCDIFF, BPS, IPS) from perfect-dark-dabs-mod (Dab),
     MIT, Copyright (c) 2022 Ryan Dwyer; unmodified except includes and the
     port's libc declarations.
+  * port/src/modarchive.c, port/include/modarchive.h - mod-archive import
+    (D1049): the .7z half calls port/src/xblaarchive.c (above); the .zip
+    half is a hardened reader written for this port, with perfect-dark-dabs-
+    mod's archive.c (Dab, MIT, Copyright (c) 2022 Ryan Dwyer) as the
+    reference for the central-directory/local-header field layout (not
+    ported verbatim — see the file header comment for what differs and why).
 
 Runtime libraries bundled in the downloads (not in this repository) keep
 their own licenses; each license text ships in the download's licenses/ folder:

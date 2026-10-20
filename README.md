@@ -228,9 +228,11 @@ game starts unmodded and clears `Game.Mod`.
 You don't need to run `modprepare.py` yourself. Any of these works:
 
 - **Drag the file onto the game window while it runs.** That can be a patch
-  (`.xdelta`, `.vcdiff`, `.bps`, `.ips`), a mod `.z64`, or a prepared mod
-  folder (one holding `.import/mod.json`). A folder holding exactly one patch
-  also works. The game keeps running. A notice in the top-left corner shows
+  (`.xdelta`, `.vcdiff`, `.bps`, `.ips`), a mod `.z64`, a `.zip` or `.7z`
+  holding exactly one of those (or a prepared mod folder, at the top of the
+  archive or one folder inside it), or a prepared mod folder (one holding
+  `.import/mod.json`) directly. A folder holding exactly one patch also
+  works. The game keeps running. A notice in the top-left corner shows
   the progress and the outcome. The file is copied into the mods folder and
   imported in the background with the bundled converter. That takes a few
   seconds for a small patch and longer for a big one. Drop several files and
@@ -245,8 +247,11 @@ load. Every other mod applies at the next launch, and the row says
 `(restart)`.
 
 The game never overwrites anything. A drop whose mod name already exists in
-the mods folder is refused: delete or rename the old one first. Archives
-(`.zip`, `.7z`) are not read, so unpack them and drop what is inside. A
+the mods folder is refused: delete or rename the old one first. A `.zip` or
+`.7z` is unpacked to find the one mod inside it and imported under the
+archive's own name (not the inner file's); if it holds none, or more than
+one, the drop is refused and the log names what was found. `.rar` is not
+read — unpack it by hand and drop the patch or the mod folder. A
 failed import is recorded in `data/mods/<name>/IMPORT.txt` and is not retried.
 Delete that folder to try again. If the converter (`prepare-assets/` beside
 the exe) or your base ROM is missing, nothing is recorded and the import is

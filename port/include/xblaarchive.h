@@ -33,6 +33,17 @@ int xblaArchiveExtractMatching(const char *path, const char *destDir, xblaarchiv
 /* The files written so far of those that will be (both 0 before the listing is read). */
 void xblaArchiveGetProgress(int *done, int *total);
 
+/* Callback for xblaArchiveList: one non-directory entry's name (as archive7zName spells it) and its
+ * uncompressed size, straight from the archive's own directory (no coder props checked, no CRC - this is
+ * what the SDK's header claims, not a guarantee of what a stream will actually decode to; the folder's own
+ * declared unpack size still bounds a solid-block decode, which is checked by the caller before extracting). */
+typedef void (*xblaarchivelistfn)(const char *name, uint64_t size, void *arg);
+
+/* Lists every non-directory entry of a .7z (D1049: so a caller can classify an archive's contents, or sum
+ * sizes against a cap, without extracting). Returns the entry count, or -1 if the archive cannot be opened
+ * as a .7z. Reads only the directory, same as xblaArchiveFindEntry. */
+int xblaArchiveList(const char *path, xblaarchivelistfn fn, void *arg);
+
 #ifdef __cplusplus
 }
 #endif
