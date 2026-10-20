@@ -3,6 +3,7 @@
 #include "pcmodels.h" /* D50: PC-layout model sidecars */
 #include "pccg.h"     /* D69: PC-layout bg/stan sidecars */
 #include "rommod.h"   /* mod-loader M1: drop-in mod table patch (after both) */
+#include "system.h"   /* D1047: sysLogPrintf for the mod-only load guards */
 #endif
 #include "macro.h"
 #include "ob.h"
@@ -50,6 +51,23 @@ void load_resource(u8 *ptrdata, s32 bytes,  fileentry *srcfile,  resource_lookup
         romCopy(ptrdata, srcfile->hw_address, lookupdata->rom_size);
         return;
     }
+#ifdef PORT
+    /* D1047 (D1045 R1): a compressed file larger than the caller's buffer
+     * puts `source` BEFORE ptrdata, which the < 8 test below misses, and the
+     * DMA writes in front of the buffer (the same unchecked load as on the
+     * N64). Only a mod's data can do that, so the guard acts only while a
+     * mod is active: with no mod this function is unchanged. Same outcome
+     * as the "too small" branch. Rule-2 sign-off (maintainer 2026-10-20). */
+    if (rommodActiveName()[0] &&
+            (u32)((lookupdata->rom_size + 7) & -8) > (u32)bytes)
+    {
+        sysLogPrintf(LOG_ERROR, "D1047: a mod file of %u bytes does not fit "
+                     "its %d-byte load buffer; not loaded",
+                     (unsigned)lookupdata->rom_size, (int)bytes);
+        lookupdata->poolRemaining = 0;
+        return;
+    }
+#endif
     source = (ptrdata + bytes) - ((lookupdata->rom_size + 7) & -8);
     if ((u32) (source - ptrdata) < 8U)
     {
@@ -167,6 +185,20 @@ void obLoadBGFileBytesAtOffset(u8 *bgname, u8 *target, s32 offset, s32 len)
     //if the size of offset data would exceed file size, loop forever
     if ((resource_lookup_data_array[index].rom_size + 0xF) < (offset + len))
     {
+#ifdef PORT
+      /* D1047 (D1045 R2): a mod's bg room table whose offsets run past the
+       * file hangs here. Only a mod's data can reach this, so with a mod
+       * active it logs and leaves the target untouched; with no mod the
+       * original hang is kept. Rule-2 sign-off (maintainer 2026-10-20). */
+      if (rommodActiveName()[0])
+      {
+        sysLogPrintf(LOG_ERROR, "D1047: bg file %s: read of %d bytes at %d "
+                     "runs past its %d bytes; skipped", (const char *)bgname,
+                     (int)len, (int)offset,
+                     (int)resource_lookup_data_array[index].rom_size);
+        return;
+      }
+#endif
       while (1){};
     }
     romCopy(target, &fileentry->hw_address[offset], len, fileentry);
@@ -220,6 +252,20 @@ void obLoadBGFileBytesAtOffset(u8 *bgname, u8 *target, s32 offset, s32 len)
     //if the size of offset data would exceed file size, loop forever
     if ((resource_lookup_data_array[index].rom_size + 0xF) < (offset + len))
     {
+#ifdef PORT
+      /* D1047 (D1045 R2): a mod's bg room table whose offsets run past the
+       * file hangs here. Only a mod's data can reach this, so with a mod
+       * active it logs and leaves the target untouched; with no mod the
+       * original hang is kept. Rule-2 sign-off (maintainer 2026-10-20). */
+      if (rommodActiveName()[0])
+      {
+        sysLogPrintf(LOG_ERROR, "D1047: bg file %s: read of %d bytes at %d "
+                     "runs past its %d bytes; skipped", (const char *)bgname,
+                     (int)len, (int)offset,
+                     (int)resource_lookup_data_array[index].rom_size);
+        return;
+      }
+#endif
       while (1){};
     }
     romCopy(target, &fileentry->hw_address[offset], len, fileentry);
