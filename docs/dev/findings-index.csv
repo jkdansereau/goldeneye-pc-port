@@ -556,6 +556,7 @@ D1044,OPEN,Spot-check harness follow-ups:,"DONE 2026-10-20; Dam gate owed; black
 D1045,OPEN,Mod data is untrusted input:,DONE 2026-10-20 (port side); Rule-2 R1/R2 open; Dam gate owed
 D1046,OPEN,"Mod drag-and-drop: a patch, .z64 or prepared mod folder dropped on the running window (or on the exe/shortcut) is copied into the mods root and imported on a w…",BUILT 2026-10-20; Dam gate + by-eye drag owed; API patch for the lead
 D1047,PARTIAL,Rule-2 R1/R2 (D1045):,LANDED 2026-10-20
+D1048,PARTIAL,"Gyro aim (controller sensor look), opt-in, default off - port/src/input.c only (no src/game edit):",LANDED on feat/gyro-aim (by-hand feel checks owed)
 D630,FIXED,HD-pack stutter in Dam:,FIXED 2026-10-10 (feat/texpack-perf):
 D631,FIXED,HD-pack picture join:,BUILT 2026-10-10 (feat/texpack-perf):
 D634,OPEN,Title-screen attract demo plays 2-3x too fast:,"FIX BUILT 2026-10-10, re-applied onto main 2026-10-18 (Rule 2 approved, D155 class); maintainer check vs 1964 owed"

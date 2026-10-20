@@ -897,6 +897,7 @@ static const struct { const char *key; double n64, port; } kVideoPresets[] = {
     { "Video.CrosshairPersistent",   0,   0 },   /* D436: aim mode only, as the N64 */
     { "Input.AimMode",               0,   0 },   /* N64 aim (D337) */
     { "Input.AimRange",              1,   0 },   /* N64 aim limits (D338) */
+    { "Input.GyroMode",              0,   0 },   /* D1048: gyro aim is a port addition, forced off by Original N64 */
     { "Mod.XblaHd",                  0,   1 },   /* XBLA HD level + props (D914), on only with a dump */
     { "Mod.XblaChars",               0,   0 },   /* XBLA HD characters (D949): preview, off in both */
     /* Preset gaps closed 2026-10-10 (maintainer: Original N64 forces every

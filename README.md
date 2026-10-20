@@ -95,6 +95,13 @@ original game assets. You need your own GoldenEye 007 ROM (US version) to play.*
 | Start               | `Enter` / `Tab`          | Start         |
 | Options menu        | `F10`                    | Select        |
 
+**Gyro aim.** A pad with a motion sensor (DualSense, Switch Pro, the Steam
+Deck's built-in gyro) can turn the view and move the crosshair. It is off by
+default and the Original N64 display mode forces it off. Turn it on under
+Options > Controller > Gyro aim (Always, While aiming or Toggle). Sensitivity,
+deadzone and Calibrate are in the same list. The rows appear only when a pad
+with a gyro is connected.
+
 Everything is rebindable in the options menu. Rare's Xbox control styles are
 presets, and the **Original** control style turns your pad into an N64
 controller. The [user guide](docs/user-guide.md#controls) covers control

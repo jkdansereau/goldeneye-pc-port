@@ -124,6 +124,13 @@ void inputPadHelpFmtFam(char *out, size_t n, const char *tmpl, int fam);
 const char *inputPadSourceFamilyName(int seat, const char *src);   /* D471: NULL = keep Xbox text */
 void inputRequestRescan(void);   /* D450: from either SDL event pump; consumed by inputUpdate() */
 
+/* D1048: gyro aim. inputGyroAvailable = a seated pad reports a gyro (or
+ * GE_GYROFAKE is set); the F10 gyro rows are shown only then. Calibrate asks
+ * every slot to average ~2 s of still readings into its bias. */
+int  inputGyroAvailable(void);
+void inputGyroCalibrate(void);
+int  inputGyroCalibrating(void);
+
 /* D401: Rumble Pak -> real gamepad haptics. The osMotor* shims in
  * libultra.c (game's src/joy.c rumble state machine) route here.
  * idx is the N64 controller channel (0..3; out-of-range is a no-op).
