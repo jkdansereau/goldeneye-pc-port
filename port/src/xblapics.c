@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "texpack.h"
+#include "system.h"
 #include "xblapics.h"
 #include "xblatexfix.h"
 #include "xblamesh.h"
@@ -13,10 +14,13 @@
 /* The N64 include/stdlib.h shadows the host one here (see pngread.c). */
 extern void free(void *ptr);
 extern void *calloc(size_t n, size_t sz);
+extern void *malloc(size_t n);
+extern float sqrtf(float);
 extern void *xblaArenaAlloc(size_t n);   /* xblaarena.c: >= 4 GiB, GBI-safe */
 
 static int picFrom(const struct XbTex *t, const struct XbTex *src, int32_t paint, int blendedOnly, int flip,
                    int glass, struct XblaPic *out);
+static int standFromPixels(uint8_t *px, int w, int h, struct XblaPic *out);
 
 int xblaPicFromTex(const struct XbTex *t, int blendedOnly, int flip, struct XblaPic *out)
 {
@@ -36,10 +40,9 @@ static int picFrom(const struct XbTex *t, const struct XbTex *src, int32_t paint
                    int glass, struct XblaPic *out)
 {
     uint8_t *px;
-    uint16_t *standin;
     size_t n, opq = 0, q;
     uint32_t first = 0, last = 0;
-    int tn, k, x, y;
+    int x, y;
 
     memset(out, 0, sizeof(*out));
     if (src)
@@ -96,7 +99,16 @@ static int picFrom(const struct XbTex *t, const struct XbTex *src, int32_t paint
     out->edgeFirst = (int)(first / (uint32_t)t->w);
     out->edgeLast = (int)(last / (uint32_t)t->w);
 
-    tn = texpackHostAdd(px, t->w, t->h);   /* px is owned by the host table from here */
+    return standFromPixels(px, t->w, t->h, out);
+}
+
+/* px (w x h RGBA, owned from here) as a stand-in tile texpack serves it against; out->w, h, cls set by the caller where known */
+static int standFromPixels(uint8_t *px, int w, int h, struct XblaPic *out)
+{
+    uint16_t *standin;
+    int tn, k;
+
+    tn = texpackHostAdd(px, w, h);   /* px is owned by the host table from here */
     standin = tn >= 0 ? (uint16_t *)xblaArenaAlloc(32 * 32 * 2) : NULL;
     if (!standin) {
         if (tn < 0)
@@ -108,6 +120,77 @@ static int picFrom(const struct XbTex *t, const struct XbTex *src, int32_t paint
     texpackRegister(standin, tn);
     out->stand = standin;
     return 1;
+}
+
+/* Dab beanReflectSample: a bilinear sample of one channel, texels centred */
+static float reflSample(const uint8_t *rgba, int w, int h, float u, float v, int c)
+{
+    const float x = u * (float)w - 0.5f, y = v * (float)h - 0.5f;
+    const int x0 = x < 0.0f ? 0 : (int)x, y0 = y < 0.0f ? 0 : (int)y;
+    const int x1 = x0 + 1 < w ? x0 + 1 : w - 1, y1 = y0 + 1 < h ? y0 + 1 : h - 1;
+    const float fx = x < 0.0f ? 0.0f : x - (float)x0, fy = y < 0.0f ? 0.0f : y - (float)y0;
+    const float top = rgba[(y0 * w + x0) * 4 + c] * (1.0f - fx) + rgba[(y0 * w + x1) * 4 + c] * fx;
+    const float bottom = rgba[(y1 * w + x0) * 4 + c] * (1.0f - fx) + rgba[(y1 * w + x1) * 4 + c] * fx;
+    return top * (1.0f - fy) + bottom * fy;
+}
+
+#define XBLA_REFL_CELL 256   /* Dab GEBEAN_ENV_CELL */
+
+int xblaPicReflection(const struct XbTex *spot, const struct XbTex *land, struct XblaPic *out)
+{
+    uint8_t *s, *l, *o;
+    int x, y, c;
+
+    memset(out, 0, sizeof(*out));
+    if (!spot->gpu || !land->gpu)
+        return 0;
+    s = xbtexDecode(spot->gpu, spot->gpulen, spot->fmt, spot->w, spot->h, spot->swap, spot->mips);
+    l = s ? xbtexDecode(land->gpu, land->gpulen, land->fmt, land->w, land->h, land->swap, land->mips) : NULL;
+    o = l ? (uint8_t *)malloc((size_t)XBLA_REFL_CELL * XBLA_REFL_CELL * 4) : NULL;
+    if (!o || spot->w <= 0 || spot->h <= 0 || land->w <= 0 || land->h <= 0) {
+        free(s);
+        free(l);
+        free(o);
+        return 0;
+    }
+    /* the product of the two maps as one sphere map; the spot map's alpha lets its colour through where it is opaque and
+     * white where it is clear (opaque everywhere on the release's copy); texels past the rim take the rim's */
+    for (y = 0; y < XBLA_REFL_CELL; y++)
+        for (x = 0; x < XBLA_REFL_CELL; x++) {
+            /* row y of the picture is the surface whose normal's y is (2 (y + 1/2)/N - 1): upwards, which the RSP's texture
+             * generation takes as (ny + 1) / 4 down the texture */
+            uint8_t *px = &o[((size_t)y * XBLA_REFL_CELL + x) * 4];
+            float a = ((x + 0.5f) / XBLA_REFL_CELL) * 2.0f - 1.0f;
+            float b = ((y + 0.5f) / XBLA_REFL_CELL) * 2.0f - 1.0f;
+            const float d = a * a + b * b;
+            float u, v, clear;
+
+            if (d > 0.999f) {
+                const float k = sqrtf(0.999f / d);
+                a *= k;
+                b *= k;
+            }
+            u = a * 0.5f + 0.5f;
+            v = 0.5f - b * 0.5f;   /* Dab's lookup is 1/2 - ny / 2 */
+            clear = 1.0f - reflSample(s, spot->w, spot->h, u, v, 3) / 255.0f;
+            for (c = 0; c < 3; c++) {
+                const float sp = reflSample(s, spot->w, spot->h, u, v, c) * (1.0f - clear) + 255.0f * clear;
+                const float ld = reflSample(l, land->w, land->h, u, v, c);
+                px[c] = (uint8_t)(sp * ld / 255.0f + 0.5f);
+            }
+            px[3] = 0xff;
+        }
+    free(s);
+    free(l);
+    /* a check by numbers: the spot map is black in the middle, so the centre should be dark and the rim the landscape's */
+    sysLogPrintf(LOG_NOTE, "xblapics: reflection map baked (%dx%d spot x %dx%d landscape): centre rgb %d %d %d, top rim %d %d %d, bottom rim %d %d %d (D1018)",
+                 spot->w, spot->h, land->w, land->h,
+                 o[((size_t)128 * XBLA_REFL_CELL + 128) * 4], o[((size_t)128 * XBLA_REFL_CELL + 128) * 4 + 1], o[((size_t)128 * XBLA_REFL_CELL + 128) * 4 + 2],
+                 o[((size_t)8 * XBLA_REFL_CELL + 128) * 4], o[((size_t)8 * XBLA_REFL_CELL + 128) * 4 + 1], o[((size_t)8 * XBLA_REFL_CELL + 128) * 4 + 2],
+                 o[((size_t)247 * XBLA_REFL_CELL + 128) * 4], o[((size_t)247 * XBLA_REFL_CELL + 128) * 4 + 1], o[((size_t)247 * XBLA_REFL_CELL + 128) * 4 + 2]);
+    out->w = out->h = XBLA_REFL_CELL;
+    out->cls = XBLAPIC_OPAQUE;
+    return standFromPixels(o, XBLA_REFL_CELL, XBLA_REFL_CELL, out);
 }
 
 int xblaPicLoad(const struct XbCaff *c, int ord, int blendedOnly, int flip, struct XblaPic *out)

@@ -47,6 +47,10 @@ struct XbMesh {
     /* D936: 1 = a sphere-mapped model draw's triangle; its uv is Dab's sphere
      * lookup in picture units (not divided by uvscale) */
     uint8_t *sphere;
+    /* D1018 (C1, Dab gebean.c:3430-3510 reflform): 1 = a triangle of the gas tank's material shape (the spot map in
+     * sampler slot 0, the landscape in 1, the picture in 2), with its three vertices' unit normals in Bean's frame */
+    uint8_t *refl;
+    float (*nrm)[3][3];
     /* D937: each vertex's bone (Dab gebean.c:7823-7827): its first palette
      * slot (strides 28/32/36) through the draw's bone palette (record 0x13)
      * and the file's remap (0x12, the last one); -1 none. And the skeleton's
@@ -73,6 +77,8 @@ struct XbDraw {
     uint8_t blend;         /* 1 = blended pass */
     uint16_t atest;        /* 0 off, else 0x100 | reference */
     uint8_t prim;          /* D1013: the draw's primitive (4 triangle list, 13 quad list, 5 strip) */
+    int32_t reflspot, reflenv;   /* D1018 (C1): the gas tank's spot map and landscape (picture ordinals), -1 when the material is not its shape */
+    uint8_t reflamount;          /* and the share of them added over its picture (c_constant0, 0.56 on the tank) */
 };
 
 /* Walk the rendergraph of an opened CAFF. uvscale divides the s16 UVs.

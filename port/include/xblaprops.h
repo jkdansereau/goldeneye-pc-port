@@ -34,6 +34,8 @@ struct XbPropMesh {
     float (*uv)[3][2];
     uint8_t (*col)[3][4];
     int32_t *tex;      /* picture ordinal, -1 none */
+    uint8_t *refl;     /* D1018 (C1): a triangle of the gas tank's reflecting material (XbMesh.refl) */
+    float (*nrm)[3][3];   /* and its vertices' unit normals through the row's fit (sign * bean[perm], no centre or scale) */
     uint8_t *blend;
     double uvscale;    /* from the model's vertex-shader literal (Dab beanShaderUvScale) */
     int uv20;          /* stride 20 vertices carry a UV, not a colour (Dab beanShaderUv20) */

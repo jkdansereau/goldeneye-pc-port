@@ -61,6 +61,10 @@
 #define G_ASPECT_MODE_EXT          (G_ASPECT_CENTER_EXT | G_ASPECT_WIDE_EXT)
 #define G_NO_CLIPPING_EXT          0x00000100
 #define G_MODULATE_EXT             0x00000200
+/* D1018 (C1), Dab's G_ADDITIVE_EXT (gbiex.h:223): with a blending render mode, the source times its alpha is added to
+ * what is there (glBlendFunc SRC_ALPHA, ONE). The XBLA reflection pass (a gas tank's sky and landscape, over its lit
+ * picture) is drawn this way. */
+#define G_ADDITIVE_EXT             0x00000400
 #define G_TF_BLUR_EXT              (1 << G_MDSFT_TEXTFILT)
 
 /* Big-endian read helpers (pd_port/src/include/platform.h). The host is

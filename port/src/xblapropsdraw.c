@@ -92,6 +92,9 @@ struct XbpModel {
     Gfx *tintgdl;
     /* D1017 (C2): the glass panes alone, drawn with the primitive alpha laid over their own (Dab's fading span) */
     Gfx *glassgdl;
+    /* D1018 (C1): the gas tank's reflection - its triangles again, lit and sphere-mapped the N64 way on the baked spot x landscape
+     * map, added over the picture at the material's amount (Dab xblaMeshBuildEnvironment / the sheen pass) */
+    Gfx *reflgdl;
 };
 
 static struct XbpModel s_models[XBP_MAXMODELS];
@@ -2045,6 +2048,105 @@ static Gfx *xbpBuild(const char *filename, const Gfx *orig, const void *obj, str
                         sysLogPrintf(LOG_NOTE, "xblaprops: %s: %d glass pane triangles in a list of their own, fading with the game's pane opacity (D1017)", filename, nsg);
                 }
             }
+            /* D1018 (C1), Dab gebean.c:6526 (the gas tank as the release's pixel shader draws it): out = lit * (1 - R) + R, with R =
+             * c_constant0 * spot * land looked up by the view-space normal. The release's shader sets ambient 1 and the light's colour 0,
+             * so lit is the picture times the vertex colour (the main list); R is added over it as one sphere map, the product of the two
+             * maps, at the material's amount: added rather than screened - the two differ by lit * R, which is nothing across the middle
+             * of the tank, where the spot map is black, and brightens its rim a little over the release's (Dab). Lit and texture-generated
+             * (G_LIGHTING | G_TEXTURE_GEN: the RSP looks the map up by the view-space normal, per vertex), the normals in the vertex colour
+             * bytes, added by G_ADDITIVE_EXT (port/fast3d). */
+            if (!gun && e && m.refl && so && npics + 1 <= XBP_MAXPICS && !GE_ENVFLAG("GE_XBNOREFL")) {
+                int nref = 0, k0 = -1, di0;
+                if (GE_ENVFLAG("GE_XBROOMLOG")) {   /* what the walker found for this model's draws */
+                    uint32_t dd;
+                    int nrt = 0;
+                    for (i = 0; i < m.n; i++)
+                        nrt += m.refl[i];
+                    for (dd = 0; dd < m.ndraws; dd++)
+                        if (m.draws[dd].reflspot >= 0)
+                            sysLogPrintf(LOG_NOTE, "xblaprops: %s: draw %u has the tank's material shape (spot %d, landscape %d, amount %d); %d reflecting triangles in all (D1018)",
+                                         filename, (unsigned)dd, (int)m.draws[dd].reflspot, (int)m.draws[dd].reflenv, (int)m.draws[dd].reflamount, nrt);
+                }
+                for (i = 0; i < (uint32_t)ntri; i++)
+                    if (m.refl[tmi[i]]) {
+                        nref++;
+                        if (k0 < 0)
+                            k0 = (int)i;
+                    }
+                for (di0 = 0; k0 >= 0 && (uint32_t)di0 < m.ndraws && m.draws[di0].pc != m.draw[tmi[k0]]; di0++) {}
+                if (k0 >= 0 && (uint32_t)di0 < m.ndraws && m.draws[di0].reflspot >= 0 && m.draws[di0].reflenv >= 0
+                    && m.draws[di0].reflspot < ntexAll && m.draws[di0].reflenv < ntexAll && texs) {
+                    struct XblaPic rp;
+                    if (xblaPicReflection(&texs[m.draws[di0].reflspot], &texs[m.draws[di0].reflenv], &rp) && rp.stand) {
+                        struct XbmTri *rt = (struct XbmTri *)calloc((size_t)nref + 1, sizeof(*rt));
+                        int32_t *ri = (int32_t *)malloc(sizeof(int32_t) * ((size_t)nref + 1));
+                        const int pr = npics;
+                        int nr = 0, v2, k2;
+                        for (i = 0; rt && ri && i < (uint32_t)ntri; i++) {
+                            if (!m.refl[tmi[i]])
+                                continue;
+                            rt[nr] = tris[i];
+                            rt[nr].tex = (int16_t)pr;
+                            rt[nr].decal = 1;   /* coplanar with the picture it lies over: the decal depth mode */
+                            for (v2 = 0; v2 < 3; v2++) {
+                                int8_t nb[3];
+                                for (k2 = 0; k2 < 3; k2++) {
+                                    const float f = m.nrm[tmi[i]][v2][k2] * 127.0f;
+                                    nb[k2] = (int8_t)(f < -127.0f ? -127.0f : f > 127.0f ? 127.0f : (f < 0.0f ? f - 0.5f : f + 0.5f));
+                                }
+                                rt[nr].argb[v2] = 0xff000000u | ((uint32_t)(uint8_t)nb[0] << 16) | ((uint32_t)(uint8_t)nb[1] << 8) | (uint8_t)nb[2];
+                            }
+                            ri[nr] = nr;
+                            nr++;
+                        }
+                        if (rt && ri && nr) {
+                            struct XblLeafParams lpr = lp;
+                            struct XbmPics pr2 = pics;
+                            Gfx ccr[1], *tg;
+                            void *saveStand = pstand[pr];
+                            gDPSetCombineLERP(ccr, 0, 0, 0, TEXEL0, 0, 0, 0, PRIMITIVE, 0, 0, 0, COMBINED, 0, 0, 0, COMBINED);
+                            lpr.cc[0] = lpr.ccAlpha[0] = (uint32_t)ccr[0].words.w0;
+                            lpr.cc[1] = lpr.ccAlpha[1] = (uint32_t)ccr[0].words.w1;
+                            pstand[pr] = rp.stand;
+                            alpha[pr] = 1; soft[pr] = 0; clampV[pr] = 0; edgeOk[pr] = 0; edgeFirst[pr] = edgeLast[pr] = 0; clampShift[pr] = 0;
+                            pord[pr] = -1; pcls[pr] = XBLAPIC_OPAQUE;
+                            pr2.n = npics + 1;
+                            lpr.pics = &pr2;
+                            tg = xbpEmit(rt, so, 0, ri, nr, &lpr, &bodycmd, &dropped, &nvtx, 0);
+                            pstand[pr] = saveStand;
+                            if (tg) {
+                                Gfx *wr = (Gfx *)xblaArenaAlloc(8 * sizeof(Gfx)), *w = wr;
+                                int gi;
+                                for (gi = 0; gi < 200000; gi++) {
+                                    const uint32_t op = (uint32_t)(tg[gi].words.w0 >> 24);
+                                    if (op == 0xBB)   /* G_TEXTURE: the texture generation maps (n + 1) / 4 over 1/2 of the scale: a 32 texel tile in s10.5 */
+                                        tg[gi].words.w1 = 0x08000800u;
+                                    else if (op == 0xB8)
+                                        break;
+                                }
+                                if (wr) {
+                                    gDPSetPrimColor(w++, 0, 0, 0, 0, 0, m.draws[di0].reflamount);   /* the leaf's alpha: the material's amount */
+                                    gSPSetGeometryMode(w++, G_LIGHTING | G_TEXTURE_GEN);
+                                    w->words.w0 = ((uintptr_t)0x3a << 24) | 0x00ffffffu;   /* G_EXTRAGEOMETRYMODE_EXT: keep all, set G_ADDITIVE_EXT */
+                                    w->words.w1 = 0x00000400u;
+                                    w++;
+                                    gSPDisplayList(w++, tg);
+                                    w->words.w0 = ((uintptr_t)0x3a << 24) | (0x00ffffffu & ~0x00000400u);   /* keep all but G_ADDITIVE_EXT */
+                                    w->words.w1 = 0;
+                                    w++;
+                                    gSPClearGeometryMode(w++, G_LIGHTING | G_TEXTURE_GEN);
+                                    gSPEndDisplayList(w);
+                                    e->reflgdl = wr;
+                                    sysLogPrintf(LOG_NOTE, "xblaprops: %s: %d gas-tank triangles reflect (spot map %d x landscape %d, amount %d/255): lit and sphere-mapped, added over the picture (D1018)",
+                                                 filename, nr, (int)m.draws[di0].reflspot, (int)m.draws[di0].reflenv, (int)m.draws[di0].reflamount);
+                                }
+                            }
+                        }
+                        free(rt);
+                        free(ri);
+                    }
+                }
+            }
             for (grp = 0; grp <= P.n && tp && so && sx && tcls; grp++) {
                 int nso = 0, nsx = 0;
                 Gfx *one;
@@ -2310,6 +2412,15 @@ void xblapropsScreenQuad(const void *obj, const void *node, void *verticesv)
 
 /* D1017: the node's far-grey list (a tinted-pane model's first node), NULL otherwise; model.c draws it after the HD list when
  * the game gives the pane an opacity (PropType 9, Dab xblamesh.c:11013). */
+void *xblapropsNodeReflGdl(const void *obj, const void *node)
+{
+    int k;
+    for (k = 0; obj && k < s_nmodels; k++)
+        if (s_models[k].obj == obj)
+            return s_models[k].state == 1 && s_models[k].reflgdl && node == s_models[k].firstnode ? (void *)s_models[k].reflgdl : NULL;
+    return NULL;
+}
+
 void *xblapropsNodeGlassGdl(const void *obj, const void *node)
 {
     int k;

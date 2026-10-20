@@ -21,6 +21,8 @@ extern double floor(double);
 extern float fabsf(float);
 extern float floorf(float);
 
+extern float sqrtf(float);   /* D1018: the N64 math.h shadows the host one here */
+
 struct XbPropRow {
     const char *file, *source;
     int perm[3], sign[3];
@@ -292,12 +294,14 @@ int xblapropsBuildMesh(const char *files, int row, struct XbPropMesh *out)
     out->uv = malloc(sizeof(*out->uv) * (m.n ? m.n : 1));
     out->col = malloc(sizeof(*out->col) * (m.n ? m.n : 1));
     out->tex = malloc(sizeof(*out->tex) * (m.n ? m.n : 1));
+    out->refl = calloc(m.n ? m.n : 1, 1);   /* D1018 */
+    out->nrm = calloc(m.n ? m.n : 1, sizeof(*out->nrm));
     out->blend = malloc(m.n ? m.n : 1);
     out->bone = malloc(sizeof(*out->bone) * (m.n ? m.n : 1));
     out->draw = malloc(sizeof(*out->draw) * (m.n ? m.n : 1));
     out->vbo = malloc(sizeof(*out->vbo) * (m.n ? m.n : 1));
     out->vi = malloc(sizeof(*out->vi) * (m.n ? m.n : 1));
-    if (!out->pos || !out->uv || !out->col || !out->tex || !out->blend || !out->bone
+    if (!out->pos || !out->uv || !out->col || !out->tex || !out->refl || !out->nrm || !out->blend || !out->bone
         || !out->draw || !out->vbo || !out->vi) {
         xbmeshFree(&m);
         xblapropsFreeMesh(out);
@@ -338,6 +342,18 @@ int xblapropsBuildMesh(const char *files, int row, struct XbPropMesh *out)
                 out->col[j][q][0] = out->col[j][q][1] = out->col[j][q][2] = 255;
         }
         out->tex[j] = m.tex[i];
+        out->refl[j] = m.refl ? m.refl[i] : 0;   /* D1018: the normals through the fit's axes (a rotation: no centre, no scale) */
+        if (out->refl[j])
+            for (q = 0; q < 3; q++) {
+                float len = 0.0f;
+                for (k = 0; k < 3; k++) {
+                    out->nrm[j][q][k] = (float)r->sign[k] * m.nrm[i][q][r->perm[k]];
+                    len += out->nrm[j][q][k] * out->nrm[j][q][k];
+                }
+                len = sqrtf(len);
+                for (k = 0; len > 1e-6f && k < 3; k++)
+                    out->nrm[j][q][k] /= len;
+            }
         out->blend[j] = m.blend[i];
         memcpy(out->bone[j], m.bone[i], sizeof(out->bone[j]));
         out->draw[j] = m.draw[i];
@@ -369,6 +385,8 @@ int xblapropsBuildMesh(const char *files, int row, struct XbPropMesh *out)
 void xblapropsFreeMesh(struct XbPropMesh *m)
 {
     free(m->pos);
+    free(m->refl);
+    free(m->nrm);
     free(m->uv);
     free(m->col);
     free(m->tex);

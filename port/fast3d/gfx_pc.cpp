@@ -241,6 +241,7 @@ static struct RenderingState {
     uint32_t depth_mode;
     bool alpha_blend;
     bool modulate;
+    bool additive;   /* D1018 */
     struct XYWidthHeight viewport, scissor;
     struct ShaderProgram* shader_program;
     TextureCacheNode* textures[SHADER_MAX_TEXTURES];
@@ -4563,6 +4564,7 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
     const bool invisible = (rdp.other_mode_l & (3 << 24)) == (G_BL_0 << 24) && (rdp.other_mode_l & (3 << 20)) == (G_BL_CLR_MEM << 20);
     const bool use_grayscale = rdp.grayscale;
     const bool use_modulate = use_alpha && (rsp.extra_geometry_mode & G_MODULATE_EXT) != 0;
+    const bool use_additive = use_alpha && !use_modulate && (rsp.extra_geometry_mode & G_ADDITIVE_EXT) != 0;   /* D1018 */
     const bool use_blur = (rdp.other_mode_h & (3U << G_MDSFT_TEXTFILT)) == G_TF_BLUR_EXT;
 
     if ((rdp.other_mode_l & CVG_X_ALPHA) == CVG_X_ALPHA) {
@@ -4576,6 +4578,8 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
         cc_options |= (uint64_t)SHADER_OPT_FOG;
         if (rsp.fog_linear)
             cc_options |= (uint64_t)SHADER_OPT_FOG_LINEAR;   /* D1006 */
+        if (use_additive)   /* D1018, Dab :2348: what an additive draw adds fades out with the fog */
+            cc_options |= (uint64_t)SHADER_OPT_FOG_FADE;
     }
     if (texture_edge) {
         cc_options |= (uint64_t)SHADER_OPT_TEXTURE_EDGE;
@@ -4912,11 +4916,13 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
      * blender inputs but no FORCE_BL and combiner alpha 0 (GF64 room walls)
      * comes out fully transparent. Alpha stays in the shader for discards. */
     const bool do_blend = use_alpha && (rdp.other_mode_l & (FORCE_BL | CVG_X_ALPHA)) != 0;
-    if (do_blend != rendering_state.alpha_blend || use_modulate != rendering_state.modulate) {
+    const bool do_add = do_blend && use_additive;
+    if (do_blend != rendering_state.alpha_blend || use_modulate != rendering_state.modulate || do_add != rendering_state.additive) {
         gfx_flush();
-        gfx_rapi->set_use_alpha(do_blend, use_modulate);
+        gfx_rapi->set_use_alpha(do_blend, use_modulate, do_add);
         rendering_state.alpha_blend = do_blend;
         rendering_state.modulate = use_modulate;
+        rendering_state.additive = do_add;
     }
     uint8_t num_inputs;
     bool used_textures[2];

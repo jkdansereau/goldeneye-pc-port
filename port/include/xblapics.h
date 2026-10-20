@@ -31,6 +31,12 @@ struct XblaPic {
  * out->stand is NULL. */
 int xblaPicFromTex(const struct XbTex *t, int blendedOnly, int flip, struct XblaPic *out);
 
+/* D1018 (C1), Dab gebean.c:6577 beanReflectPicture: the gas tank's spot map and landscape (256x256 and 256x128) multiplied into
+ * one 256x256 sphere map - the texel at (su, sv) is what the surface whose view-space normal is (2su - 1, ...) looks up -
+ * as a stand-in picture. The rows are turned over from Dab's (his lookup is 1/2 - ny / 2, the RSP's texture generation is
+ * (ny + 1) / 4 upwards). 1 on success. */
+int xblaPicReflection(const struct XbTex *spot, const struct XbTex *land, struct XblaPic *out);
+
 /* The same for picture ordinal `ord` (enumeration order, as xblamesh numbers
  * them; not the CAFF file index). */
 int xblaPicLoad(const struct XbCaff *c, int ord, int blendedOnly, int flip, struct XblaPic *out);

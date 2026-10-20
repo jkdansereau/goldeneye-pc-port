@@ -175,6 +175,24 @@ static const char *texName(const struct TexInfo *ti, int64_t t)
     return (t >= 0 && t < (int64_t)ti->ntex) ? ti->name[t] : "";
 }
 
+/* D1018, Dab beanTexSphereMap: 1 the spot map, 2 the landscape, 0 neither (kSphere's first three, last two) */
+static int sphereKind(const char *name)
+{
+    int i;
+    for (i = 0; i < 5; i++)
+        if (!strcmp(name, kSphere[i]))
+            return i < 3 ? 1 : 2;
+    return 0;
+}
+
+static float befloat(const uint8_t *st, size_t o)
+{
+    const uint32_t u = ub(st, o);
+    float f;
+    memcpy(&f, &u, sizeof(f));
+    return f;
+}
+
 /* == mesh.material_texture; returns the ordinal (uint32 as int64), may be >= ntex. */
 static int64_t materialTexture(int cnt, const uint8_t *st, size_t pc, const struct TexInfo *ti)
 {
@@ -229,6 +247,8 @@ static int grow(struct XbMesh *m)
     GROW(mask, int32_t)
     GROW(vbo, uint32_t)
     GROW(sphere, uint8_t)
+    GROW(refl, uint8_t)
+    GROW(nrm, float[3][3])
     {
         void *q = realloc(m->bone, (size_t)nc * sizeof(*m->bone));
         if (!q) return 0;
@@ -265,6 +285,7 @@ void xbmeshFree(struct XbMesh *m)
     free(m->mask); free(m->maskuv); free(m->maskalpha);
     free(m->draws);
     free(m->glass);
+    free(m->refl); free(m->nrm);
     free(m->vbo); free(m->vi); free(m->sphere); free(m->bone); free(m->bone4); free(m->weight4);
     memset(m, 0, sizeof(*m));
 }
@@ -392,6 +413,8 @@ int xbmeshBuild(struct XbMesh *m, const struct XbCaff *c, double uvscale, int fl
     int alphatest = 0, alpharef = 0; /* persist across draws (Dab gebean.c:3324-3325) */
     uint32_t vs = 0;        /* D933: the last vertex shader record (Dab gebean.c:3401-3405) */
     int ownmat = 0;         /* D936: a material set since the vertex shader was (Dab :3404, :3434) */
+    int reflspot = -1, reflenv = -1, reflform = 0;   /* D1018 (C1): the tank's material shape (Dab reflform) */
+    uint8_t reflamount = 0;
     uint8_t pal[64];        /* D937: the draw's bone palette (record 0x13, Dab :3508-3519) */
     int numpal = 0;
     uint16_t remap[64];     /* D937: palette number -> pose bone (record 0x12, Dab :3387-3398) */
@@ -583,6 +606,9 @@ int xbmeshBuild(struct XbMesh *m, const struct XbCaff *c, double uvscale, int fl
             m->draws[m->ndraws].blend = (uint8_t)(blend != 0);
             m->draws[m->ndraws].atest = (uint16_t)(alphatest ? 0x100 | alpharef : 0);
             m->draws[m->ndraws].prim = (uint8_t)ub(st, pc + 4);
+            m->draws[m->ndraws].reflspot = reflform ? reflspot : -1;   /* D1018 */
+            m->draws[m->ndraws].reflenv = reflform ? reflenv : -1;
+            m->draws[m->ndraws].reflamount = reflform ? reflamount : 0;
             m->ndraws++;
         }
         if (typ == 0x2e && size >= 12) {
@@ -600,6 +626,30 @@ int xbmeshBuild(struct XbMesh *m, const struct XbCaff *c, double uvscale, int fl
                         masktexslot = (int)(ub(st, pc + 16 + 8 * k) >> 16);
                     }
                 }
+                /* D1018 (C1), Dab gebean.c:3430-3480: the reflecting props' maps (beanTexSphereMap), and whether the material is the
+                 * gas tank's shape of them - the spot map and the landscape in sampler slots 0 and 1, the picture in 2 - whose shader
+                 * adds c_constant0 of the product of the two over the picture (the amount is read with the constants, below). The other
+                 * shapes keep their picture alone: the CCTV camera's and the ICBM's tint the reflection with the picture, which one
+                 * pass cannot, and the desk lamp's and the oil drum's constants lerp it all the way to black (Dab). */
+                {
+                    int spotslot = -1, envslot = -1, picslot = -1, kk;
+                    reflspot = reflenv = -1;
+                    reflamount = 0;
+                    for (kk = 0; kk < (int)((size - 12) / 8); kk++) {
+                        const uint32_t tk = ub(st, pc + 12 + 8 * kk);
+                        const int slot = (int)(ub(st, pc + 16 + 8 * kk) >> 16);
+                        const int kind = sphereKind(texName(&ti, tk));
+                        if (kind == 1) {
+                            reflspot = (int)tk;
+                            spotslot = slot;
+                        } else if (kind == 2) {
+                            reflenv = (int)tk;
+                            envslot = slot;
+                        } else if ((int64_t)tk == tex)
+                            picslot = slot;
+                    }
+                    reflform = spotslot == 0 && envslot == 1 && picslot == 2;
+                }
                 /* D934 (Dab :3479): glass - a pane under one of the shared
                  * maps, in the blended pass */
                 if (blend && tex >= 0 && tex < (int64_t)ti.ntex && !inSet(kGlass, 6, texName(&ti, tex)))
@@ -608,6 +658,13 @@ int xbmeshBuild(struct XbMesh *m, const struct XbCaff *c, double uvscale, int fl
                         if (inSet(kGlass, 6, nm))
                             m->glass[tex] |= (uint8_t)(1 | ((!strcmp(nm, "_0x00B5FD45.bin") || !strcmp(nm, "_0x00B5FD45.bmp.bin")) ? 2 : 0));
                     }
+            }
+        } else if (typ == 0x06 && size >= 28 && ub(st, pc + 4) == 0 && (ub(st, pc + 8) >> 16) == 0x0c) {
+            /* D1018, Dab :3490-3510: the material's colour, pixel shader constant 12 (c_constant0). The gas tank's is a grey, 0.56,
+             * and it is the reflection's share: c_constant0 and c_constant1 (white) are its only two */
+            if (reflform && (ub(st, pc + 8) & 0xffff) == 2) {
+                const float r = befloat(st, pc + 12);
+                reflamount = r >= 1.0f ? 0xff : r <= 0.0f ? 0 : (uint8_t)(r * 255.0f + 0.5f);
             }
         } else if ((typ == 0x01 || typ == 0x30) && size >= 16) {
             /* a model's instanced draw is drawn as it is (Dab reads insts only
@@ -755,6 +812,17 @@ int xbmeshBuild(struct XbMesh *m, const struct XbCaff *c, double uvscale, int fl
                     if (istree)
                         treeUvs(gpu + voff, nv, stride, &tree, tri[i], m->pos[m->n], m->uv[m->n]);
                     m->sphere[m->n] = (uint8_t)sphere;
+                    m->refl[m->n] = 0;   /* D1018 */
+                    if (model && reflform && reflspot >= 0 && reflenv >= 0
+                        && (stride == 16 || stride == 20 || stride == 24 || stride == 28 || stride == 32 || stride == 36)) {
+                        /* Dab beanVertex: the packed normal is at +12 (strides 16, 20, 24), +20 (28, 32) or +24 (36) */
+                        const size_t noff = (stride == 28 || stride == 32) ? 20 : stride == 36 ? 24 : 12;
+                        m->refl[m->n] = 1;
+                        for (v = 0; v < 3; v++) {
+                            const uint8_t *rr = gpu + voff + (size_t)tri[i][v] * stride + (noff - 12);
+                            sphereNormal(rr, m->nrm[m->n][v]);
+                        }
+                    }
                     for (v = 0; v < 3; v++) {
                         int b = -1;
                         if (stride == 28 || stride == 32 || stride == 36) {

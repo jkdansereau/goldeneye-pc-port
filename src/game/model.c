@@ -4730,6 +4730,14 @@ void modelRenderNodeDl(ModelRenderData *renderdata, Model *model, ModelNode *nod
                             gSPDisplayList(renderdata->gdl++, glass);
                         }
                     }
+                    {
+                        /* D1018 (C1, Dab's reflection pass): a reflecting prop's sky and landscape, added over its picture. NULL for
+                         * every model without one: inert. */
+                        extern void *xblapropsNodeReflGdl(const void *obj, const void *node);
+                        Gfx *refl = (Gfx *)xblapropsNodeReflGdl(model->obj, node);
+                        if (refl)
+                            gSPDisplayList(renderdata->gdl++, refl);
+                    }
                     if (renderdata->PropType == PROP_TYPE_SMOKE+1 && ((renderdata->envcolour.word >> 8) & 0xFF) != 0)
                     {
                         extern void *xblapropsNodeTintGdl(const void *obj, const void *node);

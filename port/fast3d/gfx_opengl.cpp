@@ -568,7 +568,11 @@ static struct ShaderProgram* gfx_opengl_create_and_load_new_shader(uint64_t shad
         static int fogSnap = -1;
         if (fogSnap < 0) { const char *e = getenv("GE_FOGSNAP"); fogSnap = (e && e[0] == '1'); }
         if (fogSnap) append_line(fs_buf, &fs_len, "    if (fogA >= 247.0 / 255.0) fogA = 1.0;");
-        if (cc_features.opt_alpha) {
+        if (cc_features.opt_fog_fade) {
+            /* D1018, Dab SHADER_OPT_FOG_FADE: what an additive draw adds fades out with the fog rather than being mixed
+             * towards the fog colour, which would add the fog colour on top of the surface it lands on */
+            append_line(fs_buf, &fs_len, "    texel = vec4(texel.rgb * (1.0 - fogA), texel.a);");
+        } else if (cc_features.opt_alpha) {
             append_line(fs_buf, &fs_len, "    texel = vec4(mix(texel.rgb, vFog.rgb, fogA), texel.a);");
         } else {
             append_line(fs_buf, &fs_len, "    texel = mix(texel, vFog.rgb, fogA);");
@@ -1039,7 +1043,7 @@ static void gfx_opengl_set_scissor(int x, int y, int width, int height) {
     glScissor(x, y, width, height);
 }
 
-static void gfx_opengl_set_use_alpha(bool use_alpha, bool modulate) {
+static void gfx_opengl_set_use_alpha(bool use_alpha, bool modulate, bool additive) {
     if (use_alpha) {
         glEnable(GL_BLEND);
     } else {
@@ -1047,6 +1051,8 @@ static void gfx_opengl_set_use_alpha(bool use_alpha, bool modulate) {
     }
     if (modulate) {
         glBlendFunc(GL_DST_COLOR, GL_ZERO);
+    } else if (additive) {   /* D1018, Dab gfx_opengl.cpp:957 */
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE);
     } else {
         glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     }
