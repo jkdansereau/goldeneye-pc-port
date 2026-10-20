@@ -107,8 +107,8 @@ builds, texpack full-join tooling, issue triage #151-#158 (D975 open).
 6. GitHub replies: #158 = #153 fixed in v0.6.0 (D580); #152 mitigated (D582);
    #151 fixed (D581); #156 duplicate of #153; #108 superseded (D573).
 7. PR #124 (compact health bars): **parked 2026-10-18** (maintainer: not now); no action or reply needed yet.
-8. By eye (added 2026-10-18): D222, at max FOV pan across NPCs at the screen edge (pop-in = fix,
-   clean = close the §2 row); the HD-pack Dam floor re-check (§5c texpack row); later, the
+8. By eye (added 2026-10-18): ~~D222, at max FOV pan across NPCs at the screen edge~~ (closed
+   2026-10-20: clean, harness edge sweep, D222); the HD-pack Dam floor re-check (§5c texpack row); later, the
    Windows 7 VM test of the Python 3.8 converter (§4).
 
 **Next agent work, in order (re-sequenced at the 2026-10-18 reconvene; refreshed 2026-10-18 evening):**
@@ -220,7 +220,7 @@ A single campaign pass with these on the checklist would clear most of them.
 | Dam/Caverns water animation | D465, #127 | Fixed 2026-10-01 (16-byte `Gfx` raw-index write). Maintainer: still "slightly faster" than 1964 on Dam; measured rate equals N64 within 0.1%. Optional objective check: time ten shimmer cycles on both (expect ~26 s). |
 | End credits after Cradle | #129 | Did not reproduce on `release/v0.4.1` 2026-10-01 (maintainer finished Cradle on Agent, credits played, clean exit). Close #129 as not reproducing when the release ships. |
 | v0.4.1 batch (unreleased; fixes live on `release/v0.4.1`) | D424–D432; #114 fire rate, #115 tank-crush audio loop, #116 tank movement, #117 sway, #118 GL recoil, #119 light fixtures | All user-verified against GEPD/1964 on 2026-09-29. Close the issues when it ships. |
-| FOV-scale edge culling | D222 | Max FOV, pan across NPCs at the screen edge. Also audit the FOV/aspect terms in `camIsPosInScreen` and `c_lodscalez` for the Surface dish (D503 residual). Index: FIXED, awaiting visual check (M-121). **2026-10-18:** this is a by-eye check, not a decision (checklist item 8): pop-in = fix, clean = close this row. |
+| FOV-scale edge culling | D222, D1031 | **Closed 2026-10-20 (maintainer):** NPC edge culling verified clean at max FOV by a harness edge sweep (guard slides off the screen edge with no pop-in; evidence in `## D222`). Still open from this row: audit the FOV/aspect terms in `camIsPosInScreen` and `c_lodscalez` for the Surface dish (D503 residual). |
 | Draw/LOD 800% | D503 | Draw/LOD distance ceiling raised 400% → 800% (2026-10-04). Owed: at 600-800, check far-field z-fighting on Dam (tunnel), Surface and Jungle; on Aztec or Streets, grep the log for the D500 vtx-pool budget line. If z-fighting shows, lower the ceiling to 600 rather than touching depth precision. |
 | Water pulse, Surface 2 | D229 | Frigate is verified. Only the Surface 2 by-eye check is owed. |
 | Linux save/config path when launched outside the game dir | D256 | Save-flow check on Linux. |
