@@ -100,7 +100,7 @@ builds, texpack full-join tooling, issue triage #151-#158 (D975 open).
 3. Windows 120 Hz: D974 alt-tab out/in and fast repeated alt-tab vs
    `GE_FOCUSRESET_OFF=1`; a few cold launches (P17). D639 NVIDIA exclusive
    fullscreen keeps the desktop mode.
-4. Rendering: D638 ammo icon with the HD pack; D414 transparency (glass,
+4. Rendering: D414 transparency (glass,
    smoke, explosions, sky); D323 `Video.N64Lod = 1` vs 1964 (Aztec tiled hall).
 5. Other hardware: D971 arm64 macOS with a mod; D975 #157 on Windows 11;
    Deck golden capture size (§2); self-hosted runner `pacman -Syu` (§7).

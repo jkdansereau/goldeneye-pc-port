@@ -22762,6 +22762,9 @@ image 160x384 padded to 256x384 (visible 5x12 of a 8x12 TMEM tile)`, 80x448
 cartridge renders whole and in proportion. Clean exit (render parked, GL
 teardown).
 
+**Closed 2026-10-20 (maintainer):** never seen again after the fix; the
+by-eye KF7 check was dropped and the ROADMAP owed-list entry removed.
+
 ## D639: exclusive fullscreen took the window size as the monitor mode
 
 **Status:** FIX BUILT 2026-10-10 on `chore/v070-agentic-batch`; port-only.
@@ -24393,3 +24396,5 @@ TND64 therefore put a complete Bond figure into the head slot. Its own modified 
 **Flaky capture (not fixed).** About 3 of ~14 shot runs before the retry came out all black (a whole pass of 64-142 PNGs, mean 0; twice an `--edge` hidden pass, once a scout pass), always whole passes, never single shots. `glReadPixels err 0x506` is logged once in good runs too, so it is not the signature. Not chased (maintainer cap). The wrapper now samples each pass and reruns it (up to 2x) when most sampled shots are black; ~10 runs since the retry, none black. Cause unknown.
 
 **Remaining limits.** `--edge` needs a chr target (hiding is the AI "hide" flag; disabling the prop (`ENABLED` cleared) blacks the frame). The pass-to-pass pixel difference includes guard animation between passes (erosion and the edge band hide it at the sliver scale). No line-of-sight test: a view behind a thin wall is caught by the ON SCREEN flag only for chr targets; for objects and doors the image check is all there is. Prop dump radius is -1 for models not yet instantiated at gameplay start (guarded against the stale `obj` offset that crashed the dump).
+
+**Lead review 2026-10-20 (merged to `main`).** (a) The D1020 acceptance above did NOT exercise XBLA: the worktree's ini had `XblaHd = 1` with an empty `XblaDump`, so no HD content loaded and the door/tank were the stock N64 path; the 0.00% `GE_XBNOGLASSFADE` diff is that, not "as D1020 recorded". Re-run with `GE_XBLADUMP=<the Bean/files dump>` (same commands, `--name rev_door` / `rev_tank`): the glass fade shows (noglass = opaque blue pane, up to 6.8% px) and the tank rim reflection shows (`GE_XBNOREFL` up to 35% px on the close view). Lesson: an XBLA A/B whose diff is 0.00% everywhere means first checking the log for `xbla: HD level + props on`. (b) Three-region build OK (pal/jpn build to `ge007.pal.x86_64.exe` / `ge007.jpn.x86_64.exe`, which is why they looked stale next to the ntsc exe). (c) Nit, not fixed: the `propModelName` pointer test compares against an absolute `0x100000` (porting-notes D26 class); tolerable only because it runs solely under `GE_PROPDUMP`. (d) Cost: the scout pass (64 candidate eyes in one run) is ~40 s of an ~80 s sheet. Dam golden gate owed (a local model was loaded at merge time).
