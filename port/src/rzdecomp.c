@@ -140,6 +140,52 @@ int rzCheckStream(const u8 *buf, u32 len, u32 maxOut, u32 *outSize, const char *
     return 0;
 }
 
+/* D1050: like rzCheckStream, but keeps the decompressed bytes (written to
+ * `out`, a caller-supplied buffer of outCap bytes) instead of discarding
+ * them into a throwaway scratch buffer. Used by port/src/modvalidate.c,
+ * which needs the actual content of a mod's (or the vanilla) language
+ * bank, not just whether it inflates and how big it is. Same semantics and
+ * *why strings as rzCheckStream otherwise; an output that would run past
+ * outCap fails the same way a stream past maxOut does there. */
+int rzInflateToBuffer(const u8 *buf, u32 len, u8 *out, u32 outCap,
+                       u32 *outSize, const char **why)
+{
+    z_stream strm = {0};
+    int ret;
+
+    *why = "";
+    if (len < 3 || buf[0] != 0x11 || buf[1] != 0x72) {
+        *why = "has no RZ header";
+        return 0;
+    }
+    if (inflateInit2(&strm, -15) != Z_OK) {
+        *why = "could not be checked (zlib init)";
+        return 0;
+    }
+    strm.next_in = (Bytef *)(buf + 2);
+    strm.avail_in = len - 2;
+    strm.next_out = out;
+    strm.avail_out = outCap;
+    do {
+        ret = inflate(&strm, Z_NO_FLUSH);
+        if (strm.total_out > outCap) {
+            *why = "inflates past the size limit";
+            inflateEnd(&strm);
+            return 0;
+        }
+    } while (ret == Z_OK && strm.avail_in && strm.avail_out);
+    *outSize = (u32)strm.total_out;
+    inflateEnd(&strm);
+    if (ret == Z_STREAM_END)
+        return 1;
+    if (ret == Z_BUF_ERROR && strm.avail_out == 0) {
+        *why = "inflates past the size limit";
+        return 0;
+    }
+    *why = ret == Z_DATA_ERROR ? "is corrupt" : "ends early (truncated)";
+    return 0;
+}
+
 u8 *rzipGetSomething(void)
 {
     /* D588: return the live cursor at full pointer width (see the header

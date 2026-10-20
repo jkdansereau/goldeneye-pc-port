@@ -558,6 +558,7 @@ D1046,OPEN,"Mod drag-and-drop: a patch, .z64 or prepared mod folder dropped on t
 D1047,PARTIAL,Rule-2 R1/R2 (D1045):,LANDED 2026-10-20
 D1048,PARTIAL,"Gyro aim (controller sensor look), opt-in, default off - port/src/input.c only (no src/game edit):",LANDED on feat/gyro-aim (by-hand feel checks owed)
 D1049,OPEN,Import mods shipped as .zip/.7z:,"DONE 2026-10-20 (port side); checked against the real corpus (goldfinger64/tnd64/GE_Compilation/Murks) + 6 zip-fuzz classes, 0 crash/hang; D1047's two follow-up fuzz classes added but neither reached…"
+D1050,OPEN,"Per-class content validator, text banks first:","DONE for text banks 2026-10-20 (port side); self-test 88/88 vanilla banks pass all 3 regions, 0 false positives; 4 new fuzz classes, 0 crash/hang; setup/model/bg classes not built (stretch); Dam gate…"
 D630,FIXED,HD-pack stutter in Dam:,FIXED 2026-10-10 (feat/texpack-perf):
 D631,FIXED,HD-pack picture join:,BUILT 2026-10-10 (feat/texpack-perf):
 D634,OPEN,Title-screen attract demo plays 2-3x too fast:,"FIX BUILT 2026-10-10, re-applied onto main 2026-10-18 (Rule 2 approved, D155 class); maintainer check vs 1964 owed"

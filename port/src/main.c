@@ -38,6 +38,7 @@
 #include "crash.h"
 #include "thread_config.h"
 #include "moddrop.h"   /* D1046: a mod dropped on the exe */
+#include "modvalidate.h" /* D1050: GE_MODVALIDATE_SELFTEST */
 #include "game/language.h" /* D295/M-148: JPN glyph-cache types + j_text_trigger */
 
 /* Defined in the game (src/init.c). The port calls into the real game entry. */
@@ -274,6 +275,17 @@ int main(int argc, char **argv)
                     "asset conversion failed, or it could not be mapped): "
                     "see the earlier log lines for the cause");
         return 1;
+    }
+
+    /* D1050: GE_MODVALIDATE_SELFTEST=1 validates every vanilla file of each
+     * content-validator class (text banks first) against the now-mapped
+     * base ROM, logs the pass/fail counts, and quits -- proof that a
+     * vanilla-identical bank never trips modvalidateTextBank() before a
+     * mod's bank is ever checked against it. Read once; inert otherwise. */
+    if (getenv("GE_MODVALIDATE_SELFTEST")) {
+        int fails = modvalidateSelftest();
+        sysLogPrintf(LOG_INFO, "modvalidate: selftest exiting (rc %d)", fails ? 1 : 0);
+        return fails ? 1 : 0;
     }
 
     /* M3: still here, so no region hand-off happened: the mismatch is real. */
