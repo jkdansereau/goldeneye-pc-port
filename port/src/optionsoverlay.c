@@ -62,6 +62,7 @@ extern MENU current_menu;
 #include "audio.h"
 #include "rommod.h"   /* D977: Mod row */
 #include "updatecheck.h"
+#include "moddrop.h"   /* D1046: drop/import notice */
 #include "../fast3d/gfx_api.h"
 
 /* file2.c; same extern as watchsettings.c (not in a header). */
@@ -3683,7 +3684,10 @@ static Gfx *overlayEmitLocked(void)
     }
 
     if (!s_open) {
-        if ((!s_showFps || !s_fpsText[0]) && !s_missionTimeText[0]) {
+        char dropText[112];   /* D1046: mod drop/import notice, top-left */
+        const int dropOn = moddropNoticeText(dropText, sizeof(dropText)) &&
+                           ptrFontBankGothic && ptrFontBankGothicChars;
+        if ((!s_showFps || !s_fpsText[0]) && !s_missionTimeText[0] && !dropOn) {
             return NULL;   /* nothing appended -> golden dumps byte-identical */
         }
         /* D213: FPS-only mini DL (top-right), panel closed. D606: the
@@ -3705,6 +3709,9 @@ static Gfx *overlayEmitLocked(void)
         }
         if (s_missionTimeText[0]) {
             fgdl = drawTextR(fgdl, fw - 6, ty, s_missionTimeText, 0x40ff60ff);
+        }
+        if (dropOn) {
+            fgdl = drawText(fgdl, 6, 6, dropText, 0xffd040ff);
         }
         gDPPipeSync(fgdl++);
         gSPEndDisplayList(fgdl++);

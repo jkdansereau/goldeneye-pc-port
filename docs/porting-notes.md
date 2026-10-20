@@ -2197,3 +2197,6 @@ A visual question ("does this door draw wrong, and which switch fixes it?") cost
 - Hiding a chr for a background pass: `chr->chrflags |= CHRFLAG_HIDDEN` (the AI hide command's flag). Clearing `PROPFLAG_ENABLED` (`chrpropDisable`) blacked the whole frame.
 - Whole headless-capture passes occasionally come out black (about 3 in 14 runs, cause unknown); sample and rerun the pass, do not trust a single sweep.
 
+## D61. Start a port-side worker thread before the first frame, and spawn console helpers without a window (D1046)
+
+The first `SDL_CreateThread` while the game was rendering held the render worker about 80 ms (D583 "pickup" 80921 us; draw and shaders normal). Later thread work in the same session cost nothing. A worker that starts on demand mid-game (a drop, a download, a converter run) should be created idle at startup and woken with a condition variable. Most likely cause: DLL thread-attach work under the loader lock, the GL driver's included (unproven). Second half: the game is a GUI-subsystem exe, so a console-subsystem child (`ge007-convert.exe`) started with plain `CreateProcessW` gets a new console window, which can take the focus from the game mid-session. Pass `CREATE_NO_WINDOW` for anything started while the game window is up.

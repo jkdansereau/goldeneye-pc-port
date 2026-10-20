@@ -216,6 +216,37 @@ start with `--mod <name>`; the menu choice is saved as `Game.Mod` and applies
 on the next launch. One mod is active at a time. If a mod fails to load, the
 game starts unmodded and clears `Game.Mod`.
 
+### Dropping a mod in (experimental)
+
+You don't need to run `modprepare.py` yourself. Any of these works:
+
+- **Drag the file onto the game window while it runs.** That can be a patch
+  (`.xdelta`, `.vcdiff`, `.bps`, `.ips`), a mod `.z64`, or a prepared mod
+  folder (one holding `.import/mod.json`). A folder holding exactly one patch
+  also works. The game keeps running. A notice in the top-left corner shows
+  the progress and the outcome. The file is copied into the mods folder and
+  imported in the background with the bundled converter. That takes a few
+  seconds for a small patch and longer for a big one. Drop several files and
+  they are imported one after another.
+- **Drag the file onto `ge007.exe`, or onto a shortcut to it.** It is copied
+  in and imported while the game starts.
+- **Copy it into `data/mods/` yourself.** It is imported at the next launch.
+
+When the import is done, pick the mod in **F10**, *GAME*, *Mod*. Nothing is
+selected for you. A mod that only replaces files applies at the next stage
+load. Every other mod applies at the next launch, and the row says
+`(restart)`.
+
+The game never overwrites anything. A drop whose mod name already exists in
+the mods folder is refused: delete or rename the old one first. Archives
+(`.zip`, `.7z`) are not read, so unpack them and drop what is inside. A
+failed import is recorded in `data/mods/<name>/IMPORT.txt` and is not retried.
+Delete that folder to try again. If the converter (`prepare-assets/` beside
+the exe) or your base ROM is missing, nothing is recorded and the import is
+retried at the next launch. Mod names must be plain ASCII. Dropping a mod
+also imports anything else in the mods folder that is still waiting for an
+import.
+
 ### Gameplay-config mods (`modconfig.txt`, experimental)
 
 A mod can carry a small `modconfig.txt` that tunes the game's own data —
