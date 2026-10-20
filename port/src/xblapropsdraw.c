@@ -1942,6 +1942,44 @@ static Gfx *xbpBuild(const char *filename, const Gfx *orig, const void *obj, str
             } else
                 mixed += pv[0] || pv[1] || pv[2];
         }
+        if (P.n && !gun && GE_ENVFLAG("GE_XBROOMLOG") && (!strcmp(filename, "Pdoor_eyelidZ") || !strcmp(filename, "Pdoor_irisZ"))) {
+            /* D1014: each leaf's GoldenEye geometry vs the HD leaf, both in the part's own space (the matrix the
+             * game turns it by): where the boxes' centres and sizes differ, the leaf turns about the wrong point */
+            int g2;
+            for (g2 = 0; g2 <= P.n; g2++) {
+                float glo[3] = { 1e30f, 1e30f, 1e30f }, ghi[3] = { -1e30f, -1e30f, -1e30f };
+                float hlo[3] = { 1e30f, 1e30f, 1e30f }, hhi[3] = { -1e30f, -1e30f, -1e30f };
+                const ModelNode *host = g2 ? (const ModelNode *)P.node[g2 - 1] : NULL;
+                int nv2, nh = 0, k2, v2;
+                if (g2) {
+                    const union ModelRoData *rd = host->Data;
+                    const Vertex *vx = (const Vertex *)xbpResolve(rd->DisplayListCollisions.Vertices, rd->DisplayListCollisions.BaseAddr);
+                    for (nv2 = 0; vx && nv2 < (int)rd->DisplayListCollisions.numVertices; nv2++) {
+                        const float c3[3] = { vx[nv2].coord.x, vx[nv2].coord.y, vx[nv2].coord.z };
+                        for (k2 = 0; k2 < 3; k2++) {
+                            glo[k2] = c3[k2] < glo[k2] ? c3[k2] : glo[k2];
+                            ghi[k2] = c3[k2] > ghi[k2] ? c3[k2] : ghi[k2];
+                        }
+                    }
+                }
+                for (i = 0; i < (uint32_t)ntri; i++)
+                    if (tp[i] == g2) {
+                        nh++;
+                        for (v2 = 0; v2 < 3; v2++)
+                            for (k2 = 0; k2 < 3; k2++) {
+                                hlo[k2] = tris[i].pos[v2][k2] < hlo[k2] ? tris[i].pos[v2][k2] : hlo[k2];
+                                hhi[k2] = tris[i].pos[v2][k2] > hhi[k2] ? tris[i].pos[v2][k2] : hhi[k2];
+                            }
+                    }
+                if (g2 && nh)
+                    sysLogPrintf(LOG_NOTE, "xblaprops: %s part %d (matrix %d): GE box centre %.0f %.0f %.0f size %.0f %.0f %.0f; HD (%d tris) centre %.0f %.0f %.0f size %.0f %.0f %.0f (D1014)",
+                                 filename, g2, P.mtx[g2 - 1], (double)((glo[0] + ghi[0]) * 0.5f), (double)((glo[1] + ghi[1]) * 0.5f),
+                                 (double)((glo[2] + ghi[2]) * 0.5f), (double)(ghi[0] - glo[0]), (double)(ghi[1] - glo[1]),
+                                 (double)(ghi[2] - glo[2]), nh, (double)((hlo[0] + hhi[0]) * 0.5f), (double)((hlo[1] + hhi[1]) * 0.5f),
+                                 (double)((hlo[2] + hhi[2]) * 0.5f), (double)(hhi[0] - hlo[0]), (double)(hhi[1] - hlo[1]),
+                                 (double)(hhi[2] - hlo[2]));
+            }
+        }
         if (gun && !P.n) {
             sysLogPrintf(LOG_NOTE, "xblaprops: %s: no bone found a group of the model; kept N64 (D1002)", filename);
             gdl = NULL;

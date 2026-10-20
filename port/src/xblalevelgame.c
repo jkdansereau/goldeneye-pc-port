@@ -1522,6 +1522,23 @@ static void resetRoomLoads(void)
     sysLogPrintf(LOG_NOTE, "xblalevel: door pass: %d room blocks grown (%d loaded rooms unloaded first) (D999)", nfix, nre);
 }
 
+/* D1014: the centre of room `room` as GoldenEye's own geometry has it (the N64 room box the deal used; already game units), for
+ * bgOrderPortal. The level load puts the HD rooms in before bgRoomCalcBB takes the room boxes from their vertices, so a
+ * room's HD box (its mesh stands outside the N64 box) moves its centre, and a portal whose two rooms are close to its plane
+ * was oriented the other way round: Caverns' elevator doorway (portal 0, rooms 62 and 1) came out reversed, the visibility
+ * walk stopped at its first side test, and no guard past the elevator ever counted as on screen. 1 and *dst set when the
+ * N64 box is kept for the room; 0 otherwise (off the route, or a room with no triangles). */
+int portXblaRoomCentreN64(int room, float dst[3])
+{
+    int k;
+    if (s_built != 1 || !s_shellMin || !s_shellMax || room <= 0 || room >= s_shellRooms || s_shellMin[room][0] > s_shellMax[room][0]
+        )
+        return 0;
+    for (k = 0; k < 3; k++)
+        dst[k] = (s_shellMin[room][k] + s_shellMax[room][k]) * 0.5f;   /* already game units: equals bgGetRoomCenter's N64 value */
+    return 1;
+}
+
 void xblaLevelDoorsReady(void)
 {
     const float scale = get_room_data_float2();

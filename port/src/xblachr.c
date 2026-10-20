@@ -1817,6 +1817,66 @@ static void xbcBuildAllOnce(void)
     }
 }
 
+/* D1014 probe (GE_XBCHRCENSUS=1): every 120 frames, how many live characters the level has and how many drew in the
+ * previous frame - a guard that exists but never reaches the draw is a visibility problem, not an HD one. A model is
+ * counted once a frame the first time any of its nodes asks for a list. */
+extern unsigned videoGetFrameCount(void);
+static void xbcCensus(const Model *model)
+{
+    static unsigned curFrame = ~0u;
+    static const Model *seen[128];
+    static int nseen;
+    const unsigned f = videoGetFrameCount();
+    int i, c;
+    if (f != curFrame) {
+        if (curFrame != ~0u && curFrame % 120 == 0) {
+            int live = 0;
+            for (c = 0; g_ChrSlots && c < g_NumChrSlots; c++)
+                live += g_ChrSlots[c].chrnum >= 0 && g_ChrSlots[c].model != NULL;
+            char names[160];
+            int nl2 = 0, bi2;
+            names[0] = 0;
+            for (i = 0; i < nseen && nl2 < (int)sizeof(names) - 24; i++)
+                if (seen[i]->obj && (bi2 = bodyIndexOf(xbcCanon(seen[i]->obj))) >= 0)
+                    nl2 += snprintf(names + nl2, sizeof(names) - (size_t)nl2, " %s", c_item_entries[bi2].filename);
+                else
+                    nl2 += snprintf(names + nl2, sizeof(names) - (size_t)nl2, " ?");
+            sysLogPrintf(LOG_NOTE, "xblachr: CENSUS frame %u: %d character models asked for a list, %d live character slots:%s", curFrame, nseen, live, names);
+            {
+                int onscr = 0, onscrDrawn = 0, offscrDrawn = 0, noProp = 0, ex = -1;
+                for (c = 0; g_ChrSlots && c < g_NumChrSlots; c++) {
+                    int drawn = 0;
+                    if (g_ChrSlots[c].chrnum < 0 || !g_ChrSlots[c].model)
+                        continue;
+                    for (i = 0; i < nseen; i++)
+                        drawn |= seen[i] == g_ChrSlots[c].model;
+                    if (!g_ChrSlots[c].prop) {
+                        noProp++;
+                        continue;
+                    }
+                    if (g_ChrSlots[c].prop->flags & PROPFLAG_ONSCREEN) {
+                        onscr++;
+                        onscrDrawn += drawn;
+                        if (!drawn && ex < 0)
+                            ex = c;
+                    } else
+                        offscrDrawn += drawn;
+                }
+                sysLogPrintf(LOG_NOTE, "xblachr: CENSUS   on screen by the game's own test: %d (of them drawn %d), drawn though not on screen: %d, no prop: %d, example on screen but not drawn: slot %d", onscr, onscrDrawn, offscrDrawn, noProp, ex);
+            }
+        }
+        curFrame = f;
+        nseen = 0;
+    }
+    for (c = 0; g_ChrSlots && c < g_NumChrSlots; c++)
+        if (g_ChrSlots[c].chrnum >= 0 && g_ChrSlots[c].model == model) {
+            for (i = 0; i < nseen && seen[i] != model; i++) {}
+            if (i == nseen && nseen < 128)
+                seen[nseen++] = model;
+            break;
+        }
+}
+
 void *xblaChrNodeGdl(const void *modelv, const void *nodev, const void *origv, const void *base)
 {
     const Model *model = (const Model *)modelv;
@@ -1828,6 +1888,8 @@ void *xblaChrNodeGdl(const void *modelv, const void *nodev, const void *origv, c
     Gfx cmd;
     int i, bi, mtx;
 
+    if (model && model->obj && GE_ENVFLAG("GE_XBCHRCENSUS"))   /* counts in every mode, HD or not */
+        xbcCensus(model);
     if (!model || !model->obj || !charsWanted())
         return NULL;
     key = xbcCanon(model->obj);

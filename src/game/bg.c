@@ -5841,6 +5841,20 @@ void bgOrderPortal(s32 portalnum) // canonical name
 
     bgGetRoomCenter(roomnum1, &room1centre);
     bgGetRoomCenter(roomnum2, &room2centre);
+#ifdef PORT
+    {
+        /* D1014 (XBLA pre-approval, inert off an XBLA stage): the level load puts the HD rooms in before bgRoomCalcBB
+         * takes the room boxes from their vertices, and the HD mesh stands outside the N64 box, so a room's centre
+         * moved and some portals were oriented the other way round (Caverns' elevator doorway among them): the
+         * visibility walk then stopped at its first side test and no guard past the elevator counted as on screen.
+         * Orient by GoldenEye's own box centres, as the cartridge does. Rooms without one keep the live centre. */
+        extern int portXblaRoomCentreN64(int room, float dst[3]);
+        if (portXblaRoomsActive()) {
+            portXblaRoomCentreN64(roomnum1, room1centre.f);
+            portXblaRoomCentreN64(roomnum2, room2centre.f);
+        }
+    }
+#endif
 
     sub_GAME_7F0B96CC(portalnum, &metric);
 
