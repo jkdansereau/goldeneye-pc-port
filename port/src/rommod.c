@@ -162,6 +162,14 @@ static struct rommodModelTable s_propTbl, s_chrTbl;
 #define ROMMOD_DEFAULT_PROPS 2048
 static int s_propLimit = 0;
 
+/* D1030: mod.json "limits" {"cast_buf", "item_buf"} — the importer's worst
+ * body+head+weapon chain for a mod whose models outgrow the PC cast-screen
+ * (front.c) and bondview/weapon (gun.c size_item_buffer) buffers. Written
+ * only when it exceeds the PC constants below; 0 = keep the constant. */
+#define ROMMOD_PC_CAST_BUF 0x25000u
+#define ROMMOD_PC_ITEM_BUF 0x23000u
+static unsigned int s_castBufReq = 0, s_itemBufReq = 0;
+
 /* levelinfotable overrides (mod.json "levels"; absent = vanilla). */
 struct rommodLevelRow { int level; char *bg, *stan; float scale, vis, unk; };
 static struct rommodLevelRow *s_levels = NULL;
@@ -766,6 +774,12 @@ static int rommodParseManifest(const char *jsonPath, const u8 *js, u32 jsSize)
         const struct jval *pl = jpGet(v, "props");
         if (pl)
             s_propLimit = (int)pl->num;
+        const struct jval *cb = jpGet(v, "cast_buf");
+        if (cb && cb->num > 0 && cb->num < 0x4000000)
+            s_castBufReq = (unsigned int)cb->num;
+        const struct jval *ib = jpGet(v, "item_buf");
+        if (ib && ib->num > 0 && ib->num < 0x4000000)
+            s_itemBufReq = (unsigned int)ib->num;
     }
 
     if ((v = jpGet(root, "setups")) && v->type == JV_OBJ) {
@@ -1316,6 +1330,20 @@ unsigned int rommodTextureCount(void)
     return (unsigned int)s_texCount;
 }
 
+unsigned int rommodCastBufSize(void)
+{
+    if (!s_active || s_castBufReq <= ROMMOD_PC_CAST_BUF)
+        return ROMMOD_PC_CAST_BUF;
+    return (s_castBufReq + 0x3Fu) & ~0x3Fu;
+}
+
+unsigned int rommodItemBufSize(void)
+{
+    if (!s_active || s_itemBufReq <= ROMMOD_PC_ITEM_BUF)
+        return ROMMOD_PC_ITEM_BUF;
+    return (s_itemBufReq + 0x3Fu) & ~0x3Fu;
+}
+
 unsigned int rommodTextureCap(unsigned int vanillaCap)
 {
     if (!s_texTableLive)
@@ -1771,6 +1799,24 @@ void rommodPatchTable(void)
                      s_setupCount);
     }
     rommodPatchFog();
+    {
+        /* D1030: one line per raised PC model-buffer constant (none without
+         * a mod, or with a mod that fits). The logo/cast allocation in
+         * initmenus.c grows by the cast delta. */
+        unsigned int cast = rommodCastBufSize(), item = rommodItemBufSize();
+        if (cast > ROMMOD_PC_CAST_BUF) {
+            sysLogPrintf(LOG_INFO, "rommod: cast-screen model buffer raised 0x%X -> 0x%X",
+                         ROMMOD_PC_CAST_BUF, cast);
+            sysLogPrintf(LOG_INFO, "rommod: logo/cast stage allocation raised 0x85000 -> 0x%X",
+                         0x85000u + (cast - ROMMOD_PC_CAST_BUF));
+        }
+        if (item > ROMMOD_PC_ITEM_BUF) {
+            sysLogPrintf(LOG_INFO, "rommod: bondview/weapon model buffer raised 0x%X -> 0x%X",
+                         ROMMOD_PC_ITEM_BUF, item);
+            size_item_buffer[0] = item;
+            size_item_buffer[1] = item;
+        }
+    }
     rommodPatchWeaponConfig();   /* M4: modconfig weapon/ammo overrides */
     rommodApplyGameplayOverrides();  /* M4 Rule-2: unlocks (D992) */
     /* Per-level memory tokens (-ma room heap, -mgfx/-mvtx/-mt buffers):
