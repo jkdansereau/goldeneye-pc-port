@@ -538,6 +538,7 @@ D1009,OPEN,"Statue's blocky face/fist is in the release mesh's own UVs (picture 
 D1010,FIXED,"HD room corners rounded to whole room units (Statue's mosaic face, Dam's wall wedges):","FIXED 2026-10-19; Statue face by eye OK, Dam wall by eye owed"
 D1011,PARTIAL,Release fog follows the gas / sky-switch fade (Facility):,LANDED 2026-10-19; gas by eye owed
 D1012,FIXED,"Dam intro: Bond ""up in the sky"", road gone:",FIXED 2026-10-19; by eye owed
+D1031,?,LLM spot-check harness:,DONE 2026-10-20; 3-region builds clean
 D630,FIXED,HD-pack stutter in Dam:,FIXED 2026-10-10 (feat/texpack-perf):
 D631,FIXED,HD-pack picture join:,BUILT 2026-10-10 (feat/texpack-perf):
 D634,OPEN,Title-screen attract demo plays 2-3x too fast:,"FIX BUILT 2026-10-10, re-applied onto main 2026-10-18 (Rule 2 approved, D155 class); maintainer check vs 1964 owed"

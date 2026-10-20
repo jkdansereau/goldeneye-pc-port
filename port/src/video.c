@@ -1152,6 +1152,8 @@ static u32 frames = 0;
 /* Set by the host event pump (F12), consumed on the render thread in
  * videoEndFrame where a GL context is current. */
 static volatile int screenshotReq = 0;
+static char s_shotPath[260];   /* D1031: GE_SHOTLIST names the next screenshot; empty = F12's numbered shot_NNN.png */
+
 
 /* Pre-swap capture hook (defined below, registered in videoInit). */
 static void videoPreSwapCapture(void);
@@ -1735,11 +1737,19 @@ static void videoPreSwapCapture(void)
     if (screenshotReq) {
         screenshotReq = 0;
         static int shotNum = 0;
-        char path[128];
+        char path[260];
         /* D1004: PNG in screenshots/, numbered past the ones already there (a
          * new session used to overwrite shot_000), with the camera that
          * reproduces it (GE_CAMVIEW, port/src/camview.c) in the log */
         GE_MKDIR("screenshots");
+        if (s_shotPath[0]) {   /* D1031: the harness's named shot */
+            extern void portSpotShotDone(int ok);
+            snprintf(path, sizeof(path), "%s", s_shotPath);
+            s_shotPath[0] = 0;
+            portSpotShotDone(gfx_opengl_dump_bound_fbo((uint32_t)gfx_current_window_dimensions.width,
+                                                       (uint32_t)gfx_current_window_dimensions.height, path));
+            return;
+        }
         for (;;) {
             FILE *probe;
             snprintf(path, sizeof(path), "screenshots/shot_%03d.png", shotNum++);
@@ -1759,6 +1769,13 @@ static void videoPreSwapCapture(void)
             sysLogPrintf(LOG_WARNING, "video: screenshot failed");
         }
     }
+}
+
+/* D1031: port/src/spotcheck.c asks for a screenshot at a named path (taken at the end of the next video frame) */
+void videoShotTo(const char *path)
+{
+    snprintf(s_shotPath, sizeof(s_shotPath), "%s", path);
+    screenshotReq = 1;
 }
 
 void videoEndFrame(void)
