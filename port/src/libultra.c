@@ -1007,6 +1007,11 @@ static void piServiceDma(s32 direction, u32 srcPA, void *dstVA, u32 size)
     if (size == 0)
         return;
     if (direction == OS_READ) {
+        /* D1045: rzdecomp bounds the inflate of a mod file by its in-place
+         * buffer; forget the previous read until this one has landed. */
+        extern void rzNoteDma(void *dst, u32 size, int isModFile);
+        extern int rommodServesCartAddr(unsigned int srcPA);
+        rzNoteDma(NULL, 0, 0);
         /* Mod-loader M1 (C3' R3): audio-band reads at baked vanilla
          * addresses redirect into the mod ROM copy (no-op without a mod). */
         {
@@ -1015,7 +1020,9 @@ static void piServiceDma(s32 direction, u32 srcPA, void *dstVA, u32 size)
             if (remap)
                 srcPA = remap;
         }
-        if (!romdataCartAddrValid(srcPA, size)) {
+        /* D1045: an end past 4 GiB would wrap the u32 range check below. */
+        if (!romdataCartAddrValid(srcPA, size) ||
+                (unsigned long long)srcPA + size > 0xFFFFFFFFull) {
             sysLogPrintf(LOG_WARNING,
                          "osPiStartDma: ROM read out of range "
                          "(src=0x%08X size=0x%X); skipped",
@@ -1114,6 +1121,7 @@ static void piServiceDma(s32 direction, u32 srcPA, void *dstVA, u32 size)
                           "(src=0x%08X)", dstVA, size, srcPA);
         }
         memcpy(dstVA, portN64ToHost(srcPA), size);
+        rzNoteDma(dstVA, size, rommodServesCartAddr(srcPA));
         /* Mod-loader M1 (D412b): D411/D412 catch bad-texnum DMAs by SIZE,
          * but a garbage this/next pair can also produce a TINY size (e.g.
          * GF64 texnum 3619: offsets 0xa/0x3 -> size 0x10) that copies real

@@ -2197,6 +2197,18 @@ A visual question ("does this door draw wrong, and which switch fixes it?") cost
 - Hiding a chr for a background pass: `chr->chrflags |= CHRFLAG_HIDDEN` (the AI hide command's flag). Clearing `PROPFLAG_ENABLED` (`chrpropDisable`) blacked the whole frame.
 - Whole headless-capture passes occasionally come out black (about 3 in 14 runs, cause unknown); sample and rerun the pass, do not trust a single sweep.
 
+
+## D61. Mod data is untrusted input: check each manifest number once, in one helper, and bound the inflate by its buffer (D1045)
+
+The game's C loaders and the manifest reader were written for our own emission, so every number went straight into a cast. A hostile or corrupt mod turns each cast into a fault. The bounds fuzzer `tools_pc/modfuzz.py` found these on the pre-D1045 build: a hang, access violations and divides by zero.
+- **JSON numbers into `(int)`/`(u32)`.** A negative, huge or infinite double is undefined behaviour or wraps. `rommodNum()` checks every field once, at parse time: the field must be a number, finite, integral where an integer is wanted, and in range. A failure logs one ERROR line that names the field and its value. Note that this build's `strtod` rejects the `NaN` token, but it accepts `1e999` (infinity).
+- **`offset + size` in u32 wraps.** The GF64 sidecar total wrapped and the game hung at boot. Sum band ends in 64 bits.
+- **A manifest's claim about a vanilla table is not a bound.** `fog.vanilla_rows` was trusted, so a 400-row fog table wrote past `fog_tables`. Count the compiled table instead (up to its Id-0 row). The game walks that table to the Id-0 row, so a full-size replacement must keep one.
+- **A list the game counts and then takes a modulo of must not be empty.** An empty or negative-first head list is a divide by zero in `chraction.c`.
+- **A refused mod must reset all of its parsed state.** A texture table parsed before the refusal kept `rommodTextureCount()` non-zero, which switched the D412b DMA guard on for the vanilla game (the D1042 class).
+- **GE inflates in place with no output bound.** The PC's zlib backend (`rzdecomp.c`) can bound a mod file, because the DMA that just landed gives both the compressed size and the end of the buffer (`load_resource`, bg rooms). The bound applies only when that DMA read the mod's own bytes, so vanilla decompression is unchanged.
+- **Fuzz through `Game.Mod`, not `--mod`.** `--mod` exits rc 1 on a refusal; the configured-mod path falls back to vanilla, which is the behaviour under test.
+
 ## D62. Start a port-side worker thread before the first frame, and spawn console helpers without a window (D1046)
 
 The first `SDL_CreateThread` while the game was rendering held the render worker about 80 ms (D583 "pickup" 80921 us; draw and shaders normal). Later thread work in the same session cost nothing. A worker that starts on demand mid-game (a drop, a download, a converter run) should be created idle at startup and woken with a condition variable. Most likely cause: DLL thread-attach work under the loader lock, the GL driver's included (unproven). Second half: the game is a GUI-subsystem exe, so a console-subsystem child (`ge007-convert.exe`) started with plain `CreateProcessW` gets a new console window, which can take the focus from the game mid-session. Pass `CREATE_NO_WINDOW` for anything started while the game window is up.

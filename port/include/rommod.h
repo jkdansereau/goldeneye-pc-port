@@ -121,6 +121,11 @@ int rommodFilePresent(const char *resname);
  * before the bounds check. 0 when no mod is active or nothing matches. */
 unsigned int rommodRedirectCartAddr(unsigned int srcPA, unsigned int size);
 
+/* D1045: 1 when a cart DMA at srcPA reads the active mod's own raw files or
+ * sidecars; libultra.c tells the decompressor, which then bounds that file's
+ * in-place inflate by its buffer (port/src/rzdecomp.c). 0 with no mod. */
+int rommodServesCartAddr(unsigned int srcPA);
+
 /* D977: mod management. Game.Mod (ini) names the installed mod to boot with
  * ("" = vanilla); --mod <name> overrides it for one run. A mod is chosen
  * before the ROM is mapped, so a change applies on the next launch. */
