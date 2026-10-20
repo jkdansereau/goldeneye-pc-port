@@ -37,6 +37,7 @@ extern f32  get_room_data_float2(void);   /* src/game/bg.c: the bg->gfx scale */
 extern f32  bgGetLevelVisibilityScale(void);
 extern void viGetZRange(f32 *zrange);
 extern float portCamViewEyeY(void);       /* port/src/camview.c: the camera last drawn */
+extern int   portFogTransition(float *frac, float *farRatio, unsigned char torgb[3]);   /* src/game/bgfog.c (D1011) */
 
 #define OP_SETFOGLINE_EXT 0x4b   /* port/fast3d/gbiex.h */
 #define FOGLINE_OFFSET    0x1
@@ -206,6 +207,22 @@ int portXblaFogGet(float *start, float *end, uint8_t rgb[3])
             sysLogPrintf(LOG_NOTE, "xblafog: stage %d fog start %.0f end %.0f rgb %02x%02x%02x; zrange %.1f..%.1f, bg2gfx %.6f, visscale %.3f (D1006)",
                          stage, *start, *end, rgb[0], rgb[1], rgb[2], zr[0], zr[1], get_room_data_float2(),
                          bgGetLevelVisibilityScale());
+        }
+    }
+    {   /* Dab gebeanstage.c:3783: GoldenEye's gas cloud (and sky switch) fades the level's fog to its second sky
+         * (bgfog.c fogSwitchToSolosky2): the release's fog closes in by the same share as GoldenEye's own far fog
+         * (Facility's goes from 5000 to 1000) and takes the second sky's colour, the gas's green. Not in effect
+         * (share 0) unless the level asked for it. */
+        float frac, ratio;
+        uint8_t torgb[3];
+
+        if (portFogTransition(&frac, &ratio, torgb)) {
+            const float share = 1.0f + frac * (ratio - 1.0f);
+            int c;
+
+            *end = *start + (*end - *start) * share;
+            for (c = 0; c < 3; c++)
+                rgb[c] = (uint8_t)((float)rgb[c] + frac * ((float)torgb[c] - (float)rgb[c]));
         }
     }
     return 1;

@@ -536,6 +536,7 @@ D1007,PARTIAL,"The watch arm in HD (plan A2, first pass):",LANDED 2026-10-19; by
 D1008,PARTIAL,The HD rocket launcher round (plan A4):,LANDED 2026-10-19; by eye owed
 D1009,OPEN,"Statue's blocky face/fist is in the release mesh's own UVs (picture 75 on a 1/256 grid, each face quad = one texel); not our writer or filtering; open whether…",DIAGNOSED 2026-10-19; Dab comparison owed
 D1010,FIXED,"HD room corners rounded to whole room units (Statue's mosaic face, Dam's wall wedges):",FIXED 2026-10-19; by eye owed
+D1011,PARTIAL,Release fog follows the gas / sky-switch fade (Facility):,LANDED 2026-10-19; gas by eye owed
 D630,FIXED,HD-pack stutter in Dam:,FIXED 2026-10-10 (feat/texpack-perf):
 D631,FIXED,HD-pack picture join:,BUILT 2026-10-10 (feat/texpack-perf):
 D634,OPEN,Title-screen attract demo plays 2-3x too fast:,"FIX BUILT 2026-10-10, re-applied onto main 2026-10-18 (Rule 2 approved, D155 class); maintainer check vs 1964 owed"
