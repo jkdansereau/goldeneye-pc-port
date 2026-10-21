@@ -35,6 +35,7 @@
 #include "net/sha256.h"
 #include "net/netplay.h"
 #include "net/netmenu.h"
+#include "net/coopmode.h"   /* D1073: the co-op GAME MODE predicate */
 
 #include "front.h"         /* D1067: the MP start state (gamemode, selected_stage, ...) */
 #include "mpstages.h"      /* D1067: mpStagesTable (stage id -> table index) */
@@ -589,6 +590,7 @@ int netplayStartHost(u16 port, const char *name)
     if (port == 0)
         port = NET_DEFAULT_PORT;
     npSessionInit(1, name);
+    netCoopHostInit();     /* D1073: GE_NETCOOP / GE_NETCOOPDIFF (host only) */
     if (npLocalIdentity(&id) != 0) {
         snprintf(s_statusMsg, sizeof(s_statusMsg), "cannot read the ROM identity");
         return -1;
@@ -835,6 +837,7 @@ void netplayDeactivate(const char *why)
     s_matchEndSent = 0;
     s_prevGameOver = 0;
     s_clientHaveSync = 0;
+    netCoopReset();
     inputNetSessionState(0);
     sysLogPrintf(LOG_WARNING,
         "netplay: session inactive (%s) — the local game continues (the "
@@ -1562,13 +1565,17 @@ static void npHostStageSync(void)
             s_prevGameOver = g_gameOverFlag;
             buf[NET_MSG_OVERHEAD] = (u8)(g_StageNum & 0xff);
             npU64BEout(buf + NET_MSG_OVERHEAD + 1, s_stageSeq);
+            /* D1073: [mode u8][difficulty u8] -- 1 = campaign co-op */
+            buf[NET_MSG_OVERHEAD + 9] = (u8)(netCoopRequested() ? 1 : 0);
+            buf[NET_MSG_OVERHEAD + 10] = (u8)netCoopDifficulty();
             m = netMsgEncode(buf, sizeof(buf), NET_MSG_STAGE_START,
                              buf + NET_MSG_OVERHEAD, NP_STAGE_START_PAYLOAD);
             if (m && netServerSendRaw(NET_CHANNEL_RELIABLE, buf, (u32)m) == 0) {
                 sysLogPrintf(LOG_NOTE,
                     "netplay: STAGE_START announced to '%s': stage %d "
-                    "(syncid %llu)", netplayPeerName(), (int)g_StageNum,
-                    (unsigned long long)s_stageSeq);
+                    "(syncid %llu) mode %d diff %d", netplayPeerName(),
+                    (int)g_StageNum, (unsigned long long)s_stageSeq,
+                    netCoopRequested() ? 1 : 0, netCoopDifficulty());
             } else {
                 sysLogPrintf(LOG_WARNING,
                     "netplay: STAGE_START could not be sent (peer gone?); "
@@ -1609,6 +1616,21 @@ void netplayClientOnStageStart(const u8 *payload, u16 payloadLen)
     stageId = (s32)payload[0];
     s_clientSyncId = npU64BEin(payload + 1);
     s_clientHaveSync = 1;
+    /* D1073: the mode + difficulty precede any stage load on this side. */
+    if (payload[9] > 1 || payload[10] > 3) {
+        sysLogPrintf(LOG_NOTE,
+            "NET: STAGE_START with mode %u / difficulty %u out of range; dropped",
+            (unsigned)payload[9], (unsigned)payload[10]);
+        s_clientHaveSync = 0;
+        return;
+    }
+    if (npInStage() && g_StageNum != LEVELID_TITLE &&
+        (payload[9] != 0) != (netCoopRequested() != 0))
+        sysLogPrintf(LOG_WARNING,
+            "netplay: STAGE_START mode %u differs from this side's loaded "
+            "stage (mode %d); the mode applies from the next stage load",
+            (unsigned)payload[9], netCoopRequested() ? 1 : 0);
+    netCoopClientSet((int)payload[9], (int)payload[10]);
     if (g_StageNum == LEVELID_TITLE && current_menu != NP_MENU_RUN_STAGE) {
         /* D1067: at the front end (the UI-started session): follow the
          * host into its MP stage through the front end's own start path. */
@@ -1726,6 +1748,23 @@ int netplayLaunchMpStage(s32 stageId)
 
     for (i = 0; i < n; i++) {
         if (tbl[i].stage_id == stageId) { idx = i; break; }
+    }
+    /* D1073: a co-op session launches a SOLO stage (not in the MP table)
+     * through the same front-end start path; the setup load then takes
+     * the 1P arm via netCoopSoloSetup(). */
+    if (idx < 0 && netCoopRequested()) {
+        gamemode = GAMEMODE_MULTI;
+        selected_folder_num = -1;
+        init_mp_options_for_scenario(2);
+        MP_stage_selected = 0;
+        selected_stage = stageId;
+        set_selected_difficulty((DIFFICULTY)netCoopDifficulty());
+        briefingpage = -1;
+        frontChangeMenu(MENU_RUN_STAGE, 1);
+        sysLogPrintf(LOG_NOTE,
+            "netplay: launching co-op stage %d difficulty %d (solo setup, 2P)",
+            (int)stageId, netCoopDifficulty());
+        return 0;
     }
     if (idx < 0) {
         sysLogPrintf(LOG_WARNING,
@@ -3354,6 +3393,9 @@ void netplayFrameHook(void)
 
     if (s_demoOn && npInStage() && (s_active || s_endTest))
         npDemoTick();
+
+    if (s_active)
+        netCoopProbeFrame();   /* D1073: GE_NETCOOPPROBE (inert unless set) */
 }
 
 #pragma pop_macro("errno")

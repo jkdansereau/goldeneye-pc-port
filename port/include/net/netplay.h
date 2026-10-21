@@ -90,10 +90,10 @@ extern "C" {
  * a 64-bit per-stage sequence owned by the host: it increments per
  * announced stage, and the client stores it from STAGE_START and
  * matches it against STAGE_END (a mismatch is a stale/foreign end). */
-#define NET_MSG_STAGE_START 10 /* S->C reliable ch0: [stageId u8][syncid u64 BE] */
+#define NET_MSG_STAGE_START 10 /* S->C reliable ch0: [stageId u8][syncid u64 BE][mode u8][difficulty u8] (D1073) */
 #define NET_MSG_STAGE_END 11   /* S->C reliable ch0: [syncid u64 BE] */
 
-#define NP_STAGE_START_PAYLOAD 9  /* stageId + syncid */
+#define NP_STAGE_START_PAYLOAD 11 /* stageId + syncid + mode + difficulty (D1073) */
 #define NP_STAGE_END_PAYLOAD 8    /* syncid */
 
 /* D1065 (P3): the player display names (the D1054 Q6 "fixed Bond" ruling:
