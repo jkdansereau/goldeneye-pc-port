@@ -504,6 +504,36 @@ jobs:
       - name: ccache stats
         run: ccache -s
 
+      # D1067: the co-op (GE_ONLINE) executable as a SECOND artifact, built
+      # into its own build dir so build-pc/ (the faithful exes the bundle
+      # packages) is untouched. Skipped on tag builds and non-fatal: the
+      # release path above/below is unchanged and cannot be blocked by it.
+      # The exe is not self-contained: it is dropped next to an unpacked
+      # win64 bundle (it needs the bundle's DLLs). NTSC only for now.
+      - name: Build online (ntsc-final, GE_ONLINE)
+        if: github.ref_type != 'tag'
+        continue-on-error: true
+        run: |
+          GE_ONLINE=1 BUILD_DIR=build-pc-online ./build-pc.sh ntsc-final
+          test -f build-pc-online/ge007.x86_64.exe
+          grep -q "2P session live" build-pc-online/ge007.x86_64.exe
+          if grep -q "2P session live" build-pc/ge007.x86_64.exe; then echo "faithful exe contains netplay"; exit 1; fi
+          mkdir -p dist-online
+          cp build-pc-online/ge007.x86_64.exe dist-online/ge007-online.x86_64.exe
+          (cd dist-online && sha256sum ge007-online.x86_64.exe > ge007-online.x86_64.exe.sha256)
+
+      - name: Upload online exe
+        if: github.ref_type != 'tag'
+        continue-on-error: true
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: goldeneye-pc-port-win64-online-exe
+          path: |
+            dist-online/ge007-online.x86_64.exe
+            dist-online/ge007-online.x86_64.exe.sha256
+          if-no-files-found: warn
+          retention-days: 14
+
       # Package the distributable bundle on every run so the release path is
       # always exercised. On a tag build VERSION is the tag; otherwise it is a
       # throwaway CI string. bundle-win.sh hard-fails if a ROM image or an
