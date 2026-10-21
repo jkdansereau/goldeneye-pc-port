@@ -37,6 +37,7 @@
 #ifdef GE_ONLINE
 #include <net/coopai.h>   /* D1061 (D1054 piece 3): the AI target sidecar */
 #include <net/coopmode.h>  /* D1072 H4: the co-op sim-owner predicate */
+#include <net/netchr.h>   /* D1077 H8: co-op client guard-damage fence */
 #endif
 
 /* D119: many sites below pun weapons_held[]->chr (really a WeaponObjRecord*)
@@ -2580,8 +2581,19 @@ bool handles_shot_actors(ChrRecord *self, s32 hitpart, coord3d *vector, s32 weap
         }
         else if (hattype != HATTYPE_HELMATE) //normal hats - knock off
         {
+#ifdef GE_ONLINE
+            /* D1077 H8: the co-op client does not knock hats off; the
+             * snapshot carries the hat state. The helmet ricochet sound
+             * below is cosmetic and stays. */
+            if (!netCoopClientNoChrDamage())
+            {
+                propobjSetDropped(self->handle_positiondata_hat, 4); //propobjSetDropped
+                self->hidden |= CHRHIDDEN_DROP_HELD_ITEMS;           //drop hat
+            }
+#else
             propobjSetDropped(self->handle_positiondata_hat, 4); //propobjSetDropped
             self->hidden |= CHRHIDDEN_DROP_HELD_ITEMS;           //drop hat
+#endif
         }
         else //steel helmate - ricochet
         {
@@ -2628,8 +2640,18 @@ bool handles_shot_actors(ChrRecord *self, s32 hitpart, coord3d *vector, s32 weap
         }
     }
 
+#ifdef GE_ONLINE
+    /* D1077 H8: the co-op client does not increment hit counters or set
+     * WAS_HIT; the snapshot carries those. */
+    if (!netCoopClientNoChrDamage())
+    {
+        self->numarghs++;
+        self->chrflags |= CHRFLAG_WAS_HIT;
+    }
+#else
     self->numarghs++;
     self->chrflags |= CHRFLAG_WAS_HIT;
+#endif
 
     // If the chr is invincible, make them flinch then we're done
     if (self->chrflags & CHRFLAG_INVINCIBLE)
@@ -2641,6 +2663,21 @@ bool handles_shot_actors(ChrRecord *self, s32 hitpart, coord3d *vector, s32 weap
     // If chr is dying or already dead then we're done
     if ((self->actiontype != ACT_DIE) && (self->actiontype != ACT_DEAD))
     {
+#ifdef GE_ONLINE
+        /* D1077 H8: the co-op client runs no guard damage, knockback, hit
+         * reaction or death; the snapshot carries the outcome. The yelp
+         * (play_sound_for_shot_actor) is cosmetic and is called here under
+         * the same retail condition: we are past the actiontype guard AND
+         * hitpart != HIT_HAT (evaluated after the hat reclassification
+         * above). */
+        if (netCoopClientNoChrDamage())
+        {
+            if (hitpart != HIT_HAT)
+                play_sound_for_shot_actor(self);
+        }
+        else
+        {
+#endif
         vec3d vec;
         f32   angle;
         f32   damageToCause;
@@ -2767,6 +2804,9 @@ bool handles_shot_actors(ChrRecord *self, s32 hitpart, coord3d *vector, s32 weap
                 triggered_on_shot_hit(self, vector, angle, hitpart, weaponid);
             }
         }
+#ifdef GE_ONLINE
+        }
+#endif
     }
 
     return TRUE;
@@ -2798,6 +2838,13 @@ s32 chrlvExplosionDamage(ChrRecord *self, coord3d *arg1, f32 damage, s32 arg3)
     {
         return 0;
     }
+#ifdef GE_ONLINE
+    /* D1077 H8: the co-op client applies no guard damage from explosions;
+     * the snapshot carries the outcome. Return 0, matching the early
+     * return above. */
+    if (netCoopClientNoChrDamage())
+        return 0;
+#endif
 
     self->chrflags |= CHRFLAG_WAS_HIT;
     if (self->chrflags & CHRFLAG_INVINCIBLE)
