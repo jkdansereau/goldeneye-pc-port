@@ -867,6 +867,10 @@ Gfx* lvlRender(Gfx* DL)
 
         for(i = 0; i < pcount; i++)
         {
+#ifdef GE_ONLINE
+            Gfx *hideSave = DL;   /* D1069: a hidden seat's view is simulated, never drawn */
+            extern int netplayHideSeatView(s32 playernum);
+#endif
             set_cur_player(get_nth_player_from_shuffled(i));
 
             viSetViewSize(g_CurrentPlayer->viewx, g_CurrentPlayer->viewy);
@@ -998,6 +1002,10 @@ Gfx* lvlRender(Gfx* DL)
             }
 
             DL = mp_watch_menu_display(DL);
+#ifdef GE_ONLINE
+            if (netplayHideSeatView(get_cur_playernum()))
+                DL = hideSave;   /* drop this seat's draw commands; its ticks above already ran */
+#endif
         }
     }
 

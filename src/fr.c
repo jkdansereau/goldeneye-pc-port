@@ -787,6 +787,12 @@ Gfx *viFillScreen(Gfx *gdl)
 
 Gfx *viSetupScreensForNumPlayers(Gfx *gdl)
 {
+#ifdef GE_ONLINE
+    /* D1069: a full-screen own view in a live online stage is the 1P layout */
+    extern int netplayFullViewLocal(s32 playernum);
+    s32 layoutCount = netplayFullViewLocal(get_cur_playernum()) ? 1 : getPlayerCount();
+#define getPlayerCount() layoutCount
+#endif
     gDPSetCycleType(gdl++, G_CYC_FILL);
     gDPSetScissor(gdl++, G_SC_NON_INTERLACE, 0, 0, viGetX(), viGetY());
     gDPSetFillColor(gdl++, ((GPACK_RGBA5551(0,0,0,1) << 16) | GPACK_RGBA5551(0,0,0,1)));
@@ -837,6 +843,9 @@ Gfx *viSetupScreensForNumPlayers(Gfx *gdl)
 
     return gdl;
 }
+#ifdef GE_ONLINE
+#undef getPlayerCount
+#endif
 
 void viSet800232A0(s32 arg0)
 {

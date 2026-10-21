@@ -7964,6 +7964,20 @@ s16 getHeight330or240(void)
     return SCREEN_HEIGHT;
 }
 
+#ifdef GE_ONLINE
+extern int netplayFullViewLocal(s32 playernum);
+#endif
+/* D1069: the player count the viewport LAYOUT sees (1 for the local seat of a
+ * live online stage: full screen; the real count everywhere else). */
+static s32 bondviewLayoutPlayerCount(void)
+{
+#ifdef GE_ONLINE
+    if (netplayFullViewLocal(get_cur_playernum()))
+        return 1;
+#endif
+    return getPlayerCount();
+}
+
 s16 bondviewGetCurrentPlayerViewportWidth(void)
 {
     if (getPlayerCount() >= 3)
@@ -8012,7 +8026,7 @@ s16 bondviewGetCurrentPlayerViewportHeight(void)
 {
     f32 t;
 
-    if (getPlayerCount() >= 2)
+    if (bondviewLayoutPlayerCount() >= 2)
     {
         return VIEWPORT_HEIGHT_4P;
     }
@@ -8058,7 +8072,7 @@ s16 bondviewGetCurrentPlayerViewportUly(void)
 {
     f32 t;
 
-    if (getPlayerCount() == 2)
+    if (bondviewLayoutPlayerCount() == 2)
     {
         if (get_cur_playernum() == 0)
         {
@@ -8072,7 +8086,7 @@ s16 bondviewGetCurrentPlayerViewportUly(void)
         return VIEWPORT_ULY_2P_PLAYER_2;
     }
 
-    if (getPlayerCount() >= 3)
+    if (bondviewLayoutPlayerCount() >= 3)
     {
         if (get_cur_playernum() < 2)
         {
@@ -10840,6 +10854,14 @@ s32 playerTick(PropRecord *prop)
         goto clear_and_return;
     }
  
+#ifdef GE_ONLINE
+    {   /* D1069 (Rule-2 pre-approved inert hook): the online mirror seat has
+         * neutral local input; feed its real ground velocity to the body-anim
+         * select below. No-op off a client session. */
+        extern void netplayMirrorMotion(s32 index);
+        netplayMirrorMotion(index);
+    }
+#endif
     anim = 0;
     firingtable = NULL;
     local90 = -1.0f;

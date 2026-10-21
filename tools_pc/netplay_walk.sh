@@ -1,5 +1,5 @@
 #!/bin/sh
-# Co-op divergence test: stage 27 loopback, GE_NETDEMO=walk (the client walks
+# Co-op divergence test: stage 27 loopback, GE_NETDEMO=${DEMO:-walk} (the client walks
 # continuously with periodic turns, the host stands), GE_NETTRACE on both
 # sides, then the trace join. Usage:
 #   sh tools_pc/netplay_walk.sh [auth=1|0] [frames=3600] [trace_every=10]
@@ -13,11 +13,11 @@ LOGH=data/netwalk-auth$AUTH-host.log
 LOGC=data/netwalk-auth$AUTH-client.log
 taskkill //F //IM ge007.x86_64.exe >/dev/null 2>&1 || true
 sleep 1
-GE_NET_HOST=1 GE_NETDEMO=walk GE_FORCE2P=1 GE_NETAUTH=$AUTH GE_NETTRACE=$EVERY \
+GE_NET_HOST=1 GE_NETDEMO=${DEMO:-walk} GE_FORCE2P=1 GE_NETAUTH=$AUTH GE_NETTRACE=$EVERY \
     GE_NET_NAME=HostBond GE_QUITFRAME=$FRAMES "$EXE" -level_27 > "$LOGH" 2>&1 &
 HP=$!
 sleep 4
-GE_NET_JOIN=127.0.0.1 GE_NETDEMO=walk GE_FORCE2P=1 GE_NETAUTH=$AUTH GE_NETTRACE=$EVERY \
+GE_NET_JOIN=127.0.0.1 GE_NETDEMO=${DEMO:-walk} GE_FORCE2P=1 GE_NETAUTH=$AUTH GE_NETTRACE=$EVERY \
     GE_NET_NAME=ClientPartner GE_QUITFRAME=$FRAMES "$EXE" -level_27 > "$LOGC" 2>&1 &
 CP=$!
 deadline=$(( $(date +%s) + 240 ))
