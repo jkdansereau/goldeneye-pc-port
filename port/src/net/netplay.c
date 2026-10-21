@@ -3378,6 +3378,15 @@ void netplayFrameHook(void)
         g_MpTime = 0;
         g_MpPoint = 0;
     }
+    /* D1072 H3 (port-side route, no src/game fence): a campaign has no MP
+     * time/kill limit. lvlManageMpGame's time block, "one minute left" and
+     * kill-limit end all key on g_MpTime > 0 / g_MpPoint > 0, which the stage
+     * load set from the MP options (lv.c lvlSetMpTime/Point); zeroed every
+     * frame on the host too (the client already does, above). */
+    if (s_active && netCoopActive()) {
+        g_MpTime = 0;
+        g_MpPoint = 0;
+    }
 
     if (seamWanted && !s_seamOn) {
         joySetPlaybackFunc((contplaybackfunc)netplay_playback_handler, -1);
