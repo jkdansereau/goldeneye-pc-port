@@ -1325,6 +1325,15 @@ static void inputOpenPads(void)
             connectedMask |= (1 << (n + 1)) - 1;
         }
     }
+#ifdef GE_ONLINE
+    /* D1067: a live netplay session has a second (network) player -- report
+     * controller 1 as connected so the MP setup offers 2 players with one
+     * local pad (the setup requires joyGetControllerCount() > players).
+     * netplay.c fills that seat's sample (libultra.c); inputNetSessionState
+     * requests the rescan on every session change. */
+    if (s_netplaySession)
+        connectedMask |= 0x3;
+#endif
     numControllers = 1;
     for (int i = 1; i < MAX_PADS; ++i) {
         if (connectedMask & (1 << i)) {
@@ -4448,6 +4457,7 @@ static int portGyroAimPdActive(int seat)
 void inputNetSessionState(int active)
 {
     s_netplaySession = active ? 1 : 0;
+    inputRequestRescan();   /* D1067: re-derive the controller mask (seat 1 = the net player) */
 }
 
 /* Local seat-0 aim turn in the PD hook's own unit (crosshair position

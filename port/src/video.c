@@ -38,6 +38,9 @@ extern void exit(int status);
 #include "audio.h"
 #include "moddrop.h"   /* D1046: mod drag-and-drop */
 
+#ifdef GE_ONLINE
+#include "net/netmenu.h"   /* D1067: SDL_TEXTINPUT -> the Online page editor */
+#endif
 #include "../fast3d/gfx_api.h"
 #include "../fast3d/gfx_sdl.h"
 #include "../fast3d/gfx_opengl.h"
@@ -1646,6 +1649,11 @@ void videoPumpEvents(void)
                 }
             }
             break;
+#ifdef GE_ONLINE
+        case SDL_TEXTINPUT:   /* D1067: the Online page's text editor (netmenu.c) */
+            netmenuEditText(ev.text.text);
+            break;
+#endif
         case SDL_MOUSEBUTTONDOWN:
             if (optionsBindingMouseDown(&ev.button)) break;
             /* WI-1: a click in the window (re)locks the cursor in
