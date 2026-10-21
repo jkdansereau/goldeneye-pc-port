@@ -80,6 +80,7 @@ extern s32 g_gameOverFlag;               /* src/game/mpmenu.c */
 extern s32 g_StageNum;                   /* src/boss.c */
 extern s32 g_MpTime;                     /* src/game/lv.c (frames; 0 = off) */
 extern s32 g_MpPoint;                    /* src/game/lv.c (kills; 0 = off) */
+extern s32 D_80048394;                   /* src/game/lv.c (accumulated MP ticks) */
 extern void bossRunTitleStage(void);     /* src/boss.c */
 
 /* The STATE per-player entry, sanitized (30 wire bytes, see
@@ -1036,7 +1037,6 @@ static int npNameSend(u16 kind)
     u8 buf[NET_MSG_OVERHEAD + NP_NAME_WIRE_SIZE];
     const void *payload;
     size_t m;
-    sysLogPrintf(LOG_NOTE, "DBG npNameSend enter kind=%u role=%d", (unsigned)kind, s_role);
     npNameSet((char *)(buf + NET_MSG_OVERHEAD), s_localName, NP_NAME_WIRE_SIZE);
     payload = buf + NET_MSG_OVERHEAD;
     m = netMsgEncode(buf, sizeof(buf), kind, payload, NP_NAME_WIRE_SIZE);
@@ -1045,15 +1045,14 @@ static int npNameSend(u16 kind)
             "netplay: could not encode the NAME message; dropped");
         return 0;
     }
+    /* netServerSendRaw / netClientSendRaw return 0 on success and -1
+     * on failure -- test the failure code, not the success code (a
+     * `!send(...)` check inverts the result and retries forever). */
     if (s_role == NP_ROLE_HOST) {
-        int r = netServerSendRaw(NET_CHANNEL_RELIABLE, buf, (u32)m);
-        sysLogPrintf(LOG_NOTE, "DBG npNameSend host send rc=%d", r);
-        if (r != 0)
+        if (netServerSendRaw(NET_CHANNEL_RELIABLE, buf, (u32)m) != 0)
             return 0;
     } else {
-        int r = netClientSendRaw(NET_CHANNEL_RELIABLE, buf, (u32)m);
-        sysLogPrintf(LOG_NOTE, "DBG npNameSend client send rc=%d", r);
-        if (r != 0)
+        if (netClientSendRaw(NET_CHANNEL_RELIABLE, buf, (u32)m) != 0)
             return 0;
     }
     sysLogPrintf(LOG_NOTE,
@@ -1124,7 +1123,7 @@ static void npHostSendStageEnd(void)
     npU64BEout(buf + NET_MSG_OVERHEAD, s_stageSeq);
     m = netMsgEncode(buf, sizeof(buf), NET_MSG_STAGE_END,
                      buf + NET_MSG_OVERHEAD, NP_STAGE_END_PAYLOAD);
-    if (!m || !netServerSendRaw(NET_CHANNEL_RELIABLE, buf, (u32)m)) {
+    if (!m || netServerSendRaw(NET_CHANNEL_RELIABLE, buf, (u32)m) != 0) {
         sysLogPrintf(LOG_WARNING,
             "netplay: STAGE_END could not be sent (peer gone?); the host "
             "stays on the results screen");
@@ -1143,7 +1142,26 @@ static void npHostSendStageEnd(void)
  * through mpCalculateAwards(), which sets the flag. */
 static void npHostStageSync(void)
 {
-    if (s_gateTime > 0 && !s_gateTimeHave) {
+    /* The title stage is not a match: during the boot transition
+     * (current_menu == MENU_INVALID before the stage load settles) the
+     * hook is already "in stage" while g_StageNum is still LEVELID_TITLE
+     * -- announcing that would waste a syncid and let the client
+     * "confirm" a stage it will be told to leave a moment later. */
+    if (g_StageNum == LEVELID_TITLE) {
+        s_prevGameOver = g_gameOverFlag;
+        return;
+    }
+
+    /* Wait for the stage's own entry: the MP stage load (src/game/lv.c)
+     * runs lvlSetMpTime(get_mp_timelimit()) during the player setup, and
+     * that is the only writer of g_MpTime after the initial value. The
+     * player count is not a usable marker -- the GE_FORCE2P harness forces
+     * it before that entry runs, and a write at count>0 gets clobbered
+     * (seen in the loopback: 900 back to 36000 within ~90 frames). The
+     * first MP play tick (D_80048394 > 0) happens in the manage loop,
+     * i.e. after the load and its entry have run, so the shorten lands
+     * after the last clobber. */
+    if (s_gateTime > 0 && !s_gateTimeHave && D_80048394 > 0) {
         g_MpTime = s_gateTime;
         s_gateTimeHave = 1;
         sysLogPrintf(LOG_WARNING,
