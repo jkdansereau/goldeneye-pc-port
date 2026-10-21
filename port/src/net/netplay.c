@@ -38,6 +38,7 @@
 
 #include "front.h"         /* D1067: the MP start state (gamemode, selected_stage, ...) */
 #include "mpstages.h"      /* D1067: mpStagesTable (stage id -> table index) */
+#include "mpmenu.h"        /* D1070: mpCalculateAwards, g_gameOverFlag */
 #include "joy.h"           /* the playback seam: struct contsample, CONTSAMPLE_LEN */
 #include "player.h"        /* g_playerPointers, getPlayerCount */
 #include "bondview.h"      /* struct player (the net-applied fields) */
@@ -185,6 +186,32 @@ static int  s_have[NET_PLAYER_CAPACITY];
 static int   s_demoOn = 0;
 static u32   s_demoFrame = 0;      /* in-stage frame counter (demo mode) */
 static int   s_demoWalk2 = 0;
+/* D1070 GE_NETVISWARP=1 (both sides): the render-truth test. At in-stage
+ * frame NP_VW_WARP the HOST moves the client's seat next to its own player
+ * (through the respawn-style hold, so the POS validator and the client's
+ * snap treat it like a spawn); frames NP_VW_FROM..NP_VW_TO both scripted
+ * seats stand and aim at each other, so the remote body MUST be on screen
+ * in that window (the matrix asserts it). Stage geometry/spawn distance
+ * (Cradle spawns ~18000 units apart) otherwise makes "never in view" the
+ * normal outcome of a walking session. */
+static int   s_visWarp = 0;
+/* D1070 match-end flow. s_endApplied: this side has entered the game's own
+ * end-of-match path for the current stage (client: STAGE_END received or the
+ * local pause-menu exit). s_endTest (GE_NETENDTEST=<stage frame>, both sides;
+ * GE_NETENDWHO=client picks the quitter): scripted end through the pause
+ * menu's own Exit-confirm branch, then auto-press A on the results screen. */
+static int   s_endApplied = 0;
+static int   s_endPending = 0;
+static int   s_endLogged = 0;
+static u32   s_endResultsFrame = 0;
+static int   s_endTest = 0;
+static int   s_endClientQuits = 0;
+static int   s_endHadSession = 0;
+static int   s_endPrevInStage = 0;
+#define NP_PAD_A 0x8000
+#define NP_VW_WARP 200
+#define NP_VW_FROM 330
+#define NP_VW_TO   600
 static int   s_demoWalk = 0;       /* GE_NETDEMO=walk (divergence test script) */
 static f32   s_prevHealth = 0.0f;  /* host: the local player's last health */
 static int   s_prevHealthHave = 0;
@@ -432,6 +459,12 @@ static void npSessionInit(int isHost, const char *uiName)
         const char *dv = getenv("GE_NETDEMO");
         s_demoWalk = (dv && (strcmp(dv, "walk") == 0 || strcmp(dv, "walk2") == 0));
         s_demoWalk2 = (dv && strcmp(dv, "walk2") == 0);   /* both seats walk (mirror-anim test) */
+        s_visWarp = npEnvFlag("GE_NETVISWARP");
+        {
+            const char *et = getenv("GE_NETENDTEST"), *ew = getenv("GE_NETENDWHO");
+            s_endTest = (et && *et) ? atoi(et) : 0;
+            s_endClientQuits = (ew && strcmp(ew, "client") == 0);
+        }
     }
     s_sanOn = npEnvFlag("GE_NETSAN");
     {
@@ -1632,10 +1665,46 @@ void netplayClientOnStageEnd(const u8 *payload, u16 payloadLen)
         return;
     }
     s_clientHaveSync = 0;
+    if (s_endApplied) {
+        sysLogPrintf(LOG_NOTE,
+            "netplay: STAGE_END (syncid %llu) after this side's own end; "
+            "already in the end-of-match flow", (unsigned long long)syncId);
+        return;
+    }
+    /* D1070: enter the game's OWN end-of-match path -- the one the host's
+     * pause-menu Exit and the limits run (mpCalculateAwards: music, control
+     * lock, g_gameOverFlag = 1 and the awards/results screen over the synced
+     * scores) -- instead of dropping straight to title. The results screen's
+     * A/Start press then runs the game's own MENU_FINISHED -> title step
+     * (npEndFlowTick marks the mirror seat finished so one press suffices). */
+    s_endApplied = 1;
     sysLogPrintf(LOG_NOTE,
-        "netplay: the server ended the match (syncid %llu) — returning to "
-        "title", (unsigned long long)syncId);
-    bossRunTitleStage();
+        "netplay: the server ended the match (syncid %llu) — entering the "
+        "game's end-of-match flow (results screen)",
+        (unsigned long long)syncId);
+    s_endPending = 1;   /* run from the game's own tick (netplayEndTick): the music/sfx
+                         * calls inside mpCalculateAwards deadlock when issued from
+                         * the net poll (client hang, 2026-10-21 first run) */
+}
+
+/* src/game/lv.c lvlManageMpGame (inert GE_ONLINE hook arm, top of the
+ * function = the context the host's own limit/Exit paths call
+ * mpCalculateAwards from). */
+void netplayEndTick(void)
+{
+    if (!s_endPending)
+        return;
+    s_endPending = 0;
+    if (!npInStage() || g_gameOverFlag != 0)
+        return;
+    {
+        s32 saved = get_cur_playernum();
+        set_cur_player(0);
+        mpCalculateAwards(FALSE);
+        set_cur_player(saved);
+    }
+    sysLogPrintf(LOG_NOTE,
+        "netplay: entered the game's end-of-match flow (mpCalculateAwards ran)");
 }
 
 /* ------------------------------------------------------------------ */
@@ -2120,9 +2189,91 @@ int netplayFullViewLocal(s32 playernum)
     return s_active && npInStage() && getPlayerCount() == 2 && playernum == 0;
 }
 
+static int npBodyOk(const struct player *p);
+/* D1070: the renderer's truth about the remote body. The ONSCREEN flag of
+ * the remote seat's prop is set by the body tick (chrTick: posIsOnScreen +
+ * the matrix/display-list build) during the LOCAL seat's iteration of
+ * lvlRender, i.e. it is exactly "this frame's local view drew the remote
+ * body". It is sampled in the hide hook, which runs at the end of each
+ * seat's iteration (seat 0 = the local view; seat 1's iteration re-runs the
+ * ticks from the hidden camera and must not be sampled). */
+static u32  s_visFrames = 0;      /* in-stage frames sampled */
+static u32  s_visOn = 0;          /* ... remote body drawn (ONSCREEN) */
+static u32  s_visBodyOk = 0;      /* ... remote body registered + enabled */
+static int  s_visNow = 0;
+static u32  s_faceN = 0, s_faceOn = 0;   /* NP_VW window: frames / remote drawn */
+static f32  s_visMinDist = 1.0e9f;
+static f32  s_visDist = 0.0f;
+
+/* Why-not-drawn mask, re-running posIsOnScreen's stages against the local
+ * view at the end of its iteration: 1 = no room of the remote prop is in the
+ * rendered/walked set, 2 = fogged out, 4 = outside the view cone
+ * (sub_GAME_7F054C58), 8 = outside the screen box. 0 = every stage passes. */
+static u32 s_visWhy = 0;
+static f32 s_visView[3];
+static f32 s_visAim = 0.0f;   /* degrees between the local view's horizontal forward and the direction to the remote */
+static void npVisWhy(struct player *r)
+{
+    extern u8 portBgRoomWalkSeen(s32 roomID);
+    extern s32 fogPositionIsVisibleThroughFog(coord3d *pos, f32 range);
+    extern bool sub_GAME_7F054C58(coord3d *coord, f32 arg1);
+    extern bool camIsPosInScreen(coord3d *vec_scale, f32 norm_scale);
+    extern void chraiGetPropRoomIds(PropRecord *self, s32 *roomids);
+    extern f32 getinstsize(Model *arg0);
+    s32 ids[8];
+    s32 *rp;
+    int seen = 0;
+    f32 sz;
+
+    s_visWhy = 0;
+    {
+        struct player *l = g_playerPointers[0];
+        const f32 *v = l->field_488.applied_view.f;
+        f32 dx = r->prop->pos.x - l->field_488.pos.x, dz = r->prop->pos.z - l->field_488.pos.z;
+        f32 dl = sqrtf(dx * dx + dz * dz), vl = sqrtf(v[0] * v[0] + v[2] * v[2]);
+        s_visAim = (dl > 1.0f && vl > 0.001f) ? (dx * v[0] + dz * v[2]) / (dl * vl) : -9.0f; /* cos of the aim error */
+        s_visView[0] = v[0]; s_visView[1] = v[1]; s_visView[2] = v[2];
+    }
+    if (!r->prop->chr || !r->prop->chr->model)
+        return;
+    sz = getinstsize(r->prop->chr->model);
+    chraiGetPropRoomIds(r->prop, ids);
+    for (rp = ids; *rp >= 0; rp++)
+        if (portBgRoomWalkSeen(*rp)) { seen = 1; break; }
+    if (!seen) { s_visWhy = 1; return; }
+    if (!fogPositionIsVisibleThroughFog(&r->prop->pos, sz)) s_visWhy |= 2;
+    if (!sub_GAME_7F054C58(&r->prop->pos, sz))               s_visWhy |= 4;
+    if (!camIsPosInScreen(&r->prop->pos, sz))                s_visWhy |= 8;
+}
+
+static void npVisSample(void)
+{
+    struct player *l = g_playerPointers[0], *r = g_playerPointers[1];
+    if (!l || !r || !l->prop || !r->prop)
+        return;
+    s_visFrames++;
+    s_visNow = (r->prop->flags & PROPFLAG_ONSCREEN) != 0;
+    if (s_visNow) s_visOn++;
+    if (npBodyOk(r)) s_visBodyOk++;
+    npVisWhy(r);
+    if (s_visWarp && s_traceFrame >= NP_VW_FROM && s_traceFrame <= NP_VW_TO) {
+        s_faceN++;
+        if (s_visNow) s_faceOn++;
+    }
+    {
+        f32 dx = r->field_488.collision_position.f[0] - l->field_488.collision_position.f[0];
+        f32 dz = r->field_488.collision_position.f[2] - l->field_488.collision_position.f[2];
+        s_visDist = sqrtf(dx * dx + dz * dz);
+        if (s_visDist < s_visMinDist) s_visMinDist = s_visDist;
+    }
+}
+
 int netplayHideSeatView(s32 playernum)
 {
-    return s_active && npInStage() && getPlayerCount() == 2 && playernum != 0;
+    int live = s_active && npInStage() && getPlayerCount() == 2;
+    if (live && playernum == 0)
+        npVisSample();
+    return live && playernum != 0;
 }
 
 /* D1069: the mirror body's walk animation (bondviewRemotePlayerTick's
@@ -2615,6 +2766,61 @@ static void npDemoTick(void)
             button |= NP_PAD_FIRE;
     }
 
+    /* D1070 GE_NETVISWARP: stand and aim at the remote seat. */
+    if (s_visWarp && s_traceFrame + 60 >= NP_VW_WARP && s_traceFrame <= NP_VW_TO) {
+        struct player *remote = g_playerPointers[1];
+        button = 0;
+        stickY = 0;
+        if (remote && remote->prop) {
+            f32 dx = remote->field_488.collision_position.f[0] - p0->field_488.collision_position.f[0];
+            f32 dy = remote->field_488.collision_position.f[1] - p0->field_488.collision_position.f[1];
+            f32 dz = remote->field_488.collision_position.f[2] - p0->field_488.collision_position.f[2];
+            f32 hd = sqrtf(dx * dx + dz * dz);
+            if (hd > 1.0f) {
+                /* The engine's forward is the OPPOSITE of the formula the
+                 * old client-aim branch uses (probe 2026-10-21: with this
+                 * +180 the remote body at 120-200 units is drawn in 100% of
+                 * the frames at horizon pitch; without it, in none). */
+                p0->vv_theta = (f32)(atan2((double)dx, (double)(-dz)) * (180.0 / NP_PI)) + 180.0f;
+                if (p0->vv_theta > 180.0f) p0->vv_theta -= 360.0f;
+                /* The body's origin is at its feet and the eye is ~160 units
+                 * above them, so the horizontal pitch puts the feet below
+                 * the screen bottom at this range (the game's own cull
+                 * test, correct on the N64 too): sweep the pitch -40..0
+                 * every 120 frames so the body crosses the view centre. */
+                p0->vv_verta = -40.0f + 40.0f * (f32)(s_traceFrame % 120u) / 120.0f;
+                (void)dy;
+            }
+        }
+    }
+
+    /* D1070 GE_NETENDTEST: the scripted end. The actor opens its pause menu
+     * on the Exit-confirm "yes" state and presses A (the game's own Exit ->
+     * mpCalculateAwards branch); every side then presses A on the results
+     * screen (held 6 frames every 60) until the stage leaves. */
+    if (s_endTest > 0) {
+        int actor = s_endClientQuits ? (s_role == NP_ROLE_CLIENT) : (s_role == NP_ROLE_HOST);
+        if (actor && g_gameOverFlag == 0) {
+            if (s_traceFrame == (u32)s_endTest) {
+                p0->mpmenuon = TRUE;
+                p0->mpmenumode = MENU_EXIT_CONFIRM;
+                p0->mpquitconfirm = 1;
+                sysLogPrintf(LOG_WARNING,
+                    "NET-ENDTEST side=%c f=%u pause menu on Exit-confirm, pressing A",
+                    s_role == NP_ROLE_HOST ? 'H' : 'C', (unsigned)s_traceFrame);
+            }
+            if (s_traceFrame >= (u32)s_endTest + 2 && s_traceFrame < (u32)s_endTest + 8) {
+                button = NP_PAD_A;
+                stickY = 0;
+            }
+        } else if (g_gameOverFlag != 0 && s_endLogged &&
+                   s_demoFrame > s_endResultsFrame + 60 &&
+                   ((s_demoFrame - s_endResultsFrame) % 60) < 6) {
+            button = NP_PAD_A;
+            stickY = 0;
+        }
+    }
+
     /* The crouch duty (exercises the crouch relay): squat 20 of every
      * 200 frames. */
     p0->crouchpos = (!s_demoWalk && (s_demoFrame % 200) < 20) ? CROUCH_SQUAT : CROUCH_STAND;
@@ -2804,6 +3010,61 @@ static void npRespTestTick(void)
     s_respWait = 1;
 }
 
+/* D1070: host-side half of the GE_NETVISWARP test (see s_visWarp). */
+static void npVisWarpTick(void)
+{
+    struct player *h = g_playerPointers[0], *c = g_playerPointers[1];
+    static const f32 ring[4] = { 120.0f, 80.0f, 170.0f, 220.0f };
+    static const f32 dir[8][2] = { {1,0},{-1,0},{0,1},{0,-1},
+                                   {0.7071f,0.7071f},{-0.7071f,0.7071f},{0.7071f,-0.7071f},{-0.7071f,-0.7071f} };
+
+    if (!s_visWarp || s_role != NP_ROLE_HOST || s_traceFrame != NP_VW_WARP ||
+        !h || !c || !h->prop || !c->prop || getPlayerCount() != 2)
+        return;
+    {
+        const f32 *hp = h->field_488.collision_position.f;
+        int k, ok = 0;
+        coord3d to;
+        StandTile *ht = h->field_488.current_tile_ptr;
+        f32 dbgY = 0.0f;
+        for (k = 0; k < 32 && !ok; k++) {
+            coord3d q;
+            f32 y = 0.0f;
+            StandTile *t;
+            q.f[0] = hp[0] + dir[k & 7][0] * ring[k >> 3];
+            q.f[1] = hp[1];
+            q.f[2] = hp[2] + dir[k & 7][1] * ring[k >> 3];
+            if (ht && stanTestPointWithinTileBoundsMaybe(ht, q.f[0], q.f[2])) {
+                to = q;                         /* same tile: the host's height */
+                ok = 1;
+                break;
+            }
+            t = stanFindTileBelowPos(&q, NULL, &y);
+            if (k == 0) dbgY = y;
+            if (t != NULL && fabsf(y - hp[1]) < 250.0f) {
+                to.f[0] = q.f[0]; to.f[1] = hp[1]; to.f[2] = q.f[2];
+                ok = 1;
+            }
+        }
+        if (!ok) {
+            sysLogPrintf(LOG_WARNING,
+                "NETVISWARP-FAIL: no floor tile at the host's height 80-220 units away "
+                "(host tile %p, first probe y=%.0f vs %.0f)", (void *)h->field_488.current_tile_ptr,
+                (double)dbgY, (double)hp[1]);
+            return;
+        }
+        npRelocate(c, &to, 1);
+        s_authHold = 30;
+        s_authHave = 0;
+        s_remotePosFresh = 0;
+        sysLogPrintf(LOG_WARNING,
+            "NETVISWARP: client seat moved next to the host player: "
+            "(%.0f,%.0f,%.0f) -> (%.0f,%.0f,%.0f)",
+            (double)hp[0], (double)hp[1], (double)hp[2],
+            (double)to.f[0], (double)to.f[1], (double)to.f[2]);
+    }
+}
+
 /* GE_NETTRACE=<N>: one line per player every N in-stage frames.
  * wire = the server's seat id (the identity to compare across the two
  * processes -- never `local`). */
@@ -2812,6 +3073,7 @@ static void npTraceTick(void)
     s32 n = getPlayerCount();
 
     s_traceFrame++;
+    npVisWarpTick();
     npRspTick();
     if (s_traceN <= 0 || (s_traceFrame % (u32)s_traceN) != 0)
         return;
@@ -2856,6 +3118,25 @@ static void npTraceTick(void)
                 (double)p->speedforwards, (double)p->speedsideways,
                 (unsigned)p->players_cur_animation, (double)s_mirFwd[i], (double)s_mirK);
         }
+    }
+    /* D1070: the renderer's truth about the remote body (see npVisSample). */
+    if (n == 2 && g_playerPointers[1] && g_playerPointers[1]->prop) {
+        struct player *r = g_playerPointers[1];
+        sysLogPrintf(LOG_WARNING,
+            "NETVIS side=%c stage=%d f=%u frames=%u on=%u bodyok=%u now=%d "
+            "dist=%.0f mind=%.0f rflags=0x%02x rrm=%d rpos=%.0f,%.0f,%.0f "
+            "warp=%d facen=%u faceon=%u why=%u aimcos=%.2f view=%.2f,%.2f,%.2f lpos=%.0f,%.0f,%.0f vth=%.1f",
+            s_role == NP_ROLE_HOST ? 'H' : 'C', (int)g_StageNum,
+            (unsigned)s_traceFrame, (unsigned)s_visFrames, (unsigned)s_visOn,
+            (unsigned)s_visBodyOk, s_visNow, (double)s_visDist,
+            (double)s_visMinDist, (unsigned)r->prop->flags,
+            (int)(s8)r->prop->rooms[0],
+            (double)r->field_488.collision_position.f[0],
+            (double)r->field_488.collision_position.f[1],
+            (double)r->field_488.collision_position.f[2],
+            s_visWarp, (unsigned)s_faceN, (unsigned)s_faceOn, (unsigned)s_visWhy, (double)s_visAim, (double)s_visView[0], (double)s_visView[1], (double)s_visView[2],
+            (double)g_playerPointers[0]->field_488.pos.x, (double)g_playerPointers[0]->field_488.pos.y,
+            (double)g_playerPointers[0]->field_488.pos.z, (double)g_playerPointers[0]->vv_theta);
     }
 }
 
@@ -2903,6 +3184,62 @@ void netplaySeat1Sample(void *out)
          * CONT_NO_RESPONSE_ERROR, which would read as unplugged). */
         p->errno   = 0;
     }
+}
+
+/* D1070: the end-of-match flow, both roles, every frame in a stage.
+ *  - results reached: log once per stage (NET-RESULTS) with the synced kill
+ *    counts;
+ *  - the mirror seat is finished for the game's "all players finished -> title"
+ *    rule: on the client always (its mirror never presses; the host runs its
+ *    own press for the client seat), on the host only when the session is gone
+ *    (a seat with no human behind it);
+ *  - client-initiated end: the client's own pause-menu Exit runs
+ *    mpCalculateAwards locally; that is NOT the server's end -- the client
+ *    leaves the session (the host keeps playing, the seat goes neutral) and
+ *    finishes its own results screen -> title;
+ *  - NET-MENU: the in-stage -> title transition (both back at the front end). */
+static void npEndFlowTick(void)
+{
+    int inStage = npInStage() && g_StageNum != LEVELID_TITLE;
+    s32 n = getPlayerCount();
+
+    if (s_active)
+        s_endHadSession = 1;
+    if (inStage && !s_endPrevInStage) {
+        s_endApplied = 0;
+        s_endLogged = 0;
+    }
+    if (!inStage && s_endPrevInStage && s_endHadSession) {
+        sysLogPrintf(LOG_WARNING,
+            "NET-MENU side=%c back at the front end (left the stage; results %s)",
+            s_role == NP_ROLE_HOST ? 'H' : 'C', s_endLogged ? "shown" : "NOT shown");
+    }
+    s_endPrevInStage = inStage;
+    if (!inStage || !s_endHadSession || n != 2)
+        return;
+
+    if (s_active && s_role == NP_ROLE_CLIENT && !s_endApplied && g_gameOverFlag != 0) {
+        /* the local pause menu's Exit -> awards (not the server's end) */
+        s_endApplied = 1;
+        sysLogPrintf(LOG_WARNING,
+            "NET-CLIENT-QUIT side=C this side ended its own match -- leaving "
+            "the session (the host keeps playing; the seat for this player "
+            "goes neutral)");
+        netplayDeactivate("this side quit the match");
+    }
+    if (g_gameOverFlag != 0 && !s_endLogged) {
+        struct player_data *a = &g_playerPlayerData[0], *b = &g_playerPlayerData[1];
+        s_endLogged = 1;
+        s_endResultsFrame = s_demoFrame;
+        sysLogPrintf(LOG_WARNING,
+            "NET-RESULTS side=%c stage=%d gameover=%d kills seat0=%d seat1=%d "
+            "(local seat numbering)",
+            s_role == NP_ROLE_HOST ? 'H' : 'C', (int)g_StageNum,
+            (int)g_gameOverFlag, (int)a->kill_count, (int)b->kill_count);
+    }
+    if (g_gameOverFlag != 0 && g_playerPointers[1] &&
+        ((s_role == NP_ROLE_CLIENT) || !s_active))
+        g_playerPointers[1]->mpmenumode = MENU_FINISHED;
 }
 
 /* Per-frame maintenance (libultra.c, game thread, every frame): poll
@@ -2970,11 +3307,12 @@ void netplayFrameHook(void)
      * every frame -- the host's STAGE_END is the only end (a local end
      * racing the server's would desync the stage switch). */
     if (s_active && s_role == NP_ROLE_HOST && npInStage()) {
+        if (g_StageNum != LEVELID_TITLE)
+            npHostScores();   /* D1070: the final scores ride ahead of STAGE_END */
         npHostStageSync();
         if (g_StageNum != LEVELID_TITLE) {
             npKillTestTick();
             npRespTestTick();
-            npHostScores();
         }
     } else if (s_active && s_role == NP_ROLE_CLIENT && npInStage()) {
         g_MpTime = 0;
@@ -2991,7 +3329,9 @@ void netplayFrameHook(void)
         s_seamOn = 0;
     }
 
-    if (s_demoOn && s_active && npInStage())
+    npEndFlowTick();
+
+    if (s_demoOn && npInStage() && (s_active || s_endTest))
         npDemoTick();
 }
 
