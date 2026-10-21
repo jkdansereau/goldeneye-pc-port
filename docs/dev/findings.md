@@ -981,6 +981,7 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D1069 | **Co-op v1: own-player full-screen view, host-owned spawns, remote body walk animation** - the mirror body's anim select reads `speedforwards/speedsideways/speedtheta` (not `bondprevpos`), 0 on the client's neutral-input mirror seat: fed from the displacement-derived ground velocity via an inert GE_ONLINE hook; the client's pre-snap sim position was sent as POS at stage start (host rejected it): no POS until the host snap lands; local seat renders full-screen (1P viewport layout) and the remote seat's draw commands are dropped while it still simulates. `GE_NETTRACE` `spf/sps/anim/mirfwd/mirk`. |
 | D1070 | **Co-op v1: all-stage matrix, Cradle diagnosis, match-end flow** - `tools_pc/netplay_allstages.sh` runs a UI-started 2P session per MP stage and asserts the renderer's own ONSCREEN truth for the remote body (NETVIS trace, GE_NETVISWARP adjacency test), position agreement and zero rejects: 12/13 green, Caverns red on the client (snap lands on the lower floor); Cradle's "can't see them" is a 17.7k-unit spawn gap vs a 9500 fog plane, not a render bug. STAGE_END now drives the client into the game's own `mpCalculateAwards` results flow (inert `lvlManageMpGame` hook arm) instead of straight to title; a client-initiated Exit leaves the session. |
 | D1071 | **Co-op v1: Caverns client-side "remote body never drawn" RESOLVED - the host stands on a catwalk with no stan tile** - the GE_NETVISWARP adjacency test moved the CLIENT's seat up next to the host, but on Caverns the host's demo walks it onto an object-collision-only catwalk (no stan tile; its own current_tile_ptr is a stale lower cliff ledge), so the teleported client seat finds no supporting tile at catwalk height and falls to the phantom lower-floor plane (~436 units below the host's body, different room) -> the host's body is room-culled for the client (why=1). Inverted the warp: anchor on the CLIENT's seat (a real stan floor - it is standing there) and move the HOST's body (the one the client must draw) 80-220 units next to it; the client's remote-seat sync force-snaps on a >512 per-axis delta so the cross-floor teleport lands immediately. Full `## D1071` entry at file tail. | RESOLVED 2026-10-21 (branch fix/coop-caverns): full 13-stage matrix 13/13 PASS, Caverns visible=271:271/271:271, no regressions |
+| D1072 | **RULE-2-SIGNOFF: co-op GAME MODE fenced `src/game` amendment (H1-H6)** - under `#ifdef GE_ONLINE`, only while a co-op stage is loaded: solo setup for a 2P co-op load (H1/H2), MP match limits/awards off (H3), campaign AI/BG scripts/object sim on the host sim-owner pass only, never on the client (H4/H5, the "fulltick"), mission end routes both players to the solo report with the host statuses (H6, built in C4). Full `## D1072` entry at file tail. | GRANTED 2026-10-21 (maintainer); code not yet written (C1 brief) |
 | D630 | **HD-pack stutter in Dam: `import_texture` fetched (and, if evicted, re-decoded) the pack PNG *before* the GL texture-cache lookup, so a texture still resident on the GPU was re-decoded on every import after its CPU copy was evicted - 130 decodes of ~47 files, 82 evictions, worst frame 3.5 s** - ROADMAP #100; `port/src/texpack.c`, `port/include/texpack.h`, `port/fast3d/gfx_pc.cpp`; full `## D630` entry at file tail | FIXED 2026-10-10 (`feat/texpack-perf`): key-only `texpackLookup` before the cache lookup, pixels fetched on a miss; per-file LRU over the 512 MiB budget replaces the 128-slot FIFO; decode-side cap `GE_TEXPACK_MAXDIM` (default 2048, 2x2 alpha-weighted box halving). plus a quadratic IDAT realloc in `pngread.c`, an offline cap (`tools_pc/texpack/pack_cap.py`, `gehd_build.py --maxdim`), and the D615 Fix-1 CI check testing only palette entries the texels use (11 opaque Dam textures incl. the spawn gate had fallen back to vanilla). Dam spawn, 900 frames: 37 decodes, 0 evictions, 0 vanilla fallbacks, worst file 97 ms, worst frame 0.6 s (was 860 ms / 3.5 s). Async/pre-warm decode only if play still hitches |
 | D631 | **HD-pack picture join: the pack art is a repaint at a shifted tile phase (and often featureless grunge), so pixel-aligned NCC finds the exact-CRC answer only 42 % of the time; circular-shift NCC on grey + gradients plus colour statistics reaches 62 % over all ROM textures, 68-79 % level-scoped, and a calibrated pre-select tier is ~97 % right** - ROADMAP #100; `tools_pc/texpack/pack_match.py` (run / apply / calibrate); full `## D631` entry at file tail | BUILT 2026-10-10 (`feat/texpack-perf`): per-level questionnaire with confident matches pre-selected, answer code -> join rows + capped pack PNGs + labels file, `calibrate` refits on all labels. Whole pack: 195 cards (23 pre-selected) in 51 s. Tooling merged from the stale `feature/texpack` worktree (decode-fixed renderer, 125/125 renders pixel-identical) |
 | D634 | **Title-screen attract demo plays 2-3x too fast: a replay feeds each frame's *recorded* tick count (2-3 on the N64) into `updateFrameCounters`, but nothing holds the frame that long on the PC - on the console the drawing time did** - `src/game/frametiming.c` (#ifdef PORT, D155 timing-compensation class), `port/src/libultra.c`; full `## D634` entry at file tail | FIX BUILT 2026-10-10, re-applied onto `main` 2026-10-18 (Rule 2 approved, D155 class); maintainer check vs 1964 owed |
@@ -25238,3 +25239,57 @@ Fixed to `!= 0` (test the failure code) with a comment stating the convention. V
 **Fix.** Invert the warp (`port/src/net/netplay.c` `npVisWarpTick`). Anchor on the **client's** seat (a real stan floor -- it is standing there, client-authoritative) and move the **host's** body (the one the client must draw) 80-220 units next to it, on the client's own tile. Both then share the client's room and floor, so the client renders the host's body. The client's remote-seat sync force-snaps on a >512 per-axis delta, so the cross-floor teleport lands immediately (no lerp lag). The same-tile candidate still height-checks (a slope is not the same height), and the floor-proximity tolerance is now 30 against the anchor's floor instead of the original 250 against the host's collision y (the 250/110-capable offset is what let the original warp accept the ledge 167 below the catwalk).
 
 **Verified.** Full 13-stage matrix 13/13 PASS, no regressions: Caverns `visible=271:271/271:271 agree=74/41 rejects=0 rc=0/0`, `ALLSTAGES_PASS=1` (the other 12 unchanged and green). `netplay.c` references no region macro (gated by `GE_ONLINE`/`PORT` only), so the successful full ntsc compile proves it parses under all three `REGION_DEFS` sets. Confidence: high (root cause confirmed by probe; fix confirmed by the full matrix).
+
+## D1072: RULE-2-SIGNOFF -- co-op GAME MODE fenced `src/game` amendment (solo setup at 2P, MP limits off, host-only "fulltick" AI, co-op mission end)
+
+**Status:** GRANTED 2026-10-21 (maintainer: "I sign", plan text as written). No code is written yet. The resulting diffs will be appended here as milestones C1 (H1-H5) and C4 (H6) land. The grant covers only the named amendment, and every `src/game` edit under it cites this entry. It extends D1054; it does not replace it. Design record: the local plan `dev/notes/NETPLAY-COOP-GAME-MODE-PLAN.md`.
+
+**The request (as stated, `docs/dev-process.md` §7).**
+
+1. **Scope: six named hook sites, all under `#ifdef GE_ONLINE`, active only while a co-op session's stage is loaded (`netCoopActive()`, port-owned).**
+   - **H1** `src/game/prop.c:1326`: the setup-file name appends `mp_` on `getPlayerCount() >= 2`. A 2P co-op load of a solo stage takes the solo `U<setup>` instead. This is the D1058/D988 degrade: the ROM ships no MP setup for solo stages.
+   - **H2** `src/game/prop.c`: the setup-load `getPlayerCount() >= 2` branches take their retail 1P arm on a co-op solo load. Known sites:
+     - the RESPAWN flag (~170/850);
+     - the per-N-player skip mask (~1679);
+     - the ammo crate indexing the MP weapon set with `-1` (1838, a probable OOB read and write).
+
+     The implementing worker enumerates the full list.
+   - **H3** `src/game/lv.c` `lvlManageMpGame` (~1204-1388): the MP time/kill limits, the "one minute left" warning and awards do not apply. A port-side zeroing of `g_MpTime`/`g_MpPoint` is preferred if it stops every end path.
+   - **H4/H5** `src/game/chraction.c` `chrlvActionTick` (`ai()` + the action switch, ~9626-9647), `src/game/chrprop.c` `chrlvAllChrTick` (stage-global BG scripts, ~1738), and `src/game/propobj.c` `objTick` (`ai()` ~5531/5737, `isSimOwner` 4481):
+     - campaign AI, BG scripts and object sim run only on the host's shuffled-position-0 pass ("fulltick"), and never on the client;
+     - player bodies (`PROP_TYPE_VIEWER`) are exempt;
+     - animation/render prep keep running.
+   - **H6** (built in milestone C4):
+     - `src/game/bondview2.c:9489`: the objective-status cache refreshes from the host's statuses (retail refreshes at 1P only);
+     - `src/game/front.c:8956`: `MENU_RUN_STAGE` routes a co-op end to the solo mission report, not MP options;
+     - the solo end paths (death/exit/abort) are co-op aware.
+2. **Why it cannot live in `port/` alone.** These are game-thread control-flow branches:
+   - setup selection;
+   - the per-viewport prop/AI tick (`propsTick` runs inside lv.c's per-player render loop, lv.c:868-902, so at 2P every guard's AI ticks twice per frame; retail only guards objects, via `isSimOwner`);
+   - the MP match manager;
+   - the front-end menu router.
+
+   None of them has a port seam. It does not qualify as ABI/layout: nothing is a pointer-width or struct-layout misread.
+3. **Not a divergence fix.** As with D1054, this is a build-variant fence for a new mode (online campaign co-op), not a correction of retail behavior. With `GE_ONLINE` undefined the faithful build is provably byte-identical, through:
+   - three-region builds;
+   - golden frames;
+   - zero `netCoop*`/`nethash*`/`netplay*` symbols in the faithful exe.
+
+   With `GE_ONLINE` defined but outside a co-op stage the hooks are inert: the MP 13-stage matrix must stay 13/13.
+4. **Precedent.** GoldenEye 007 Plus (design reference only, no license; recon §2.1) runs co-op as an MP scenario playing the solo mission list, with the same "fulltick" rule (shared sim on the first player pass only). That rule is PD's, and retail GE already applies it to objects (`isSimOwner`).
+
+**Constraints carried.**
+- No retail ABI or `ChrRecord` layout change.
+- No new enum value in `src/bondconstants.h`: the mode is a port-owned predicate, not `SCENARIO_COOP`.
+- Every `#else` arm is textually retail.
+- A behavior change outside H1-H6 needs its own request.
+
+**Decisions recorded with the grant (2026-10-21, maintainer):**
+- **Stage list:**
+  - v1 starts on Bunker 1 (9);
+  - excluded from v1: Silo, Streets, Statue, Train, Cradle, Aztec, Egypt.
+- **Campaign respawn:** at the authored pad nearest the living teammate, ≥100 units away (port-side, host-decided). Level start applies only when no teammate is alive.
+- **Cutscenes:**
+  - skipping is acceptable for the prototype;
+  - the maintainer notes GE has no mid-level scripted cutscenes;
+  - **longer term (after the prototype): both players watch the intro/exit cutscenes, synced**, if feasible.

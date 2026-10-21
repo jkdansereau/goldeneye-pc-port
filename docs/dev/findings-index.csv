@@ -578,6 +578,7 @@ D1068,?,Co-op v1 death/respawn sync:,
 D1069,?,"Co-op v1: own-player full-screen view, host-owned spawns, remote body walk animation - the mirror body's anim select reads speedforwards/speedsideways/speedthe…",
 D1070,?,"Co-op v1: all-stage matrix, Cradle diagnosis, match-end flow - tools_pc/netplay_allstages.sh runs a UI-started 2P session per MP stage and asserts the renderer…",
 D1071,RESOLVED,"Co-op v1: Caverns client-side ""remote body never drawn"" RESOLVED - the host stands on a catwalk with no stan tile - the GE_NETVISWARP adjacency test moved the…",RESOLVED 2026-10-21 (branch fix/coop-caverns):
+D1072,?,"RULE-2-SIGNOFF: co-op GAME MODE fenced src/game amendment (H1-H6) - under #ifdef GE_ONLINE, only while a co-op stage is loaded:",GRANTED 2026-10-21 (maintainer); code not yet written (C1 brief)
 D630,FIXED,HD-pack stutter in Dam:,FIXED 2026-10-10 (feat/texpack-perf):
 D631,FIXED,HD-pack picture join:,BUILT 2026-10-10 (feat/texpack-perf):
 D634,OPEN,Title-screen attract demo plays 2-3x too fast:,"FIX BUILT 2026-10-10, re-applied onto main 2026-10-18 (Rule 2 approved, D155 class); maintainer check vs 1964 owed"
