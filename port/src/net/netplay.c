@@ -241,6 +241,19 @@ static s32  s_killTestFrame = -1;    /* GE_NETKILLTEST=<in-stage frame> (host ha
 static u32  s_killTestTick = 0;
 static int  s_killTestDone = 0;
 
+/* D1068: GE_NETRESPTEST=<in-stage frame> (host harness, inert unless set):
+ * the repeated death/respawn script (host kills the client seat, the
+ * client seat kills the host seat, x3 each) with an automatic respawn
+ * press (A held on a dead local seat, both sides -- the host's seat 1
+ * gets it over the wire like a real press). GE_NETTRACE or this flag
+ * turns the RSP-* per-player transition/periodic lines on. */
+static s32  s_respTestFrame = -1;
+static u32  s_respTestTick = 0;
+static int  s_respStep = 0;          /* 0..11 = kills issued, 12 = done */
+static u32  s_respWait = 0;
+static int  s_respOn = 0;            /* RSP-* logging on */
+static int  s_respPress = 0;         /* auto respawn press on */
+
 /* GE_NETSAN=1: malformed-float injection (the D1056 gate B): the client
  * sends two bad MOVEs (an out-of-range float, then NaN) plus one good
  * MOVE with a marker camera (123.456 degrees — the host logs it as
@@ -427,6 +440,11 @@ static void npSessionInit(int isHost, const char *uiName)
         if (s_traceN < 0) s_traceN = 0;
         sysLogPrintf(LOG_NOTE, "netplay: GE_NETAUTH=%d GE_NETTRACE=%d",
                      s_netauth, s_traceN);
+        {
+            const char *rt = getenv("GE_NETRESPTEST");
+            s_respPress = (rt && rt[0]) ? 1 : 0;
+            s_respOn = (s_traceN > 0 || s_respPress) ? 1 : 0;
+        }
     }
     s_sanNameOn = npEnvFlag("GE_NETSAN_NAME");
 
@@ -460,6 +478,19 @@ static void npSessionInit(int isHost, const char *uiName)
         }
         sysLogPrintf(LOG_NOTE, "netplay: local display name '%s'",
                      s_localName);
+    }
+
+    /* D1068: the repeated death/respawn harness (host drives the kills). */
+    if (isHost) {
+        const char *rt = getenv("GE_NETRESPTEST");
+        if (rt && rt[0]) {
+            s_respTestFrame = (s32)strtol(rt, NULL, 0);
+            if (s_respTestFrame < 1)
+                s_respTestFrame = 400;
+            s_respTestTick = 0;
+            s_respStep = 0;
+            s_respWait = 0;
+        }
     }
 
     /* D1067: the kill-sync harness (host only). */
@@ -1130,6 +1161,15 @@ void netplayRespawnRequest(void)
 
     if (!s_active || s_role != NP_ROLE_CLIENT)
         return;
+    /* D1068: the death screen calls this every frame the button is held;
+     * one request per ~0.5 s (the server's event lands in a few ticks). */
+    {
+        static u32 s_lastReqMs = 0;
+        u32 now = (u32)enet_time_get();
+        if (s_lastReqMs != 0 && (u32)(now - s_lastReqMs) < 500u)
+            return;
+        s_lastReqMs = now;
+    }
 
     m = netMsgEncode(buf, sizeof(buf), NET_MSG_RESPAWN_REQ, NULL, 0);
     if (m == 0) {
@@ -1218,9 +1258,15 @@ int netplayClientSuppressLocalDamage(void)
 }
 
 extern void bondviewKillCurrentPlayer(void);
-/* Client: STATE frames left in which a DEAD echo for the local seat is
- * ignored after a mirrored respawn (see npClientApplyState). */
-static int s_localRespawnGrace = 0;
+/* Client, per LOCAL seat: after a mirrored respawn, DEAD echoes in the
+ * STATE record are stale (STATE is unreliable and read ~2 seqs behind the
+ * latest; RESPAWN_EVT is reliable -- they do not order across channels).
+ * The grace counts the frames to keep ignoring DEAD and ends early the
+ * moment the record shows the seat alive (D1068: the mirror had no grace,
+ * so a stale DEAD echo re-killed the host's respawned player on the
+ * client and, being additive-only, nothing ever cleared it). */
+#define NP_RESPAWN_GRACE 90
+static int s_respGrace[NET_PLAYER_CAPACITY];
 
 /* Server -> peers: "player <playerIndex> is on a new life". Called by
  * the server after respawning the player locally (the remote seat via
@@ -1248,6 +1294,7 @@ void netplayServerEmitRespawnEvent(s32 playerIndex)
         return;
     }
     netServerSendRaw(NET_CHANNEL_RELIABLE, buf, (u32)m);
+    sysLogPrintf(LOG_NOTE, "NET: server emitted RESPAWN_EVT for player %d", (int)playerIndex);
 }
 
 /* Client: the server set player <idx> on a new life; mirror it.
@@ -1289,12 +1336,12 @@ void netplayClientOnRespawnEvent(const u8 *payload, u16 payloadLen)
     set_cur_player(idx);
     mp_respawn_handler();
     set_cur_player(saved);
-    if (idx == 0) {
-        s_localRespawnGrace = 30;   /* ~0.5 s of stale DEAD echoes */
+    s_respGrace[idx] = NP_RESPAWN_GRACE;   /* stale DEAD echoes (either seat) */
+    if (idx == 0)
         s_ownSnap = 1;              /* GE_NETAUTH: take the server's spawn pad */
-    }
 
-    sysLogPrintf(LOG_NOTE, "NET: mirrored respawn event for player %d", (int)idx);
+    sysLogPrintf(LOG_NOTE, "NET: mirrored respawn event for player %d (wire %d)",
+                 (int)idx, (int)payload[0]);
 }
 
 /* ------------------------------------------------------------------ */
@@ -1879,6 +1926,16 @@ static int npFindTarget(int id, struct npState *out)
  * same bytes the local input path wrote — architecture note §3); seat 1
  * = the sanitized remote move (host) or neutral (client / inert);
  * seats 2-3 = absent. */
+/* D1068: GE_NETRESPTEST auto respawn press: A held while the local seat
+ * is on the death screen (the game's own 0xB000 respawn read). */
+static u16 npRespPress(void)
+{
+    struct player *p = g_playerPointers[0];
+    if (!s_respPress || !p || !p->prop || !p->bonddead)
+        return 0;
+    return 0x8000;
+}
+
 static void npFillSample(struct contsample *s)
 {
     OSContPad mirror[MAXCONTROLLERS];
@@ -1887,6 +1944,7 @@ static void npFillSample(struct contsample *s)
     osContMirrorSampleGet(mirror);
     s->pads[0] = mirror[0];
     s->pads[0].errno = 0;
+    s->pads[0].button |= npRespPress();
     if (remoteLive) {
         s->pads[1].button  = s_remote.button;
         s->pads[1].stick_x = s_remote.stickX;
@@ -2067,6 +2125,7 @@ static void npClientApplyState(void)
         struct player *p;
         coord3d *cp;
         int local = (i == 0);
+        int grace;
 
         s32 w = npClientSeatFromWire(i);   /* the server's id for local seat i */
 
@@ -2076,6 +2135,18 @@ static void npClientApplyState(void)
         if (!p || !p->prop)
             continue;
         cp = &p->field_488.collision_position;
+
+        /* D1068: the post-respawn grace (both seats): DEAD in the record is
+         * stale until a STATE sample shows the seat alive. */
+        grace = 0;
+        if (s_respGrace[i] > 0) {
+            if (t.flags & NET_STATE_DEAD) {
+                s_respGrace[i]--;
+                grace = 1;
+            } else {
+                s_respGrace[i] = 0;
+            }
+        }
 
         /* Position: snap on a large delta (respawn, room teleport, the
          * first sample after a long silence), else advance 1/3 of the
@@ -2167,10 +2238,22 @@ static void npClientApplyState(void)
              * Death is additive wherever applied (the server can add
              * it; clearing it is the P3 respawn ucmd -- a stale "alive"
              * echo must not resurrect a player on the death screen). */
-            p->bondhealth = t.health;
+            if (!grace)
+                p->bondhealth = t.health;
             p->crouchpos = (t.flags & NET_STATE_CROUCH) ? CROUCH_SQUAT : CROUCH_STAND;
-            if (t.flags & NET_STATE_DEAD)
-                p->bonddead = 1;
+            /* D1068: the mirror dies through the game's own kill path
+             * (death anim, previous_collision_info, weapons off, the
+             * lifetime books) under set_cur_player -- the same way the
+             * local seat does -- not a bare bonddead=1. Edge only: the
+             * death sequence advances bonddead 1 -> 2 itself, and a
+             * level write every frame would reset it. */
+            if ((t.flags & NET_STATE_DEAD) && !grace && !p->bonddead) {
+                s32 saved = get_cur_playernum();
+                set_cur_player(i);
+                bondviewKillCurrentPlayer();
+                set_cur_player(saved);
+                sysLogPrintf(LOG_NOTE, "NET: server killed the mirrored player (seat %d)", (int)i);
+            }
         } else {
             /* The client's OWN player: damage and death are server-side
              * (the host's sim of the remote seat takes the hits), so the
@@ -2181,9 +2264,7 @@ static void npClientApplyState(void)
              * goes to the server) -- unless a respawn just landed: STATE
              * (unreliable) and RESPAWN_EVT (reliable) do not order across
              * channels, so a pre-respawn DEAD echo can arrive after it. */
-            if (s_localRespawnGrace > 0)
-                s_localRespawnGrace--;
-            else if (!p->bonddead) {
+            if (!grace && !p->bonddead) {
                 if (t.health < p->bondhealth)
                     p->bondhealth = t.health;
                 if ((t.flags & NET_STATE_DEAD) || p->bondhealth <= 0.0f) {
@@ -2206,6 +2287,7 @@ static void npClientSendMove(void)
     if (s_role != NP_ROLE_CLIENT || !npInStage())
         return;
     inputNetLocalSampleGet(&cap);
+    cap.button |= npRespPress();
     {
         struct player *me = g_playerPointers[0];
         if (me && me->prop) {
@@ -2476,6 +2558,136 @@ static void npDemoTick(void)
     }
 }
 
+/* D1068: per-player death/respawn state, one greppable RSP-* line per
+ * transition and every 60 in-stage frames (GE_NETTRACE / GE_NETRESPTEST).
+ * wire = the server's seat id (compare across the two processes); the
+ * body-visibility fields are the ones the renderer and the MP player tick
+ * gate a player body on (bodyModel + prop->chr + PROPFLAG_ENABLED + a
+ * registered room; ONSCREEN is a per-view result, logged only). */
+static int  s_rspPrevDead[NET_PLAYER_CAPACITY];
+static int  s_rspPrevInit = 0;
+static u32  s_rspSince[NET_PLAYER_CAPACITY];   /* frames in the current alive/dead state */
+static u32  s_rspDeaths[NET_PLAYER_CAPACITY];
+static u32  s_rspRespawns[NET_PLAYER_CAPACITY];
+static u32  s_rspFails = 0;
+
+static int npBodyOk(const struct player *p)
+{
+    if (!p || !p->prop)
+        return 0;
+    return p->bodyModel != NULL && p->prop->chr != NULL &&
+           (p->prop->flags & PROPFLAG_ENABLED) != 0 && p->prop->rooms[0] != 0xFF;
+}
+
+static void npRspLine(const char *tag, s32 i, s32 wire, const struct player *p)
+{
+    sysLogPrintf(LOG_WARNING,
+        "RSP-%s side=%c wire=%d local=%d f=%u dead=%d hp=%.1f cam=%d dfin=%d rfin=%d "
+        "newdie=%d body=%d chr=%d flags=0x%02x room=%d anim=%d since=%u deaths=%u respawns=%u",
+        tag, s_role == NP_ROLE_HOST ? 'H' : 'C', (int)wire, (int)i,
+        (unsigned)s_traceFrame, (int)p->bonddead, (double)p->bondhealth,
+        (int)p->cameramode, (int)p->deathanimfinished, (int)p->redbloodfinished,
+        (int)p->startnewbonddie, p->bodyModel != NULL, p->prop->chr != NULL,
+        (unsigned)p->prop->flags, (int)(s8)p->prop->rooms[0],
+        (p->bodyModel != NULL && p->bodyModel->anim != NULL),
+        (unsigned)s_rspSince[i], (unsigned)s_rspDeaths[wire & 1], (unsigned)s_rspRespawns[wire & 1]);
+}
+
+static void npRspTick(void)
+{
+    s32 n = getPlayerCount();
+
+    if (!s_respOn || n < 1 || n > NET_PLAYER_CAPACITY)
+        return;
+    if (!s_rspPrevInit) {
+        for (s32 i = 0; i < NET_PLAYER_CAPACITY; i++) {
+            s_rspPrevDead[i] = 0;
+            s_rspSince[i] = 0;
+            s_rspDeaths[i] = 0;
+            s_rspRespawns[i] = 0;
+        }
+        s_rspFails = 0;
+        s_rspPrevInit = 1;
+    }
+    for (s32 i = 0; i < n; i++) {
+        struct player *p = g_playerPointers[i];
+        s32 wire = (s_role == NP_ROLE_HOST) ? i : npClientSeatFromWire(i);
+        int dead;
+        if (!p || !p->prop)
+            continue;
+        dead = p->bonddead != 0;
+        s_rspSince[i]++;
+        if (dead != s_rspPrevDead[i]) {
+            if (dead) s_rspDeaths[wire & 1]++; else s_rspRespawns[wire & 1]++;
+            s_rspSince[i] = 0;
+            npRspLine(dead ? "DEATH" : "RESPAWN", i, wire, p);
+            s_rspPrevDead[i] = dead;
+        }
+        if ((s_traceFrame % 60u) == 0)
+            npRspLine("STATE", i, wire, p);
+        /* the invariant: a player alive for >120 frames has a visible,
+         * registered body (and, on the client, agrees with the server
+         * record's alive/dead flag). */
+        if (!dead && s_rspSince[i] == 121 && s_traceFrame > 200) {
+            if (!npBodyOk(p)) {
+                s_rspFails++;
+                npRspLine("FAIL-BODY", i, wire, p);
+            }
+        }
+        if (s_role == NP_ROLE_CLIENT && s_rspSince[i] == 241 && s_traceFrame > 300) {
+            struct npState t;
+            if (s_have[wire] && npFindTarget(wire, &t) &&
+                ((t.flags & NET_STATE_DEAD) != 0) != dead) {
+                s_rspFails++;
+                npRspLine("FAIL-DEADMISMATCH", i, wire, p);
+            }
+        }
+    }
+}
+
+/* GE_NETRESPTEST (host): 12 scripted kills alternating the victim -- the
+ * host's player kills the client seat (even steps), the client seat kills
+ * the host's player (odd steps). Each kill goes through the game's own
+ * record_damage_kills; the next one is issued 240 frames after the
+ * victim is alive again (the respawn is the auto press). */
+static void npRespTestTick(void)
+{
+    s32 victim, killer;
+    struct player *vp;
+
+    if (s_respTestFrame < 0 || s_respStep >= 12 || getPlayerCount() < 2)
+        return;
+    s_respTestTick++;
+    if (s_respTestTick < (u32)s_respTestFrame)
+        return;
+    victim = (s_respStep & 1) ? 0 : 1;
+    killer = victim ^ 1;
+    vp = g_playerPointers[victim];
+    if (!vp || !vp->prop)
+        return;
+    if (s_respWait > 0) {           /* waiting for the victim's respawn */
+        if (!vp->bonddead) {
+            if (++s_respWait > 240) {
+                s_respWait = 0;
+                s_respStep++;
+            }
+        }
+        return;
+    }
+    if (vp->bonddead)
+        return;
+    {
+        s32 saved = get_cur_playernum();
+        set_cur_player(victim);
+        record_damage_kills(100000.0f, 0.0f, 1.0f, killer, 1);
+        set_cur_player(saved);
+    }
+    sysLogPrintf(LOG_WARNING,
+        "RSP-KILL step=%d victim_wire=%d killer_wire=%d f=%u",
+        s_respStep, (int)victim, (int)killer, (unsigned)s_traceFrame);
+    s_respWait = 1;
+}
+
 /* GE_NETTRACE=<N>: one line per player every N in-stage frames.
  * wire = the server's seat id (the identity to compare across the two
  * processes -- never `local`). */
@@ -2484,6 +2696,7 @@ static void npTraceTick(void)
     s32 n = getPlayerCount();
 
     s_traceFrame++;
+    npRspTick();
     if (s_traceN <= 0 || (s_traceFrame % (u32)s_traceN) != 0)
         return;
     if (n < 1 || n > NET_PLAYER_CAPACITY)
@@ -2590,6 +2803,9 @@ void netplayFrameHook(void)
          * client takes the server's spawn pad (the pad choice is indexed by
          * local seat, so the two sides start the seats on swapped pads). */
         s_traceFrame = 0;
+        s_rspPrevInit = 0;
+        for (int k = 0; k < NET_PLAYER_CAPACITY; k++)
+            s_respGrace[k] = 0;
         s_moveRxCount = 0;
         s_authHave = 0;
         s_authAge = 9999;
@@ -2636,6 +2852,7 @@ void netplayFrameHook(void)
         npHostStageSync();
         if (g_StageNum != LEVELID_TITLE) {
             npKillTestTick();
+            npRespTestTick();
             npHostScores();
         }
     } else if (s_active && s_role == NP_ROLE_CLIENT && npInStage()) {
