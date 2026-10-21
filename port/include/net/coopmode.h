@@ -1,0 +1,73 @@
+#ifndef PORT_NET_COOPMODE_H
+#define PORT_NET_COOPMODE_H
+
+/*
+ * D1072/D1073: the co-op GAME MODE predicate (campaign co-op over the
+ * client/server session). Co-op = GAMEMODE_MULTI + this port-owned
+ * predicate; no new enum value, no game struct field (all state here is
+ * port-allocated). Called from fenced #ifdef GE_ONLINE hunks in src/game
+ * (prop.c, lv.c, chraction.c, chrprop.c, propobj.c, chr.c); the faithful
+ * build compiles no call to it and does not link this module (SRC_NET).
+ *
+ * Entry (v1 dev gate): the host sets GE_NETCOOP=<stage id>
+ * [GE_NETCOOPDIFF=0..3]; the client follows the host's STAGE_START, which
+ * carries [mode u8][difficulty u8].
+ */
+
+#include <PR/ultratypes.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* Host: read GE_NETCOOP / GE_NETCOOPDIFF (idempotent). Client: set from
+ * the host's STAGE_START before the stage load. */
+void netCoopHostInit(void);
+void netCoopClientSet(int mode, int difficulty);
+void netCoopReset(void);
+
+/* A co-op session is requested (host env / client message) -- true before
+ * the stage load too; the launch path keys on this. */
+int  netCoopRequested(void);
+int  netCoopDifficulty(void);
+/* The stage the host asked for (-1 if none). */
+int  netCoopHostStage(void);
+
+/* True while a co-op session's stage is loaded (host and client): requested
+ * AND a 2-player GAMEMODE_MULTI stage that is not the title. */
+int  netCoopActive(void);
+
+/* True when netCoopActive() and the stage is a solo (non-MP-table) stage:
+ * steers the setup name and the setup-load count>=2 branches to the 1P arm. */
+int  netCoopSoloSetup(void);
+
+/* True on the host's shuffled-position-0 pass; never on the client. The
+ * single predicate for "run campaign AI / object sim now". */
+int  netCoopSimOwner(void);
+
+/* Host only, no pass condition: the once-per-frame BG-script owner
+ * (chrpropTick is called outside the viewport loop). */
+int  netCoopSimOwnerFrame(void);
+
+/* True on the shuffled-position-0 pass on either role: the once-per-frame
+ * chr animation advance. */
+int  netCoopAnimPass(void);
+
+/* GE_NETCOOPPROBE: per-frame COOPTICK log. The hooks bump the counters;
+ * the frame line is printed from netplay's per-frame tick.
+ *   ai        ai() calls from live chrs (chrlvActionTick, not the BG pass)
+ *   bgai      ai() calls from the BG-script pass (chrlvAllChrTick)
+ *   chrs      live-chr sim ticks that passed the owner gate and ran
+ *   anim_adv  chrTick calls that advanced animation (tickamount > 0)
+ *   ct        all chrTick calls on non-viewer chrs (every viewport pass) */
+void netCoopProbeAi(int bg);
+void netCoopProbeChrSim(void);
+void netCoopProbeAnim(void);
+void netCoopProbeChrTick(void);
+void netCoopProbeFrame(void);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

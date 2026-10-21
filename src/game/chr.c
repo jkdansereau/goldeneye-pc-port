@@ -34,6 +34,7 @@
 #ifdef GE_ONLINE
 #include "bondview.h"    /* getCurrentPlayerProp (the hearing-path noiser) */
 #include <net/coopai.h>  /* D1061 (D1054 piece 3): the AI target sidecar */
+#include <net/coopmode.h> /* D1072 H4: co-op anim pass */
 #endif
 
 #include "model.h"
@@ -2510,6 +2511,25 @@ s32 chrTick(PropRecord *prop)
     model = chr->model;
     headVisible = 1;
     tickamount = g_ClockTimer;
+#ifdef GE_ONLINE
+    /* D1072 H4: chrTick runs once per viewport pass; at 2P a chr's animation
+     * would advance twice per frame. Advance it on the shuffled-position-0
+     * pass only (the 007 Plus tickamount = 0 shape); the matrix and render
+     * prep still run every pass. Player bodies are exempt. */
+    if (netCoopActive() && prop->type != PROP_TYPE_VIEWER)
+    {
+        netCoopProbeChrTick();
+
+        if (!netCoopAnimPass())
+        {
+            tickamount = 0;
+        }
+        else if (tickamount > 0)
+        {
+            netCoopProbeAnim();
+        }
+    }
+#endif
 
 #ifdef PORT
     d193aSample(chr, model);

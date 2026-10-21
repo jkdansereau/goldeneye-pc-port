@@ -36,6 +36,7 @@
 
 #ifdef GE_ONLINE
 #include <net/coopai.h>   /* D1061 (D1054 piece 3): the AI target sidecar */
+#include <net/coopmode.h>  /* D1072 H4: the co-op sim-owner predicate */
 #endif
 
 /* D119: many sites below pun weapons_held[]->chr (really a WeaponObjRecord*)
@@ -9620,6 +9621,25 @@ void chrlvTickPatrol(ChrRecord *self)
 }
 
 
+#ifdef GE_ONLINE
+/* D1072 H4: set by chrlvAllChrTick around its loop. The BG pass runs once per
+ * frame outside the viewport loop, so its owner test cannot use the
+ * (indeterminate) current player. */
+static s32 sCoopBgPass = 0;
+
+/* D1072 H4: while a co-op stage is loaded, campaign AI and the action switch
+ * run only on the host's sim-owner pass (never on the client). Player bodies
+ * (PROP_TYPE_VIEWER) are exempt. */
+static s32 coopChrSimBlocked(ChrRecord *self)
+{
+    if (!netCoopActive())
+        return 0;
+    if (self->prop != NULL && self->prop->type == PROP_TYPE_VIEWER)
+        return 0;
+    return !(sCoopBgPass ? netCoopSimOwnerFrame() : netCoopSimOwner());
+}
+#endif
+
 /**
  * Address 0x7F0326BC.
 */
@@ -9634,6 +9654,23 @@ void chrlvActionTick(ChrRecord *self)
             self->sleep = 0;
         }
 
+#ifdef GE_ONLINE
+        s32 coopViewer;
+
+        /* D1072 H4: non-owner pass / client: no timers, no ai(), no action switch */
+        if (coopChrSimBlocked(self))
+        {
+            return;
+        }
+
+        coopViewer = (self->prop != NULL && self->prop->type == PROP_TYPE_VIEWER);
+
+        if (!sCoopBgPass && !coopViewer)
+        {
+            netCoopProbeChrSim();
+        }
+#endif
+
         if ((self->hidden & CHRHIDDEN_TIMER_ACTIVE) != 0)
         {
             self->timer60 += g_ClockTimer;
@@ -9645,6 +9682,12 @@ void chrlvActionTick(ChrRecord *self)
         {
             self->sleep = 0;
             ai(self, PROP_TYPE_CHR);
+#ifdef GE_ONLINE
+            if (!coopViewer)
+            {
+                netCoopProbeAi(sCoopBgPass); /* D1072 H4: GE_NETCOOPPROBE */
+            }
+#endif
 
             switch (self->actiontype)
             {
@@ -9738,10 +9781,16 @@ void chrlvAllChrTick(void)
 
     max = get_numguards();
 
+#ifdef GE_ONLINE
+    sCoopBgPass = 1; /* D1072 H4: BG scripts run on the host once per frame, never on the client */
+#endif
     for (i=0; i<g_ActiveChrsCount; i++)
     {
         chrlvActionTick(&g_ActiveChrs[i]);
     }
+#ifdef GE_ONLINE
+    sCoopBgPass = 0;
+#endif
 
     g_SeenBondRecentlyGuardCount = 0;
 

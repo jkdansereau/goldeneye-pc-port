@@ -5,7 +5,7 @@
  * docs/dev/findings.md D1055) drives everything here. P0 scope: host/client
  * init on a single game-side thread boundary, two channels (0 reliable
  * control / 1 unreliable data), LAN connect by typed address, a
- * connectionless presence query (own magic GECQP01\x01, NOT port-net's
+ * connectionless presence query (own magic GECQP01\x02, NOT port-net's
  * PDQM\x01), and the connect handshake carrying the full file-level ROM
  * identity (region + ROM file name + size + sha256). Mismatch = refuse at
  * connect with a human-readable reason; the peer sees the reason string.
@@ -121,7 +121,7 @@ static int netMsgParse(const u8 *p, size_t n, u16 *kind, u16 *payloadLen,
     }
     if (memcmp(p, NET_MAGIC, NET_MAGIC_LEN) != 0) {
         sysLogPrintf(LOG_WARNING,
-            "NET: dropping peer message: bad magic (expected GECQP01\\x01; "
+            "NET: dropping peer message: bad magic (expected GECQP01\\x02; "
             "dropped, session kept)");
         return 0;
     }
