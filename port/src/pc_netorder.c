@@ -20,7 +20,15 @@
 
 /* Signatures match winsock's (u_short/u_long) so TUs that also parse
  * <winsock.h> see one consistent declaration; game code only ever passes
- * 16/32-bit values, for which the byte swap below is exact. */
+ * 16/32-bit values, for which the byte swap below is exact.
+ *
+ * D1055: when GE_ONLINE is on the ENet layer links ws2_32 (Winsock2), which
+ * exports identical ntohs/ntohl -- defining them here too would be a
+ * multiple-definition link error. On x86-64 the byte swap is the same
+ * either way, so the GE_ONLINE build resolves the game's calls to the
+ * ws2_32 versions. The faithful build (GE_ONLINE off) links no ws2_32 and
+ * keeps these definitions exactly as before. */
+#ifndef GE_ONLINE
 unsigned short ntohs(unsigned short v)
 {
     return (unsigned short)((v >> 8) | (v << 8));
@@ -30,3 +38,4 @@ unsigned long ntohl(unsigned long v)
 {
     return __builtin_bswap32((unsigned int)v);
 }
+#endif /* !GE_ONLINE */
