@@ -9572,6 +9572,15 @@ Gfx *maybe_mp_interface(Gfx *gdl)
                                 {
                                     netplayRespawnRequest();
                                 }
+                                else if (netplayActive() && get_cur_playernum() != 0)
+                                {
+                                    /* D1068: the host's sim of the REMOTE seat
+                                     * never respawns from the wire button (an
+                                     * unreliable, possibly held-from-before
+                                     * press): the client's reliable
+                                     * RESPAWN_REQ is the one authority
+                                     * (netplayServerOnRespawnReq). */
+                                }
                                 else
                                 {
 #endif
