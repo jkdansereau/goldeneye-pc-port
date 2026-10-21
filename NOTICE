@@ -45,6 +45,12 @@ Third-party code vendored into the port layer keeps its own license:
     mod's archive.c (Dab, MIT, Copyright (c) 2022 Ryan Dwyer) as the
     reference for the central-directory/local-header field layout (not
     ported verbatim — see the file header comment for what differs and why).
+  * port/external/enet/ - ENet v1.3.17, the reliable UDP networking library
+    (MIT-style "ENet license", Copyright (c) 2002-2020 Lee Salzman; the
+    license text ships as port/external/LICENSE.enet). Vendored unmodified
+    from the upstream v1.3.17 tag tarball (lsalzman/enet; provenance +
+    sha256 in docs/dev/findings.md D1055), built as its own static library
+    (CMakeLists.txt) for the co-op netplay layer (port/src/net/, D1055).
 
 Runtime libraries bundled in the downloads (not in this repository) keep
 their own licenses; each license text ships in the download's licenses/ folder:

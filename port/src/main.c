@@ -39,6 +39,9 @@
 #include "thread_config.h"
 #include "moddrop.h"   /* D1046: a mod dropped on the exe */
 #include "modvalidate.h" /* D1050: GE_MODVALIDATE_SELFTEST */
+#ifdef GE_ONLINE
+#include "net/net.h" /* D1055: GE_NETPROBE netplay probe */
+#endif
 #include "game/language.h" /* D295/M-148: JPN glyph-cache types + j_text_trigger */
 
 /* Defined in the game (src/init.c). The port calls into the real game entry. */
@@ -287,6 +290,22 @@ int main(int argc, char **argv)
         sysLogPrintf(LOG_INFO, "modvalidate: selftest exiting (rc %d)", fails ? 1 : 0);
         return fails ? 1 : 0;
     }
+
+    /* D1055: GE_NETPROBE=loopback|badpacket runs the co-op net skeleton
+     * probe before SDL/GL init (ENet is pure C): an in-process host +
+     * client on 127.0.0.1 exercise the presence query and the ROM-
+     * identity connect handshake (loopback: accept on a matching identity,
+     * refuse with a reason on a corrupted sha256; badpacket: a truncated
+     * handshake must be logged + refused and the process must live). rc 0
+     * on gate success. GE_ONLINE off => this block is absent and the
+     * faithful build references no net symbol (gate d). */
+#ifdef GE_ONLINE
+    if (getenv("GE_NETPROBE")) {
+        int rc = netprobeRun(getenv("GE_NETPROBE"));
+        sysLogPrintf(LOG_INFO, "netprobe: probe exiting (rc %d)", rc);
+        return rc;
+    }
+#endif
 
     /* M3: still here, so no region hand-off happened: the mismatch is real. */
     if (modRegionDeferred == 1) {
