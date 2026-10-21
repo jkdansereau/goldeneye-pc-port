@@ -28,6 +28,7 @@
 #include "net/net.h"
 #include "net/netplay.h"   /* D1056: the P1 payload handlers (MOVE/STATE) */
 #include "net/sha256.h"
+#include "net/coopdoor.h"   /* D1076 (R1): the door wire handlers */
 #include "enet/enet.h"
 
 /* D38: <string.h> resolves to the decomp stub (no memcmp), so declare the
@@ -337,6 +338,12 @@ static void netServerHandleReceive(ENetPeer *peer, const u8 *data, size_t n)
         netplayServerOnRespawnReq(payload, payloadLen);
         break;
 
+    case NET_MSG_DOOR_USE:
+        /* D1076 (R1): the client's door use request (reliable ch0, [ordinal u16]);
+         * the handler validates and bounds-checks (parser law). */
+        netCoopDoorOnUse(payload, payloadLen);
+        break;
+
     case NET_MSG_NAME:
         /* D1065: the client's display name (reliable ch0, the fixed
          * 24-byte ASCII field). The handler bounds-checks the payload
@@ -358,6 +365,8 @@ static void netServerHandleReceive(ENetPeer *peer, const u8 *data, size_t n)
     case NET_MSG_STAGE_END:
     case NET_MSG_NAME_HOST:
     case NET_MSG_SCORES:
+    case NET_MSG_DOOR_EVT:
+    case NET_MSG_DOOR_KEY:
         sysLogPrintf(LOG_WARNING,
             "NET: dropping client->server kind %u (server-only message)",
             (unsigned)kind);
@@ -534,6 +543,14 @@ static void netClientHandleReceive(ENetPacket *pkt)
         netplayClientOnScores(payload, payloadLen);
         break;
 
+    case NET_MSG_DOOR_EVT:
+        netCoopDoorOnEvt(payload, payloadLen);   /* D1076 (R1) */
+        break;
+
+    case NET_MSG_DOOR_KEY:
+        netCoopDoorOnKey(payload, payloadLen);   /* D1076 (R1) */
+        break;
+
     case NET_MSG_NAME_HOST:
         /* D1065: the host's display name (reliable ch0, the fixed
          * 24-byte ASCII field). */
@@ -541,6 +558,7 @@ static void netClientHandleReceive(ENetPacket *pkt)
         break;
 
     case NET_MSG_NAME:
+    case NET_MSG_DOOR_USE:
         sysLogPrintf(LOG_WARNING,
             "NET: dropping server message of client->server kind %u "
             "(version mismatch?)", (unsigned)kind);

@@ -36,6 +36,7 @@
 #include "net/netplay.h"
 #include "net/netmenu.h"
 #include "net/coopmode.h"   /* D1073: the co-op GAME MODE predicate */
+#include "net/coopdoor.h"   /* D1076 (R1) */
 #include "net/nethash.h"    /* D1073: GE_NETHASH */
 
 #include "front.h"         /* D1067: the MP start state (gamemode, selected_stage, ...) */
@@ -370,6 +371,32 @@ static int  s_have[NET_PLAYER_CAPACITY];
 static int   s_demoOn = 0;
 static u32   s_demoFrame = 0;      /* in-stage frame counter (demo mode) */
 static int   s_demoWalk2 = 0;
+static u32   s_pairBucket = 0xFFFFFFFFu;   /* D1076: NETPAIR bucket (reset per stage) */
+/* D1076 (R1 piece 0) GE_NETDEMO_USE=1: the door-capable route harness. When the
+ * scripted walk is commanded but the seat makes < 20 units of progress over 60
+ * frames, press USE (B) for 6 frames from where it stands, then stand still for
+ * a 300-frame cooldown so a mechanical door opens fully, then resume. No
+ * pathfinding. Logs NETUSE lines (presses, room changes). */
+static int   s_demoUse = 0;
+static u32   s_useWinF = 0;
+static f32   s_useWinPos[2];
+static u32   s_usePressUntil = 0;
+static u32   s_useCoolUntil = 0;
+static u32   s_usePresses = 0;
+static int   s_useRoom = -2;
+static f32   s_useYawOff = 0.0f;     /* added to the scripted walk yaw */
+static f32   s_useBaseYaw = 0.0f;    /* this frame's scripted yaw before the offset */
+static int   s_useTurnSign = 1;
+static int   s_useMode = 0;          /* 0 walk, 1 turn, 2 press, 3 cooldown */
+static u32   s_useModeF = 0;
+static f32   s_useFace = 0.0f;
+static int   s_useDoor = -1, s_useState0 = 0, s_useOnscr = 0;
+static u32   s_usePressOpened = 0;
+#define NP_PAD_B 0x4000
+#define NP_USE_WINDOW 60u
+#define NP_USE_MINMOVE 20.0f
+#define NP_USE_PRESS 6u
+#define NP_USE_COOLDOWN 300u
 /* D1070 GE_NETVISWARP=1 (both sides): the render-truth test. At in-stage
  * frame NP_VW_WARP the HOST moves the client's seat next to its own player
  * (through the respawn-style hold, so the POS validator and the client's
@@ -643,6 +670,7 @@ static void npSessionInit(int isHost, const char *uiName)
         const char *dv = getenv("GE_NETDEMO");
         s_demoWalk = (dv && (strcmp(dv, "walk") == 0 || strcmp(dv, "walk2") == 0));
         s_demoWalk2 = (dv && strcmp(dv, "walk2") == 0);   /* both seats walk (mirror-anim test) */
+        s_demoUse = npEnvFlag("GE_NETDEMO_USE");          /* D1076 (R1 piece 0) */
         s_visWarp = npEnvFlag("GE_NETVISWARP");
         {
             const char *et = getenv("GE_NETENDTEST"), *ew = getenv("GE_NETENDWHO");
@@ -3105,6 +3133,94 @@ static void npClientSendMove(void)
 /* GE_NETDEMO: the scripted synthetic seat moves (the D1056 gate A)    */
 /* ------------------------------------------------------------------ */
 
+/* D1076 (R1 piece 0): the stuck -> USE harness (GE_NETDEMO_USE=1). Called from
+ * npDemoTick after the walk script chose this frame's pad. */
+static void npDemoUseTick(struct player *p0, u16 *button, s8 *stickY)
+{
+    const f32 *cp = p0->field_488.collision_position.f;
+    int room = p0->field_488.current_tile_ptr ? (int)p0->field_488.current_tile_ptr->room : -1;
+    char side = (s_role == NP_ROLE_HOST) ? 'H' : 'C';
+    int ost = 0, onscr = 0;
+
+    if (room != s_useRoom) {
+        sysLogPrintf(LOG_WARNING, "NETUSE side=%c f=%u room %d->%d pos=%.1f,%.1f,%.1f",
+                     side, (unsigned)s_demoFrame, s_useRoom, room,
+                     (double)cp[0], (double)cp[1], (double)cp[2]);
+        s_useRoom = room;
+    }
+    if (s_useMode == 1) {            /* TURN toward the door, no B */
+        f32 d = p0->vv_theta - s_useFace;
+        while (d > 180.0f) d -= 360.0f;
+        while (d < -180.0f) d += 360.0f;
+        p0->vv_theta = s_useFace;
+        *button = 0; *stickY = 0;
+        if ((s_demoFrame - s_useModeF >= 2 && d < 15.0f && d > -15.0f) || s_demoFrame - s_useModeF >= 60) {
+            netCoopDoorProbe(s_useDoor, &ost, &onscr);
+            s_useState0 = ost; s_useOnscr = onscr;
+            sysLogPrintf(LOG_WARNING,
+                "NETUSE side=%c f=%u press door=%d after %u turn frames (yaw err %.1f%s): openstate=%d onscreen=%d",
+                side, (unsigned)s_demoFrame, s_useDoor, (unsigned)(s_demoFrame - s_useModeF), (double)d,
+                (s_demoFrame - s_useModeF >= 60) ? ", GAVE UP waiting" : "", ost, onscr);
+            s_useMode = 2; s_useModeF = s_demoFrame; s_usePresses++;
+        }
+        return;
+    }
+    if (s_useMode == 2) {            /* PRESS: hold B until the door's openstate changes or 30 frames */
+        p0->vv_theta = s_useFace;
+        netCoopDoorProbe(s_useDoor, &ost, &onscr);
+        *button = NP_PAD_B; *stickY = 0;
+        if (ost != s_useState0 || s_demoFrame - s_useModeF >= 30) {
+            int changed = (ost != s_useState0);
+            if (changed) s_usePressOpened++;
+            sysLogPrintf(LOG_WARNING,
+                "NETUSE side=%c f=%u release door=%d after %u frames: openstate %d->%d %s (presses=%u changed=%u)",
+                side, (unsigned)s_demoFrame, s_useDoor, (unsigned)(s_demoFrame - s_useModeF),
+                s_useState0, ost, changed ? "CHANGED" : "no change", (unsigned)s_usePresses, (unsigned)s_usePressOpened);
+            s_useMode = 3; s_useModeF = s_demoFrame;
+        }
+        return;
+    }
+    if (s_useMode == 3) {            /* COOLDOWN: stand still */
+        *button = 0; *stickY = 0;
+        if (s_demoFrame - s_useModeF >= NP_USE_COOLDOWN) {
+            s_useMode = 0; s_useWinF = 0;
+        }
+        return;
+    }
+    if (s_useWinF == 0) {
+        s_useWinF = s_demoFrame; s_useWinPos[0] = cp[0]; s_useWinPos[1] = cp[2];
+        return;
+    }
+    if (s_demoFrame - s_useWinF >= NP_USE_WINDOW) {
+        f32 dx = cp[0] - s_useWinPos[0], dz = cp[2] - s_useWinPos[1];
+        f32 prog = sqrtf(dx * dx + dz * dz);
+        if (prog < NP_USE_MINMOVE) {
+            f32 dpos[3], ddist = 0.0f;
+            int dord = netCoopDoorNearest(cp, dpos, &ddist);
+            if (dord >= 0) {
+                /* (1) a door in interact range: turn to face it first, then press */
+                f32 face = (f32)(atan2((double)(dpos[0] - cp[0]), (double)(-(dpos[2] - cp[2]))) * (180.0 / NP_PI)) + 180.0f;   /* D1070: the engine's forward is the opposite of the atan2 bearing */
+                if (face > 180.0f) face -= 360.0f;
+                s_useYawOff = face - s_useBaseYaw;
+                s_useFace = face; s_useDoor = dord;
+                s_useMode = 1; s_useModeF = s_demoFrame;
+                sysLogPrintf(LOG_WARNING,
+                    "NETUSE side=%c f=%u stall: door=%d dist=%.0f bearing=%.1f (turning first) at %.1f,%.1f,%.1f room=%d",
+                    side, (unsigned)s_demoFrame, dord, (double)ddist, (double)face,
+                    (double)cp[0], (double)cp[1], (double)cp[2], room);
+            } else {
+                /* (2) no door in range: turn ~90 degrees (alternating) and keep walking */
+                s_useYawOff += 90.0f * (f32)s_useTurnSign;
+                sysLogPrintf(LOG_WARNING,
+                    "NETUSE side=%c f=%u stall: no door in range, turn=%d at %.1f,%.1f,%.1f room=%d",
+                    side, (unsigned)s_demoFrame, 90 * s_useTurnSign, (double)cp[0], (double)cp[1], (double)cp[2], room);
+                s_useTurnSign = -s_useTurnSign;
+            }
+        }
+        s_useWinF = s_demoFrame; s_useWinPos[0] = cp[0]; s_useWinPos[1] = cp[2];
+    }
+}
+
 /* Runs once per frame from netplayFrameHook (game thread, the snapshot
  * path) while a demo session is live and a stage runs. Seat 0 is local
  * on both sides, so the script drives the local player's real sim
@@ -3161,7 +3277,8 @@ static void npDemoTick(void)
             f32 yaw = 0.0f;
             for (u32 k = 0; k < leg; k++)
                 yaw += (k & 1) ? -40.0f : 70.0f;
-            p0->vv_theta = yaw;
+            s_useBaseYaw = yaw;
+            p0->vv_theta = yaw + (s_demoUse ? s_useYawOff : 0.0f);
             p0->vv_verta = 0.0f;
         } else {
             button = 0;
@@ -3256,6 +3373,11 @@ static void npDemoTick(void)
             stickY = 0;
         }
     }
+
+    /* D1076 (R1 piece 0): stuck -> USE (walk scripts only; the pad fixed point
+     * below takes whatever it leaves in button/stickY). */
+    if (s_demoUse && s_demoWalk)
+        npDemoUseTick(p0, &button, &stickY);
 
     /* The crouch duty (exercises the crouch relay): squat 20 of every
      * 200 frames. */
@@ -3539,6 +3661,29 @@ static void npTraceTick(void)
     s_traceFrame++;
     npVisWarpTick();
     npRspTick();
+    /* D1076 (R1 piece 1): NETPAIR lines, one per player per 60 STATE seqs,
+     * stamped with the bucket base of the host's published seq (host) / the
+     * last host seq applied (client): the matrix pairs on this, not on each
+     * side's own in-stage frame (a late client stage entry shifts that). */
+    if (s_traceN > 0 && getPlayerCount() >= 1 && getPlayerCount() <= NET_PLAYER_CAPACITY) {
+        u32 seq = (s_role == NP_ROLE_HOST) ? (u32)s_stateSeq : (u32)s_latest[0];
+        u32 bucket = seq / 60u;
+        if (s_pairBucket != bucket && s_traceFrame >= 2) {
+            s_pairBucket = bucket;
+            for (s32 i = 0; i < getPlayerCount(); i++) {
+                struct player *p = g_playerPointers[i];
+                s32 wire = (s_role == NP_ROLE_HOST) ? i : npClientSeatFromWire(i);
+                const f32 *cp;
+                if (!p || !p->prop)
+                    continue;
+                cp = p->field_488.collision_position.f;
+                sysLogPrintf(LOG_WARNING,
+                    "NETPAIR side=%c wire=%d f=%u hseq=%u pos=%.1f,%.1f,%.1f",
+                    s_role == NP_ROLE_HOST ? 'H' : 'C', (int)wire, (unsigned)s_traceFrame,
+                    (unsigned)(bucket * 60u), (double)cp[0], (double)cp[1], (double)cp[2]);
+            }
+        }
+    }
     if (s_traceN <= 0 || (s_traceFrame % (u32)s_traceN) != 0)
         return;
     if (n < 1 || n > NET_PLAYER_CAPACITY)
@@ -3725,6 +3870,8 @@ void netplayFrameHook(void)
          * client takes the server's spawn pad (the pad choice is indexed by
          * local seat, so the two sides start the seats on swapped pads). */
         s_traceFrame = 0;
+        s_pairBucket = 0xFFFFFFFFu;
+        s_useWinF = 0; s_usePressUntil = 0; s_useCoolUntil = 0; s_useRoom = -2; s_useYawOff = 0.0f; s_useTurnSign = 1; s_useMode = 0;   /* D1076 */
         s_rspPrevInit = 0;
         for (int k = 0; k < NET_PLAYER_CAPACITY; k++)
             s_respGrace[k] = 0;
@@ -3760,8 +3907,10 @@ void netplayFrameHook(void)
             npTileCheckRun();
         }
     }
-    if (s_inStagePrev && !seamWanted)
+    if (s_inStagePrev && !seamWanted) {
         npTileTableFree();   /* D1074: stage end: free the tile table */
+        netCoopDoorStageEnd();   /* D1076: ... and the door ordinal table */
+    }
     s_inStagePrev = seamWanted;
 
     netPoll();
@@ -3829,6 +3978,8 @@ void netplayFrameHook(void)
         npDemoTick();
 
     if (s_active) {
+        if (npInStage() && g_StageNum != LEVELID_TITLE)
+            netCoopDoorFrame(s_role == NP_ROLE_HOST);   /* D1076 (R1): door diff/keyframe/probe */
         netCoopProbeFrame();   /* D1073: GE_NETCOOPPROBE (inert unless set) */
         /* D1073: GE_NETHASH. Host stamps the last published STATE seq; the
          * client the last host seq it applied. */

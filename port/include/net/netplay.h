@@ -125,6 +125,11 @@ extern "C" {
  * [flag_counter s32][have_token_or_goldengun u8][order_out_in_yolt u8]
  * (all big-endian), n <= NET_PLAYER_CAPACITY. */
 #define NET_MSG_SCORES 14    /* S->C reliable ch0 */
+
+/* D1076 (R1): co-op doors (port/include/net/coopdoor.h has the byte layout). */
+#define NET_MSG_DOOR_EVT 15  /* S->C reliable ch0: [ordinal u16][state u8] */
+#define NET_MSG_DOOR_KEY 16  /* S->C unreliable ch1: [n u16] n x [ordinal u16][state u8][openPosition f32] */
+#define NET_MSG_DOOR_USE 17  /* C->S reliable ch0: [ordinal u16] */
 #define NP_SCORES_PER_PLAYER 30
 #define NP_SCORES_REFRESH 180
 

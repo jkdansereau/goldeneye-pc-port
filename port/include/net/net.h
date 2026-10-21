@@ -47,7 +47,7 @@ extern "C" {
  * PDQM\x01 — presence packets must not be interchangeable between ports.
  * The version byte rejects a mismatched peer at connect ("bad magic"). */
 /* D1074: version byte 0x03 — the tile-ordinal fields on STATE / MOVE-POS and the RESPAWN_EVT pad field (0x02 = the D1073 STAGE_START mode/difficulty fields). */
-#define NET_MAGIC "GECQP01\x03"
+#define NET_MAGIC "GECQP01\x04"
 #define NET_MAGIC_LEN 8
 #define NET_MSG_OVERHEAD 12   /* magic + kind + payloadLen */
 
