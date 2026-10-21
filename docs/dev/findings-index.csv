@@ -566,6 +566,11 @@ D1055,PARTIAL,"Co-op netplay P0: ENet v1.3.17 transport skeleton + GE_NETPROBE h
 D1056,PARTIAL,"Co-op netplay P1: the per-frame input relay + the server-side remote-player sim - pre-game session (GE_NET_HOST / GE_NET_JOIN, ROM-identity handshake, bounded…",LANDED 2026-10-20 (worker; commit 1 = the player-array count-macro split); loopback 2P gate passing incl.
 D1057,FIXED,2P (and 1P forced-stick) direct-load players frozen at spawn:,FIXED (input layer) / NOT A BUG (stage-data layer) 2026-10-21 (worker):
 D1058,RESOLVED,Forcing 2P onto a solo-only stage (no MP setup) freezes the players' walk -- the D988 missing-setup degrade has a *movement* consequence - the ROM ships no Ump…,RESOLVED-as-data-limit 2026-10-21 (worker; committed with D1057):
+D1059,PARTIAL,Co-op v1 piece 1 (D1054):,"LANDED 2026-10-21 (worker, feat/netplay-p2, D1054 sign-off); behavioral A/B (end-of-stage tally attribution) owed to the maintainer"
+D1060,PARTIAL,Co-op v1 piece 2 (D1054):,"LANDED 2026-10-21 (worker, feat/netplay-p2, D1054 sign-off); the R9/R10 repro window is removed by construction (no scripted repro owed)"
+D1061,PARTIAL,Co-op v1 piece 3 (D1054):,"LANDED 2026-10-21 (worker, feat/netplay-p2, D1054 sign-off); behavioral feel A/B owed to the maintainer"
+D1062,PARTIAL,Co-op v1 piece 4 (D1054):,"LANDED 2026-10-21 (worker, feat/netplay-p2, D1054 sign-off); behavioral checks (teammate pickup / respawn retention) owed to the maintainer"
+D1063,PARTIAL,Co-op v1 piece 5 (D1054):,"LANDED 2026-10-21 (worker, feat/netplay-p2, D1054 sign-off); the P2 behavioral A/B (respawn end-to-end, AI feel, item sharing, kill attribution) owed to the maintainer"
 D630,FIXED,HD-pack stutter in Dam:,FIXED 2026-10-10 (feat/texpack-perf):
 D631,FIXED,HD-pack picture join:,BUILT 2026-10-10 (feat/texpack-perf):
 D634,OPEN,Title-screen attract demo plays 2-3x too fast:,"FIX BUILT 2026-10-10, re-applied onto main 2026-10-18 (Rule 2 approved, D155 class); maintainer check vs 1964 owed"

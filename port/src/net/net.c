@@ -85,9 +85,10 @@ static u32 netU32BE(const u8 *p)
 }
 
 /* Encode one envelope. Returns the byte count, or 0 on a too-small buffer
- * (a programming error: every caller sizes its buffer for the message). */
-static size_t netMsgEncode(u8 *out, size_t cap, u16 kind,
-                           const void *payload, u16 payloadLen)
+ * (a programming error: every caller sizes its buffer for the message).
+ * Exported (D1063) so the netplay layer can build its own messages. */
+size_t netMsgEncode(u8 *out, size_t cap, u16 kind,
+                    const void *payload, u16 payloadLen)
 {
     if (cap < NET_MSG_OVERHEAD + (size_t)payloadLen)
         return 0;
@@ -835,6 +836,33 @@ int netClientSendRawUnreliable(const void *data, u32 len)
         return -1;
     if (enet_peer_send(s_clientPeer, NET_CHANNEL_UNRELIABLE, pkt) < 0) {
         enet_packet_destroy(pkt);
+        return -1;
+    }
+    return 0;
+}
+
+/* D1063: reliable server -> peers (ucmds-that-matter). Same envelope
+ * and parser law as netServerSendRawUnreliable(); ENET_PACKET_FLAG_RELIABLE
+ * so the respawn event cannot be silently dropped. */
+int netServerSendRaw(u8 channel, const void *data, u32 len)
+{
+    ENetPacket *pkt;
+
+    if (channel >= NET_CHANNEL_COUNT)
+        return -1;
+    if (!s_serverPeer) {
+        sysLogPrintf(LOG_NOTE, "NET: netServerSendRaw with no connected peer; dropped");
+        return -1;
+    }
+
+    pkt = enet_packet_create(data, len, ENET_PACKET_FLAG_RELIABLE);
+    if (!pkt) {
+        sysLogPrintf(LOG_NOTE, "NET: enet_packet_create failed (len %u)", (unsigned)len);
+        return -1;
+    }
+    if (enet_peer_send(s_serverPeer, channel, pkt) != 0) {
+        enet_packet_destroy(pkt);
+        sysLogPrintf(LOG_NOTE, "NET: enet_peer_send (reliable) failed");
         return -1;
     }
     return 0;

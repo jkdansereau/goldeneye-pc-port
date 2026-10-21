@@ -60,6 +60,10 @@
 #endif
 #endif
 
+#ifdef GE_ONLINE
+#include <net/netplay.h> /* D1063: respawn ucmd + role helpers */
+#endif
+
 #ifdef VERSION_EU
 
     #define BONDVIEW_AUTOAIM_TIME 0x19 /* 25 */
@@ -9555,7 +9559,28 @@ Gfx *maybe_mp_interface(Gfx *gdl)
                         {
                             if (joyGetButtons(get_cur_playernum(), 0xB000))
                             {
-                                mp_respawn_handler();
+#ifdef GE_ONLINE
+                                /* D1063 (D1054 piece 5): respawn is a client
+                                 * ucmd + a server event. The CLIENT sends
+                                 * the request and waits for the server's
+                                 * event (which runs mp_respawn_handler
+                                 * here); the HOST (and every non-net
+                                 * session) runs it locally and, as host,
+                                 * broadcasts the event so the client
+                                 * mirrors the host's new life. */
+                                if (netplayActive() && !netplayIsHost())
+                                {
+                                    netplayRespawnRequest();
+                                }
+                                else
+                                {
+#endif
+                                    mp_respawn_handler();
+#ifdef GE_ONLINE
+                                    if (netplayIsHost())
+                                        netplayServerEmitRespawnEvent(get_cur_playernum());
+                                }
+#endif
                             }
                         }
                     }
@@ -9793,7 +9818,20 @@ void record_damage_kills(f32 damage_amount, f32 vectorx, f32 vectorz, s32 player
                     {
                         // danger: if Bond could be damaged by toxic gas in multiplayer, playerid would be -1
                         // thus causing an out of bounds access
+#ifdef GE_ONLINE
+                        /* D1059 (D1054 piece 1): the retail per-player damage table
+                         * is indexed by the damage source's player -- in
+                         * co-op a teammate's hit is a real, recorded
+                         * event: a second Bond's prop has a valid player
+                         * index, so attribute it (a guard's shot keeps the
+                         * faithful -1 / no-record). */
+                        if (playerid >= 0)
+                        {
+                            g_playerPlayerData[playerid].damage_to_backside++;
+                        }
+#else
                         g_playerPlayerData[playerid].damage_to_backside++;
+#endif
                     }
                 }
 
@@ -9817,6 +9855,23 @@ void record_damage_kills(f32 damage_amount, f32 vectorx, f32 vectorz, s32 player
                         if (getPlayerCount() >= 2)
                         {
                             sp2C = get_cur_playernum();
+#ifdef GE_ONLINE
+                            /* D1059 (D1054 piece 1): a non-player source
+                             * (hazard/guard death: playerid = -1, or any
+                             * out-of-range index) must not reach the
+                             * per-player tables below (set_cur_player,
+                             * kill_counts): book the death as the
+                             * victim's own (the suicide path --
+                             * sp2C == playerid below) instead of invalid
+                             * player data (the CoOp-USA.ips crash class;
+                             * the D1054 grant's term "treated as the
+                             * victim's suicide"). The faithful build keeps
+                             * the retail -1 hazard (retail 2P kills always
+                             * come from a valid player; the retail comment
+                             * above the damage block is hypothetical). */
+                            if (playerid < 0 || playerid >= getPlayerCount())
+                                playerid = sp2C;
+#endif
                             sp28 = 0;
 
                             if (get_scenario() == 3 && bondinvHasGoldenGun())
