@@ -26,6 +26,7 @@
 #include "platform.h"
 #include "system.h"
 #include "net/net.h"
+#include "net/netplay.h"   /* D1056: the P1 payload handlers (MOVE/STATE) */
 #include "net/sha256.h"
 #include "enet/enet.h"
 
@@ -53,6 +54,12 @@ static struct netRomIdentity s_localId; /* server: our ROM identity */
 static int          s_localIdSet = 0;
 static struct netRomIdentity s_pendingId; /* client: identity to hand over */
 static int          s_pendingIdSet = 0;
+
+/* D1056: the server's accepted peer (the one whose ROM-identity CONNECT
+ * was accepted). The netplay layer polls netServerPeerConnected() for the
+ * pre-game wait and the mid-game disconnect detection. */
+static ENetPeer     *s_serverPeer = NULL;
+static int           s_serverPeerConnected = 0;
 
 /* The recon's rate cap (port-net §2.2: 128 KiB/s both ways); ENet 0 = the
  * unlimited default. P0 LAN traffic is handshake-sized; the cap matters
@@ -132,14 +139,19 @@ static int netMsgParse(const u8 *p, size_t n, u16 *kind, u16 *payloadLen,
 }
 
 /* ASCII-clamp a fixed NUL-padded wire string (the F6 class: a peer string
- * is display-only until P1 and must never carry a signed-index byte). */
-static void netAsciiClamp(char *s, size_t n)
+ * is display-only until P1 and must never carry a signed-index byte).
+ * Returns the number of bytes clamped (0 = already clean). */
+static int netAsciiClamp(char *s, size_t n)
 {
     size_t i;
+    int bad = 0;
     s[n - 1] = 0;
     for (i = 0; i < n - 1; i++)
-        if ((u8)s[i] >= 0x80)
+        if ((u8)s[i] >= 0x80) {
             s[i] = '?';
+            bad++;
+        }
+    return bad;
 }
 
 /*
@@ -157,9 +169,17 @@ static int netMsgParseConnect(const u8 *p, u16 payloadLen,
         return 0;
     }
     memcpy(id->region, p, NET_ROM_REGION_MAX);
-    netAsciiClamp(id->region, NET_ROM_REGION_MAX);
-    memcpy(id->romName, p + NET_ROM_REGION_MAX, NET_ROM_NAME_MAX);
-    netAsciiClamp(id->romName, NET_ROM_NAME_MAX);
+    {
+        int bad = netAsciiClamp(id->region, NET_ROM_REGION_MAX);
+        memcpy(id->romName, p + NET_ROM_REGION_MAX, NET_ROM_NAME_MAX);
+        bad += netAsciiClamp(id->romName, NET_ROM_NAME_MAX);
+        if (bad > 0) {
+            sysLogPrintf(LOG_WARNING,
+                "NET-SAN: identity sanitized: %d non-ASCII byte(s) "
+                "clamped to '?' (the handshake decision is unaffected "
+                "by the clamp itself)", bad);
+        }
+    }
     id->size = netU32BE(p + NET_ROM_REGION_MAX + NET_ROM_NAME_MAX);
     memcpy(id->sha256, p + NET_ROM_REGION_MAX + NET_ROM_NAME_MAX + 4, 32);
     return 1;
@@ -293,7 +313,17 @@ static void netServerHandleReceive(ENetPeer *peer, const u8 *data, size_t n)
                 "NET: handshake accepted: %s (region=%s file=%.40s "
                 "size=%lu sha256 match)", who, s_localId.region,
                 s_localId.romName, (unsigned long)s_localId.size);
+            /* D1056: this peer is the netplay session's client. */
+            s_serverPeer = peer;
+            s_serverPeerConnected = 1;
         }
+        break;
+
+    case NET_MSG_MOVE:
+        /* D1056: the per-frame move (unreliable ch1). The envelope is
+         * already validated above; the handler bounds-checks its own
+         * payload and drops + logs on any violation (parser law). */
+        netplayServerOnMove(payload, payloadLen);
         break;
 
     case NET_MSG_PRESENCE_QUERY:
@@ -450,6 +480,12 @@ static void netClientHandleReceive(ENetPacket *pkt)
         break;
     }
 
+    case NET_MSG_STATE:
+        /* D1056: the server-recorded player state (unreliable ch1). The
+         * handler bounds-checks its own payload (parser law). */
+        netplayClientOnState(payload, payloadLen);
+        break;
+
     default:
         sysLogPrintf(LOG_WARNING,
             "NET: dropping unexpected server message kind %u",
@@ -482,6 +518,10 @@ static void netServerEvent(ENetEvent *ev)
             char who[64];
             netAddrStr(&ev->peer->address, who, sizeof(who));
             sysLogPrintf(LOG_NOTE, "NET: client disconnected: %s", who);
+            if (ev->peer == s_serverPeer) {
+                s_serverPeer = NULL;
+                s_serverPeerConnected = 0;
+            }
             break;
         }
         default:
@@ -592,6 +632,8 @@ void netDeinit(void)
     s_refuseReason[0] = 0;
     s_localIdSet = 0;
     s_pendingIdSet = 0;
+    s_serverPeer = NULL;
+    s_serverPeerConnected = 0;
 }
 
 int netHostStart(u16 port)
@@ -775,6 +817,51 @@ int netClientSendRaw(u8 channel, const void *data, u32 len)
         return -1;
     }
     return 0;
+}
+
+/* D1056: the P1 unreliable senders — the per-frame move (C->S) and the
+ * server-recorded state (S->C) ride the unreliable data channel.
+ * ENet 1.3 has no UNRELIABLE flag: a packet with no RELIABLE bit is the
+ * unreliable one. */
+int netClientSendRawUnreliable(const void *data, u32 len)
+{
+    ENetPacket *pkt;
+    if (!s_clientPeer) {
+        sysLogPrintf(LOG_ERROR, "NET: unreliable send with no connected peer");
+        return -1;
+    }
+    pkt = enet_packet_create(data, len, 0);
+    if (!pkt)
+        return -1;
+    if (enet_peer_send(s_clientPeer, NET_CHANNEL_UNRELIABLE, pkt) < 0) {
+        enet_packet_destroy(pkt);
+        return -1;
+    }
+    return 0;
+}
+
+int netServerSendRawUnreliable(const void *data, u32 len)
+{
+    ENetPacket *pkt;
+    if (!s_serverPeer) {
+        sysLogPrintf(LOG_ERROR, "NET: server send with no accepted peer");
+        return -1;
+    }
+    pkt = enet_packet_create(data, len, 0);
+    if (!pkt)
+        return -1;
+    if (enet_peer_send(s_serverPeer, NET_CHANNEL_UNRELIABLE, pkt) < 0) {
+        enet_packet_destroy(pkt);
+        return -1;
+    }
+    return 0;
+}
+
+/* D1056: 1 while an accepted client is connected (set on the handshake
+ * accept, cleared on disconnect / teardown). */
+int netServerPeerConnected(void)
+{
+    return s_serverPeerConnected;
 }
 
 void netPoll(void)

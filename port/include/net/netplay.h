@@ -1,0 +1,207 @@
+#ifndef PORT_NET_NETPLAY_H
+#define PORT_NET_NETPLAY_H
+
+/*
+ * D1056: co-op netplay P1 — the session, the per-frame input relay, the
+ * server sim of the remote player.
+ *
+ * P0 (net.c) owns the transport: ENet, two channels (0 = reliable
+ * control, 1 = unreliable data), the ROM-identity connect handshake.
+ * P1 layers the game on top of it:
+ *
+ *   - the pre-game session (GE_NET_HOST=1 / GE_NET_JOIN=<ip[:port]>)
+ *     started on the main thread before the game thread comes up (the P0
+ *     threading contract: one owning thread — the pre-game main thread,
+ *     then the game thread owns netPoll() from the first frame);
+ *   - the input-capture seam (architecture note §3, the F2 law): the net
+ *     client feeds the same fixed point the local input path writes —
+ *     one capture point per seat, one sample per frame on the game
+ *     thread, through the RAMROM playback-hook seam
+ *     (joySetPlaybackFunc + joySetContDataIndex). Seats the net own
+ *     yield neutral from the keyboard/mouse path;
+ *   - the wire: the per-frame move (C->S, unreliable ch1) and the
+ *     server-recorded player state (S->C, unreliable ch1). Moves are
+ *     delta-compressed — a field is sent only when it changed since the
+ *     last sent move (the port-net netClientNeedMove pattern); state is
+ *     interpolated client-side ~3 ticks with a snap on a large delta
+ *     (the port-net bwalkUpdateRemote pattern);
+ *   - the sanitization law (architecture note §1.5/§8): every peer byte
+ *     is bounds-checked before use; peer floats are clamped
+ *     idempotently in the decoder (the F15 freeze class); a malformed
+ *     packet is dropped + logged and the session keeps living — never a
+ *     trap.
+ *
+ * Threading: netplayPreGame() runs on the pre-game main thread; the rest
+ * runs on the game thread from netplay_playback_handler (one call per
+ * frame, from joyConsumeSamplesWrapper). The input layer (sched thread)
+ * publishes the fixed-point sample that the playback tick reads: the
+ * input write happens before the retrace message post (a mutex), and the
+ * tick runs after the main thread wakes on that retrace — the message
+ * queue's mutex is the happens-before.
+ *
+ * Sim-affecting port knobs (architecture note §3: pinned per the note).
+ * In the listen-server v1 the client's presentation knobs re-simulate
+ * nothing, so no knob is forced on the wire; per knob: the aim level is
+ * captured AFTER aimRangeScale() is applied (the hook's own output
+ * unit), so the aim range scale is presentation-local; the camera wire
+ * field is the absolute angle the port wrote this frame (after the
+ * FOV-scaled direct writes), so the FOV knob is presentation-local;
+ * draw distance / LOD / hit flash are render-only and never touch the
+ * sim. The server is the one machine that simulates, and its own knobs
+ * are whatever that host runs.
+ */
+
+#include <PR/ultratypes.h>
+#include "net/netplay_players.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* P1 wire kinds (extend the P0 kind space; 1-5 are unchanged). */
+#define NET_MSG_MOVE  6   /* C->S unreliable ch1: this frame's input sample (delta) */
+#define NET_MSG_STATE 7   /* S->C unreliable ch1: server-recorded player state */
+
+/* MOVE dirty bits: a field is sent only when it differs from the last
+ * SENT move (the delta compression). The decoder clamps each field
+ * idempotently (see the bounds below). */
+#define NET_MOVE_BUTTON   0x01
+#define NET_MOVE_STICKX   0x02
+#define NET_MOVE_STICKY   0x04
+#define NET_MOVE_AIM      0x08   /* aimX + aimY (the PD-hook turn unit) */
+#define NET_MOVE_CAM      0x10   /* camYawDeg + camPitchDeg (absolute, degrees) */
+#define NET_MOVE_CROUCH   0x20
+
+/* STATE per-player flag bits. */
+#define NET_STATE_DEAD     0x01
+#define NET_STATE_CROUCH   0x02
+#define NET_STATE_AIMMODE  0x04
+
+/* Sanitizer bounds: idempotent clamps — a value already in range passes
+ * through unchanged, and a NaN/inf maps to the low bound (clamping the
+ * result again yields the same value). The camera yaw is UNWRAPPED in
+ * the port (the GEPD edge-scroll accumulator, input.c) — ±18000 degrees
+ * is many hours of continuous rotation at game speeds. */
+#define NETPLAY_AIM_MIN    (-8.0f)
+#define NETPLAY_AIM_MAX     (8.0f)
+#define NETPLAY_YAW_MIN   (-18000.0f)
+#define NETPLAY_YAW_MAX   (18000.0f)
+#define NETPLAY_PITCH_MIN  (-90.0f)
+#define NETPLAY_PITCH_MAX   (90.0f)
+#define NETPLAY_POS_MAX     (1.0e6f)
+#define NETPLAY_HP_MAX      (1000.0f)
+
+/* The fixed-point per-frame input sample (architecture note §3): the
+ * same bytes the local input path writes (button + stick — what the
+ * controller ring carries) plus the F2 outside-path writes captured at
+ * the fixed point (aim level, absolute camera, crouch stance). The
+ * client sends seat 0's sample; the server applies it to its remote
+ * seat. */
+struct netplaySample {
+    u16 button;       /* the CONT_* mask (include/PR/os.h) */
+    s8  stickX;       /* -127..127 */
+    s8  stickY;
+    f32 aimX;         /* the PD-hook turn value (aimRangeScale applied) */
+    f32 aimY;
+    f32 camYawDeg;    /* the camera yaw after this frame's writes (unwrapped) */
+    f32 camPitchDeg;  /* the camera pitch after this frame's writes (±90) */
+    u8  crouch;       /* 0 = stand, 1 = squat */
+};
+
+/* ---------------------------------------------------------------------
+ * Session lifecycle.
+ * ------------------------------------------------------------------- */
+
+/* Pre-game session (owning thread = the pre-game main thread). Reads
+ * GE_NET_HOST=1 / GE_NET_JOIN=<ip[:port]> (GE_NET_PORT=<n> overrides the
+ * port, default NET_DEFAULT_PORT). On success the session is live and
+ * the input layer's net flags are set; on failure (no env, no ROM,
+ * refused, timeout) a reason is logged and the game continues as a
+ * local 1P game — a net failure is not a boot failure. Returns 0 when a
+ * session is live, -1 when it is not. */
+int  netplayPreGame(void);
+int  netplayActive(void);
+int  netplayIsHost(void);
+
+/* Session teardown (disconnect detection runs this mid-game from the
+ * frame tick; a mid-stage disconnect keeps the local game running with
+ * the net seat neutral). */
+void netplayDeactivate(const char *why);
+
+/* ---------------------------------------------------------------------
+ * The netplay-side view of the input layer (port/src/input.c, defined
+ * under GE_ONLINE).
+ * ------------------------------------------------------------------- */
+
+/* The input layer's mirror of the session flag (set from
+ * netplayPreGame / netplayDeactivate). */
+void inputNetSessionState(int active);
+
+/* The fixed-point sample of the local seat 0 (input.c, sched thread,
+ * written once per poll; the game-thread tick reads it — retrace
+ * ordering). Defined under GE_ONLINE; the struct above is the shared
+ * shape. */
+void inputNetLocalSampleGet(struct netplaySample *out);
+
+/* Server-side: inject the remote aim level into the PD aim hook for a
+ * net seat (input.c; game thread writes, the hook reads on the game
+ * thread). The value is already the hook's own unit (the client's hook
+ * output) — the hook returns it directly, no aimRangeScale round-trip.
+ * (0,0) means the client is not in PD-aim mode; the hook then falls
+ * through to the stick path. */
+void inputNetRemoteAimSet(int seat, f32 x, f32 y);
+
+/* ---------------------------------------------------------------------
+ * The game-thread frame tick.
+ * ------------------------------------------------------------------- */
+
+/* Called once per frame from the port's controller snapshot path
+ * (libultra.c, game thread) while GE_ONLINE: polls ENet, runs the
+ * disconnect detection (the session goes inert on a drop — the local
+ * game keeps running with the net seat neutral), and maintains the
+ * RAMROM playback-seam registration: registered while the session is
+ * live and a stage is running (the game then reads the playback ring,
+ * which the handler below fills), cleared otherwise. */
+void netplayFrameHook(void);
+
+/* The net seat's pad sample for the normal controller ring (seat 1):
+ * the host fills it with the accumulated remote move; the client (and
+ * the inert session) yield neutral-but-present. libultra.c applies it
+ * over its snapshot while the session is live. */
+void netplaySeat1Sample(void *out);   /* one OSContPad */
+
+/* libultra.c: the GE_NETDEMO harness override — the scripted local
+ * seat-0 pad. Applied inside the per-frame snapshot (game thread) over
+ * the keyboard/pad result, before the ring push and before any mirror
+ * copy (osContMirrorSampleGet copies at call time), so the scripted
+ * input flows through the exact same fixed point as real input — the
+ * local sim consumes it and the client's MOVE capture sees it. */
+void netplayDemoSeat0Pad(u16 button, s8 stickX, s8 stickY);
+
+/* The playback function netplayFrameHook() registers with the joy
+ * layer while a stage is running (architecture note §3 seam): fills
+ * this frame's controller ring (seat 0 = the local fixed point; seat 1
+ * = the net sample on the host, neutral on the client; seats 2-3
+ * absent) and runs the per-frame send/apply work. Returns the ring
+ * slot index it wrote (the contplaybackfunc contract, src/joy.h;
+ * registered with an explicit cast — the sample array is
+ * struct contsample). */
+s32  netplay_playback_handler(void *samples, s32 curlast);
+
+/* libultra.c: the per-seat sample mirror — the same bytes the local
+ * input path writes into the controller ring (osContGetReadData's
+ * source). out must hold MAXCONTROLLERS OSContPad slots. */
+void osContMirrorSampleGet(void *out);
+
+/* net.c routing (P1): the payload handlers. The envelope (magic, kind,
+ * declared length) is already validated by net.c's parser; the handler
+ * bounds-checks its own payload and drops + logs on any violation
+ * (parser law, architecture note §1.5). */
+void netplayServerOnMove(const u8 *payload, u16 payloadLen);
+void netplayClientOnState(const u8 *payload, u16 payloadLen);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* PORT_NET_NETPLAY_H */

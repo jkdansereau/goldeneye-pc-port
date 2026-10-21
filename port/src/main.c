@@ -41,6 +41,7 @@
 #include "modvalidate.h" /* D1050: GE_MODVALIDATE_SELFTEST */
 #ifdef GE_ONLINE
 #include "net/net.h" /* D1055: GE_NETPROBE netplay probe */
+#include "net/netplay.h" /* D1056: the pre-game 2P session */
 #endif
 #include "game/language.h" /* D295/M-148: JPN glyph-cache types + j_text_trigger */
 
@@ -352,6 +353,16 @@ int main(int argc, char **argv)
     audioInit();
     mixerInit();
     inputInit();
+
+#ifdef GE_ONLINE
+    /* D1056: the pre-game 2P session (GE_NET_HOST=1 / GE_NET_JOIN=<ip[:port]>).
+     * Runs on this thread BEFORE the game thread starts: from the first frame
+     * the game thread owns the network (netplayFrameHook -> netPoll, every
+     * frame, from the controller snapshot path). A net failure is not a boot
+     * failure -- on any miss (no env, no ROM, refused, timeout) a reason is
+     * logged and the game continues as a local 1P game. */
+    netplayPreGame();
+#endif
 
     /* 4. Run the game. mainproc() runs as the N64 mainThread (a real OS
      *    thread with its own stack); it creates the rmon/idle/scheduler/

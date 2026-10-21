@@ -120,9 +120,17 @@ void netPoll(void);
 int   netPresenceAnswered(void);
 int   netClientState(void);
 const char *netGetRefuseReason(void);  /* "" until a REFUSE arrives */
+/* D1056: 1 while an accepted client is connected (set on the handshake
+ * accept, cleared on disconnect / teardown). The netplay layer polls it
+ * for the pre-game wait and the mid-game disconnect detection. */
+int   netServerPeerConnected(void);
 /* Send raw bytes over the client's reliable channel (the probe's
  * badpacket gate feeds a deliberately truncated handshake through here). */
 int   netClientSendRaw(u8 channel, const void *data, u32 len);
+/* D1056: the P1 unreliable senders -- the per-frame move (C->S) and the
+ * server-recorded state (S->C) ride the unreliable data channel. */
+int   netClientSendRawUnreliable(const void *data, u32 len);
+int   netServerSendRawUnreliable(const void *data, u32 len);
 /* Send raw bytes connectionless to a typed address (the badpacket gate's
  * garbage at the socket layer; no magic is required of the caller — the
  * peer's parser law is what is under test). */
