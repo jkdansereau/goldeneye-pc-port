@@ -25316,3 +25316,17 @@ Shorter than that, the lesson is in porting-notes: check a spawn-separation trac
 **Open / next.** Guards stand still on the client (R1-R4); respawn near the teammate and cross-floor `npRelocate` (C2); H6 / mission end / menu entry (C4). Harness idea (maintainer): re-send the open-door command every ~5 s when the walk is stuck.
 
 **MOVE carries fire? (for R2).** Yes: the MOVE `button` field is the full CONT_* mask (`NET_MOVE_BUTTON`), so the Z trigger rides it and the host fires the client's seat from it; no new field is needed for fire.
+
+**Lead verification (2026-10-21, Opus).** The src/game diff passed review:
+- 142 lines, all additions, all inside `#ifdef GE_ONLINE`;
+- the prop.c `#else` arms are the unchanged retail lines;
+- the out-of-allowlist `bondview_r.c` hunk is a log-only spawn line and was accepted;
+- the objTick deviation (client never owns object sim; the host keeps the retail owner rule) was accepted as more correct than the brief.
+
+Re-runs:
+- the faithful ntsc exe has 0 `netCoop|nethash|netplay` symbols and 0 new log strings;
+- the online exe md5 is `ba3ef8f63bc5cbd28f32b470a09812d4` and was confirmed to come from committed code (every changed source is older than the link, and the tree is clean);
+- `netplay_coop_accept.sh` reproduced `COOP_ACCEPT=1` with identical assertions;
+- the 13/13 matrix was accepted from the worker's run on this identical md5, not re-run.
+
+**Caveat (maintainer, 2026-10-21): the scripted walk cannot open doors.** On Bunker 1 both seats only pace the spawn room. So doors/objs/objectives "AGREE" is vacuous: nothing operated them. Guard engagement, the D1061 target choice between two players and damage to the client seat are also unexercised. C1 proves the setup load, the spawns, movement and AI/anim once per frame (host) / zero (client), and no MP end. A door-capable route harness is owed before any R1 gate means anything.
