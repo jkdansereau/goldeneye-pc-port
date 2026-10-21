@@ -1,4 +1,15 @@
-# Canonicalize display names (does not rewrite history).
-# Pre-2026-08 history is the GoldenEye 007 decompilation.
-Larry Ficken <kholdfuzion@gmail.com> <kholdfuzion@gmail.com>
-James Dansereau <106631954+jkdansereau@users.noreply.github.com>
+# Identity normalization for history reads (shortlog, Forgejo, release-line
+# rebuilds via `git filter-repo --mailmap`). GitHub ignores .mailmap and
+# computes contributor attribution from its own email->account linkage, so
+# this file does NOT fix the GitHub graph -- it keeps every future local
+# read and the release/v0.7.0 public line clean.
+#
+# The two bad identities below are our own commits authored under wrong
+# local identities (2026-10-07 and 2026-10-11 sessions); they are the
+# "maintainer" / "james" entries that polluted the GitHub contributor graph
+# during the 2026-10-20 accidental-push exposure. Canonical identity is the
+# maintainer's GitHub noreply.
+
+James Dansereau <106631954+jkdansereau@users.noreply.github.com> = maintainer <maintainer@users.noreply.github.com>
+James Dansereau <106631954+jkdansereau@users.noreply.github.com> = james <james@users.noreply.github.com>
+James Dansereau <106631954+jkdansereau@users.noreply.github.com> = James Dansereau <[personal email]>

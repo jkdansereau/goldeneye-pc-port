@@ -108,6 +108,22 @@ mostly agent-authored.
    (`backup/<branch>-pre-rebuild-<date>`), pass a byte-identical tree-diff
    gate against the old tip, re-run CI, and note the rebuild in any open
    issue that tells people to build the branch.
+8. **Commit authorship is the canonical maintainer identity only.** Commits
+   land as `James Dansereau <106631954+jkdansereau@users.noreply.github.com>`
+   (the noreply GitHub links to the maintainer account). Never commit under
+   a machine/session identity (`james@...`, `maintainer@...`, local names):
+   GitHub attributes commits by email to *any* account that owns it, so a
+   stray identity can tag a stranger's profile as a contributor of this
+   repo (the 2026-10-20 incident: `james@users.noreply.github.com` and
+   `maintainer@users.noreply.github.com` appeared in the contributor graph
+   from six of our own commits). Pre-push gate: `git shortlog -sne
+   origin/main..HEAD` (or the release line's base) must show only the
+   canonical identity plus known contributor emails (their PR record-merges
+   carry *their* authorship, which is correct). The six 2026-10-07/11 stray
+   commits mapped in `.mailmap` are the only known exception and vanish once
+   the `release/v0.7.0` line is rebuilt with `filter-repo --mailmap` and
+   origin's ref moves onto it. The `.mailmap` also normalizes local reads; 
+   GitHub ignores it, so the gate is the only protection for the public graph.
 
 ## Critical files
 
