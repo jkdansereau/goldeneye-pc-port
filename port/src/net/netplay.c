@@ -938,6 +938,11 @@ static s32 npClientSeatFromWire(s32 id)
     return (id == 0 || id == 1) ? (id ^ 1) : id;
 }
 
+extern void bondviewKillCurrentPlayer(void);
+/* Client: STATE frames left in which a DEAD echo for the local seat is
+ * ignored after a mirrored respawn (see npClientApplyState). */
+static int s_localRespawnGrace = 0;
+
 /* Server -> peers: "player <playerIndex> is on a new life". Called by
  * the server after respawning the player locally (the remote seat via
  * the REQ handler, or the host's own seat via the game hook).
@@ -1005,6 +1010,8 @@ void netplayClientOnRespawnEvent(const u8 *payload, u16 payloadLen)
     set_cur_player(idx);
     mp_respawn_handler();
     set_cur_player(saved);
+    if (idx == 0)
+        s_localRespawnGrace = 30;   /* ~0.5 s of stale DEAD echoes */
 
     sysLogPrintf(LOG_NOTE, "NET: mirrored respawn event for player %d", (int)idx);
 }
@@ -1499,6 +1506,29 @@ static void npClientApplyState(void)
             p->crouchpos = (t.flags & NET_STATE_CROUCH) ? CROUCH_SQUAT : CROUCH_STAND;
             if (t.flags & NET_STATE_DEAD)
                 p->bonddead = 1;
+        } else {
+            /* The client's OWN player: damage and death are server-side
+             * (the host's sim of the remote seat takes the hits), so the
+             * server record is authoritative downward. Health only lowers
+             * (a stale echo never undoes local state; a respawn resets it
+             * via the event). Death runs the game's own kill path (death
+             * cam, fade, the "press start" respawn screen whose request
+             * goes to the server) -- unless a respawn just landed: STATE
+             * (unreliable) and RESPAWN_EVT (reliable) do not order across
+             * channels, so a pre-respawn DEAD echo can arrive after it. */
+            if (s_localRespawnGrace > 0)
+                s_localRespawnGrace--;
+            else if (!p->bonddead) {
+                if (t.health < p->bondhealth)
+                    p->bondhealth = t.health;
+                if ((t.flags & NET_STATE_DEAD) || p->bondhealth <= 0.0f) {
+                    s32 saved = get_cur_playernum();
+                    set_cur_player(i);
+                    bondviewKillCurrentPlayer();
+                    set_cur_player(saved);
+                    sysLogPrintf(LOG_NOTE, "NET: server killed the local player (seat %d)", (int)i);
+                }
+            }
         }
     }
 }
