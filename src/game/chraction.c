@@ -9655,13 +9655,17 @@ void chrlvActionTick(ChrRecord *self)
         }
 
 #ifdef GE_ONLINE
+        s32 coopViewer;
+
         /* D1072 H4: non-owner pass / client: no timers, no ai(), no action switch */
         if (coopChrSimBlocked(self))
         {
             return;
         }
 
-        if (!sCoopBgPass)
+        coopViewer = (self->prop != NULL && self->prop->type == PROP_TYPE_VIEWER);
+
+        if (!sCoopBgPass && !coopViewer)
         {
             netCoopProbeChrSim();
         }
@@ -9679,7 +9683,10 @@ void chrlvActionTick(ChrRecord *self)
             self->sleep = 0;
             ai(self, PROP_TYPE_CHR);
 #ifdef GE_ONLINE
-            netCoopProbeAi(sCoopBgPass); /* D1072 H4: GE_NETCOOPPROBE */
+            if (!coopViewer)
+            {
+                netCoopProbeAi(sCoopBgPass); /* D1072 H4: GE_NETCOOPPROBE */
+            }
 #endif
 
             switch (self->actiontype)

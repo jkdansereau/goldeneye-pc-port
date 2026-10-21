@@ -153,6 +153,7 @@ void netHashFrame(unsigned seq, int isHost, int inStage)
     static int s_every = -1;
     static s32 s_stage = -2;
     static unsigned s_frames = 0;
+    static unsigned s_lastBucket = 0;
     static char s_pos[4096];
     u32 hp, hd, ho, hc, hobj;
 
@@ -170,8 +171,16 @@ void netHashFrame(unsigned seq, int isHost, int inStage)
         s_stage = g_StageNum;
         s_frames = 0;
     }
-    if ((s_frames++ % (unsigned)s_every) != 0)
-        return;
+    /* Sample once per bucket of n STATE seqs and stamp the bucket's base seq:
+     * the host (its published seq) and the client (the last seq it applied)
+     * reach the same bucket a few frames apart, so the two logs join exactly. */
+    {
+        unsigned bucket = seq / (unsigned)s_every;
+        if (s_frames++ != 0 && bucket == s_lastBucket)
+            return;
+        s_lastBucket = bucket;
+        seq = bucket * (unsigned)s_every;
+    }
     if (g_CurrentSetup.propDefs == NULL || g_ChrSlots == NULL)
         return;
 

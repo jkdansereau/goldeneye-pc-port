@@ -2445,6 +2445,19 @@ static void npClientApplyState(void)
                 s_ownSnap = 0;
                 s_posSuppress = 20;
             }
+            if (ownAuth && !force && !(t.flags & NET_STATE_DEAD) && s_traceFrame < 120) {
+                /* D1073: the first snap can land on a record from before the
+                 * host placed this seat (a solo stage loads slower than an MP
+                 * one), leaving the client on its own local-seat-0 pad while
+                 * the host's record is another pad; the host then adopts the
+                 * client's POS and both bodies end up on one pad. Early in
+                 * the stage a large gap re-takes the host's pad. */
+                f32 gx = t.pos[0] - cp->f[0], gz = t.pos[2] - cp->f[2];
+                if (gx * gx + gz * gz > 50.0f * 50.0f) {
+                    force = 1;
+                    s_posSuppress = 20;
+                }
+            }
             if (ownAuth && !force) {
                 /* client-authoritative own movement: no lerp (the local
                  * sim's collision-correct position is what the server

@@ -2518,6 +2518,8 @@ s32 chrTick(PropRecord *prop)
      * prep still run every pass. Player bodies are exempt. */
     if (netCoopActive() && prop->type != PROP_TYPE_VIEWER)
     {
+        netCoopProbeChrTick();
+
         if (!netCoopAnimPass())
         {
             tickamount = 0;

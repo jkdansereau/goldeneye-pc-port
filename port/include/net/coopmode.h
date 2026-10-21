@@ -58,10 +58,12 @@ int  netCoopAnimPass(void);
  *   ai        ai() calls from live chrs (chrlvActionTick, not the BG pass)
  *   bgai      ai() calls from the BG-script pass (chrlvAllChrTick)
  *   chrs      live-chr sim ticks that passed the owner gate and ran
- *   anim_adv  chrTick calls that advanced animation (tickamount > 0) */
+ *   anim_adv  chrTick calls that advanced animation (tickamount > 0)
+ *   ct        all chrTick calls on non-viewer chrs (every viewport pass) */
 void netCoopProbeAi(int bg);
 void netCoopProbeChrSim(void);
 void netCoopProbeAnim(void);
+void netCoopProbeChrTick(void);
 void netCoopProbeFrame(void);
 
 #ifdef __cplusplus

@@ -33,6 +33,7 @@ static int s_probeAi = 0;
 static int s_probeBgAi = 0;
 static int s_probeChrs = 0;
 static int s_probeAnim = 0;
+static int s_probeCt = 0;
 
 void netCoopHostInit(void)
 {
@@ -152,16 +153,23 @@ void netCoopProbeAnim(void)
         s_probeAnim++;
 }
 
+void netCoopProbeChrTick(void)
+{
+    if (probeOn())
+        s_probeCt++;
+}
+
 void netCoopProbeFrame(void)
 {
     if (!probeOn() || !netCoopActive())
         return;
-    sysLogPrintf(LOG_NOTE, "COOPTICK f=%u ai=%d chrs=%d anim_adv=%d bgai=%d",
+    sysLogPrintf(LOG_NOTE, "COOPTICK f=%u ai=%d chrs=%d anim_adv=%d bgai=%d ct=%d",
                  (unsigned)s_probeFrame, s_probeAi, s_probeChrs, s_probeAnim,
-                 s_probeBgAi);
+                 s_probeBgAi, s_probeCt);
     s_probeFrame++;
     s_probeAi = 0;
     s_probeBgAi = 0;
     s_probeChrs = 0;
     s_probeAnim = 0;
+    s_probeCt = 0;
 }

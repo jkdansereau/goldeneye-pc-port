@@ -33,6 +33,7 @@
 #include "bondview.h"   /* g_Startpad, startpadcount, PadRecord, struct player */
 #include "player.h"     /* g_playerPointers, getPlayerCount, get_cur_playernum */
 #include "bondinv.h"    /* bondinvAddInvItem (idempotent grant) */
+#include "stan.h"       /* D1073: stanFindTileBelowPos (synth pad on a real tile) */
 
 /* ------------------------------------------------------------------ */
 /* Piece 5a: the spawn-pad guarantee (D1063)                           */
@@ -40,6 +41,12 @@
 
 /* thepont's minimum separation: P2 spawns >= this far from P1. */
 #define COOP_MIN_START_DISTANCE 100.0f
+
+/* D1073: the synthesized pad sits 1 unit beyond the minimum. The pad pick
+ * (bondviewGetRandomSpawnPadIndex) tests d < 100 against the placed player's
+ * collision position; a pad at exactly 100.0 rounds under it (Bunker 1: 99.99)
+ * and the pick fell back to pad 0, spawning both players on the same pad. */
+#define COOP_SYNTH_DISTANCE 101.0f
 
 /* The synthesized pad (only used when no authored pad qualifies):
  * static, deterministic, owned by this module. */
@@ -64,6 +71,18 @@ void coopSpawnEnsureDistinctPads(void)
 
     base = g_Startpad[0];
 
+    /* D1073: log what the pad pick will see (player 0's placed collision
+     * position vs the table), once per player on the solo setup check. */
+    sysLogPrintf(LOG_NOTE,
+        "COOP: spawn check p%d: pads=%d pad0=(%.0f,%.0f) look0=(%.2f,%.2f) pad1=(%.0f,%.0f) p0coll=(%.0f,%.0f)",
+        (int)get_cur_playernum(), (int)startpadcount,
+        (double)base->pos.x, (double)base->pos.z,
+        (double)base->look.x, (double)base->look.z,
+        (startpadcount >= 2 && g_Startpad[1]) ? (double)g_Startpad[1]->pos.x : 0.0,
+        (startpadcount >= 2 && g_Startpad[1]) ? (double)g_Startpad[1]->pos.z : 0.0,
+        g_playerPointers[0] ? (double)g_playerPointers[0]->field_488.collision_position.x : 0.0,
+        g_playerPointers[0] ? (double)g_playerPointers[0]->field_488.collision_position.z : 0.0);
+
     /* The table already has a distinct-enough second pad? Keep the
      * authored table (retail 2P stages: two authored pads). */
     if (startpadcount >= 2 && g_Startpad[1] != NULL &&
@@ -87,22 +106,78 @@ void coopSpawnEnsureDistinctPads(void)
         }
     }
 
-    /* Otherwise synthesize: 100 units along the first pad's facing,
-     * same Y (same collision tile), facing the pad's facing. */
-    s_coopSynthPad.pos.x = base->pos.x + base->look.x * COOP_MIN_START_DISTANCE;
-    s_coopSynthPad.pos.y = base->pos.y;
-    s_coopSynthPad.pos.z = base->pos.z + base->look.z * COOP_MIN_START_DISTANCE;
+    /* Otherwise synthesize a pad COOP_SYNTH_DISTANCE from the first on a
+     * collision tile at the same floor height. D1073: the retail "100 units
+     * along the facing" assumes open floor ahead; Bunker 1's start has none
+     * (the second player landed off the tile and the collision pushed it back
+     * onto pad 0). Try ahead, behind, right, left in turn, then 1.5x and 2x
+     * the distance; stage data only, so both machines pick the same pad. */
+    {
+        static const f32 dirs[4][2] = { {1.0f, 0.0f}, {-1.0f, 0.0f}, {0.0f, 1.0f}, {0.0f, -1.0f} };
+        static const f32 mults[3] = { 1.0f, 1.5f, 2.0f };
+        f32 lx = base->look.x, lz = base->look.z;
+        f32 len = sqrtf(lx * lx + lz * lz);
+        coord3d q0;
+        f32 floorY = 0.0f;
+        StandTile *t0;
+        int found = 0, m, d;
+
+        if (len < 0.001f) { lx = 0.0f; lz = 1.0f; len = 1.0f; }
+        lx /= len; lz /= len;
+        q0.x = base->pos.x; q0.y = base->pos.y + 50.0f; q0.z = base->pos.z;
+        t0 = stanFindTileBelowPos(&q0, NULL, &floorY);
+
+        for (m = 0; m < 3 && !found; m++)
+        {
+            for (d = 0; d < 4 && !found; d++)
+            {
+                /* ahead = (lx,lz); behind = -(lx,lz); right = (lz,-lx); left = (-lz,lx) */
+                f32 ax = (dirs[d][0] != 0.0f) ? dirs[d][0] * lx : dirs[d][1] * lz;
+                f32 az = (dirs[d][0] != 0.0f) ? dirs[d][0] * lz : dirs[d][1] * -lx;
+                f32 dist = COOP_SYNTH_DISTANCE * mults[m];
+                coord3d q;
+                f32 y = 0.0f;
+                StandTile *t;
+
+                q.x = base->pos.x + ax * dist;
+                q.y = base->pos.y + 50.0f;
+                q.z = base->pos.z + az * dist;
+                t = stanFindTileBelowPos(&q, NULL, &y);
+                if (t != NULL && (t0 == NULL || fabsf(y - floorY) < 20.0f) &&
+                    stanTestPointWithinTileBoundsMaybe(t, q.x, q.z))
+                {
+                    s_coopSynthPad.pos.x = q.x;
+                    s_coopSynthPad.pos.y = base->pos.y;
+                    s_coopSynthPad.pos.z = q.z;
+                    s_coopSynthPad.stan = t;
+                    found = 1;
+                    sysLogPrintf(LOG_NOTE,
+                        "COOP: synth pad dir=%d dist=%.0f tile floorY=%.1f (base floorY=%.1f)",
+                        d, (double)dist, (double)y, (double)floorY);
+                }
+            }
+        }
+        if (!found)
+        {
+            s_coopSynthPad.pos.x = base->pos.x + lx * COOP_SYNTH_DISTANCE;
+            s_coopSynthPad.pos.y = base->pos.y;
+            s_coopSynthPad.pos.z = base->pos.z + lz * COOP_SYNTH_DISTANCE;
+            s_coopSynthPad.stan = base->stan;
+            sysLogPrintf(LOG_WARNING,
+                "COOP: no tile within 2x%.0f units of pad 0 on the same floor; "
+                "synthesized the pad ahead on pad 0's tile", (double)COOP_SYNTH_DISTANCE);
+        }
+    }
     s_coopSynthPad.up = base->up;
     s_coopSynthPad.look = base->look;
     s_coopSynthPad.plink = NULL;
-    s_coopSynthPad.stan = base->stan;
     g_Startpad[1] = &s_coopSynthPad;
     if (startpadcount < 2)
         startpadcount = 2;
     sysLogPrintf(LOG_NOTE,
                  "COOP: startpad table: synthesized the second start pad %s from the authored pad (>= %.0f units)",
                  (startpadcount >= 2) ? "at index 1" : "and grew the table to 2",
-                 (double)COOP_MIN_START_DISTANCE);
+                 (double)COOP_SYNTH_DISTANCE);
 }
 
 /* ------------------------------------------------------------------ */

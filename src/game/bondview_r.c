@@ -26,6 +26,7 @@
 
 #ifdef GE_ONLINE
 #include <net/coop.h>    /* D1063 (D1054 piece 5): spawn-pad guarantee */
+#include "system.h"      /* D1073: spawn-pick log line */
 #endif
 
 
@@ -517,6 +518,10 @@ void bondviewLoadSetupIntroSection(void)
         start_pos.f[1] = g_CurrentPlayer->eyeheight + stan_height;
         g_CurrentPlayer->field_70 = stan_height;
         start_look_angle = M_TAU_F - atan2f(g_Startpad[rand_pad_index]->look.f[0], g_Startpad[rand_pad_index]->look.f[2]);
+#ifdef GE_ONLINE
+        /* D1073: log-only (co-op spawn verification) */
+        sysLogPrintf(LOG_NOTE, "COOP: p%d start pad %d/%d pos=(%.0f,%.0f,%.0f) stanH=%.1f", (int)get_cur_playernum(), (int)rand_pad_index, (int)startpadcount, (double)start_pos.f[0], (double)start_pos.f[1], (double)start_pos.f[2], (double)stan_height);
+#endif
     }
     else
     {

@@ -14,8 +14,8 @@
 #   the solo setup loaded on both sides (log line names the U<setup> file,
 #     solo=1; no D988 absent-setup line)
 #   both players spawned >= 100 units apart and each walked > 100 units
-#   host COOPTICK: chrs>0, ai <= chrs, anim_adv == chrs (1 anim advance per
-#     sim'd chr per frame; > chrs would be the per-viewport double tick)
+#   host COOPTICK: chrs>0, ai <= chrs, chrTick calls == 2 x anim advances (1 anim
+#     advance per chr per frame although chrTick runs once per viewport pass)
 #   client COOPTICK: ai == 0 and chrs == 0 on every frame
 #   no MP time/kill end and no awards within the run
 #   netplay_hashdiff.py --gate players exits 0 (other sections only reported)
@@ -34,12 +34,12 @@ LOGC=$OUT/s$STAGE-client.log
 taskkill //F //IM ge007.x86_64.exe >/dev/null 2>&1 || true
 sleep 1
 GE_NETCOOP=$STAGE GE_NETCOOPDIFF=$DIFF GE_NETCOOPPROBE=1 GE_NETHASH=30 \
-    GE_NETUI_HOST=1 GE_NETUI_START=$STAGE GE_NETDEMO=walk2 GE_NETTRACE=60 \
+    GE_NETUI_HOST=1 GE_NETUI_START=$STAGE GE_NETDEMO=walk2 GE_NETTRACE=${TRACE:-60} \
     GE_NET_NAME=HostBond GE_QUITFRAME=$FRAMES "$EXE" > "$LOGH" 2>&1 &
 HP=$!
 sleep 3
 GE_NETCOOPPROBE=1 GE_NETHASH=30 \
-    GE_NETUI_JOIN=127.0.0.1 GE_NETDEMO=walk2 GE_NETTRACE=60 \
+    GE_NETUI_JOIN=127.0.0.1 GE_NETDEMO=walk2 GE_NETTRACE=${TRACE:-60} \
     GE_NET_NAME=ClientPartner GE_QUITFRAME=$FRAMES "$EXE" > "$LOGC" 2>&1 &
 CP=$!
 deadline=$(( $(date +%s) + 240 ))
@@ -108,7 +108,7 @@ else:
 def ticks(path):
     rows = []
     for line in open(path, errors="replace"):
-        m = re.search(r"COOPTICK f=(\d+) ai=(\d+) chrs=(\d+) anim_adv=(\d+) bgai=(\d+)", line)
+        m = re.search(r"COOPTICK f=(\d+) ai=(\d+) chrs=(\d+) anim_adv=(\d+) bgai=(\d+) ct=(\d+)", line)
         if m:
             rows.append(tuple(int(v) for v in m.groups()))
     return rows
@@ -119,8 +119,11 @@ if h:
     live = [r for r in h if r[2] > 0]
     say(len(live) > len(h) * 0.9, "host sim'd chrs on %d/%d frames" % (len(live), len(h)))
     say(all(r[1] <= r[2] for r in h), "host ai <= chrs every frame (max ai=%d, max chrs=%d)" % (max(r[1] for r in h), max(r[2] for r in h)))
-    dbl = [r for r in live if r[3] != r[2]]
-    say(not dbl, "host anim_adv == chrs every frame (%d frames differ; max anim_adv=%d, max chrs=%d)" % (len(dbl), max(r[3] for r in h), max(r[2] for r in h)))
+    # ct counts every chrTick (both viewport passes at 2P); anim_adv only the
+    # owner pass. ct == 2 * anim_adv proves chr animation advances once per
+    # frame although chrTick runs once per viewport.
+    bad = [r for r in h if r[5] != 2 * r[3]]
+    say(not bad, "host chrTick calls == 2 x anim advances every frame (%d frames differ; max ct=%d, max anim_adv=%d)" % (len(bad), max(r[5] for r in h), max(r[3] for r in h)))
     print("        host ai/frame: min=%d max=%d  bgai/frame max=%d" % (min(r[1] for r in h), max(r[1] for r in h), max(r[4] for r in h)))
 if c:
     say(all(r[1] == 0 and r[4] == 0 for r in c), "client ai == 0 and bgai == 0 every frame")
