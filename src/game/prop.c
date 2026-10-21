@@ -1352,6 +1352,13 @@ void proplvreset2(enum LEVELID stageId)
         }
 
         strcat(strResource, setup_text_pointers[stageId] + 1); // Add remaining text back U[mp_] + setupxxxZ
+#ifdef GE_ONLINE
+        if (netCoopActive())
+        {
+            /* D1072 H1: log the setup file a co-op load resolved (solo 'U<setup>' expected) */
+            sysLogPrintf(LOG_NOTE, "netcoop: stage %d setup file '%s' (solo=%d)", (int)stageId, strResource, netCoopSoloSetup() ? 1 : 0);
+        }
+#endif
 
         g_ptrStageSetupFile = _fileNameLoadToBank(strResource, FILELOADMETHOD_DEFAULT, 256, MEMPOOL_STAGE);
 
