@@ -41,6 +41,9 @@
 #include "chr.h"
 #include "chrai.h"
 #include "chraction.h"
+#ifdef GE_ONLINE
+#include <net/coopmode.h> /* D1072 H5: co-op sim-owner predicate */
+#endif
 #include "chrobjdata.h"
 #include "explosion.h"
 #include "fr.h"
@@ -4494,6 +4497,15 @@ s32 objTick(struct PropRecord *prop)
 			
 		}
 	}
+#ifdef GE_ONLINE
+	/* D1072 H5: the co-op client never owns object sim; the host keeps the retail
+	 * owner rule (a projectile's owner pass need not be shuffled position 0, so the
+	 * host is not narrowed to position 0 here). */
+	if (netCoopActive() && !netCoopSimOwnerFrame())
+	{
+		isSimOwner = FALSE;
+	}
+#endif
 
     /**
      * sp100 is a PropRecord* but is used to store a color here. It should really be two
@@ -5528,7 +5540,15 @@ s32 objTick(struct PropRecord *prop)
 			targetYaw = poTruck->roty;
 			waypointPosition = NULL;
 
+#ifdef GE_ONLINE
+			/* D1072 H5: object ai() runs on the host's sim-owner pass only */
+			if (!netCoopActive() || netCoopSimOwner())
+			{
+				ai((PropDefHeaderRecord *) poTruck, 1);
+			}
+#else
 			ai((PropDefHeaderRecord *) poTruck, 1);
+#endif
 
 			if (poTruck->speedtime60 >= 0.0f)
 			{
@@ -5734,7 +5754,15 @@ s32 objTick(struct PropRecord *prop)
 		{
 			render_pad2F4 = (struct AircraftRecord *) obj;
 
+#ifdef GE_ONLINE
+			/* D1072 H5: object ai() runs on the host's sim-owner pass only */
+			if (!netCoopActive() || netCoopSimOwner())
+			{
+				ai((PropDefHeaderRecord *) render_pad2F4, 1);
+			}
+#else
 			ai((PropDefHeaderRecord *) render_pad2F4, 1);
+#endif
 
 			temp_s0_6 = render_pad2F4->model;
 
