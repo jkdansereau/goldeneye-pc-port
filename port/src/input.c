@@ -83,6 +83,7 @@
 #include "envflag.h"
 #include "optionsoverlay.h"
 #include "video.h"
+#include "net/netplay.h"   /* D1056: the netplay session's input-side seam (GE_ONLINE) */
 /* D194 absolute aim: read-only access to the live camera (struct player).
  * Game header pulled in through the same shim path every other compiled game
  * file uses; we only READ vv_theta/vv_verta/speedtheta/speedverta/aspect. */
@@ -4419,6 +4420,81 @@ static int portGyroAimPdActive(int seat)
            seat >= 0 && seat < 4 && s_aimDevGyro[seat];
 }
 
+#ifdef GE_ONLINE
+/* ------------------------------------------------------------------------
+ * D1056: netplay P1 -- the input layer's half of the 2P session.
+ *
+ * The session itself lives in port/src/net/netplay.c (GE_ONLINE only).
+ * This block is what that layer needs from the input side:
+ *   - inputNetSessionState: the session-flag mirror, set from the
+ *     netplay layer at session start/teardown;
+ *   - inputNetLocalSampleGet: the seat-0 fixed-point capture the client
+ *     sends as its per-frame MOVE (architecture note §3: the net feeds
+ *     the same fixed point the local input path writes -- one sample
+ *     per frame, game thread);
+ *   - inputNetRemoteAimSet: the host injects the client's aim turn into
+ *     the PD aim hook below for the net seat (in the hook's own unit).
+ * The playback-seam registration and ring fill live in netplay.c;
+ * the normal-ring seat-1 override in libultra.c; all driven per-frame
+ * by netplayFrameHook() (libultra.c). Seat 0 is always local: the net
+ * never owns it, so the local path never yields neutral for it.
+ * ------------------------------------------------------------------------ */
+static int s_netplaySession = 0;
+
+void inputNetSessionState(int active)
+{
+    s_netplaySession = active ? 1 : 0;
+}
+
+/* Local seat-0 aim turn in the PD hook's own unit (crosshair position
+ * over GEPD_CROSSHAIR_LIMIT, aimRangeScale applied -- the hook's output).
+ * (0,0) when the mouse/gyro is not driving the aim: the stick aim rides
+ * the pad sample instead, and the host's injection treats (0,0) as
+ * "not in PD aim" and falls through to the stick path. */
+static void inputNetAimGet(f32 *x, f32 *y)
+{
+    int seat0Aim = portMouseAimPdActive() || portGyroAimPdActive(0);
+    if (g_CurrentPlayer == NULL || !seat0Aim) {
+        *x = 0.0f;
+        *y = 0.0f;
+        return;
+    }
+    *x = (f32)(s_aimSt[0].crossX / GEPD_CROSSHAIR_LIMIT * aimRangeScale());
+    *y = (f32)(s_aimSt[0].crossY / GEPD_CROSSHAIR_LIMIT * aimRangeScale());
+}
+
+void inputNetLocalSampleGet(struct netplaySample *out)
+{
+    OSContPad mirror[MAXCONTROLLERS];
+    struct player *p = g_playerPointers[0];
+
+    /* The fixed point: the same bytes the local input path wrote into
+     * the controller ring this frame (libultra.c's mirror), plus the
+     * F2 outside-path state captured at the fixed point. */
+    osContMirrorSampleGet(mirror);
+    out->button   = mirror[0].button;
+    out->stickX   = mirror[0].stick_x;
+    out->stickY   = mirror[0].stick_y;
+    inputNetAimGet(&out->aimX, &out->aimY);
+    out->camYawDeg   = (p != NULL) ? p->vv_theta : 0.0f;
+    out->camPitchDeg = (p != NULL) ? p->vv_verta : 0.0f;
+    out->crouch      = (p != NULL && p->crouchpos == CROUCH_SQUAT) ? 1 : 0;
+}
+
+/* The host's injected remote aim per seat (written every frame from
+ * netplay.c's host apply; read by portMouseAimPdGetTurn below on the
+ * same thread). Unset = (0,0) = the stick path. */
+static f32 s_netRemoteAim[4][2];
+
+void inputNetRemoteAimSet(int seat, f32 x, f32 y)
+{
+    if (seat < 0 || seat >= 4)
+        return;
+    s_netRemoteAim[seat][0] = x;
+    s_netRemoteAim[seat][1] = y;
+}
+#endif /* GE_ONLINE */
+
 int portMouseAimPdGetTurn(f32 *tx, f32 *ty)
 {
     /* Game thread: never AIMS (s_slot belongs to the poll thread). The mouse
@@ -4431,6 +4507,18 @@ int portMouseAimPdGetTurn(f32 *tx, f32 *ty)
     int mouseActive = (seat == 0) && portMouseAimPdActive();   /* D416 */
     int gyroActive  = portGyroAimPdActive(seat);
 
+#ifdef GE_ONLINE
+    /* D1056: the net seat's aim rides the wire (host): the client's
+     * PD-hook output, already in the hook's own unit. (0,0) means the
+     * client is not in PD aim -- fall through to the stick path below.
+     * Seat 0 is local and never injected. */
+    if (netplayIsHost() && seat == 1 &&
+        (s_netRemoteAim[1][0] != 0.0f || s_netRemoteAim[1][1] != 0.0f)) {
+        if (tx) *tx = s_netRemoteAim[1][0];
+        if (ty) *ty = s_netRemoteAim[1][1];
+        return 1;
+    }
+#endif
     if (g_CurrentPlayer == NULL || (!mouseActive && !gyroActive))
         return 0;
     if (tx) *tx = (f32) (s_aimSt[seat].crossX / GEPD_CROSSHAIR_LIMIT * aimRangeScale());   /* D338 */

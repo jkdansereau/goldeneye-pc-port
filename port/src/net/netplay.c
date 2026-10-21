@@ -1,0 +1,894 @@
+/*
+ * D1056: co-op netplay P1 — the session, the per-frame input relay, the
+ * server sim of the remote player.
+ *
+ * The design (and the threading / sanitizer laws) is in
+ * port/include/net/netplay.h. In one paragraph: the pre-game session
+ * (GE_NET_HOST / GE_NET_JOIN) is established on the main thread over the
+ * P0 transport; from the first frame the game thread owns everything,
+ * driven by the RAMROM playback-hook seam (joySetPlaybackFunc +
+ * joySetContDataIndex, the seam the RAMROM demo replay uses). While a
+ * stage runs the game reads the playback ring, which
+ * netplay_playback_handler() fills each frame (seat 0 = the
+ * local fixed point from the input layer; seat 1 = the sanitized remote
+ * move on the host, neutral on the client); the client delta-encodes its
+ * fixed-point sample and sends it as a MOVE (unreliable ch1); the host
+ * applies the remote move (pads + camera + crouch + the aim-hook
+ * injection) and publishes the server-recorded player state as a STATE
+ * (unreliable ch1); the client interpolates the STATE ~3 ticks (snap on
+ * a large delta — the port-net bwalkUpdateRemote pattern) into the
+ * player structs. Every peer byte is bounds-checked; every peer float is
+ * clamped idempotently; a malformed packet is dropped + logged and the
+ * session keeps living.
+ */
+
+#include <PR/ultratypes.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+#include "platform.h"
+#include "port_math.h"   /* fabsf (the real system math decls) */
+#include "system.h"
+#include "video.h"
+#include "romdata.h"
+#include "net/net.h"
+#include "net/sha256.h"
+#include "net/netplay.h"
+
+#include "joy.h"           /* the playback seam: struct contsample, CONTSAMPLE_LEN */
+#include "player.h"        /* g_playerPointers, getPlayerCount */
+#include "bondview.h"      /* struct player (the net-applied fields) */
+#include "bondconstants.h" /* the CROUCH enum, GUNRIGHT */
+#include "enet/enet.h"     /* enet_time_get (the wait-loop clock) */
+
+/* D38: <string.h> resolves to the decomp stub (no memcpy/strrchr); declare
+ * the host helpers the file actually needs, the way net.c does. */
+extern void *memcpy(void *to, const void *from, unsigned long long n);
+extern void *memset(void *s, int c, unsigned long long n);
+extern char *strrchr(const char *s, int c);
+
+/* <stdlib.h>/<stdio.h> define the errno macro; OSContPad has a field
+ * literally named `errno` (libultra.c does the same push/undef around its
+ * g_contPad block). netplay.c never uses the C errno variable, so the
+ * push/undef spans the whole file. */
+#pragma push_macro("errno")
+#undef errno
+
+/* The stage-in gate (the input.c convention): a running stage, or the
+ * pre-loop state the stage load passes through (MENU_INVALID). */
+extern int current_menu;   /* src/boss.c */
+#define NP_MENU_RUN_STAGE   11
+#define NP_MENU_INVALID     (-1)
+static int npInStage(void)
+{
+    return current_menu == NP_MENU_RUN_STAGE || current_menu == NP_MENU_INVALID;
+}
+
+/* The STATE per-player entry, sanitized (30 wire bytes, see
+ * npStateDecode). */
+struct npState {
+    u8   id;
+    u8   flags;        /* NET_STATE_* bits */
+    f32  pos[3];
+    f32  yaw;
+    f32  pitch;
+    f32  health;
+    u16  weapon;
+};
+#define NP_STATE_SIZE 30
+
+/* ------------------------------------------------------------------ */
+/* state                                                               */
+/* ------------------------------------------------------------------ */
+
+enum { NP_ROLE_NONE = 0, NP_ROLE_HOST, NP_ROLE_CLIENT };
+static int   s_role = NP_ROLE_NONE;
+static int   s_active = 0;
+
+/* Wire sequence numbers (monotonic mod 65536, per side per session). */
+static u16   s_moveSeq = 0;    /* client: the last SENT move's seq */
+static u16   s_stateSeq = 0;   /* host: the last published state's seq */
+
+/* The client's last-sent move (the delta-compression base; holds
+ * sanitized values only). */
+static struct netplaySample s_lastSent;
+
+/* The host's accumulated remote move (the decoder commits to it
+ * atomically — a truncated/malformed MOVE is dropped as a whole). */
+static struct netplaySample s_remote;
+static int   s_remoteHave = 0;
+
+/* 1 while this session owns the RAMROM playback seam (netplayFrameHook
+ * registers/clears it). */
+static int   s_seamOn = 0;
+
+/* The client's STATE ring: per player, 8 (seq, state) slots; the
+ * interpolation target is ~2 seqs behind the latest (the ~3-tick
+ * interpolation delay; a loss falls back to the latest). */
+struct npEntry {
+    u16 seq;
+    struct npState st;
+    int used;
+};
+static struct npEntry s_ring[NET_PLAYER_CAPACITY][8];
+static u16  s_latest[NET_PLAYER_CAPACITY];
+static int  s_have[NET_PLAYER_CAPACITY];
+
+/* ------------------------------------------------------------------ */
+/* small wire helpers (big-endian on the wire, host order in the head) */
+/* ------------------------------------------------------------------ */
+
+static void npF32BEout(u8 *out, f32 v)
+{
+    u32 u;
+    memcpy(&u, &v, 4);
+    u = ((u << 24) & 0xff000000) | ((u << 8) & 0x00ff0000) |
+        ((u >> 8) & 0x0000ff00) | ((u >> 24) & 0x000000ff);
+    memcpy(out, &u, 4);
+}
+
+static f32 npF32BEin(const u8 *p)
+{
+    u32 u = ((u32)p[0] << 24) | ((u32)p[1] << 16) |
+            ((u32)p[2] << 8)  |  (u32)p[3];
+    f32 v;
+    memcpy(&v, &u, 4);
+    return v;
+}
+
+/*
+ * The sanitizer law in one place (architecture note §8, the F15 class):
+ * a peer float is clamped IDEMPOTENTLY — a NaN/inf maps to the low bound
+ * (a NaN fails every comparison, so this never loops or traps, unlike
+ * the `while (v >= 360) v -= 360` freeze), and a value already in range
+ * passes through unchanged. Clamping the result of a clamp yields the
+ * same value.
+ */
+static f32 npClampF(f32 v, f32 lo, f32 hi)
+{
+    if (!(v >= lo))
+        return lo;
+    if (v > hi)
+        return hi;
+    return v;
+}
+
+/* ------------------------------------------------------------------ */
+/* the pre-game session (owning thread = the pre-game main thread)     */
+/* ------------------------------------------------------------------ */
+
+/* The local file-level ROM identity — the same construction the
+ * GE_NETPROBE probe uses (region string + base ROM file name + size +
+ * sha256; the cart image is audio-byte-swapped in place, so the hash
+ * comes from the file on disk, not the mapped bytes). */
+static int npLocalIdentity(struct netRomIdentity *out)
+{
+    char rel[1024];
+    if (!romdataResolveBasePath(rel, sizeof(rel))) {
+        sysLogPrintf(LOG_ERROR, "netplay: no base ROM found (is data/ "
+                    "present?); cannot build a ROM identity");
+        return -1;
+    }
+    {
+        const char *base = rel;
+        const char *s;
+        if ((s = strrchr(rel, '/')) && s + 1 > base)
+            base = s + 1;
+        if ((s = strrchr(rel, '\\')) && s + 1 > base)
+            base = s + 1;
+        snprintf(out->region, sizeof(out->region), "%.*s",
+                 (int)sizeof(out->region) - 1, GE007_ROMID);
+        snprintf(out->romName, sizeof(out->romName), "%.*s",
+                 (int)sizeof(out->romName) - 1, base);
+    }
+    out->size = romdataGetRomSize();
+    {
+        /* sysResolvePath returns one static buffer; copy it out now. */
+        char abs[1024];
+        snprintf(abs, sizeof(abs), "%s", sysResolvePath(rel));
+        if (netSha256File(abs, out->sha256) != 0) {
+            sysLogPrintf(LOG_ERROR, "netplay: cannot hash %s", abs);
+            return -1;
+        }
+    }
+    {
+        char h[65];
+        netSha256Hex(out->sha256, h);
+        sysLogPrintf(LOG_NOTE,
+            "netplay: local ROM identity region=%s file=%.80s size=%lu "
+            "sha256=%s", out->region, out->romName,
+            (unsigned long)out->size, h);
+    }
+    return 0;
+}
+
+static u16 npPortFromEnv(void)
+{
+    const char *p = getenv("GE_NET_PORT");
+    u16 port = NET_DEFAULT_PORT;
+    if (p && *p) {
+        long n = strtol(p, NULL, 10);
+        if (n >= 1 && n <= 65535)
+            port = (u16)n;
+        else
+            sysLogPrintf(LOG_WARNING, "netplay: bad GE_NET_PORT '%s' "
+                        "(using %u)", p, (unsigned)NET_DEFAULT_PORT);
+    }
+    return port;
+}
+
+int netplayPreGame(void)
+{
+    const char *v = getenv("GE_NET_HOST");
+    const char *j = getenv("GE_NET_JOIN");
+    int isHost = (v && *v && strcmp(v, "0") != 0);
+
+    if (!isHost && !(j && *j))
+        return -1;   /* no session: local 1P game (the common case) */
+
+    if (isHost && j && *j)
+        sysLogPrintf(LOG_WARNING,
+            "netplay: both GE_NET_HOST and GE_NET_JOIN are set — hosting "
+            "(GE_NET_JOIN ignored)");
+
+    {
+        struct netRomIdentity id;
+        if (npLocalIdentity(&id) != 0)
+            return -1;
+        if (netInit() != 0) {
+            sysLogPrintf(LOG_ERROR, "netplay: netInit failed");
+            return -1;
+        }
+
+        if (isHost) {
+            u16 port = npPortFromEnv();
+            if (netHostStart(port) != 0) {
+                netDeinit();
+                return -1;
+            }
+            netSetLocalIdentity(&id);
+            sysLogPrintf(LOG_NOTE,
+                "netplay: host listening on port %u — waiting up to 60s "
+                "for a client to join with the same ROM ...",
+                (unsigned)netHostPort());
+            {
+                u32 start = enet_time_get();
+                while (!netServerPeerConnected()) {
+                    netPoll();
+                    videoPumpEvents();   /* keep the window alive during the wait */
+                    sysSleep(2000);      /* 2 ms */
+                    if (enet_time_get() - start >= 60000) {
+                        sysLogPrintf(LOG_WARNING,
+                            "netplay: no client in 60s — continuing as a "
+                            "local game");
+                        netDeinit();
+                        return -1;
+                    }
+                }
+            }
+            s_role = NP_ROLE_HOST;
+            s_active = 1;
+            inputNetSessionState(1);
+            sysLogPrintf(LOG_NOTE,
+                "netplay: client connected (ROM identity matched) — 2P "
+                "session live, this machine hosts");
+            return 0;
+        }
+
+        /* client: GE_NET_JOIN=<ip[:port]> */
+        {
+            char host[128];
+            char *colon;
+            u16 port = npPortFromEnv();
+            if (snprintf(host, sizeof(host), "%s", j) >= (int)sizeof(host)) {
+                sysLogPrintf(LOG_ERROR, "netplay: GE_NET_JOIN too long");
+                netDeinit();
+                return -1;
+            }
+            if ((colon = strrchr(host, ':')) != NULL) {
+                *colon = 0;
+                port = (u16)strtol(colon + 1, NULL, 10);
+            }
+            sysLogPrintf(LOG_NOTE, "netplay: joining %s:%u ...",
+                         host, (unsigned)port);
+            if (netClientConnect(host, port, &id) != 0) {
+                netDeinit();
+                return -1;
+            }
+            {
+                u32 start = enet_time_get();
+                while (netClientState() != NET_CLIENT_CONNECTED &&
+                       netClientState() != NET_CLIENT_REFUSED) {
+                    netPoll();
+                    videoPumpEvents();
+                    sysSleep(2000);
+                    if (enet_time_get() - start >= 30000) {
+                        sysLogPrintf(LOG_WARNING,
+                            "netplay: the server did not answer in 30s — "
+                            "continuing as a local game");
+                        netClientStop();
+                        netDeinit();
+                        return -1;
+                    }
+                }
+            }
+            if (netClientState() != NET_CLIENT_CONNECTED) {
+                sysLogPrintf(LOG_ERROR,
+                    "netplay: refused by the server: %s — continuing as a "
+                    "local game", netGetRefuseReason());
+                netDeinit();
+                return -1;
+            }
+            s_role = NP_ROLE_CLIENT;
+            s_active = 1;
+            inputNetSessionState(1);
+            sysLogPrintf(LOG_NOTE,
+                "netplay: joined %s:%u — 2P session live, this machine is "
+                "the client", host, (unsigned)port);
+            return 0;
+        }
+    }
+}
+
+int netplayActive(void)
+{
+    return s_active;
+}
+
+int netplayIsHost(void)
+{
+    return s_active && s_role == NP_ROLE_HOST;
+}
+
+void netplayDeactivate(const char *why)
+{
+    if (!s_active)
+        return;
+    s_active = 0;
+    s_remoteHave = 0;
+    inputNetSessionState(0);
+    sysLogPrintf(LOG_WARNING,
+        "netplay: session inactive (%s) — the local game continues (the "
+        "net seat goes neutral)", why);
+    netDeinit();
+}
+
+/* ------------------------------------------------------------------ */
+/* wire: MOVE (C->S)                                                   */
+/* ------------------------------------------------------------------ */
+
+/* Payload max: 2 (seq) + 2 (dirty) + 2 + 1 + 1 + 8 + 8 + 1 = 23 bytes. */
+#define NP_MOVE_BUF (NET_MSG_OVERHEAD + 24)
+
+static size_t npMoveEncode(u8 *buf, size_t cap, u16 seq, u16 dirty,
+                           const struct netplaySample *s)
+{
+    if (cap < NP_MOVE_BUF)
+        return 0;
+    memcpy(buf, NET_MAGIC, NET_MAGIC_LEN);
+    buf[8]  = (u8)(NET_MSG_MOVE >> 8);
+    buf[9]  = (u8)(NET_MSG_MOVE & 0xff);
+    {
+        size_t off = NET_MSG_OVERHEAD;
+        buf[off]     = (u8)(seq >> 8);
+        buf[off + 1] = (u8)(seq & 0xff);
+        buf[off + 2] = (u8)(dirty >> 8);
+        buf[off + 3] = (u8)(dirty & 0xff);
+        off += 4;
+        if (dirty & NET_MOVE_BUTTON) {
+            buf[off]     = (u8)(s->button >> 8);
+            buf[off + 1] = (u8)(s->button & 0xff);
+            off += 2;
+        }
+        if (dirty & NET_MOVE_STICKX)
+            buf[off++] = (u8)s->stickX;
+        if (dirty & NET_MOVE_STICKY)
+            buf[off++] = (u8)s->stickY;
+        if (dirty & NET_MOVE_AIM) {
+            npF32BEout(buf + off, s->aimX);
+            npF32BEout(buf + off + 4, s->aimY);
+            off += 8;
+        }
+        if (dirty & NET_MOVE_CAM) {
+            npF32BEout(buf + off, s->camYawDeg);
+            npF32BEout(buf + off + 4, s->camPitchDeg);
+            off += 8;
+        }
+        if (dirty & NET_MOVE_CROUCH)
+            buf[off++] = (u8)(s->crouch & 1);
+        buf[10] = (u8)((off - NET_MSG_OVERHEAD) >> 8);
+        buf[11] = (u8)((off - NET_MSG_OVERHEAD) & 0xff);
+        return off;
+    }
+}
+
+void netplayServerOnMove(const u8 *p, u16 n)
+{
+    struct netplaySample cur;
+
+    if (!s_active || s_role != NP_ROLE_HOST)
+        return;
+    if (n < 4) {
+        sysLogPrintf(LOG_WARNING,
+            "NET: dropping MOVE: %u byte(s) < the 4-byte header (truncated; "
+            "dropped, session kept)", (unsigned)n);
+        return;
+    }
+    {
+        u16 dirty = (u16)(((u16)p[2] << 8) | (u16)p[3]);
+        const u8 *q = p + 4;
+        u16 left = (u16)(n - 4);
+        int ok = 1;
+
+        /* Decode into a scratch copy; commit to s_remote only on a fully
+         * valid packet (parser law: a malformed move is dropped as a
+         * whole — a partial commit would apply half a peer's frame). */
+        cur = s_remote;
+        if (dirty & NET_MOVE_BUTTON) {
+            if (left < 2) ok = 0;
+            else { cur.button = (u16)(((u16)q[0] << 8) | (u16)q[1]); q += 2; left -= 2; }
+        }
+        if (ok && (dirty & NET_MOVE_STICKX)) {
+            if (left < 1) ok = 0;
+            else { cur.stickX = (s8)q[0]; q++; left--; }
+        }
+        if (ok && (dirty & NET_MOVE_STICKY)) {
+            if (left < 1) ok = 0;
+            else { cur.stickY = (s8)q[0]; q++; left--; }
+        }
+        if (ok && (dirty & NET_MOVE_AIM)) {
+            if (left < 8) ok = 0;
+            else {
+                /* F15 class: idempotent clamp — NaN/inf -> the low bound. */
+                cur.aimX = npClampF(npF32BEin(q), NETPLAY_AIM_MIN, NETPLAY_AIM_MAX);
+                cur.aimY = npClampF(npF32BEin(q + 4), NETPLAY_AIM_MIN, NETPLAY_AIM_MAX);
+                q += 8; left -= 8;
+            }
+        }
+        if (ok && (dirty & NET_MOVE_CAM)) {
+            if (left < 8) ok = 0;
+            else {
+                cur.camYawDeg = npClampF(npF32BEin(q), NETPLAY_YAW_MIN, NETPLAY_YAW_MAX);
+                cur.camPitchDeg = npClampF(npF32BEin(q + 4), NETPLAY_PITCH_MIN, NETPLAY_PITCH_MAX);
+                q += 8; left -= 8;
+            }
+        }
+        if (ok && (dirty & NET_MOVE_CROUCH)) {
+            if (left < 1) ok = 0;
+            else { cur.crouch = (u8)(q[0] & 1); q++; left--; }
+        }
+
+        if (!ok) {
+            sysLogPrintf(LOG_WARNING,
+                "NET: dropping MOVE: payload truncated mid-field (dirty=0x%04x, "
+                "%u of %u trailing byte(s) present; dropped, session kept)",
+                (unsigned)dirty, (unsigned)left, (unsigned)(n - 4));
+            return;
+        }
+        if (left != 0) {
+            sysLogPrintf(LOG_WARNING,
+                "NET: dropping MOVE: %u trailing byte(s) after the declared "
+                "fields (malformed; dropped, session kept)", (unsigned)left);
+            return;
+        }
+        s_remote = cur;
+        s_remoteHave = 1;
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* wire: STATE (S->C)                                                  */
+/* ------------------------------------------------------------------ */
+
+static void npHostPublishState(void)
+{
+    s32 n = getPlayerCount();
+    u8 buf[NET_MSG_OVERHEAD + 4 + NET_PLAYER_CAPACITY * NP_STATE_SIZE];
+    size_t off = NET_MSG_OVERHEAD;
+
+    if (n < 1 || n > NET_PLAYER_CAPACITY)
+        return;
+    /* The P0 envelope: magic + kind (NET_MSG_STATE); the payload length is
+     * filled in after the loop. (npMoveEncode on the client side does the
+     * same; the parser (netMsgParse) validates every byte before the P1
+     * handlers see it.) */
+    memcpy(buf, NET_MAGIC, NET_MAGIC_LEN);
+    buf[8] = (u8)(NET_MSG_STATE >> 8);
+    buf[9] = (u8)(NET_MSG_STATE & 0xff);
+    s_stateSeq = (u16)(s_stateSeq + 1);
+    buf[off]     = (u8)(s_stateSeq >> 8);
+    buf[off + 1] = (u8)(s_stateSeq & 0xff);
+    buf[off + 2] = (u8)n;
+    buf[off + 3] = 0;
+    off += 4;
+    for (s32 i = 0; i < n; i++) {
+        struct player *p = g_playerPointers[i];
+        u8 *e = buf + off;
+        u8 flags = 0;
+
+        /* Zero the entry first: a NULL player still gets a fully
+         * specified (dead, origin) record, never stack garbage. */
+        memset(e, 0, NP_STATE_SIZE);
+        e[0] = (u8)i;
+        if (p) {
+            if (p->bonddead != 0)
+                flags |= NET_STATE_DEAD;
+            if (p->crouchpos == CROUCH_SQUAT)
+                flags |= NET_STATE_CROUCH;
+            if (p->insightaimmode != 0)
+                flags |= NET_STATE_AIMMODE;
+            npF32BEout(e + 2,  npClampF(p->field_488.collision_position.f[0],
+                                        -NETPLAY_POS_MAX, NETPLAY_POS_MAX));
+            npF32BEout(e + 6,  npClampF(p->field_488.collision_position.f[1],
+                                        -NETPLAY_POS_MAX, NETPLAY_POS_MAX));
+            npF32BEout(e + 10, npClampF(p->field_488.collision_position.f[2],
+                                        -NETPLAY_POS_MAX, NETPLAY_POS_MAX));
+            npF32BEout(e + 14, npClampF(p->vv_theta, NETPLAY_YAW_MIN, NETPLAY_YAW_MAX));
+            npF32BEout(e + 18, npClampF(p->vv_verta, NETPLAY_PITCH_MIN, NETPLAY_PITCH_MAX));
+            npF32BEout(e + 22, npClampF(p->bondhealth, 0.0f, NETPLAY_HP_MAX));
+            e[26] = (u8)((u16)p->hands[GUNRIGHT].weaponnum >> 8);
+            e[27] = (u8)((u16)p->hands[GUNRIGHT].weaponnum & 0xff);
+        }
+        e[1] = flags;
+        e[28] = 0;
+        e[29] = 0;
+        off += NP_STATE_SIZE;
+    }
+    buf[10] = (u8)((off - NET_MSG_OVERHEAD) >> 8);
+    buf[11] = (u8)((off - NET_MSG_OVERHEAD) & 0xff);
+    netServerSendRawUnreliable(buf, (u32)off);
+}
+
+void netplayClientOnState(const u8 *p, u16 n)
+{
+    if (!s_active || s_role != NP_ROLE_CLIENT)
+        return;
+    if (n < 4) {
+        sysLogPrintf(LOG_WARNING,
+            "NET: dropping STATE: %u byte(s) < the 4-byte header (truncated; "
+            "dropped, session kept)", (unsigned)n);
+        return;
+    }
+    {
+        u16 seq = (u16)(((u16)p[0] << 8) | (u16)p[1]);
+        int npCount = (int)p[2];
+        if (npCount < 1 || npCount > NET_PLAYER_CAPACITY) {
+            sysLogPrintf(LOG_WARNING,
+                "NET: dropping STATE: %d player(s) declared, max %d "
+                "(malformed; dropped, session kept)", npCount, NET_PLAYER_CAPACITY);
+            return;
+        }
+        {
+            u16 need = (u16)(4 + npCount * NP_STATE_SIZE);
+            if (n != need) {
+                sysLogPrintf(LOG_WARNING,
+                    "NET: dropping STATE: %u byte(s) present, %u declared by "
+                    "the payload (malformed; dropped, session kept)",
+                    (unsigned)(n - 4), (unsigned)(need - 4));
+                return;
+            }
+            {
+                const u8 *q = p + 4;
+                for (int i = 0; i < npCount; i++, q += NP_STATE_SIZE) {
+                    int id = (int)q[0];
+                    struct npEntry *e;
+                    if (id < 0 || id >= NET_PLAYER_CAPACITY) {
+                        sysLogPrintf(LOG_WARNING,
+                            "NET: dropping STATE: player id %d out of range "
+                            "(malformed; dropped, session kept)", id);
+                        return;
+                    }
+                    {
+                        struct npState st;
+                        st.id = (u8)id;
+                        st.flags = q[1];
+                        st.pos[0] = npClampF(npF32BEin(q + 2),  -NETPLAY_POS_MAX, NETPLAY_POS_MAX);
+                        st.pos[1] = npClampF(npF32BEin(q + 6),  -NETPLAY_POS_MAX, NETPLAY_POS_MAX);
+                        st.pos[2] = npClampF(npF32BEin(q + 10), -NETPLAY_POS_MAX, NETPLAY_POS_MAX);
+                        st.yaw = npClampF(npF32BEin(q + 14), NETPLAY_YAW_MIN, NETPLAY_YAW_MAX);
+                        st.pitch = npClampF(npF32BEin(q + 18), NETPLAY_PITCH_MIN, NETPLAY_PITCH_MAX);
+                        st.health = npClampF(npF32BEin(q + 22), 0.0f, NETPLAY_HP_MAX);
+                        st.weapon = (u16)(((u16)q[26] << 8) | (u16)q[27]) & 0x3f;
+                        e = &s_ring[id][seq & 7];
+                        e->seq = seq;
+                        e->st = st;
+                        e->used = 1;
+                        s_latest[id] = seq;
+                        s_have[id] = 1;
+                    }
+                }
+            }
+        }
+    }
+}
+
+/* The interpolation target: ~2 seqs behind the latest (the ~3-tick delay);
+ * a loss (the wanted seq never arrived, or its slot was cycled) falls
+ * back to the latest. */
+static int npFindTarget(int id, struct npState *out)
+{
+    struct npEntry *e;
+    u16 want = (u16)(s_latest[id] - 2);
+
+    e = &s_ring[id][want & 7];
+    if (e->used && e->seq == want) {
+        *out = e->st;
+        return 1;
+    }
+    e = &s_ring[id][s_latest[id] & 7];
+    if (e->used && e->seq == s_latest[id]) {
+        *out = e->st;
+        return 1;
+    }
+    return 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* the per-frame game-thread work                                      */
+/* ------------------------------------------------------------------ */
+
+/* Fill this frame's controller ring. Seat 0 = the local fixed point (the
+ * same bytes the local input path wrote — architecture note §3); seat 1
+ * = the sanitized remote move (host) or neutral (client / inert);
+ * seats 2-3 = absent. */
+static void npFillSample(struct contsample *s)
+{
+    OSContPad mirror[MAXCONTROLLERS];
+    int remoteLive = s_active && s_role == NP_ROLE_HOST && s_remoteHave;
+
+    osContMirrorSampleGet(mirror);
+    s->pads[0] = mirror[0];
+    s->pads[0].errno = 0;
+    if (remoteLive) {
+        s->pads[1].button  = s_remote.button;
+        s->pads[1].stick_x = s_remote.stickX;
+        s->pads[1].stick_y = s_remote.stickY;
+        s->pads[1].errno   = 0;
+    } else {
+        s->pads[1].button  = 0;
+        s->pads[1].stick_x = 0;
+        s->pads[1].stick_y = 0;
+        /* Present-but-idle: the seat is virtual-connected (input.c), so
+         * errno 0 (a CONT_NO_RESPONSE_ERROR would read as unplugged). */
+        s->pads[1].errno   = 0;
+    }
+    for (int i = 2; i < MAXCONTROLLERS; i++) {
+        s->pads[i].button  = 0;
+        s->pads[i].stick_x = 0;
+        s->pads[i].stick_y = 0;
+        s->pads[i].errno   = CONT_NO_RESPONSE_ERROR;
+    }
+}
+
+/* Host: apply the accumulated remote move to the remote player's
+ * outside-path state (the F2 list: the camera is set from the absolute
+ * wire angle; crouch from the stance; the aim level is injected into the
+ * PD hook for the net seat). The pads themselves were filled in
+ * npFillSample. */
+static void npHostApplyRemote(void)
+{
+    struct player *p;
+
+    if (s_role != NP_ROLE_HOST || !s_remoteHave)
+        return;
+    /* The aim injection runs every frame (the hook is only consulted in
+     * game states anyway); the camera/crouch writes gate on a live stage
+     * player. */
+    inputNetRemoteAimSet(1, s_remote.aimX, s_remote.aimY);
+    p = g_playerPointers[1];
+    if (!p || !p->prop || !npInStage())
+        return;
+    /* Already clamped by the decoder (idempotent). The yaw stays
+     * unwrapped, matching the port's own accumulator convention. */
+    p->vv_theta  = s_remote.camYawDeg;
+    p->vv_verta  = s_remote.camPitchDeg;
+    p->crouchpos = s_remote.crouch ? CROUCH_SQUAT : CROUCH_STAND;
+}
+
+/* Client: interpolate the server-recorded state into the player structs
+ * (the port-net bwalkUpdateRemote pattern: ~3-tick lerp, snap on a large
+ * delta or the first sample). */
+static void npClientApplyState(void)
+{
+    s32 n = getPlayerCount();
+    int i;
+
+    if (n < 1 || n > NET_PLAYER_CAPACITY)
+        return;
+    for (i = 0; i < n; i++) {
+        struct npState t;
+        struct player *p;
+        coord3d *cp;
+        int local = (i == 0);
+
+        if (!s_have[i] || !npFindTarget(i, &t))
+            continue;
+        p = g_playerPointers[i];
+        if (!p || !p->prop)
+            continue;
+        cp = &p->field_488.collision_position;
+
+        /* Position: snap on a large delta (respawn, room teleport, the
+         * first sample after a long silence), else advance 1/3 of the
+         * remaining distance toward the target per frame (~3-tick
+         * convergence). */
+        {
+            int force = fabsf(t.pos[0] - cp->f[0]) > 512.0f ||
+                fabsf(t.pos[1] - cp->f[1]) > 512.0f ||
+                fabsf(t.pos[2] - cp->f[2]) > 512.0f;
+            if (force) {
+                cp->f[0] = t.pos[0];
+                cp->f[1] = t.pos[1];
+                cp->f[2] = t.pos[2];
+            } else {
+                const f32 k = 1.0f / 3.0f;
+                cp->f[0] += (t.pos[0] - cp->f[0]) * k;
+                cp->f[1] += (t.pos[1] - cp->f[1]) * k;
+                cp->f[2] += (t.pos[2] - cp->f[2]) * k;
+            }
+            /* Keep the render position in lockstep with the physics
+             * position (the game's own spawn path writes both). */
+            p->prop->pos.x = cp->f[0];
+            p->prop->pos.y = cp->f[1];
+            p->prop->pos.z = cp->f[2];
+        }
+
+        if (local) {
+            /* Local player: the live mouse/stick owns the camera here —
+             * the server echo is our own camera ~1 RTT stale. Correct
+             * only small drift (the non-deterministic integrator parts);
+             * a large delta means the echo is just stale — do not fight
+             * the live input. */
+            f32 dy = t.yaw - p->vv_theta;
+            f32 dp = t.pitch - p->vv_verta;
+            if (fabsf(dy) < 5.0f)
+                p->vv_theta += dy * 0.25f;
+            if (fabsf(dp) < 5.0f)
+                p->vv_verta += dp * 0.25f;
+        } else {
+            /* Remote: the client's local sim does not drive this player's
+             * camera (neutral input) — set it from the server directly. */
+            p->vv_theta = t.yaw;
+            p->vv_verta = t.pitch;
+            /* Zero the remote's animation velocity (PD zeroes the remote's
+             * shot speed): the game derives the walk-anim velocity from
+             * pos - bondprevpos, so park bondprevpos on the new position. */
+            p->bondprevpos.f[0] = cp->f[0];
+            p->bondprevpos.f[1] = cp->f[1];
+            p->bondprevpos.f[2] = cp->f[2];
+            /* The server's live aim/weapon state (the client's local sim
+             * never equips for the remote seat). */
+            p->insightaimmode = (t.flags & NET_STATE_AIMMODE) != 0;
+            p->hands[GUNRIGHT].weaponnum = (ITEM_IDS)t.weapon;
+        }
+
+        if (!local) {
+            /* Health / crouch / death are the SERVER's record:
+             * authoritative for the remote player, but a ~1 RTT stale
+             * echo of the client's OWN state for the local player --
+             * applying it would flicker the local stance/health back.
+             * Death is additive wherever applied (the server can add
+             * it; clearing it is the P3 respawn ucmd -- a stale "alive"
+             * echo must not resurrect a player on the death screen). */
+            p->bondhealth = t.health;
+            p->crouchpos = (t.flags & NET_STATE_CROUCH) ? CROUCH_SQUAT : CROUCH_STAND;
+            if (t.flags & NET_STATE_DEAD)
+                p->bonddead = 1;
+        }
+    }
+}
+
+/* Client: capture the local fixed point and send the delta move. */
+static void npClientSendMove(void)
+{
+    struct netplaySample cap;
+
+    if (s_role != NP_ROLE_CLIENT || !npInStage())
+        return;
+    inputNetLocalSampleGet(&cap);
+    {
+        u16 dirty = 0;
+        if (cap.button != s_lastSent.button)
+            dirty |= NET_MOVE_BUTTON;
+        if (cap.stickX != s_lastSent.stickX)
+            dirty |= NET_MOVE_STICKX;
+        if (cap.stickY != s_lastSent.stickY)
+            dirty |= NET_MOVE_STICKY;
+        if (fabsf(cap.aimX - s_lastSent.aimX) > 1e-4f ||
+            fabsf(cap.aimY - s_lastSent.aimY) > 1e-4f)
+            dirty |= NET_MOVE_AIM;
+        if (fabsf(cap.camYawDeg - s_lastSent.camYawDeg) > 1e-3f ||
+            fabsf(cap.camPitchDeg - s_lastSent.camPitchDeg) > 1e-3f)
+            dirty |= NET_MOVE_CAM;
+        if (cap.crouch != s_lastSent.crouch)
+            dirty |= NET_MOVE_CROUCH;
+        if (dirty) {
+            u8 buf[NP_MOVE_BUF];
+            size_t len;
+            s_moveSeq = (u16)(s_moveSeq + 1);
+            len = npMoveEncode(buf, sizeof(buf), s_moveSeq, dirty, &cap);
+            if (len) {
+                netClientSendRawUnreliable(buf, (u32)len);
+                s_lastSent = cap;
+            }
+        }
+    }
+}
+
+s32 netplay_playback_handler(void *samples, s32 curlast)
+{
+    s32 slot = (curlast + 1) % CONTSAMPLE_LEN;
+    struct contsample *s = &((struct contsample *)samples)[slot];
+
+    npFillSample(s);
+    if (s_active) {
+        if (s_role == NP_ROLE_HOST) {
+            npHostApplyRemote();
+            if (npInStage())
+                npHostPublishState();
+        } else {
+            npClientSendMove();
+            npClientApplyState();
+        }
+    }
+    return slot;
+}
+
+/* The net seat's pad sample for the NORMAL controller ring (seat 1):
+ * the host fills it with the accumulated remote move; the client (and
+ * the inert session) yield neutral-but-present. libultra.c applies it
+ * over its snapshot while the session is live (this is the fallback
+ * path — the playback ring is the primary one while a stage runs). */
+void netplaySeat1Sample(void *out)
+{
+    OSContPad *p = (OSContPad *)out;
+
+    if (s_active && s_role == NP_ROLE_HOST && s_remoteHave) {
+        p->button  = s_remote.button;
+        p->stick_x = s_remote.stickX;
+        p->stick_y = s_remote.stickY;
+        p->errno   = 0;
+    } else {
+        p->button  = 0;
+        p->stick_x = 0;
+        p->stick_y = 0;
+        /* Present-but-idle: the seat is virtual (errno 0, not
+         * CONT_NO_RESPONSE_ERROR, which would read as unplugged). */
+        p->errno   = 0;
+    }
+}
+
+/* Per-frame maintenance (libultra.c, game thread, every frame): poll
+ * ENet, detect a mid-game disconnect (the session goes inert — the
+ * local game keeps running with the net seat neutral), and maintain the
+ * playback-seam registration. The seam owns the game's input while a
+ * stage runs: the game then reads the playback ring (this session's
+ * handler fills it), not the normal ring. A RAMROM demo replay active
+ * at the same time loses the seam for the duration of the stage (the
+ * netplay session is live and wanted; pathological combination —
+ * documented). */
+void netplayFrameHook(void)
+{
+    int seamWanted = s_active && npInStage();
+
+    netPoll();
+
+    if (s_active) {
+        if (s_role == NP_ROLE_CLIENT && netClientState() == NET_CLIENT_DISCONNECTED)
+            netplayDeactivate("the server closed the connection");
+        else if (s_role == NP_ROLE_HOST && !netServerPeerConnected())
+            netplayDeactivate("the client left");
+    }
+
+    if (seamWanted && !s_seamOn) {
+        joySetPlaybackFunc((contplaybackfunc)netplay_playback_handler, -1);
+        joySetContDataIndex(1);   /* CONTDATA_PLAYBACK (src/joy.c) */
+        s_seamOn = 1;
+    } else if (!seamWanted && s_seamOn) {
+        joySetPlaybackFunc(0, -1);
+        joySetContDataIndex(0);   /* CONTDATA_REGULAR */
+        s_seamOn = 0;
+    }
+}
+
+#pragma pop_macro("errno")

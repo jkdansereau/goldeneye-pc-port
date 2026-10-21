@@ -54,6 +54,9 @@
 #include "romdata.h"
 #include "watchsettings.h"
 #include "crash.h"
+#ifdef GE_ONLINE
+#include "net/netplay.h"   /* D1056: the netplay seat-1 override + frame hook */
+#endif
 
 #if defined(PLATFORM_WINDOWS)
 #include <windows.h> /* GetCurrentThreadId for thread-dump labels */
@@ -1264,6 +1267,18 @@ static u8 g_contConnected = 0x1; /* controller 0 connected */
  * mouse-look -> C-button bridge; this just marshals its output into the
  * OSContPad / OSContStatus arrays joy.c reads via osContGetReadData(). */
 extern void optionsSettingsCycleTick(void);   /* D963 (optionsoverlay.c) */
+
+/* D1056: the per-seat sample mirror — the same bytes the local input
+ * path writes into the controller ring (osContGetReadData's source).
+ * out must hold MAXCONTROLLERS OSContPad slots (netplay.c's fixed-point
+ * capture). Defined only for the netplay build. */
+#ifdef GE_ONLINE
+void osContMirrorSampleGet(void *out)
+{
+    memcpy(out, g_contPad, sizeof(g_contPad));
+}
+#endif
+
 static void contSnapshotFromKeyboard(void)
 {
     inputUpdate();
@@ -1289,6 +1304,25 @@ static void contSnapshotFromKeyboard(void)
         g_contPad[i].stick_y = connected ? sy : 0;
         g_contPad[i].errno   = connected ? 0 : CONT_NO_RESPONSE_ERROR;
     }
+
+#ifdef GE_ONLINE
+    /* D1056: the netplay P2 seat — a virtual pad 1, present while a 2P
+     * session is live. The netplay layer owns seat 1's sample (host:
+     * the wire move; client/inert: neutral). A physical pad in slot 1
+     * is shadowed for the session's duration (netplay v1 assumes the
+     * second seat is the net one). */
+    if (netplayActive()) {
+        netplaySeat1Sample(&g_contPad[1]);
+        g_contStatus[1].type   = CONT_TYPE_NORMAL;
+        g_contStatus[1].status = 0;   /* no rumble on the virtual seat */
+        g_contStatus[1].errno  = 0;
+        g_contConnected |= (u8)(1u << 1);
+    }
+    /* Per-frame netplay maintenance: ENet poll, disconnect detection,
+     * playback-seam registration. Runs whether or not a session is
+     * live (cheap no-ops otherwise). */
+    netplayFrameHook();
+#endif
 }
 
 #pragma pop_macro("errno")
