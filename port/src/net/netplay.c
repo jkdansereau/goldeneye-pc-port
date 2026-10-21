@@ -3022,46 +3022,67 @@ static void npVisWarpTick(void)
         !h || !c || !h->prop || !c->prop || getPlayerCount() != 2)
         return;
     {
-        const f32 *hp = h->field_488.collision_position.f;
+        const f32 *cp = c->field_488.collision_position.f;
         int k, ok = 0;
         coord3d to;
-        StandTile *ht = h->field_488.current_tile_ptr;
+        /* D1071: the original warp moved the CLIENT's seat up next to the
+         * HOST's player. That assumes the host stands on a stan floor it can
+         * share -- false on Caverns, where the host's demo walks it onto a
+         * catwalk that is object-collision only (NO stan tile; its own
+         * current_tile_ptr is a stale lower cliff ledge). A seat teleported
+         * next to the host there finds no supporting tile and falls through
+         * to the phantom lower-floor plane, ending up ~436 units below the
+         * host's body and in a different room -> room-culled (bodyok=0, why=1).
+         * Invert it: anchor on the CLIENT's seat (a real stan floor: it is
+         * standing there) and move the HOST's body (the one the client must
+         * draw) down next to it. Both then share the client's room and floor. */
+        StandTile *ct = c->field_488.current_tile_ptr;
+        f32 anchorFloorY = ct ? stanGetPositionYValue(ct, cp[0], cp[2]) : -1.0e9f;
         f32 dbgY = 0.0f;
         for (k = 0; k < 32 && !ok; k++) {
             coord3d q;
             f32 y = 0.0f;
             StandTile *t;
-            q.f[0] = hp[0] + dir[k & 7][0] * ring[k >> 3];
-            q.f[1] = hp[1];
-            q.f[2] = hp[2] + dir[k & 7][1] * ring[k >> 3];
-            if (ht && stanTestPointWithinTileBoundsMaybe(ht, q.f[0], q.f[2])) {
-                to = q;                         /* same tile: the host's height */
+            q.f[0] = cp[0] + dir[k & 7][0] * ring[k >> 3];
+            q.f[1] = cp[1];
+            q.f[2] = cp[2] + dir[k & 7][1] * ring[k >> 3];
+            /* Same-tile branch: a point on the client's own (real) tile is a
+             * floor the seat can stand on. Still check the height -- the tile
+             * can be a slope, and "same tile" is not "same height". */
+            if (ct && stanTestPointWithinTileBoundsMaybe(ct, q.f[0], q.f[2]) &&
+                fabsf(stanGetPositionYValue(ct, q.f[0], q.f[2]) - anchorFloorY) < 30.0f) {
+                to = q;                         /* same tile: the anchor's height */
                 ok = 1;
                 break;
             }
             t = stanFindTileBelowPos(&q, NULL, &y);
             if (k == 0) dbgY = y;
-            if (t != NULL && fabsf(y - hp[1]) < 250.0f) {
-                to.f[0] = q.f[0]; to.f[1] = hp[1]; to.f[2] = q.f[2];
+            if (t != NULL && fabsf(y - anchorFloorY) < 30.0f) {
+                to.f[0] = q.f[0]; to.f[1] = cp[1]; to.f[2] = q.f[2];
                 ok = 1;
             }
         }
         if (!ok) {
             sysLogPrintf(LOG_WARNING,
-                "NETVISWARP-FAIL: no floor tile at the host's height 80-220 units away "
-                "(host tile %p, first probe y=%.0f vs %.0f)", (void *)h->field_488.current_tile_ptr,
-                (double)dbgY, (double)hp[1]);
+                "NETVISWARP-FAIL: no floor within 30 of the client seat's floor (%.0f) "
+                "80-220 units away (client tile %p r=%d, first probe y=%.0f); "
+                "leaving the seats where the demo put them",
+                (double)anchorFloorY, (void *)ct, ct ? (int)ct->room : -1, (double)dbgY);
             return;
         }
-        npRelocate(c, &to, 1);
-        s_authHold = 30;
-        s_authHave = 0;
-        s_remotePosFresh = 0;
-        sysLogPrintf(LOG_WARNING,
-            "NETVISWARP: client seat moved next to the host player: "
-            "(%.0f,%.0f,%.0f) -> (%.0f,%.0f,%.0f)",
-            (double)hp[0], (double)hp[1], (double)hp[2],
-            (double)to.f[0], (double)to.f[1], (double)to.f[2]);
+        /* Move the HOST's body (the one the client must draw) next to the
+         * client's seat. The client's remote-seat sync force-snaps on a >512
+         * axis delta, so the cross-floor teleport lands immediately. */
+        {
+            const f32 *hp = h->field_488.collision_position.f;
+            f32 fx = hp[0], fy = hp[1], fz = hp[2];
+            npRelocate(h, &to, 1);
+            sysLogPrintf(LOG_WARNING,
+                "NETVISWARP: host body moved next to the client seat: "
+                "(%.0f,%.0f,%.0f) -> (%.0f,%.0f,%.0f)",
+                (double)fx, (double)fy, (double)fz,
+                (double)to.f[0], (double)to.f[1], (double)to.f[2]);
+        }
     }
 }
 
