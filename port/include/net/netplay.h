@@ -73,7 +73,15 @@ extern "C" {
  * mirror of the host's player picks up the new life; the next STATE
  * snaps it onto the respawned pad). */
 #define NET_MSG_RESPAWN_REQ 8  /* C->S reliable ch0: empty payload */
-#define NET_MSG_RESPAWN_EVT 9  /* S->C reliable ch0: [playerId u8] */
+/* D1074: the event carries the host's respawn-pad choice (co-op campaign
+ * stages only): [playerId u8][pad u16 BE], 0xFFFF = the faithful pad
+ * (the mirrored mp_respawn_handler() placement stands; every MP stage and
+ * the host's non-co-op resawns). Every machine applies the same pad after
+ * its mirrored mp_respawn_handler() -- the host inside
+ * netplayServerEmitRespawnEvent (both its own seat and the remote seat
+ * route through it), the client in netplayClientOnRespawnEvent. */
+#define NET_MSG_RESPAWN_EVT 9  /* S->C reliable ch0: [playerId u8][pad u16 BE] (D1074) */
+#define NP_RESPAWN_PAD_NONE 0xFFFF  /* the faithful respawn pad */
 
 /* D1065 (P3): the stage-lifecycle sync rides the RELIABLE control
  * channel. STAGE_START ([stageId u8][syncid u64 BE]): the host announces
@@ -166,7 +174,15 @@ struct netplaySample {
     f32 camPitchDeg;  /* the camera pitch after this frame's writes (±90) */
     u8  crouch;       /* 0 = stand, 1 = squat */
     f32 pos[3];       /* GE_NETAUTH: the client's own collision_position (NET_MOVE_POS) */
+    u16 tile;         /* D1074: the client's own current_tile_ptr as a u16 ordinal into the stage tile table (rides NET_MOVE_POS); 0xFFFF = none / not found */
 };
+
+/* D1074: the STATE per-player entry also carries the sender's
+ * current_tile_ptr as a u16 ordinal (bytes 28..30 of the 30-byte entry,
+ * 0xFFFF = none / not found). Both ordinal wire fields are validated on
+ * receipt (ordinal < count, the within-tile bounds test holds for the
+ * target); a failed check drops the tile identity (logged) and falls
+ * back to the search. */
 
 /* ---------------------------------------------------------------------
  * Session lifecycle.

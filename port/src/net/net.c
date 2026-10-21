@@ -121,7 +121,7 @@ static int netMsgParse(const u8 *p, size_t n, u16 *kind, u16 *payloadLen,
     }
     if (memcmp(p, NET_MAGIC, NET_MAGIC_LEN) != 0) {
         sysLogPrintf(LOG_WARNING,
-            "NET: dropping peer message: bad magic (expected GECQP01\\x02; "
+            "NET: dropping peer message: bad magic (expected GECQP01\\x03; "
             "dropped, session kept)");
         return 0;
     }
