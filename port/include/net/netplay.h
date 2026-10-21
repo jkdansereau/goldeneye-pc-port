@@ -75,6 +75,38 @@ extern "C" {
 #define NET_MSG_RESPAWN_REQ 8  /* C->S reliable ch0: empty payload */
 #define NET_MSG_RESPAWN_EVT 9  /* S->C reliable ch0: [playerId u8] */
 
+/* D1065 (P3): the stage-lifecycle sync rides the RELIABLE control
+ * channel. STAGE_START ([stageId u8][syncid u64 BE]): the host announces
+ * the stage it runs, whenever a peer is present and this stage has not
+ * been announced to it yet (covers both "the host enters a stage with
+ * the client connected" and "the client joins an already-live stage" --
+ * the v1 case, where both sides boot into the stage). STAGE_END
+ * ([syncid u64 BE]): broadcast exactly once when the MATCH ends -- the
+ * server's own g_gameOverFlag 0->nonzero transition (every end path,
+ * timeout / kill limit / YOLT, runs through mpCalculateAwards, which
+ * sets it), the server-authoritative end. The client verifies the
+ * announced stage (v1: the operator loads the stage on both sides; a
+ * mismatch is logged) and returns to title on STAGE_END. The syncid is
+ * a 64-bit per-stage sequence owned by the host: it increments per
+ * announced stage, and the client stores it from STAGE_START and
+ * matches it against STAGE_END (a mismatch is a stale/foreign end). */
+#define NET_MSG_STAGE_START 10 /* S->C reliable ch0: [stageId u8][syncid u64 BE] */
+#define NET_MSG_STAGE_END 11   /* S->C reliable ch0: [syncid u64 BE] */
+
+#define NP_STAGE_START_PAYLOAD 9  /* stageId + syncid */
+#define NP_STAGE_END_PAYLOAD 8    /* syncid */
+
+/* D1065 (P3): the player display names (the D1054 Q6 "fixed Bond" ruling:
+ * the v1 sync scope is the player name only). Each machine sends its
+ * display name once at session start -- the client with NET_MSG_NAME,
+ * the host with NET_MSG_NAME_HOST -- reliable ch0, a fixed 24-byte ASCII
+ * field (sanitized on receipt; display-only identity for the logs and
+ * the future kill feed / death screen). */
+#define NET_MSG_NAME 12      /* C->S reliable ch0: [name 24 bytes ASCII] */
+#define NET_MSG_NAME_HOST 13 /* S->C reliable ch0: [name 24 bytes ASCII] */
+
+#define NP_NAME_WIRE_SIZE 24 /* the fixed name field (NUL-padded ASCII) */
+
 /* MOVE dirty bits: a field is sent only when it differs from the last
  * SENT move (the delta compression). The decoder clamps each field
  * idempotently (see the bounds below). */
@@ -222,6 +254,19 @@ void netplayRespawnRequest(void);
 void netplayServerEmitRespawnEvent(s32 playerIndex);
 void netplayServerOnRespawnReq(const u8 *payload, u16 payloadLen);
 void netplayClientOnRespawnEvent(const u8 *payload, u16 payloadLen);
+/* D1065 (P3): the stage-lifecycle sync. The host-side announce/end work
+ * runs from netplayFrameHook (game thread); these two are the WIRE
+ * handlers net.c dispatches to (client: STAGE_START / STAGE_END). */
+void netplayClientOnStageStart(const u8 *payload, u16 payloadLen);
+void netplayClientOnStageEnd(const u8 *payload, u16 payloadLen);
+/* D1065 (P3): the display names. netplayServerOnName / netplayClientOnNameHost
+ * are the WIRE handlers net.c dispatches to; the getters return the local
+ * and peer names ("" until the peer's arrives) for the logs and the future
+ * UI surfaces. */
+void netplayServerOnName(const u8 *payload, u16 payloadLen);
+void netplayClientOnNameHost(const u8 *payload, u16 payloadLen);
+const char *netplayLocalName(void);
+const char *netplayPeerName(void);
 
 #ifdef __cplusplus
 }
