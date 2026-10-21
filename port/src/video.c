@@ -1302,21 +1302,24 @@ int videoInit(void)
     gfx_msaa_level = cfgMSAA >= 16 ? 16 : cfgMSAA >= 8 ? 8 : cfgMSAA >= 4 ? 4 : cfgMSAA >= 2 ? 2 : 1;
 
     /* D1076: GE_WINRECT="x,y,w,h" places this run's window (windowed, not
-     * saved back to the ini). Test-harness only: two loopback co-op windows
-     * opened centered fully overlap, and the occluded vsync'd one gets its
-     * swaps throttled for minutes (misses GE_QUITFRAME). */
+     * maximized). Test-harness only: two loopback co-op windows opened
+     * centered fully overlap, and the occluded vsync'd one gets its swaps
+     * throttled for minutes (misses GE_QUITFRAME). Local overrides only: the
+     * registered cfg* vars stay untouched so configSave() never persists them. */
+    int winW = cfgWinW > 0 ? cfgWinW : 0;   /* 0 -> gfx_sdl2 auto-fits to the desktop */
+    int winH = cfgWinH > 0 ? cfgWinH : 0;
+    int winX = cfgWinX, winY = cfgWinY;
+    int forceWindowed = 0;
     {
         const char *wr = getenv("GE_WINRECT");
         int rx, ry, rw, rh;
         if (wr && sscanf(wr, "%d,%d,%d,%d", &rx, &ry, &rw, &rh) == 4 && rw > 0 && rh > 0 && rx >= 0 && ry >= 0) {
-            cfgWinX = rx; cfgWinY = ry; cfgWinW = rw; cfgWinH = rh;
-            cfgFullscreen = 0; cfgWinMax = 0;
+            winX = rx; winY = ry; winW = rw; winH = rh;
+            forceWindowed = 1;
             s_winRectEnv = 1;
         }
     }
-    int winW = cfgWinW > 0 ? cfgWinW : 0;   /* 0 -> gfx_sdl2 auto-fits to the desktop */
-    int winH = cfgWinH > 0 ? cfgWinH : 0;
-    int havePos = (cfgWinX >= 0 && cfgWinY >= 0);
+    int havePos = (winX >= 0 && winY >= 0);
 
     struct GfxInitSettings set = {
         .wapi = wmAPI,
@@ -1325,11 +1328,11 @@ int videoInit(void)
             .title = "GoldenEye 007",
             .width = winW,
             .height = winH,
-            .x = havePos ? cfgWinX : 100,
-            .y = havePos ? cfgWinY : 100,
-            .fullscreen = cfgFullscreen != 0,
+            .x = havePos ? winX : 100,
+            .y = havePos ? winY : 100,
+            .fullscreen = !forceWindowed && cfgFullscreen != 0,
             .fullscreen_is_exclusive = cfgFullscreenMode != 0,
-            .maximized = cfgWinMax != 0,
+            .maximized = !forceWindowed && cfgWinMax != 0,
             .centered = !havePos,
             .allow_hidpi = false,
         },

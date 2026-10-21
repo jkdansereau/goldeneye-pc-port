@@ -3154,6 +3154,13 @@ static void npDemoUseTick(struct player *p0, u16 *button, s8 *stickY)
         while (d < -180.0f) d += 360.0f;
         p0->vv_theta = s_useFace;
         *button = 0; *stickY = 0;
+        netCoopDoorProbe(s_useDoor, &ost, &onscr);
+        if (ost != 0 || netCoopDoorOpenPosition(s_useDoor) >= 0.5f) {   /* D1076 A2: the other seat got there first */
+            sysLogPrintf(LOG_WARNING, "NETUSE side=%c f=%u abort press door=%d: no longer closed (openstate=%d)",
+                         side, (unsigned)s_demoFrame, s_useDoor, ost);
+            s_useMode = 0; s_useWinF = 0;
+            return;
+        }
         if ((s_demoFrame - s_useModeF >= 2 && d < 15.0f && d > -15.0f) || s_demoFrame - s_useModeF >= 60) {
             netCoopDoorProbe(s_useDoor, &ost, &onscr);
             s_useState0 = ost; s_useOnscr = onscr;
@@ -3175,7 +3182,7 @@ static void npDemoUseTick(struct player *p0, u16 *button, s8 *stickY)
             sysLogPrintf(LOG_WARNING,
                 "NETUSE side=%c f=%u release door=%d after %u frames: openstate %d->%d %s (presses=%u changed=%u)",
                 side, (unsigned)s_demoFrame, s_useDoor, (unsigned)(s_demoFrame - s_useModeF),
-                s_useState0, ost, changed ? "CHANGED" : "no change", (unsigned)s_usePresses, (unsigned)s_usePressOpened);
+                s_useState0, ost, changed ? (side == 'H' ? "CHANGED" : "OBSERVED-CHANGE") : "no change", (unsigned)s_usePresses, (unsigned)s_usePressOpened);
             s_useMode = 3; s_useModeF = s_demoFrame;
         }
         return;
@@ -3197,7 +3204,22 @@ static void npDemoUseTick(struct player *p0, u16 *button, s8 *stickY)
         if (prog < NP_USE_MINMOVE) {
             f32 dpos[3], ddist = 0.0f;
             int dord = netCoopDoorNearest(cp, dpos, &ddist);
+            int dst = 0, donscr = 0;
             if (dord >= 0) {
+                /* D1076 A2: only a door that is closed and stationary is a press
+                 * target (retail: a second B on an opening door closes it). An
+                 * opening/open/closing door is a pass-through: keep walking. */
+                netCoopDoorProbe(dord, &dst, &donscr);
+                if (dst != 0 || netCoopDoorOpenPosition(dord) >= 0.5f) {
+                    sysLogPrintf(LOG_WARNING,
+                        "NETUSE side=%c f=%u stall: door=%d not closed (openstate=%d pos=%.3f): no press, walking on",
+                        side, (unsigned)s_demoFrame, dord, dst, (double)netCoopDoorOpenPosition(dord));
+                    dord = -2;
+                }
+            }
+            if (dord == -2) {
+                ;   /* pass-through: leave the heading alone */
+            } else if (dord >= 0) {
                 /* (1) a door in interact range: turn to face it first, then press */
                 f32 face = (f32)(atan2((double)(dpos[0] - cp[0]), (double)(-(dpos[2] - cp[2]))) * (180.0 / NP_PI)) + 180.0f;   /* D1070: the engine's forward is the opposite of the atan2 bearing */
                 if (face > 180.0f) face -= 360.0f;
@@ -3376,7 +3398,7 @@ static void npDemoTick(void)
 
     /* D1076 (R1 piece 0): stuck -> USE (walk scripts only; the pad fixed point
      * below takes whatever it leaves in button/stickY). */
-    if (s_demoUse && s_demoWalk)
+    if (s_demoUse && s_demoWalk && !(s_role == NP_ROLE_CLIENT && s_demoFrame < 90))   /* D1076 A2: stagger the client by 90 frames so the seats don't stall in lockstep */
         npDemoUseTick(p0, &button, &stickY);
 
     /* The crouch duty (exercises the crouch relay): squat 20 of every

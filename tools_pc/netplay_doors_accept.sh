@@ -26,12 +26,12 @@ LOGH=$OUT/s$STAGE-host.log
 LOGC=$OUT/s$STAGE-client.log
 taskkill //F //IM ge007.x86_64.exe >/dev/null 2>&1 || true
 sleep 1
-GE_NETCOOP=$STAGE GE_NETCOOPDIFF=$DIFF GE_NETHASH=10 GE_NETDOORPROBE=${PROBE:-0} \
+GE_NETCOOP=$STAGE GE_NETCOOPDIFF=$DIFF GE_NETHASH=10 GE_NETDOORPROBE=${PROBE:-1} \
     GE_NETUI_HOST=1 GE_NETUI_START=$STAGE GE_NETDEMO=walk2 GE_NETDEMO_USE=1 GE_NETTRACE=60 \
     GE_WINRECT=${WINRECT_H:-20,40,640,480} GE_NET_NAME=HostBond GE_QUITFRAME=$FRAMES "$EXE" > "$LOGH" 2>&1 &
 HP=$!
 sleep 3
-GE_NETHASH=10 GE_NETDOORPROBE=${PROBE:-0} \
+GE_NETHASH=10 GE_NETDOORPROBE=${PROBE:-1} \
     GE_NETUI_JOIN=127.0.0.1 GE_NETDEMO=walk2 GE_NETDEMO_USE=1 GE_NETTRACE=60 \
     GE_WINRECT=${WINRECT_C:-680,40,640,480} GE_NET_NAME=ClientPartner GE_QUITFRAME=$FRAMES "$EXE" > "$LOGC" 2>&1 &
 CP=$!
@@ -99,6 +99,46 @@ for side, path in (("H", sys.argv[1]), ("C", sys.argv[2])):
             changed[side] += 1
     print("        side %s: USE presses=%d doors changed by a press=%d room changes (after spawn)=%d" % (side, presses[side], changed[side], left[side]))
 say(left["H"] + left["C"] >= 1, "a seat left the spawn room (room changes H=%d C=%d)" % (left["H"], left["C"]))
+
+# D1076 A2 (harness bug found by the maintainer: both seats closed each other's doors).
+# (a) a door reaches fully open (NETDOORPOS pos >= 0.95) on BOTH host and client
+for side, path in (("H", sys.argv[1]), ("C", sys.argv[2])):
+    mx = 0.0
+    for line in open(path, errors="replace"):
+        m = re.search(r"NETDOORPOS side=\w f=\d+ ord=\d+ st=-?\d+ pos=([-0-9.]+)", line)
+        if m:
+            mx = max(mx, float(m.group(1)))
+    say(mx >= 0.95, "side %s: a door reached fully open (max openPosition %.3f, want >= 0.95)" % (side, mx))
+# (b) no open->closing caused by a DOOR_USE within 30 frames of the 0->1
+open01 = {}
+bad = 0; acc12 = 0; acc01 = 0
+for line in open(sys.argv[1], errors="replace"):
+    m = re.search(r"NETDOOR: host door (\d+) state 0->1 .* f=(\d+)", line)
+    if m:
+        open01[int(m.group(1))] = int(m.group(2))
+    m = re.search(r"NETDOOR: DOOR_USE ordinal (\d+) accepted: state (\d)->(\d) f=(\d+)", line)
+    if m:
+        o, a, b, f = int(m.group(1)), int(m.group(2)), int(m.group(3)), int(m.group(4))
+        if (a, b) == (0, 1):
+            acc01 += 1
+        if (a, b) == (1, 2):
+            acc12 += 1
+            if o in open01 and 0 <= f - open01[o] <= 30:
+                bad += 1
+say(bad == 0, "no door closed by the other seat's DOOR_USE within 30 frames of its opening (count %d, want 0; accepted 0->1=%d, 1->2=%d)" % (bad, acc01, acc12))
+say(acc01 >= 1, "the client's DOOR_USE opened a closed door on the host (accepted 0->1: %d)" % acc01)
+# (c) a seat crossed to another room after it opened a door itself
+first_open = {"H": None, "C": None}
+crossed = {"H": 0, "C": 0}
+for side, path in (("H", sys.argv[1]), ("C", sys.argv[2])):
+    for line in open(path, errors="replace"):
+        m = re.search(r"NETUSE side=\w f=(\d+) release .* (CHANGED|OBSERVED-CHANGE)", line)
+        if m and first_open[side] is None:
+            first_open[side] = int(m.group(1))
+        m = re.search(r"NETUSE side=\w f=(\d+) room (-?\d+)->(-?\d+)", line)
+        if m and first_open[side] is not None and int(m.group(2)) != -2 and int(m.group(2)) != int(m.group(3)) and int(m.group(1)) > first_open[side]:
+            crossed[side] += 1
+say(crossed["H"] + crossed["C"] >= 1, "a seat crossed into another room after opening a door (H=%d C=%d)" % (crossed["H"], crossed["C"]))
 sys.exit(0 if ok else 1)
 PY
 

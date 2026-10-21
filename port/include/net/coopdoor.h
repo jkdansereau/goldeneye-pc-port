@@ -52,6 +52,9 @@ int  netCoopDoorNearest(const float *pos, float *outPos3, float *outDist);
 /* Harness: a door's current openstate and whether its prop is PROPFLAG_ONSCREEN. */
 void netCoopDoorProbe(int ordinal, int *openstate, int *onscreen);
 
+/* Harness: a door's openPosition (-1 for an unknown ordinal). */
+float netCoopDoorOpenPosition(int ordinal);
+
 /* Harness: count of door state changes seen on this machine (host: diffed,
  * client: applied). */
 unsigned netCoopDoorChanges(void);

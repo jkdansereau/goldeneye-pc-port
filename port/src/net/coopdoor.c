@@ -189,6 +189,12 @@ void netCoopDoorProbe(int ordinal, int *openstate, int *onscreen)
     }
 }
 
+float netCoopDoorOpenPosition(int ordinal)
+{
+    cdEnsure();
+    return (ordinal >= 0 && (u32)ordinal < s_n) ? (float)s_doors[ordinal]->openPosition : -1.0f;
+}
+
 unsigned netCoopDoorChanges(void) { return s_changes; }
 
 static void cdPutF32(u8 *p, f32 v)
@@ -479,10 +485,18 @@ void netCoopDoorFrame(int isHost)
         u32 i;
         for (i = 0; i < s_n; i++) {
             const DoorRecord *d = s_doors[i];
-            if (d->openstate != DOORSTATE_STATIONARY || d->openPosition > 0.0f)
+            /* log only moving doors and position changes: a per-frame line for every
+             * resting-open door floods the log and slows the run (D1076 A2) */
+            static float lastPos[256];
+            int moving = d->openstate != DOORSTATE_STATIONARY;
+            if (i >= 256)
+                break;
+            if (moving || (float)d->openPosition != lastPos[i]) {
+                lastPos[i] = (float)d->openPosition;
                 sysLogPrintf(LOG_NOTE, "NETDOORPOS side=%c f=%u ord=%u st=%d pos=%.4f",
                              isHost ? 'H' : 'C', (unsigned)s_frame, (unsigned)i,
                              (int)d->openstate, (double)d->openPosition);
+            }
         }
     }
 }
