@@ -139,14 +139,19 @@ static int netMsgParse(const u8 *p, size_t n, u16 *kind, u16 *payloadLen,
 }
 
 /* ASCII-clamp a fixed NUL-padded wire string (the F6 class: a peer string
- * is display-only until P1 and must never carry a signed-index byte). */
-static void netAsciiClamp(char *s, size_t n)
+ * is display-only until P1 and must never carry a signed-index byte).
+ * Returns the number of bytes clamped (0 = already clean). */
+static int netAsciiClamp(char *s, size_t n)
 {
     size_t i;
+    int bad = 0;
     s[n - 1] = 0;
     for (i = 0; i < n - 1; i++)
-        if ((u8)s[i] >= 0x80)
+        if ((u8)s[i] >= 0x80) {
             s[i] = '?';
+            bad++;
+        }
+    return bad;
 }
 
 /*
@@ -164,9 +169,17 @@ static int netMsgParseConnect(const u8 *p, u16 payloadLen,
         return 0;
     }
     memcpy(id->region, p, NET_ROM_REGION_MAX);
-    netAsciiClamp(id->region, NET_ROM_REGION_MAX);
-    memcpy(id->romName, p + NET_ROM_REGION_MAX, NET_ROM_NAME_MAX);
-    netAsciiClamp(id->romName, NET_ROM_NAME_MAX);
+    {
+        int bad = netAsciiClamp(id->region, NET_ROM_REGION_MAX);
+        memcpy(id->romName, p + NET_ROM_REGION_MAX, NET_ROM_NAME_MAX);
+        bad += netAsciiClamp(id->romName, NET_ROM_NAME_MAX);
+        if (bad > 0) {
+            sysLogPrintf(LOG_WARNING,
+                "NET-SAN: identity sanitized: %d non-ASCII byte(s) "
+                "clamped to '?' (the handshake decision is unaffected "
+                "by the clamp itself)", bad);
+        }
+    }
     id->size = netU32BE(p + NET_ROM_REGION_MAX + NET_ROM_NAME_MAX);
     memcpy(id->sha256, p + NET_ROM_REGION_MAX + NET_ROM_NAME_MAX + 4, 32);
     return 1;

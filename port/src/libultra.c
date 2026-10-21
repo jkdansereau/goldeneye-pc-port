@@ -1277,6 +1277,20 @@ void osContMirrorSampleGet(void *out)
 {
     memcpy(out, g_contPad, sizeof(g_contPad));
 }
+
+/* D1056 gate (GE_NETDEMO): the scripted local seat-0 pad. The override
+ * lands inside the per-frame snapshot (netplayFrameHook runs here, after
+ * the keyboard/pad fill), so it is in g_contPad before the ring push and
+ * before any mirror copy — the scripted input takes the exact same
+ * fixed-point path as real input (the local sim consumes it; the
+ * client's MOVE capture sees it). */
+void netplayDemoSeat0Pad(u16 button, s8 stickX, s8 stickY)
+{
+    g_contPad[0].button  = button;
+    g_contPad[0].stick_x = stickX;
+    g_contPad[0].stick_y = stickY;
+    g_contPad[0].errno   = 0;
+}
 #endif
 
 static void contSnapshotFromKeyboard(void)

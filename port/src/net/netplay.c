@@ -115,6 +115,49 @@ static u16  s_latest[NET_PLAYER_CAPACITY];
 static int  s_have[NET_PLAYER_CAPACITY];
 
 /* ------------------------------------------------------------------ */
+/* test harness (the D1056 gate: GE_NETDEMO / GE_NETSAN /              */
+/* GE_NETSAN_NAME — inert unless the env flags are set; the faithful   */
+/* and the normal online builds never take these paths)                */
+/* ------------------------------------------------------------------ */
+
+/* GE_NETDEMO=1: scripted synthetic seat moves at the fixed point (the
+ * D1056 gate A: two machines, one real netplay session, both seats
+ * driven by a deterministic script so a headless 2P run can prove the
+ * relay end to end — movement on the wire, server-side damage to the
+ * local player with shooter attribution). */
+static int   s_demoOn = 0;
+static u32   s_demoFrame = 0;      /* in-stage frame counter (demo mode) */
+static f32   s_prevHealth = 0.0f;  /* host: the local player's last health */
+static int   s_prevHealthHave = 0;
+static u16   s_lastFireSeq = 0;    /* last remote MOVE with the fire bit */
+static u32   s_lastFireFrame = 0;
+static f32   s_lastFireCam[2];     /* that MOVE's (clamped) camera */
+static f32   s_remotePos100[3];    /* the remote player's pos 100 frames ago */
+static int   s_remotePos100Have = 0;
+
+/* GE_NETSAN=1: malformed-float injection (the D1056 gate B): the client
+ * sends two bad MOVEs (an out-of-range float, then NaN) plus one good
+ * MOVE with a marker camera (123.456 degrees — the host logs it as
+ * proof the session kept applying packets after the sanitize burst);
+ * the host corrupts one pos field of the first STATE the same way. */
+static int   s_sanOn = 0;
+static int   s_sanFired = 0;       /* client: the bad MOVEs are sent */
+static int   s_sanStateFired = 0;  /* host: the bad STATE is published */
+
+/* GE_NETSAN_NAME=1: the client joins with non-ASCII identity bytes —
+ * the server must sanitize (ASCII-clamp) and refuse with a clean
+ * ASCII reason (the F6 class). */
+static int   s_sanNameOn = 0;
+
+/* The pad bits the script uses (the input.c GE_CONT_* table; the Z
+ * trigger is IA_FIRE and the default GE control's forward stick is
+ * +STICK_MAX on Y). */
+#define NP_PAD_FIRE   0x2000   /* Z trigger */
+#define NP_STICK_FWD  80       /* input.c's STICK_MAX */
+#define NP_PI         3.14159265358979323846
+#define NP_SAN_MARKER_CAM_YAW 123.456f
+
+/* ------------------------------------------------------------------ */
 /* small wire helpers (big-endian on the wire, host order in the head) */
 /* ------------------------------------------------------------------ */
 
@@ -202,6 +245,26 @@ static int npLocalIdentity(struct netRomIdentity *out)
     return 0;
 }
 
+/* The idempotent clamp + a log when the clamp actually changed the
+ * value (the GE_NETSAN gate evidence; silent in normal play — an
+ * in-range value passes through bit-identical and never logs). */
+static f32 npClampLogF(f32 raw, f32 lo, f32 hi, const char *what)
+{
+    f32 v = npClampF(raw, lo, hi);
+    if (v != raw) {
+        sysLogPrintf(LOG_WARNING,
+            "NET-SAN: sanitized %s: %g -> %g (clamped, session kept)",
+            what, (double)raw, (double)v);
+    }
+    return v;
+}
+
+static int npEnvFlag(const char *name)
+{
+    const char *v = getenv(name);
+    return (v && *v && strcmp(v, "0") != 0) ? 1 : 0;
+}
+
 static u16 npPortFromEnv(void)
 {
     const char *p = getenv("GE_NET_PORT");
@@ -225,6 +288,10 @@ int netplayPreGame(void)
 
     if (!isHost && !(j && *j))
         return -1;   /* no session: local 1P game (the common case) */
+
+    s_demoOn = npEnvFlag("GE_NETDEMO");
+    s_sanOn = npEnvFlag("GE_NETSAN");
+    s_sanNameOn = npEnvFlag("GE_NETSAN_NAME");
 
     if (isHost && j && *j)
         sysLogPrintf(LOG_WARNING,
@@ -288,6 +355,16 @@ int netplayPreGame(void)
             if ((colon = strrchr(host, ':')) != NULL) {
                 *colon = 0;
                 port = (u16)strtol(colon + 1, NULL, 10);
+            }
+            if (s_sanNameOn) {
+                /* Gate B (F6 class): non-ASCII bytes in the identity
+                 * string on the wire — the server's parser must
+                 * ASCII-clamp them and refuse with a clean ASCII
+                 * reason (a refused connect, not a crash). */
+                id.romName[1] = (char)0xFF;
+                id.romName[2] = (char)0xFE;
+                sysLogPrintf(LOG_NOTE,
+                    "NET-SAN: injecting non-ASCII identity bytes (test)");
             }
             sysLogPrintf(LOG_NOTE, "netplay: joining %s:%u ...",
                          host, (unsigned)port);
@@ -415,6 +492,7 @@ void netplayServerOnMove(const u8 *p, u16 n)
         return;
     }
     {
+        u16 seq = (u16)(((u16)p[0] << 8) | (u16)p[1]);
         u16 dirty = (u16)(((u16)p[2] << 8) | (u16)p[3]);
         const u8 *q = p + 4;
         u16 left = (u16)(n - 4);
@@ -439,17 +517,25 @@ void netplayServerOnMove(const u8 *p, u16 n)
         if (ok && (dirty & NET_MOVE_AIM)) {
             if (left < 8) ok = 0;
             else {
-                /* F15 class: idempotent clamp — NaN/inf -> the low bound. */
-                cur.aimX = npClampF(npF32BEin(q), NETPLAY_AIM_MIN, NETPLAY_AIM_MAX);
-                cur.aimY = npClampF(npF32BEin(q + 4), NETPLAY_AIM_MIN, NETPLAY_AIM_MAX);
+                /* F15 class: idempotent clamp — NaN/inf -> the low
+                 * bound; a log when the clamp changed the value
+                 * (GE_NETSAN evidence, silent in normal play). */
+                cur.aimX = npClampLogF(npF32BEin(q), NETPLAY_AIM_MIN,
+                                       NETPLAY_AIM_MAX, "MOVE: aimX");
+                cur.aimY = npClampLogF(npF32BEin(q + 4), NETPLAY_AIM_MIN,
+                                       NETPLAY_AIM_MAX, "MOVE: aimY");
                 q += 8; left -= 8;
             }
         }
         if (ok && (dirty & NET_MOVE_CAM)) {
             if (left < 8) ok = 0;
             else {
-                cur.camYawDeg = npClampF(npF32BEin(q), NETPLAY_YAW_MIN, NETPLAY_YAW_MAX);
-                cur.camPitchDeg = npClampF(npF32BEin(q + 4), NETPLAY_PITCH_MIN, NETPLAY_PITCH_MAX);
+                cur.camYawDeg = npClampLogF(npF32BEin(q), NETPLAY_YAW_MIN,
+                                            NETPLAY_YAW_MAX, "MOVE: camYaw");
+                cur.camPitchDeg = npClampLogF(npF32BEin(q + 4),
+                                              NETPLAY_PITCH_MIN,
+                                              NETPLAY_PITCH_MAX,
+                                              "MOVE: camPitch");
                 q += 8; left -= 8;
             }
         }
@@ -473,6 +559,23 @@ void netplayServerOnMove(const u8 *p, u16 n)
         }
         s_remote = cur;
         s_remoteHave = 1;
+
+        /* Harness bookkeeping (gate A: the damage attribution names the
+         * shooter's MOVE seq; gate B: the marker MOVE proves the session
+         * kept applying packets after the sanitize burst). */
+        if (s_demoOn && (cur.button & NP_PAD_FIRE)) {
+            s_lastFireSeq = seq;
+            s_lastFireFrame = s_demoFrame;
+            s_lastFireCam[0] = cur.camYawDeg;
+            s_lastFireCam[1] = cur.camPitchDeg;
+        }
+        if (s_sanOn &&
+            fabsf(cur.camYawDeg - NP_SAN_MARKER_CAM_YAW) < 0.001f) {
+            sysLogPrintf(LOG_WARNING,
+                "NET-SAN: good MOVE after the sanitize burst applied "
+                "(camYaw=%.3f, seq=%u) — the session kept applying "
+                "packets", (double)cur.camYawDeg, (unsigned)seq);
+        }
     }
 }
 
@@ -536,6 +639,14 @@ static void npHostPublishState(void)
     }
     buf[10] = (u8)((off - NET_MSG_OVERHEAD) >> 8);
     buf[11] = (u8)((off - NET_MSG_OVERHEAD) & 0xff);
+    if (s_sanOn && !s_sanStateFired && n >= 1) {
+        /* Gate B: corrupt entry 0's pos.x with an out-of-range float —
+         * the client's decoder must clamp it (and log) and keep
+         * interpolating. Entry 0's base is right after the 4-byte
+         * payload header; pos.x sits at entry offset 2. */
+        s_sanStateFired = 1;
+        npF32BEout(buf + NET_MSG_OVERHEAD + 4 + 2, 1.0e30f);
+    }
     netServerSendRawUnreliable(buf, (u32)off);
 }
 
@@ -582,12 +693,28 @@ void netplayClientOnState(const u8 *p, u16 n)
                         struct npState st;
                         st.id = (u8)id;
                         st.flags = q[1];
-                        st.pos[0] = npClampF(npF32BEin(q + 2),  -NETPLAY_POS_MAX, NETPLAY_POS_MAX);
-                        st.pos[1] = npClampF(npF32BEin(q + 6),  -NETPLAY_POS_MAX, NETPLAY_POS_MAX);
-                        st.pos[2] = npClampF(npF32BEin(q + 10), -NETPLAY_POS_MAX, NETPLAY_POS_MAX);
-                        st.yaw = npClampF(npF32BEin(q + 14), NETPLAY_YAW_MIN, NETPLAY_YAW_MAX);
-                        st.pitch = npClampF(npF32BEin(q + 18), NETPLAY_PITCH_MIN, NETPLAY_PITCH_MAX);
-                        st.health = npClampF(npF32BEin(q + 22), 0.0f, NETPLAY_HP_MAX);
+                        st.pos[0] = npClampLogF(npF32BEin(q + 2),
+                                                -NETPLAY_POS_MAX,
+                                                NETPLAY_POS_MAX,
+                                                "STATE: pos.x");
+                        st.pos[1] = npClampLogF(npF32BEin(q + 6),
+                                                -NETPLAY_POS_MAX,
+                                                NETPLAY_POS_MAX,
+                                                "STATE: pos.y");
+                        st.pos[2] = npClampLogF(npF32BEin(q + 10),
+                                                -NETPLAY_POS_MAX,
+                                                NETPLAY_POS_MAX,
+                                                "STATE: pos.z");
+                        st.yaw = npClampLogF(npF32BEin(q + 14),
+                                             NETPLAY_YAW_MIN,
+                                             NETPLAY_YAW_MAX, "STATE: yaw");
+                        st.pitch = npClampLogF(npF32BEin(q + 18),
+                                               NETPLAY_PITCH_MIN,
+                                               NETPLAY_PITCH_MAX,
+                                               "STATE: pitch");
+                        st.health = npClampLogF(npF32BEin(q + 22), 0.0f,
+                                                NETPLAY_HP_MAX,
+                                                "STATE: health");
                         st.weapon = (u16)(((u16)q[26] << 8) | (u16)q[27]) & 0x3f;
                         e = &s_ring[id][seq & 7];
                         e->seq = seq;
@@ -786,6 +913,49 @@ static void npClientSendMove(void)
     if (s_role != NP_ROLE_CLIENT || !npInStage())
         return;
     inputNetLocalSampleGet(&cap);
+
+    if (s_sanOn && !s_sanFired) {
+        /* Gate B: send two deliberately malformed MOVEs (an
+         * out-of-range float, then a NaN) through the normal sender
+         * path, then a good MOVE carrying the marker camera. Each
+         * advances the wire seq; the last also becomes the new
+         * delta-compression base. */
+        s_sanFired = 1;
+        u8 buf[NP_MOVE_BUF];
+        size_t len;
+        struct netplaySample bad = cap;
+        union { f32 f; u32 i; } nanU;
+
+        bad.aimX = 1.0e30f;
+        bad.aimY = 0.0f;
+        s_moveSeq = (u16)(s_moveSeq + 1);
+        len = npMoveEncode(buf, sizeof(buf), s_moveSeq, NET_MOVE_AIM, &bad);
+        if (len)
+            netClientSendRawUnreliable(buf, (u32)len);
+
+        nanU.i = 0x7FC00000u;   /* IEEE NaN (all-ones exponent) */
+        bad.aimX = nanU.f;
+        s_moveSeq = (u16)(s_moveSeq + 1);
+        len = npMoveEncode(buf, sizeof(buf), s_moveSeq, NET_MOVE_AIM, &bad);
+        if (len)
+            netClientSendRawUnreliable(buf, (u32)len);
+
+        cap.camYawDeg = NP_SAN_MARKER_CAM_YAW;
+        s_moveSeq = (u16)(s_moveSeq + 1);
+        len = npMoveEncode(buf, sizeof(buf), s_moveSeq,
+                           (u16)(NET_MOVE_BUTTON | NET_MOVE_STICKX |
+                                  NET_MOVE_STICKY | NET_MOVE_AIM |
+                                  NET_MOVE_CAM | NET_MOVE_CROUCH),
+                           &cap);
+        if (len) {
+            netClientSendRawUnreliable(buf, (u32)len);
+            s_lastSent = cap;
+        }
+        sysLogPrintf(LOG_NOTE,
+            "NET-SAN: sent the sanitize burst (bad aim 1e+30, NaN, then a "
+            "good MOVE with the marker camYaw=%.3f)",
+            (double)NP_SAN_MARKER_CAM_YAW);
+    }
     {
         u16 dirty = 0;
         if (cap.button != s_lastSent.button)
@@ -811,6 +981,129 @@ static void npClientSendMove(void)
                 netClientSendRawUnreliable(buf, (u32)len);
                 s_lastSent = cap;
             }
+        }
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* GE_NETDEMO: the scripted synthetic seat moves (the D1056 gate A)    */
+/* ------------------------------------------------------------------ */
+
+/* Runs once per frame from netplayFrameHook (game thread, the snapshot
+ * path) while a demo session is live and a stage runs. Seat 0 is local
+ * on both sides, so the script drives the local player's real sim
+ * (movement via the pad fixed point — the default GE control's
+ * forward stick; aim via the camera writes the port's own paths use)
+ * and, on the client, what the client's MOVE capture sends.
+ *
+ * Host's local player: walks forward and sweeps the camera slowly,
+ * firing on a sparse duty cycle (a moving target).
+ * Client's local player: chases the remote (the host's player, as the
+ * client interpolates it from the STATE), aims the camera at it — the
+ * engine's view convention is forward =
+ * (cos p*sin t, sin p, -cos p*cos t) with f[1] up (bondview2.c's
+ * cutscene look-at math) — and fires on a duty cycle once in range.
+ */
+static void npDemoTick(void)
+{
+    struct player *p0 = g_playerPointers[0];
+    u16 button = 0;
+    s8 stickY = NP_STICK_FWD;
+
+    if (!p0 || !p0->prop)
+        return;
+    s_demoFrame++;
+
+    if (s_role == NP_ROLE_CLIENT) {
+        struct player *remote = g_playerPointers[1];
+        if (remote && remote->prop) {
+            f32 dx = remote->field_488.collision_position.f[0] -
+                p0->field_488.collision_position.f[0];
+            f32 dy = remote->field_488.collision_position.f[1] -
+                p0->field_488.collision_position.f[1];
+            f32 dz = remote->field_488.collision_position.f[2] -
+                p0->field_488.collision_position.f[2];
+            f32 hd = sqrtf(dx * dx + dz * dz);
+            if (hd > 1.0f) {
+                /* Aim the camera at the remote player (the inverse of
+                 * the engine's forward convention above); the forward
+                 * stick then walks the local player toward where it
+                 * looks. */
+                p0->vv_theta =
+                    (f32)(atan2((double)dx, (double)(-dz)) * (180.0 / NP_PI));
+                p0->vv_verta =
+                    (f32)(atan2((double)dy, (double)hd) * (180.0 / NP_PI));
+            }
+            if (s_demoFrame >= 120 &&
+                sqrtf(hd * hd + dy * dy) < 800.0f &&
+                (s_demoFrame % 90) < 4)
+                button |= NP_PAD_FIRE;
+        }
+    } else {
+        /* Host's local player (the target): a slow sweep, sparse fire. */
+        p0->vv_theta += 0.15f;
+        if (p0->vv_theta > 180.0f)  p0->vv_theta -= 360.0f;
+        if (p0->vv_theta < -180.0f) p0->vv_theta += 360.0f;
+        p0->vv_verta = 0.0f;
+        if ((s_demoFrame % 120) < 4)
+            button |= NP_PAD_FIRE;
+    }
+
+    /* The crouch duty (exercises the crouch relay): squat 20 of every
+     * 200 frames. */
+    p0->crouchpos = (s_demoFrame % 200) < 20 ? CROUCH_SQUAT : CROUCH_STAND;
+
+    /* The pad fixed point: forward stick + the fire bit (the local sim
+     * consumes it; on the client the MOVE capture sees it). */
+    netplayDemoSeat0Pad(button, 0, stickY);
+
+    /* Host: server-side damage to the local player — the gate's
+     * attribution evidence (the only other player is the remote seat, so
+     * a local health drop is the remote's; the shooter's MOVE seq is
+     * recorded with it). */
+    if (s_role == NP_ROLE_HOST) {
+        f32 hp = p0->bondhealth;
+        if (s_prevHealthHave && hp < s_prevHealth - 0.01f) {
+            sysLogPrintf(LOG_WARNING,
+                "NETPLAY-GATE: server-side damage to the local (host) "
+                "player: %.1f -> %.1f (shooter=remote seat 1; last fire "
+                "MOVE seq=%u @ demo frame %u, remote cam %.1f/%.1f)",
+                (double)s_prevHealth, (double)hp,
+                (unsigned)s_lastFireSeq, (unsigned)s_lastFireFrame,
+                (double)s_lastFireCam[0], (double)s_lastFireCam[1]);
+        }
+        s_prevHealth = hp;
+        s_prevHealthHave = 1;
+    }
+
+    /* The wire-driven position evidence, every 100 in-stage frames. */
+    if (s_demoFrame % 100 == 0) {
+        struct player *remote = g_playerPointers[1];
+        if (remote && remote->prop) {
+            f32 *cp = remote->field_488.collision_position.f;
+            if (s_remotePos100Have) {
+                if (s_role == NP_ROLE_HOST) {
+                    sysLogPrintf(LOG_WARNING,
+                        "NETPLAY-GATE: remote player (wire-driven) pos "
+                        "%.1f,%.1f,%.1f d100=(%.1f,%.1f,%.1f) frames=%u",
+                        (double)cp[0], (double)cp[1], (double)cp[2],
+                        (double)(cp[0] - s_remotePos100[0]),
+                        (double)(cp[1] - s_remotePos100[1]),
+                        (double)(cp[2] - s_remotePos100[2]),
+                        (unsigned)s_demoFrame);
+                } else {
+                    sysLogPrintf(LOG_WARNING,
+                        "NETPLAY-GATE: client interpolation of the "
+                        "remote (host) player pos %.1f,%.1f,%.1f "
+                        "frames=%u",
+                        (double)cp[0], (double)cp[1], (double)cp[2],
+                        (unsigned)s_demoFrame);
+                }
+            }
+            s_remotePos100[0] = cp[0];
+            s_remotePos100[1] = cp[1];
+            s_remotePos100[2] = cp[2];
+            s_remotePos100Have = 1;
         }
     }
 }
@@ -889,6 +1182,10 @@ void netplayFrameHook(void)
         joySetContDataIndex(0);   /* CONTDATA_REGULAR */
         s_seamOn = 0;
     }
+
+    if (s_demoOn && s_active && npInStage())
+        npDemoTick();
 }
 
 #pragma pop_macro("errno")
+

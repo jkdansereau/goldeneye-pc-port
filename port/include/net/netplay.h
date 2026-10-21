@@ -170,6 +170,14 @@ void netplayFrameHook(void);
  * over its snapshot while the session is live. */
 void netplaySeat1Sample(void *out);   /* one OSContPad */
 
+/* libultra.c: the GE_NETDEMO harness override — the scripted local
+ * seat-0 pad. Applied inside the per-frame snapshot (game thread) over
+ * the keyboard/pad result, before the ring push and before any mirror
+ * copy (osContMirrorSampleGet copies at call time), so the scripted
+ * input flows through the exact same fixed point as real input — the
+ * local sim consumes it and the client's MOVE capture sees it. */
+void netplayDemoSeat0Pad(u16 button, s8 stickX, s8 stickY);
+
 /* The playback function netplayFrameHook() registers with the joy
  * layer while a stage is running (architecture note §3 seam): fills
  * this frame's controller ring (seat 0 = the local fixed point; seat 1

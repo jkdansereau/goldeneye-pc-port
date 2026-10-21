@@ -564,6 +564,7 @@ D1052,PARTIAL,"Mod-path cleanup batch (partial, usage-limit stop):",PARTIAL 2026
 D1054,?,RULE-2-SIGNOFF: co-op v1 fenced src/game amendment —,"GRANTED 2026-10-20 (maintainer ""Signed"", Q8 text as written, dev/notes/ONLINE-CLIENT-SERVER-PLAN.md § ""Co-op v1""); code not yet written —"
 D1055,PARTIAL,"Co-op netplay P0: ENet v1.3.17 transport skeleton + GE_NETPROBE headless loopback gate - vendored ENet (strict subset of the v1.3.17 tag tarball, sha256 in ent…",LANDED 2026-10-20 (worker); loopback + badpacket gates passing (evidence in entry); P1 (game-thread wiring) next
 D1056,PARTIAL,"Co-op netplay P1: the per-frame input relay + the server-side remote-player sim - pre-game session (GE_NET_HOST / GE_NET_JOIN, ROM-identity handshake, bounded…","LANDED 2026-10-20 (worker, commit 2 of 2; commit 1 = the player-array count-macro split); loopback 2P gate passing (evidence in entry, incl."
+D1057,OPEN,2P (and 1P forced-stick) direct-load players frozen at spawn:,"OPEN 2026-10-21 (worker, analysis-only)"
 D630,FIXED,HD-pack stutter in Dam:,FIXED 2026-10-10 (feat/texpack-perf):
 D631,FIXED,HD-pack picture join:,BUILT 2026-10-10 (feat/texpack-perf):
 D634,OPEN,Title-screen attract demo plays 2-3x too fast:,"FIX BUILT 2026-10-10, re-applied onto main 2026-10-18 (Rule 2 approved, D155 class); maintainer check vs 1964 owed"
