@@ -928,6 +928,15 @@ void netplayServerOnRespawnReq(const u8 *payload, u16 payloadLen)
     sysLogPrintf(LOG_NOTE, "NET: server respawned player %d (ucmd)", (int)rem);
 }
 
+/* Wire player ids are the SERVER's seat numbers (0 = the host's player,
+ * 1 = the client's). The client's own player is its local seat 0 (input
+ * routing: seat 0 is always local), so on the client the first two ids
+ * swap. Self-inverse: the same map converts local -> wire. */
+static s32 npClientSeatFromWire(s32 id)
+{
+    return (id == 0 || id == 1) ? (id ^ 1) : id;
+}
+
 /* Server -> peers: "player <playerIndex> is on a new life". Called by
  * the server after respawning the player locally (the remote seat via
  * the REQ handler, or the host's own seat via the game hook).
@@ -957,9 +966,9 @@ void netplayServerEmitRespawnEvent(s32 playerIndex)
 }
 
 /* Client: the server set player <idx> on a new life; mirror it.
- * Both players are mirrored on the client: idx 0 is the remote mirror
- * of the host's player (its death on the client ends when the host
- * respawns), idx 1 is the client's own local player -- this event IS
+ * Both players are mirrored on the client: wire id 0 is the host's
+ * player (local seat 1 here; its death on the client ends when the host
+ * respawns), wire id 1 is the client's own player (local seat 0) -- this event IS
  * the client-side respawn of the local seat (the client's death-screen
  * hook only sends the request; it does not respawn locally). The two
  * paths are exclusive by role, so exactly one respawn happens per
@@ -983,6 +992,7 @@ void netplayClientOnRespawnEvent(const u8 *payload, u16 payloadLen)
         sysLogPrintf(LOG_NOTE, "NET: RESPAWN_EVT for bad player id %d; dropped", (int)idx);
         return;
     }
+    idx = npClientSeatFromWire(idx);   /* server id -> this side's seat */
     if (g_playerPointers[idx] == NULL || g_playerPointers[idx]->prop == NULL) {
         sysLogPrintf(LOG_NOTE, "NET: RESPAWN_EVT before player %d exists; dropped", (int)idx);
         return;
@@ -1382,7 +1392,9 @@ static void npClientApplyState(void)
         coord3d *cp;
         int local = (i == 0);
 
-        if (!s_have[i] || !npFindTarget(i, &t))
+        s32 w = npClientSeatFromWire(i);   /* the server's id for local seat i */
+
+        if (!s_have[w] || !npFindTarget(w, &t))
             continue;
         p = g_playerPointers[i];
         if (!p || !p->prop)
