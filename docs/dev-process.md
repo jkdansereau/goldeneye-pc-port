@@ -398,6 +398,15 @@ same local 27B backend):
   newer entry's heading to confirm it survived, and re-run the index
   `--check`. A lane's "index is stale" is often worktree lag; re-verify on
   main before chasing it.
+- **High thinking on the local model can overthink — wrangle it.** (maintainer note,
+  2026-10-21) At `thinking: high` the 27B backend can sit inside a single
+  thinking block for many minutes, and occasionally loop. "Active but
+  long-running" is not by itself a stall — read the transcript first. When
+  a turn shows no tool activity and the tail shows no forward progress, or
+  the same reasoning repeats across two-plus turns, steer with an ACTION,
+  not more context: "stop planning — make the one concrete edit / run the
+  one command now". A steer that adds design material to an overthinker
+  feeds the loop; a steer that demands the next physical step breaks it.
 - **One golden at a time per box, GPU idle, serial.** Never run a
   golden-frame verification concurrent with another lane's build/golden —
   wall-clock drift contaminates both. Batch a set of owed golden gates into
