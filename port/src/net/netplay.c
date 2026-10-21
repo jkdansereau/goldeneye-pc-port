@@ -39,6 +39,7 @@
 #include "player.h"        /* g_playerPointers, getPlayerCount */
 #include "bondview.h"      /* struct player (the net-applied fields) */
 #include "bondconstants.h" /* the CROUCH enum, GUNRIGHT */
+#include "stan.h"          /* stanFindTileBelowPos, the within-tile test */
 #include "enet/enet.h"     /* enet_time_get (the wait-loop clock) */
 
 /* D38: <string.h> resolves to the decomp stub (no memcpy/strrchr); declare
@@ -1376,6 +1377,39 @@ static void npHostApplyRemote(void)
     p->crouchpos = s_remote.crouch ? CROUCH_SQUAT : CROUCH_STAND;
 }
 
+/* Move a player's collision position the way the game's own relocations
+ * keep it consistent (mp_respawn_handler -> change_player_pos_to_target +
+ * prop->stan; bondviewCalcUpdatePlayerCollision -> bondviewUpdatePlayerRoom):
+ * the stan tile and room membership follow the position. Writing only the
+ * coordinates left current_tile_ptr(_for_portals) on the old tile -- the
+ * camera's portal root (an all-black view outside the map) and the
+ * collision walk origin (door-frame snags). */
+extern void bondviewUpdatePlayerRoom(struct player *player);
+static void npRelocate(struct player *p, const coord3d *to, int snap)
+{
+    struct collision434 *c = &p->field_488;
+    StandTile *tile = c->current_tile_ptr;
+    StandTile *before = tile;
+    coord3d q = *to;
+
+    if (snap || tile == NULL || !stanTestPointWithinTileBoundsMaybe(tile, q.f[0], q.f[2])) {
+        StandTile *found = stanFindTileBelowPos(&q, NULL, NULL);
+        if (found != NULL)
+            tile = found;          /* else keep the old tile (never NULL it) */
+    }
+    c->collision_position = q;
+    c->pos = q;
+    c->pos3 = q;
+    c->current_tile_ptr = tile;
+    c->current_tile_ptr_for_portals = tile;
+    p->prop->pos = q;
+    p->prop->stan = tile;
+    if (snap)
+        p->bondprevpos = q;    /* no walk velocity across a teleport */
+    if (tile != NULL && (snap || tile != before))
+        bondviewUpdatePlayerRoom(p);
+}
+
 /* Client: interpolate the server-recorded state into the player structs
  * (the port-net bwalkUpdateRemote pattern: ~3-tick lerp, snap on a large
  * delta or the first sample). */
@@ -1409,21 +1443,19 @@ static void npClientApplyState(void)
             int force = fabsf(t.pos[0] - cp->f[0]) > 512.0f ||
                 fabsf(t.pos[1] - cp->f[1]) > 512.0f ||
                 fabsf(t.pos[2] - cp->f[2]) > 512.0f;
+            coord3d to;
             if (force) {
-                cp->f[0] = t.pos[0];
-                cp->f[1] = t.pos[1];
-                cp->f[2] = t.pos[2];
+                to.f[0] = t.pos[0];
+                to.f[1] = t.pos[1];
+                to.f[2] = t.pos[2];
             } else {
                 const f32 k = 1.0f / 3.0f;
-                cp->f[0] += (t.pos[0] - cp->f[0]) * k;
-                cp->f[1] += (t.pos[1] - cp->f[1]) * k;
-                cp->f[2] += (t.pos[2] - cp->f[2]) * k;
+                to.f[0] = cp->f[0] + (t.pos[0] - cp->f[0]) * k;
+                to.f[1] = cp->f[1] + (t.pos[1] - cp->f[1]) * k;
+                to.f[2] = cp->f[2] + (t.pos[2] - cp->f[2]) * k;
             }
-            /* Keep the render position in lockstep with the physics
-             * position (the game's own spawn path writes both). */
-            p->prop->pos.x = cp->f[0];
-            p->prop->pos.y = cp->f[1];
-            p->prop->pos.z = cp->f[2];
+            /* Physics + render position + stan/room in one step. */
+            npRelocate(p, &to, force);
         }
 
         if (local) {
