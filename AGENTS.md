@@ -84,6 +84,17 @@ mostly agent-authored.
    README Legal section must name every rights holder the game's trademarks
    implicate. Rewriting pushed history (squash) needs explicit maintainer
    consent, and any such report states the remote + branch it applies to.
+   **Remote split (maintainer policy, ratified after the 2026-10-20
+   accidental `git push origin main`):** all day-to-day pushes go to Forgejo
+   (`forgejo`), the canonical live copy. GitHub (`origin`) is push-restricted:
+   release content goes to a `release/` branch only — NEVER direct to
+   `main` on GitHub. This clone additionally has origin's push URL disabled
+   so any `origin` push fails locally; for a gate push restore it (`git
+   remote set-url --push origin <github-url>`), push the `release/` branch
+   only, then re-disable it. When rewinding an accidental GitHub push, the
+   target is the last state GitHub actually had (`git reflog show
+   origin/main`), not "the tip before this session" — the two differ when
+   the local line is days ahead of the remote.
 7. **Squashes and history rebuilds must not erase contributor PRs.** Release
    lines may squash *our own* work, but every contributor PR whose content
    shipped gets a zero-diff record merge at its timeline position (merge
