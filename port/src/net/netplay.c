@@ -153,6 +153,7 @@ static int   s_sanNameOn = 0;
  * trigger is IA_FIRE and the default GE control's forward stick is
  * +STICK_MAX on Y). */
 #define NP_PAD_FIRE   0x2000   /* Z trigger */
+#define NP_PAD_CUP    0x0008   /* C-up (CONT_E = U_CBUTTONS): the SOLITARE/GOODNIGHT walk input (D1057) */
 #define NP_STICK_FWD  80       /* input.c's STICK_MAX */
 #define NP_PI         3.14159265358979323846
 #define NP_SAN_MARKER_CAM_YAW 123.456f
@@ -992,8 +993,10 @@ static void npClientSendMove(void)
 /* Runs once per frame from netplayFrameHook (game thread, the snapshot
  * path) while a demo session is live and a stage runs. Seat 0 is local
  * on both sides, so the script drives the local player's real sim
- * (movement via the pad fixed point — the default GE control's
- * forward stick; aim via the camera writes the port's own paths use)
+ * (movement via the pad fixed point — the walk channel of the seat's
+ * control style, D1057: the default port style (NaturalPitch SOLITARE)
+ * walks from the digital C-up, not the analog stick; aim via the
+ * camera writes the port's own paths use)
  * and, on the client, what the client's MOVE capture sends.
  *
  * Host's local player: walks forward and sweeps the camera slowly,
@@ -1013,6 +1016,25 @@ static void npDemoTick(void)
     if (!p0 || !p0->prop)
         return;
     s_demoFrame++;
+
+    /* D1057: pick the walk channel the active control style consumes.
+     * GE's 1.2/SOLITARE (ct 1) and 1.4/GOODNIGHT (ct 3) — the port's
+     * default (Input.NaturalPitch=1) — walk from the digital C-up
+     * (bondview2.c bondviewProcessInput: digitalStepForward <-
+     * U_JPAD|U_CBUTTONS); in that style the stick's Y is the pitch
+     * channel, so the original stick-only script left the scripted
+     * players frozen at spawn. The 1.1/HONEY (ct 0) and 1.3/KISSY
+     * (ct 2) styles walk from the analog stick. ct >= 4 is the
+     * dual-controller family, whose walk comes from the second pad
+     * (seat + playerCount) this fixed point does not own; the gate runs
+     * under the default single-pad style. */
+    {
+        s32 ct = p0->cur_player_control_type_0;
+        if (ct == 1 || ct == 3) {
+            stickY = 0;
+            button |= NP_PAD_CUP;
+        }
+    }
 
     if (s_role == NP_ROLE_CLIENT) {
         struct player *remote = g_playerPointers[1];
@@ -1053,8 +1075,8 @@ static void npDemoTick(void)
      * 200 frames. */
     p0->crouchpos = (s_demoFrame % 200) < 20 ? CROUCH_SQUAT : CROUCH_STAND;
 
-    /* The pad fixed point: forward stick + the fire bit (the local sim
-     * consumes it; on the client the MOVE capture sees it). */
+    /* The pad fixed point: the style's walk input + the fire bit (the
+     * local sim consumes it; on the client the MOVE capture sees it). */
     netplayDemoSeat0Pad(button, 0, stickY);
 
     /* Host: server-side damage to the local player — the gate's
