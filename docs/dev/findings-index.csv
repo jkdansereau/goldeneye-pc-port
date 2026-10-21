@@ -573,6 +573,7 @@ D1062,PARTIAL,Co-op v1 piece 4 (D1054):,"LANDED 2026-10-21 (worker, feat/netplay
 D1063,PARTIAL,Co-op v1 piece 5 (D1054):,"LANDED 2026-10-21 (worker, feat/netplay-p2, D1054 sign-off); the P2 behavioral A/B (respawn end-to-end, AI feel, item sharing, kill attribution) owed to the maintainer"
 D1064,PARTIAL,"Co-op v1 P3: server-authoritative match end, STAGE_START/END stage sync, player-name sync, the GE_NETGATE_TIME harness - the host detects the match end as the…","LANDED 2026-10-21 (worker, feat/netplay-p3):"
 D1066,?,"Co-op v1: client-authoritative own movement (GE_NETAUTH), 30-frame MOVE keyframes, host-only client damage, the GE_NETTRACE divergence trace - the client sends…",
+D1067,?,"Co-op v1 UX: the Online page (Host/Join from the UI), client stage follow, host-authoritative score sync, Bond seats, online CI artifact - a new ONLINE CO-OP p…",
 D630,FIXED,HD-pack stutter in Dam:,FIXED 2026-10-10 (feat/texpack-perf):
 D631,FIXED,HD-pack picture join:,BUILT 2026-10-10 (feat/texpack-perf):
 D634,OPEN,Title-screen attract demo plays 2-3x too fast:,"FIX BUILT 2026-10-10, re-applied onto main 2026-10-18 (Rule 2 approved, D155 class); maintainer check vs 1964 owed"
