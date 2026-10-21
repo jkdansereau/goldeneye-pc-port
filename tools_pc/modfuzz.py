@@ -498,6 +498,47 @@ def m_bank_offset_into_table(d, m, rng):
     return "%s (row %d): slot 4's offset (0x4) points back into the table" % STAGE_BANK
 
 
+# D1052 follow-up: stage-setup-file content fuzz classes (the
+# modvalidateSetupFile() validator, port/src/modvalidate.c). All four serve
+# a hostile Bunker 1 setup file -- the -level_09 stage's own setup, so the
+# row the game would actually load is the hostile one -- as a files row.
+# ntsc-final table slot 632 (the same region assumption as STAGE_BANK). A
+# valid setup file's blob is a 0x50-byte, 10-field PC-layout header (8-byte
+# slots, low 4 bytes a little-endian byte offset, tools_pc/d88_emit.py's
+# documented format) followed by the lists every field points at.
+SETUP_ROW = ("UsetupsevbunkerZ", 632)
+
+
+def m_setup_empty(d, m, rng):
+    _put_row(d, m, SETUP_ROW[0], SETUP_ROW[1], b"")
+    return ("%s (row %d) = a 0-byte setup file: no header at all" % SETUP_ROW)
+
+
+def m_setup_trunc_header(d, m, rng):
+    blob = b"\x00" * 0x20  # half of the 0x50-byte header
+    _put_row(d, m, SETUP_ROW[0], SETUP_ROW[1], _rz_compress(blob))
+    return ("%s (row %d) = 0x20 decompressed bytes: the 0x50-byte 10-field "
+            "header cut in half" % SETUP_ROW)
+
+
+def m_setup_field_past(d, m, rng):
+    total = 0x90  # 0x50 header + 0x40 of payload
+    bad = total + 0x4000
+    blob = bytearray(b"\x00" * total)
+    blob[0:4] = bad.to_bytes(4, "little")  # field 0 (pathwaypoints)
+    _put_row(d, m, SETUP_ROW[0], SETUP_ROW[1], _rz_compress(bytes(blob)))
+    return ("%s (row %d): header field 0 (pathwaypoints) offset 0x%x points "
+            "0x4000 past the blob's %d bytes" % (SETUP_ROW[0], SETUP_ROW[1], bad, total))
+
+
+def m_setup_field_eof(d, m, rng):
+    blob = bytearray(b"\x00" * 0x50)  # exactly the header, nothing after it
+    blob[0:4] = (0x50).to_bytes(4, "little")  # field 0: the first byte past the end
+    _put_row(d, m, SETUP_ROW[0], SETUP_ROW[1], _rz_compress(bytes(blob)))
+    return ("%s (row %d): header field 0 (pathwaypoints) offset 0x50 == the "
+            "blob's size: one byte past the end" % SETUP_ROW)
+
+
 def m_brief_big(d, m, rng):
     import zlib
     rows = [r for r in (m.get("files") or []) if "/Ubrief" in r["file"]]
@@ -596,6 +637,10 @@ MUTATIONS = [
     ("bank-no-nul", m_bank_no_nul),
     ("bank-short-table", m_bank_short_table),
     ("bank-offset-into-table", m_bank_offset_into_table),
+    ("setup-empty", m_setup_empty),
+    ("setup-trunc-header", m_setup_trunc_header),
+    ("setup-field-past", m_setup_field_past),
+    ("setup-field-eof", m_setup_field_eof),
 ]
 
 

@@ -31,6 +31,11 @@ extern void *LnameX_lookuptable[45][2];
  * `stageId <= LEVELID_MAX + 1`). */
 #include "game/chrai.h"
 
+/* D1052 follow-up: the setup-class selftest reads each vanilla setup file
+ * from the converted pccg sidecar image -- the same bytes pccgPatchTable()
+ * re-points the loader at at obInit() (port/src/pccg.c). */
+#include "pccg.h"
+
 /* port/src/rommod.c's own extern-declaration pattern for the compiled
  * per-region file table (src/game/ob.c, assets/obseg/file_resource_table.inc.c).
  * Only used here by modvalidateSelftest(), after romdataInit() has repointed
@@ -202,9 +207,122 @@ int modvalidateSetupFile(const char *name, const u8 *decBuf, u32 decSize,
     return 1;
 }
 
+/* One setup name in setup_text_pointers[] is listed twice
+ * (UsetupsevbunkerZ: stage 9 and the MP-slot duplicate at stage 21); the
+ * selftest validates each distinct file once. Names are copied, not
+ * pointed at: the MP candidates live in one reused static buffer, so a
+ * pointer list would alias the latest candidate onto every stored slot. */
+#define MODVALIDATE_SEEN_MAX 64
+#define MODVALIDATE_NAME_MAX 48
+
+static int modvalidateSeen(char (*seen)[MODVALIDATE_NAME_MAX], int n, const char *nm)
+{
+    int i;
+    for (i = 0; i < n; i++)
+        if (!strcmp(seen[i], nm))
+            return 1;
+    return 0;
+}
+
+/* D1052 follow-up: run modvalidateSetupFile() over every vanilla stage-setup
+ * sidecar the current build names. The bank class above gets each file's size
+ * from the gap to the next file_resource_table entry, which is WRONG for setup
+ * files (docs/porting-notes.md D67: UsetupsevbunkerZ gap 6704 vs true 7125,
+ * decompressing to a completely different blob). These files instead come
+ * from the pccg sidecar image at their manifest.csv offset/size --
+ * pccgFindBlob() (port/src/pccg.c) serves exactly those bytes: the same
+ * image romdataInit() loaded (pccgLoadSidecars, romdata.c) and the same
+ * manifest rows pccgPatchTable() re-points file_resource_table[] at at
+ * obInit(). Reading them here -- after romdataInit(), before obInit() --
+ * needs no init-order change and re-parses no CSV: obInit() is a gameplay
+ * entry point (src/boss.c), not a hook a main.c exit path should pull in.
+ * MP variants ("Ump_" + name[1:]) are checked the same way prop.c assembles
+ * them at load time. */
+static int modvalidateSelftestSetups(char (*seen)[MODVALIDATE_NAME_MAX], int *seenN,
+                                      int *checked, int *fails)
+{
+    static char mpname[96];   /* single-threaded selftest hook (main thread,
+                                * before any game thread exists) */
+    int i, t;
+
+    if (pccgSidecarBase() == 0) {
+        sysLogPrintf(LOG_ERROR,
+                     "modvalidate: selftest setups: FAIL (no pccg sidecar image "
+                     "loaded; the validator has no vanilla data to check against)");
+        (*fails)++;
+        return 0;
+    }
+
+    for (i = 0; i <= LEVELID_MAX + 1; i++) {
+        const char *name = setup_text_pointers[i];
+        const char *cands[2];
+
+        if (!name)
+            continue;
+        cands[0] = name;
+        snprintf(mpname, sizeof(mpname), "Ump_%s", name + 1);
+        cands[1] = mpname;
+        for (t = 0; t < 2; t++) {
+            const char *nm = cands[t];
+            uint32_t vsize = 0;
+            const void *vraw = pccgFindBlob(nm, &vsize);
+            u8 *buf;
+            u32 outSize;
+            const char *why = "";
+            int ok;
+            char reason[256];
+
+            if (!vraw)  /* no ROM file for this name (16 SP names and most MP
+                         * variants have none); nothing to validate. */
+                continue;
+            if (modvalidateSeen(seen, *seenN, nm))
+                continue;
+            if (*seenN < MODVALIDATE_SEEN_MAX) {
+                snprintf(seen[*seenN], MODVALIDATE_NAME_MAX, "%s", nm);
+                (*seenN)++;
+            }
+            (*checked)++;
+
+            buf = (u8 *)malloc(MODVALIDATE_MAX_BANK);
+            if (!buf) {
+                (*fails)++;
+                sysLogPrintf(LOG_ERROR, "modvalidate: selftest %s: out of memory", nm);
+                continue;
+            }
+            outSize = vsize;
+            if (vsize >= 2 && ((const u8 *)vraw)[0] == 0x11 && ((const u8 *)vraw)[1] == 0x72) {
+                if (!rzInflateToBuffer((const u8 *)vraw, vsize, buf, MODVALIDATE_MAX_BANK,
+                                       &outSize, &why)) {
+                    (*fails)++;
+                    sysLogPrintf(LOG_ERROR, "modvalidate: selftest %s: FAIL (vanilla stream %s)",
+                                 nm, why);
+                    free(buf);
+                    continue;
+                }
+            } else {
+                outSize = vsize > MODVALIDATE_MAX_BANK ? MODVALIDATE_MAX_BANK : vsize;
+                memcpy(buf, vraw, outSize);
+            }
+            ok = modvalidateSetupFile(nm, buf, outSize, reason, sizeof(reason));
+            if (ok)
+                sysLogPrintf(LOG_INFO, "modvalidate: selftest %s: PASS (%u bytes)",
+                             nm, outSize);
+            else {
+                (*fails)++;
+                sysLogPrintf(LOG_ERROR, "modvalidate: selftest %s: FAIL (%s)", nm, reason);
+            }
+            free(buf);
+        }
+    }
+    return 1;
+}
+
 int modvalidateSelftest(void)
 {
     int b, c, fails = 0, checked = 0;
+    int setupChecked = 0, setupFails = 0;
+    char seen[MODVALIDATE_SEEN_MAX][MODVALIDATE_NAME_MAX] = {0};
+    int seenN = 0;
 
     for (b = 1; b < 45; b++) {
         for (c = 0; c < 2; c++) {
@@ -267,23 +385,21 @@ int modvalidateSelftest(void)
         }
     }
 
-    /* D1052: no in-game selftest for modvalidateSetupFile(). The bank
-     * selftest above gets each vanilla file's real compressed size from
-     * "gap to the next file_resource_table entry's hw_address", which only
-     * holds when the table happens to list that file's successor
-     * contiguously in ROM -- true for every language bank (88/88 passed
-     * above), false for at least one setup file tried here (UsetupsevbunkerZ:
-     * gap-derived size 6704 vs the asset manifest's true 7125, a truncated
-     * RZ stream that decompresses to the wrong bytes from byte 0). Nothing
-     * at this hook point (before obInit() fills resource_lookup_data_array[]
-     * .rom_size) gives the real size any other way -- the same "nothing to
-     * compare against is mapped yet" shape as D65, for size instead of
-     * hw_address. modvalidateSetupFile() itself was checked by hand instead:
-     * decompressing UsetupsevbunkerZ straight from data/pccg-ntsc-final/
-     * pccg.bin at its manifest.csv offset/size (zlib, raw deflate, skip the
-     * 2-byte RZ magic) gives a 47540-byte blob whose 10 header fields (0xa3c0,
-     * 0xa034, 0x9c24, 0x28b0, 0xa9c8, 0xaf50, 0x50, 0x1780, 0xa810, 0xa0f4)
-     * are all well inside the file, which modvalidateSetupFile() accepts. */
+    /* D1052 follow-up: the setup class (D67: the gap heuristic above does
+     * not hold for these; sizes come from the pccg manifest via
+     * pccgFindBlob, not table adjacency). */
+    {
+        int sf = 0;
+        modvalidateSelftestSetups(seen, &seenN, &setupChecked, &sf);
+        setupFails = sf;
+        checked += setupChecked;
+        fails += setupFails;
+    }
+
+    sysLogPrintf(LOG_INFO, "modvalidate: selftest banks: %d checked, %d failed",
+                 checked - setupChecked, fails - setupFails);
+    sysLogPrintf(LOG_INFO, "modvalidate: selftest setups: %d checked, %d failed",
+                 setupChecked, setupFails);
     sysLogPrintf(LOG_INFO, "modvalidate: selftest done: %d checked, %d failed", checked, fails);
     return fails;
 }

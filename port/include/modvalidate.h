@@ -70,11 +70,14 @@ int modvalidateIsSetupName(const char *name, int *stageIdOut);
 int modvalidateSetupFile(const char *name, const u8 *decBuf, u32 decSize,
                           char *why, unsigned long whyLen);
 
-/* Runs modvalidateTextBank()/modvalidateSetupFile() over every vanilla
- * language bank / stage setup file the current build names, reading each
- * one from the now-mapped base ROM (file_resource_table[]/
- * resource_lookup_data_array[], valid only after romdataInit() -- call this
- * after that, never before). Logs a pass/fail line per file and a final
+/* Runs modvalidateTextBank() over every vanilla language bank the current
+ * build names and modvalidateSetupFile() over every vanilla stage-setup
+ * file. Banks are read from the mapped base ROM (file_resource_table[] is
+ * valid only after romdataInit() -- call this after that, never before);
+ * setup files are read from the pccg sidecar image via pccgFindBlob() (the
+ * manifest rows pccgPatchTable() applies at obInit() -- the gap-to-next-
+ * table-entry size the banks use is wrong for these, docs/porting-notes.md
+ * D67). Logs a pass/fail line per file, per-class counts and a final
  * summary; returns the fail count (0 = every vanilla file validates, i.e.
  * the checks above never reject real data). Gated by
  * GE_MODVALIDATE_SELFTEST=1 in main.c, which exits right after calling
