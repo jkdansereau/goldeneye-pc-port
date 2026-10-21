@@ -118,6 +118,40 @@ static struct netplaySample s_lastSent;
 static struct netplaySample s_remote;
 static int   s_remoteHave = 0;
 
+/* GE_NETAUTH (default ON; =0 restores the pre-authority behavior
+ * exactly): the client's own movement is client-authoritative -- its
+ * sim's collision-correct position is sent in MOVE and the host pins
+ * the remote seat to it (validated). */
+static int   s_netauth = 1;
+static int   s_remotePosFresh = 0;    /* host: a POS arrived, not yet validated */
+static u16   s_remotePosSeq = 0;      /* host: seq of the last POS taken */
+static int   s_remotePosSeqHave = 0;
+static f32   s_authPos[3];            /* host: the last ACCEPTED client position */
+static int   s_authHave = 0;
+static u32   s_authAge = 0;           /* host: frames since the last accepted POS */
+static u32   s_authFramesSince = 0;   /* host: frames since the last POS arrival (speed cap window) */
+static int   s_authHold = 0;          /* host: frames to ignore POS (just respawned the seat) */
+static int   s_authRejectLogged = 0;
+static u32   s_authRejects = 0;
+static f32   s_authMaxSpeed = 0.0f;   /* host: max accepted units/frame (tuning evidence) */
+static u32   s_sendKeyCount = 0;      /* client: frames since the last full keyframe */
+static int   s_ownSnap = 0;           /* client: snap the own player to the next STATE record */
+static int   s_posSuppress = 0;       /* client: frames to omit POS after a respawn snap */
+
+/* GE_NETTRACE=<N>: one greppable divergence line per player every N
+ * in-stage frames (0 = off). */
+static int   s_traceN = 0;
+static u32   s_traceFrame = 0;
+static u32   s_moveRxFrame = 0;       /* host: trace frame of the last MOVE */
+static u32   s_moveRxCount = 0;
+static u32   s_moveSeqGaps = 0;
+static u16   s_moveLastSeq = 0;
+static int   s_moveLastSeqHave = 0;
+static u32   s_corrCount = 0;         /* client: nonzero own-player corrections */
+static f32   s_traceCorr[NET_PLAYER_CAPACITY];   /* client: distance npRelocate moved the seat this frame */
+static f32   s_traceGap[NET_PLAYER_CAPACITY];    /* client: |host record - local| (xz) */
+static f32   s_traceRec[NET_PLAYER_CAPACITY][3]; /* client: the host record used */
+
 /* 1 while this session owns the RAMROM playback seam (netplayFrameHook
  * registers/clears it). */
 static int   s_seamOn = 0;
@@ -147,6 +181,7 @@ static int  s_have[NET_PLAYER_CAPACITY];
  * local player with shooter attribution). */
 static int   s_demoOn = 0;
 static u32   s_demoFrame = 0;      /* in-stage frame counter (demo mode) */
+static int   s_demoWalk = 0;       /* GE_NETDEMO=walk (divergence test script) */
 static f32   s_prevHealth = 0.0f;  /* host: the local player's last health */
 static int   s_prevHealthHave = 0;
 static u16   s_lastFireSeq = 0;    /* last remote MOVE with the fire bit */
@@ -353,7 +388,22 @@ int netplayPreGame(void)
         return -1;   /* no session: local 1P game (the common case) */
 
     s_demoOn = npEnvFlag("GE_NETDEMO");
+    {
+        /* GE_NETDEMO=walk: the divergence-test script (client walks
+         * continuously with periodic turns, host stands). */
+        const char *dv = getenv("GE_NETDEMO");
+        s_demoWalk = (dv && strcmp(dv, "walk") == 0);
+    }
     s_sanOn = npEnvFlag("GE_NETSAN");
+    {
+        const char *na = getenv("GE_NETAUTH");
+        s_netauth = !(na && *na && strcmp(na, "0") == 0);
+        const char *nt = getenv("GE_NETTRACE");
+        s_traceN = (nt && *nt) ? atoi(nt) : 0;
+        if (s_traceN < 0) s_traceN = 0;
+        sysLogPrintf(LOG_NOTE, "netplay: GE_NETAUTH=%d GE_NETTRACE=%d",
+                     s_netauth, s_traceN);
+    }
     s_sanNameOn = npEnvFlag("GE_NETSAN_NAME");
 
     /* D1065: the local display name -- GE_NET_NAME=<name> (sanitized) or
@@ -550,7 +600,7 @@ void netplayDeactivate(const char *why)
 /* ------------------------------------------------------------------ */
 
 /* Payload max: 2 (seq) + 2 (dirty) + 2 + 1 + 1 + 8 + 8 + 1 = 23 bytes. */
-#define NP_MOVE_BUF (NET_MSG_OVERHEAD + 24)
+#define NP_MOVE_BUF (NET_MSG_OVERHEAD + 36)
 
 static size_t npMoveEncode(u8 *buf, size_t cap, u16 seq, u16 dirty,
                            const struct netplaySample *s)
@@ -588,6 +638,12 @@ static size_t npMoveEncode(u8 *buf, size_t cap, u16 seq, u16 dirty,
         }
         if (dirty & NET_MOVE_CROUCH)
             buf[off++] = (u8)(s->crouch & 1);
+        if (dirty & NET_MOVE_POS) {
+            npF32BEout(buf + off, s->pos[0]);
+            npF32BEout(buf + off + 4, s->pos[1]);
+            npF32BEout(buf + off + 8, s->pos[2]);
+            off += 12;
+        }
         buf[10] = (u8)((off - NET_MSG_OVERHEAD) >> 8);
         buf[11] = (u8)((off - NET_MSG_OVERHEAD) & 0xff);
         return off;
@@ -658,6 +714,15 @@ void netplayServerOnMove(const u8 *p, u16 n)
             if (left < 1) ok = 0;
             else { cur.crouch = (u8)(q[0] & 1); q++; left--; }
         }
+        if (ok && (dirty & NET_MOVE_POS)) {
+            if (left < 12) ok = 0;
+            else {
+                cur.pos[0] = npF32BEin(q);
+                cur.pos[1] = npF32BEin(q + 4);
+                cur.pos[2] = npF32BEin(q + 8);
+                q += 12; left -= 12;
+            }
+        }
 
         if (!ok) {
             sysLogPrintf(LOG_WARNING,
@@ -674,6 +739,25 @@ void netplayServerOnMove(const u8 *p, u16 n)
         }
         s_remote = cur;
         s_remoteHave = 1;
+        if (s_moveLastSeqHave && (u16)(seq - s_moveLastSeq) != 1 &&
+            (s16)(seq - s_moveLastSeq) > 0)
+            s_moveSeqGaps++;
+        if (!s_moveLastSeqHave || (s16)(seq - s_moveLastSeq) > 0) {
+            s_moveLastSeq = seq;
+            s_moveLastSeqHave = 1;
+        }
+        if (s_moveRxCount == 0)
+            s_traceFrame = 0;   /* align the host trace frame with the client's
+                                   (its first in-stage frame sends the first MOVE) */
+        s_moveRxFrame = s_traceFrame;
+        s_moveRxCount++;
+        if ((dirty & NET_MOVE_POS) &&
+            (!s_remotePosSeqHave || (s16)(seq - s_remotePosSeq) > 0)) {
+            /* a POS older than the last taken one (reordered) is stale */
+            s_remotePosSeq = seq;
+            s_remotePosSeqHave = 1;
+            s_remotePosFresh = 1;
+        }
 
         /* Harness bookkeeping (gate A: the damage attribution names the
          * shooter's MOVE seq; gate B: the marker MOVE proves the session
@@ -924,6 +1008,11 @@ void netplayServerOnRespawnReq(const u8 *payload, u16 payloadLen)
     set_cur_player(rem);
     mp_respawn_handler();
     set_cur_player(0);
+    /* GE_NETAUTH: the server just placed the seat on a spawn pad -- ignore
+     * the client's (dead-body) position until it has snapped to it. */
+    s_authHold = 30;
+    s_authHave = 0;
+    s_remotePosFresh = 0;
 
     netplayServerEmitRespawnEvent(rem);
     sysLogPrintf(LOG_NOTE, "NET: server respawned player %d (ucmd)", (int)rem);
@@ -936,6 +1025,15 @@ void netplayServerOnRespawnReq(const u8 *payload, u16 payloadLen)
 static s32 npClientSeatFromWire(s32 id)
 {
     return (id == 0 || id == 1) ? (id ^ 1) : id;
+}
+
+/* src/game record_damage_kills (GE_ONLINE hook): on a live client session
+ * the server's STATE is the only source of the client's health and death
+ * (npClientApplyState), so the client's own sim of guards/hazards/the
+ * mirror must not subtract health or run the death path locally. */
+int netplayClientSuppressLocalDamage(void)
+{
+    return s_active && s_role == NP_ROLE_CLIENT && npInStage();
 }
 
 extern void bondviewKillCurrentPlayer(void);
@@ -1010,8 +1108,10 @@ void netplayClientOnRespawnEvent(const u8 *payload, u16 payloadLen)
     set_cur_player(idx);
     mp_respawn_handler();
     set_cur_player(saved);
-    if (idx == 0)
+    if (idx == 0) {
         s_localRespawnGrace = 30;   /* ~0.5 s of stale DEAD echoes */
+        s_ownSnap = 1;              /* GE_NETAUTH: take the server's spawn pad */
+    }
 
     sysLogPrintf(LOG_NOTE, "NET: mirrored respawn event for player %d", (int)idx);
 }
@@ -1342,6 +1442,16 @@ static void npFillSample(struct contsample *s)
         s->pads[1].button  = s_remote.button;
         s->pads[1].stick_x = s_remote.stickX;
         s->pads[1].stick_y = s_remote.stickY;
+        /* GE_NETAUTH: while the client's authoritative position is
+         * fresh the body is pinned to it (npHostApplyRemotePos), so the
+         * movement-integrating stick is not fed to the host sim (it would
+         * only walk the body one frame away from the pin and back).
+         * Buttons stay: fire/use/weapon/crouch run on the host. A stale
+         * pin (no POS for >45 frames) falls back to feeding the stick. */
+        if (s_netauth && s_authHave && s_authAge <= 45 && s_authHold == 0) {
+            s->pads[1].stick_x = 0;
+            s->pads[1].stick_y = 0;
+        }
         s->pads[1].errno   = 0;
     } else {
         s->pads[1].button  = 0;
@@ -1417,6 +1527,82 @@ static void npRelocate(struct player *p, const coord3d *to, int snap)
         bondviewUpdatePlayerRoom(p);
 }
 
+/* GE_NETAUTH, host: adopt the client's authoritative own position.
+ * Validation (a hostile or buggy client must not teleport the body):
+ * finite and in range; displacement vs the last accepted position (or the
+ * host's current body on the first sample) under a generous speed cap
+ * (NP_AUTH_SPEED units/frame over the frames elapsed + a slack); the
+ * point must resolve to a tile (npRelocate keeps the old tile when it does
+ * not). A rejected POS is logged once and counted; the host sim keeps the
+ * body (stick fed again once the pin goes stale), and the client snaps
+ * back to the host record on a >512 gap. While fresh (<=45 frames) the
+ * body is re-pinned every frame, pre-tick, so a stale button cannot walk
+ * it off the authoritative position. */
+#define NP_AUTH_SPEED 60.0f
+#define NP_AUTH_SLACK 150.0f
+static void npHostApplyRemotePos(void)
+{
+    struct player *p;
+
+    if (!s_netauth || s_role != NP_ROLE_HOST || !s_remoteHave || !npInStage())
+        return;
+    p = g_playerPointers[1];
+    if (!p || !p->prop)
+        return;
+    s_authAge++;
+    s_authFramesSince++;
+    if (s_authHold > 0) {
+        s_authHold--;
+        s_remotePosFresh = 0;
+        return;
+    }
+    if (s_remotePosFresh) {
+        const f32 *q = s_remote.pos;
+        const f32 *ref = s_authHave ? s_authPos : p->field_488.collision_position.f;
+        int ok = 1;
+        u32 frames = s_authFramesSince > 60 ? 60 : (s_authFramesSince ? s_authFramesSince : 1);
+        f32 d = 0.0f;
+
+        s_remotePosFresh = 0;
+        for (int k = 0; k < 3; k++)
+            if (!isfinite(q[k]) || fabsf(q[k]) > NETPLAY_POS_MAX)
+                ok = 0;
+        if (ok) {
+            f32 dx = q[0] - ref[0], dy = q[1] - ref[1], dz = q[2] - ref[2];
+            d = sqrtf(dx * dx + dy * dy + dz * dz);
+            if (d > NP_AUTH_SPEED * (f32)frames + NP_AUTH_SLACK)
+                ok = 0;
+        }
+        if (!ok) {
+            s_authRejects++;
+            if (!s_authRejectLogged) {
+                s_authRejectLogged = 1;
+                sysLogPrintf(LOG_WARNING,
+                    "NET: rejected the client's position (%.1f,%.1f,%.1f): "
+                    "%.1f units from the last accepted over %u frame(s) "
+                    "(cap %.0f/frame); further rejects counted, not logged",
+                    (double)q[0], (double)q[1], (double)q[2], (double)d,
+                    (unsigned)frames, (double)NP_AUTH_SPEED);
+            }
+        } else {
+            f32 spd = d / (f32)frames;
+            if (spd > s_authMaxSpeed)
+                s_authMaxSpeed = spd;
+            s_authPos[0] = q[0]; s_authPos[1] = q[1]; s_authPos[2] = q[2];
+            s_authHave = 1;
+            s_authAge = 0;
+            s_authFramesSince = 0;
+        }
+    }
+    if (s_authHave && s_authAge <= 45) {
+        coord3d to;
+        const f32 *cp = p->field_488.collision_position.f;
+        f32 dx = s_authPos[0] - cp[0], dz = s_authPos[2] - cp[2];
+        to.f[0] = s_authPos[0]; to.f[1] = s_authPos[1]; to.f[2] = s_authPos[2];
+        npRelocate(p, &to, (dx * dx + dz * dz) > 200.0f * 200.0f);
+    }
+}
+
 /* Client: interpolate the server-recorded state into the player structs
  * (the port-net bwalkUpdateRemote pattern: ~3-tick lerp, snap on a large
  * delta or the first sample). */
@@ -1451,6 +1637,24 @@ static void npClientApplyState(void)
                 fabsf(t.pos[1] - cp->f[1]) > 512.0f ||
                 fabsf(t.pos[2] - cp->f[2]) > 512.0f;
             coord3d to;
+            f32 before[3] = { cp->f[0], cp->f[1], cp->f[2] };
+            int ownAuth = local && s_netauth;
+            if (ownAuth && s_ownSnap && !(t.flags & NET_STATE_DEAD)) {
+                /* respawn / stage start: the server's pad choice wins */
+                force = 1;
+                s_ownSnap = 0;
+                s_posSuppress = 20;
+            }
+            if (ownAuth && !force) {
+                /* client-authoritative own movement: no lerp (the local
+                 * sim's collision-correct position is what the server
+                 * adopts); only a snap (above) moves it. */
+                s_traceCorr[i] = 0.0f;
+                s_traceGap[i] = sqrtf((t.pos[0] - cp->f[0]) * (t.pos[0] - cp->f[0]) +
+                                      (t.pos[2] - cp->f[2]) * (t.pos[2] - cp->f[2]));
+                s_traceRec[i][0] = t.pos[0]; s_traceRec[i][1] = t.pos[1]; s_traceRec[i][2] = t.pos[2];
+                goto own_pos_done;
+            }
             if (force) {
                 to.f[0] = t.pos[0];
                 to.f[1] = t.pos[1];
@@ -1463,7 +1667,17 @@ static void npClientApplyState(void)
             }
             /* Physics + render position + stan/room in one step. */
             npRelocate(p, &to, force);
+            {
+                f32 dx = cp->f[0] - before[0], dy = cp->f[1] - before[1], dz = cp->f[2] - before[2];
+                s_traceCorr[i] = sqrtf(dx * dx + dy * dy + dz * dz);
+                s_traceGap[i] = sqrtf((t.pos[0] - cp->f[0]) * (t.pos[0] - cp->f[0]) +
+                                      (t.pos[2] - cp->f[2]) * (t.pos[2] - cp->f[2]));
+                s_traceRec[i][0] = t.pos[0]; s_traceRec[i][1] = t.pos[1]; s_traceRec[i][2] = t.pos[2];
+                if (s_traceCorr[i] > 0.01f)
+                    s_corrCount++;
+            }
         }
+        own_pos_done:
 
         if (local) {
             /* Local player: the live mouse/stick owns the camera here —
@@ -1473,10 +1687,12 @@ static void npClientApplyState(void)
              * the live input. */
             f32 dy = t.yaw - p->vv_theta;
             f32 dp = t.pitch - p->vv_verta;
-            if (fabsf(dy) < 5.0f)
-                p->vv_theta += dy * 0.25f;
-            if (fabsf(dp) < 5.0f)
-                p->vv_verta += dp * 0.25f;
+            if (!s_netauth) {   /* GE_NETAUTH: the live camera is the authority */
+                if (fabsf(dy) < 5.0f)
+                    p->vv_theta += dy * 0.25f;
+                if (fabsf(dp) < 5.0f)
+                    p->vv_verta += dp * 0.25f;
+            }
         } else {
             /* Remote: the client's local sim does not drive this player's
              * camera (neutral input) — set it from the server directly. */
@@ -1541,6 +1757,18 @@ static void npClientSendMove(void)
     if (s_role != NP_ROLE_CLIENT || !npInStage())
         return;
     inputNetLocalSampleGet(&cap);
+    {
+        struct player *me = g_playerPointers[0];
+        if (me && me->prop) {
+            cap.pos[0] = me->field_488.collision_position.f[0];
+            cap.pos[1] = me->field_488.collision_position.f[1];
+            cap.pos[2] = me->field_488.collision_position.f[2];
+        } else {
+            cap.pos[0] = s_lastSent.pos[0];
+            cap.pos[1] = s_lastSent.pos[1];
+            cap.pos[2] = s_lastSent.pos[2];
+        }
+    }
 
     if (s_sanOn && !s_sanFired) {
         /* Gate B: send two deliberately malformed MOVEs (an
@@ -1600,14 +1828,40 @@ static void npClientSendMove(void)
             dirty |= NET_MOVE_CAM;
         if (cap.crouch != s_lastSent.crouch)
             dirty |= NET_MOVE_CROUCH;
+        if (s_netauth) {
+            /* the own position: on change, and in every full keyframe
+             * (<=30 frames apart even when nothing changed -- a dropped
+             * stop / button-release packet is healed by the next one) */
+            int keyframe = 0;
+            if (s_posSuppress > 0)
+                s_posSuppress--;
+            else if (fabsf(cap.pos[0] - s_lastSent.pos[0]) > 0.05f ||
+                     fabsf(cap.pos[1] - s_lastSent.pos[1]) > 0.05f ||
+                     fabsf(cap.pos[2] - s_lastSent.pos[2]) > 0.05f)
+                dirty |= NET_MOVE_POS;
+            if (++s_sendKeyCount >= 30) {
+                keyframe = 1;
+                dirty = (u16)(NET_MOVE_BUTTON | NET_MOVE_STICKX | NET_MOVE_STICKY |
+                              NET_MOVE_AIM | NET_MOVE_CAM | NET_MOVE_CROUCH |
+                              (s_posSuppress > 0 ? 0 : NET_MOVE_POS));
+            }
+            if (keyframe)
+                s_sendKeyCount = 0;
+        }
         if (dirty) {
             u8 buf[NP_MOVE_BUF];
             size_t len;
             s_moveSeq = (u16)(s_moveSeq + 1);
             len = npMoveEncode(buf, sizeof(buf), s_moveSeq, dirty, &cap);
             if (len) {
+                f32 keep[3] = { s_lastSent.pos[0], s_lastSent.pos[1], s_lastSent.pos[2] };
                 netClientSendRawUnreliable(buf, (u32)len);
                 s_lastSent = cap;
+                if (!(dirty & NET_MOVE_POS)) {   /* an unsent pos stays dirty */
+                    s_lastSent.pos[0] = keep[0];
+                    s_lastSent.pos[1] = keep[1];
+                    s_lastSent.pos[2] = keep[2];
+                }
             }
         }
     }
@@ -1663,7 +1917,23 @@ static void npDemoTick(void)
         }
     }
 
-    if (s_role == NP_ROLE_CLIENT) {
+    if (s_demoWalk) {
+        /* Divergence-test script: the client walks forward continuously;
+         * every 75 frames it turns (alternating +70/-40 degrees, so it
+         * works along walls and through openings instead of pinning on
+         * the first one). The host stands still. */
+        if (s_role == NP_ROLE_CLIENT) {
+            u32 leg = s_demoFrame / 75;
+            f32 yaw = 0.0f;
+            for (u32 k = 0; k < leg; k++)
+                yaw += (k & 1) ? -40.0f : 70.0f;
+            p0->vv_theta = yaw;
+            p0->vv_verta = 0.0f;
+        } else {
+            button = 0;
+            stickY = 0;
+        }
+    } else if (s_role == NP_ROLE_CLIENT) {
         struct player *remote = g_playerPointers[1];
         if (remote && remote->prop) {
             f32 dx = remote->field_488.collision_position.f[0] -
@@ -1700,7 +1970,7 @@ static void npDemoTick(void)
 
     /* The crouch duty (exercises the crouch relay): squat 20 of every
      * 200 frames. */
-    p0->crouchpos = (s_demoFrame % 200) < 20 ? CROUCH_SQUAT : CROUCH_STAND;
+    p0->crouchpos = (!s_demoWalk && (s_demoFrame % 200) < 20) ? CROUCH_SQUAT : CROUCH_STAND;
 
     /* The pad fixed point: the style's walk input + the fire bit (the
      * local sim consumes it; on the client the MOVE capture sees it). */
@@ -1757,6 +2027,55 @@ static void npDemoTick(void)
     }
 }
 
+/* GE_NETTRACE=<N>: one line per player every N in-stage frames.
+ * wire = the server's seat id (the identity to compare across the two
+ * processes -- never `local`). */
+static void npTraceTick(void)
+{
+    s32 n = getPlayerCount();
+
+    s_traceFrame++;
+    if (s_traceN <= 0 || (s_traceFrame % (u32)s_traceN) != 0)
+        return;
+    if (n < 1 || n > NET_PLAYER_CAPACITY)
+        return;
+    for (s32 i = 0; i < n; i++) {
+        struct player *p = g_playerPointers[i];
+        s32 wire = (s_role == NP_ROLE_HOST) ? i : npClientSeatFromWire(i);
+        const f32 *cp;
+        int troom = -1;
+        if (!p || !p->prop)
+            continue;
+        cp = p->field_488.collision_position.f;
+        if (p->field_488.current_tile_ptr)
+            troom = (int)p->field_488.current_tile_ptr->room;
+        if (s_role == NP_ROLE_HOST) {
+            sysLogPrintf(LOG_WARNING,
+                "NETTRACE side=H wire=%d who=%s local=%d f=%u pos=%.1f,%.1f,%.1f "
+                "troom=%d rroom=%d hp=%.2f dead=%d yaw=%.1f moveage=%u moverx=%u "
+                "seqgaps=%u authage=%u rejects=%u maxspd=%.2f",
+                (int)wire, wire == 0 ? "host" : "client", (int)i,
+                (unsigned)s_traceFrame, (double)cp[0], (double)cp[1], (double)cp[2],
+                troom, (int)p->registeredroom, (double)p->bondhealth,
+                (int)(p->bonddead != 0), (double)p->vv_theta,
+                (unsigned)(s_traceFrame - s_moveRxFrame), (unsigned)s_moveRxCount,
+                (unsigned)s_moveSeqGaps, (unsigned)s_authAge,
+                (unsigned)s_authRejects, (double)s_authMaxSpeed);
+        } else {
+            sysLogPrintf(LOG_WARNING,
+                "NETTRACE side=C wire=%d who=%s local=%d f=%u pos=%.1f,%.1f,%.1f "
+                "troom=%d rroom=%d hp=%.2f dead=%d yaw=%.1f rec=%.1f,%.1f,%.1f "
+                "gap=%.1f corr=%.2f ncorr=%u",
+                (int)wire, wire == 0 ? "host" : "client", (int)i,
+                (unsigned)s_traceFrame, (double)cp[0], (double)cp[1], (double)cp[2],
+                troom, (int)p->registeredroom, (double)p->bondhealth,
+                (int)(p->bonddead != 0), (double)p->vv_theta,
+                (double)s_traceRec[i][0], (double)s_traceRec[i][1], (double)s_traceRec[i][2],
+                (double)s_traceGap[i], (double)s_traceCorr[i], (unsigned)s_corrCount);
+        }
+    }
+}
+
 s32 netplay_playback_handler(void *samples, s32 curlast)
 {
     s32 slot = (curlast + 1) % CONTSAMPLE_LEN;
@@ -1766,12 +2085,15 @@ s32 netplay_playback_handler(void *samples, s32 curlast)
     if (s_active) {
         if (s_role == NP_ROLE_HOST) {
             npHostApplyRemote();
+            npHostApplyRemotePos();
             if (npInStage())
                 npHostPublishState();
         } else {
             npClientSendMove();
             npClientApplyState();
         }
+        if (npInStage())
+            npTraceTick();
     }
     return slot;
 }
@@ -1812,6 +2134,25 @@ void netplaySeat1Sample(void *out)
 void netplayFrameHook(void)
 {
     int seamWanted = s_active && npInStage();
+    static int s_inStagePrev = 0;
+
+    if (seamWanted && !s_inStagePrev) {
+        /* a new stage: drop the previous stage's authority/trace state; the
+         * client takes the server's spawn pad (the pad choice is indexed by
+         * local seat, so the two sides start the seats on swapped pads). */
+        s_traceFrame = 0;
+        s_moveRxCount = 0;
+        s_authHave = 0;
+        s_authAge = 9999;
+        s_authHold = 0;
+        s_remotePosFresh = 0;
+        s_remotePosSeqHave = 0;
+        s_authFramesSince = 0;
+        s_ownSnap = 1;
+        s_posSuppress = 0;
+        s_sendKeyCount = 0;
+    }
+    s_inStagePrev = seamWanted;
 
     netPoll();
 
