@@ -6528,3 +6528,222 @@ verdict); use it, don't re-derive it.
 5. **Housekeeping**: prune parked worktrees whose branches merged or died
    (check `gh-fullhist-wt-m3/-modharden/-modvalid/-spotcheck` against
    ROADMAP rows before pruning); keep the data junction per worktree.
+
+
+---
+# (archived 2026-10-21 midday wrap)
+
+# HANDOFF — 2026-10-21 (co-op netplay P1 + P2 + P3 MERGED; v1 code complete, maintainer by-eye next)
+
+cwd `<repo>` · branch `main` @ `ae2e31cd` ·
+worktrees: `gh-fullhist-wt-netp1` (branch `feat/netplay-p3`, merged, data
+junction in place) and `gh-fullhist-wt-m3` (`feat/mod-m2-import`, parked
+WIP, 2 unmerged commits). **Remote policy: Forgejo day-to-day only, NO
+GitHub** (push URL disabled in this clone regardless; maintainer 2026-10-21:
+"local only" = no GitHub).
+
+## Done this session
+
+- **Co-op netplay P3 MERGED** (`ae2e31cd`, pushed to Forgejo). D1064:
+  server-authoritative match end (the `g_gameOverFlag` 0->nonzero edge —
+  every end path runs through `mpCalculateAwards` — broadcast as
+  `NET_MSG_STAGE_END [syncid u64 BE]`), `NET_MSG_STAGE_START` stage sync
+  (title stage never announced), player-name sync (`NET_MSG_NAME`/`_HOST`,
+  D1054 Q6 name-only scope), the `GE_NETGATE_TIME` harness, and the
+  `tools_pc/netplay_p3_accept.sh` 2-process stage-27 acceptance loopback.
+  Lane passes: `eff937ef` (interrupted: parse-dangle hang), `689eaf8f`
+  (497 lines of P3 core, died on a basalt backend failure), `bc15590a`
+  (completed). **Lead review found + fixed at merge:** the follow-up commit
+  (6ac1011a) fixed three bugs the loopback exposed — the checkpoint's
+  inverted send-rc checks (per-frame name spam; inverted STAGE_END
+  success/failure logging), the gate timing (`D_80048394 > 0` first-play-
+tick marker after the stage entry's `lvlSetMpTime` clobber), and **the
+  missing net.c dispatch for P2's `NET_MSG_RESPAWN_REQ`/`_EVT` — respawn
+  was dead on the wire through the P2 merge** (the handlers existed but
+  the parser had no cases; the P2 smoke never triggered a respawn, so the
+  gap was latent; the D1064 entry documents it as Bug 3 and the D1063
+  entry is unamended because it never made the false dispatch claim). The
+  D1064 entry's original send-rc attribution also mis-named
+  `netplayServerOnRespawnReq` (a P2 function with no raw send) as an
+  inverted site — corrected in `ae0ca066` after disassembly + the
+  main->branch diff proved the P2 paths were never inverted.
+  **Lead re-verified (independent re-runs, not the lane's verdicts):**
+  faithful ntsc rebuild + 0 netplay symbols; Dam golden PASS 0.38625
+  (baseline-identical); Bunker 1 golden PASS 1.26625; online exe 6/6 P3
+  exports; NETPROBE; the acceptance loopback rc=0 (name once/side,
+  STAGE_START syncid 1, natural 900-frame timeout end, STAGE_END ->
+  client returns to title, zero parse errors both sides). By-eye heads-
+  ups: the client's on-screen MP timer reads zeroed (the client's end
+  limits are zeroed per frame — the host's STAGE_END is the only end);
+  a one-time "stage mismatch" WARN can appear at session start (the
+  client's stage load still in flight when the host announces — v1
+  operator contract, the syncid is recorded so the end still matches).
+  **D1056 residuals still open:** STATE-capture drift (the wire remote's
+  absolute pos vs the client's local sim) + the stuck-input seq-recovery
+  (a dropped last-dirty MOVE freezes a held input) — the acceptance
+  passed with both present; they are v1 feel limits, not blockers.
+- **Co-op netplay P2 MERGED** (`82103f58` + merge `37807bdc`, pushed to
+  Forgejo). Lane `d4bd966a` landed the five D1054 fenced pieces
+  (D1059–D1063): damage attribution + range guard, up-front post-spawn
+  collision bounds, the AI target sidecar (`coopai.c`, port-allocated),
+  team mission items (`coop.c`), spawn pads + the respawn ucmd. **Lead
+  review caught two real bugs the lane's validation missed** (verify the
+  evidence, §9): (1) the D1059 `kill_counts` death-bookkeeping block was
+  unguarded — the CoOp-USA.ips crash class (`playerid = -1` in 2P) still
+  reached an out-of-bounds write; added the grant's suicide
+  normalization; (2) `coopItemsStageReset()` was defined and *documented*
+  but never called — a stage-N item share leaked into stage N+1; added the
+  call. Lead re-ran the full battery post-fix: three faithful region
+  builds, the GE_ONLINE build, symbol invariance (faithful exe: zero
+  netplay symbols), Dam golden PASS (0.38625, identical to the lane's),
+  GE_NETPROBE both cases rc 0, 2P s27 live loopback (clean exit, zero
+  parse errors). The four behavioral A/Bs remain owed to the maintainer
+  (D1063 residuals).
+- **Co-op netplay P1 MERGED** (`4c060572` + docs `8923f2a8`): three commits
+  (count-macro split; seam/relay/sim/interpolation/delta/sanitize; gate
+  harness + F2 write list + D1057 entry). Lead re-verified the whole
+  evidence set (NETPROBE both, 2P session, Gate B sanitize, faithful
+  zero-symbols, Dam golden, 3-region builds).
+- **D1057 RESOLVED + D1058 named, MERGED** (`30bbe19b` + docs
+  `e7403bb0`, both pushed to Forgejo). D1057: the "frozen players" were the
+  probe/demo driving the wrong walk channel — the port forces SOLITARE
+  (ct 1) on every player and SOLITARE/GOODNIGHT walk from the digital C-up
+  (stick Y = pitch there); the GE_FORCESTICK/GE_NETDEMO harnesses now force
+  the per-style channel (the control-style law is recorded in the entry —
+  load-bearing for every future input harness). D1058: a solo-only stage
+  (9) has no MP setup in the ROM; its 2P fallback spawn sits at the floor
+  edge and the vanilla collision gate freezes all horizontal movement — a
+  ROM data limit, not a port bug. **Gate-stage law: 2P netplay gates run on
+  an MP-capable stage (BUNKER2/27), never stage 9.** Lead re-verified: 2P
+  s27 walk (137u at the sf rate + wall-pin; MP setup loads), 2P s9 freeze
+  (sf=1.35 pinned), wire-walk (~1200u on the wire — the D1056 M1 walk
+  sub-claim is CLOSED), NETPROBE, faithful inert, Dam golden. Caveat
+  recorded in D1058: the B4 "871 units" figure is likely a cross-player
+  probe alias (the per-frame `shuffle_player_ids()` swaps
+  `g_playerPointers[0]`); **2P position evidence must tag a stable
+  per-struct identity, never the raw pointer index.**
+
+## P3 lane — CLOSED (integrated above)
+
+- Branch `feat/netplay-p3` (3 commits: `9928eba1` checkpoint, `6ac1011a`
+  follow-up fixes, `ae0ca066` lead doc corrections) merged `--no-ff` as
+  `ae2e31cd`. The lane did not write a `LANE-netplay-p3-report.md` — the
+  D1064 findings entry (with the refuted-hypothesis chains) serves as the
+  report; acceptable, noted for the process record.
+- Check-in schedule `netp3-checkin`: deleted (lane closed). Branch deleted
+  (`git branch -d` after the merge); `wt-netp1` is DETACHED at `ae0ca066`
+  (code-identical to main; data junction intact; keep it for by-eye /
+  residual work).
+- The ROADMAP co-op row now records P3 merged + the lead-verification
+  line + the residual tail; both tracker indexes regenerated from the
+  source (the lane's hand-edited CSV row was superseded by the
+  regeneration). Doc batch `768b3131` pushed to Forgejo.
+
+## By-eye launch — TRIED + PARKED (2026-10-21 wrap-up)
+
+- The maintainer's 2P by-eye was LAUNCHED (`scratch/byeye-launch.sh` —
+  two processes, stage 27 both sides, human-driven, natural 10-minute MP
+  timer, no demo/quit-frame) and connected cleanly (handshake + ROM match
+  both sides, names Bond/Partner, STAGE_START stage 27 syncid 1, the
+  expected one-time boot-overlap stage-mismatch WARN on the client);
+  the ~2-min run before the session wrap-up was error-free (logs:
+  `scratch/byeye-host.log` / `byeye-client.log`). The maintainer asked to
+  wrap the session before playing — both processes were killed (port
+  27101 free). **The by-eye is still OWED — re-launch with
+  `sh scratch/byeye-launch.sh`** (two windows: host window = Bond seat 1,
+  client window = Partner seat 2; controls same as 1P). A/B list riding
+  on it: movement feel, kills/attribution, death->respawn (the first
+  end-to-end exercise of the P3-wired respawn path), AI targeting, shared
+  items.
+
+## Environment note (by-eye / netplay runs)
+
+- **The GE_ONLINE exe lives in the WORKTREE, not main:**
+  `gh-fullhist-wt-netp1/build-pc-online/ge007.x86_64.exe` (ntsc-final,
+  2026-10-21 04:34, 6/6 P3 exports + acceptance rc=0 lead-verified). The
+  MAIN repo's `build-pc/ge007.x86_64.exe` is the FAITHFUL build (04:47
+  rebuild, 0 netplay symbols) — netplay runs from there are inert.
+  Rebuilding the online exe in main (`GE_ONLINE=1 sh build-pc.sh
+  ntsc-final` → writes `build-pc/`, clobbering the faithful exe there)
+  is a fine alternative if the worktree goes away.
+
+## Verified this session
+
+- **Worktree housekeeping (HANDOFF item 5):** the four parked worktrees were
+  all fully merged into main — `feat/gyro-polish` (D1051, merged `88a76e7f`
+  with lead review — **the previous HANDOFF's "not merged" line was STALE:
+  gyro Problem-1 is on main; only the Problem-2 latency half, which needs a
+  real pad, is owed to the maintainer**), `fix/mod-untrusted-input`,
+  `fix/mod-content-validators`, `feat/llm-spotcheck`. Worktrees pruned,
+  branches deleted (`git branch -d` only; content lives on Forgejo via
+  main). All five worktrees were clean before pruning (no uncommitted
+  files).
+- **Kept:** `wt-m3` / `feat/mod-m2-import` — 2 unmerged `wip M2` commits
+  (mod M2 import lane, parked). `wt-netp1` per above.
+- Pre-dispatch checks: git identity is the canonical maintainer identity
+  (AGENTS rule 8); P0 tree present (`port/src/net/`, `port/include/net/`,
+  12 `GE_ONLINE` refs in CMakeLists); `wt-netp1` data junction verified
+  (created via PowerShell `New-Item -ItemType Junction` — `cmd /c mklink`
+  is unreliable from this Git-Bash).
+
+## Environment (carried over — read before acting)
+
+- **MSYS2 MINGW64** (bash tool runs under Git-Bash): direct exe runs need
+  `/c/msys64/mingw64/bin` on PATH (SDL2.dll); `build-pc.sh` self-reexecs
+  native. msys→native boundary: direct gcc/exe from the agent shell can die
+  silently rc=1 — use `build-pc.sh` or `.ps1`; a sweep/gate FAIL is not
+  evidence until the command pipe is verified.
+- **Remotes:** origin (GitHub) push URL DISABLED in this clone by design —
+  Forgejo (`git.dansereau.dev`) is canonical. GitHub: `release/` branches
+  only, NEVER main (AGENTS rule 6); GitHub main frozen at `fda76b69`.
+- **basalt backend contention:** shared local `basalt/qwen3.8-27b` —
+  wall-clock flakes (D117); one golden at a time, GPU idle; a REGRESSION
+  row needs one single-level rerun before it counts.
+- Worktrees need the data junction: PowerShell
+  `New-Item -ItemType Junction -Path <worktree>\data -Target <repo>\data`
+  (gitignored; without it no ROM and every level gate is void).
+
+## Owed / open
+
+1. **The maintainer's 10-minute 2P by-eye** — the co-op v1 milestone's
+   final human gate. Ready-to-run transcript (stage 27 both sides, the
+   acceptance env vars minus `GE_NETGATE_TIME`/`GE_QUITFRAME` for a real
+   10-minute session, both seats by hand or one seat by
+   `GE_NETDEMO`); expected: both players move/fight/kill/respawn (the
+   respawn A/B is the first end-to-end exercise of the now-wired path),
+   the host's timeout end (or kill limit) ends the match, the client
+   returns to title. Heads-ups: the client's MP timer reads zeroed;
+   a one-time stage-mismatch WARN at session start is expected.
+2. **Maintainer A/B (D1063 residuals):** respawn end-to-end feel, AI
+   sidecar feel, item sharing/respawn retention, kill attribution;
+   remote-movement feel A/B (s27).
+3. **Co-op v1 residual tail (post-by-eye):** D1056 residuals (STATE-
+   capture drift; stuck-input seq-recovery), peer-name HUD display, LAN
+   discovery (P4+), the co-op campaign's solo-stage spawns (the D1058
+   problem P2's spawn pads address is the campaign's, not MP's).
+4. **Gyro Problem-2** (D1051 latency half): analysis only; needs a real pad
+   to measure — maintainer.
+5. **Maintainer by-eye list** (service, don't block on): DualSense pass,
+   `goldfinger64.zip` drop decision, gyro recon, **D503 dish fix decision**
+   (fog-snap constant vs authored rect vs accept — audit says accept is
+   defensible: reveal, not regression).
+6. **Release to GitHub (maintainer call):** `release/v0.7.0` from `main`
+   per AGENTS rule 7 — `filter-repo --mailmap` authorship normalization
+   FIRST (six stray-identity commits), squash our own work, zero-diff record
+   merges for contributor PRs at timeline positions (#108/#124/#141:
+   verify which content actually shipped; #141 security-hold, likely NOT in
+   the tree), release gate reports clean against the final tree,
+   byte-identical tree-diff gate vs old tip, backup pushed tip to Forgejo,
+   push ONLY the release branch. GitHub main stays frozen.
+6. **Docs site staleness:** pure site pages may lag; never consulted as
+   work info (AGENTS site-pages rule).
+
+## Next steps, in order
+
+1. **The maintainer's 10-minute 2P by-eye** — re-launch with
+   `sh scratch/byeye-launch.sh` (see the by-eye section above); read the
+   two logs after and write up the A/B verdicts (D1063 residuals).
+2. **Maintainer by-eye list** items when the maintainer is at a machine.
+3. **Release/v0.7.0** when the maintainer calls it.
+
+(The 2026-10-20 (evening) entry is archived: `docs/dev/HANDOFF-ARCHIVE.md`, appended 2026-10-21.)
