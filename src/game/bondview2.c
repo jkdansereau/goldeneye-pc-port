@@ -7966,17 +7966,18 @@ s16 getHeight330or240(void)
 
 #ifdef GE_ONLINE
 extern int netplayFullViewLocal(s32 playernum);
-#endif
 /* D1069: the player count the viewport LAYOUT sees (1 for the local seat of a
  * live online stage: full screen; the real count everywhere else). */
 static s32 bondviewLayoutPlayerCount(void)
 {
-#ifdef GE_ONLINE
     if (netplayFullViewLocal(get_cur_playernum()))
         return 1;
-#endif
     return getPlayerCount();
 }
+#else
+/* Non-online builds (incl. the byte-matching N64 build) see the retail call. */
+#define bondviewLayoutPlayerCount() getPlayerCount()
+#endif
 
 s16 bondviewGetCurrentPlayerViewportWidth(void)
 {
