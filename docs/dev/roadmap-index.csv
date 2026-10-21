@@ -113,6 +113,7 @@ S5,XBLA HD characters: bodies show exploding / glitching polygons (heads fine),O
 S5,XBLA Dam: invisible geometry around the central gates is back,OTHER,"**fixed 2026-10-18 (D999: the door pass grew a room after its block size was cached)** (was: open, maintainer by-eye 2026-10-13)","D923, D929-D940"
 S6,LAN netplay,OPEN,"open (1.0; bumped 2026-10-09, was post-1.0)",—
 S6,Online netplay: client/server (Zandronum-style),OPEN,"open (1.0 if viable — tier 1 pre-1.0, narrow tier-2 core as the 1.0 stretch, else post-1.0 per the plan)",local note `dev/notes/ONLINE-CLIENT-SERVER-PLAN.md` (direction agreed 2026-10-07)
+S6,Co-op netplay (co-op campaign first consumer),OTHER,P0 DONE 2026-10-20 (D1055: ENet v1.3.17 vendored + transport skeleton + ROM-identity connect + `GE_NETPROBE` gate); next: P1 players/input/server sim,2026-10-20 (recon + architecture note + M1 prompt + D1054 Rule-2 sign-off all complete; P0 landed same day from a fresh worktree `feat/netplay-p0`)
 S6,MP bots,OPEN,"open (1.0; bumped 2026-10-09, was post-1.0; opt-in)",#111
 S6,Co-op campaign,OPEN,"open (1.0; bumped 2026-10-09, was post-1.0; opt-in)",—
 S6,Cheats beyond the N64 cheat menu,OTHER,post-1.0 (deferred 2026-10-10),#113
