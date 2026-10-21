@@ -327,6 +327,23 @@ static void netServerHandleReceive(ENetPeer *peer, const u8 *data, size_t n)
         netplayServerOnMove(payload, payloadLen);
         break;
 
+    case NET_MSG_RESPAWN_REQ:
+        /* D1063: the client's dead local player asks the server for a
+         * new life (reliable ch0, empty payload). The server -- which
+         * owns the remote seat's state -- respawns it and broadcasts the
+         * event. The handler bounds-checks the payload (parser law).
+         * Without this case the request fell through to the unknown-kind
+         * drop and the dead player could never respawn (D1064). */
+        netplayServerOnRespawnReq(payload, payloadLen);
+        break;
+
+    case NET_MSG_NAME:
+        /* D1065: the client's display name (reliable ch0, the fixed
+         * 24-byte ASCII field). The handler bounds-checks the payload
+         * (parser law). */
+        netplayServerOnName(payload, payloadLen);
+        break;
+
     case NET_MSG_PRESENCE_QUERY:
     case NET_MSG_PRESENCE_RESPONSE:
         /* Those are connectionless; one on a connected channel is noise. */
@@ -337,6 +354,9 @@ static void netServerHandleReceive(ENetPeer *peer, const u8 *data, size_t n)
 
     case NET_MSG_ACCEPT:
     case NET_MSG_REFUSE:
+    case NET_MSG_STAGE_START:
+    case NET_MSG_STAGE_END:
+    case NET_MSG_NAME_HOST:
         sysLogPrintf(LOG_WARNING,
             "NET: dropping client->server kind %u (server-only message)",
             (unsigned)kind);
@@ -485,6 +505,38 @@ static void netClientHandleReceive(ENetPacket *pkt)
         /* D1056: the server-recorded player state (unreliable ch1). The
          * handler bounds-checks its own payload (parser law). */
         netplayClientOnState(payload, payloadLen);
+        break;
+
+    case NET_MSG_RESPAWN_EVT:
+        /* D1063: the server set player <id> on a new life (reliable ch0,
+         * [playerId u8]); every machine mirrors it by running
+         * mp_respawn_handler() for the named player. The handler
+         * bounds-checks the payload (parser law). Without this case the
+         * event fell through to the unexpected-kind drop and the peer's
+         * mirror of the respawned player stayed dead (D1064). */
+        netplayClientOnRespawnEvent(payload, payloadLen);
+        break;
+
+    case NET_MSG_STAGE_START:
+    case NET_MSG_STAGE_END:
+        /* D1065: the stage-lifecycle sync (reliable ch0). The handlers
+         * bounds-check their own payloads (parser law). */
+        if (kind == NET_MSG_STAGE_START)
+            netplayClientOnStageStart(payload, payloadLen);
+        else
+            netplayClientOnStageEnd(payload, payloadLen);
+        break;
+
+    case NET_MSG_NAME_HOST:
+        /* D1065: the host's display name (reliable ch0, the fixed
+         * 24-byte ASCII field). */
+        netplayClientOnNameHost(payload, payloadLen);
+        break;
+
+    case NET_MSG_NAME:
+        sysLogPrintf(LOG_WARNING,
+            "NET: dropping server message of client->server kind %u "
+            "(version mismatch?)", (unsigned)kind);
         break;
 
     default:

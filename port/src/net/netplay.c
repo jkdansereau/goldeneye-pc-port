@@ -64,6 +64,24 @@ static int npInStage(void)
     return current_menu == NP_MENU_RUN_STAGE || current_menu == NP_MENU_INVALID;
 }
 
+/* D1065 (P3): the game-side symbols the stage-lifecycle sync + the gate
+ * harness touch (all read/written on the game thread, the thread that
+ * normally owns them). g_gameOverFlag: the match-end flag -- every end
+ * path (the timeout crossing, the kill limit, YOLT) runs through
+ * mpCalculateAwards(), which sets it, so the host's 0->nonzero edge is
+ * the server-authoritative end. g_MpTime / g_MpPoint: the MP end limits
+ * -- the client zeros them every frame so its local end evaluation never
+ * fires (the host's STAGE_END is the only end); the gate harness
+ * shortens the host's g_MpTime so the game's own timeout end falls
+ * inside an acceptance run. g_StageNum: the loaded stage's LEVELID (the
+ * stageId the host announces). bossRunTitleStage: the game's own stage
+ * switch, used when the client returns to title on STAGE_END. */
+extern s32 g_gameOverFlag;               /* src/game/mpmenu.c */
+extern s32 g_StageNum;                   /* src/boss.c */
+extern s32 g_MpTime;                     /* src/game/lv.c (frames; 0 = off) */
+extern s32 g_MpPoint;                    /* src/game/lv.c (kills; 0 = off) */
+extern void bossRunTitleStage(void);     /* src/boss.c */
+
 /* The STATE per-player entry, sanitized (30 wire bytes, see
  * npStateDecode). */
 struct npState {
@@ -134,6 +152,48 @@ static u32   s_lastFireFrame = 0;
 static f32   s_lastFireCam[2];     /* that MOVE's (clamped) camera */
 static f32   s_remotePos100[3];    /* the remote player's pos 100 frames ago */
 static int   s_remotePos100Have = 0;
+
+/* ------------------------------------------------------------------ */
+/* D1065 (P3): player display names + the stage-lifecycle sync         */
+/* ------------------------------------------------------------------ */
+
+/* The display names (the D1054 Q6 "fixed Bond" ruling: the v1 sync
+ * scope is the player name only -- body/head/outfit are server-fixed
+ * from the stage, and there are no per-player model sync messages).
+ * Each machine carries a display name -- the GE_NET_NAME env var
+ * (sanitized like every peer/user string: non-printable and non-ASCII
+ * bytes clamped to '?', length-capped) or the seat default ("Player 1"
+ * = the host seat, "Player 2" = the client seat; the game's own
+ * human-facing 1-based numbering) -- and sends it once at session start
+ * (NET_MSG_NAME / NET_MSG_NAME_HOST, reliable ch0, the fixed 24-byte
+ * ASCII field). The game has no MP player-name field of its own
+ * (players are numbered), so the name is netplay-layer identity: it is
+ * logged at the exchange and exposed through the getters for the future
+ * UI surfaces (kill feed / death screen, v2+). */
+static char  s_localName[NP_NAME_WIRE_SIZE];
+static char  s_peerName[NP_NAME_WIRE_SIZE];  /* "" until the peer's arrives */
+static int   s_nameSent = 0;
+
+/* Host-side stage sync: the syncid is a 64-bit per-stage sequence owned
+ * by the host -- it increments per announced stage, and the client
+ * stores it from STAGE_START and matches it against STAGE_END (a
+ * mismatch is a stale/foreign end). */
+static u64   s_stageSeq = 0;
+static int   s_stageAnnounced = 0; /* STAGE_START sent for this stage + peer */
+static s32   s_announcedStage = -1;/* the stageId the last announce covered */
+static int   s_matchEndSent = 0;   /* STAGE_END sent for this stage */
+static s32   s_prevGameOver = 0;   /* the host's g_gameOverFlag, last frame */
+
+/* Client-side stage sync. */
+static u64   s_clientSyncId = 0;
+static int   s_clientHaveSync = 0;
+
+/* GE_NETGATE_TIME=<frames> (host only, gate harness): shorten the host's
+ * MP time limit at stage-live so the game's own timeout end (the
+ * g_MpTime crossing in the MP manage loop -> mpCalculateAwards(FALSE)
+ * -> g_gameOverFlag) falls inside an acceptance run. Inert unless set. */
+static s32   s_gateTime = 0;
+static int   s_gateTimeHave = 0;
 
 /* GE_NETSAN=1: malformed-float injection (the D1056 gate B): the client
  * sends two bad MOVEs (an out-of-range float, then NaN) plus one good
@@ -294,6 +354,51 @@ int netplayPreGame(void)
     s_sanOn = npEnvFlag("GE_NETSAN");
     s_sanNameOn = npEnvFlag("GE_NETSAN_NAME");
 
+    /* D1065: the local display name -- GE_NET_NAME=<name> (sanitized) or
+     * the seat default. */
+    {
+        const char *nm = getenv("GE_NET_NAME");
+        char local[NP_NAME_WIRE_SIZE];
+        size_t i;
+        int bad = 0;
+        if (nm && nm[0]) {
+            for (i = 0; i + 1 < sizeof(local) && nm[i] != 0; i++) {
+                u8 c = (u8)nm[i];
+                if (c < 0x20 || c >= 0x7f) { c = '?'; bad++; }
+                local[i] = (char)c;
+            }
+            local[i] = 0;
+        } else if (isHost) {
+            snprintf(local, sizeof(local), "Player 1");
+        } else {
+            snprintf(local, sizeof(local), "Player 2");
+        }
+        memcpy(s_localName, local, sizeof(s_localName));
+        if (bad > 0) {
+            sysLogPrintf(LOG_WARNING,
+                "netplay: GE_NET_NAME sanitized: %d non-printable byte(s) "
+                "clamped to '?' (display-only; the session is unaffected)",
+                bad);
+        }
+        sysLogPrintf(LOG_NOTE, "netplay: local display name '%s'",
+                     s_localName);
+    }
+
+    /* D1065: the gate's natural-end harness (host only). */
+    if (isHost) {
+        const char *g = getenv("GE_NETGATE_TIME");
+        if (g && g[0]) {
+            long v = strtol(g, NULL, 0);
+            if (v > 0) {
+                s_gateTime = (s32)v;
+                sysLogPrintf(LOG_WARNING,
+                    "netplay: GE_NETGATE_TIME=%ld — the host's MP time "
+                    "limit is shortened to %ld frame(s) at stage live "
+                    "(the gate's natural timeout end)", (long)v, (long)v);
+            }
+        }
+    }
+
     if (isHost && j && *j)
         sysLogPrintf(LOG_WARNING,
             "netplay: both GE_NET_HOST and GE_NET_JOIN are set — hosting "
@@ -424,6 +529,13 @@ void netplayDeactivate(const char *why)
         return;
     s_active = 0;
     s_remoteHave = 0;
+    s_nameSent = 0;
+    s_peerName[0] = 0;
+    s_stageAnnounced = 0;
+    s_announcedStage = -1;
+    s_matchEndSent = 0;
+    s_prevGameOver = 0;
+    s_clientHaveSync = 0;
     inputNetSessionState(0);
     sysLogPrintf(LOG_WARNING,
         "netplay: session inactive (%s) — the local game continues (the "
@@ -883,6 +995,274 @@ void netplayClientOnRespawnEvent(const u8 *payload, u16 payloadLen)
     set_cur_player(saved);
 
     sysLogPrintf(LOG_NOTE, "NET: mirrored respawn event for player %d", (int)idx);
+}
+
+/* ------------------------------------------------------------------ */
+/* wire: player display names (D1065; the D1054 Q6 name sync)         */
+/* ------------------------------------------------------------------ */
+
+const char *netplayLocalName(void)
+{
+    return s_localName;
+}
+
+const char *netplayPeerName(void)
+{
+    return s_peerName;
+}
+
+/* Sanitize a name into the fixed NUL-padded field (the F6/D1056 class:
+ * a peer/user string is display-only -- non-printable and non-ASCII
+ * bytes clamp to '?'; the length is capped by the field). */
+static void npNameSet(char *dst, const char *src, size_t cap)
+{
+    size_t i;
+    for (i = 0; i + 1 < cap && src[i] != 0; i++) {
+        u8 c = (u8)src[i];
+        if (c < 0x20 || c >= 0x7f)
+            c = '?';
+        dst[i] = (char)c;
+    }
+    while (i + 1 < cap)
+        dst[i++] = 0;
+    dst[cap - 1] = 0;
+}
+
+/* Send the local display name on the given kind (reliable ch0). Returns
+ * 1 once the send landed; 0 retries on a later frame (the reliable
+ * channel may not be up on the very first active frame). */
+static int npNameSend(u16 kind)
+{
+    u8 buf[NET_MSG_OVERHEAD + NP_NAME_WIRE_SIZE];
+    const void *payload;
+    size_t m;
+    sysLogPrintf(LOG_NOTE, "DBG npNameSend enter kind=%u role=%d", (unsigned)kind, s_role);
+    npNameSet((char *)(buf + NET_MSG_OVERHEAD), s_localName, NP_NAME_WIRE_SIZE);
+    payload = buf + NET_MSG_OVERHEAD;
+    m = netMsgEncode(buf, sizeof(buf), kind, payload, NP_NAME_WIRE_SIZE);
+    if (!m) {
+        sysLogPrintf(LOG_WARNING,
+            "netplay: could not encode the NAME message; dropped");
+        return 0;
+    }
+    if (s_role == NP_ROLE_HOST) {
+        int r = netServerSendRaw(NET_CHANNEL_RELIABLE, buf, (u32)m);
+        sysLogPrintf(LOG_NOTE, "DBG npNameSend host send rc=%d", r);
+        if (r != 0)
+            return 0;
+    } else {
+        int r = netClientSendRaw(NET_CHANNEL_RELIABLE, buf, (u32)m);
+        sysLogPrintf(LOG_NOTE, "DBG npNameSend client send rc=%d", r);
+        if (r != 0)
+            return 0;
+    }
+    sysLogPrintf(LOG_NOTE,
+        "netplay: sent local display name '%s' (kind %u)",
+        s_localName, (unsigned)kind);
+    return 1;
+}
+
+/* Client -> server: the client's display name (reliable ch0, the fixed
+ * 24-byte ASCII field). */
+void netplayServerOnName(const u8 *payload, u16 payloadLen)
+{
+    if (!s_active || s_role != NP_ROLE_HOST)
+        return;
+    if (payloadLen != NP_NAME_WIRE_SIZE) {
+        sysLogPrintf(LOG_NOTE,
+            "NET: NAME with a %u-byte payload (want %d); dropped",
+            (unsigned)payloadLen, NP_NAME_WIRE_SIZE);
+        return;
+    }
+    npNameSet(s_peerName, (const char *)payload, NP_NAME_WIRE_SIZE);
+    sysLogPrintf(LOG_NOTE,
+        "netplay: peer (client) display name is '%s'", s_peerName);
+}
+
+/* Server -> client: the host's display name (reliable ch0, the fixed
+ * 24-byte ASCII field). */
+void netplayClientOnNameHost(const u8 *payload, u16 payloadLen)
+{
+    if (!s_active || s_role != NP_ROLE_CLIENT)
+        return;
+    if (payloadLen != NP_NAME_WIRE_SIZE) {
+        sysLogPrintf(LOG_NOTE,
+            "NET: NAME_HOST with a %u-byte payload (want %d); dropped",
+            (unsigned)payloadLen, NP_NAME_WIRE_SIZE);
+        return;
+    }
+    npNameSet(s_peerName, (const char *)payload, NP_NAME_WIRE_SIZE);
+    sysLogPrintf(LOG_NOTE,
+        "netplay: peer (host) display name is '%s'", s_peerName);
+}
+
+/* ------------------------------------------------------------------ */
+/* D1065 (P3): the stage-lifecycle sync (the server-authoritative end) */
+/* ------------------------------------------------------------------ */
+
+static void npU64BEout(u8 *p, u64 v)
+{
+    int i;
+    for (i = 0; i < 8; i++)
+        p[i] = (u8)((v >> (56 - 8 * i)) & 0xff);
+}
+
+static u64 npU64BEin(const u8 *p)
+{
+    u64 v = 0;
+    int i;
+    for (i = 0; i < 8; i++)
+        v = (v << 8) | (u64)p[i];
+    return v;
+}
+
+/* Host: broadcast STAGE_END (the current stage's syncid). */
+static void npHostSendStageEnd(void)
+{
+    u8 buf[NET_MSG_OVERHEAD + NP_STAGE_END_PAYLOAD];
+    size_t m;
+    npU64BEout(buf + NET_MSG_OVERHEAD, s_stageSeq);
+    m = netMsgEncode(buf, sizeof(buf), NET_MSG_STAGE_END,
+                     buf + NET_MSG_OVERHEAD, NP_STAGE_END_PAYLOAD);
+    if (!m || !netServerSendRaw(NET_CHANNEL_RELIABLE, buf, (u32)m)) {
+        sysLogPrintf(LOG_WARNING,
+            "netplay: STAGE_END could not be sent (peer gone?); the host "
+            "stays on the results screen");
+        return;
+    }
+    sysLogPrintf(LOG_NOTE,
+        "netplay: STAGE_END broadcast to '%s' (syncid %llu) — the server's "
+        "match ended (g_gameOverFlag nonzero); the client returns to title",
+        netplayPeerName(), (unsigned long long)s_stageSeq);
+}
+
+/* Host, once per frame while in a stage: the gate-harness time-shorten,
+ * the once-per-stage STAGE_START announce, and the end-edge broadcast.
+ * The 0->nonzero edge of g_gameOverFlag is the authoritative end --
+ * every end path (the timeout crossing, the kill limit, YOLT) runs
+ * through mpCalculateAwards(), which sets the flag. */
+static void npHostStageSync(void)
+{
+    if (s_gateTime > 0 && !s_gateTimeHave) {
+        g_MpTime = s_gateTime;
+        s_gateTimeHave = 1;
+        sysLogPrintf(LOG_WARNING,
+            "netplay: GE_NETGATE_TIME applied — g_MpTime = %d frame(s) "
+            "(the natural timeout end will fall inside the run)",
+            (int)g_MpTime);
+    }
+
+    if (!s_stageAnnounced || g_StageNum != s_announcedStage) {
+        if (netServerPeerConnected()) {
+            u8 buf[NET_MSG_OVERHEAD + NP_STAGE_START_PAYLOAD];
+            size_t m;
+            s_stageSeq++;
+            s_announcedStage = g_StageNum;
+            s_stageAnnounced = 1;
+            s_matchEndSent = 0;
+            s_prevGameOver = g_gameOverFlag;
+            buf[NET_MSG_OVERHEAD] = (u8)(g_StageNum & 0xff);
+            npU64BEout(buf + NET_MSG_OVERHEAD + 1, s_stageSeq);
+            m = netMsgEncode(buf, sizeof(buf), NET_MSG_STAGE_START,
+                             buf + NET_MSG_OVERHEAD, NP_STAGE_START_PAYLOAD);
+            if (m && netServerSendRaw(NET_CHANNEL_RELIABLE, buf, (u32)m) == 0) {
+                sysLogPrintf(LOG_NOTE,
+                    "netplay: STAGE_START announced to '%s': stage %d "
+                    "(syncid %llu)", netplayPeerName(), (int)g_StageNum,
+                    (unsigned long long)s_stageSeq);
+            } else {
+                sysLogPrintf(LOG_WARNING,
+                    "netplay: STAGE_START could not be sent (peer gone?); "
+                    "will retry next frame");
+                s_stageAnnounced = 0;
+            }
+            /* A peer that joins after the match already ended gets the
+             * end immediately (it returns to title; the host stays on
+             * the results screen). */
+            if (g_gameOverFlag != 0)
+                npHostSendStageEnd();
+        }
+    }
+
+    if (s_stageAnnounced && !s_matchEndSent &&
+        g_gameOverFlag != 0 && s_prevGameOver == 0) {
+        s_matchEndSent = 1;
+        npHostSendStageEnd();
+    }
+    s_prevGameOver = g_gameOverFlag;
+}
+
+/* Client: the host announced the stage it runs. v1 loads the stage on
+ * both sides (the operator / harness does), so the verification is a
+ * logged check, not a corrective load. */
+void netplayClientOnStageStart(const u8 *payload, u16 payloadLen)
+{
+    s32 stageId;
+
+    if (!s_active || s_role != NP_ROLE_CLIENT)
+        return;
+    if (payloadLen != NP_STAGE_START_PAYLOAD) {
+        sysLogPrintf(LOG_NOTE,
+            "NET: STAGE_START with a %u-byte payload (want %d); dropped",
+            (unsigned)payloadLen, NP_STAGE_START_PAYLOAD);
+        return;
+    }
+    stageId = (s32)payload[0];
+    s_clientSyncId = npU64BEin(payload + 1);
+    s_clientHaveSync = 1;
+    if (!npInStage()) {
+        sysLogPrintf(LOG_WARNING,
+            "netplay: the host is running stage %d but this side is not in "
+            "a stage — v1 loads the stage on both sides (load stage %d to "
+            "follow the session)", (int)stageId, (int)stageId);
+        return;
+    }
+    if (stageId != g_StageNum) {
+        sysLogPrintf(LOG_WARNING,
+            "netplay: STAGE_START stage %d != this side's stage %d — v1 "
+            "requires the same stage on both sides (load stage %d)",
+            (int)stageId, (int)g_StageNum, (int)stageId);
+        return;
+    }
+    sysLogPrintf(LOG_NOTE,
+        "netplay: stage sync confirmed: stage %d (syncid %llu) — the host's "
+        "match end (STAGE_END) is authoritative; this side's local end "
+        "limits are zeroed",
+        (int)stageId, (unsigned long long)s_clientSyncId);
+}
+
+/* Client: the server's match ended. Return to title through the game's
+ * own stage switch. */
+void netplayClientOnStageEnd(const u8 *payload, u16 payloadLen)
+{
+    u64 syncId;
+
+    if (!s_active || s_role != NP_ROLE_CLIENT)
+        return;
+    if (payloadLen != NP_STAGE_END_PAYLOAD) {
+        sysLogPrintf(LOG_NOTE,
+            "NET: STAGE_END with a %u-byte payload (want %d); dropped",
+            (unsigned)payloadLen, NP_STAGE_END_PAYLOAD);
+        return;
+    }
+    syncId = npU64BEin(payload);
+    if (s_clientHaveSync && syncId != s_clientSyncId) {
+        sysLogPrintf(LOG_WARNING,
+            "netplay: STAGE_END syncid %llu != the announced %llu (stale or "
+            "foreign end) — processing anyway (ending beats hanging)",
+            (unsigned long long)syncId,
+            (unsigned long long)s_clientSyncId);
+    }
+    if (!npInStage()) {
+        sysLogPrintf(LOG_NOTE,
+            "netplay: STAGE_END while already at title; ignored");
+        return;
+    }
+    s_clientHaveSync = 0;
+    sysLogPrintf(LOG_NOTE,
+        "netplay: the server ended the match (syncid %llu) — returning to "
+        "title", (unsigned long long)syncId);
+    bossRunTitleStage();
 }
 
 /* The interpolation target: ~2 seqs behind the latest (the ~3-tick delay);
@@ -1348,6 +1728,26 @@ void netplayFrameHook(void)
             netplayDeactivate("the server closed the connection");
         else if (s_role == NP_ROLE_HOST && !netServerPeerConnected())
             netplayDeactivate("the client left");
+    }
+
+    /* D1065: the one-shot display-name exchange (retried until the
+     * reliable send lands; at title or in a stage -- the name must
+     * exist before any game-facing output names a seat). */
+    if (s_active && !s_nameSent) {
+        if (npNameSend(s_role == NP_ROLE_HOST ? NET_MSG_NAME_HOST
+                                              : NET_MSG_NAME))
+            s_nameSent = 1;
+    }
+
+    /* D1065: the server-authoritative stage lifecycle. Host: announce
+     * the stage + watch the end edge. Client: zero the local end limits
+     * every frame -- the host's STAGE_END is the only end (a local end
+     * racing the server's would desync the stage switch). */
+    if (s_active && s_role == NP_ROLE_HOST && npInStage()) {
+        npHostStageSync();
+    } else if (s_active && s_role == NP_ROLE_CLIENT && npInStage()) {
+        g_MpTime = 0;
+        g_MpPoint = 0;
     }
 
     if (seamWanted && !s_seamOn) {
