@@ -9772,6 +9772,15 @@ void record_damage_kills(f32 damage_amount, f32 vectorx, f32 vectorz, s32 player
         hudMakeDamageSegments(g_CurrentPlayer->health_display_values, 0x2E, -1, currentPlayerGetHealth());
     }
 
+#ifdef GE_ONLINE
+    /* D1066 (GE_ONLINE hook, inert off a live client session): the
+     * client's health and death come only from the server's STATE; the
+     * client's own sim of guards/hazards/the mirror must not subtract
+     * health or run the death path locally. */
+    if (netplayClientSuppressLocalDamage())
+        return;
+#endif
+
     if (getPlayerCount() < 2 || (g_stopPlayFlag == 0 && g_gameOverFlag == 0))
     {
         if (g_PlayerIsInTank == 1)

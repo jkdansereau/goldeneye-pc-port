@@ -116,6 +116,7 @@ extern "C" {
 #define NET_MOVE_AIM      0x08   /* aimX + aimY (the PD-hook turn unit) */
 #define NET_MOVE_CAM      0x10   /* camYawDeg + camPitchDeg (absolute, degrees) */
 #define NET_MOVE_CROUCH   0x20
+#define NET_MOVE_POS      0x40   /* GE_NETAUTH: the client's absolute own position (3 x f32) */
 
 /* STATE per-player flag bits. */
 #define NET_STATE_DEAD     0x01
@@ -151,6 +152,7 @@ struct netplaySample {
     f32 camYawDeg;    /* the camera yaw after this frame's writes (unwrapped) */
     f32 camPitchDeg;  /* the camera pitch after this frame's writes (±90) */
     u8  crouch;       /* 0 = stand, 1 = squat */
+    f32 pos[3];       /* GE_NETAUTH: the client's own collision_position (NET_MOVE_POS) */
 };
 
 /* ---------------------------------------------------------------------
@@ -166,6 +168,9 @@ struct netplaySample {
  * session is live, -1 when it is not. */
 int  netplayPreGame(void);
 int  netplayActive(void);
+/* 1 on a live client session (src/game damage hook, GE_ONLINE only): the
+ * server's STATE is the only source of the client's health/death. */
+int  netplayClientSuppressLocalDamage(void);
 int  netplayIsHost(void);
 
 /* Session teardown (disconnect detection runs this mid-game from the
