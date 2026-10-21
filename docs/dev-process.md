@@ -407,6 +407,12 @@ same local 27B backend):
   not more context: "stop planning — make the one concrete edit / run the
   one command now". A steer that adds design material to an overthinker
   feeds the loop; a steer that demands the next physical step breaks it.
+- **Steer forceful, not polite.** (maintainer note, 2026-10-21) Short and
+  imperative; no "please", no rationale paragraphs the child can re-deliberate
+  about. A courteous steer is absorbed as one more piece of context and
+  re-weighed; a direct order ("stop reading; make the first edit now")
+  changes behavior within the turn. Rationale goes in ONE clause, if at all —
+  the force is the point.
 - **Watch long lanes on a timer, not on hope.** A long async lane on the
 shared backend gets a recurring check-in schedule (2026-10-21: the co-op P1
 lane ran a 20-minute `schedule.create` tick: a fast read-only `scout` tails
