@@ -107,6 +107,19 @@ extern "C" {
 
 #define NP_NAME_WIRE_SIZE 24 /* the fixed name field (NUL-padded ASCII) */
 
+/* D1067: the host-authoritative MP score tables. The host broadcasts the
+ * per-player score fields the end-of-match screen reads (reliable ch0)
+ * on change and every NP_SCORES_REFRESH in-stage frames; the client
+ * applies them to g_playerPlayerData, remapping BOTH the player index
+ * and the kill_counts[victim] dimension through the client seat swap
+ * (npClientSeatFromWire). Payload: [n u8] then n x
+ * [kill_count s32][killed_gg_owner_count s32][kill_counts s32 x 4]
+ * [flag_counter s32][have_token_or_goldengun u8][order_out_in_yolt u8]
+ * (all big-endian), n <= NET_PLAYER_CAPACITY. */
+#define NET_MSG_SCORES 14    /* S->C reliable ch0 */
+#define NP_SCORES_PER_PLAYER 30
+#define NP_SCORES_REFRESH 180
+
 /* MOVE dirty bits: a field is sent only when it differs from the last
  * SENT move (the delta compression). The decoder clamps each field
  * idempotently (see the bounds below). */
@@ -167,6 +180,25 @@ struct netplaySample {
  * local 1P game — a net failure is not a boot failure. Returns 0 when a
  * session is live, -1 when it is not. */
 int  netplayPreGame(void);
+
+/* D1067: the in-game start (the F10 / PC Options "Online" page; the same
+ * code the env vars reach through netplayPreGame). Non-blocking: a
+ * session goes live from netplayFrameHook once the peer is accepted.
+ * `name` is the configured display name (GE_NET_NAME overrides; NULL or
+ * "" = the seat default). Return 0 once the listen/connect is under way,
+ * -1 with the reason in netplayStatus(). netplayStop() cancels a pending
+ * start or leaves a live session. netplayStatus() returns 0 idle,
+ * 1 hosting/waiting, 2 joining, 3 live host, 4 live client, and writes a
+ * one-line text. */
+int  netplayStartHost(u16 port, const char *name);
+int  netplayStartJoin(const char *addr, u16 port, const char *name);
+void netplayStop(void);
+int  netplayStatus(char *out, int n);
+/* Host-or-client: load the MP stage `stageId` (an MP stage-table stage
+ * id) for a 2-player session through the front end's own start path.
+ * Returns 0 when the load was requested. The client calls it on
+ * STAGE_START; the in-UI/harness host calls it to start a match. */
+int  netplayLaunchMpStage(s32 stageId);
 int  netplayActive(void);
 /* 1 on a live client session (src/game damage hook, GE_ONLINE only): the
  * server's STATE is the only source of the client's health/death. */
@@ -264,6 +296,8 @@ void netplayClientOnRespawnEvent(const u8 *payload, u16 payloadLen);
  * handlers net.c dispatches to (client: STAGE_START / STAGE_END). */
 void netplayClientOnStageStart(const u8 *payload, u16 payloadLen);
 void netplayClientOnStageEnd(const u8 *payload, u16 payloadLen);
+/* D1067: the SCORES wire handler (client). */
+void netplayClientOnScores(const u8 *payload, u16 payloadLen);
 /* D1065 (P3): the display names. netplayServerOnName / netplayClientOnNameHost
  * are the WIRE handlers net.c dispatches to; the getters return the local
  * and peer names ("" until the peer's arrives) for the logs and the future

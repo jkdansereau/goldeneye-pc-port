@@ -34,7 +34,10 @@
 #include "net/net.h"
 #include "net/sha256.h"
 #include "net/netplay.h"
+#include "net/netmenu.h"
 
+#include "front.h"         /* D1067: the MP start state (gamemode, selected_stage, ...) */
+#include "mpstages.h"      /* D1067: mpStagesTable (stage id -> table index) */
 #include "joy.h"           /* the playback seam: struct contsample, CONTSAMPLE_LEN */
 #include "player.h"        /* g_playerPointers, getPlayerCount */
 #include "bondview.h"      /* struct player (the net-applied fields) */
@@ -57,7 +60,7 @@ extern char *strrchr(const char *s, int c);
 
 /* The stage-in gate (the input.c convention): a running stage, or the
  * pre-loop state the stage load passes through (MENU_INVALID). */
-extern int current_menu;   /* src/boss.c */
+/* current_menu: front.h (MENU) */
 #define NP_MENU_RUN_STAGE   11
 #define NP_MENU_INVALID     (-1)
 static int npInStage(void)
@@ -232,6 +235,12 @@ static int   s_clientHaveSync = 0;
 static s32   s_gateTime = 0;
 static int   s_gateTimeHave = 0;
 
+/* D1067: GE_NETKILLTEST=<in-stage frame> (host harness): one real kill
+ * of the remote seat, so the SCORES sync has a change to carry. */
+static s32  s_killTestFrame = -1;    /* GE_NETKILLTEST=<in-stage frame> (host harness) */
+static u32  s_killTestTick = 0;
+static int  s_killTestDone = 0;
+
 /* GE_NETSAN=1: malformed-float injection (the D1056 gate B): the client
  * sends two bad MOVEs (an out-of-range float, then NaN) plus one good
  * MOVE with a marker camera (123.456 degrees — the host logs it as
@@ -378,15 +387,30 @@ static u16 npPortFromEnv(void)
     return port;
 }
 
-int netplayPreGame(void)
+/* ------------------------------------------------------------------ */
+/* D1067: the session start -- one non-blocking path for the env vars  */
+/* (netplayPreGame) and the in-game UI (netplayStartHost/StartJoin).   */
+/* ------------------------------------------------------------------ */
+
+enum { NP_PEND_NONE = 0, NP_PEND_HOST, NP_PEND_JOIN };
+static int   s_pend = NP_PEND_NONE;
+static u32   s_pendStart = 0;             /* enet_time_get() at the start */
+static u16   s_pendPort = 0;
+static char  s_pendAddr[128];
+static char  s_statusMsg[160] = "";        /* the last human-readable outcome */
+static const char *s_startVia = "ui";     /* "env" | "ui": log evidence */
+
+static void npSetStatus(const char *fmt, const char *a, unsigned b)
 {
-    const char *v = getenv("GE_NET_HOST");
-    const char *j = getenv("GE_NET_JOIN");
-    int isHost = (v && *v && strcmp(v, "0") != 0);
+    snprintf(s_statusMsg, sizeof(s_statusMsg), fmt, a ? a : "", b);
+}
 
-    if (!isHost && !(j && *j))
-        return -1;   /* no session: local 1P game (the common case) */
-
+/* The env-gated test harness flags + the local display name. Called by
+ * both start paths; every env var is inert unless set. `uiName` is the
+ * configured name (GE_NET_NAME overrides it, the seat default fills a
+ * blank). */
+static void npSessionInit(int isHost, const char *uiName)
+{
     s_demoOn = npEnvFlag("GE_NETDEMO");
     {
         /* GE_NETDEMO=walk: the divergence-test script (client walks
@@ -406,14 +430,16 @@ int netplayPreGame(void)
     }
     s_sanNameOn = npEnvFlag("GE_NETSAN_NAME");
 
-    /* D1065: the local display name -- GE_NET_NAME=<name> (sanitized) or
-     * the seat default. */
+    /* D1065: the local display name -- GE_NET_NAME=<name> (sanitized),
+     * else the configured name, else the seat default. */
     {
         const char *nm = getenv("GE_NET_NAME");
         char local[NP_NAME_WIRE_SIZE];
         size_t i;
         int bad = 0;
-        if (nm && nm[0]) {
+        if (!(nm && nm[0]))
+            nm = (uiName && uiName[0]) ? uiName : NULL;
+        if (nm) {
             for (i = 0; i + 1 < sizeof(local) && nm[i] != 0; i++) {
                 u8 c = (u8)nm[i];
                 if (c < 0x20 || c >= 0x7f) { c = '?'; bad++; }
@@ -428,12 +454,24 @@ int netplayPreGame(void)
         memcpy(s_localName, local, sizeof(s_localName));
         if (bad > 0) {
             sysLogPrintf(LOG_WARNING,
-                "netplay: GE_NET_NAME sanitized: %d non-printable byte(s) "
+                "netplay: display name sanitized: %d non-printable byte(s) "
                 "clamped to '?' (display-only; the session is unaffected)",
                 bad);
         }
         sysLogPrintf(LOG_NOTE, "netplay: local display name '%s'",
                      s_localName);
+    }
+
+    /* D1067: the kill-sync harness (host only). */
+    if (isHost) {
+        const char *kt = getenv("GE_NETKILLTEST");
+        if (kt && kt[0]) {
+            s_killTestFrame = (s32)strtol(kt, NULL, 0);
+            if (s_killTestFrame < 1)
+                s_killTestFrame = 300;
+            s_killTestTick = 0;
+            s_killTestDone = 0;
+        }
     }
 
     /* D1065: the gate's natural-end harness (host only). */
@@ -450,119 +488,262 @@ int netplayPreGame(void)
             }
         }
     }
+}
+
+static void npGoLive(int role)
+{
+    s_role = role;
+    s_active = 1;
+    s_pend = NP_PEND_NONE;
+    inputNetSessionState(1);
+}
+
+static void npPendFail(const char *why)
+{
+    sysLogPrintf(LOG_WARNING, "netplay: %s — no session", why);
+    snprintf(s_statusMsg, sizeof(s_statusMsg), "%s", why);
+    if (s_pend == NP_PEND_JOIN)
+        netClientStop();
+    netDeinit();
+    s_pend = NP_PEND_NONE;
+}
+
+/* Start hosting: bind the port and wait (non-blocking) for a client with
+ * the same ROM. The session goes live from netplayFrameHook (or the
+ * pre-game wait loop) once the client's handshake is accepted. Returns 0
+ * when the listen socket is up, -1 otherwise (status text set). */
+int netplayStartHost(u16 port, const char *name)
+{
+    struct netRomIdentity id;
+
+    if (s_active || s_pend != NP_PEND_NONE) {
+        snprintf(s_statusMsg, sizeof(s_statusMsg), "a session is already running");
+        return -1;
+    }
+    if (port == 0)
+        port = NET_DEFAULT_PORT;
+    npSessionInit(1, name);
+    if (npLocalIdentity(&id) != 0) {
+        snprintf(s_statusMsg, sizeof(s_statusMsg), "cannot read the ROM identity");
+        return -1;
+    }
+    if (netInit() != 0) {
+        sysLogPrintf(LOG_ERROR, "netplay: netInit failed");
+        snprintf(s_statusMsg, sizeof(s_statusMsg), "network init failed");
+        return -1;
+    }
+    if (netHostStart(port) != 0) {
+        netDeinit();
+        snprintf(s_statusMsg, sizeof(s_statusMsg),
+                 "cannot listen on port %u", (unsigned)port);
+        return -1;
+    }
+    netSetLocalIdentity(&id);
+    s_pend = NP_PEND_HOST;
+    s_pendPort = netHostPort();
+    s_pendStart = enet_time_get();
+    npSetStatus("hosting on port %.0s%u: waiting for a player", "", (unsigned)s_pendPort);
+    sysLogPrintf(LOG_NOTE,
+        "netplay: host listening on port %u (start via %s) — waiting for a "
+        "client to join with the same ROM ...",
+        (unsigned)s_pendPort, s_startVia);
+    return 0;
+}
+
+/* Start joining addr ("ip", "host" or "ip:port"; an embedded port wins
+ * over `port`). Non-blocking: netplayFrameHook (or the pre-game loop)
+ * finishes it. */
+int netplayStartJoin(const char *addr, u16 port, const char *name)
+{
+    struct netRomIdentity id;
+    char *colon;
+
+    if (s_active || s_pend != NP_PEND_NONE) {
+        snprintf(s_statusMsg, sizeof(s_statusMsg), "a session is already running");
+        return -1;
+    }
+    if (!addr || !addr[0]) {
+        snprintf(s_statusMsg, sizeof(s_statusMsg), "enter the host's address first");
+        return -1;
+    }
+    if (port == 0)
+        port = NET_DEFAULT_PORT;
+    if (snprintf(s_pendAddr, sizeof(s_pendAddr), "%s", addr) >=
+        (int)sizeof(s_pendAddr)) {
+        snprintf(s_statusMsg, sizeof(s_statusMsg), "the address is too long");
+        return -1;
+    }
+    if ((colon = strrchr(s_pendAddr, ':')) != NULL) {
+        long n = strtol(colon + 1, NULL, 10);
+        *colon = 0;
+        if (n >= 1 && n <= 65535)
+            port = (u16)n;
+    }
+    npSessionInit(0, name);
+    if (npLocalIdentity(&id) != 0) {
+        snprintf(s_statusMsg, sizeof(s_statusMsg), "cannot read the ROM identity");
+        return -1;
+    }
+    if (netInit() != 0) {
+        sysLogPrintf(LOG_ERROR, "netplay: netInit failed");
+        snprintf(s_statusMsg, sizeof(s_statusMsg), "network init failed");
+        return -1;
+    }
+    if (s_sanNameOn) {
+        /* Gate B (F6 class): non-ASCII bytes in the identity string on
+         * the wire -- the server's parser must ASCII-clamp them and
+         * refuse with a clean ASCII reason (a refused connect, not a
+         * crash). */
+        id.romName[1] = (char)0xFF;
+        id.romName[2] = (char)0xFE;
+        sysLogPrintf(LOG_NOTE,
+            "NET-SAN: injecting non-ASCII identity bytes (test)");
+    }
+    sysLogPrintf(LOG_NOTE, "netplay: joining %s:%u (start via %s) ...",
+                 s_pendAddr, (unsigned)port, s_startVia);
+    if (netClientConnect(s_pendAddr, port, &id) != 0) {
+        netDeinit();
+        snprintf(s_statusMsg, sizeof(s_statusMsg), "cannot connect to %s",
+                 s_pendAddr);
+        return -1;
+    }
+    s_pend = NP_PEND_JOIN;
+    s_pendPort = port;
+    s_pendStart = enet_time_get();
+    npSetStatus("joining %s:%u ...", s_pendAddr, (unsigned)port);
+    return 0;
+}
+
+/* Advance a pending start (game thread, after netPoll). */
+static void npPendPump(void)
+{
+    if (s_pend == NP_PEND_HOST) {
+        if (netServerPeerConnected()) {
+            npGoLive(NP_ROLE_HOST);
+            npSetStatus("2P session live: hosting%.0s%u", "", 0);
+            sysLogPrintf(LOG_NOTE,
+                "netplay: client connected (ROM identity matched) — 2P "
+                "session live, this machine hosts");
+        }
+    } else if (s_pend == NP_PEND_JOIN) {
+        int st = netClientState();
+        if (st == NET_CLIENT_CONNECTED) {
+            npGoLive(NP_ROLE_CLIENT);
+            npSetStatus("2P session live: joined %s:%u", s_pendAddr,
+                        (unsigned)s_pendPort);
+            sysLogPrintf(LOG_NOTE,
+                "netplay: joined %s:%u — 2P session live, this machine is "
+                "the client", s_pendAddr, (unsigned)s_pendPort);
+        } else if (st == NET_CLIENT_REFUSED) {
+            char why[160];
+            snprintf(why, sizeof(why), "refused by the host: %s",
+                     netGetRefuseReason());
+            npPendFail(why);
+        } else if (st == NET_CLIENT_DISCONNECTED ||
+                   enet_time_get() - s_pendStart >= 30000) {
+            npPendFail("the host did not answer");
+        }
+    }
+}
+
+/* Cancel a pending start or end a live session (the UI's Stop/Leave). */
+void netplayStop(void)
+{
+    if (s_pend != NP_PEND_NONE) {
+        if (s_pend == NP_PEND_JOIN)
+            netClientStop();
+        netDeinit();
+        s_pend = NP_PEND_NONE;
+        snprintf(s_statusMsg, sizeof(s_statusMsg), "stopped");
+        sysLogPrintf(LOG_NOTE, "netplay: pending session cancelled");
+        return;
+    }
+    if (s_active) {
+        netplayDeactivate("left by the player");
+        snprintf(s_statusMsg, sizeof(s_statusMsg), "left the session");
+    }
+}
+
+/* 0 idle, 1 hosting/waiting, 2 joining, 3 live (host), 4 live (client).
+ * `out` gets the one-line status. */
+int netplayStatus(char *out, int n)
+{
+    int st = 0;
+    if (s_active)
+        st = (s_role == NP_ROLE_HOST) ? 3 : 4;
+    else if (s_pend == NP_PEND_HOST)
+        st = 1;
+    else if (s_pend == NP_PEND_JOIN)
+        st = 2;
+    if (out && n > 0) {
+        if (st == 3)
+            snprintf(out, (size_t)n, "Hosting: %s joined",
+                     s_peerName[0] ? s_peerName : "a player");
+        else if (st == 4)
+            snprintf(out, (size_t)n, "Joined %s",
+                     s_peerName[0] ? s_peerName : "the host");
+        else if (st == 1)
+            snprintf(out, (size_t)n, "Waiting for a player (port %u)",
+                     (unsigned)s_pendPort);
+        else if (st == 2)
+            snprintf(out, (size_t)n, "Joining %s ...", s_pendAddr);
+        else
+            snprintf(out, (size_t)n, "%s", s_statusMsg[0] ? s_statusMsg : "Not connected");
+    }
+    return st;
+}
+
+/* The env-var start (main.c, before the game thread): the same two
+ * start functions the UI calls, then a blocking wait on this thread
+ * (host 60 s, client 30 s) so a harness run has a live session from the
+ * first frame. */
+int netplayPreGame(void)
+{
+    const char *v = getenv("GE_NET_HOST");
+    const char *j = getenv("GE_NET_JOIN");
+    int isHost = (v && *v && strcmp(v, "0") != 0);
+    u16 port;
+    u32 limit;
+
+    if (!isHost && !(j && *j))
+        return -1;   /* no session: local 1P game (the common case) */
 
     if (isHost && j && *j)
         sysLogPrintf(LOG_WARNING,
             "netplay: both GE_NET_HOST and GE_NET_JOIN are set — hosting "
             "(GE_NET_JOIN ignored)");
 
+    s_startVia = "env";
+    port = npPortFromEnv();
+    if (isHost) {
+        if (netplayStartHost(port, NULL) != 0)
+            return -1;
+        limit = 60000;
+    } else {
+        if (netplayStartJoin(j, port, NULL) != 0)
+            return -1;
+        limit = 30000;
+    }
     {
-        struct netRomIdentity id;
-        if (npLocalIdentity(&id) != 0)
-            return -1;
-        if (netInit() != 0) {
-            sysLogPrintf(LOG_ERROR, "netplay: netInit failed");
-            return -1;
-        }
-
-        if (isHost) {
-            u16 port = npPortFromEnv();
-            if (netHostStart(port) != 0) {
-                netDeinit();
+        u32 start = enet_time_get();
+        while (s_pend != NP_PEND_NONE) {
+            netPoll();
+            npPendPump();
+            if (s_pend == NP_PEND_NONE)
+                break;
+            videoPumpEvents();   /* keep the window alive during the wait */
+            sysSleep(2000);      /* 2 ms */
+            if (enet_time_get() - start >= limit) {
+                sysLogPrintf(LOG_WARNING,
+                    "netplay: no %s in %us — continuing as a local game",
+                    isHost ? "client" : "answer from the server",
+                    (unsigned)(limit / 1000));
+                netplayStop();
                 return -1;
             }
-            netSetLocalIdentity(&id);
-            sysLogPrintf(LOG_NOTE,
-                "netplay: host listening on port %u — waiting up to 60s "
-                "for a client to join with the same ROM ...",
-                (unsigned)netHostPort());
-            {
-                u32 start = enet_time_get();
-                while (!netServerPeerConnected()) {
-                    netPoll();
-                    videoPumpEvents();   /* keep the window alive during the wait */
-                    sysSleep(2000);      /* 2 ms */
-                    if (enet_time_get() - start >= 60000) {
-                        sysLogPrintf(LOG_WARNING,
-                            "netplay: no client in 60s — continuing as a "
-                            "local game");
-                        netDeinit();
-                        return -1;
-                    }
-                }
-            }
-            s_role = NP_ROLE_HOST;
-            s_active = 1;
-            inputNetSessionState(1);
-            sysLogPrintf(LOG_NOTE,
-                "netplay: client connected (ROM identity matched) — 2P "
-                "session live, this machine hosts");
-            return 0;
-        }
-
-        /* client: GE_NET_JOIN=<ip[:port]> */
-        {
-            char host[128];
-            char *colon;
-            u16 port = npPortFromEnv();
-            if (snprintf(host, sizeof(host), "%s", j) >= (int)sizeof(host)) {
-                sysLogPrintf(LOG_ERROR, "netplay: GE_NET_JOIN too long");
-                netDeinit();
-                return -1;
-            }
-            if ((colon = strrchr(host, ':')) != NULL) {
-                *colon = 0;
-                port = (u16)strtol(colon + 1, NULL, 10);
-            }
-            if (s_sanNameOn) {
-                /* Gate B (F6 class): non-ASCII bytes in the identity
-                 * string on the wire — the server's parser must
-                 * ASCII-clamp them and refuse with a clean ASCII
-                 * reason (a refused connect, not a crash). */
-                id.romName[1] = (char)0xFF;
-                id.romName[2] = (char)0xFE;
-                sysLogPrintf(LOG_NOTE,
-                    "NET-SAN: injecting non-ASCII identity bytes (test)");
-            }
-            sysLogPrintf(LOG_NOTE, "netplay: joining %s:%u ...",
-                         host, (unsigned)port);
-            if (netClientConnect(host, port, &id) != 0) {
-                netDeinit();
-                return -1;
-            }
-            {
-                u32 start = enet_time_get();
-                while (netClientState() != NET_CLIENT_CONNECTED &&
-                       netClientState() != NET_CLIENT_REFUSED) {
-                    netPoll();
-                    videoPumpEvents();
-                    sysSleep(2000);
-                    if (enet_time_get() - start >= 30000) {
-                        sysLogPrintf(LOG_WARNING,
-                            "netplay: the server did not answer in 30s — "
-                            "continuing as a local game");
-                        netClientStop();
-                        netDeinit();
-                        return -1;
-                    }
-                }
-            }
-            if (netClientState() != NET_CLIENT_CONNECTED) {
-                sysLogPrintf(LOG_ERROR,
-                    "netplay: refused by the server: %s — continuing as a "
-                    "local game", netGetRefuseReason());
-                netDeinit();
-                return -1;
-            }
-            s_role = NP_ROLE_CLIENT;
-            s_active = 1;
-            inputNetSessionState(1);
-            sysLogPrintf(LOG_NOTE,
-                "netplay: joined %s:%u — 2P session live, this machine is "
-                "the client", host, (unsigned)port);
-            return 0;
         }
     }
+    return s_active ? 0 : -1;
 }
 
 int netplayActive(void)
@@ -1346,11 +1527,18 @@ void netplayClientOnStageStart(const u8 *payload, u16 payloadLen)
     stageId = (s32)payload[0];
     s_clientSyncId = npU64BEin(payload + 1);
     s_clientHaveSync = 1;
+    if (g_StageNum == LEVELID_TITLE && current_menu != NP_MENU_RUN_STAGE) {
+        /* D1067: at the front end (the UI-started session): follow the
+         * host into its MP stage through the front end's own start path. */
+        sysLogPrintf(LOG_NOTE,
+            "netplay: the host started stage %d — launching it here", (int)stageId);
+        (void)netplayLaunchMpStage(stageId);
+        return;
+    }
     if (!npInStage()) {
         sysLogPrintf(LOG_WARNING,
             "netplay: the host is running stage %d but this side is not in "
-            "a stage — v1 loads the stage on both sides (load stage %d to "
-            "follow the session)", (int)stageId, (int)stageId);
+            "a stage — could not follow it", (int)stageId);
         return;
     }
     if (stageId != g_StageNum) {
@@ -1399,6 +1587,267 @@ void netplayClientOnStageEnd(const u8 *payload, u16 payloadLen)
         "netplay: the server ended the match (syncid %llu) — returning to "
         "title", (unsigned long long)syncId);
     bossRunTitleStage();
+}
+
+/* ------------------------------------------------------------------ */
+/* D1067: the client-side MP stage launch, the Bond default, the       */
+/* host-authoritative MP score tables                                  */
+/* ------------------------------------------------------------------ */
+
+extern void init_mp_options_for_scenario(s32 numplayers);   /* front.c */
+
+/* Load MP stage `stageId` for the 2-player session through the front
+ * end's own start path, the way the MP setup's START tab does
+ * (front.c: selected_stage + briefingpage = -1 +
+ * frontChangeMenu(MENU_RUN_STAGE, 1)). The client calls it on
+ * STAGE_START; the host harness/UI calls it to start a match. */
+int netplayLaunchMpStage(s32 stageId)
+{
+    s32 i, n = mpStagesCount(), idx = -1;
+    struct mp_stage_setup *tbl = mpStagesTable();
+
+    for (i = 0; i < n; i++) {
+        if (tbl[i].stage_id == stageId) { idx = i; break; }
+    }
+    if (idx < 0) {
+        sysLogPrintf(LOG_WARNING,
+            "netplay: stage %d is not in this build's MP stage table — "
+            "cannot launch it", (int)stageId);
+        return -1;
+    }
+    gamemode = GAMEMODE_MULTI;
+    selected_folder_num = -1;        /* no Bond file's options (D479) */
+    init_mp_options_for_scenario(2);
+    MP_stage_selected = idx;
+    selected_stage = stageId;
+    briefingpage = -1;
+    frontChangeMenu(MENU_RUN_STAGE, 1);
+    sysLogPrintf(LOG_NOTE,
+        "netplay: launching MP stage %d (table index %d) for the 2P "
+        "session", (int)stageId, (int)idx);
+    return 0;
+}
+
+/* Both seats are Bond (maintainer 2026-10-21, "both can just be Bond by
+ * default"): the MP character table index 0 is Bond; the setup's default
+ * would give seat 1 Natalya. Re-pinned every frame of a live session, so
+ * the MP character select (and init_mp_options_for_scenario's default)
+ * cannot change what the stage load reads. Syncing a chosen character is
+ * a residual (D1067). */
+static void npPinBondChars(void)
+{
+    if (player_char[0] != 0 || player_char[1] != 0) {
+        sysLogPrintf(LOG_NOTE,
+            "netplay: both seats pinned to Bond (MP character 0; was %d/%d)",
+            (int)player_char[0], (int)player_char[1]);
+        player_char[0] = 0;
+        player_char[1] = 0;
+    }
+}
+
+/* ---- SCORES --------------------------------------------------------- */
+
+static u8   s_scoresLast[NET_PLAYER_CAPACITY * NP_SCORES_PER_PLAYER + 1];
+static int  s_scoresLastLen = 0;     /* 0 = nothing sent this stage */
+static u32  s_scoresSince = 0;       /* in-stage frames since the last send */
+
+static void npS32BEout(u8 *p, s32 v)
+{
+    p[0] = (u8)((u32)v >> 24);
+    p[1] = (u8)((u32)v >> 16);
+    p[2] = (u8)((u32)v >> 8);
+    p[3] = (u8)((u32)v);
+}
+
+/* A peer-supplied count is display-only but is clamped like every peer
+ * value: no negative or absurd score reaches the end-of-match screen. */
+static s32 npS32BEin(const u8 *p)
+{
+    s32 v = (s32)(((u32)p[0] << 24) | ((u32)p[1] << 16) |
+                  ((u32)p[2] << 8) | (u32)p[3]);
+    if (v < 0) v = 0;
+    if (v > 99999) v = 99999;
+    return v;
+}
+
+/* The greppable evidence line: host "SENT" and client "APPLIED" print the
+ * same matrix in the SERVER's seat numbering (the client un-swaps), so a
+ * diff of the two lines proves the sync. */
+static void npScoresLog(const char *tag, const s32 kc[][NET_PLAYER_CAPACITY],
+                        int n, const s32 *kcount)
+{
+    char line[256];
+    int o = 0, a, b;
+    line[0] = 0;
+    for (a = 0; a < n && o < (int)sizeof(line) - 24; a++) {
+        o += snprintf(line + o, sizeof(line) - (size_t)o, "p%d[k=%d", a,
+                      (int)kcount[a]);
+        for (b = 0; b < n && o < (int)sizeof(line) - 12; b++)
+            o += snprintf(line + o, sizeof(line) - (size_t)o, " %d",
+                          (int)kc[a][b]);
+        o += snprintf(line + o, sizeof(line) - (size_t)o, "] ");
+    }
+    sysLogPrintf(LOG_NOTE, "NET-SCORES %s: %s", tag, line);
+}
+
+/* Host: encode the live tables; send when changed or on the refresh
+ * cadence. */
+static void npHostScores(void)
+{
+    u8 buf[NET_MSG_OVERHEAD + 1 + NET_PLAYER_CAPACITY * NP_SCORES_PER_PLAYER];
+    u8 *w = buf + NET_MSG_OVERHEAD;
+    s32 n = getPlayerCount();
+    s32 kc[NET_PLAYER_CAPACITY][NET_PLAYER_CAPACITY];
+    s32 kcount[NET_PLAYER_CAPACITY];
+    s32 i, j;
+    int len, changed;
+    size_t m;
+
+    if (n < 1)
+        return;
+    if (n > NET_PLAYER_CAPACITY)
+        n = NET_PLAYER_CAPACITY;
+    memset(kc, 0, sizeof(kc));
+    memset(kcount, 0, sizeof(kcount));
+    *w++ = (u8)n;
+    for (i = 0; i < n; i++) {
+        struct player_data *d = &g_playerPlayerData[i];
+        npS32BEout(w, d->kill_count);               w += 4;
+        npS32BEout(w, d->killed_gg_owner_count);    w += 4;
+        for (j = 0; j < NET_PLAYER_CAPACITY; j++) {
+            npS32BEout(w, d->kill_counts[j]);       w += 4;
+            kc[i][j] = d->kill_counts[j];
+        }
+        npS32BEout(w, d->flag_counter);             w += 4;
+        *w++ = d->have_token_or_goldengun;
+        *w++ = d->order_out_in_yolt;
+        kcount[i] = d->kill_count;
+    }
+    len = (int)(w - (buf + NET_MSG_OVERHEAD));
+    changed = (len != s_scoresLastLen) ||
+              memcmp(buf + NET_MSG_OVERHEAD, s_scoresLast, (size_t)len) != 0;
+    s_scoresSince++;
+    if (!changed && s_scoresSince < NP_SCORES_REFRESH)
+        return;
+    if (!netServerPeerConnected())
+        return;
+    m = netMsgEncode(buf, sizeof(buf), NET_MSG_SCORES,
+                     buf + NET_MSG_OVERHEAD, (u16)len);
+    if (!m || netServerSendRaw(NET_CHANNEL_RELIABLE, buf, (u32)m) != 0)
+        return;   /* retry next frame */
+    memcpy(s_scoresLast, buf + NET_MSG_OVERHEAD, (size_t)len);
+    s_scoresLastLen = len;
+    s_scoresSince = 0;
+    if (changed)
+        npScoresLog("SENT", (const s32 (*)[NET_PLAYER_CAPACITY])kc, (int)n,
+                    kcount);
+}
+
+/* Client: apply the host's tables. Both the player index and the
+ * kill_counts[victim] dimension go through the seat swap. */
+void netplayClientOnScores(const u8 *p, u16 len)
+{
+    s32 n, b, wire;
+    s32 kc[NET_PLAYER_CAPACITY][NET_PLAYER_CAPACITY];
+    s32 kcount[NET_PLAYER_CAPACITY];
+
+    if (!s_active || s_role != NP_ROLE_CLIENT || !npInStage())
+        return;
+    if (g_StageNum == LEVELID_TITLE)
+        return;   /* the stage load would zero them; the host refreshes */
+    if (len < 1) {
+        sysLogPrintf(LOG_NOTE, "NET: SCORES with an empty payload; dropped");
+        return;
+    }
+    n = (s32)p[0];
+    if (n < 1 || n > NET_PLAYER_CAPACITY ||
+        (int)len != 1 + n * NP_SCORES_PER_PLAYER) {
+        sysLogPrintf(LOG_NOTE,
+            "NET: SCORES with a bad shape (n=%d, %u bytes); dropped",
+            (int)n, (unsigned)len);
+        return;
+    }
+    if (n > getPlayerCount())
+        n = getPlayerCount();
+    memset(kc, 0, sizeof(kc));
+    memset(kcount, 0, sizeof(kcount));
+    for (wire = 0; wire < n; wire++) {
+        const u8 *q = p + 1 + wire * NP_SCORES_PER_PLAYER;
+        s32 loc = npClientSeatFromWire(wire);
+        struct player_data *d;
+        if (loc < 0 || loc >= NET_PLAYER_CAPACITY)
+            continue;
+        d = &g_playerPlayerData[loc];
+        d->kill_count = (int)npS32BEin(q);
+        d->killed_gg_owner_count = (int)npS32BEin(q + 4);
+        for (b = 0; b < NET_PLAYER_CAPACITY; b++) {
+            s32 lb = npClientSeatFromWire(b);
+            s32 v = npS32BEin(q + 8 + 4 * b);
+            if (lb >= 0 && lb < NET_PLAYER_CAPACITY)
+                d->kill_counts[lb] = (int)v;
+            kc[wire][b] = v;
+        }
+        d->flag_counter = (int)npS32BEin(q + 24);
+        d->have_token_or_goldengun = q[28];
+        d->order_out_in_yolt = q[29];
+    }
+    /* Read the LOCAL tables back through the seat swap (wire a = local
+     * npClientSeatFromWire(a), both dimensions): the evidence line is what
+     * the client's own end-of-match screen will read, in the server's
+     * numbering, so it must equal the host's SENT line. Logged on change
+     * only (the host's refresh re-applies the same values). */
+    {
+        static char last[256];
+        s32 a, c;
+        for (a = 0; a < n; a++) {
+            s32 la = npClientSeatFromWire(a);
+            kcount[a] = g_playerPlayerData[la].kill_count;
+            for (c = 0; c < n; c++)
+                kc[a][c] = g_playerPlayerData[la].kill_counts[npClientSeatFromWire(c)];
+        }
+        {
+            char line[256];
+            int o = 0, x, y;
+            line[0] = 0;
+            for (x = 0; x < n && o < (int)sizeof(line) - 24; x++) {
+                o += snprintf(line + o, sizeof(line) - (size_t)o, "p%d[k=%d", x,
+                              (int)kcount[x]);
+                for (y = 0; y < n && o < (int)sizeof(line) - 12; y++)
+                    o += snprintf(line + o, sizeof(line) - (size_t)o, " %d",
+                                  (int)kc[x][y]);
+                o += snprintf(line + o, sizeof(line) - (size_t)o, "] ");
+            }
+            if (strcmp(line, last) != 0) {
+                memcpy(last, line, sizeof(last));
+                sysLogPrintf(LOG_NOTE, "NET-SCORES APPLIED: %s", line);
+            }
+        }
+    }
+}
+
+/* GE_NETKILLTEST=<in-stage frame> (host harness, inert unless set): at
+ * that frame the host's player kills the remote seat through the game's
+ * own record_damage_kills (the real kill booking: victim = the client's
+ * player, killer = the host's), so the SCORES sync has a genuine
+ * kill_counts change to carry. */
+extern void record_damage_kills(f32 damage_amount, f32 vectorx, f32 vectorz,
+                                s32 playerid, s32 affects_armor);
+static void npKillTestTick(void)
+{
+    if (s_killTestFrame < 0 || s_killTestDone || getPlayerCount() < 2)
+        return;
+    if (++s_killTestTick < (u32)s_killTestFrame)
+        return;
+    s_killTestDone = 1;
+    {
+        s32 saved = get_cur_playernum();
+        set_cur_player(1);
+        record_damage_kills(100000.0f, 0.0f, 1.0f, 0, 1);
+        set_cur_player(saved);
+    }
+    sysLogPrintf(LOG_WARNING,
+        "NET-SCORES: GE_NETKILLTEST: the host's player killed the remote "
+        "seat (record_damage_kills, frame %u)", (unsigned)s_killTestTick);
 }
 
 /* The interpolation target: ~2 seqs behind the latest (the ~3-tick delay);
@@ -2151,10 +2600,17 @@ void netplayFrameHook(void)
         s_ownSnap = 1;
         s_posSuppress = 0;
         s_sendKeyCount = 0;
+        s_scoresLastLen = 0;
+        s_scoresSince = 0;
     }
     s_inStagePrev = seamWanted;
 
     netPoll();
+    npPendPump();   /* D1067: finish a UI-started host/join */
+    netmenuHarnessTick();   /* D1067: GE_NETUI_* (inert unless set) */
+
+    if (s_active)
+        npPinBondChars();
 
     if (s_active) {
         if (s_role == NP_ROLE_CLIENT && netClientState() == NET_CLIENT_DISCONNECTED)
@@ -2178,6 +2634,10 @@ void netplayFrameHook(void)
      * racing the server's would desync the stage switch). */
     if (s_active && s_role == NP_ROLE_HOST && npInStage()) {
         npHostStageSync();
+        if (g_StageNum != LEVELID_TITLE) {
+            npKillTestTick();
+            npHostScores();
+        }
     } else if (s_active && s_role == NP_ROLE_CLIENT && npInStage()) {
         g_MpTime = 0;
         g_MpPoint = 0;

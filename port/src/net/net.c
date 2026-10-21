@@ -357,6 +357,7 @@ static void netServerHandleReceive(ENetPeer *peer, const u8 *data, size_t n)
     case NET_MSG_STAGE_START:
     case NET_MSG_STAGE_END:
     case NET_MSG_NAME_HOST:
+    case NET_MSG_SCORES:
         sysLogPrintf(LOG_WARNING,
             "NET: dropping client->server kind %u (server-only message)",
             (unsigned)kind);
@@ -525,6 +526,12 @@ static void netClientHandleReceive(ENetPacket *pkt)
             netplayClientOnStageStart(payload, payloadLen);
         else
             netplayClientOnStageEnd(payload, payloadLen);
+        break;
+
+    case NET_MSG_SCORES:
+        /* D1067: the host's MP score tables (reliable ch0). The handler
+         * bounds-checks the payload (parser law). */
+        netplayClientOnScores(payload, payloadLen);
         break;
 
     case NET_MSG_NAME_HOST:

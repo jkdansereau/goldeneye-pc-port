@@ -64,6 +64,9 @@ extern MENU current_menu;
 #include "updatecheck.h"
 #include "moddrop.h"   /* D1046: drop/import notice */
 #include "../fast3d/gfx_api.h"
+#ifdef GE_ONLINE
+#include "net/netmenu.h"   /* D1067: the Online page */
+#endif
 
 /* file2.c; same extern as watchsettings.c (not in a header). */
 extern save_data *fileGetSaveForFoldernum(u32 folder);
@@ -494,11 +497,34 @@ static struct Row rows[] = {
      * first row of every page that has profile-backed rows, on file select only (the old front-end
      * screen's top "Profile" row, D356). */
     { .key="__BondFile", .label="Profile", .kind=ROW_BOND_FILE },
+#ifdef GE_ONLINE
+    /* D1067: the co-op "Online" page (GE_ONLINE builds only). Host / Join /
+     * Leave are ROW_ACTION rows; the text rows (__NetName/__NetPort/__NetAddr)
+     * are ROW_ACTION rows whose activation opens the port/src/net/netmenu.c
+     * text editor and whose value column is the field text. Nothing here is
+     * ini-keyed: netmenu.c registers Net.Name / Net.HostPort /
+     * Net.JoinAddress itself. */
+    { .key="__HdrOnline", .label="ONLINE CO-OP", .kind=ROW_HEADER },
+    { .key="__NetStatus", .label="Status", .kind=ROW_ACTION },
+    SEP(N1),
+    { .key="__NetName", .label="Player name", .kind=ROW_ACTION },
+    { .key="__NetPort", .label="Host port", .kind=ROW_ACTION },
+    { .key="__NetHost", .label="Host game", .kind=ROW_ACTION },
+    SEP(N2),
+    { .key="__NetAddr", .label="Join address", .kind=ROW_ACTION },
+    { .key="__NetJoin", .label="Join game", .kind=ROW_ACTION },
+    SEP(N3),
+    { .key="__NetLeave", .label="Leave / cancel", .kind=ROW_ACTION },
+    SEP_BACK(Online),
+#endif
 };
 /* Hub / tab order (PD's Extended hub: Video, Audio, Mouse, Controller, Game,
  * Key Bindings). Differs from the physical order so the hub rows stay with Game. */
 static const char *const kRootOrder[] = {
     "__HdrVideo", "__HdrAudio", "__HdrMouse", "__HdrSelPlayerC", "__HdrGame", "__HdrBindings",
+#ifdef GE_ONLINE
+    "__HdrOnline",   /* D1067 */
+#endif
 };
 #define NUM_ROOTS ((int)(sizeof(kRootOrder) / sizeof(kRootOrder[0])))
 #define NUM_ROWS ((int)(sizeof(rows) / sizeof(rows[0])))
@@ -635,6 +661,9 @@ static void bindingBegin(struct Row *r)
 
 int optionsBindingCaptureActive(void)
 {
+#ifdef GE_ONLINE
+    if (netmenuEditActive()) return 1;   /* D1067: the Online page's text editor owns the keyboard */
+#endif
     return SDL_AtomicGet(&s_bindCaptureActive) != 0;
 }
 
@@ -654,6 +683,14 @@ int optionsBindingKeyDown(const SDL_KeyboardEvent *ev)
 {
     if (!optionsBindingCaptureActive()) return 0;
     if ((ev->keysym.sym == SDLK_F4 && (ev->keysym.mod & KMOD_ALT))) return 0;
+#ifdef GE_ONLINE
+    if (netmenuEditActive()) {   /* D1067: text edit, not a binding capture */
+        netmenuEditKeyDown(ev);
+        if (!netmenuEditActive())   /* Enter / Esc ended it: swallow the key until released */
+            SDL_AtomicSet(&s_bindHold, (int)ev->keysym.scancode);
+        return 1;
+    }
+#endif
     if (ev->repeat) return 1;
     SDL_Scancode sc = ev->keysym.scancode;
     if (s_padCapMode) {   /* D469: pad capture takes only Esc (cancel) / Delete (clear) from the keyboard */
@@ -761,6 +798,9 @@ static int padCaptureTick(void)
 
 int optionsBindingCaptureTick(void)
 {
+#ifdef GE_ONLINE
+    if (netmenuEditActive()) return 1;   /* D1067: typing; the overlay's own navigation is idle */
+#endif
     if (s_padCapMode) {   /* D469 */
         if (optionsBindingCaptureActive()) return padCaptureTick();
         if (s_padCapSwallow) {
@@ -1401,7 +1441,11 @@ static void overlayInit(void)
         s_section = -1; s_sel = 0; s_scroll = 0;
         overlayUpdateVisible();
         bad += overlayHitCheck();
+        #ifdef GE_ONLINE
+        if (s_visN != 10) bad++;   /* 7 pages (D1067: + Online) + separator + Restart + Quit */
+#else
         if (s_visN != 9) bad++;   /* 6 pages + separator + Restart + Quit */
+#endif
         for (int p = 0; p < 6 && p < s_visN; p++)
             if (strcmp(rows[s_visIdx[p]].key, roots[p])) bad++;
         /* Pages may scroll (PD dialogs do); overlayHitCheck walks the first and
@@ -1844,6 +1888,18 @@ static void rowAdjust(struct Row *r, int dir)
             if (dir > 0) updateCheckOpenReleases();
             break;
         }
+#ifdef GE_ONLINE
+        if (!strncmp(r->key, "__Net", 5)) {   /* D1067: the Online page */
+            if (dir <= 0) break;
+            if (!strcmp(r->key, "__NetName")) netmenuEditBegin(NETMENU_NAME);
+            else if (!strcmp(r->key, "__NetPort")) netmenuEditBegin(NETMENU_PORT);
+            else if (!strcmp(r->key, "__NetAddr")) netmenuEditBegin(NETMENU_ADDR);
+            else if (!strcmp(r->key, "__NetHost")) netmenuHost();
+            else if (!strcmp(r->key, "__NetJoin")) netmenuJoin();
+            else if (!strcmp(r->key, "__NetLeave")) netmenuLeave();
+            break;
+        }
+#endif
         if (!strcmp(r->key, "__GyroCalibrate")) {   /* D1048 */
             if (dir > 0) inputGyroCalibrate();
             break;
@@ -3126,6 +3182,16 @@ static void valueText(int i, char *out, int n)
         }
         return;
     }
+#ifdef GE_ONLINE
+    if (r->kind == ROW_ACTION && !strncmp(r->key, "__Net", 5)) {   /* D1067 */
+        if (!strcmp(r->key, "__NetName")) netmenuFieldText(NETMENU_NAME, out, n);
+        else if (!strcmp(r->key, "__NetPort")) netmenuFieldText(NETMENU_PORT, out, n);
+        else if (!strcmp(r->key, "__NetAddr")) netmenuFieldText(NETMENU_ADDR, out, n);
+        else if (!strcmp(r->key, "__NetStatus")) netmenuStatus(out, n);
+        else if (n > 0) out[0] = 0;
+        return;
+    }
+#endif
     if (r->kind == ROW_ACTION && !strcmp(r->key, "__DisplayMode")) {
         snprintf(out, n, "%s", kDisplayModeName[displayModeNow()]);
         return;
