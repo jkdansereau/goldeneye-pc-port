@@ -407,6 +407,14 @@ same local 27B backend):
   not more context: "stop planning — make the one concrete edit / run the
   one command now". A steer that adds design material to an overthinker
   feeds the loop; a steer that demands the next physical step breaks it.
+- **Watch long lanes on a timer, not on hope.** A long async lane on the
+shared backend gets a recurring check-in schedule (2026-10-21: the co-op P1
+lane ran a 20-minute `schedule.create` tick: a fast read-only `scout` tails
+the run's `status.json` + `output-0.log` and returns a 5-line verdict —
+state, last activity, trend: forward / same-dead-end / long-thinking / stalled /
+terminal). Act on the TREND line, not the elapsed clock: steer per the
+overthink rule above when the trend says so, and delete the schedule the
+moment the lane reports terminal.
 - **One golden at a time per box, GPU idle, serial.** Never run a
   golden-frame verification concurrent with another lane's build/golden —
   wall-clock drift contaminates both. Batch a set of owed golden gates into
