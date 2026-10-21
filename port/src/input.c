@@ -332,8 +332,14 @@ static int s_matchSeatMask = 0;     /* seats occupied at any point this match */
 static int s_seatCompactOwed = 0;   /* a seat was vacated in a match */
 
 enum { MPR_KBMP1 = 1, MPR_PADSP1 = 2 };
+static int s_netplaySession = 0;   /* set by inputNetSessionState() below */
 static int mpRoute(void)
 {
+    /* A netplay session's split stage has ONE local player (seat 0; seat 1
+     * is the net seat, fed by netplay.c). Every local device routes to
+     * seat 0 as in 1P -- the local-split rules would park the pad or the
+     * keyboard on slot 1, where the net seat's sample overwrites it. */
+    if (s_netplaySession) return 0;
     /* In a match, count the seats used at any point this match (the sticky
      * mask only grows), so an unplug never changes the routing. */
     int n = nRealPads;
@@ -4439,8 +4445,6 @@ static int portGyroAimPdActive(int seat)
  * by netplayFrameHook() (libultra.c). Seat 0 is always local: the net
  * never owns it, so the local path never yields neutral for it.
  * ------------------------------------------------------------------------ */
-static int s_netplaySession = 0;
-
 void inputNetSessionState(int active)
 {
     s_netplaySession = active ? 1 : 0;
