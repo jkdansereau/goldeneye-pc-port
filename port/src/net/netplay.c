@@ -138,7 +138,7 @@ static int   s_authRejectLogged = 0;
 static u32   s_authRejects = 0;
 static f32   s_authMaxSpeed = 0.0f;   /* host: max accepted units/frame (tuning evidence) */
 static u32   s_sendKeyCount = 0;      /* client: frames since the last full keyframe */
-static int   s_ownSnap = 0;           /* client: snap the own player to the next STATE record */
+static int   s_ownSnap = 1;           /* client: snap the own player to the next STATE record */
 static int   s_posSuppress = 0;       /* client: frames to omit POS after a respawn snap */
 
 /* GE_NETTRACE=<N>: one greppable divergence line per player every N
@@ -184,6 +184,7 @@ static int  s_have[NET_PLAYER_CAPACITY];
  * local player with shooter attribution). */
 static int   s_demoOn = 0;
 static u32   s_demoFrame = 0;      /* in-stage frame counter (demo mode) */
+static int   s_demoWalk2 = 0;
 static int   s_demoWalk = 0;       /* GE_NETDEMO=walk (divergence test script) */
 static f32   s_prevHealth = 0.0f;  /* host: the local player's last health */
 static int   s_prevHealthHave = 0;
@@ -429,7 +430,8 @@ static void npSessionInit(int isHost, const char *uiName)
         /* GE_NETDEMO=walk: the divergence-test script (client walks
          * continuously with periodic turns, host stands). */
         const char *dv = getenv("GE_NETDEMO");
-        s_demoWalk = (dv && strcmp(dv, "walk") == 0);
+        s_demoWalk = (dv && (strcmp(dv, "walk") == 0 || strcmp(dv, "walk2") == 0));
+        s_demoWalk2 = (dv && strcmp(dv, "walk2") == 0);   /* both seats walk (mirror-anim test) */
     }
     s_sanOn = npEnvFlag("GE_NETSAN");
     {
@@ -2110,6 +2112,92 @@ static void npHostApplyRemotePos(void)
     }
 }
 
+/* D1069: full-screen own view: in a live online stage the local seat 0
+ * renders full-screen and the mirrored remote seat's view is never drawn
+ * (it is still simulated). Seat 0 is the local seat on both sides. */
+int netplayFullViewLocal(s32 playernum)
+{
+    return s_active && npInStage() && getPlayerCount() == 2 && playernum == 0;
+}
+
+int netplayHideSeatView(s32 playernum)
+{
+    return s_active && npInStage() && getPlayerCount() == 2 && playernum != 0;
+}
+
+/* D1069: the mirror body's walk animation (bondviewRemotePlayerTick's
+ * body-anim select) reads the seat's speedforwards / speedsideways /
+ * speedtheta, NOT bondprevpos. The client sim runs the remote seat with
+ * neutral input, so those are 0 and the pose freezes. The mirror's real
+ * ground velocity (EMA of the per-frame displacement the server record
+ * produces) is converted back into the stick-scale speeds and handed to the
+ * anim select through netplayMirrorMotion (an inert GE_ONLINE hook there). */
+extern f32 g_GlobalTimerDelta;                /* src/game/lv.c */
+/* Ground units per tick at speedforwards == 1: self-calibrated from the LOCAL
+ * seat's own sim (EMA of |displacement/dt| / |speedforwards| while it walks
+ * straight at full stick), so no constant to get wrong across regions / speed boosts. */
+static f32   s_mirK = 1.7f;   /* measured 1.7 on stage 27 (D1069); the EMA below refines it */
+static f32   s_calPrev[3];
+static int   s_calHave = 0;
+static void npCalibrateK(struct player *p)
+{
+    const f32 *c = p->field_488.collision_position.f;
+    f32 dt = g_GlobalTimerDelta < 0.5f ? 0.5f : g_GlobalTimerDelta;
+
+    if (s_calHave && fabsf(p->speedforwards) > 0.9f && fabsf(p->speedsideways) < 0.1f) {
+        f32 dx = c[0] - s_calPrev[0], dz = c[2] - s_calPrev[2];
+        f32 r = sqrtf(dx * dx + dz * dz) / dt / fabsf(p->speedforwards);
+        if (r > 1.2f && r < 4.0f)      /* blocked/sliding or snap samples fall outside */
+            s_mirK += (r - s_mirK) * 0.02f;
+    }
+    s_calPrev[0] = c[0]; s_calPrev[1] = c[1]; s_calPrev[2] = c[2];
+    s_calHave = 1;
+}
+#define NP_MIR_K s_mirK
+static f32   s_mirVel[NET_PLAYER_CAPACITY][2];   /* EMA x,z displacement per tick */
+static f32   s_mirFwd[NET_PLAYER_CAPACITY];
+static f32   s_mirSide[NET_PLAYER_CAPACITY];
+
+static void npMirrorVel(s32 i, const f32 *before, const f32 *after, int snap)
+{
+    f32 dt = g_GlobalTimerDelta < 0.5f ? 0.5f : g_GlobalTimerDelta;
+    f32 vx = snap ? 0.0f : (after[0] - before[0]) / dt;
+    f32 vz = snap ? 0.0f : (after[2] - before[2]) / dt;
+    struct player *p = g_playerPointers[i];
+    f32 tx, tz;
+
+    s_mirVel[i][0] += (vx - s_mirVel[i][0]) * 0.3f;
+    s_mirVel[i][1] += (vz - s_mirVel[i][1]) * 0.3f;
+    /* facing from the (just-set) yaw: theta_transform = (-sin, 0, cos) */
+    tx = -sinf(p->vv_theta * 0.01745329252f);
+    tz =  cosf(p->vv_theta * 0.01745329252f);
+    {
+        f32 fw = s_mirVel[i][0] * tx + s_mirVel[i][1] * tz;
+        f32 sd = -s_mirVel[i][0] * tz + s_mirVel[i][1] * tx;
+        f32 m = sqrtf(fw * fw + sd * sd) / NP_MIR_K;
+        if (m > 1.0f) {     /* keep the direction; the stick-scale speed caps at 1 */
+            fw /= m * NP_MIR_K; sd /= m * NP_MIR_K;
+            s_mirFwd[i] = fw; s_mirSide[i] = sd;
+        } else {
+            s_mirFwd[i] = fw / NP_MIR_K; s_mirSide[i] = sd / NP_MIR_K;
+        }
+    }
+}
+
+/* Called by the body-anim select for every non-current player. */
+void netplayMirrorMotion(s32 index)
+{
+    struct player *p;
+    if (!s_active || s_role != NP_ROLE_CLIENT || index <= 0 || index >= NET_PLAYER_CAPACITY)
+        return;
+    p = g_playerPointers[index];
+    if (!p)
+        return;
+    p->speedforwards = s_mirFwd[index];
+    p->speedsideways = s_mirSide[index];
+    p->speedtheta = 0.0f;
+}
+
 /* Client: interpolate the server-recorded state into the player structs
  * (the port-net bwalkUpdateRemote pattern: ~3-tick lerp, snap on a large
  * delta or the first sample). */
@@ -2135,6 +2223,7 @@ static void npClientApplyState(void)
         if (!p || !p->prop)
             continue;
         cp = &p->field_488.collision_position;
+        f32 mbefore[3] = { cp->f[0], cp->f[1], cp->f[2] };
 
         /* D1068: the post-respawn grace (both seats): DEAD in the record is
          * stale until a STATE sample shows the seat alive. */
@@ -2200,6 +2289,7 @@ static void npClientApplyState(void)
         own_pos_done:
 
         if (local) {
+            npCalibrateK(p);
             /* Local player: the live mouse/stick owns the camera here —
              * the server echo is our own camera ~1 RTT stale. Correct
              * only small drift (the non-deterministic integrator parts);
@@ -2221,9 +2311,20 @@ static void npClientApplyState(void)
             /* Zero the remote's animation velocity (PD zeroes the remote's
              * shot speed): the game derives the walk-anim velocity from
              * pos - bondprevpos, so park bondprevpos on the new position. */
-            p->bondprevpos.f[0] = cp->f[0];
-            p->bondprevpos.f[1] = cp->f[1];
-            p->bondprevpos.f[2] = cp->f[2];
+            /* D1069: bondprevpos is NOT what animates the body (see
+             * netplayMirrorMotion); keep the previous position there so
+             * distance_traveled etc. see the real movement, and derive the
+             * anim speeds from the displacement. A snap frame has no
+             * velocity (prevpos = new pos). */
+            {
+                int snapped = fabsf(cp->f[0] - mbefore[0]) > 200.0f ||
+                              fabsf(cp->f[2] - mbefore[2]) > 200.0f;
+                const f32 *pv = snapped ? cp->f : mbefore;
+                p->bondprevpos.f[0] = pv[0];
+                p->bondprevpos.f[1] = pv[1];
+                p->bondprevpos.f[2] = pv[2];
+                npMirrorVel(i, mbefore, cp->f, snapped);
+            }
             /* The server's live aim/weapon state (the client's local sim
              * never equips for the remote seat). */
             p->insightaimmode = (t.flags & NET_STATE_AIMMODE) != 0;
@@ -2284,8 +2385,12 @@ static void npClientSendMove(void)
 {
     struct netplaySample cap;
 
-    if (s_role != NP_ROLE_CLIENT || !npInStage())
+    if (s_role != NP_ROLE_CLIENT)
         return;
+    if (!npInStage()) {
+        s_ownSnap = 1;   /* D1069: the next stage start takes the host's spawn first */
+        return;
+    }
     inputNetLocalSampleGet(&cap);
     cap.button |= npRespPress();
     {
@@ -2364,7 +2469,18 @@ static void npClientSendMove(void)
              * (<=30 frames apart even when nothing changed -- a dropped
              * stop / button-release packet is healed by the next one) */
             int keyframe = 0;
-            if (s_posSuppress > 0)
+            /* D1069: no POS until the own player has snapped to the host's
+             * first STATE record for it (stage start / respawn): the host
+             * owns the spawn pad; the client sim's own pick is a different
+             * pad (or the same one -> the two players spawn inside each
+             * other, and the host rejects the far POS at stage start). */
+            /* ...and none while the sim is still placing the seat at its own
+             * pad every frame (the stage-start hold) and the apply has to
+             * re-snap it to the host's pad: that frame's sim position is the
+             * wrong pad, not the player's. */
+            if (s_ownSnap || s_traceCorr[0] > 50.0f)
+                ;
+            else if (s_posSuppress > 0)
                 s_posSuppress--;
             else if (fabsf(cap.pos[0] - s_lastSent.pos[0]) > 0.05f ||
                      fabsf(cap.pos[1] - s_lastSent.pos[1]) > 0.05f ||
@@ -2374,7 +2490,7 @@ static void npClientSendMove(void)
                 keyframe = 1;
                 dirty = (u16)(NET_MOVE_BUTTON | NET_MOVE_STICKX | NET_MOVE_STICKY |
                               NET_MOVE_AIM | NET_MOVE_CAM | NET_MOVE_CROUCH |
-                              (s_posSuppress > 0 ? 0 : NET_MOVE_POS));
+                              ((s_posSuppress > 0 || s_ownSnap || s_traceCorr[0] > 50.0f) ? 0 : NET_MOVE_POS));
             }
             if (keyframe)
                 s_sendKeyCount = 0;
@@ -2453,7 +2569,7 @@ static void npDemoTick(void)
          * every 75 frames it turns (alternating +70/-40 degrees, so it
          * works along walls and through openings instead of pinning on
          * the first one). The host stands still. */
-        if (s_role == NP_ROLE_CLIENT) {
+        if (s_role == NP_ROLE_CLIENT || s_demoWalk2) {
             u32 leg = s_demoFrame / 75;
             f32 yaw = 0.0f;
             for (u32 k = 0; k < leg; k++)
@@ -2715,25 +2831,30 @@ static void npTraceTick(void)
             sysLogPrintf(LOG_WARNING,
                 "NETTRACE side=H wire=%d who=%s local=%d f=%u pos=%.1f,%.1f,%.1f "
                 "troom=%d rroom=%d hp=%.2f dead=%d yaw=%.1f moveage=%u moverx=%u "
-                "seqgaps=%u authage=%u rejects=%u maxspd=%.2f",
+                "seqgaps=%u authage=%u rejects=%u maxspd=%.2f "
+                "spf=%.2f sps=%.2f anim=%x",
                 (int)wire, wire == 0 ? "host" : "client", (int)i,
                 (unsigned)s_traceFrame, (double)cp[0], (double)cp[1], (double)cp[2],
                 troom, (int)p->registeredroom, (double)p->bondhealth,
                 (int)(p->bonddead != 0), (double)p->vv_theta,
                 (unsigned)(s_traceFrame - s_moveRxFrame), (unsigned)s_moveRxCount,
                 (unsigned)s_moveSeqGaps, (unsigned)s_authAge,
-                (unsigned)s_authRejects, (double)s_authMaxSpeed);
+                (unsigned)s_authRejects, (double)s_authMaxSpeed,
+                (double)p->speedforwards, (double)p->speedsideways,
+                (unsigned)p->players_cur_animation);
         } else {
             sysLogPrintf(LOG_WARNING,
                 "NETTRACE side=C wire=%d who=%s local=%d f=%u pos=%.1f,%.1f,%.1f "
                 "troom=%d rroom=%d hp=%.2f dead=%d yaw=%.1f rec=%.1f,%.1f,%.1f "
-                "gap=%.1f corr=%.2f ncorr=%u",
+                "gap=%.1f corr=%.2f ncorr=%u spf=%.2f sps=%.2f anim=%x mirfwd=%.2f mirk=%.2f",
                 (int)wire, wire == 0 ? "host" : "client", (int)i,
                 (unsigned)s_traceFrame, (double)cp[0], (double)cp[1], (double)cp[2],
                 troom, (int)p->registeredroom, (double)p->bondhealth,
                 (int)(p->bonddead != 0), (double)p->vv_theta,
                 (double)s_traceRec[i][0], (double)s_traceRec[i][1], (double)s_traceRec[i][2],
-                (double)s_traceGap[i], (double)s_traceCorr[i], (unsigned)s_corrCount);
+                (double)s_traceGap[i], (double)s_traceCorr[i], (unsigned)s_corrCount,
+                (double)p->speedforwards, (double)p->speedsideways,
+                (unsigned)p->players_cur_animation, (double)s_mirFwd[i], (double)s_mirK);
         }
     }
 }
