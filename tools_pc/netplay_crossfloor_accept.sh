@@ -74,11 +74,11 @@ LOGAH=$OUT/a39-host.log; LOGAC=$OUT/a39-client.log
 taskkill //F //IM ge007.x86_64.exe >/dev/null 2>&1 || true
 sleep 1
 GE_NETUI_HOST=1 GE_NETUI_START=39 GE_NETDEMO=walk2 GE_NETTRACE=60 \
-    GE_NET_NAME=HostBond GE_QUITFRAME=$AFRAMES "$EXE" > "$LOGAH" 2>&1 &
+    GE_WINRECT=${WINRECT_H:-20,40,640,480} GE_NET_NAME=HostBond GE_QUITFRAME=$AFRAMES "$EXE" > "$LOGAH" 2>&1 &
 HP=$!
 sleep 3
 GE_NETUI_JOIN=127.0.0.1 GE_NETDEMO=walk2 GE_NETTRACE=60 \
-    GE_NET_NAME=ClientPartner GE_QUITFRAME=$AFRAMES "$EXE" > "$LOGAC" 2>&1 &
+    GE_WINRECT=${WINRECT_C:-680,40,640,480} GE_NET_NAME=ClientPartner GE_QUITFRAME=$AFRAMES "$EXE" > "$LOGAC" 2>&1 &
 CP=$!
 wait2 "$HP" "$CP" $(( $(date +%s) + 240 ))
 wait "$HP" && RH=0 || RH=$?
@@ -154,11 +154,11 @@ taskkill //F //IM ge007.x86_64.exe >/dev/null 2>&1 || true
 sleep 1
 GE_NETCOOP=9 GE_NETCOOPDIFF=0 GE_NETUI_HOST=1 GE_NETUI_START=9 \
     GE_NETRESPTEST=600 GE_NETTRACE=60 \
-    GE_NET_NAME=HostBond GE_QUITFRAME=$BFRAMES "$EXE" > "$LOGBH" 2>&1 &
+    GE_WINRECT=${WINRECT_H:-20,40,640,480} GE_NET_NAME=HostBond GE_QUITFRAME=$BFRAMES "$EXE" > "$LOGBH" 2>&1 &
 HP=$!
 sleep 3
 GE_NETUI_JOIN=127.0.0.1 GE_NETRESPTEST=600 GE_NETTRACE=60 \
-    GE_NET_NAME=ClientPartner GE_QUITFRAME=$BFRAMES "$EXE" > "$LOGBC" 2>&1 &
+    GE_WINRECT=${WINRECT_C:-680,40,640,480} GE_NET_NAME=ClientPartner GE_QUITFRAME=$BFRAMES "$EXE" > "$LOGBC" 2>&1 &
 CP=$!
 wait2 "$HP" "$CP" $(( $(date +%s) + 420 ))
 wait "$HP" && RH=0 || RH=$?

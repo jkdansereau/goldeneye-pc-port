@@ -28,32 +28,26 @@ taskkill //F //IM ge007.x86_64.exe >/dev/null 2>&1 || true
 sleep 1
 GE_NETCOOP=$STAGE GE_NETCOOPDIFF=$DIFF GE_NETHASH=10 GE_NETDOORPROBE=${PROBE:-0} \
     GE_NETUI_HOST=1 GE_NETUI_START=$STAGE GE_NETDEMO=walk2 GE_NETDEMO_USE=1 GE_NETTRACE=60 \
-    GE_NET_NAME=HostBond GE_QUITFRAME=$FRAMES "$EXE" > "$LOGH" 2>&1 &
+    GE_WINRECT=${WINRECT_H:-20,40,640,480} GE_NET_NAME=HostBond GE_QUITFRAME=$FRAMES "$EXE" > "$LOGH" 2>&1 &
 HP=$!
 sleep 3
 GE_NETHASH=10 GE_NETDOORPROBE=${PROBE:-0} \
     GE_NETUI_JOIN=127.0.0.1 GE_NETDEMO=walk2 GE_NETDEMO_USE=1 GE_NETTRACE=60 \
-    GE_NET_NAME=ClientPartner GE_QUITFRAME=$FRAMES "$EXE" > "$LOGC" 2>&1 &
+    GE_WINRECT=${WINRECT_C:-680,40,640,480} GE_NET_NAME=ClientPartner GE_QUITFRAME=$FRAMES "$EXE" > "$LOGC" 2>&1 &
 CP=$!
 deadline=$(( $(date +%s) + 300 ))
-HD=; CD=; TIMEDOUT=
+HD=; CD=
 while :; do
     kill -0 "$HP" 2>/dev/null || HD=1
     kill -0 "$CP" 2>/dev/null || CD=1
     [ -n "$HD" ] && [ -n "$CD" ] && break
     if [ "$(date +%s)" -ge "$deadline" ]; then
-        echo "TIMEOUT - killing both"; TIMEDOUT=1; taskkill //F //IM ge007.x86_64.exe >/dev/null 2>&1 || true; break
+        echo "TIMEOUT - killing both"; taskkill //F //IM ge007.x86_64.exe >/dev/null 2>&1 || true; break
     fi
     sleep 2
 done
 wait "$HP" && RH=0 || RH=$?
 wait "$CP" && RC=0 || RC=$?
-# A window that is occluded by its peer can be starved of presents and miss its
-# GE_QUITFRAME for minutes (seen D1076); if the other side finished its run (the
-# survivor logged the peer leaving) the kill is not a failure of the run.
-if [ -n "$TIMEDOUT" ] && [ "$RH" != 0 ] && grep -q "the client left" "$LOGH"; then
-    echo "NOTE: host killed after the client finished its run (starved host window); rc waived"; RH=0
-fi
 echo "stage=$STAGE diff=$DIFF HOST_RC=$RH CLIENT_RC=$RC"
 OK=1
 [ "$RH" = 0 ] && [ "$RC" = 0 ] || OK=0

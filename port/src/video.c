@@ -102,6 +102,7 @@ static int cfgWinW   = 0;
 static int cfgWinH   = 0;
 static int cfgWinX   = -1;
 static int cfgWinY   = -1;
+static int s_winRectEnv = 0;   /* D1076: GE_WINRECT active -> do not persist geometry */
 static int cfgWinMax = 0;
 
 /*
@@ -1300,6 +1301,19 @@ int videoInit(void)
     /* MSAA: snap the requested sample count down to a supported power of two. */
     gfx_msaa_level = cfgMSAA >= 16 ? 16 : cfgMSAA >= 8 ? 8 : cfgMSAA >= 4 ? 4 : cfgMSAA >= 2 ? 2 : 1;
 
+    /* D1076: GE_WINRECT="x,y,w,h" places this run's window (windowed, not
+     * saved back to the ini). Test-harness only: two loopback co-op windows
+     * opened centered fully overlap, and the occluded vsync'd one gets its
+     * swaps throttled for minutes (misses GE_QUITFRAME). */
+    {
+        const char *wr = getenv("GE_WINRECT");
+        int rx, ry, rw, rh;
+        if (wr && sscanf(wr, "%d,%d,%d,%d", &rx, &ry, &rw, &rh) == 4 && rw > 0 && rh > 0 && rx >= 0 && ry >= 0) {
+            cfgWinX = rx; cfgWinY = ry; cfgWinW = rw; cfgWinH = rh;
+            cfgFullscreen = 0; cfgWinMax = 0;
+            s_winRectEnv = 1;
+        }
+    }
     int winW = cfgWinW > 0 ? cfgWinW : 0;   /* 0 -> gfx_sdl2 auto-fits to the desktop */
     int winH = cfgWinH > 0 ? cfgWinH : 0;
     int havePos = (cfgWinX >= 0 && cfgWinY >= 0);
@@ -1865,7 +1879,7 @@ float videoGetFPS(void)
  */
 void videoSaveWindowState(void)
 {
-    if (!initDone || !wmAPI) {
+    if (!initDone || !wmAPI || s_winRectEnv) {
         return;
     }
 

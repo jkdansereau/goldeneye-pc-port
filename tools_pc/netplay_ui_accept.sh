@@ -23,12 +23,12 @@ taskkill //F //IM ge007.x86_64.exe >/dev/null 2>&1 || true
 sleep 1
 
 GE_NETUI_HOST=1 GE_NETUI_START=27 GE_NETKILLTEST=300 \
-    GE_NET_NAME=HostBond GE_QUITFRAME=$FRAMES \
+    GE_WINRECT=${WINRECT_H:-20,40,640,480} GE_NET_NAME=HostBond GE_QUITFRAME=$FRAMES \
     "$EXE" > "$LOGH" 2>&1 &
 HP=$!
 sleep 3
 GE_NETUI_JOIN=127.0.0.1 \
-    GE_NET_NAME=ClientPartner GE_QUITFRAME=$FRAMES \
+    GE_WINRECT=${WINRECT_C:-680,40,640,480} GE_NET_NAME=ClientPartner GE_QUITFRAME=$FRAMES \
     "$EXE" > "$LOGC" 2>&1 &
 CP=$!
 
