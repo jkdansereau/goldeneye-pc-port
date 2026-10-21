@@ -1,0 +1,126 @@
+#!/usr/bin/env python3
+"""D1073: join two GE_NETHASH logs (host, client) on the STATE seq and report
+per-section agreement plus the first divergent seq.
+
+Usage: netplay_hashdiff.py <host.log> <client.log> [--gate sec1,sec2,...]
+
+Exit 0 when every section named on --gate agrees at every joined seq (no gate
+given: report only, exit 0). Exit 1 on a gated divergence, 2 on a bad input or
+when nothing joined (a gate that compared nothing is not a pass).
+
+Sections: players, doors, chrs.discrete, objs, objectives (hashes) and
+chrs.pos (quantized positions; reported as a max error, never gated).
+"""
+import argparse
+import math
+import re
+import sys
+
+LINE = re.compile(r"NETHASH seq=(\d+) stage=(-?\d+) (.*)")
+HASHED = ["players", "doors", "chrs.discrete", "objs", "objectives"]
+
+
+def parse(path):
+    """seq -> list of {section: value} (a seq can be sampled more than once,
+    e.g. a client re-stamping the same applied seq)."""
+    out = {}
+    with open(path, encoding="utf-8", errors="replace") as f:
+        for ln in f:
+            m = LINE.search(ln)
+            if not m:
+                continue
+            seq = int(m.group(1))
+            fields = dict(tok.split("=", 1) for tok in m.group(3).split() if "=" in tok)
+            fields["stage"] = m.group(2)
+            out.setdefault(seq, []).append(fields)
+    return out
+
+
+def pos_list(s):
+    pts = []
+    for item in s.split("/"):
+        if item == "-":
+            pts.append(None)
+        else:
+            try:
+                pts.append(tuple(int(v) for v in item.split(",")))
+            except ValueError:
+                pts.append(None)
+    return pts
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("host")
+    ap.add_argument("client")
+    ap.add_argument("--gate", default="", help="comma list of sections that must agree")
+    a = ap.parse_args()
+    gate = [g for g in a.gate.split(",") if g]
+    for g in gate:
+        if g not in HASHED:
+            print("netplay_hashdiff: cannot gate '%s' (gateable: %s)" % (g, ",".join(HASHED)))
+            return 2
+
+    try:
+        host, client = parse(a.host), parse(a.client)
+    except OSError as e:
+        print("netplay_hashdiff: %s" % e)
+        return 2
+    seqs = sorted(set(host) & set(client))
+    print("host samples: %d seqs, client samples: %d seqs, joined: %d"
+          % (len(host), len(client), len(seqs)))
+    if not seqs:
+        print("netplay_hashdiff: no common seq (nothing compared)")
+        return 2
+
+    fail = False
+    for sec in HASHED:
+        total = bad = 0
+        first = None
+        for s in seqs:
+            # the host's value at this seq vs every client sample stamped with it
+            hv = host[s][-1].get(sec)
+            for c in client[s]:
+                cv = c.get(sec)
+                if hv is None or cv is None:
+                    continue
+                total += 1
+                if hv != cv:
+                    bad += 1
+                    if first is None:
+                        first = s
+        verdict = "AGREE" if bad == 0 and total else ("NO DATA" if not total else "DIVERGE")
+        extra = "" if bad == 0 else " (%d/%d samples differ, first seq=%s)" % (bad, total, first)
+        gated = " [gated]" if sec in gate else ""
+        print("  %-14s %s%s%s" % (sec, verdict, extra, gated))
+        if sec in gate and (bad or not total):
+            fail = True
+
+    # chrs.pos: max error across the joined samples (never gated)
+    worst = 0.0
+    compared = 0
+    for s in seqs:
+        hp = host[s][-1].get("chrs.pos")
+        if hp is None:
+            continue
+        hpts = pos_list(hp)
+        for c in client[s]:
+            cp = c.get("chrs.pos")
+            if cp is None:
+                continue
+            for h, q in zip(hpts, pos_list(cp)):
+                if h is None or q is None:
+                    continue
+                compared += 1
+                worst = max(worst, math.dist(h, q))
+    if compared:
+        print("  %-14s max error %.1f units over %d chr samples [not gated]"
+              % ("chrs.pos", worst, compared))
+    else:
+        print("  %-14s NO DATA [not gated]" % "chrs.pos")
+
+    return 1 if fail else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

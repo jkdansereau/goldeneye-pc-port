@@ -36,6 +36,7 @@
 #include "net/netplay.h"
 #include "net/netmenu.h"
 #include "net/coopmode.h"   /* D1073: the co-op GAME MODE predicate */
+#include "net/nethash.h"    /* D1073: GE_NETHASH */
 
 #include "front.h"         /* D1067: the MP start state (gamemode, selected_stage, ...) */
 #include "mpstages.h"      /* D1067: mpStagesTable (stage id -> table index) */
@@ -3403,8 +3404,14 @@ void netplayFrameHook(void)
     if (s_demoOn && npInStage() && (s_active || s_endTest))
         npDemoTick();
 
-    if (s_active)
+    if (s_active) {
         netCoopProbeFrame();   /* D1073: GE_NETCOOPPROBE (inert unless set) */
+        /* D1073: GE_NETHASH. Host stamps the last published STATE seq; the
+         * client the last host seq it applied. */
+        netHashFrame(s_role == NP_ROLE_HOST ? (unsigned)s_stateSeq
+                                            : (unsigned)s_latest[0],
+                     s_role == NP_ROLE_HOST, npInStage());
+    }
 }
 
 #pragma pop_macro("errno")
