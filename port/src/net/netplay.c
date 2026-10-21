@@ -1290,7 +1290,7 @@ static void npHostPublishState(void)
         s_sanStateFired = 1;
         npF32BEout(buf + NET_MSG_OVERHEAD + 4 + 2, 1.0e30f);
     }
-    if (s_tileBad && !s_tileBadHostFired && n >= 1) {
+    if (s_tileBad && !s_tileBadHostFired && n >= 1 && g_StageNum != 90 && s_traceFrame >= 300) {
         /* D1074 bad-packet gate: corrupt entry 0's tile ordinal (bytes
          * 28..30) to 65534 -- always >= the tile count (the count is
          * capped at 65534), so the client's decoder must drop the hint
@@ -3075,7 +3075,7 @@ static void npClientSendMove(void)
         }
     }
 
-    if (s_tileBad && !s_tileBadClientFired && s_netauth && s_traceFrame >= 120) {
+    if (s_tileBad && !s_tileBadClientFired && s_netauth && s_traceFrame >= 120 && g_StageNum != 90) {
         /* D1074 bad-packet gate: one MOVE whose POS tile ordinal is
          * corrupted to 65534 (always >= the tile count) -- the host's
          * decoder must drop the hint (log + search fallback) and keep
@@ -3747,8 +3747,18 @@ void netplayFrameHook(void)
         /* D1074: the stage tile table (rebuilds only if stan_prefix
          * changed) + the optional ordinal round-trip check. */
         npTileTableEnsure();
-        if (s_tileCheck)
+    }
+    /* D1074 harness: the in-stage edge also fires in the front end (stage 90,
+     * a hosted lobby), so run the round-trip check once per real stage load
+     * (the tile table's stan_prefix changing). */
+    if (s_tileCheck && seamWanted && g_StageNum != 90) {
+        static void *s_checkedPrefix = NULL;
+
+        npTileTableEnsure();
+        if (s_tilesValid && (void *)s_tilesPrefix != s_checkedPrefix) {
+            s_checkedPrefix = (void *)s_tilesPrefix;
             npTileCheckRun();
+        }
     }
     if (s_inStagePrev && !seamWanted)
         npTileTableFree();   /* D1074: stage end: free the tile table */

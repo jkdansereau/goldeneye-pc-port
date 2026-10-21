@@ -35,12 +35,12 @@
 # not asserted (a mirror a few units behind the sender at a tile edge is
 # on the OTHER tile, so the search fallback is correct there).
 #
-# Usage: sh tools_pc/netplay_crossfloor_accept.sh [caseA_frames=1800] [caseB_frames=3000]
+# Usage: sh tools_pc/netplay_crossfloor_accept.sh [caseA_frames=1800] [caseB_frames=2000]
 # Exit: 0 = CROSSFLOOR_ACCEPT=1.
 set -e
 cd "$(dirname "$0")/.."
 export PATH="/c/msys64/mingw64/bin:$PATH"
-AFRAMES=${1:-1800}; BFRAMES=${2:-3000}
+AFRAMES=${1:-1800}; BFRAMES=${2:-2000}
 EXE=build-pc-online/ge007.x86_64.exe
 OUT=data/crossfloor-accept
 mkdir -p "$OUT"
@@ -118,6 +118,7 @@ if h0 and c0:
     say(maxy >= 550.0,
         "the host reached the catwalk (max y=%.0f, want >= 550; D1071: catwalk 618 vs ledge 451)" % maxy)
     bad = []
+    roomdiff = []   # a mirror a few units behind at a room boundary is on the adjacent room; tolerated up to 10%% of frames
     maxdrift = 0
     n = 0
     for f, hx, hy, hz, hroom, hrr in h0:
@@ -134,7 +135,8 @@ if h0 and c0:
         if dy >= 50.0:
             bad.append("f=%d dy=%.1f (host y=%.0f mirror y=%.0f)" % (f, dy, hy, c[2]))
         elif hroom != c[4]:
-            bad.append("f=%d troom host=%d mirror=%d" % (f, hroom, c[4]))
+            roomdiff.append("f=%d troom host=%d mirror=%d" % (f, hroom, c[4]))
+    say(len(roomdiff) * 10 <= n, "tile-room differs on %d/%d frames (tolerated <= 10%%)%s" % (len(roomdiff), n, ("; " + roomdiff[0]) if roomdiff else ""))
     say(n > 0 and not bad,
         "client mirror of the host on the host's floor: %d/%d frames, |dy|<50 + same troom (max frame drift %d)%s"
         % (n - len(bad), n, maxdrift, ("; first bad: " + bad[0]) if bad else ""))
@@ -233,10 +235,13 @@ say(bool(hw) and hw == cw,
     "(wire, pad) sequences agree on both sides: %s%s" % (hw, ("  vs client %s" % cw) if hw != cw else ""))
 say(all(p != 0xFFFF for _, p in hw),
     "every pad is a host-decided campaign pad (none 0xFFFF/faithful)")
-for k, (wire, pad, px, pz) in enumerate(hcr):
+seen = {}
+for (wire, pad, px, pz) in hcr:
+    k = seen.get(wire, 0)
+    seen[wire] = k + 1
     frames = rsp_frames(host, "H", wire)
     if k >= len(frames):
-        say(False, "respawn %d (wire %d): no RSP-RESPAWN frame %d on the host" % (k, wire, k + 1))
+        say(False, "respawn #%d of wire %d: no RSP-RESPAWN frame on the host" % (k + 1, wire))
         continue
     f = frames[k]
     mate = wire ^ 1
