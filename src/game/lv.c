@@ -1151,6 +1151,9 @@ void lvlSetMultipliersForDifficulty(void)
 void lvlManageMpGame(void)
 {
     tlbmanageResetCurrentEntriesCount();
+#ifdef GE_ONLINE
+    { extern void netplayEndTick(void); netplayEndTick(); } /* D1070: client's server-ordered end */
+#endif
 
     if (g_ControlsLockedFlag != 0)
     {
