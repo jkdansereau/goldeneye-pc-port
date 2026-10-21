@@ -27,6 +27,7 @@
  */
 
 #include <PR/ultratypes.h>
+#include <stddef.h>   /* size_t (the envelope builder's signature) */
 
 #ifdef __cplusplus
 extern "C" {
@@ -131,6 +132,14 @@ int   netClientSendRaw(u8 channel, const void *data, u32 len);
  * server-recorded state (S->C) ride the unreliable data channel. */
 int   netClientSendRawUnreliable(const void *data, u32 len);
 int   netServerSendRawUnreliable(const void *data, u32 len);
+/* D1063: the RELIABLE server sender -- ucmds-that-matter (the respawn
+ * event) to every connected peer, same envelope as the unreliable one. */
+int   netServerSendRaw(u8 channel, const void *data, u32 len);
+/* Envelope builder (shared by the layer's message constructors):
+ * NET_MSG_OVERHEAD header + payload, big-endian. Returns the byte count
+ * or 0 if the payload would not fit (logged; parser law: no abort). */
+size_t netMsgEncode(u8 *out, size_t cap, u16 kind,
+                    const void *payload, u16 payloadLen);
 /* Send raw bytes connectionless to a typed address (the badpacket gate's
  * garbage at the socket layer; no magic is required of the caller — the
  * peer's parser law is what is under test). */

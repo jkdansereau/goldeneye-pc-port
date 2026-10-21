@@ -730,6 +730,161 @@ void netplayClientOnState(const u8 *p, u16 n)
     }
 }
 
+/* ------------------------------------------------------------------ */
+/* D1063: the respawn ucmd (D1054 piece 5)                             */
+/* ------------------------------------------------------------------ */
+
+/* Client -> server: the dead local player asks for a new life.
+ * Reliable (a dropped request = the death screen stuck until the
+ * session ends); empty payload (the server knows which player it is --
+ * the single connected client's remote seat). The server respawns the
+ * remote player and broadcasts NET_MSG_RESPAWN_EVT; the request itself
+ * never travels back to the client (the event is the confirmation).
+ * The game hook (bondview2.c death screen) only calls this while the
+ * local player is actually dead, so a second B press before the event
+ * lands re-sends harmlessly (the server accepts a request only while
+ * its record is still dead). */
+void netplayRespawnRequest(void)
+{
+    u8 buf[NET_MSG_OVERHEAD];
+    size_t m;
+
+    if (!s_active || s_role != NP_ROLE_CLIENT)
+        return;
+
+    m = netMsgEncode(buf, sizeof(buf), NET_MSG_RESPAWN_REQ, NULL, 0);
+    if (m == 0) {
+        sysLogPrintf(LOG_NOTE, "NET: respawn request encode failed");
+        return;
+    }
+    if (netClientSendRaw(NET_CHANNEL_RELIABLE, buf, (u32)m) == 0) {
+        sysLogPrintf(LOG_NOTE,
+                     "NET: respawn requested (local player dead; the server's event confirms)");
+    } else {
+        sysLogPrintf(LOG_NOTE,
+                     "NET: respawn request send failed (retry on the next button press)");
+    }
+}
+
+/* Server: the client's remote player asked for a new life. The server
+ * owns that player's state, so it sets the new life itself (the same
+ * faithful mp_respawn_handler the host's own death screen runs) and
+ * broadcasts the event so the client mirrors it. Parser law: an
+ * unexpected payload length is dropped + logged. */
+void netplayServerOnRespawnReq(const u8 *payload, u16 payloadLen)
+{
+    s32 rem;
+    struct player *p;
+
+    (void)payload;
+    if (!s_active || s_role != NP_ROLE_HOST)
+        return;
+    if (payloadLen != 0) {
+        sysLogPrintf(LOG_NOTE,
+                     "NET: RESPAWN_REQ with a %u-byte payload (want 0); dropped",
+                     (unsigned)payloadLen);
+        return;
+    }
+
+    rem = getPlayerCount() - 1;  /* the net seat on the server */
+    if (rem < 1 || rem >= NET_PLAYER_CAPACITY) {
+        sysLogPrintf(LOG_NOTE, "NET: RESPAWN_REQ with no remote seat; dropped");
+        return;
+    }
+
+    p = g_playerPointers[rem];
+    if (p == NULL || p->prop == NULL) {
+        sysLogPrintf(LOG_NOTE, "NET: RESPAWN_REQ before the remote player exists; dropped");
+        return;
+    }
+    if (p->bonddead == 0) {
+        /* the client's local machine may have queued the request a frame
+         * after the event already respawned it (fast double-press): accept
+         * only a live death, ignore the rest. */
+        sysLogPrintf(LOG_NOTE, "NET: RESPAWN_REQ while player %d is not dead; ignored", (int)rem);
+        return;
+    }
+    if (!npInStage())
+        return;
+
+    set_cur_player(rem);
+    mp_respawn_handler();
+    set_cur_player(0);
+
+    netplayServerEmitRespawnEvent(rem);
+    sysLogPrintf(LOG_NOTE, "NET: server respawned player %d (ucmd)", (int)rem);
+}
+
+/* Server -> peers: "player <playerIndex> is on a new life". Called by
+ * the server after respawning the player locally (the remote seat via
+ * the REQ handler, or the host's own seat via the game hook).
+ * Reliable: the respawn is the one mid-session state transition a peer
+ * cannot derive on its own -- a dropped event would leave the peer's
+ * mirror of that player dead (its STATE flags carry NET_STATE_DEAD and
+ * the pose snaps never apply while dead). No-op outside a host
+ * session or for a bad index. */
+void netplayServerEmitRespawnEvent(s32 playerIndex)
+{
+    u8 buf[NET_MSG_OVERHEAD + 1];
+    u8 pi;
+    size_t m;
+
+    if (!s_active || s_role != NP_ROLE_HOST)
+        return;
+    if (playerIndex < 0 || playerIndex >= NET_PLAYER_CAPACITY)
+        return;
+
+    pi = (u8)playerIndex;
+    m = netMsgEncode(buf, sizeof(buf), NET_MSG_RESPAWN_EVT, &pi, 1);
+    if (m == 0) {
+        sysLogPrintf(LOG_NOTE, "NET: respawn event encode failed");
+        return;
+    }
+    netServerSendRaw(NET_CHANNEL_RELIABLE, buf, (u32)m);
+}
+
+/* Client: the server set player <idx> on a new life; mirror it.
+ * Both players are mirrored on the client: idx 0 is the remote mirror
+ * of the host's player (its death on the client ends when the host
+ * respawns), idx 1 is the client's own local player -- this event IS
+ * the client-side respawn of the local seat (the client's death-screen
+ * hook only sends the request; it does not respawn locally). The two
+ * paths are exclusive by role, so exactly one respawn happens per
+ * machine per event. */
+void netplayClientOnRespawnEvent(const u8 *payload, u16 payloadLen)
+{
+    s32 idx;
+    s32 saved;
+
+    if (!s_active || s_role != NP_ROLE_CLIENT)
+        return;
+    if (payloadLen != 1) {
+        sysLogPrintf(LOG_NOTE,
+                     "NET: RESPAWN_EVT with a %u-byte payload (want 1); dropped",
+                     (unsigned)payloadLen);
+        return;
+    }
+
+    idx = (s32)payload[0];
+    if (idx < 0 || idx >= NET_PLAYER_CAPACITY) {
+        sysLogPrintf(LOG_NOTE, "NET: RESPAWN_EVT for bad player id %d; dropped", (int)idx);
+        return;
+    }
+    if (g_playerPointers[idx] == NULL || g_playerPointers[idx]->prop == NULL) {
+        sysLogPrintf(LOG_NOTE, "NET: RESPAWN_EVT before player %d exists; dropped", (int)idx);
+        return;
+    }
+    if (!npInStage())
+        return;
+
+    saved = get_cur_playernum();
+    set_cur_player(idx);
+    mp_respawn_handler();
+    set_cur_player(saved);
+
+    sysLogPrintf(LOG_NOTE, "NET: mirrored respawn event for player %d", (int)idx);
+}
+
 /* The interpolation target: ~2 seqs behind the latest (the ~3-tick delay);
  * a loss (the wanted seq never arrived, or its slot was cycled) falls
  * back to the latest. */

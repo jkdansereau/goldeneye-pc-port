@@ -65,6 +65,11 @@
 #include "frametiming.h"
 #include "chr.h"
 
+#ifdef GE_ONLINE
+#include <net/coop.h>     /* D1062 (D1054 piece 4): team item set reset */
+#include <net/coopai.h>   /* D1061 (D1054 piece 3): AI target sidecar reset */
+#endif
+
 // bss
 //CODE.bss:8008C260
 u32 *ptr_font_DL;
@@ -645,6 +650,35 @@ void lvlStageLoad(s32 stage)
             sets_a_bunch_of_BONDdata_values_to_default();
             disableOnscreenCheatText();
         }
+
+#ifdef GE_ONLINE
+        /* D1060 (D1054 piece 2): retail builds each player's collision
+         * bounds lazily (bondviewUpdatePlayerCollisionBounds, on that
+         * player's own first movement tick), so a second player's
+         * rectangle is uninitialized until then -- a cross-player
+         * collision query reads the garbage rectangle (007 Plus R9/R10:
+         * the FP exception in stanPointProjectsOntoEdge). Every player
+         * now has a valid spawn position, so build all bounds up front.
+         *
+         * D1061 (D1054 piece 3): a fresh stage gets a fresh AI-target
+         * sidecar (the old stage's ChrRecord pointers are stale after a
+         * level swap).
+         *
+         * D1062 (D1054 piece 4): a fresh stage gets a fresh team-shared
+         * item set (a stage N share must not re-grant on stage N+1's
+         * life start). */
+        {
+            extern void bondviewUpdatePlayerCollisionBounds(void);
+            s32 s1;
+            coopAiStageReset();
+            coopItemsStageReset();
+            for (s1 = 0; s1 < getPlayerCount(); s1++)
+            {
+                set_cur_player(s1);
+                bondviewUpdatePlayerCollisionBounds();
+            }
+        }
+#endif
 
         set_cur_player(0);
     }

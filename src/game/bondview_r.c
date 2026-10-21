@@ -24,6 +24,10 @@
 #include "game/ramromreplay.h"
 #include "game/stan.h"
 
+#ifdef GE_ONLINE
+#include <net/coop.h>    /* D1063 (D1054 piece 5): spawn-pad guarantee */
+#endif
+
 
 /**
  * Address 0x8002A780.
@@ -476,6 +480,17 @@ void bondviewLoadSetupIntroSection(void)
     g_CurrentPlayer->field_78 = FLOAT_INIT;
     g_CurrentPlayer->field_7C = -0.0001f;
     g_CurrentPlayer->field_80 = FLOAT_INIT;
+
+#ifdef GE_ONLINE
+    /* D1063 (D1054 piece 5): both players' spawn pads are decided
+     * server-side via the thepont fallback -- ensure the startpad table
+     * holds a second pad >= 100 units from the first player's, on the
+     * same collision tile, before the current player picks a pad. 
+     * Deterministic (stage data only), so both machines derive the same
+     * table; idempotent (the per-player loop calls this once per player;
+     * the second call finds the table already satisfied). */
+    coopSpawnEnsureDistinctPads();
+#endif
 
     if (startpadcount > 0)
     {

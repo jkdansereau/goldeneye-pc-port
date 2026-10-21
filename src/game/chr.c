@@ -30,6 +30,12 @@
 #include "player.h"
 #include "propobj.h"
 #include "stan.h"
+
+#ifdef GE_ONLINE
+#include "bondview.h"    /* getCurrentPlayerProp (the hearing-path noiser) */
+#include <net/coopai.h>  /* D1061 (D1054 piece 3): the AI target sidecar */
+#endif
+
 #include "model.h"
 #include "tex.h"
 
@@ -3920,10 +3926,33 @@ void chrCheckGuardsHeardSound(f32 noise)
     {
         if (g_ChrSlots[i].model != NULL)
         {
+#ifdef GE_ONLINE
+            /* D1061 (D1054 piece 3): the hearing test measures the 
+             * distance to the NOISER -- the render pass's player 
+             * (g_CurrentPlayer; the shooter at the bondview2.c call 
+             * site) -- not the guard's owned target (chrGetDistanceTo
+             * Bond is owned-target now). A guard that hears the 
+             * noiser re-owns it. */
+            {
+                PropRecord *src = getCurrentPlayerProp();
+                PropRecord *gp  = g_ChrSlots[i].prop;
+                f32 dx = src->pos.x - gp->pos.x;
+                f32 dy = src->pos.y - gp->pos.y;
+                f32 dz = src->pos.z - gp->pos.z;
+                f32 d  = sqrtf(dx * dx + dy * dy + dz * dz);
+
+                if (d < g_ChrSlots[i].hearingscale * (noise * 100.0f))
+                {
+                    chrlvAlertGuardToPlayerPosition(&g_ChrSlots[i]);
+                    coopAiStimulus(&g_ChrSlots[i], get_cur_playernum());
+                }
+            }
+#else
             if (chrGetDistanceToBond(&g_ChrSlots[i]) < g_ChrSlots[i].hearingscale * (noise * 100.0f))
             {
                 chrlvAlertGuardToPlayerPosition(&g_ChrSlots[i]);
             }
+#endif
         }
     }
 }

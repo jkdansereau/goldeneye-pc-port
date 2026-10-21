@@ -62,6 +62,19 @@ extern "C" {
 #define NET_MSG_MOVE  6   /* C->S unreliable ch1: this frame's input sample (delta) */
 #define NET_MSG_STATE 7   /* S->C unreliable ch1: server-recorded player state */
 
+/* D1063 (D1054 piece 5): the respawn ucmd rides the RELIABLE control
+ * channel. The dead local player asks the server for a new life (REQ,
+ * empty payload); the server -- which owns the remote player's state --
+ * respawns it and broadcasts the event (EVT, [playerId u8]) to every
+ * peer; each machine mirrors the event by running mp_respawn_handler()
+ * for the named player. The host's own respawn takes the same path:
+ * the game hook respawns locally AND calls
+ * netplayServerEmitRespawnEvent() so the client mirrors it (the client's
+ * mirror of the host's player picks up the new life; the next STATE
+ * snaps it onto the respawned pad). */
+#define NET_MSG_RESPAWN_REQ 8  /* C->S reliable ch0: empty payload */
+#define NET_MSG_RESPAWN_EVT 9  /* S->C reliable ch0: [playerId u8] */
+
 /* MOVE dirty bits: a field is sent only when it differs from the last
  * SENT move (the delta compression). The decoder clamps each field
  * idempotently (see the bounds below). */
@@ -199,6 +212,16 @@ void osContMirrorSampleGet(void *out);
  * (parser law, architecture note §1.5). */
 void netplayServerOnMove(const u8 *payload, u16 payloadLen);
 void netplayClientOnState(const u8 *payload, u16 payloadLen);
+/* D1063: the respawn ucmd. netplayRespawnRequest() -- the client's dead
+ * local player asks the server for a new life (reliable ch0, empty).
+ * netplayServerEmitRespawnEvent() -- the server broadcasts "player
+ * <playerIndex> is on a new life" (reliable ch0, [id]) after respawning
+ * that player locally. The two _On* hooks below are the wire handlers
+ * net.c dispatches to (server: REQ; client: EVT). */
+void netplayRespawnRequest(void);
+void netplayServerEmitRespawnEvent(s32 playerIndex);
+void netplayServerOnRespawnReq(const u8 *payload, u16 payloadLen);
+void netplayClientOnRespawnEvent(const u8 *payload, u16 payloadLen);
 
 #ifdef __cplusplus
 }
