@@ -62,6 +62,7 @@ extern MENU current_menu;
 #include "audio.h"
 #include "rommod.h"   /* D977: Mod row */
 #include "updatecheck.h"
+#include "moddrop.h"   /* D1046: drop/import notice */
 #include "../fast3d/gfx_api.h"
 
 /* file2.c; same extern as watchsettings.c (not in a header). */
@@ -118,6 +119,8 @@ static const char *const kOrigStyle[] = { "1.1 Honey", "1.2 Solitaire", "1.3 Kis
 static int s_padSeat = 0;   /* D469: seat edited by the Controller page rows */
 static const char *const kControlScheme[] = { "Extended", "Original", NULL };   /* D513/D554: display text only (index = stored value) */
 static const char *const kAimMode[]   = { "Original", "Centered", NULL };   /* D337 */
+static const char *const kGyroMode[]  = { "Off", "Always", "While aiming", "Toggle", NULL };   /* D1048 */
+static const char *const kGyroToggleBtn[] = { "D-pad up", "D-pad down", "D-pad left", "D-pad right", "Left stick click", "Right stick click", NULL };
 static int displayModeNow(void);   /* defined with the preset helpers below */
 static const char *const kDisplayModeName[3];
 static const char *const kAimRange[]  = { "Extended", "Original", NULL };             /* D338 */
@@ -266,6 +269,11 @@ static struct Row rows[] = {
     SEP(V3),
     { .key="Video.TextureFilter", .label="Texture filter", .kind=ROW_ENUM, .step=1, .names=kTexFilter },
     { .key="Video.Anisotropy", .label="Anisotropic filtering", .kind=ROW_SLIDER, .step=1, .unit="x" },
+    /* D914: XBLA HD level + props from the player's own dump; sets the
+     * memory layout at start, so it applies after a restart. */
+    { .key="Mod.XblaHd", .label="XBLA HD level", .kind=ROW_TOGGLE, .step=1, .names=kOnOff, .restart=1 },
+    /* D949: HD characters (preview, off by default) */
+    { .key="Mod.XblaChars", .label="XBLA HD characters", .kind=ROW_TOGGLE, .step=1, .names=kOnOff, .restart=1 },
     SEP(V4),
     { .key="Video.SafeAreaCrop", .label="Crop overscan", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },
     /* 1.0x..8.0x the authored distance (ini 100..800 %; 2.5x default).
@@ -360,6 +368,14 @@ static struct Row rows[] = {
     { .key="Input.PadTriggerPct", .label="Trigger threshold", .kind=ROW_SLIDER, .step=1, .unit="%" },   /* D506: raw is already a percent */
     /* D401 item 3: one global Rumble Pak strength (0 = silent, 1 = full, dflt 0.5). */
     { .key="Input.RumbleScale", .label="Vibration", .kind=ROW_SLIDER, .step=0.05 },
+    /* D1048: gyro aim. The rows show only while a seated pad reports a gyro
+     * (rowSchemeOk); Off is the default and the Original N64 preset forces it. */
+    { .key="Input.GyroMode", .label="Gyro aim", .kind=ROW_ENUM, .step=1, .names=kGyroMode },
+    { .key="Input.GyroSensitivity", .label="Gyro sensitivity", .kind=ROW_SLIDER, .step=10, .unit="%" },
+    { .key="Input.GyroInvertY", .label="Gyro invert look", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },
+    { .key="Input.GyroDeadzone", .label="Gyro deadzone", .kind=ROW_SLIDER, .step=1, .unit=" deg/s" },
+    { .key="Input.GyroToggleButton", .label="Gyro toggle button", .kind=ROW_ENUM, .step=1, .names=kGyroToggleBtn },
+    { .key="__GyroCalibrate", .label="Calibrate gyro (hold still 2 s)", .kind=ROW_ACTION },
     { .key="__ResetController", .label="Reset to defaults", .kind=ROW_ACTION },
     SEP_BACK(Controller),
 
@@ -1512,6 +1528,8 @@ static void overlayInit(void)
 static int rowSchemeOk(const struct Row *r)
 {
     if (!strcmp(r->key, "__UpdateOpen")) return updateCheckAvailable() != NULL;   /* D551 */
+    if (!strncmp(r->key, "Input.Gyro", 10) || !strcmp(r->key, "__GyroCalibrate"))
+        return inputGyroAvailable();   /* D1048: no gyro, no rows */
     if (!r->schemeOnly || !r->schemePtr) return 1;
     return (*r->schemePtr != 0) == (r->schemeOnly == 2);
 }
@@ -1803,8 +1821,9 @@ static void rowAdjust(struct Row *r, int dir)
             if (!strcmp(rommodListName(k), rommodConfiguredName())) idx = k + 1;
         idx = (idx + (dir >= 0 ? 1 : n)) % (n + 1);
         rommodSetConfiguredName(idx == 0 ? "" : rommodListName(idx - 1));
+        rommodRequestSwap(rommodConfiguredName());   /* D1041: live at the next stage load when files-only */
         configSave();
-        sysLogPrintf(LOG_INFO, "optionsoverlay: mod -> \"%s\" (next launch)", idx == 0 ? "None" : rommodListName(idx - 1));
+        sysLogPrintf(LOG_INFO, "optionsoverlay: mod -> \"%s\" (%s)", idx == 0 ? "None" : rommodListName(idx - 1), rommodSwapTag());
         break;
     }
     case ROW_ACTION:
@@ -1823,6 +1842,10 @@ static void rowAdjust(struct Row *r, int dir)
         if (isArmRow(r)) { rowActivateReset(r); break; }
         if (!strcmp(r->key, "__UpdateOpen")) {   /* D551 */
             if (dir > 0) updateCheckOpenReleases();
+            break;
+        }
+        if (!strcmp(r->key, "__GyroCalibrate")) {   /* D1048 */
+            if (dir > 0) inputGyroCalibrate();
             break;
         }
         if (!strcmp(r->key, "__CenterWindow")) {   /* D511: host thread does the SDL call */
@@ -2142,6 +2165,7 @@ static void ddConfirm(int k)
         break;
     case ROW_MOD:
         rommodSetConfiguredName(val == 0 ? "" : rommodListName(val - 1));
+        rommodRequestSwap(rommodConfiguredName());   /* D1041 */
         configSave();
         break;
     case ROW_ACTION:   /* Display mode */
@@ -2271,6 +2295,11 @@ static const struct { const char *key; double def; } kResetDefaults[] = {
     { "Input.AimMode",           0 },   /* = AIMMODE_N64 (0) */
     { "Input.AimRange",          0 },   /* = 0 (PC) */
     { "Input.PadLookInvertY",    0 },   /* = 0 */
+    { "Input.GyroMode",          0 },   /* D1048: off */
+    { "Input.GyroSensitivity",  100 },
+    { "Input.GyroInvertY",       0 },
+    { "Input.GyroDeadzone",      2 },
+    { "Input.GyroToggleButton",  0 },
     { "Input.PadDeadzoneL",     7500 },/* = STICK_DEADZONE (7500 = 25%, D546), Wave A */
     { "Input.PadDeadzoneR",     7500 },/* = STICK_DEADZONE (7500 = 25%, D546), Wave A */
     { "Input.PadLookSensX",     100 },  /* = 100 (native), Wave A */
@@ -2288,6 +2317,8 @@ static const struct { const char *key; double def; } kResetDefaults[] = {
     { "Video.MSAA",                 2 },   /* = 2 */
     { "Video.TextureFilter",        1 },   /* = 1 (bilinear) */
     { "Video.Anisotropy",           4 },   /* = 4 */
+    { "Mod.XblaHd",                 1 },   /* = 1 (on when a dump is found, D914) */
+    { "Mod.XblaChars",              0 },   /* = 0 (preview, D949) */
     { "Video.FovScale",            100 },  /* = 100 */
     { "Video.NativeWidescreen",      1 },  /* = 1 */
     { "Video.WidescreenAuto",        1 },  /* = 1 */
@@ -2465,6 +2496,8 @@ static void presetProbe(void)
         rowAdjust(&rows[i], +1);                              /* Modern -> Original N64 */
         valueText(i, val, sizeof(val));
         if (strcmp(val, "Original N64") != 0 || !videoPresetIsActive(VIDEO_PRESET_N64)) bad++;
+        double hd = -1.0;                                     /* D914: Original N64 forces the XBLA HD level off */
+        if (!configGetValue("Mod.XblaHd", &hd) || hd != 0.0) bad++;
         int tf = rowIndexByKey("Video.TextureFilter");        /* edit one bundled key */
         if (tf >= 0) rowAdjust(&rows[tf], +1);
         valueText(i, val, sizeof(val));
@@ -2474,6 +2507,7 @@ static void presetProbe(void)
         ddConfirm(0);
         valueText(i, val, sizeof(val));
         if (strcmp(val, "Modern") != 0 || !videoPresetIsActive(VIDEO_PRESET_PORT)) bad++;
+        if (!configGetValue("Mod.XblaHd", &hd) || hd != 1.0) bad++;   /* and Modern turns it back on */
         sysLogPrintf(LOG_INFO, "GE_PRESETPROBE: Modern -> N64 -> edit -> Custom -> (dropdown) Modern, last '%s', bad=%d", val, bad);
     }
     sysLogPrintf(bad ? LOG_ERROR : LOG_INFO, "GE_PRESETPROBE: %s", bad ? "FAIL" : "PASS");
@@ -3671,7 +3705,10 @@ static Gfx *overlayEmitLocked(void)
     }
 
     if (!s_open) {
-        if ((!s_showFps || !s_fpsText[0]) && !s_missionTimeText[0]) {
+        char dropText[112];   /* D1046: mod drop/import notice, top-left */
+        const int dropOn = moddropNoticeText(dropText, sizeof(dropText)) &&
+                           ptrFontBankGothic && ptrFontBankGothicChars;
+        if ((!s_showFps || !s_fpsText[0]) && !s_missionTimeText[0] && !dropOn) {
             return NULL;   /* nothing appended -> golden dumps byte-identical */
         }
         /* D213: FPS-only mini DL (top-right), panel closed. D606: the
@@ -3693,6 +3730,9 @@ static Gfx *overlayEmitLocked(void)
         }
         if (s_missionTimeText[0]) {
             fgdl = drawTextR(fgdl, fw - 6, ty, s_missionTimeText, 0x40ff60ff);
+        }
+        if (dropOn) {
+            fgdl = drawText(fgdl, 6, 6, dropText, 0xffd040ff);
         }
         gDPPipeSync(fgdl++);
         gSPEndDisplayList(fgdl++);
@@ -3902,8 +3942,10 @@ static Gfx *overlayEmitLocked(void)
         }
         if (r->restart) {
             s32 tagX = o.labelX + bodyWidth(r->label) + 4;
-            if (tagX + bodyWidth("(restart)") < labelEnd - 2)
-                gdl = drawBody(gdl, tagX, rowY, "(restart)", PD_ITEM_DISABLED);
+            /* D1041: the Mod row is live at the next stage load for a files-only mod */
+            const char *tag = r->kind == ROW_MOD ? rommodSwapTag() : "(restart)";
+            if (tagX + bodyWidth(tag) < labelEnd - 2)
+                gdl = drawBody(gdl, tagX, rowY, tag, PD_ITEM_DISABLED);
         }
         if (!checkbox && val[0])   /* sliders: PD shows the value text right of the wedge */
             gdl = drawBodyR(gdl, o.valueR, rowY, val,
@@ -4081,6 +4123,8 @@ static const struct { const char *key, *help; } kRowHelp[] = {
     { "Game.CutContent", "Restores the cut multiplayer maps (Statue Park, Cradle) on the stage select screen." },   /* D979 */
     { "Game.HudScale", "Scales ammo, pickup text, dialogue and this menu." },
     { "Game.SkipIntro", "Skips the intro and opens the file select screen." },
+    { "Mod.XblaHd", "Experimental: Xbox Live Arcade HD level and objects from your own dump. Applies after a restart." },
+    { "Mod.XblaChars", "Experimental: Xbox Live Arcade HD characters (needs XBLA HD level). Applies after a restart." },
     { "Game.AllUnlocked", "Unlocks all levels, 007 mode and every cheat." },
     { "Game.CheckUpdates", "Notifies you when a new version is available." },
     { "Game.MissionTimer", "Shows the mission elapsed time on screen (top-right, under the FPS readout)." },

@@ -619,9 +619,13 @@ int romdataResolveBasePath(char *out, size_t n)
     char listBuf[512];
     static const char *locs[3] = { "$S/", "$E/", "./" };
 
+    /* D1046: split by hand, not strtok(): this also runs on the mod-drop
+     * worker thread, and glibc's strtok() state is process-wide. */
     strcpy(listBuf, romFileCandidates());
-    for (char *tok = strtok(listBuf, "|"); tok;
-         tok = strtok(NULL, "|")) {
+    for (char *tok = listBuf, *next; tok && *tok; tok = next) {
+        next = strchr(tok, '|');
+        if (next)
+            *next++ = 0;
         for (int li = 0; li < 3; li++) {
             char rel[1024];
             snprintf(rel, sizeof(rel), "%s%s", locs[li], tok);
@@ -856,7 +860,7 @@ int romdataCartAddrValid(u32 addr, u32 size)
      * mod active, the mod ROM + its sidecar image) extend the valid cart
      * region (concatenated: ROM, pcmodels, pccg, mod). */
     return off + size <= romSize + pcmodelsTotalSize() + pccgTotalSize() +
-                           rommodTotalSize();
+                           rommodCartExtent();   /* D1041: boot mod region + swap arena */
 }
 
 /* D573: see portaddr.h. DRAM views first (the common case), then the cart

@@ -111,8 +111,8 @@ static void portAddrSelfTest(void)
  * Regions (see port/include/portaddr.h and port/src/dram.c):
  *   0x10000000..0x1fffffff  cart image + pcmodels/pccg sidecars
  *   0x40000000..0x6fffffff  image-relative encoding (exe globals)
- *   0x70000000..0x707fffff  DRAM V1
- *   0x80000000..0x807fffff  DRAM V2 (KSEG0 mirror of V1)
+ *   0x70000000..0x70ffffff  DRAM V1
+ *   0x80000000..0x80ffffff  DRAM V2 (KSEG0 mirror of V1)
  *   0xa0000000..0xbfffffff  game-thread stacks
  * Segmented DL addresses (0x00000000..0x0fffffff) never name host memory and
  * are resolved by fast3d's seg_addr(), not here -- so they are reported too.
@@ -121,8 +121,8 @@ static int portAddrRegionOk(uint32_t a)
 {
     if (a >= 0x10000000u && a <= 0x1fffffffu) return 1;   /* cart + sidecars */
     if (a >= 0x40000000u && a <= 0x6fffffffu) return 1;   /* image-relative  */
-    if (a >= 0x70000000u && a <= 0x707fffffu) return 1;   /* DRAM V1         */
-    if (a >= 0x80000000u && a <= 0x807fffffu) return 1;   /* DRAM V2         */
+    if (a >= 0x70000000u && a <= 0x70ffffffu) return 1;   /* DRAM V1         */
+    if (a >= 0x80000000u && a <= 0x80ffffffu) return 1;   /* DRAM V2         */
     if (a >= 0xa0000000u && a <= 0xbfffffffu) return 1;   /* thread stacks   */
     return 0;
 }

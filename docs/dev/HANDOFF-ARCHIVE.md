@@ -6383,3 +6383,148 @@ clean. `release/v0.5.0` / `release/v0.5.0-squashed` @ `f077435a`.
   (release branch + tag + release) → main.
 
 ---
+
+---
+
+# Appended 2026-10-21 — moved verbatim from `docs/HANDOFF.md` (paths genericised)
+
+# HANDOFF — 2026-10-20 (evening; co-op P0 landed; GitHub remote frozen)
+
+cwd `<repo>` · branch `main` @ `bbc04ea2` ·
+worktrees: `gh-fullhist-wt-gyro` (`feat/gyro-polish`, unmerged, D1051),
+`gh-fullhist-wt-netp0` (`feat/netplay-p0`, **merged into main**, can be pruned),
+`gh-fullhist-wt-m3` (`feat/mod-m2-import`), `gh-fullhist-wt-modharden`,
+`gh-fullhist-wt-modvalid`, `gh-fullhist-wt-spotcheck` (all parked).
+
+## Environment (fresh session — read first)
+
+- **MSYS2 MINGW64** (the bash tool here runs under Git-Bash): build needs
+  `/c/msys64/mingw64/bin` prepended to PATH (`build-pc.sh` re-execs itself
+  native; direct exe runs from the agent shell need the PATH prepend or they
+  die on `SDL2.dll`).
+- **Origin's push URL is DISABLED in this clone** (`no-push-release-gate-only`):
+  `git push origin` fails by design. Forgejo (`git.dansereau.dev`) is the
+  canonical live remote — push there normally. GitHub gets **`release/`
+  branches only, NEVER main** (ratified 2026-10-20 after an accidental main
+  push; policy in AGENTS.md rule 6). GitHub main sits frozen at `fda76b69`
+  (Oct 7 release state). **Contributor-graph incident (same night, resolved
+  2026-10-20 close):** the exposed objects (`fda76b69..40ba9379`, 539
+  commits) carry six of OUR commits under bad session identities
+  (`james@users.noreply.github.com` ×2, `maintainer@users.noreply.github.com`
+  ×4) — the visible main is authorship-clean, but those two identities show
+  in the GitHub contributor graph until GitHub recomputes/GC's the dangling
+  objects (hours–days, no manual trigger; a Support purge is the only fast
+  path and now has a legitimate reason — `james@` links to a third-party
+  account). Julio Rocha / Dan Turner in the graph are legit PR authors
+  (#88/#95), not pollution. **Process fix landed:** `.mailmap` (normalizes
+  local reads + the future `filter-repo --mailmap` release-line rebuild) +
+  AGENTS.md rule 8 (canonical identity only; pre-push `git shortlog -sne
+  origin/main..HEAD` gate). All worktrees verified on the canonical
+  identity.
+- **basalt backend contention**: the local `basalt/qwen3.8-27b` inference
+  server shares the box; `verify.sh` golden runs can flake wall-clock
+  (D117 class) when it is loaded — a REGRESSION row must be rerun once
+  single-level before it counts (see AGENTS.md verification cadence).
+- **Worktrees need the data junction**:
+  `cmd /c mklink /J <worktree>\data <repo>/data`
+  (gitignored; without it the game finds no ROM and every level gate is void).
+- **Sweep/verify harnesses**: the `tools_pc/sweep` msys→native boundary bug
+  (direct `gcc`/exe from the agent shell dies silently rc=1) — use a `.ps1`
+  file or the harness wrappers; a sweep FAIL is not evidence until the
+  command pipe itself is verified.
+
+## Verified this session (artifacts)
+
+- **D1052 follow-up (mod-setup-fuzz lane)** — MERGED `40757f2e` +
+  `40ba9379`. Setup-class selftest 34/34 via `pccgFindBlob()` (122 checked /
+  0 failed), 4 `modfuzz.py` setup-header classes refused with validator
+  reasons, 0 crash/hang. Lane report: `docs/dev/notes/LANE-mod-setup-fuzz.md`.
+- **D1055 co-op netplay P0** — MERGED `38beb8bc`. ENet v1.3.17 vendored
+  (lead-verified byte-for-byte against the codeload tarball: sha256
+  `1e0b4bc0...`, 0 content diffs, LICENSE byte-identical, strict subset),
+  transport + ROM-identity connect, `GE_NETPROBE=loopback|badpacket` both
+  rc 0 (lead re-ran both on a fresh `GE_ONLINE=1` build), faithful build
+  provably net-free (0 net refs in build.ninja, 0 net symbols), 3-region
+  syntax sweep, indexes `--check` clean. Findings entry D1055 has the gate
+  evidence + the "ENet v1.3.17 event-delivery semantics" bit-rot note.
+- **Dam golden** on the post-merge faithful build: **PASS** (worst 0.386;
+  the first run's REGRESSION was D117 environmental drift — cleared by the
+  required single-level rerun).
+- **Docs codification** — `bc90de89`: `docs/dev-process.md` §9 (the
+  orchestrator's dispatch loop) + AGENTS.md rule 6 (remote split). ROADMAP
+  co-op netplay row + D1055 status `bbc04ea2`; ge-bots row softened for
+  public consumption (handle + sentiment dropped, verdict kept).
+- **Docs/notes batch**: D1054 Rule-2 sign-off recorded (`1fa00de0`), D503
+  residual audit (cull fully widescreen-consistent; dish residual = reveal,
+  not regression — fix decision owed to maintainer), NETPLAY-RECON
+  disambiguation, sweep-watcher rewritten to a blocking PID wait, all pi
+  worker roles `model: inherit` (`6aa210d7`).
+
+## Owed / open (who + next)
+
+1. **Release to GitHub (maintainer call)**: when this ships, cut
+   `release/v0.7.0` from `main` and build the public line per AGENTS.md
+   rule 7 — **first step: normalize authorship with `git filter-repo
+   --mailmap`** (the six stray-identity commits resolve to the canonical
+   noreply; tree-identical, authorship-only rewrite), then squash *our
+   own* work, zero-diff record merges for contributor PRs at their timeline
+   positions (open PRs whose content shipped: #108
+   italoarruda, #124 dolent (parked — check if it landed), #141 Leigh draft
+   (security hold — likely NOT in the tree; verify before any record
+   merge)), re-run the release gate (PII scrub + legal report must be run
+   and clean against the final tree), pass the byte-identical tree-diff
+   gate against the old tip, back up the pushed tip to Forgejo first, push
+   ONLY the release branch to GitHub. GitHub main stays frozen.
+   **Optional: GitHub Support purge** of the dangling exposed objects
+   (faster contributor-graph heal; the `james@` third-party attribution is
+   the legitimate ask).
+2. **Co-op P1 (next milestone)**: fresh worktree `feat/netplay-p1` from
+   `main`; prompt in local notes `docs/dev/notes/NETPLAY-COOP-M1-SONNET-PROMPT.md`
+   (M1 = 2P Bunker 1 `-level_09`; players/input/server sim; the five fenced
+   `src/game` pieces under `#ifdef GE_ONLINE`; player arrays sized for 4
+   from commit one; F2 input-capture trap is law; D1054 sign-off covers P1+
+   fenced edits, re-confirm at execution). The P0 transport is the
+   foundation — read D1055 first (its ENet-semantics note is load-bearing).
+3. **Gyro (D1051)**: `feat/gyro-polish` unmerged — recon-driven follow-ups
+   (hold-to-pause ratchet, separate axis sensitivity) deferred to a
+   follow-up; the merge itself is owed (needs a real pad for the Problem-2
+   latency half — maintainer).
+4. **Maintainer by-eye list** (unchanged): D1051 DualSense pass,
+   `goldfinger64.zip` drop decision, gyro recon, **D503 dish fix decision**
+   (F fog-snap constant vs D466-style authored rect vs accept — the audit
+   says accept is defensible: it's a reveal, not a regression).
+5. **Docs site staleness**: the pure site pages can lag the tracker; don't
+   consult them as work info (AGENTS.md site-pages rule).
+
+## Next steps, in order
+
+**Directive (maintainer, 2026-10-20 close): continue orchestrating and finish
+up all the dev work.** The dispatch loop is codified in `docs/dev-process.md` §9
+(shared local `basalt` model, one writer per worktree, verify-evidence-not-
+verdict); use it, don't re-derive it.
+
+1. **Co-op P1 (the flagship)**: fresh worktree `feat/netplay-p1` from `main`;
+   prompt in local notes `docs/dev/notes/NETPLAY-COOP-M1-SONNET-PROMPT.md`
+   (M1 = 2P Bunker 1 `-level_09`; players/input/server sim; the five fenced
+   `src/game` pieces under `#ifdef GE_ONLINE`; player arrays sized for 4 from
+   commit one; F2 input-capture trap is law; D1054 sign-off covers the fenced
+   edits — re-confirm at execution). Read D1055 first; its ENet-semantics
+   note is load-bearing. P1 is where netplay becomes real (today only the
+   transport skeleton exists — loopback handshake proven, nothing replicated).
+2. **Gyro (D1051)**: merge `feat/gyro-polish` after a by-eye on a real pad
+   (the Problem-2 latency half needs a pad, not `GE_GYROFAKE`) or land it with
+   that half explicitly owed.
+3. **Maintainer by-eye list** (service, don't block on): D1051 DualSense
+   pass, `goldfinger64.zip` drop decision, gyro recon, **D503 dish fix
+   decision** (F fog-snap constant vs D466-style authored rect vs accept —
+   the audit says accept is defensible: reveal, not regression).
+4. **Release to GitHub (maintainer call on timing)**: `release/v0.7.0` from
+   `main` per AGENTS.md rule 7 — squash our own work, zero-diff record merges
+   for contributor PRs at their timeline positions (#108/#124/#141: verify
+   which content actually shipped before any record merge; #141 is on
+   security hold and likely NOT in the tree), release gate reports run clean
+   against the final tree, byte-identical tree-diff gate, backup pushed tip
+   to Forgejo, push ONLY the release branch. GitHub main stays frozen.
+5. **Housekeeping**: prune parked worktrees whose branches merged or died
+   (check `gh-fullhist-wt-m3/-modharden/-modvalid/-spotcheck` against
+   ROADMAP rows before pruning); keep the data junction per worktree.

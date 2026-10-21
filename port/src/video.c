@@ -36,6 +36,7 @@ extern void exit(int status);
 #include "input.h"
 #include "optionsoverlay.h"
 #include "audio.h"
+#include "moddrop.h"   /* D1046: mod drag-and-drop */
 
 #include "../fast3d/gfx_api.h"
 #include "../fast3d/gfx_sdl.h"
@@ -559,9 +560,23 @@ f32 portRoomPoolScale(void)
         /* Test hook: values < 1.0 shrink the pool BELOW the authored size
          * to stress-test the exhaustion path (D294 verification). */
         scale = (f32)atof(ov);
-        if (scale > 2.5f) { scale = 2.5f; }
+        if (scale > 32.0f) { scale = 32.0f; }  /* XBLA rooms test: up to 32x, STAGE-bank clamped in boss.c (Dam with backdrop + every-room gate needs > 16x) */
         if (scale < 0.25f) { scale = 0.25f; }
         return scale;
+    }
+
+    /* XBLA runtime route (D914): every room of the HD level is drawn and its
+     * rooms are many times the file's, so the route takes what the STAGE
+     * bank can give (boss.c clamps it, keeping the level load's headroom and
+     * the display list halves). D929: 64x, not 32x - Frigate's rooms are
+     * 7836 KB against 32 x its 225 KB -ma. */
+    {
+        extern s32 g_StageNum;
+        extern int xblaLevelRouteWanted(int stage);
+
+        if (xblaLevelRouteWanted(g_StageNum)) {
+            return 64.0f;
+        }
     }
 
     t = portFovScale;
@@ -882,6 +897,9 @@ static const struct { const char *key; double n64, port; } kVideoPresets[] = {
     { "Video.CrosshairPersistent",   0,   0 },   /* D436: aim mode only, as the N64 */
     { "Input.AimMode",               0,   0 },   /* N64 aim (D337) */
     { "Input.AimRange",              1,   0 },   /* N64 aim limits (D338) */
+    { "Input.GyroMode",              0,   0 },   /* D1048: gyro aim is a port addition, forced off by Original N64 */
+    { "Mod.XblaHd",                  0,   1 },   /* XBLA HD level + props (D914), on only with a dump */
+    { "Mod.XblaChars",               0,   0 },   /* XBLA HD characters (D949): preview, off in both */
     /* Preset gaps closed 2026-10-10 (maintainer: Original N64 forces every
      * deviation off). Video.TexturePack is a string: handled in
      * videoApplyPreset / videoPresetIsActive below. MSAA and AllUnlocked stay
@@ -1136,6 +1154,8 @@ static u32 frames = 0;
 /* Set by the host event pump (F12), consumed on the render thread in
  * videoEndFrame where a GL context is current. */
 static volatile int screenshotReq = 0;
+static char s_shotPath[260];   /* D1031: GE_SHOTLIST names the next screenshot; empty = F12's numbered shot_NNN.png */
+
 
 /* Pre-swap capture hook (defined below, registered in videoInit). */
 static void videoPreSwapCapture(void);
@@ -1567,9 +1587,29 @@ void videoPumpEvents(void)
     inputApplyMouseRequests();   /* D287: mouse mode/cursor, same rule */
     videoHostExitIfRequested();  /* D344: quit posted last pump or by another thread */
 
+    moddropPumpTick(frames);   /* D1046: GE_MODDROP + import progress */
+
     SDL_Event ev;
     while (SDL_PollEvent(&ev)) {
         switch (ev.type) {
+        case SDL_DROPFILE:   /* D1046: a mod dropped on the window */
+            moddropHandleDrop(ev.drop.file);
+            SDL_free(ev.drop.file);
+            break;
+        case SDL_DROPTEXT:
+            moddropHandleDropText(ev.drop.file);
+            SDL_free(ev.drop.file);
+            break;
+#if SDL_VERSION_ATLEAST(2, 0, 14)
+        case SDL_CONTROLLERSENSORUPDATE:   /* D1048: every gyro report, integrated per pad */
+            if (ev.csensor.sensor == SDL_SENSOR_GYRO)
+#if SDL_VERSION_ATLEAST(2, 26, 0)
+                inputGyroEvent(ev.csensor.which, ev.csensor.data, ev.csensor.timestamp_us);
+#else
+                inputGyroEvent(ev.csensor.which, ev.csensor.data, 0);
+#endif
+            break;
+#endif
         case SDL_AUDIODEVICEREMOVED:
             /* D470: an open output device vanished; audio.c falls back to default. */
             if (!ev.adevice.iscapture) audioNotifyDeviceRemoved(ev.adevice.which);
@@ -1706,20 +1746,58 @@ static void videoPreSwapCapture(void)
         }
     }
 
+    {   /* D1004: GE_SHOTFRAME=n - an F12 screenshot (and its camera line) at frame n, for scripted runs */
+        static int shotFrame = -2;
+        if (shotFrame == -2) {
+            const char *e = getenv("GE_SHOTFRAME");
+            shotFrame = e && *e ? atoi(e) : -1;
+        }
+        if (shotFrame >= 0 && (int)frames + s_dumpBias == shotFrame)
+            screenshotReq = 1;
+    }
+
     if (screenshotReq) {
         screenshotReq = 0;
         static int shotNum = 0;
-        char path[128];
-        GE_MKDIR("ppm");
-        snprintf(path, sizeof(path), "ppm/shot_%03d.ppm", shotNum++);
+        char path[260];
+        /* D1004: PNG in screenshots/, numbered past the ones already there (a
+         * new session used to overwrite shot_000), with the camera that
+         * reproduces it (GE_CAMVIEW, port/src/camview.c) in the log */
+        GE_MKDIR("screenshots");
+        if (s_shotPath[0]) {   /* D1031: the harness's named shot */
+            extern void portSpotShotDone(int ok);
+            snprintf(path, sizeof(path), "%s", s_shotPath);
+            s_shotPath[0] = 0;
+            portSpotShotDone(gfx_opengl_dump_bound_fbo((uint32_t)gfx_current_window_dimensions.width,
+                                                       (uint32_t)gfx_current_window_dimensions.height, path));
+            return;
+        }
+        for (;;) {
+            FILE *probe;
+            snprintf(path, sizeof(path), "screenshots/shot_%03d.png", shotNum++);
+            if ((probe = fopen(path, "rb")) == NULL || shotNum > 9999) {
+                if (probe) fclose(probe);
+                break;
+            }
+            fclose(probe);
+        }
         if (gfx_opengl_dump_bound_fbo((uint32_t)gfx_current_window_dimensions.width,
                                       (uint32_t)gfx_current_window_dimensions.height, path)) {
-            sysLogPrintf(LOG_INFO, "video: screenshot -> %s "
-                         "(view with tools_pc/ppm2bmp.py)", path);
+            extern void portCamViewDescribe(char *out, size_t n);
+            char cam[192];
+            portCamViewDescribe(cam, sizeof(cam));
+            sysLogPrintf(LOG_INFO, "video: screenshot -> %s%s%s", path, cam[0] ? "; " : "", cam);
         } else {
             sysLogPrintf(LOG_WARNING, "video: screenshot failed");
         }
     }
+}
+
+/* D1031: port/src/spotcheck.c asks for a screenshot at a named path (taken at the end of the next video frame) */
+void videoShotTo(const char *path)
+{
+    snprintf(s_shotPath, sizeof(s_shotPath), "%s", path);
+    screenshotReq = 1;
 }
 
 void videoEndFrame(void)

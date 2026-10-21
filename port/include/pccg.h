@@ -49,6 +49,9 @@ uint32_t pccgTotalSize(void);
 /* Cart address where the sidecar image lives (0 if absent). */
 uintptr_t pccgSidecarBase(void);
 
+/* Raw named blob (manifest rows that are not bg/stan files), or NULL. */
+const void *pccgFindBlob(const char *name, uint32_t *size);
+
 #ifdef __cplusplus
 }
 #endif

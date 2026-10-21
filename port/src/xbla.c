@@ -24,15 +24,21 @@
 #endif
 
 #include "realzlib.h"  /* host zlib; src/game/zlib.h is the N64 stub */
+#include "platform.h"
 #include "system.h"
 #include "config.h"
+#include "portaddr.h"
 #include "xbla.h"
+#include "xblaprops.h"
+#include "xblacaff.h"
+#include "xblaarchive.h"
 
 /* The N64 include/stdlib.h shadows the host one here (see pngread.c). */
 extern void *malloc(size_t size);
 extern void *calloc(size_t n, size_t size);
 extern void free(void *ptr);
 extern unsigned long strtoul(const char *s, char **end, int base);
+extern char *getenv(const char *name);
 
 #include "xblamap.h"
 
@@ -41,322 +47,6 @@ extern unsigned long strtoul(const char *s, char **end, int base);
 #define XB_OUT "mods/xbla/textures"
 #define XB_STAMP "mods/xbla/textures/.xbla-stamp"
 #define XB_MAXDIM 4096
-
-/* ------------------------------------------------------------------ CAFF */
-
-struct XbSect { char name[32]; size_t off, size; };
-struct XbFile { uint32_t name, start, size; uint8_t sect; };
-struct XbCaff {
-    uint8_t *d;
-    size_t len;
-    uint32_t na, nf, nsect;
-    uint32_t namesTab, labels, labelsLen;
-    struct XbSect sects[64];
-    struct XbFile *files;
-};
-
-static int u32at(const struct XbCaff *c, size_t o, uint32_t *out)
-{
-    if (o + 4 > c->len || o + 4 < o)
-        return 0;
-    *out = ((uint32_t)c->d[o] << 24) | ((uint32_t)c->d[o + 1] << 16) | ((uint32_t)c->d[o + 2] << 8) | c->d[o + 3];
-    return 1;
-}
-
-static void caffFree(struct XbCaff *c)
-{
-    free(c->d);
-    free(c->files);
-    memset(c, 0, sizeof(*c));
-}
-
-static int caffOpen(struct XbCaff *c, const char *path)
-{
-    FILE *f;
-    long sz;
-    uint32_t hsize, namelen, sectsize, filesize, total, v, so[64], ss[64];
-    size_t pos, data;
-    uint32_t i;
-
-    memset(c, 0, sizeof(*c));
-    f = fopen(path, "rb");
-    if (!f)
-        return 0;
-    fseek(f, 0, SEEK_END);
-    sz = ftell(f);
-    fseek(f, 0, SEEK_SET);
-    if (sz < 0x80 || sz > 0x40000000) {
-        fclose(f);
-        return 0;
-    }
-    c->d = (uint8_t *)malloc((size_t)sz);
-    if (!c->d || fread(c->d, 1, (size_t)sz, f) != (size_t)sz) {
-        fclose(f);
-        caffFree(c);
-        return 0;
-    }
-    fclose(f);
-    c->len = (size_t)sz;
-    if (memcmp(c->d, "CAFF", 4) != 0 || c->d[0x4a] != 0 || c->d[0x48] != 1)
-        goto bad;
-    if (!u32at(c, 0x14, &hsize) || !u32at(c, 0x1c, &c->na) || !u32at(c, 0x20, &c->nf) ||
-        !u32at(c, 0x4c, &namelen) || !u32at(c, 0x50, &sectsize) || !u32at(c, 0x64, &filesize))
-        goto bad;
-    c->nsect = c->d[0x49];
-    if (c->nsect > 64 || c->nf > 4000000 || c->na > 4000000)
-        goto bad;
-    pos = hsize;
-    for (i = 0; i < c->nsect; i++) {
-        if (!u32at(c, pos, &so[i]) || !u32at(c, pos + 9, &ss[i]))
-            goto bad;
-        pos += 0x21;
-    }
-    for (i = 0; i < c->nsect; i++) {
-        size_t a = pos + so[i], e = a;
-        while (e < c->len && c->d[e])
-            e++;
-        if (e >= c->len)
-            goto bad;
-        snprintf(c->sects[i].name, sizeof(c->sects[i].name), "%.31s", (const char *)c->d + a);
-        c->sects[i].size = ss[i];
-    }
-    pos += namelen;
-    if (!u32at(c, pos, &total))
-        goto bad;
-    c->namesTab = (uint32_t)(pos + 4);
-    c->labels = (uint32_t)(pos + 4 + 4 * (size_t)c->na);
-    c->labelsLen = total;
-    pos = (size_t)c->labels + total;
-    if (!u32at(c, pos, &v))
-        goto bad;
-    pos += 4 + (size_t)v;
-    c->files = (struct XbFile *)calloc(c->nf ? c->nf : 1, sizeof(struct XbFile));
-    if (!c->files)
-        goto bad;
-    for (i = 0; i < c->nf; i++) {
-        if (pos + 14 > c->len)
-            goto bad;
-        u32at(c, pos, &c->files[i].name);
-        u32at(c, pos + 4, &c->files[i].start);
-        u32at(c, pos + 8, &c->files[i].size);
-        c->files[i].sect = c->d[pos + 12];
-        pos += 14;
-    }
-    data = (size_t)hsize + sectsize + filesize;
-    for (i = 0; i < c->nsect; i++) {
-        c->sects[i].off = data;
-        data += c->sects[i].size;
-    }
-    return 1;
-bad:
-    caffFree(c);
-    return 0;
-}
-
-static const char *caffSectName(const struct XbCaff *c, uint32_t fi)
-{
-    uint8_t s = c->files[fi].sect;
-    return (s >= 1 && s <= c->nsect) ? c->sects[s - 1].name : "";
-}
-
-/* Bounds-checked blob of file fi (NULL if outside the CAFF). */
-static const uint8_t *caffBlob(const struct XbCaff *c, uint32_t fi, size_t *len)
-{
-    const struct XbFile *f = &c->files[fi];
-    size_t o;
-    if (f->sect < 1 || f->sect > c->nsect)
-        return NULL;
-    o = c->sects[f->sect - 1].off + f->start;
-    if (o > c->len || (size_t)f->size > c->len - o)
-        return NULL;
-    *len = f->size;
-    return c->d + o;
-}
-
-/* Asset name string for name index a, or NULL. */
-static const char *caffName(const struct XbCaff *c, uint32_t a)
-{
-    uint32_t off;
-    size_t p, e;
-    if (a >= c->na || !u32at(c, (size_t)c->namesTab + 4 * (size_t)a, &off))
-        return NULL;
-    p = (size_t)c->labels + off;
-    if (p >= c->len)
-        return NULL;
-    for (e = p; e < c->len && c->d[e]; e++)
-        ;
-    return e < c->len ? (const char *)c->d + p : NULL;
-}
-
-/* ------------------------------------------------------------ Xenos decode */
-
-static uint32_t xbToff(uint32_t x, uint32_t y, uint32_t w, uint32_t lb)
-{
-    uint32_t aw = (w + 31) & ~31u;
-    uint32_t macro = (((y >> 5) * (aw >> 5) + (x >> 5)) << (lb + 7));
-    uint32_t micro = ((x & 7) + ((y & 6) << 2)) << lb;
-    uint32_t off = macro + ((micro & ~0xFu) << 1) + (micro & 0xF) + ((y & 8) << (3 + lb)) + ((y & 1) << 4);
-    return ((off & ~0x1FFu) << 3) + ((y & 16) << 7) + ((off & 0x1C0) << 2) +
-           (((((y & 8) >> 2) + (x >> 3)) & 3) << 6) + (off & 0x3F);
-}
-
-/* Linearise a tiled surface of wb x hb elements of bpb bytes (zero-padded
- * when the source is short). out = wb*hb*bpb. */
-static void xbUntile(const uint8_t *raw, size_t rawlen, int wb, int hb, int bpb, int dx, int dy, uint8_t *out)
-{
-    uint32_t lb = bpb == 4 ? 2 : bpb == 8 ? 3 : 4;
-    int x, y;
-    for (y = 0; y < hb; y++)
-        for (x = 0; x < wb; x++) {
-            size_t o = xbToff((uint32_t)(x + dx), (uint32_t)(y + dy), (uint32_t)(wb + dx), lb);
-            uint8_t *dst = out + ((size_t)y * wb + x) * bpb;
-            if (o + bpb <= rawlen)
-                memcpy(dst, raw + o, bpb);
-            else
-                memset(dst, 0, bpb);
-        }
-}
-
-static void xbC565(unsigned c, int *rgb)
-{
-    rgb[0] = (int)((c >> 11 & 31) * 255 / 31);
-    rgb[1] = (int)((c >> 5 & 63) * 255 / 63);
-    rgb[2] = (int)((c & 31) * 255 / 31);
-}
-
-/* One 8-byte colour block -> 16 RGBA texels (row-major 4x4). force4 = DXT3/5. */
-static void xbDxtColor(const uint8_t *b, int force4, uint8_t *px /* 16*4 */)
-{
-    unsigned c0 = b[0] | b[1] << 8, c1 = b[2] | b[3] << 8;
-    uint32_t bits = b[4] | b[5] << 8 | b[6] << 16 | (uint32_t)b[7] << 24;
-    int pal[4][3], four = force4 || c0 > c1, i, k;
-    xbC565(c0, pal[0]);
-    xbC565(c1, pal[1]);
-    for (k = 0; k < 3; k++) {
-        if (four) {
-            pal[2][k] = (2 * pal[0][k] + pal[1][k]) / 3;
-            pal[3][k] = (pal[0][k] + 2 * pal[1][k]) / 3;
-        } else {
-            pal[2][k] = (pal[0][k] + pal[1][k]) / 2;
-            pal[3][k] = 0;
-        }
-    }
-    for (i = 0; i < 16; i++) {
-        int s = (int)(bits >> (2 * i) & 3);
-        px[i * 4 + 0] = (uint8_t)pal[s][0];
-        px[i * 4 + 1] = (uint8_t)pal[s][1];
-        px[i * 4 + 2] = (uint8_t)pal[s][2];
-        px[i * 4 + 3] = (!four && s == 3) ? 0 : 255;
-    }
-}
-
-static void xbDxt5Alpha(const uint8_t *al, uint8_t *out16)
-{
-    int a0 = al[0], a1 = al[1], tab[8], i;
-    uint64_t bits = 0;
-    tab[0] = a0;
-    tab[1] = a1;
-    for (i = 0; i < 6; i++)
-        bits |= (uint64_t)al[2 + i] << (8 * i);
-    if (a0 > a1) {
-        for (i = 1; i < 7; i++)
-            tab[i + 1] = ((7 - i) * a0 + i * a1) / 7;
-    } else {
-        for (i = 1; i < 5; i++)
-            tab[i + 1] = ((6 - i) * a0 + i * a1) / 5;
-        tab[6] = 0;
-        tab[7] = 255;
-    }
-    for (i = 0; i < 16; i++)
-        out16[i] = (uint8_t)tab[(bits >> (3 * i)) & 7];
-}
-
-#define XB_FMT_8888 6
-#define XB_FMT_DXT1 0x12
-#define XB_FMT_DXT3 0x13
-#define XB_FMT_DXT5 0x14
-
-/* Returns malloc'd RGBA (w*h*4, top row first as stored) or NULL. */
-static uint8_t *xbDecode(const uint8_t *gpu, size_t glen, int fmt, int w, int h, int swap, int mips)
-{
-    uint8_t *raw = NULL, *rgba = NULL, *t = NULL;
-    int dx = 0, dy = 0, bx, by, x, y;
-    size_t i;
-
-    raw = (uint8_t *)malloc(glen ? glen : 1);
-    rgba = (uint8_t *)malloc((size_t)w * h * 4);
-    if (!raw || !rgba)
-        goto fail;
-    memcpy(raw, gpu, glen);
-    if (swap)
-        for (i = 0; i + 1 < glen; i += 2) {
-            uint8_t a = raw[i];
-            raw[i] = raw[i + 1];
-            raw[i + 1] = a;
-        }
-    if (mips > 1 && (w < h ? w : h) <= 16) {
-        int step = fmt != XB_FMT_8888 ? 4 : 16;
-        if (w > h)
-            dy = step;
-        else
-            dx = step;
-    }
-    if (fmt == XB_FMT_8888) {
-        t = (uint8_t *)malloc((size_t)w * h * 4);
-        if (!t)
-            goto fail;
-        xbUntile(raw, glen, w, h, 4, dx, dy, t);
-        for (i = 0; i < (size_t)w * h; i++) {
-            const uint8_t *s = t + i * 4;
-            uint8_t *d = rgba + i * 4;
-            if (!swap) {
-                d[0] = s[1]; d[1] = s[2]; d[2] = s[3]; d[3] = s[0];
-            } else {
-                d[0] = s[2]; d[1] = s[1]; d[2] = s[0]; d[3] = s[3];
-            }
-        }
-    } else if (fmt == XB_FMT_DXT1 || fmt == XB_FMT_DXT3 || fmt == XB_FMT_DXT5) {
-        int bpb = fmt == XB_FMT_DXT1 ? 8 : 16;
-        bx = (w + 3) / 4;
-        by = (h + 3) / 4;
-        t = (uint8_t *)malloc((size_t)bx * by * bpb);
-        if (!t)
-            goto fail;
-        xbUntile(raw, glen, bx, by, bpb, dx, dy, t);
-        for (y = 0; y < by; y++)
-            for (x = 0; x < bx; x++) {
-                const uint8_t *b = t + ((size_t)y * bx + x) * bpb;
-                uint8_t px[64], al[16];
-                int k;
-                if (fmt == XB_FMT_DXT1) {
-                    xbDxtColor(b, 0, px);
-                } else {
-                    xbDxtColor(b + 8, 1, px);
-                    if (fmt == XB_FMT_DXT3)
-                        for (k = 0; k < 16; k++)
-                            al[k] = (uint8_t)(((b[k / 2] >> (4 * (k % 2))) & 15) * 17);
-                    else
-                        xbDxt5Alpha(b, al);
-                    for (k = 0; k < 16; k++)
-                        px[k * 4 + 3] = al[k];
-                }
-                for (k = 0; k < 16; k++) {
-                    int ox = x * 4 + (k & 3), oy = y * 4 + (k >> 2);
-                    if (ox < w && oy < h)
-                        memcpy(rgba + ((size_t)oy * w + ox) * 4, px + k * 4, 4);
-                }
-            }
-    } else
-        goto fail;
-    free(raw);
-    free(t);
-    return rgba;
-fail:
-    free(raw);
-    free(t);
-    free(rgba);
-    return NULL;
-}
 
 /* orient: transform of the XBLA image giving the N64 image -- bit2 transpose
  * first, then bit0 flip vertical, bit1 flip horizontal. Returns a new image
@@ -469,6 +159,20 @@ done:
 static char g_added[300];   /* chosen added-content dir */
 static char g_files[700];   /* <dump>/files */
 
+static int  g_initRan;              /* xblaInit() has searched for the dump */
+static int  cfgXblaHd = 1;          /* Mod.XblaHd: HD level + props when a dump is found */
+static int  cfgXblaChars = 0;       /* Mod.XblaChars: HD characters (D944-D949), off until seen by eye */
+static int  cfgXblaGuns = 1;        /* Mod.XblaGuns: HD first-person guns (D1002), with the HD setting */
+static char cfgXblaDump[512];       /* Mod.XblaDump: dump folder; empty = added-content/ */
+
+PD_CONSTRUCTOR static void xblaConfigInit(void)
+{
+    configRegisterInt("Mod.XblaHd", &cfgXblaHd, 0, 1);
+    configRegisterInt("Mod.XblaChars", &cfgXblaChars, 0, 1);
+    configRegisterInt("Mod.XblaGuns", &cfgXblaGuns, 0, 1);
+    configRegisterString("Mod.XblaDump", cfgXblaDump, sizeof(cfgXblaDump));
+}
+
 static int isDir(const char *p)
 {
     struct stat st;
@@ -494,6 +198,11 @@ static int dumpAt(const char *base)
     return 0;
 }
 
+/* E1: .7z archives met while searching, to be looked into when no folder holds the dump */
+#define XB_MAXARCHIVES 8
+static char g_archive7z[XB_MAXARCHIVES][760];
+static int g_nArchive7z;
+
 /* Search base and up to two directory levels below it. */
 static int findDump(const char *base, int depth, int *archives)
 {
@@ -510,11 +219,13 @@ static int findDump(const char *base, int depth, int *archives)
         if (fn[0] == '.')
             continue;
         dot = strrchr(fn, '.');
+        snprintf(sub, sizeof(sub), "%s/%s", base, fn);
         if (dot && (!strcmp(dot, ".7z") || !strcmp(dot, ".zip") || !strcmp(dot, ".rar") || !strcmp(dot, ".gz")))
             (*archives)++;
+        if (dot && !strcmp(dot, ".7z") && g_nArchive7z < XB_MAXARCHIVES)   /* E1: looked into once the folders fail */
+            snprintf(g_archive7z[g_nArchive7z++], sizeof(g_archive7z[0]), "%s", sub);
         if (depth >= 2)
             continue;
-        snprintf(sub, sizeof(sub), "%s/%s", base, fn);
         if (isDir(sub) && findDump(sub, depth + 1, archives)) {
             closedir(d);
             return 1;
@@ -552,7 +263,9 @@ static void writeReadme(const char *dir)
           "Then set Video.TexturePack = xbla in ge007.ini and start the game. The first start\r\n"
           "converts the textures into mods\\xbla\\textures (a few seconds); later starts reuse\r\n"
           "that cache until the files change. Nothing is uploaded or shipped, and nothing\r\n"
-          "happens at all unless you select the xbla pack.\r\n", f);
+          "happens at all unless you select the xbla pack.\r\n\r\n"
+          "The HD levels and objects (Options > Video > XBLA HD level, on by default) use the\r\n"
+          "same folder; Mod.XblaDump in ge007.ini can point at a dump somewhere else.\r\n", f);
     fclose(f);
 }
 
@@ -626,7 +339,7 @@ static void convertPath(int pi, int r0, int r1, struct XbStats *st)
     uint32_t i, pool = 0xffffffffu;
 
     snprintf(p, sizeof(p), "%s/new/%s/default.bin", g_files, xblaMapPaths[pi]);
-    if (!caffOpen(&c, p)) {
+    if (!xbcaffOpen(&c, p)) {
         FILE *f = fopen(p, "rb");
         if (f) {
             fclose(f);
@@ -637,16 +350,16 @@ static void convertPath(int pi, int r0, int r1, struct XbStats *st)
     }
     texFile = (uint32_t *)malloc((c.nf ? c.nf : 1) * sizeof(uint32_t));
     if (!texFile) {
-        caffFree(&c);
+        xbcaffFree(&c);
         st->badcaff += r1 - r0;
         return;
     }
     for (i = 0; i < c.nf; i++) {
         const uint8_t *b;
         size_t bl;
-        if (!strcmp(caffSectName(&c, i), ".gpu"))
+        if (!strcmp(xbcaffSectName(&c, i), ".gpu"))
             pool = i;
-        if (c.files[i].size == 112 && (b = caffBlob(&c, i, &bl)) != NULL && bl == 112 && !memcmp(b, "texture\0", 8))
+        if (c.files[i].size == 112 && (b = xbcaffBlob(&c, i, &bl)) != NULL && bl == 112 && !memcmp(b, "texture\0", 8))
             texFile[ntex++] = i;
     }
     for (r = r0; r < r1; r++) {
@@ -660,8 +373,8 @@ static void convertPath(int pi, int r0, int r1, struct XbStats *st)
         char fn[400], anm[24];
         if (row->ord >= ntex) { st->noord++; continue; }
         fi = texFile[row->ord];
-        h = caffBlob(&c, fi, &hl);
-        nm = caffName(&c, c.files[fi].name);
+        h = xbcaffBlob(&c, fi, &hl);
+        nm = xbcaffName(&c, c.files[fi].name);
         /* nameless pool entries: the tools label them "asset<name index>" (x360tex.read_textures) */
         if (!nm) {
             snprintf(anm, sizeof(anm), "asset%u", (unsigned)c.files[fi].name);
@@ -682,13 +395,13 @@ static void convertPath(int pi, int r0, int r1, struct XbStats *st)
         mips = h[0x30];
         swap = h[0x1a] & 1;
         for (j = fi + 1; j < c.nf && j <= fi + 2; j++)
-            if (c.files[j].name == c.files[fi].name && !strcmp(caffSectName(&c, j), ".gpu")) {
-                gpu = caffBlob(&c, j, &gl);
+            if (c.files[j].name == c.files[fi].name && !strcmp(xbcaffSectName(&c, j), ".gpu")) {
+                gpu = xbcaffBlob(&c, j, &gl);
                 break;
             }
         if (!gpu && pool != 0xffffffffu) {
             size_t pl;
-            const uint8_t *pg = caffBlob(&c, pool, &pl);
+            const uint8_t *pg = xbcaffBlob(&c, pool, &pl);
             start = ((uint32_t)h[0x28] << 24) | (h[0x29] << 16) | (h[0x2a] << 8) | h[0x2b];
             end = ((uint32_t)h[0x2c] << 24) | (h[0x2d] << 16) | (h[0x2e] << 8) | h[0x2f];
             if (pg && end > start && end <= pl) {
@@ -701,7 +414,7 @@ static void convertPath(int pi, int r0, int r1, struct XbStats *st)
         if ((long)w * hh <= (long)row->n64w * row->n64h) { st->notlarger++; continue; }
         if (w < 1 || hh < 1 || w > XB_MAXDIM || hh > XB_MAXDIM) { st->baddim++; continue; }
         if (fmt != XB_FMT_8888 && fmt != XB_FMT_DXT1 && fmt != XB_FMT_DXT3 && fmt != XB_FMT_DXT5) { st->badfmt++; continue; }
-        img = xbDecode(gpu, gl, fmt, w, hh, swap, mips);
+        img = xbtexDecode(gpu, gl, fmt, w, hh, swap, mips);
         if (!img) { st->badfmt++; continue; }
         out = xbOrient(img, w, hh, row->orient, &ow, &oh);
         free(img);
@@ -716,31 +429,109 @@ static void convertPath(int pi, int r0, int r1, struct XbStats *st)
         free(out);
     }
     free(texFile);
-    caffFree(&c);
+    xbcaffFree(&c);
+}
+
+/* E1: the part of the release the HD layer and the importer read - files/new and files/original (not the hit
+ * files), and default.xex, whose environment table the release fog reads. */
+static int wantEntry(const char *name, void *arg)
+{
+    char lower[600];
+    size_t i;
+    (void)arg;
+    for (i = 0; name[i] && i + 1 < sizeof(lower); i++)
+        lower[i] = name[i] == '\\' ? '/' : (name[i] >= 'A' && name[i] <= 'Z' ? (char)(name[i] + 32) : name[i]);
+    lower[i] = 0;
+    if (strstr(lower, "_hits/"))
+        return 0;
+    return strstr(lower, "files/new/") != NULL || strstr(lower, "files/original/") != NULL || strstr(lower, "default.xex") != NULL;
+}
+
+/* E1 (Dab gebean.c:1856-1930, the same shape): unpack the release's .7z once into data/xbla-cache/<name>/ and find the
+ * dump there, so every loader reads the ordinary folder it always did. A marker stamped with the archive's size and
+ * time says the cache is current; a changed archive unpacks again. The first start reads the whole archive (it is one
+ * solid block, decoded in order; minutes for the 740MB release), later starts do not touch it. */
+static int unpackAndFind(const char *archive)
+{
+    char cache[420], marker[460], want[160], have[160], name[200];
+    const char *base = strrchr(archive, '/'), *bs = strrchr(archive, '\\'), *dot;
+    struct stat st;
+    FILE *f;
+    int dummy = 0, written;
+    clock_t t0;
+
+    if (bs && (!base || bs > base))
+        base = bs;
+    base = base ? base + 1 : archive;
+    snprintf(name, sizeof(name), "%s", base);
+    dot = strrchr(name, '.');
+    if (dot)
+        name[dot - name] = 0;
+    if (stat(archive, &st) != 0)
+        return 0;
+    snprintf(cache, sizeof(cache), "data/xbla-cache/%s", name);
+    snprintf(marker, sizeof(marker), "%s/.unpacked", cache);
+    snprintf(want, sizeof(want), "xbla-unpack 1 size=%lld mtime=%lld", (long long)st.st_size, (long long)st.st_mtime);
+    have[0] = 0;
+    f = fopen(marker, "rb");
+    if (f) {
+        size_t n = fread(have, 1, sizeof(have) - 1, f);
+        have[n] = 0;
+        fclose(f);
+        while (n && (have[n - 1] == '\n' || have[n - 1] == '\r'))
+            have[--n] = 0;
+    }
+    if (!strcmp(have, want) && findDump(cache, 0, &dummy)) {
+        sysLogPrintf(LOG_INFO, "xbla: '%s' already unpacked in '%s'", archive, cache);
+        return 1;
+    }
+    sysLogPrintf(LOG_INFO, "xbla: unpacking '%s' into '%s' (first start only; the archive is read once, in order)", archive, cache);
+    remove(marker);
+    t0 = clock();
+    written = xblaArchiveExtractMatching(archive, cache, wantEntry, NULL);
+    if (written <= 0) {
+        sysLogPrintf(LOG_WARNING, "xbla: could not unpack '%s' (%d files written)", archive, written);
+        return 0;
+    }
+    sysLogPrintf(LOG_INFO, "xbla: unpacked %d files from '%s' in %d s", written, archive, (int)((clock() - t0) / CLOCKS_PER_SEC));
+    f = fopen(marker, "wb");
+    if (f) {
+        fprintf(f, "%s\n", want);
+        fclose(f);
+    }
+    dummy = 0;
+    return findDump(cache, 0, &dummy);
 }
 
 void xblaInit(void)
 {
     struct PackProbe pp;
-    int archives = 0, found = 0, missing = 0;
+    int archives = 0, found = 0, missing = 0, importer, ai;
     uint64_t sig;
     char want[160], have[160];
     FILE *f;
 
+    g_initRan = 1;
     pp.val[0] = 0;
     configForEachOption(probeCb, &pp);
 
     /* Experimental (parked 2026-10-13): nothing happens, not even the
-     * added-content/ folder, unless the ini selects the xbla pack. */
-    if (strcmp(pp.val, XB_PACK) != 0) {
+     * added-content/ folder, unless the ini selects the xbla pack or the HD
+     * layer (D997: the HD layer needs the dump search too; the early return
+     * left Mod.XblaDump unread, so only GE_XBLADUMP found a dump). */
+    importer = strcmp(pp.val, XB_PACK) == 0;
+    if (!importer && !cfgXblaHd && !cfgXblaChars) {
         sysLogPrintf(LOG_INFO, "xbla: experimental importer off (Video.TexturePack=xbla in the ini turns it on)");
         return;
     }
 
     /* added-content/ beside the exe (the working dir); data/ as the fallback
-     * when that is not writable. */
+     * when that is not writable. The HD layer alone only searches them. */
     snprintf(g_added, sizeof(g_added), "%s", XB_ADDED);
-    if (!ensureDir(g_added)) {
+    if (!importer) {
+        if (!isDir(g_added))
+            snprintf(g_added, sizeof(g_added), "data/%s", XB_ADDED);
+    } else if (!ensureDir(g_added)) {
         snprintf(g_added, sizeof(g_added), "data/%s", XB_ADDED);
         if (!ensureDir(g_added)) {
             sysLogPrintf(LOG_WARNING, "xbla: cannot create '%s'; importer off", XB_ADDED);
@@ -748,19 +539,37 @@ void xblaInit(void)
         }
         sysLogPrintf(LOG_INFO, "xbla: using fallback folder '%s'", g_added);
     }
-    writeReadme(g_added);
+    if (importer)
+        writeReadme(g_added);
 
-    found = findDump(g_added, 0, &archives);
+    /* Mod.XblaDump names the folder outright (the Bean folder or its files/);
+     * a wrong path falls back to the added-content/ search. */
+    if (cfgXblaDump[0] && xblaArchiveIsSupported(cfgXblaDump))   /* E1: the release's .7z itself */
+        found = unpackAndFind(cfgXblaDump);
+    else if (cfgXblaDump[0]) {
+        found = dumpAt(cfgXblaDump);
+        if (!found)
+            sysLogPrintf(LOG_WARNING, "xbla: Mod.XblaDump '%s' holds no files/new + files/original; searching '%s'",
+                         cfgXblaDump, g_added);
+    }
+    if (!found)
+        found = findDump(g_added, 0, &archives);
+    for (ai = 0; !found && ai < g_nArchive7z; ai++)   /* E1: an archive that holds the release */
+        if (xblaArchiveFindEntry(g_archive7z[ai], "files/new/char/"))
+            found = unpackAndFind(g_archive7z[ai]);
     if (!found) {
         if (!strcmp(pp.val, XB_PACK))
             sysLogPrintf(LOG_WARNING, "xbla: Video.TexturePack=xbla but no XBLA dump (files/new + files/original) found in '%s'%s",
                          g_added, archives ? "; archives found there must be unpacked first" : "");
         else if (archives)
-            sysLogPrintf(LOG_INFO, "xbla: archive(s) in '%s' are not read; unpack them first", g_added);
+            sysLogPrintf(LOG_INFO, "xbla: archive(s) in '%s' hold no GoldenEye release (.zip / .rar are not read; unpack them first)", g_added);
+        else
+            sysLogPrintf(LOG_INFO, "xbla: no XBLA dump in '%s'%s%s%s (Mod.XblaDump names one elsewhere)", g_added,
+                         cfgXblaDump[0] ? "; Mod.XblaDump '" : "", cfgXblaDump, cfgXblaDump[0] ? "' neither" : "");
         return;
     }
     if (strcmp(pp.val, XB_PACK) != 0) {
-        sysLogPrintf(LOG_INFO, "xbla: dump found at '%s'; set Video.TexturePack=xbla to use it", g_files);
+        sysLogPrintf(LOG_INFO, "xbla: dump found at '%s' (texture importer off: Video.TexturePack=xbla turns it on)", g_files);
         return;
     }
 
@@ -813,4 +622,76 @@ void xblaInit(void)
                      st.nofile, st.badcaff, st.noord, st.badhash, st.nodata, st.badfmt, st.baddim, st.werr, st.notlarger,
                      (int)((clock() - t0) * 1000 / CLOCKS_PER_SEC), XB_OUT);
     }
+}
+
+/* Root of the player's XBLA dump ("<dump>/files") once xblaInit() found one,
+ * else NULL. GE_XBLADUMP=<dir> overrides (tests). Shared by the HD props. */
+const char *xblaDumpFiles(void)
+{
+    const char *e = getenv("GE_XBLADUMP");
+    if (e && *e)
+        return e;
+    return g_files[0] ? g_files : NULL;
+}
+
+/* -1 when the variable is unset or empty, else 0 for "0" and 1 otherwise. */
+static int envForce(const char *name)
+{
+    const char *e = getenv(name);
+    return (e && *e) ? (*e != '0') : -1;
+}
+
+int xblaHdOn(void)
+{
+    static int on = -1;
+    if (on < 0 && !g_initRan) {
+        sysLogPrintf(LOG_WARNING, "xbla: xblaHdOn() asked before xblaInit(); answering off, not cached");
+        return 0;
+    }
+    if (on < 0) {
+        const char *d = xblaDumpFiles();
+        on = cfgXblaHd && d != NULL;
+        sysLogPrintf(LOG_INFO, "xbla: HD level + props %s (Mod.XblaHd = %d, dump %s%s%s)", on ? "on" : "off",
+                     cfgXblaHd, d ? "'" : "not found", d ? d : "", d ? "'" : "");
+    }
+    return on;
+}
+
+/* D949: HD characters - Mod.XblaChars with the HD setting on and a dump;
+ * GE_XBCHARS overrides */
+int xblaHdCharsWanted(void)
+{
+    const int f = envForce("GE_XBCHARS");
+    return (f >= 0 ? f : (cfgXblaChars && xblaHdOn())) && xblaDumpFiles() != NULL;
+}
+
+/* D1002: HD first-person guns - Mod.XblaGuns with the HD setting on and a
+ * dump; GE_XBGUNS overrides */
+int xblaHdGunsWanted(void)
+{
+    const int f = envForce("GE_XBGUNS");
+    return (f >= 0 ? f : (cfgXblaGuns && xblaHdOn())) && xblaDumpFiles() != NULL;
+}
+
+int xblaHdRoomsWanted(void)
+{
+    static int logged;
+    const int f = envForce("GE_XBROOMS");
+    if (!(f >= 0 ? f : xblaHdOn()) || !xblaDumpFiles())
+        return 0;
+    /* The runtime rooms need the big layout's stage bank (portBigDram, set
+     * at boot); without it the stock rooms draw. */
+    if (!portBigDram()) {
+        if (!logged++)
+            sysLogPrintf(LOG_WARNING, "xbla: HD level needs the big memory layout (restart with the setting on, "
+                         "or unset GE_BIGDRAM=0); stock rooms drawn");
+        return 0;
+    }
+    return 1;
+}
+
+int xblaHdPropsWanted(void)
+{
+    const int f = envForce("GE_XBPROPS");
+    return (f >= 0 ? f : xblaHdOn()) && xblaDumpFiles() != NULL;
 }

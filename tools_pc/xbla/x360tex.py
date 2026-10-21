@@ -135,4 +135,7 @@ def read_textures(c):
             if end > off and end <= len(pg):
                 gpu = pg[off:end]
         nm = (c.names[a] if a < len(c.names) else 'asset%d' % a).replace('\\', '/').split('/')[-1]
-        yield dict(index=i, name=nm, fmt=fmt, swap=h[0x1a] & 1, w=w, h=hh, mips=mips, gpu=gpu)
+        # D934: Dab's caffAssetName - asset ids are 1-based (entry a - 1); `name`
+        # (entry a, the next asset's) stays for the texture-map name guard
+        an = c.names[a - 1].replace('\\', '/').split('/')[-1] if 0 < a <= len(c.names) else ''
+        yield dict(index=i, name=nm, aname=an, fmt=fmt, swap=h[0x1a] & 1, w=w, h=hh, mips=mips, gpu=gpu)

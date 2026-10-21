@@ -344,6 +344,94 @@ verified, each with an artifact path; (3) what is owed and by whom
 (maintainer-only hardware vs. an agent); (4) next steps in order. A reviewer
 should be able to resume without re-running anything.
 
+## 9. The orchestrator's dispatch loop (multi-lane on a shared local model)
+
+From the 2026-10-20 session (mod-setup-fuzz + netplay P0 lanes, both on the
+same local 27B backend):
+
+- **A lane's throughput is bounded by the shared backend, not by its budget.**
+  N lanes plus the orchestrator session all serialize on one inference
+  server. "No activity for 60s" is not a stall by itself — read the
+  transcript first (a build-reading turn on a local 27B takes minutes).
+  Intervene on *patterns*: two-plus turns on the same dead end, a fix aimed
+  at an environment symptom (phantom rc), or a refuted premise that hasn't
+  been acted on yet.
+- **Verify the evidence, not the verdict.** A lane's FAIL/PASS line is only
+  as good as its command pipe. 2026-10-20: a three-region sweep reported
+  FAIL ×3 on every file, but the log line before each verdict was
+  `bash: /tmp/sweepcmd.txt: No such file or directory` — a broken harness,
+  not the compiler. The steer that landed it: run the compiler directly,
+  read its actual output, and never edit source on a verdict from a harness
+  whose command delivery failed. Same class: silent rc≠0 from gcc via a
+  Python subprocess (the msys→native boundary kills cc1; gcc from an agent
+  shell must go through a `.ps1` file) — the verdict is evidence about the
+  *pipe*, not the code.
+- **A steer's value = facts the child cannot derive.** A local model spends
+  turns per fact. One steer carrying (a) a corrected premise, (b) a trimmed
+  gate with its rationale, (c) an environment fact (stale-binary tell, PATH,
+  data junction), or (d) a pre-answered design point is worth ten of its
+  turns. A steer that only says hurry is worth negative: it burns a
+  shared-backend turn and buys nothing.
+- **Gate-trim with rationale, not gate removal.** Each ritual exists to
+  catch a named failure class (region-conditional breakage in touched files;
+  faithful-build runtime drift). When a full build buys nothing against that
+  class (the file in question doesn't compile there; the option is off in
+  the faithful source set), replace it with the *proof the class cannot
+  occur* (syntax sweep of touched files + proof the excluded sources are not
+  compiled + an additive diff) and keep the one runtime gate (golden
+  frames). Say the trim in the steer so the lane's report cites the trimmed
+  gate, not the old one.
+- **Interleave docs during builds.** The longest wait is the build; a lane
+  (or the orchestrator) that sits on a 5-minute build while a 5-minute doc
+  task (findings entry, NOTICE, provenance block) waits pays the backend tax
+  twice.
+- **Integration = re-verification of the claim, not trust of the report.**
+  Run the cheap half of each headline number yourself (the selftest env-var
+  run, index `--check`s, `git status` for scope, the exe mtime + relink
+  evidence against the stale-binary tell). The 2026-10-20 merge gated on the
+  lead re-running the selftest (122/0 confirmed) and a pal relink before
+  `git merge`.
+- **Merge discipline on diverged doc files.** A lane that branched before a
+  doc commit merge-conflicts on it (2026-10-20: the lane's findings.md
+  predated the D1054 entry). Resolution is "keep both" hunk by hunk: the
+  branch's updated block plus the newer main-only entry — then grep the
+  newer entry's heading to confirm it survived, and re-run the index
+  `--check`. A lane's "index is stale" is often worktree lag; re-verify on
+  main before chasing it.
+- **High thinking on the local model can overthink — wrangle it.** (maintainer note,
+  2026-10-21) At `thinking: high` the 27B backend can sit inside a single
+  thinking block for many minutes, and occasionally loop. "Active but
+  long-running" is not by itself a stall — read the transcript first. When
+  a turn shows no tool activity and the tail shows no forward progress, or
+  the same reasoning repeats across two-plus turns, steer with an ACTION,
+  not more context: "stop planning — make the one concrete edit / run the
+  one command now". A steer that adds design material to an overthinker
+  feeds the loop; a steer that demands the next physical step breaks it.
+- **Steer forceful, not polite.** (maintainer note, 2026-10-21) Short and
+  imperative; no "please", no rationale paragraphs the child can re-deliberate
+  about. A courteous steer is absorbed as one more piece of context and
+  re-weighed; a direct order ("stop reading; make the first edit now")
+  changes behavior within the turn. Rationale goes in ONE clause, if at all —
+  the force is the point.
+- **Watch long lanes on a timer, not on hope.** A long async lane on the
+shared backend gets a recurring check-in schedule (2026-10-21: the co-op P1
+lane ran a 20-minute `schedule.create` tick: a fast read-only `scout` tails
+the run's `status.json` + `output-0.log` and returns a 5-line verdict —
+state, last activity, trend: forward / same-dead-end / long-thinking / stalled /
+terminal). Act on the TREND line, not the elapsed clock: steer per the
+overthink rule above when the trend says so, and delete the schedule the
+moment the lane reports terminal.
+- **One golden at a time per box, GPU idle, serial.** Never run a
+  golden-frame verification concurrent with another lane's build/golden —
+  wall-clock drift contaminates both. Batch a set of owed golden gates into
+  one run after the last lane merges.
+- **Wrap-up leaves no uncommitted lane.** The session ends only when every
+  dispatched lane is merged or written up at expiry; a run handed to the
+  next session with uncommitted work becomes archaeology. HANDOFF's first
+  line (branch/tip/worktree) plus a per-lane "integration steps" block
+  (review points, gate evidence, provenance to verify byte-for-byte) is the
+  handoff contract.
+
 ## Investigation-brief template
 
 ```

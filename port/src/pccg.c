@@ -204,6 +204,10 @@ void pccgPatchTable(void)
     hit = 0;
     for (i = 0; i < s_rowCount; i++) {
         const struct pccgRow *r = &s_rows[i];
+        if (!strncmp(r->name, "xbla-", 5)) { /* not a bg/stan file: pccgFindBlob() */
+            hit++;
+            continue;
+        }
         for (t = 1; t < file_entry_max; t++) {
             if (file_resource_table[t].filename &&
                 strcmp(file_resource_table[t].filename, r->name) == 0) {
@@ -232,4 +236,22 @@ uint32_t pccgTotalSize(void)
 uintptr_t pccgSidecarBase(void)
 {
     return s_loaded ? (uintptr_t)s_base : 0;
+}
+
+/* A named raw blob in the sidecar image (rows that are not bg/stan files,
+ * e.g. "xbla-backdrop-33"), or NULL. */
+const void *pccgFindBlob(const char *name, uint32_t *size)
+{
+    int i;
+
+    if (!s_loaded)
+        return NULL;
+    for (i = 0; i < s_rowCount; i++) {
+        if (!strcmp(s_rows[i].name, name)) {
+            if (size)
+                *size = s_rows[i].size;
+            return (const void *)(s_base + s_rows[i].offset);
+        }
+    }
+    return NULL;
 }

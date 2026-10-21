@@ -37,6 +37,11 @@
 #include "mixer.h"
 #include "crash.h"
 #include "thread_config.h"
+#include "moddrop.h"   /* D1046: a mod dropped on the exe */
+#include "modvalidate.h" /* D1050: GE_MODVALIDATE_SELFTEST */
+#ifdef GE_ONLINE
+#include "net/net.h" /* D1055: GE_NETPROBE netplay probe */
+#endif
 #include "game/language.h" /* D295/M-148: JPN glyph-cache types + j_text_trigger */
 
 /* Defined in the game (src/init.c). The port calls into the real game entry. */
@@ -230,8 +235,13 @@ int main(int argc, char **argv)
      *     Must run before romdataInit() so the cart-base reservation sizes
      *     the mod ROM region in; with no flag every rommod* call is a no-op. */
     /* M2 step B: a patch or full mod ROM dropped into a mods root is
-     *     imported first, so it can be selected on this same launch. */
+     *     imported first, so it can be selected on this same launch.
+     * D1046: a bare file/folder path argument (a drop on the exe or a
+     *     shortcut) is copied into the mods root first, so this same scan
+     *     imports it; it is not selected (the player picks it in F10). */
+    moddropBootArgs(argc, argv);
     rommodImportPending();
+    moddropBootReport();
     /* M3: a mod stamped for another region is not refused yet. romdataInit()
      * hands a wrong-region exe off to the right one (D978), which then loads
      * the mod; only if this exe keeps running is the mismatch real. */
@@ -269,6 +279,33 @@ int main(int argc, char **argv)
                     "see the earlier log lines for the cause");
         return 1;
     }
+
+    /* D1050: GE_MODVALIDATE_SELFTEST=1 validates every vanilla file of each
+     * content-validator class (text banks first) against the now-mapped
+     * base ROM, logs the pass/fail counts, and quits -- proof that a
+     * vanilla-identical bank never trips modvalidateTextBank() before a
+     * mod's bank is ever checked against it. Read once; inert otherwise. */
+    if (getenv("GE_MODVALIDATE_SELFTEST")) {
+        int fails = modvalidateSelftest();
+        sysLogPrintf(LOG_INFO, "modvalidate: selftest exiting (rc %d)", fails ? 1 : 0);
+        return fails ? 1 : 0;
+    }
+
+    /* D1055: GE_NETPROBE=loopback|badpacket runs the co-op net skeleton
+     * probe before SDL/GL init (ENet is pure C): an in-process host +
+     * client on 127.0.0.1 exercise the presence query and the ROM-
+     * identity connect handshake (loopback: accept on a matching identity,
+     * refuse with a reason on a corrupted sha256; badpacket: a truncated
+     * handshake must be logged + refused and the process must live). rc 0
+     * on gate success. GE_ONLINE off => this block is absent and the
+     * faithful build references no net symbol (gate d). */
+#ifdef GE_ONLINE
+    if (getenv("GE_NETPROBE")) {
+        int rc = netprobeRun(getenv("GE_NETPROBE"));
+        sysLogPrintf(LOG_INFO, "netprobe: probe exiting (rc %d)", rc);
+        return rc;
+    }
+#endif
 
     /* M3: still here, so no region hand-off happened: the mismatch is real. */
     if (modRegionDeferred == 1) {

@@ -277,6 +277,18 @@ static void portPostVIEvent(void);
 static void portServiceTimers(void);
 static uint64_t portNextTimerUs(void);
 
+/* The XBLA HD stage build (xblalevelgame.c) can run longer than the 8 s frame
+ * window on a big stage (Frigate). While it runs the check below stands down,
+ * for at most PORT_LOAD_HOLD_MAX_US so a real hang still reports. */
+#define PORT_LOAD_HOLD_MAX_US 120000000ull
+static volatile uint64_t g_loadHoldSinceUs = 0;
+
+void portHeartbeatLoadHold(int on)
+{
+    g_loadHoldSinceUs = on ? sysGetMicroseconds() : 0;
+    if (!on) g_lastFrameUs = sysGetMicroseconds();
+}
+
 static void portHeartbeatCheck(void)
 {
     /* A real hang is a permanent stall; transient >3 s gaps are normal on a
@@ -285,6 +297,7 @@ static void portHeartbeatCheck(void)
      * dumps. Use a longer window and stop after a few reports. */
     static int fired = 0;
     uint64_t now = sysGetMicroseconds();
+    if (g_loadHoldSinceUs && now - g_loadHoldSinceUs < PORT_LOAD_HOLD_MAX_US) return;
     if (fired < 3 && now - g_lastFrameUs > 8000000 && now - g_lastHeartbeatUs > 5000000) {
         fired++;
         g_lastHeartbeatUs = now;
@@ -963,7 +976,7 @@ static int dramHostAddrValid(uintptr_t addr, u32 size)
 {
     static const uintptr_t bases[2] = { PORT_DRAM_V1_BASE, PORT_DRAM_K0_BASE };   /* portaddr.h */
     for (int i = 0; i < 2; i++) {
-        if (addr >= bases[i] && addr + size <= bases[i] + 0x00800000UL)
+        if (addr >= bases[i] && addr + size <= bases[i] + PORT_DRAM_SIZE)
             return 1;
     }
     /* Any other host-committed region is a legitimate DMA target: .bss/.data
@@ -994,6 +1007,11 @@ static void piServiceDma(s32 direction, u32 srcPA, void *dstVA, u32 size)
     if (size == 0)
         return;
     if (direction == OS_READ) {
+        /* D1045: rzdecomp bounds the inflate of a mod file by its in-place
+         * buffer; forget the previous read until this one has landed. */
+        extern void rzNoteDma(void *dst, u32 size, int isModFile);
+        extern int rommodServesCartAddr(unsigned int srcPA);
+        rzNoteDma(NULL, 0, 0);
         /* Mod-loader M1 (C3' R3): audio-band reads at baked vanilla
          * addresses redirect into the mod ROM copy (no-op without a mod). */
         {
@@ -1002,7 +1020,9 @@ static void piServiceDma(s32 direction, u32 srcPA, void *dstVA, u32 size)
             if (remap)
                 srcPA = remap;
         }
-        if (!romdataCartAddrValid(srcPA, size)) {
+        /* D1045: an end past 4 GiB would wrap the u32 range check below. */
+        if (!romdataCartAddrValid(srcPA, size) ||
+                (unsigned long long)srcPA + size > 0xFFFFFFFFull) {
             sysLogPrintf(LOG_WARNING,
                          "osPiStartDma: ROM read out of range "
                          "(src=0x%08X size=0x%X); skipped",
@@ -1101,6 +1121,7 @@ static void piServiceDma(s32 direction, u32 srcPA, void *dstVA, u32 size)
                           "(src=0x%08X)", dstVA, size, srcPA);
         }
         memcpy(dstVA, portN64ToHost(srcPA), size);
+        rzNoteDma(dstVA, size, rommodServesCartAddr(srcPA));
         /* Mod-loader M1 (D412b): D411/D412 catch bad-texnum DMAs by SIZE,
          * but a garbage this/next pair can also produce a TINY size (e.g.
          * GF64 texnum 3619: offsets 0xa/0x3 -> size 0x10) that copies real
@@ -1121,9 +1142,13 @@ static void piServiceDma(s32 direction, u32 srcPA, void *dstVA, u32 size)
          * w*h capped at 0x2000 by texInflateNonZlib before the switch), so
          * anything that passes here decodes to junk pixels, not a hang. */
         {
-            extern unsigned int rommodTotalSize(void);
+            /* D1042: only a mod that ships its own texture table can produce a
+             * garbage texnum; a files-only mod keeps vanilla's table, and this
+             * heuristic rejects some real vanilla textures (it zero-filled the
+             * font and level textures under such a mod). */
+            extern unsigned int rommodTextureCount(void);
             extern u8 _imagesSegmentRomStart, _imagesSegmentRomEnd;
-            if (rommodTotalSize() != 0 && size <= 0xFC8 &&
+            if (rommodTextureCount() != 0 && size <= 0xFC8 &&
                 srcPA >= (unsigned int)(uintptr_t)&_imagesSegmentRomStart &&
                 srcPA <  (unsigned int)(uintptr_t)&_imagesSegmentRomEnd) {
                 const u8 *buf = (const u8 *)dstVA;

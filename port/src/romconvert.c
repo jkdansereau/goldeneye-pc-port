@@ -112,7 +112,7 @@ static int rcQuoteArg(char *cmd, size_t cap, size_t *n, const char *arg)
  * Every argument is quoted per the CommandLineToArgvW rules and joined
  * with single spaces (identical to the pre-generalisation call line).
  * Returns the exit code, or -1 if it could not be started. */
-static int rcSpawn(const char *const *argv)
+static int rcSpawn(const char *const *argv, int background)
 {
     char cmd[4096];
     size_t n = 0;
@@ -140,7 +140,10 @@ static int rcSpawn(const char *const *argv)
     memset(&si, 0, sizeof(si));
     si.cb = sizeof(si);
     memset(&pi, 0, sizeof(pi));
-    if (CreateProcessW(NULL, wcmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi)) {
+    /* D1046: a background import gets no console window (the game is a GUI
+     * exe, so a console child would otherwise open a new one). */
+    DWORD flags = background ? CREATE_NO_WINDOW : 0;
+    if (CreateProcessW(NULL, wcmd, NULL, NULL, FALSE, flags, NULL, NULL, &si, &pi)) {
         WaitForSingleObject(pi.hProcess, INFINITE);
         DWORD code = 0;
         GetExitCodeProcess(pi.hProcess, &code);
@@ -152,8 +155,9 @@ static int rcSpawn(const char *const *argv)
     return rc;
 }
 #else
-static int rcSpawn(const char *const *argv)
+static int rcSpawn(const char *const *argv, int background)
 {
+    (void)background;   /* no window to suppress on POSIX */
     pid_t pid = fork();
     if (pid < 0)
         return -1;
@@ -182,7 +186,7 @@ static int rcSpawn(const char *const *argv)
 static int rcRunConverter(const char *exePath, const char *rom, const char *out)
 {
     const char *argv[6] = { exePath, "--rom", rom, "--out", out, NULL };
-    return rcSpawn(argv);
+    return rcSpawn(argv, 0);
 }
 
 /* Converter candidates: bundled under <exedir>/prepare-assets/ (the
@@ -249,7 +253,7 @@ static int rcFindConverter(char *out, size_t n)
  * started. */
 int romConvertImportMod(const char *baseRomPath, const char *modRomPath,
                         const char *name, const char *modsRoot,
-                        const char *sourceName)
+                        const char *sourceName, int background)
 {
     char convPath[1024] = "";
     if (!rcFindConverter(convPath, sizeof(convPath))) {
@@ -272,7 +276,7 @@ int romConvertImportMod(const char *baseRomPath, const char *modRomPath,
     }
     sysLogPrintf(LOG_INFO, "romconvert: importing mod '%s' via %s",
                  name, convPath);
-    int code = rcSpawn(argv);
+    int code = rcSpawn(argv, background);
     if (code != 0)
         sysLogPrintf(LOG_ERROR,
             "romconvert: ge007-convert --mod-import '%s' exited with code %d — "

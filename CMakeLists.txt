@@ -300,6 +300,26 @@ if(PORT_ADDR_STRICT)
   add_definitions(-DPORT_ADDR_STRICT=1)
   message(STATUS "PORT_ADDR_STRICT enabled: N64->host conversions are validated at runtime")
 endif()
+# D1055: co-op netplay layer (phase P0). Default OFF: the faithful build
+# compiles nothing from port/src/net/ or port/external/enet/ and references
+# no net symbol (the GE_NETPROBE hook in port/src/main.c is #ifdef'd, and
+# port/src/net/ is excluded from the port glob below). Enable with
+# -DGE_ONLINE=ON or GE_ONLINE=1 in the environment (the GE_HIGHARENA_BASE
+# env pattern — build-pc.sh only passes ROMID to cmake).
+option(GE_ONLINE "Compile the co-op netplay layer (ENet; port/src/net)" OFF)
+# NOTE: the environment value must be read through the quoted $ENV{} form --
+# the unquoted ENV{} operand of if() is not expanded by CMake 4.x (verified
+# 2026-10-20 against cmake 4.4.2: STREQUAL/MATCHES compared against the
+# literal text). DEFINED ENV{} is the exception (still special-cased).
+if(NOT GE_ONLINE AND DEFINED ENV{GE_ONLINE})
+  if("$ENV{GE_ONLINE}" MATCHES "^(1|on|ON|yes|YES|true|TRUE)$")
+    set(GE_ONLINE ON)
+  endif()
+endif()
+if(GE_ONLINE)
+  add_definitions(-DGE_ONLINE=1)
+  message(STATUS "GE_ONLINE enabled: compiling the netplay layer (port/src/net + ENet v1.3.17)")
+endif()
 if(TARGET_IS_64BIT)
   add_definitions(-DPLATFORM_64BIT=1)
 endif()
@@ -526,6 +546,47 @@ list(APPEND LIBS "${EXTRA_LIBRARIES}")
 # Port layer (shims + software RSP).
 file(GLOB_RECURSE SRC_PORT      "${CMAKE_SOURCE_DIR}/port/src/*.c")
 file(GLOB_RECURSE SRC_PORT_CXX  "${CMAKE_SOURCE_DIR}/port/src/*.cpp")
+# E1: the LZMA SDK (Igor Pavlov, public domain; port/src/external/lzma, as it came) that reads the XBLA release's .7z.
+# Built as a library of its own with the host headers only: the repo's N64 stubs (include/stddef.h, stdlib.h) shadow
+# the host ones for every port source, and nothing in the SDK should be edited to fit them.
+file(GLOB SRC_LZMA "${CMAKE_SOURCE_DIR}/port/src/external/lzma/*.c")
+list(FILTER SRC_PORT EXCLUDE REGEX "/external/lzma/")
+# D1055: the netplay layer compiles only with GE_ONLINE=ON. port/src/net/ is
+# ALWAYS excluded from the port glob and re-added via SRC_NET below, so the
+# faithful build (GE_ONLINE off) links no net object and references no net
+# symbol (gate d); the net files are simply not compiled.
+list(FILTER SRC_PORT EXCLUDE REGEX "/src/net/")
+if(GE_ONLINE)
+  file(GLOB SRC_NET "${CMAKE_SOURCE_DIR}/port/src/net/*.c")
+  # ENet v1.3.17 (port/external/enet/, vendored with port/external/LICENSE.enet
+  # — see docs/dev/findings.md D1055). Built as its own library with the host
+  # headers only (the xbla_lzma pattern): the repo's N64 stubs (include/
+  # stdlib.h, string.h) shadow the host ones for every port source, and
+  # nothing in the library is edited to fit them. unix.c + win32.c are both
+  # compiled on every platform: each is self-guarded by ENet's own #ifdefs.
+  file(GLOB SRC_ENET "${CMAKE_SOURCE_DIR}/port/external/enet/*.c")
+  add_library(enet STATIC ${SRC_ENET})
+  set_target_properties(enet PROPERTIES INCLUDE_DIRECTORIES "")
+  target_include_directories(enet PRIVATE
+    # the upstream include/ layout (sources do #include "enet/enet.h")
+    "${CMAKE_SOURCE_DIR}/port/external/enet/include"
+    # (plus the generated versioninfo.h dir, which the global -include forces
+    # and which shadows nothing -- the xbla_lzma pattern)
+    "${CMAKE_BINARY_DIR}/port/include")
+  list(APPEND LIBS enet)
+  if(WIN32)
+    # enet_time_get() on Windows is timeGetTime() (winmm); the socket layer
+    # is Winsock2 (ws2_32: WSAFDIsSet & friends).
+    list(APPEND LIBS winmm ws2_32)
+  endif()
+else()
+  set(SRC_NET "")
+endif()
+add_library(xbla_lzma STATIC ${SRC_LZMA})
+set_target_properties(xbla_lzma PROPERTIES INCLUDE_DIRECTORIES "")
+# (only the generated versioninfo.h dir, which the global flags force-include and which shadows nothing)
+target_include_directories(xbla_lzma PRIVATE "${CMAKE_BINARY_DIR}/port/include")
+list(APPEND LIBS xbla_lzma)
 # D973: our own C must declare what it calls. An implicit declaration is
 # int-returning, which silently truncates a pointer or u8/bool return on
 # 64-bit; the global -Wno-error above exists only for the decomp's files.
@@ -793,6 +854,7 @@ list(PREPEND SRC_ENGINE "${CMAKE_SOURCE_DIR}")
 set(SRC
   ${SRC_GAME}
   ${SRC_PORT}
+  ${SRC_NET}
   ${SRC_ROMASSETS}
   ${SRC_DRAM_SYMS}
   ${SRC_PORT_CXX}
@@ -811,8 +873,17 @@ set(SRC
 # Target
 # ----------------------------------------------------------------------------
 set(BIN_NAME "ge007${BIN_REGION}.${TARGET_ARCH}")
+# D905: lv.c calls skyRender(); route that one call through port/src/xblabackdrop.c
+# (which calls the real skyRender, then draws an XBLA level backdrop if one is installed)
+set_source_files_properties("${CMAKE_SOURCE_DIR}/src/game/lv.c" PROPERTIES COMPILE_DEFINITIONS "skyRender=portSkyRenderHook")
+
 add_executable(ge007 ${SRC})
 target_link_libraries(ge007 ${LIBS})
+if(GE_ONLINE)
+  # #include <enet/enet.h> in the net layer (port/include is already on the
+  # global include path for "net/net.h").
+  target_include_directories(ge007 PRIVATE "${CMAKE_SOURCE_DIR}/port/external/enet/include")
+endif()
 set_target_properties(ge007 PROPERTIES OUTPUT_NAME "${BIN_NAME}")
 if(WIN32)
   set_target_properties(ge007 PROPERTIES WIN32_EXECUTABLE TRUE)

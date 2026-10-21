@@ -42,8 +42,11 @@
  *   ...            game heap (mempools / dyn / audio buffers)
  *   +0x2F4400  tlb block         -> mempool end (tlbmanageGetTlbAllocatedBlock)
  *   ...            free
- *   -0x0002D0  animations_frame_buffer (0x2D0, D59; dram_syms.s absolute sym)
- *   +0x800000  end of region (8 MB, like an 8-MB-RAM N64)
+ *   +0x700000  dyn vertex pool (D500, 2 x 384 KB)
+ *   +0x800000  end of the console-faithful layout
+ *   +0xF00000  GE_BIGDRAM: heap end + dyn vertex pool instead (portBigDram)
+ *   +0xFFFD30  animations_frame_buffer (0x2D0, D59; dram_syms.S absolute sym)
+ *  +0x1000000  end of region (16 MB mapped; pages commit on first touch)
  */
 
 /* D982: memfd_create() is a GNU extension: <sys/mman.h> declares it only
@@ -57,6 +60,8 @@
 #include "platform.h"
 #include "system.h"
 #include "portaddr.h"
+#include "xbla.h"
+#include <stdlib.h>
 
 #if defined(PLATFORM_WINDOWS)
 #include <windows.h>
@@ -71,6 +76,20 @@
 #define DRAM_V1_BASE   PORT_DRAM_V1_BASE /* s32-safe "virtual" view (portaddr.h) */
 #define DRAM_K0_BASE   PORT_DRAM_K0_BASE /* KSEG0 mirror view (portaddr.h) */
 #define DRAM_SIZE      PORT_DRAM_SIZE    /* 8 MB (portaddr.h) */
+
+int portBigDram(void)
+{
+    static int big = -1;
+    if (big < 0) {
+        /* GE_BIGDRAM overrides ("0" off); else the XBLA HD setting decides
+         * (xblaHdOn: Mod.XblaHd and a dump; configLoad + xblaInit run first). */
+        const char *e = getenv("GE_BIGDRAM");
+        big = (e && *e) ? (*e != '0') : xblaHdOn();
+        if (big) sysLogPrintf(LOG_INFO, "dram: big layout (%s) - heap end + vtx pool at +0x%lx (stage bank +8 MB)",
+                              (e && *e) ? "GE_BIGDRAM" : "XBLA HD", (unsigned long)PORT_DRAM_BIG_TOP);
+    }
+    return big;
+}
 
 void *dramReserve(void)
 {

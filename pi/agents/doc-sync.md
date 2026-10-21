@@ -2,7 +2,7 @@
 name: doc-sync
 description: After a verified change, syncs docs/ROADMAP.md rows, docs/dev/findings-index.csv, and the findings.md §F index. Never invents findings.
 tools: read, write, edit, bash
-model: ninfer-windows/qwen3.8-27b-nvfp4full
+model: inherit
 ---
 
 You are the doc-sync agent for the GoldenEye 007 PC port. You keep the

@@ -841,8 +841,10 @@ def main(argv=None):
         # mod: --soft (capacity overflows are reported, not fatal; a model or
         # setup that does not convert is dropped, so vanilla's serves it)
         mfl = os.path.join(tmp, "mod_filelist.csv")
+        chains_json = os.path.join(tmp, "mod_chains.json")
         for script, outdir, extra in (
-                (d43, "mod-pcmodels", ["--soft", "--extra-models", extra_csv]),
+                (d43, "mod-pcmodels", ["--soft", "--extra-models", extra_csv,
+                                       "--chains-json", chains_json]),
                 (d69, "mod-pccg", ["--soft"]),
                 (d88, "mod-pccg", ["--soft"])):
             r = _run_script(script,
@@ -1043,6 +1045,13 @@ def main(argv=None):
             sp = os.path.join(dest, stale)
             if os.path.isfile(sp):
                 os.remove(sp)
+        # D1046: the game lists a mod as soon as .import/mod.json exists, and
+        # a mid-session import (drag-and-drop) runs while F10 can refresh that
+        # list. A re-import drops the old manifest first, so the folder is
+        # unlisted while files/ and the band are rewritten.
+        old_manifest = os.path.join(import_dir, "mod.json")
+        if os.path.isfile(old_manifest):
+            os.remove(old_manifest)
         os.makedirs(os.path.join(dest, "files"), exist_ok=True)
         os.makedirs(import_dir, exist_ok=True)
         chunks, sidecars, off = [], [], 0
@@ -1168,6 +1177,26 @@ def main(argv=None):
                 if r["name"] in mod_hdr_nsnt:
                     r["ns"], r["nt"] = mod_hdr_nsnt[r["name"]]
             manifest[key] = t   # props / chrs / levels
+        # D1030: the PC cast-screen / bondview model buffers (front.c 0x25000,
+        # gun.c size_item_buffer 0x23000) are fixed; a mod whose heads/bodies
+        # are bigger than vanilla's needs more. d43's chain totals (worst
+        # body + head + weapon) go into limits only when they exceed the PC
+        # constants, so a mod that fits writes nothing and stays byte-identical.
+        try:
+            with open(chains_json) as f:
+                chains = json.load(f)
+        except (OSError, ValueError):
+            chains = {}
+        lim = {}
+        for key, name, pc in (("cast", "cast_buf", 0x25000),
+                              ("bondview", "item_buf", 0x23000)):
+            need = (int(chains.get(key, 0)) + 0x3F) & ~0x3F
+            if need > pc:
+                lim[name] = need
+        if lim:
+            manifest["limits"] = lim
+            print(f"  limits: {lim} (PC cast 0x25000 / bondview 0x23000 "
+                  f"buffers too small for this mod's worst chain)")
         # M4 modconfig.txt data core: a mod-authored gameplay-config file. Parse
         # the Dab-grammar subset (weapon/ammo) into a "modconfig" manifest
         # section; the runtime applies it into the game's tables. Absent = the
@@ -1180,9 +1209,13 @@ def main(argv=None):
         # reader does not normalise line endings; CRLF from a Windows default
         # text write bloats the file and (with the pre-D412 unterminated
         # buffer) made the EOF check read out of bounds.
-        with open(os.path.join(import_dir, "mod.json"), "w", newline="\n") as f:
+        # D1046: written last and renamed into place, so a list refresh never
+        # sees a partial manifest.
+        mj_tmp = os.path.join(import_dir, ".mod.json.tmp")
+        with open(mj_tmp, "w", newline="\n") as f:
             json.dump(manifest, f, indent=1)
             f.write("\n")
+        os.replace(mj_tmp, os.path.join(import_dir, "mod.json"))
 
         # IMPORT.txt: the human-readable import stamp, mod root (line 1 is
         # the importer version; the machine-readable manifest lives in

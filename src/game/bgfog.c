@@ -652,9 +652,49 @@ void fogLoadLevelEnvironment(s32 level_id, s32 arg1)
  * Switch to next Environment.
  * @param isTransition: Usually 0 for instant switch or 1 to transition gradually
  */
+#ifdef PORT
+/* D1011 (XBLA release fog, Dab gebeanstage.c:3783 envGetTransition): the share of the fade from the level's main
+ * environment to its second sky (Facility's gas cloud), kept so the release fog can close in by it. 0 until a
+ * switch is asked for; tied to the environment it was set for, so a new level starts at 0. */
+static f32 s_portSkyFrac;
+static EnvironmentRecord *s_portSkyFor;
+
+int portFogTransition(float *frac, float *farRatio, unsigned char torgb[3])
+{
+    /* GE_XBFOGFRAC=<0..1>: dev override, holds the fade at that share (a test without the gas) */
+    static f32 devFrac = -1.0f;
+    f32 fr;
+
+    if (devFrac < 0.0f)
+    {
+        const char *e = getenv("GE_XBFOGFRAC");
+        devFrac = e ? (f32)atof(e) : 0.0f;
+    }
+    fr = devFrac > 0.0f ? devFrac : ((s_portSkyFor != NULL && s_portSkyFor == g_EnvironmentMainp) ? s_portSkyFrac : 0.0f);
+
+    if (fr <= 0.0f || g_EnvironmentAltp == NULL || g_EnvironmentMainp == NULL || g_EnvironmentMainp->Visibility.FarFog <= 0.0f)
+    {
+        return 0;
+    }
+
+    *frac = fr;
+    *farRatio = (f32)g_EnvironmentAltp->Visibility.FarFog / (f32)g_EnvironmentMainp->Visibility.FarFog;
+    torgb[0] = g_EnvironmentAltp->Sky.Red;
+    torgb[1] = g_EnvironmentAltp->Sky.Green;
+    torgb[2] = g_EnvironmentAltp->Sky.Blue;
+
+    return 1;
+}
+#endif
+
 void fogSwitchToSolosky2(f32 arg0)
 {
     static EnvironmentRecord static_envr;
+
+#ifdef PORT
+    s_portSkyFrac = arg0;
+    s_portSkyFor = g_EnvironmentMainp;
+#endif
 
     static_envr = *g_EnvironmentMainp;
 
@@ -739,6 +779,22 @@ Gfx *fogSetRenderFogColor(Gfx *gdl, s32 arg1)
         gSPFogPosition(gdl++, g_CurrentEnvironment.DifferenceFromFarIntensity, g_CurrentEnvironment.FarIntensity);
     }
 
+#ifdef PORT
+    /* D918 (Dab env.c:523, gebeanStageFogFactor): on an XBLA stage whose far
+     * is raised (D909), the same fog for the level's own far, as floats.
+     * Returns gdl unchanged everywhere else. */
+    {
+        extern void *portXblaRoomsFogLine(void *gdl, int min, int max);
+        gdl = (Gfx *)portXblaRoomsFogLine(gdl, g_CurrentEnvironment.DifferenceFromFarIntensity, g_CurrentEnvironment.FarIntensity);
+    }
+    /* D1006: an XBLA HD stage is fogged as the release fogs it (colour + linear
+     * line, Dab gebeanStageFog); overrides the two above. Unchanged elsewhere. */
+    {
+        extern void *portXblaFogApply(void *gdl);
+        gdl = (Gfx *)portXblaFogApply(gdl);
+    }
+#endif
+
     gSPSetGeometryMode(gdl++, G_FOG);
     gDPSetAlphaDither(gdl++, G_AD_NOISE);
 
@@ -815,6 +871,24 @@ s32 fogGetPropDistColor(PropRecord *prop, rgba_f32 *color)
     {
         return 2; // Prop is behind the camera
     }
+
+#ifdef PORT
+    /* D1006: props and chrs share an XBLA HD stage's release fog (Dab gebeanStageObjFog) */
+    {
+        extern int portXblaFogObj(float zDepth, float *frac, float rgbf[3]);
+        float frac, rgbf[3];
+        s32 r = portXblaFogObj(prop->zDepth, &frac, rgbf);
+
+        if (r >= 0)
+        {
+            color->rgba[0] = rgbf[0];
+            color->rgba[1] = rgbf[1];
+            color->rgba[2] = rgbf[2];
+            color->rgba[3] = frac;
+            return r;
+        }
+    }
+#endif
 
     color->rgba[0] = (f32) g_CurrentEnvironment.Red / 255.0f;
     color->rgba[1] = (f32) g_CurrentEnvironment.Green / 255.0f;

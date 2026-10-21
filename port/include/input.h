@@ -28,6 +28,12 @@ void inputRumbleStopAll(void);
  * osContStartReadData / osContRead will return. */
 void inputUpdate(void);
 
+/* D909-2P test harness (GE_FORCE2P): force a 2-player stage load -- writes
+ * the game's selected_num_players/gamemode globals (see port/src/input.c).
+ * Env-gated, no-op unless GE_FORCE2P is set. Called from bossMainloop's one
+ * #ifdef PORT line, right before the per-load player-count read. */
+void inputForceNumPlayers(void);
+
 /* Number of controllers currently "connected" (1..4). */
 int  inputGetNumControllers(void);
 
@@ -117,6 +123,16 @@ void inputPadHelpFmt(char *out, size_t n, const char *tmpl); /* D471: {A}{B}{X}{
 void inputPadHelpFmtFam(char *out, size_t n, const char *tmpl, int fam);
 const char *inputPadSourceFamilyName(int seat, const char *src);   /* D471: NULL = keep Xbox text */
 void inputRequestRescan(void);   /* D450: from either SDL event pump; consumed by inputUpdate() */
+
+/* D1048: gyro aim. inputGyroAvailable = a seated pad reports a gyro (or
+ * GE_GYROFAKE is set); the F10 gyro rows are shown only then. Calibrate asks
+ * every slot to average ~2 s of still readings into its bias. */
+int  inputGyroAvailable(void);
+/* One SDL gyro report (main-thread event pump): rate in rad/s, the sensor's
+ * own timestamp in us (0 if not supplied). */
+void inputGyroEvent(int instanceId, const float *rate, unsigned long long tsUs);
+void inputGyroCalibrate(void);
+int  inputGyroCalibrating(void);
 
 /* D401: Rumble Pak -> real gamepad haptics. The osMotor* shims in
  * libultra.c (game's src/joy.c rumble state machine) route here.

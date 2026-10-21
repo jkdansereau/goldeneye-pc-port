@@ -28,7 +28,7 @@ D200,FIXED,-level_09 segfault: reverb's ALDelay.input/output are u32 —,FIXED �
 D196,FIXED,"OS mouse cursor stays visible after closing the F10 options overlay in click-to-lock mode (M-49, user playtest).","FIXED (6e758f1d, merged to main) —…"
 D192,CLOSED,Front-end mission/level-select grid pointer still can't reach the outer cells —,"CLOSED — the buggy mode 0 was removed entirely in the v0.2.0 prep pass (see D239); click-to-lock is now the only capture mode, so the unreachable-cells path no longer exists"
 D221,FIXED,SELECT FILE mouse hit-box offset —,"FIXED (M-91) — explicit {min,max} coord2d pairs under #ifdef PORT; human mouse-playtest confirmed."
-D222,FIXED,High Video.FovScale breaks culling —,"FIXED, awaiting visual verification (M-121)."
+D222,FIXED,High Video.FovScale breaks culling —,VERIFIED 2026-10-20 (D1031 harness edge sweep at max FOV; no pop-in).
 D223,FIXED,QoL ask: mouse-wheel weapon cycling should be directional like a normal PC shooter —,"FIXED (M-105, port/src/input.c) —…"
 D224,CLOSED,"QoL gap (M-87, from a PD-PC-port survey):",CLOSED (2026-09-28 bookkeeping:
 D225,FIXED,"Dev-tooling QoL (M-87, user ask):","FIXED (2026-09-18) — GE_DEBUG_UNLOCKALL=1 short-circuits fileGetIsCheatUnlocked() (src/game/file2.c, #ifdef PORT, cached getenv) to always return TRUE; default off, no save mutation."
@@ -522,6 +522,47 @@ D993,OPEN,M4 config-only import + the shipped example mod:,DONE 2026-10-18 (buil
 D994,FIXED,The M4 modconfig feel check was never a port bug:,FIXED 2026-10-18 (3-region build off the diagnostic-free tree + dam PASS 0.338125 + corrected-example import/runtime smoke + bad-id corpus + gen_modconfig_ids.py --check clean); no port or game-code…
 D995,?,Mod-template scaffolding + two M2 import follow-ups.,DONE 2026-10-18 (3-region build + Linux syntax OK + dam PASS 0.40125 + GF64 import gate 47/609 with the new flag + scaffolding round trip + live missing-converter run)
 D996,?,"The 8 ""unverified"" Compilation levels (control/tra/azt/cryp/jun/cave/crad/len = levels 23/25/28/32/37/39/41/54) load normally with objects —","DONE 2026-10-18 (9 headless single-level runs on a freshly re-imported mod, files 43 / sidecars 229); no code change"
+D997,FIXED,XBLA fast-track on mainline (feat/xbla-mainline = proto/xbla-rooms + main):,"FIXED 2026-10-18; dam PASS 0.338125 + facility PASS 0.198125 with HD off; HD-on Dam rc 0; by eye owed (characters, Dam gates)"
+D998,FIXED,HD character bodies exploded:,FIXED 2026-10-18; 0 oversized draws in 2400 frames on Dam + Facility (was dozens); by-eye owed
+D999,FIXED,XBLA rooms grown by the door pass never loaded (block size cached from the first build; D914's need guard refused every later load):,"FIXED 2026-10-18; Dam 0 load failures, Frigate 4/4 clean; by-eye owed"
+D1000,FIXED,Grafted HD heads tore from the collar on leans/deaths:,"FIXED 2026-10-18; Train intro lean clean; by eye owed (front views, deaths)"
+D1001,FIXED,HD character torsos never leaned:,FIXED 2026-10-18; Train lean clean at 1920x1440; by eye owed
+D1002,OPEN,XBLA HD first-person guns (parity section 6):,DONE 2026-10-19; Dam survey HD vs N64 placement matches; dam golden PASS; by eye owed
+D1003,OPEN,HD Bond + third-person guns:,DONE 2026-10-19; Dam intro Bond + guard guns HD; dam golden PASS; by eye owed
+D1004,?,Placed camera + screenshots with their camera; gun build crash fixed:,DONE 2026-10-19; crash run now clean; dam golden PASS
+D1005,?,"Dam's far-mountain 'broken triangles' are fog, not missing geometry:",DIAGNOSED 2026-10-19; release fog next
+D1006,PARTIAL,"XBLA release fog: HD stages are fogged as the release fogs them - the default.xex environment table (56-byte rows, 57 found), linear in distance, in the releas…","LANDED 2026-10-19 (rooms, backdrop, props); hole cause open"
+D1007,PARTIAL,"The watch arm in HD (plan A2, first pass):",LANDED 2026-10-19; by eye owed
+D1008,PARTIAL,The HD rocket launcher round (plan A4):,LANDED 2026-10-19; by eye owed
+D1009,OPEN,"Statue's blocky face/fist is in the release mesh's own UVs (picture 75 on a 1/256 grid, each face quad = one texel); not our writer or filtering; open whether…",DIAGNOSED 2026-10-19; Dab comparison owed
+D1010,FIXED,"HD room corners rounded to whole room units (Statue's mosaic face, Dam's wall wedges):","FIXED 2026-10-19; Statue face by eye OK, Dam wall by eye owed"
+D1011,PARTIAL,Release fog follows the gas / sky-switch fade (Facility):,LANDED 2026-10-19; gas by eye owed
+D1012,FIXED,"Dam intro: Bond ""up in the sky"", road gone:",FIXED 2026-10-19; by eye owed
+D1013,FIXED,"HD characters: soft pictures (glows, lenses, shadows) were alpha-tested as solid cut-outs; character audit lines added.",FIXED 2026-10-20; by eye OK
+D1014,FIXED,"HD Caverns doors, Caverns water, static muzzle flash on pickup guns:",FIXED 2026-10-20; by eye OK
+D1015,?,"E1: the XBLA release is read straight from its .7z (LZMA SDK 9.20 vendored, Dab's 7z streaming extraction ported; unpacked once to data/xbla-cache).",DONE 2026-10-20; verified headless
+D1016,OPEN,B1: the neck under a head GoldenEye grafts on:,DONE in code 2026-10-20; by eye owed
+D1017,OPEN,C2: window panes fade to GoldenEye's grey with distance:,DONE in code 2026-10-20; by eye owed
+D1018,OPEN,C1: the gas tank's reflection:,DONE in code 2026-10-20; by eye owed
+D1019,?,"The HD stage build no longer trips the 8 s ""no frame rendered"" watchdog (load-phase hold, capped at 120 s); findings.md head restored after the D1016/D1017 com…",DONE 2026-10-20; original trip not reproduced
+D1020,FIXED,"C2/C1: HD prop lists that must blend (a tinted pane, the tank's reflection) were drawn under the model's opaque primary render mode:",FIXED 2026-10-20; distance fade by eye owed
+D1030,PARTIAL,D984's five open TND64 items re-checked:,"PARTIAL 2026-10-20 (item 1 fixed in modprops.py; GF64 import identical, TND64 raw 60 / 359 / 32, -level_09 rc 0; item 3 buffer raise applied under D413, GF64 import identical, TND64 -level_09 rc 0, n…"
+D1031,?,LLM spot-check harness:,DONE 2026-10-20; 3-region builds clean
+D1040,CLOSED,"TND64 intro Bond models look wrong (tiny/offset gun-barrel Bond, small body with exploding polygons on the cast pan):",CLOSED 2026-10-20 as a known limitation (option 2):
+D1041,OPEN,Mod-loader live swap:,"DONE 2026-10-20, maintainer by-eye pass (after D1042); BUILT + VERIFIED 2026-10-20 on feat/m1-live-swap (swap in/out frame-identical to a --mod boot; GF64 briefing frames identical to main; by-eye +…"
+D1042,FIXED,"A files-only mod blanked vanilla textures (font, level, models):",FIXED 2026-10-20 (maintainer by-eye found it in the D1041 live-swap test)
+D1043,OPEN,"A mod picked in F10 from the menus now applies before the next briefing, not only at the next stage load:",DONE 2026-10-20; by-eye owed
+D1044,OPEN,Spot-check harness follow-ups:,"DONE 2026-10-20; Dam gate owed; black-capture flake logged, retried"
+D1045,OPEN,Mod data is untrusted input:,DONE 2026-10-20 (port side); Rule-2 R1/R2 open; Dam gate owed
+D1046,OPEN,"Mod drag-and-drop: a patch, .z64 or prepared mod folder dropped on the running window (or on the exe/shortcut) is copied into the mods root and imported on a w…",BUILT 2026-10-20; Dam gate + by-eye drag owed; API patch for the lead
+D1047,PARTIAL,Rule-2 R1/R2 (D1045):,LANDED 2026-10-20
+D1048,PARTIAL,"Gyro aim (controller sensor look), opt-in, default off - port/src/input.c only (no src/game edit):",LANDED on feat/gyro-aim (by-hand feel checks owed)
+D1049,OPEN,Import mods shipped as .zip/.7z:,"DONE 2026-10-20 (port side); checked against the real corpus (goldfinger64/tnd64/GE_Compilation/Murks) + 6 zip-fuzz classes, 0 crash/hang; D1047's two follow-up fuzz classes added but neither reached…"
+D1050,OPEN,"Per-class content validator, text banks first:","DONE for text banks 2026-10-20 (port side); self-test 88/88 vanilla banks pass all 3 regions, 0 false positives; 4 new fuzz classes, 0 crash/hang; setup/model/bg classes not built (stretch); Dam gate…"
+D1051,OPEN,Gyro aim polish: N64-aim crosshair flicker fixed - gyro now routes through the same PD integrator the mouse uses (D332/D337:,"DONE for Problem 1 2026-10-20, merged into main 2026-10-20 (88a76e7f); Problem 2 analysis-only; Problem 3 deferred; split-screen/Deck/maintainer feel re-check + Dam gate owed"
+D1052,PARTIAL,"Mod-path cleanup batch (partial, usage-limit stop):",PARTIAL 2026-10-20: T3 (spotPropDump guard) and T4 (README) DONE; T1 = 1 of 4 classes (setup files); model/bg classes + T2 open; Dam gate owed
+D1054,?,RULE-2-SIGNOFF: co-op v1 fenced src/game amendment —,"GRANTED 2026-10-20 (maintainer ""Signed"", Q8 text as written, dev/notes/ONLINE-CLIENT-SERVER-PLAN.md § ""Co-op v1""); code not yet written —"
+D1055,PARTIAL,"Co-op netplay P0: ENet v1.3.17 transport skeleton + GE_NETPROBE headless loopback gate - vendored ENet (strict subset of the v1.3.17 tag tarball, sha256 in ent…",LANDED 2026-10-20 (worker); loopback + badpacket gates passing (evidence in entry); P1 (game-thread wiring) next
 D630,FIXED,HD-pack stutter in Dam:,FIXED 2026-10-10 (feat/texpack-perf):
 D631,FIXED,HD-pack picture join:,BUILT 2026-10-10 (feat/texpack-perf):
 D634,OPEN,Title-screen attract demo plays 2-3x too fast:,"FIX BUILT 2026-10-10, re-applied onto main 2026-10-18 (Rule 2 approved, D155 class); maintainer check vs 1964 owed"
@@ -553,3 +594,52 @@ D601,FIXED,"Long-session hang at stage load (macOS playtest, Archives):","FIXED 
 D602,OPEN,macOS end-credits SIGBUS:,"MITIGATED 2026-10-08, OPEN (macos branch; langGet returns NULL for offset > 1 MiB and logs the bank state once as D602:; needs one natural-flow re-trigger to diagnose)"
 D603,FIXED,"arm64 macOS multiplayer (2P, stage 38) SIGSEGV in modelSetAnimFrame via playerTick:","FIXED 2026-10-08, live confirmation owed (macos branch; identity at PORT_ADDR_BASE==0; headless 2/3/4P + solo smoke clean but the death/firing-animation path is not reachable headlessly)"
 D604,FIXED,arm64 macOS multiplayer respawn SIGSEGV:,FIXED + LIVE-CONFIRMED 2026-10-08 (macos branch; maintainer 2P respawn OK; identity at PORT_ADDR_BASE==0)
+D909,OPEN,"XBLA every-room gate (XBLA round 1, Rule-2 sign-off):","OPEN (built 2026-10-11 on feat/xbla-engine; headless XBLA Dam + no-XBLA smoke clean, A/B frame parity.png —"
+D910,FIXED,XBLA backdrop dome flung ~9x farther by D909's far raise (renders over the level's 3D on XBLA Dam):,"FIXED 2026-10-11 (on feat/xbla-engine; port-side, no src/game edit, not Rule-2; GE_XBDBG probe:"
+D901,?,"XBLA room-conversion spike (label reserved in XBLA-ROOMS.md, 2026-10-11 first pass):",RESERVED (no commit carries the label; the later passes replaced the spike approach)
+D902,?,"reserved, unused — no commit, doc or findings text uses this label.",RESERVED (unused)
+D903,OPEN,"XBLA rooms: Dab's decal detection, lift and decal render mode (new decals.py, emit.py, mesh.py).",OPEN (prototype commit 5f325778 on proto/xbla-rooms; no verification recorded in the commit or XBLA-ROOMS.md)
+D904,OPEN,"XBLA rooms: Dab alpha classification (0xF0 opaque, soft class, blended pass) in emit.py.",OPEN (prototype commit ade4e60b; no verification recorded)
+D905,OPEN,"XBLA backdrop: backdrop classification (Dab takeBackdrop), backdrop as its own pccg blob drawn after the sky with no depth test, far-first and camera-relative;…","OPEN (prototype commits e2246b90, 5f70b028, 6b2df6bb regression fix; no verification recorded)"
+D906,OPEN,"XBLA rooms: material picture pick ported from Dab beanMaterialTexture (largest area, ties to last, glass and sphere-map overlays, GE 4-entry shape) in mesh.py.",OPEN (prototype commit ab5c4ecd; no verification recorded)
+D907,OPEN,"XBLA backdrop: the eye position was applied twice; the backdrop view matrix is now projection-only plus rotation-only, as Dab gebeanStageRenderBackdrop.",OPEN (prototype commit 698d415b; no verification recorded)
+D908,OPEN,XBLA rooms: Dab's room-level N64 rule behind --n64keep-mode (dab keeps no N64 triangle in a converted room; cover keeps the per-triangle hybrid); XBLA_KEEPDUMP…,OPEN (prototype commit 6a017a5a; dab mode emit gate:
+D911,OPEN,16 MB emulated DRAM: the 8 MB stage bank could not hold Dam's 3.9 MB room set with water; GE_BIGDRAM=1 moves the dyn vtx pool and heap end to +0xF00000 (PORT b…,OPEN (prototype commit 03afe14f; per-level automatic budget still owed)
+D912,OPEN,XBLA mountain patchwork:,OPEN (fix 797b6d16; maintainer:
+D913,OPEN,XBLA HD props: Dab's rigid whole-model replacement at runtime; one #ifdef PORT draw hook in modelRenderNodeDl swaps the node's list for the HD list (Rule-2 sig…,OPEN (prototype; maintainer by-eye owed)
+D914,OPEN,XBLA shared material layer in C —,OPEN (host oracles pass; runtime rooms = plan step 6)
+D915,OPEN,XBLA HD props on the shared material layer; N64 translucent Secondary lists left drawing over HD props (fix WIP).,OPEN (M1 by-eye passed except some crate labels black; Secondary fix unbuilt)
+D916,FIXED,"XBLA every-room stage made every chr in the view cone ""on screen"":",FIXED (inert off-route; maintainer re-test owed)
+D917,OPEN,"XBLA every-room stage can overrun the N64-sized master display list (-mgfx, unchecked gdl++) into the half the render worker is drawing:","OPEN (fix in, unconfirmed:"
+D918,FIXED,XBLA far raise (D909) moved GoldenEye's fog:,FIXED (inert off-route; exact on host check; by-eye owed)
+D919,FIXED,"XBLA HD rooms stopped bullets on railings, fences and grates:",FIXED (inert off-route; in-play check owed)
+D920,FIXED,XBLA model vertex layouts:,FIXED (oracles OK; by-eye owed)
+D921,FIXED,"XBLA HD rooms under GoldenEye's authored cameras (intro flyby, swirl, mission end):",FIXED (host checks; in-play look owed)
+D922,FIXED,XBLA HD water stood still:,FIXED (by-eye owed: Dam reservoir ripple)
+D923,FIXED,XBLA doorways a few units bigger than GoldenEye's doors (sky/void showing round them):,FIXED (synthetic check OK; by-eye owed)
+D924,FIXED,XBLA level walk dropped every stride 16/20/28 draw (24/32/36 only); Dab reads them with beanVertex (colour or UV per uv20/col28).,FIXED (oracles OK)
+D925,FIXED,XBLA two-picture alpha-tested level draws:,FIXED (Cradle 36 / Surface 14 candidates; neither on the route yet)
+D926,FIXED,"XBLA level walk: instanced draws (record 0x21 world matrices, Dab gebean.c:3521) placed by their matrix, and the buffers any instanced draw uses (trees:","FIXED (Surface +9828 tris, Bunker / Bunker 2 +780; neither on the route yet)"
+D927,FIXED,"XBLA runtime route: 13 more levels (Silo, Control, Archives, Train, Frigate, Aztec, Streets, Depot, Complex, Temple, Caverns, Cradle, Library + Basement/Stack)…",FIXED (xblevelcheck ALL PASS x15; smokes rc 0; by-eye owed)
+D928,FIXED,XBLA route in 2-player split-screen crashed on the first frame:,FIXED (Facility 2P maxSlot 307 / Library 2P 367 run to quit; Dam 1P rc 0)
+D929,FIXED,"XBLA route gains Surface, Surface 2, Bunker, Bunker 2 (Dab table x levelscale, uv 1/256).",FIXED (Surface 2 / Frigate / Dam / Facility 2P / Surface / Bunkers rc 0; Bunkers xbroomdiff picture 0)
+D930,OPEN,XBLA HD route draws the release's own sky over Surface (Dab gebeansky.c:,"DONE (Surface rc 0, sky 2450 + 950 tris; C = Python on the sky file; by-eye owed)"
+D931,FIXED,"XBLA runtime backdrop was placed about the player's model position, not the eye (the M2 ""broken polygons over the sky""):","FIXED (A2 check: Surface 0.29 px, Dam 0.015 px, Bunker 0.011 px on screen, 0 s16 clamps; by-eye owed)"
+D932,OPEN,"XBLA route gains Statue, Runway, Jungle, Multi-Temple and Caves:","DONE (smokes rc 0, 2P for the MP-only two; xbroomdiff on three; by-eye owed)"
+D933,OPEN,"XBLA level walk keeps Dab's draw list (C + mesh.py, oracle on 24 levels); Rare's magenta placeholder pictures take a neighbour's picture or are painted (Dab be…",DONE (C = Python placeholder oracle on 24 levels; Aztec/Jungle smokes; by-eye owed)
+D934,FIXED,XBLA picture names were one asset off (CAFF asset ids are 1-based; Dab caffAssetName reads entry asset - 1):,FIXED (C = Python on 339 files; census old vs new; by-eye owed)
+D935,FIXED,Dab's per-file vertex fixes for HD props:,FIXED (host check + C harness on the real builder:
+D936,FIXED,"Sphere-mapped HD prop draws (no UV of their own, a material of their own:",FIXED (C = Python on 339 files; by-eye owed)
+D937,OPEN,HD props' moving parts under their parts' matrices (Dab gebeanBuildRigid):,DONE (C = Python on 339 files; Dam smoke 4 parts / 480 tris; by-eye owed)
+D938,FIXED,HD prop clamp cards (Dab beanClampCards):,"FIXED (Jungle smoke: vine tree, palms, plant, crate clamped; by-eye owed)"
+D939,FIXED,Monitor programmes on HD props were never drawn (the hook gave the screen node an empty list):,FIXED (Facility door console:
+D940,FIXED,Monitor programmes fitted to the HD model's own screen where its case is not GoldenEye's shape (Dab beanScreenFit):,FIXED (Facility smoke matches Dab's numbers; by-eye owed)
+D941,?,Walker gives every vertex its four bones (palette + remap) and weights (C + mesh.py; oracle on all 419 files incl.,DONE (section 5 step 1)
+D942,OPEN,"Bean pose bone names from the walker (asset 2's SKEL_/BEAN_ strings; C + mesh.py) and GoldenEye's character rig (Dab beanRigFromModel on the header/group tree,…",DONE (camguard / spicebond rigs complete; Natalya vs Dab's numbers owed)
+D943,OPEN,Character fit (Dab beanFitRig / beanFitBranch / beanFitPalette):,DONE (camguard / spicebond fit into the star pose; scale 0.216 vs Dab's 0.2130 open)
+D944,OPEN,"HD character bodies drawn skinned on the CPU (Dab's blended up-to-3-bone skin onto GoldenEye's pose, in the base joint's space, ring-buffered in the XBLA arena…","PART (Jungle smoke: camguard / spicebond skinned, compact; by eye owed)"
+D945,OPEN,"HD character heads (rigid, Dab GEBEAN_HEAD), including those GoldenEye grafts onto bodies (head-placeholder subtree; D944 had drawn them empty), behind GE_XBCH…",PART (Jungle: 3 heads built; by eye owed)
+D946,FIXED,"XBLA sky (D930) referenced its arena vertices / lists through osVirtualToPhysical, which truncates pointers >= 4 GiB:",FIXED (Surface rc 0; sky by eye owed)
+D947,OPEN,HD character cut-out pictures (hair cards) alpha-tested in the body / head lists; translucent ones too for now (Dab's translucent spans owed).,PART (behind GE_XBCHARS; by eye owed)
+D948,?,HD character skinning:,DONE
+D949,?,"Mod.XblaChars (ini / F10 'XBLA HD characters', restart):",DONE

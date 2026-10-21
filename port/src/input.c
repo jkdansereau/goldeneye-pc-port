@@ -1022,6 +1022,15 @@ static int aimModeGet(void)
  * deflected pad stick (inputComputePad). */
 static int s_aimDevMouse = 0;
 
+/* D1051: same idea as s_aimDevMouse, but per seat -- gyro can drive any
+ * polled slot's aim (unlike the mouse, which only ever owns slot 0, D416),
+ * so one flag isn't enough. Set while gyroApply is actively turning that
+ * seat's aim through the PD integrator; cleared when a deflected stick hands
+ * aim back (gyroApply's stickActive path) or aim is released. Read by
+ * portMouseAimPdGetTurn to decide whether that seat's hook pickup fires. */
+static int s_aimDevGyro[4];
+#define GYRODEV (s_aimDevGyro[(s_slot > 0 && s_slot < 4) ? s_slot : 0])
+
 /* D338: Input.AimRange -- how far the N64-mode crosshair can travel.
  *   0 = PC (default, the GEPD/mouse-injector feel): the crosshair reaches the
  *       screen edge, camera edge-scroll from 72% of the way there.
@@ -1084,6 +1093,9 @@ static int hipDirectCompute(double dxPx, double dyLook);
 static double s_hipThetaDegOut;   /* D428: yaw degrees the last hipDirectCompute applied */
 static void swayFeedTheta(double deg);
 static int padDirectCompute(int dx, int dy);   /* D404: pad twin of the above */
+static int gyroSample(int idx, SDL_GameController *pad, double *yawDeg, double *pitchDeg);   /* D1048 */
+static int gyroApply(double yawDeg, double pitchDeg, int stickActive);
+static int gyroMode;   /* defined with the gyro settings below */
 /* D194: bondview2's "look-ahead" pitch centreing (docentreupdown) arms during
  * hip-fire walking whenever the pitch strays from the horizon target, and --
  * once armed -- keeps pulling vv_verta back to it even in aim mode, EXCEPT
@@ -1605,11 +1617,13 @@ static void scriptRefreshHolds(int slot)
  * mouse aim is not captured; D404 centred right-stick look is (fields 4-6). */
 static int s_replayActive;                          /* GE_INPUTREPLAY stream open */
 static int s_recPadDX, s_recPadDY, s_recPadDirect;  /* this poll's D404 pad-direct look */
+static double s_recGyYaw, s_recGyPitch;             /* D1048: this poll's applied gyro degrees */
+static int s_recGyro;
 static int padDirectCompute(int dx, int dy);
 
 static FILE *s_rec, *s_rep;
 static int s_rrInit, s_repFetched;
-static struct { unsigned b; int x, y, pdx, pdy, pd, use, reload; } s_repCur;
+static struct { unsigned b; int x, y, pdx, pdy, pd, use, reload; double gyaw, gpitch; } s_repCur;
 static int s_recUse, s_recReload;   /* this poll's dedicated use/reload (D378) */
 
 static void inputRecordReplayInit(void)
@@ -1639,8 +1653,9 @@ static void replayFetch(void)
     char line[128];
     memset(&s_repCur, 0, sizeof s_repCur);
     if (!fgets(line, sizeof line, s_rep) ||
-        sscanf(line, "%x %d %d %d %d %d %d %d", &s_repCur.b, &s_repCur.x, &s_repCur.y,
-               &s_repCur.pdx, &s_repCur.pdy, &s_repCur.pd, &s_repCur.use, &s_repCur.reload) < 3) {
+        sscanf(line, "%x %d %d %d %d %d %d %d %lf %lf", &s_repCur.b, &s_repCur.x, &s_repCur.y,
+               &s_repCur.pdx, &s_repCur.pdy, &s_repCur.pd, &s_repCur.use, &s_repCur.reload,
+               &s_repCur.gyaw, &s_repCur.gpitch) < 3) {
         sysLogPrintf(LOG_NOTE, "GE_INPUTREPLAY: end of stream");
         fclose(s_rep);
         s_rep = NULL;
@@ -1657,13 +1672,18 @@ static void inputRecordReplay(unsigned *button, int *sx, int *sy)
         /* D404 centred pad aim turns the camera directly, not via the
          * stick channel: re-apply the recorded deflection, same poll. */
         if (s_repCur.pd) padDirectCompute(s_repCur.pdx, s_repCur.pdy);
+        /* D1048: gyro was recorded as the already-integrated degrees (no sensor needed). */
+        if (s_repCur.gyaw != 0.0 || s_repCur.gpitch != 0.0)
+            gyroApply(s_repCur.gyaw, s_repCur.gpitch, *sx != 0 || *sy != 0);
     }
     s_repFetched = 0;
     if (s_rec) {
-        fprintf(s_rec, "%x %d %d %d %d %d %d %d\n", *button, *sx, *sy,
-                s_recPadDX, s_recPadDY, s_recPadDirect, s_recUse, s_recReload);
+        fprintf(s_rec, "%x %d %d %d %d %d %d %d %.5f %.5f\n", *button, *sx, *sy,
+                s_recPadDX, s_recPadDY, s_recPadDirect, s_recUse, s_recReload,
+                s_recGyro ? s_recGyYaw : 0.0, s_recGyro ? s_recGyPitch : 0.0);
     }
     s_recPadDX = s_recPadDY = s_recPadDirect = s_recUse = s_recReload = 0;
+    s_recGyro = 0;
 }
 
 static unsigned scriptApply(int slot, unsigned button)
@@ -1807,6 +1827,67 @@ static SDL_atomic_t s_rescanReq;
 void inputRequestRescan(void)
 {
     SDL_AtomicSet(&s_rescanReq, 1);
+}
+
+/* ------------------------------------------------------------------------
+ * D909-2P test harness: GE_FORCE2P forces a 2-player stage load.
+ *
+ *   GE_FORCE2P=1        force 2 players for any stage load;
+ *   GE_FORCE2P=<n>      force 2 players only for loads of stage id <n>
+ *                       (33 = Dam; the -level_XX number).
+ *
+ * A stage load's player count is fixed when bossMainloop (src/boss.c) reads
+ * get_selected_num_players() (src/game/front.c:4247), right before
+ * init_player_data_ptrs_construct_viewports(). That getter honours
+ * selected_num_players only while gamemode == GAMEMODE_MULTI, and a bare
+ * -level_XX boot sets gamemode = GAMEMODE_SOLO in the one-shot pre-loop
+ * setup (set_solo_and_ptr_briefing, src/game/file.c:124), so at the read
+ * both globals must hold (2, MULTI). Dam is 1P-only in the MP stage table
+ * (front.c multi_stage_setups), so the menu cannot offer it; this harness
+ * writes the two globals instead.
+ *
+ * The write is made from bossMainloop's one #ifdef PORT call right before
+ * the read (src/boss.c), on the game thread. NOT from this file's
+ * scheduler-thread per-poll path: the pre-loop solo clobber and the read sit
+ * < 1 ms apart on the game thread -- inside one 16.7 ms vsync poll gap --
+ * so a scheduler-side write always loses the race (verified live: the first
+ * poll fired while g_StageNum was still LEVELID_TITLE and the read saw
+ * SOLO). Env-gated: unset => no read, no write (inert). Same class as the
+ * GE_MPVIRT mask override above and the GE_STARTMP harness (src/game/lv.c,
+ * #ifdef PORT). The globals are declared locally, this file's style for
+ * game state, to avoid pulling front.h/lv.h in here; gamemode is the game's
+ * GAMEMODE enum (src/game/bondconstants.h:1523, GAMEMODE_MULTI == 1)
+ * written as an int.
+ * ------------------------------------------------------------------------ */
+extern s32 g_StageNum;            /* src/boss.c:105: the stage the load loop is about to consume */
+extern s32 gamemode;              /* src/game/front.c:291 (GAMEMODE) */
+extern s32 selected_num_players;  /* src/game/front.c:756 */
+
+static int s_force2pOn = -1;      /* -1 unread, 0 off, 1 on */
+static int s_force2pStage = -1;   /* -1 = any stage (the plain "1" form) */
+static int s_force2pLogged;
+
+void inputForceNumPlayers(void)
+{
+    if (s_force2pOn < 0) {
+        const char *v = getenv("GE_FORCE2P");
+        s_force2pOn = (v && *v && strcmp(v, "0") != 0) ? 1 : 0;
+        if (s_force2pOn)
+            s_force2pStage = (strcmp(v, "1") == 0) ? -1 : (int)strtol(v, NULL, 10);
+    }
+    if (!s_force2pOn)
+        return;
+    if (s_force2pStage >= 0 && g_StageNum != s_force2pStage)
+        return;
+    if (selected_num_players == 2 && gamemode == 1 /* GAMEMODE_MULTI */)
+        return;
+    selected_num_players = 2;
+    gamemode = 1;
+    if (!s_force2pLogged) {
+        s_force2pLogged = 1;
+        sysLogPrintf(LOG_NOTE, "GE_FORCE2P: 2 players forced (stage %d)",
+                     s_force2pStage < 0 ? (int)g_StageNum : s_force2pStage);
+    }
 }
 
 void inputUpdate(void)
@@ -3180,6 +3261,23 @@ static unsigned inputComputePadSlot(int idx, signed char *stick_x, signed char *
     if (sy > STICK_MAX)  sy = STICK_MAX;
     if (sy < -STICK_MAX) sy = -STICK_MAX;
 
+    /* D1048: gyro look. Off (the default) is one int compare. A replayed
+     * stream carries the recorded degrees instead, applied in inputRecordReplay. */
+    if (gyroMode != 0) {
+        inputRecordReplayInit();
+        /* D1051 review: a deflected stick takes aim back from gyro even on a
+         * poll where gyro has no motion and gyroApply never runs (D337, as
+         * s_aimDevMouse above). */
+        if ((sx || sy) && idx >= 0 && idx < 4) s_aimDevGyro[idx] = 0;
+        if (!(idx == 0 && s_replayActive)) {
+            double gyaw = 0.0, gpit = 0.0;
+            if (gyroSample(idx, slotPad(idx), &gyaw, &gpit) && (gyaw != 0.0 || gpit != 0.0) &&
+                gyroApply(gyaw, gpit, sx != 0 || sy != 0) && idx == 0) {
+                s_recGyYaw = gyaw; s_recGyPitch = gpit; s_recGyro = 1;
+            }
+        }
+    }
+
     if (idx == 0) {
         inputRecordReplay(&button, &sx, &sy);
     }
@@ -3912,6 +4010,388 @@ static int padDirectCompute(int dx, int dy)
     return 1;
 }
 
+/* ------------------------------------------------------------------------
+ * D1048: gyro aim. A third look source beside the mouse (hipDirectCompute)
+ * and the pad stick (padDirectCompute, D404). Port-side only: it adds
+ * degrees to the slot player's vv_theta/vv_verta (hip, or CENTRED aim) or
+ * moves that seat's crosshair integrator (N64 aim), behind the same gates
+ * as the pad twin. Poll thread only, through slotPlayer(); it never
+ * re-points g_CurrentPlayer (D419). Input.GyroMode 0 (default) enables no
+ * sensor and touches nothing.
+ *
+ * Axes (SDL, right-hand rule): +X pitches the top edge up, +Y turns left
+ * (counter-clockwise from above). "Yaw space" = the pad's own axes, as Ship
+ * of Harkinian does: yaw = pad Y, pitch = pad X.
+ * ------------------------------------------------------------------------ */
+#define GYRO_RAD2DEG        57.29577951308232
+#define GYRO_STILL_DPS      1.0     /* |rate - bias| under this counts as "still" (a held pad's tremor is above it) */
+#define GYRO_STILL_SEC      1.0     /* still this long before the bias estimate runs (a slow aim must not be absorbed) */
+#define GYRO_BIAS_TAU       2.0     /* slow average time constant, s */
+#define GYRO_CALIB_SEC      2.0     /* F10 Calibrate: hold still this long */
+#define GYRO_DT_MAX         0.05    /* clamp one poll's dt (a stalled poll must not jump the view) */
+
+struct gyroSeat {
+    SDL_GameController *pad;   /* pad the sensor was enabled on (hot-plug re-enables) */
+    int    on;                 /* sensor enabled on 'pad' */
+    Uint64 lastT;              /* perf counter of the previous sample (0 = none) */
+    double bias[3];            /* rad/s */
+    double stillT;             /* seconds continuously still */
+    double calT;               /* >0: calibrating, seconds left */
+    double calSum[3];
+    int    calN;
+    int    togOn;              /* mode 3: 1 = toggled on (the mode starts off) */
+    int    togglePrev;
+    int    evSeen;             /* this pad has delivered SDL sensor events */
+};
+static struct gyroSeat s_gy[4];
+static int s_gyCalReq;         /* F10 Calibrate pressed: bit per slot, cleared as each slot starts */
+
+/* Every SDL gyro report, integrated as it arrives (the main thread pumps the
+ * events, video.c; the poll thread takes the sum). A pad reports at 250 Hz or
+ * more, so reading only the latest rate once per poll aliases hand tremor
+ * into the step: the maintainer's DualSense test saw a jittery crosshair.
+ * Slots are keyed by joystick instance id (id & 7; a clash resets the slot). */
+#define GYRO_EV_SLOTS 8
+static SDL_SpinLock s_gyEvLock;
+static struct gyroEvAcc {
+    int    used;
+    SDL_JoystickID id;
+    unsigned long long lastUs; /* sensor timestamp of the previous report (0 = none / not supplied) */
+    double ang[3];             /* rad integrated since the last take */
+    double secs;               /* sensor time covered by ang */
+    double sum[3];             /* rate sum, rad/s (mean for bias and stillness) */
+    int    n;
+} s_gyEv[GYRO_EV_SLOTS];
+
+static struct gyroEvAcc *gyroEvSlot(SDL_JoystickID id)   /* s_gyEvLock held */
+{
+    struct gyroEvAcc *a = &s_gyEv[(unsigned)id & (GYRO_EV_SLOTS - 1)];
+    if (!a->used || a->id != id) {
+        memset(a, 0, sizeof *a);
+        a->used = 1;
+        a->id = id;
+    }
+    return a;
+}
+
+void inputGyroEvent(int instanceId, const float *rate, unsigned long long tsUs)
+{
+    if (gyroMode == 0) return;
+    SDL_AtomicLock(&s_gyEvLock);
+    struct gyroEvAcc *a = gyroEvSlot((SDL_JoystickID)instanceId);
+    if (tsUs && a->lastUs && tsUs > a->lastUs) {
+        double dt = (double)(tsUs - a->lastUs) * 1e-6;
+        if (dt > GYRO_DT_MAX) dt = GYRO_DT_MAX;
+        for (int i = 0; i < 3; i++) a->ang[i] += rate[i] * dt;
+        a->secs += dt;
+    }
+    a->lastUs = tsUs;
+    for (int i = 0; i < 3; i++) a->sum[i] += rate[i];
+    a->n++;
+    SDL_AtomicUnlock(&s_gyEvLock);
+}
+
+/* Take the reports since the last call: mean rate, integrated angle and the
+ * sensor time it covers (0 when the backend gives no timestamps). Returns the
+ * report count. */
+static int gyroTakeEvents(SDL_JoystickID id, double w[3], double ang[3], double *secs)
+{
+    int n = 0;
+    SDL_AtomicLock(&s_gyEvLock);
+    struct gyroEvAcc *a = gyroEvSlot(id);
+    if (a->n > 0) {
+        n = a->n;
+        for (int i = 0; i < 3; i++) {
+            w[i] = a->sum[i] / n;
+            ang[i] = a->ang[i];
+            a->sum[i] = a->ang[i] = 0.0;
+        }
+        *secs = a->secs;
+        a->secs = 0.0;
+        a->n = 0;
+    }
+    SDL_AtomicUnlock(&s_gyEvLock);
+    return n;
+}
+
+/* Settings (ini keys registered in inputRegisterConfig). */
+static int gyroMode       = 0;     /* 0 Off, 1 Always, 2 While aiming, 3 Toggle */
+static int gyroSens       = 100;   /* % */
+static int gyroInvertY    = 0;
+static int gyroDeadzone   = 2;     /* deg/s */
+static int gyroToggleBtn  = 0;     /* index into kGyroToggleSrc */
+static const unsigned char kGyroToggleSrc[] = { PS_DUP, PS_DDOWN, PS_DLEFT, PS_DRIGHT, PS_LS, PS_RS };
+
+/* GE_GYROFAKE=<yaw dps>,<pitch dps>[@<from>-<to>]: synthetic rate fed into
+ * slot 0 through the same path as a real sensor (yaw + = turn right, pitch +
+ * = look up). The window is in controller-0 polls; no window = always. */
+static int  s_gyFakeInit, s_gyFakeOn;
+static double s_gyFakeYaw, s_gyFakePitch;
+static long s_gyFakeFrom, s_gyFakeTo = -1, s_gyFakeN;
+
+static void gyroFakeInit(void)
+{
+    if (s_gyFakeInit) return;
+    s_gyFakeInit = 1;
+    const char *e = getenv("GE_GYROFAKE");   /* read once (D49) */
+    if (!e || !*e) return;
+    long a = 0, b = -1;
+    int n = sscanf(e, "%lf,%lf@%ld-%ld", &s_gyFakeYaw, &s_gyFakePitch, &a, &b);
+    if (n >= 2) {
+        s_gyFakeOn = 1;
+        s_gyFakeFrom = (n >= 4) ? a : 0;
+        s_gyFakeTo = (n >= 4) ? b : -1;
+        sysLogPrintf(LOG_NOTE, "GE_GYROFAKE yaw=%.2f pitch=%.2f dps window=%ld-%ld", s_gyFakeYaw, s_gyFakePitch,
+                     s_gyFakeFrom, s_gyFakeTo);
+    }
+}
+
+static int gyroPadHas(SDL_GameController *pad)
+{
+#if SDL_VERSION_ATLEAST(2, 0, 14)
+    return pad && SDL_GameControllerHasSensor(pad, SDL_SENSOR_GYRO) == SDL_TRUE;
+#else
+    (void)pad;
+    return 0;
+#endif
+}
+
+/* F10: the gyro rows show only when a seated pad reports a gyro (or the fake is set). */
+int inputGyroAvailable(void)
+{
+    gyroFakeInit();
+    if (s_gyFakeOn) return 1;
+    for (int s = 0; s < MAX_PADS; s++)
+        if (gyroPadHas(pads[s])) return 1;
+    return 0;
+}
+
+void inputGyroCalibrate(void) { s_gyCalReq = 0xF; }
+int  inputGyroCalibrating(void)
+{
+    for (int i = 0; i < 4; i++) if (s_gy[i].calT > 0.0) return 1;
+    return s_gyCalReq != 0;
+}
+
+/* One poll's gyro look for slot idx, in degrees (yaw + = right, pitch + =
+ * up), after bias, deadzone, sensitivity, invert and the mode gate. Returns
+ * 1 when gyro is active this poll (the degrees may be zero), 0 when idle. */
+static int gyroSample(int idx, SDL_GameController *pad, double *yawDeg, double *pitchDeg)
+{
+    struct gyroSeat *g;
+    double w[3] = { 0.0, 0.0, 0.0 };     /* mean rate this poll, rad/s */
+    double ang[3] = { 0.0, 0.0, 0.0 };   /* rotation this poll, rad */
+    double secs = 0.0;                   /* sensor time ang covers (0 = derive from w and dt) */
+    int src = 0;
+
+    if (gyroMode == 0 || idx < 0 || idx > 3) return 0;
+    g = &s_gy[idx];
+    gyroFakeInit();
+
+    if (idx == 0 && s_gyFakeOn) {
+        long f = s_gyFakeN++;
+        if (f >= s_gyFakeFrom && (s_gyFakeTo < 0 || f <= s_gyFakeTo)) {
+            w[1] = -s_gyFakeYaw / GYRO_RAD2DEG;     /* pad +Y rotation = turn left */
+            w[0] =  s_gyFakePitch / GYRO_RAD2DEG;
+        }
+        src = 1;
+    }
+#if SDL_VERSION_ATLEAST(2, 0, 14)
+    if (!src && pad && gyroPadHas(pad)) {
+        if (g->pad != pad) {
+            g->on = SDL_GameControllerSetSensorEnabled(pad, SDL_SENSOR_GYRO, SDL_TRUE) == 0;
+            g->pad = pad;
+            g->lastT = 0;
+            g->stillT = 0.0;
+            g->evSeen = 0;
+            sysLogPrintf(LOG_NOTE, "input: gyro %s on slot %d '%s'", g->on ? "enabled" : "FAILED to enable",
+                         idx, SDL_GameControllerName(pad));
+        }
+        if (g->on) {
+            SDL_JoystickID jid = SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(pad));
+            if (gyroTakeEvents(jid, w, ang, &secs) > 0) {
+                g->evSeen = 1;
+                src = 1;
+            } else if (g->evSeen) {
+                /* No report since the last poll: no motion, and no "still" sample for the bias. */
+                g->lastT = SDL_GetPerformanceCounter();
+                return 0;
+            } else {
+                /* No events from this backend (yet): the latest rate, as before. */
+                float fw[3];
+                if (SDL_GameControllerGetSensorData(pad, SDL_SENSOR_GYRO, fw, 3) == 0) {
+                    w[0] = fw[0]; w[1] = fw[1]; w[2] = fw[2];
+                    src = 1;
+                }
+            }
+        }
+    }
+#endif
+    if (!src) { g->lastT = 0; return 0; }
+
+    /* Measured dt (D13/D329: never a nominal 60 Hz). */
+    Uint64 now = SDL_GetPerformanceCounter();
+    double dt = 0.0;
+    if (g->lastT) dt = (double)(now - g->lastT) / (double)SDL_GetPerformanceFrequency();
+    g->lastT = now;
+    if (dt <= 0.0) return 0;
+    if (dt > GYRO_DT_MAX) dt = GYRO_DT_MAX;
+    /* Without sensor timestamps (fake, the latest-rate fallback, or a backend
+     * that supplies none) the step is the mean rate over the poll. */
+    if (secs <= 0.0) {
+        for (int i = 0; i < 3; i++) ang[i] = w[i] * dt;
+        secs = dt;
+    }
+
+    /* Bias: F10 Calibrate (hold still), else a slow average while still. */
+    if (s_gyCalReq & (1 << idx)) {
+        s_gyCalReq &= ~(1 << idx);
+        g->calT = GYRO_CALIB_SEC;
+        g->calN = 0;
+        g->calSum[0] = g->calSum[1] = g->calSum[2] = 0.0;
+    }
+    if (g->calT > 0.0) {
+        for (int i = 0; i < 3; i++) g->calSum[i] += w[i];
+        g->calN++;
+        g->calT -= dt;
+        if (g->calT <= 0.0 && g->calN > 0) {
+            for (int i = 0; i < 3; i++) g->bias[i] = g->calSum[i] / g->calN;
+            g->stillT = GYRO_STILL_SEC;
+            sysLogPrintf(LOG_NOTE, "input: gyro calibrated slot %d bias=(%.3f,%.3f,%.3f) dps", idx,
+                         g->bias[0] * GYRO_RAD2DEG, g->bias[1] * GYRO_RAD2DEG, g->bias[2] * GYRO_RAD2DEG);
+        }
+        s_aimDevGyro[idx] = 0;   /* D1051 review: gyro idle hands aim back to the stick */
+        return 0;   /* no look while calibrating */
+    }
+    double c[3];
+    for (int i = 0; i < 3; i++) c[i] = (w[i] - g->bias[i]) * GYRO_RAD2DEG;
+    if (fabs(c[0]) < GYRO_STILL_DPS && fabs(c[1]) < GYRO_STILL_DPS && fabs(c[2]) < GYRO_STILL_DPS) {
+        g->stillT += dt;
+        if (g->stillT >= GYRO_STILL_SEC) {
+            double a = dt / GYRO_BIAS_TAU;
+            if (a > 1.0) a = 1.0;
+            for (int i = 0; i < 3; i++) g->bias[i] += (w[i] - g->bias[i]) * a;
+        }
+    } else {
+        g->stillT = 0.0;
+    }
+    for (int i = 0; i < 3; i++) c[i] = (w[i] - g->bias[i]) * GYRO_RAD2DEG;
+
+    /* Mode 3: a button edge in a stage flips gyro (the mode starts off). */
+    if (gyroMode == 3) {
+        int dn = 0;
+        if (pad && current_menu == GE_MENU_RUN_STAGE) {
+            int k = gyroToggleBtn;
+            if (k < 0 || k >= (int)sizeof kGyroToggleSrc) k = 0;
+            dn = SDL_GameControllerGetButton(pad, (SDL_GameControllerButton)kPadSrc[kGyroToggleSrc[k]].btn);
+        }
+        if (dn && !g->togglePrev) g->togOn ^= 1;
+        g->togglePrev = dn;
+        if (!g->togOn) { s_aimDevGyro[idx] = 0; return 0; }   /* D1051 review: toggled off */
+    }
+    if (gyroMode == 2) {
+        struct player *p = slotPlayer();
+        if (!p || !p->insightaimmode) { s_aimDevGyro[idx] = 0; return 0; }
+    }
+
+    /* This poll's rotation in degrees, bias removed. Yaw space: pad Y = yaw
+     * (+Y is left), pad X = pitch. */
+    double yaw   = -(ang[1] - g->bias[1] * secs) * GYRO_RAD2DEG;
+    double pitch =  (ang[0] - g->bias[0] * secs) * GYRO_RAD2DEG;
+    /* Soft deadzone ("tightening"): below the threshold rate the step scales
+     * down with the rate instead of cutting to zero, so a slow aim that hovers
+     * around the threshold does not flip between stop and full speed. */
+    double dz = (double)gyroDeadzone;
+    double rate = sqrt(c[0] * c[0] + c[1] * c[1]);
+    if (dz > 0.0 && rate < dz) {
+        yaw *= rate / dz;
+        pitch *= rate / dz;
+    }
+    double k = gyroSens / 100.0;
+    *yawDeg = yaw * k;
+    *pitchDeg = (gyroInvertY ? -pitch : pitch) * k;
+    return 1;
+}
+
+/* Apply one poll's gyro degrees to the slot player. stickActive = the stick
+ * is already steering the game's own crosshair integrator this poll. Returns
+ * 1 if the gates let it act (the caller records that for demo replay). */
+static int gyroApply(double yawDeg, double pitchDeg, int stickActive)
+{
+    struct player *p = slotPlayer();
+
+    if (p == NULL || p->bonddead || !p->outside_watch_menu || p->pause_state != 0)
+        return 0;
+    if (gameScriptedCameraActive() || lvlGetControlsLockedFlag())
+        return 0;
+    if (g_PlayerIsInTank == 1)
+        return 0;   /* the hull/turret turn from stick deflection only (D407) */
+
+    f32 fov = slotFovY();
+    f32 scale = (fov > 0.0f) ? fov / GEPD_BASE_FOV : 1.0f;
+    int aiming = p->insightaimmode;
+
+    if (!aiming) { AIMS.gepdHeldPrev = 0; GYRODEV = 0; }
+
+    if (aiming && aimModeGet() == AIMMODE_N64) {
+        /* N64 aim: the crosshair travels (D338 range) and the view edge-scrolls.
+         * The accumulator holds the position between polls; a deflected stick
+         * hands it back to the game's own integrator. */
+        if (!AIMS.gepdHeldPrev || stickActive) {
+            AIMS.crossX = (double)p->crosshair_x_pos / aimRangeScale();
+            AIMS.crossY = (double)p->crosshair_y_pos / aimRangeScale();
+        }
+        AIMS.gepdHeldPrev = 1;
+        if (stickActive) {
+            GYRODEV = 0;   /* the stick drives this seat's aim now (D337) */
+            return 1;
+        }
+        double vfov = (fov > 0.0f) ? (double)fov : (double)GEPD_BASE_FOV;
+        double hfov = 2.0 * atan(tan(vfov * 0.5 * 3.14159265358979 / 180.0) * (4.0 / 3.0)) * 180.0 / 3.14159265358979;
+        AIMS.crossX += yawDeg / (hfov * 0.5) * GEPD_CROSSHAIR_LIMIT;
+        AIMS.crossY -= pitchDeg / (vfov * 0.5) * GEPD_CROSSHAIR_LIMIT;   /* look up = crosshair up */
+        if (AIMS.crossX >  GEPD_CROSSHAIR_LIMIT) AIMS.crossX =  GEPD_CROSSHAIR_LIMIT;
+        if (AIMS.crossX < -GEPD_CROSSHAIR_LIMIT) AIMS.crossX = -GEPD_CROSSHAIR_LIMIT;
+        if (AIMS.crossY >  GEPD_CROSSHAIR_LIMIT) AIMS.crossY =  GEPD_CROSSHAIR_LIMIT;
+        if (AIMS.crossY < -GEPD_CROSSHAIR_LIMIT) AIMS.crossY = -GEPD_CROSSHAIR_LIMIT;
+        if (pdMouseAimEnabled()) {
+            /* D1051: route through the same PD integrator the mouse uses
+             * (D332) instead of overwriting the crosshair/gun pose once per
+             * poll. The once-per-poll overwrite steps by damp^k against the
+             * game's once-per-tick auto-centre damp (D332's class) -- this
+             * was the gyro flicker the mouse path stopped having when it
+             * moved to accumulate-only (D337). The hook
+             * (sub_GAME_7F067FBC -> portMouseAimPdGetTurn) picks up this
+             * seat's AIMS.crossX/Y as the turn and lets the game's own
+             * integrator write crosshair_x/y_pos and the gun pose, exactly
+             * as it does for the mouse. */
+            GYRODEV = 1;
+        } else {
+            /* Input.AimLegacyGepd: keep the retired GEPD overwrite model
+             * byte-for-byte (pre-D1051 behaviour, flicker and all). */
+            p->crosshair_x_pos = (f32)(AIMS.crossX * aimRangeScale());
+            p->crosshair_y_pos = (f32)(AIMS.crossY * aimRangeScale());
+            p->gun_azimuth_angle   = (f32)(AIMS.crossX * (1.11f + 0.15f * 1.5f) + scale - 1.0f);
+            p->gun_azimuth_turning = (f32)(AIMS.crossY * 1.11f + scale - 1.0f);
+        }
+        aimGepdEdgeScroll();
+        if (configGetInputLog())
+            sysLogPrintf(LOG_NOTE, "GE_INPUTLOG gyroaim d=(%.3f,%.3f) cross=(%.3f,%.3f) cam=(%.1f,%.1f)",
+                         yawDeg, pitchDeg, AIMS.crossX, AIMS.crossY, (double)p->vv_theta, (double)p->vv_verta);
+        return 1;
+    }
+
+    /* Hip, or CENTRED aim: degrees straight into the camera. */
+    p->vv_theta += (f32)(yawDeg * scale);
+    p->vv_verta += (f32)(pitchDeg * scale);   /* look up = verta increases (hipDirectCompute: mouse down -> verta -=); padDirectCompute's sign carries GE's flight-style pitch */
+    if (p->vv_verta >  90.0f) p->vv_verta =  90.0f;
+    if (p->vv_verta < -90.0f) p->vv_verta = -90.0f;
+    if (configGetInputLog())
+        sysLogPrintf(LOG_NOTE, "GE_INPUTLOG gyrodirect d=(%.3f,%.3f) cam=(%.1f,%.1f)",
+                     yawDeg, pitchDeg, (double)p->vv_theta, (double)p->vv_verta);
+    return 1;
+}
+
 /* --- Input.PdMouseAim: the port side of PD's mouse-aim model ----------------
  * See the flag's comment above for the design. PD's own implementation lives
  * in its GAME files (bondmove.c/bondgun.c) behind `#ifndef PLATFORM_N64`, with
@@ -3930,16 +4410,31 @@ int portMouseAimPdActive(void)
     return pdMouseAimEnabled() && mouseGrabbed && s_aimDevMouse;
 }
 
+/* D1051: gyro's half of the same gate, per seat (gyro, unlike the mouse, can
+ * drive any polled slot's aim, not just player 0 -- D416 keeps the mouse
+ * restricted to seat 0 below, untouched). */
+static int portGyroAimPdActive(int seat)
+{
+    return pdMouseAimEnabled() && gyroMode != 0 &&
+           seat >= 0 && seat < 4 && s_aimDevGyro[seat];
+}
+
 int portMouseAimPdGetTurn(f32 *tx, f32 *ty)
 {
-    if (!portMouseAimPdActive() || g_CurrentPlayer == NULL)
-        return 0;
-    if (inputMpSplit() && player_num != 0)   /* D416: the mouse owns player 0 only */
-        return 0;
     /* Game thread: never AIMS (s_slot belongs to the poll thread). The mouse
-     * lives on slot 0 (D422). */
-    if (tx) *tx = (f32) (s_aimSt[0].crossX / GEPD_CROSSHAIR_LIMIT * aimRangeScale());   /* D338 */
-    if (ty) *ty = (f32) (s_aimSt[0].crossY / GEPD_CROSSHAIR_LIMIT * aimRangeScale());
+     * lives on slot 0 (D422); a split-screen seat beyond 0 can still be
+     * gyro-driven, so resolve the seat from player_num the same way the
+     * mouse's own D416 restriction already does. */
+    int seat = (inputMpSplit()) ? player_num : 0;
+    if (seat < 0 || seat >= 4) seat = 0;
+
+    int mouseActive = (seat == 0) && portMouseAimPdActive();   /* D416 */
+    int gyroActive  = portGyroAimPdActive(seat);
+
+    if (g_CurrentPlayer == NULL || (!mouseActive && !gyroActive))
+        return 0;
+    if (tx) *tx = (f32) (s_aimSt[seat].crossX / GEPD_CROSSHAIR_LIMIT * aimRangeScale());   /* D338 */
+    if (ty) *ty = (f32) (s_aimSt[seat].crossY / GEPD_CROSSHAIR_LIMIT * aimRangeScale());
     return 1;
 }
 
@@ -4295,6 +4790,12 @@ PD_CONSTRUCTOR static void inputConfigInit(void)
     configRegisterInt("Input.PadLookSmooth", &padLookSmooth, 0, 10);   /* Wave A: look low-pass strength, 0-10 (0 = off) */
     configRegisterInt("Input.PadTriggerPct", &padTriggerPct, 1, 99);
     configRegisterInt("Input.PadLookInvertY", &padLookInvertY, 0, 1);
+    /* D1048: gyro aim (off by default; the Original N64 preset forces GyroMode to 0). */
+    configRegisterInt("Input.GyroMode", &gyroMode, 0, 3);              /* 0 Off, 1 Always, 2 While aiming, 3 Toggle */
+    configRegisterInt("Input.GyroSensitivity", &gyroSens, 10, 500);    /* % */
+    configRegisterInt("Input.GyroInvertY", &gyroInvertY, 0, 1);
+    configRegisterInt("Input.GyroDeadzone", &gyroDeadzone, 0, 20);     /* deg/s */
+    configRegisterInt("Input.GyroToggleButton", &gyroToggleBtn, 0, 5); /* D-pad U/D/L/R, L3, R3 */
     /* D401: global rumble scale (0 = silent .. 1 = full), applied to every
      * pad in inputRumble(). One setting for all pads (user call, 2026-09-28):
      * the original per-pad Input.PlayerN.RumbleScale keys were dropped --

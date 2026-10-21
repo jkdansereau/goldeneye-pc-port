@@ -59,6 +59,25 @@
 #define HAND_WEAPON_RWPOOL(h)  ((s32 *)&(h)->modeldatas)
 #endif
 
+#ifdef PORT
+/* D1006 A4 (XBLA, pre-approved inert hook; Dab gebeanFirstPersonHasRound): the HD rocket
+ * launcher carries its rocket in the tube. 1 when the hand whose weapon model this is has a
+ * rocket loaded and not yet fired; the HD gun is drawn with its round then, without it
+ * after, and GoldenEye's held rocket is not drawn over the gun's own. Called by the HD gun
+ * path (xblapropsdraw.c); 0 for every model but a hand's. */
+int portGunRocketLoaded(const void *model)
+{
+    s32 h;
+    for (h = 0; h < 2; h++) {
+        struct hand *hp = &g_CurrentPlayer->hands[h];
+        if ((const void *)HAND_WEAPON_MODEL(hp) == model)
+            return hp->rocket != NULL && hp->firedrocket == 0;
+    }
+    return 0;
+}
+extern int xblagunHasRound(const void *model);
+#endif
+
 
 #ifdef REFRESH_PAL
 #define THROWN_ITEM_REFRESH_RATE 50
@@ -1672,11 +1691,17 @@ void gunRenderFirstPersonGunModels(Gfx **gdlptr)
         if (item == ITEM_ROCKETLAUNCH && handptr->rocket != NULL) 
         {
             model = handptr->rocket->model;
- 
-            subdraw(&renderdata, model);
-            bondviewTransformManyPosToViewMatrix(model->render_pos, model->obj->numMatrices);
- 
-            if (handptr->firedrocket != 0) 
+
+#ifdef PORT
+            /* D1006 A4: the HD launcher has its rocket in the tube: do not hang GoldenEye's in the mouth too */
+            if (!(handptr->firedrocket == 0 && xblagunHasRound(HAND_WEAPON_MODEL(handptr))))
+#endif
+            {
+                subdraw(&renderdata, model);
+                bondviewTransformManyPosToViewMatrix(model->render_pos, model->obj->numMatrices);
+            }
+
+            if (handptr->firedrocket != 0)
             {
                 handptr->rocket = NULL;
             }

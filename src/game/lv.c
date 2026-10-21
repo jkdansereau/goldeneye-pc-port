@@ -322,6 +322,15 @@ void lvlStageLoad(s32 stage)
 
     g_CurrentStageToLoad = stage;
 
+#ifdef PORT
+    {
+        /* D1041: apply a pending files-only mod swap before this stage reads
+         * any file. Inert (one flag test) unless F10 / GE_MODSWAP asked. */
+        extern void rommodSwapApply(void);
+        rommodSwapApply();
+    }
+#endif
+
     // this if block pushes where g_CurrentStageToLoad gets loaded to the
     // top of the method. Maybe a debug log about which level is loaded.
     if(0)
@@ -601,6 +610,14 @@ void lvlStageLoad(s32 stage)
     init_guards();
     bodiesReset(stage);
     proplvreset2(stage);
+#ifdef PORT
+    {
+        /* D923 (XBLA pre-approval): the HD rooms' doorways closed to GoldenEye's
+         * doors, now that setup has made them. No-op off the route. */
+        extern void xblaLevelDoorsReady(void);
+        xblaLevelDoorsReady();
+    }
+#endif
     alloc_explosion_smoke_casing_scorch_impact_buffers();
     alloc_shattered_window_pieces();
     sub_GAME_7F007290();

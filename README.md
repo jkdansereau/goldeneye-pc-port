@@ -95,6 +95,13 @@ original game assets. You need your own GoldenEye 007 ROM (US version) to play.*
 | Start               | `Enter` / `Tab`          | Start         |
 | Options menu        | `F10`                    | Select        |
 
+**Gyro aim.** A pad with a motion sensor (DualSense, Switch Pro, the Steam
+Deck's built-in gyro) can turn the view and move the crosshair. It is off by
+default and the Original N64 display mode forces it off. Turn it on under
+Options > Controller > Gyro aim (Always, While aiming or Toggle). Sensitivity,
+deadzone and Calibrate are in the same list. The rows appear only when a pad
+with a gyro is connected.
+
 Everything is rebindable in the options menu. Rare's Xbox control styles are
 presets, and the **Original** control style turns your pad into an N64
 controller. The [user guide](docs/user-guide.md#controls) covers control
@@ -216,6 +223,42 @@ start with `--mod <name>`; the menu choice is saved as `Game.Mod` and applies
 on the next launch. One mod is active at a time. If a mod fails to load, the
 game starts unmodded and clears `Game.Mod`.
 
+### Dropping a mod in (experimental)
+
+You don't need to run `modprepare.py` yourself. Any of these works:
+
+- **Drag the file onto the game window while it runs.** That can be a patch
+  (`.xdelta`, `.vcdiff`, `.bps`, `.ips`), a mod `.z64`, a `.zip` or `.7z`
+  holding exactly one of those (or a prepared mod folder, at the top of the
+  archive or one folder inside it), or a prepared mod folder (one holding
+  `.import/mod.json`) directly. A folder holding exactly one patch also
+  works. The game keeps running. A notice in the top-left corner shows
+  the progress and the outcome. The file is copied into the mods folder and
+  imported in the background with the bundled converter. That takes a few
+  seconds for a small patch and longer for a big one. Drop several files and
+  they are imported one after another.
+- **Drag the file onto `ge007.exe`, or onto a shortcut to it.** It is copied
+  in and imported while the game starts.
+- **Copy it into `data/mods/` yourself.** It is imported at the next launch.
+
+When the import is done, pick the mod in **F10**, *GAME*, *Mod*. Nothing is
+selected for you. A mod that only replaces files applies at the next stage
+load. Every other mod applies at the next launch, and the row says
+`(restart)`.
+
+The game never overwrites anything. A drop whose mod name already exists in
+the mods folder is refused: delete or rename the old one first. A `.zip` or
+`.7z` is unpacked to find the one mod inside it and imported under the
+archive's own name (not the inner file's); if it holds none, or more than
+one, the drop is refused and the log names what was found. `.rar` is not
+read — unpack it by hand and drop the patch or the mod folder. A
+failed import is recorded in `data/mods/<name>/IMPORT.txt` and is not retried.
+Delete that folder to try again. If the converter (`prepare-assets/` beside
+the exe) or your base ROM is missing, nothing is recorded and the import is
+retried at the next launch. Mod names must be plain ASCII. Dropping a mod
+also imports anything else in the mods folder that is still waiting for an
+import.
+
 ### Gameplay-config mods (`modconfig.txt`, experimental)
 
 A mod can carry a small `modconfig.txt` that tunes the game's own data —
@@ -247,6 +290,20 @@ so 9mm is 1 and rifle ammo is 3) — a wrong id is applied to some *other*
 weapon and the mod then looks as if it does nothing in game. Write the enum
 name instead of the number (`weapon ITEM_M16 { magSize 36 }`), and check the
 `modconfig: weapon 13 = ITEM_M16` lines the import prints.
+
+### If a mod is refused
+
+A mod file is untrusted input: the import and load path checks every number
+in its manifest and the shape of every file it carries before any of it
+reaches the game. A bad value, a corrupt or oversized compressed stream, a
+truncated file, a path that tries to escape the mod folder, or a text bank
+missing its terminator is refused with one line in the log naming the field
+or file and why — never a crash or a hang. `.rar` archives are refused
+outright (unpack them by hand first); a `.zip`/`.7z` with no mod inside it,
+or with more than one patch/`.z64`/mod folder, is refused with a list of what
+was found. A refused mod leaves the game running unmodded (or on the
+previous mod, for a live swap) and is not retried; fix the mod or re-import
+it to try again.
 
 ## FAQ
 

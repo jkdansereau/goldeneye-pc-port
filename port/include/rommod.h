@@ -92,6 +92,14 @@ unsigned int rommodTextureCount(void);
  * unchanged, so every compare site stays byte-identical. */
 unsigned int rommodTextureCap(unsigned int vanillaCap);
 
+/* D1030 capacity-class helpers: the PC cast-screen model buffer (front.c,
+ * 0x25000) and bondview/weapon buffer (gun.c size_item_buffer, 0x23000),
+ * raised to the importer's required size (mod.json "limits") only when a
+ * mod's models outgrow them. No mod, or a mod that fits: the PC constant,
+ * unchanged. The logo/cast allocation (initmenus.c) grows by the cast delta. */
+unsigned int rommodCastBufSize(void);
+unsigned int rommodItemBufSize(void);
+
 /* One-shot table patch: re-points every modded counter's
  * file_resource_table[].hw_address / resource_lookup_data_array[].rom_size
  * at the mod ROM or mod sidecar image. Must run after obInit() (rom_size is
@@ -113,6 +121,11 @@ int rommodFilePresent(const char *resname);
  * before the bounds check. 0 when no mod is active or nothing matches. */
 unsigned int rommodRedirectCartAddr(unsigned int srcPA, unsigned int size);
 
+/* D1045: 1 when a cart DMA at srcPA reads the active mod's own raw files or
+ * sidecars; libultra.c tells the decompressor, which then bounds that file's
+ * in-place inflate by its buffer (port/src/rzdecomp.c). 0 with no mod. */
+int rommodServesCartAddr(unsigned int srcPA);
+
 /* D977: mod management. Game.Mod (ini) names the installed mod to boot with
  * ("" = vanilla); --mod <name> overrides it for one run. A mod is chosen
  * before the ROM is mapped, so a change applies on the next launch. */
@@ -122,6 +135,23 @@ const char *rommodActiveName(void);     /* "" when no mod is running */
 int rommodListRefresh(void);            /* installed mods (mods/<name>/.import/mod.json); returns the count */
 const char *rommodListName(int i);      /* valid until the next refresh */
 
+/* D1041: live swap. A files-only mod (it only replaces raw file-table rows,
+ * and none of the text banks langInit() loads once at boot) is swapped in or
+ * out at the next stage load; any other mod keeps the restart.
+ *   rommodRequestSwap  F10 / dev: the mod to run from the next stage load
+ *                      ("" = none). Cheap; decides the F10 tag.
+ *   rommodSwapApply    top of lvlStageLoad (#ifdef PORT); inert unless a swap
+ *                      is pending (also set by GE_MODSWAP=<name>|none at boot).
+ *   rommodSwapTag      F10 tag: "(next stage)" when the pending/current choice
+ *                      applies live, "(restart)" when it does not.
+ *   rommodCartExtent   valid cart bytes past the vanilla images: the boot mod
+ *                      region plus the swap arena (reserved only when mods are
+ *                      installed or GE_MODSWAP is set). */
+void rommodRequestSwap(const char *name);
+void rommodSwapApply(void);
+const char *rommodSwapTag(void);
+unsigned int rommodCartExtent(void);
+
 /* M2 step B: import a drop-in patch (.xdelta/.vcdiff/.bps/.ips) or full
  * mod ROM (.z64) found in a mods root, through the bundled converter's
  * --mod-import mode (see rommod.c's M2 section). Runs once at boot,
@@ -129,6 +159,20 @@ const char *rommodListName(int i);      /* valid until the next refresh */
  * Game.Mod on this same launch. Returns the number of successful
  * imports (0 = nothing pending, including a missing mods dir). */
 int rommodImportPending(void);
+
+/* D1046: import one candidate file `fn` in mods root `root` (the boot scan's
+ * per-file step; safe off the main thread: files and locals only).
+ * background = spawn the converter without a console window (mid-session
+ * imports). Returns one of: */
+#define ROMMOD_IMPORT_OK             0  /* imported */
+#define ROMMOD_IMPORT_NOT_CANDIDATE  1  /* not a patch/.z64, a dot-file, or not a regular file */
+#define ROMMOD_IMPORT_CURRENT        2  /* stamp current or a recorded failure: left alone */
+#define ROMMOD_IMPORT_FAILED         3  /* patch/read/stage failure, stamped in IMPORT.txt */
+#define ROMMOD_IMPORT_CONVERT_FAILED 4  /* the converter ran and failed (it stamped IMPORT.txt) */
+#define ROMMOD_IMPORT_NO_CONVERTER   5  /* not stamped: retried at the next launch */
+#define ROMMOD_IMPORT_NO_BASE        6  /* not stamped: retried once the base ROM is present */
+#define ROMMOD_IMPORT_NAME_TOO_LONG  7  /* the stem does not fit a mod name */
+int rommodImportFile(const char *root, const char *fn, int background);
 
 #ifdef __cplusplus
 }

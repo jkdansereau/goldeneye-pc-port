@@ -30,6 +30,10 @@
 #include "random.h"
 #ifdef PORT
 #include "envflag.h"   /* cached getenv for hot-path probes */
+#ifdef PORT
+#include "xblaprops.h"
+#include "xblachr.h"   /* D944 */
+#endif
 #endif
 
 
@@ -4454,9 +4458,25 @@ void modelApplyCullMode(ModelRenderData *renderdata)
 }
 
 
+#ifdef PORT
+/* D1002 (XBLA HD first-person guns, pre-approved inert hook): the model whose
+ * DL node is being drawn, set by the caller; port/src/xblapropsdraw.c */
+static Model *s_gundlModel;
+extern void *xblagunNodeGdl(const void *model, const void *node, const void *orig, const void *base);
+#endif
+
 void modelRenderNodeGundl(ModelRenderData* renderdata, ModelNode* arg1)
 {
     ModelRoData_DisplayListRecord* rodata = &arg1->Data->DisplayList;
+#ifdef PORT
+    Gfx *hdgun = NULL;
+    int hdgunon = 0;
+    if (renderdata->unk18 == 0 && rodata->Primary)
+    {
+        hdgun = (Gfx *)xblagunNodeGdl(s_gundlModel, arg1, rodata->Primary, rodata->BaseAddr);
+        hdgunon = hdgun != NULL;   /* this node is drawn by the HD gun */
+    }
+#endif
 
     if (renderdata->unk18 == 0)
     {
@@ -4486,16 +4506,28 @@ void modelRenderNodeGundl(ModelRenderData* renderdata, ModelNode* arg1)
                 modelApplyRenderModeType2(renderdata);
             }
 
+#ifdef PORT
+            gSPDisplayList(renderdata->gdl++, hdgun ? hdgun : rodata->Primary);
+#else
             gSPDisplayList(renderdata->gdl++, rodata->Primary);
+#endif
 
-            if ((rodata->ModelType == 3) && rodata->Secondary)
+            if ((rodata->ModelType == 3) && rodata->Secondary
+#ifdef PORT
+                && !hdgunon   /* D1002: the HD gun carries its own translucent leaf */
+#endif
+                )
             {
                 modelApplyRenderModeType3(renderdata, 0);
                 gSPDisplayList(renderdata->gdl++, rodata->Secondary);
             }
         }
 
-        if ((renderdata->flags & 2) && rodata->Primary && (rodata->ModelType == 4) && rodata->Secondary)
+        if ((renderdata->flags & 2) && rodata->Primary && (rodata->ModelType == 4) && rodata->Secondary
+#ifdef PORT
+            && !hdgunon
+#endif
+            )
         {
             gSPSegment(renderdata->gdl++, SPSEGMENT_MODEL_COL1, osVirtualToPhysical(rodata->BaseAddr));
 
@@ -4672,9 +4704,94 @@ void modelRenderNodeDl(ModelRenderData *renderdata, Model *model, ModelNode *nod
 
                 gSPSegment(renderdata->gdl++, SPSEGMENT_MODEL_VTX, osVirtualToPhysical(rwdata->DisplayListCollisions.Vertices));
 
+#ifdef PORT
+                /* XBLA HD props (port/src/xblapropsdraw.c): the HD mesh on the
+                 * model's first DL node, nothing on its others; NULL (HD off,
+                 * no dump, no fitted row) keeps the N64 list. Draw-only:
+                 * matrices, collision and animation stay the model's own. */
+                {
+                    /* D944: an HD character body (port/src/xblachr.c) first */
+                    extern void *xblaChrNodeGdl(const void *model, const void *node, const void *orig, const void *base);
+                    Gfx *hd = (Gfx *)xblaChrNodeGdl(model, node, rwdata->DisplayListCollisions.gdl, rodata->DisplayListCollisions.BaseAddr);
+                    if (!hd)
+                        hd = (Gfx *)xblapropsNodeGdl(model->obj, node, rwdata->DisplayListCollisions.gdl, rodata->DisplayListCollisions.BaseAddr);
+                    gSPDisplayList(renderdata->gdl++, hd ? hd : rwdata->DisplayListCollisions.gdl);
+                    /* D1017 (C2, Dab xblamesh.c:11013): a tinted pane's far grey over the HD pane, by the opacity the game
+                     * gave it (PropType 9, envcolour >> 8). NULL for every model without one: inert. */
+                    {
+                        /* the glass panes, with the primitive alpha laid over their own: the game's pane opacity under PropType 9
+                         * (a tinted pane, a windowed door), nought elsewhere (Dab xblamesh.c:11003-11010) */
+                        extern void *xblapropsNodeGlassGdl(const void *obj, const void *node);
+                        Gfx *glass = (Gfx *)xblapropsNodeGlassGdl(model->obj, node);
+                        if (glass)
+                        {
+                            /* the panes blend: the game's own translucent mode for this model type (its secondary list's), the HD
+                             * list sets none for a prop - under the primary's opaque mode the pane ignored its alpha - then the
+                             * primary's again for what follows */
+                            const s32 mtype = rodata->DisplayListCollisions.ModelType;
+                            if (mtype == 4)
+                                modelApplyRenderModeType4(renderdata, FALSE);
+                            else if (mtype == 3)
+                                modelApplyRenderModeType3(renderdata, FALSE);
+                            gDPSetPrimColor(renderdata->gdl++, 0, 0, 0, 0, 0,
+                                            renderdata->PropType == PROP_TYPE_SMOKE+1 ? ((renderdata->envcolour.word >> 8) & 0xFF) : 0);
+                            gSPDisplayList(renderdata->gdl++, glass);
+                            if (mtype == 4)
+                                modelApplyRenderModeType4(renderdata, TRUE);
+                            else if (mtype == 3)
+                                modelApplyRenderModeType3(renderdata, TRUE);
+                        }
+                    }
+                    {
+                        /* D1018 (C1, Dab's reflection pass): a reflecting prop's sky and landscape, added over its picture. NULL for
+                         * every model without one: inert. */
+                        extern void *xblapropsNodeReflGdl(const void *obj, const void *node);
+                        Gfx *refl = (Gfx *)xblapropsNodeReflGdl(model->obj, node);
+                        if (refl)
+                        {
+                            /* added over the picture, so blended: the translucent mode for the model type, the primary's after */
+                            const s32 mtype = rodata->DisplayListCollisions.ModelType;
+                            if (mtype == 4)
+                                modelApplyRenderModeType4(renderdata, FALSE);
+                            else if (mtype == 3)
+                                modelApplyRenderModeType3(renderdata, FALSE);
+                            gSPDisplayList(renderdata->gdl++, refl);
+                            if (mtype == 4)
+                                modelApplyRenderModeType4(renderdata, TRUE);
+                            else if (mtype == 3)
+                                modelApplyRenderModeType3(renderdata, TRUE);
+                        }
+                    }
+                    if (renderdata->PropType == PROP_TYPE_SMOKE+1 && ((renderdata->envcolour.word >> 8) & 0xFF) != 0)
+                    {
+                        extern void *xblapropsNodeTintGdl(const void *obj, const void *node);
+                        Gfx *tint = (Gfx *)xblapropsNodeTintGdl(model->obj, node);
+                        if (tint)
+                        {
+                            /* at the pane's opacity, so blended: the translucent mode as for the pane, the primary's again after */
+                            const s32 mtype = rodata->DisplayListCollisions.ModelType;
+                            if (mtype == 4)
+                                modelApplyRenderModeType4(renderdata, FALSE);
+                            else if (mtype == 3)
+                                modelApplyRenderModeType3(renderdata, FALSE);
+                            gSPDisplayList(renderdata->gdl++, tint);
+                            if (mtype == 4)
+                                modelApplyRenderModeType4(renderdata, TRUE);
+                            else if (mtype == 3)
+                                modelApplyRenderModeType3(renderdata, TRUE);
+                        }
+                    }
+                }
+#else
                 gSPDisplayList(renderdata->gdl++, rwdata->DisplayListCollisions.gdl);
+#endif
 
-                if (rodata->DisplayListCollisions.ModelType == 3 && rodata->DisplayListCollisions.Secondary)
+                if (rodata->DisplayListCollisions.ModelType == 3 && rodata->DisplayListCollisions.Secondary
+#ifdef PORT
+                    && !xblapropsModelIsHd(model->obj)   /* XBLA HD props: the HD mesh has its own translucent leaf */
+                    && !xblaChrModelIsHd(model->obj)     /* D944: nor an HD body */
+#endif
+                    )
                 {
                     modelApplyRenderModeType3(renderdata, FALSE);
                     gSPDisplayList(renderdata->gdl++, rodata->DisplayListCollisions.Secondary);
@@ -4686,7 +4803,12 @@ void modelRenderNodeDl(ModelRenderData *renderdata, Model *model, ModelNode *nod
         {
             union ModelRwData *rwdata = modelGetNodeRwData(model, node);
 
-            if (rwdata->DisplayListCollisions.gdl && rodata->DisplayListCollisions.ModelType == 4 && rodata->DisplayListCollisions.Secondary)
+            if (rwdata->DisplayListCollisions.gdl && rodata->DisplayListCollisions.ModelType == 4 && rodata->DisplayListCollisions.Secondary
+#ifdef PORT
+                && !xblapropsModelIsHd(model->obj)   /* XBLA HD props: the HD mesh has its own translucent leaf */
+                && !xblaChrModelIsHd(model->obj)     /* D944: nor an HD body */
+#endif
+                )
             {
                 gSPSegment(renderdata->gdl++, SPSEGMENT_MODEL_COL1, osVirtualToPhysical(rodata->DisplayListCollisions.BaseAddr));
 
@@ -5435,6 +5557,9 @@ void sub_GAME_7F074534(ModelRenderData* data, Model* model, ModelNode* node) {
         sub_GAME_7F074524(data, model, node);
         return;
     case MODELNODE_OPCODE_DL:
+#ifdef PORT
+        s_gundlModel = model;   /* D1002: the XBLA HD gun hook needs the model */
+#endif
         modelRenderNodeGundl(data, node);
         return;
     case MODELNODE_OPCODE_DLCOLLISION:

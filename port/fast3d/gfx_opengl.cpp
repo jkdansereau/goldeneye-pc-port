@@ -22,6 +22,8 @@
 #include "gfx_rendering_api.h"
 #include "texpack.h"   /* D615: GE_TEXDUMP texnum naming */
 #include "gfx_pc.h"
+#include <string.h>
+#include "realzlib.h"   /* D1004: PNG screenshots - host zlib; src/game/zlib.h is the N64 stub */
 
 /* D578 L3: the glad (GL 1.0 base) header lacks this token. */
 #ifndef GL_CLEAR_COLOR
@@ -310,7 +312,8 @@ static struct ShaderProgram* gfx_opengl_create_and_load_new_shader(uint64_t shad
      * shade qualifier. GE_FOGPIXEL=1 (D540 per-pixel) needs a perspective
      * attribute: it carries fog * w, divided by w in the shader. */
     const char *shadeq = gfx_rdp_affine ? "noperspective " : "";
-    const char *fogq = gfx_fog_vertex ? shadeq : "";
+    /* D1006: linear fog rides a perspective-correct attribute in either mode */
+    const char *fogq = (gfx_fog_vertex && !cc_features.opt_fog_linear) ? shadeq : "";
     if (cc_features.opt_fog) {
         append_line(vs_buf, &vs_len, "INPUT vec4 aFog;");
         vs_len += sprintf(vs_buf + vs_len, "%sOUTPUT vec4 vFog;\n", fogq);
@@ -516,6 +519,13 @@ static struct ShaderProgram* gfx_opengl_create_and_load_new_shader(uint64_t shad
                 fs_len += sprintf(fs_buf + fs_len, "    vec4 texVal%d = hookTexture2D(uTex%d, vTexCoordAdj%d, texSize%d, three_point_filter%d);\n", i, i, i, i, i);
             else
                 fs_len += sprintf(fs_buf + fs_len, "    vec4 texVal%d = hookTexture2D(uTex%d, vTexCoordAdj%d, texSize%d);\n", i, i, i, i);
+            {   /* D1006 probe GE_UVDEBUG=1: the first texture shows its own coordinates (u red, v green) instead
+                 * of the picture, to tell a degenerate UV from a wrong sample */
+                static int uvdbg = -1;
+                if (uvdbg < 0) { const char *e = getenv("GE_UVDEBUG"); uvdbg = (e && *e == '1'); }
+                if (uvdbg && i == 0)
+                    append_line(fs_buf, &fs_len, "    texVal0 = vec4(fract(vTexCoordAdj0), 0.35, texVal0.a);");
+            }
         }
     }
 
@@ -549,7 +559,7 @@ static struct ShaderProgram* gfx_opengl_create_and_load_new_shader(uint64_t shad
         /* D543 default: vFog.a is the per-vertex RSP value, used as-is
          * (N64). GE_FOGPIXEL=1 (D540): vFog.a = fog * w, divided by w here =
          * exact per-pixel fog from the pixel's own depth. */
-        append_line(fs_buf, &fs_len, gfx_fog_vertex ? "    float fogA = clamp(vFog.a, 0.0, 1.0);"
+        append_line(fs_buf, &fs_len, (gfx_fog_vertex || cc_features.opt_fog_linear) ? "    float fogA = clamp(vFog.a, 0.0, 1.0);"
                                                     : "    float fogA = clamp(vFog.a * gl_FragCoord.w, 0.0, 1.0);");
         /* D540: the D503 snap is OFF by default -- its hard 97% edge swept
          * across the ground in tile-shaped chunks as the player walked
@@ -558,7 +568,11 @@ static struct ShaderProgram* gfx_opengl_create_and_load_new_shader(uint64_t shad
         static int fogSnap = -1;
         if (fogSnap < 0) { const char *e = getenv("GE_FOGSNAP"); fogSnap = (e && e[0] == '1'); }
         if (fogSnap) append_line(fs_buf, &fs_len, "    if (fogA >= 247.0 / 255.0) fogA = 1.0;");
-        if (cc_features.opt_alpha) {
+        if (cc_features.opt_fog_fade) {
+            /* D1018, Dab SHADER_OPT_FOG_FADE: what an additive draw adds fades out with the fog rather than being mixed
+             * towards the fog colour, which would add the fog colour on top of the surface it lands on */
+            append_line(fs_buf, &fs_len, "    texel = vec4(texel.rgb * (1.0 - fogA), texel.a);");
+        } else if (cc_features.opt_alpha) {
             append_line(fs_buf, &fs_len, "    texel = vec4(mix(texel.rgb, vFog.rgb, fogA), texel.a);");
         } else {
             append_line(fs_buf, &fs_len, "    texel = mix(texel, vFog.rgb, fogA);");
@@ -962,7 +976,20 @@ static void gfx_opengl_set_sampler_parameters(int tile, bool linear_filter, uint
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, gfx_cm_to_opengl(cmt));
 }
 
-static void gfx_opengl_set_depth_mode(bool depth_test, bool depth_update, bool depth_compare, bool depth_source_prim, uint16_t zmode) {
+// depth_bias: G_SETDEPTHBIAS_EXT's push away from the eye, in the smallest
+// steps the depth buffer resolves, added to whatever the z mode offsets by
+// (Dab gfx_opengl.cpp:883-892)
+static void gfx_opengl_set_depth_offset(float factor, float units) {
+    if (factor == 0 && units == 0) {
+        glDisable(GL_POLYGON_OFFSET_FILL);
+        glPolygonOffset(0, 0);
+    } else {
+        glEnable(GL_POLYGON_OFFSET_FILL);
+        glPolygonOffset(factor, units);
+    }
+}
+
+static void gfx_opengl_set_depth_mode(bool depth_test, bool depth_update, bool depth_compare, bool depth_source_prim, uint16_t zmode, int16_t depth_bias) {
     if (depth_test) {
         glEnable(GL_DEPTH_TEST);
         glDepthMask(depth_update ? GL_TRUE : GL_FALSE);
@@ -972,8 +999,7 @@ static void gfx_opengl_set_depth_mode(bool depth_test, bool depth_update, bool d
             switch (zmode) {
                 case ZMODE_INTER:
                     glDepthFunc(GL_LEQUAL);
-                    glDisable(GL_POLYGON_OFFSET_FILL);
-                    glPolygonOffset(0, 0);
+                    gfx_opengl_set_depth_offset(0, depth_bias);
                     break;
 
                 case ZMODE_OPA:
@@ -983,14 +1009,12 @@ static void gfx_opengl_set_depth_mode(bool depth_test, bool depth_update, bool d
                     } else {
                         glDepthFunc(GL_LESS);
                     }
-                    glDisable(GL_POLYGON_OFFSET_FILL);
-                    glPolygonOffset(0, 0);
+                    gfx_opengl_set_depth_offset(0, depth_bias);
                     break;
 
                 case ZMODE_DEC:
                     glDepthFunc(GL_LEQUAL);
-                    glEnable(GL_POLYGON_OFFSET_FILL);
-                    glPolygonOffset(-2, -2);
+                    gfx_opengl_set_depth_offset(-2, -2 + depth_bias);
                     break;
             }
         } else {
@@ -1019,7 +1043,7 @@ static void gfx_opengl_set_scissor(int x, int y, int width, int height) {
     glScissor(x, y, width, height);
 }
 
-static void gfx_opengl_set_use_alpha(bool use_alpha, bool modulate) {
+static void gfx_opengl_set_use_alpha(bool use_alpha, bool modulate, bool additive) {
     if (use_alpha) {
         glEnable(GL_BLEND);
     } else {
@@ -1027,6 +1051,8 @@ static void gfx_opengl_set_use_alpha(bool use_alpha, bool modulate) {
     }
     if (modulate) {
         glBlendFunc(GL_DST_COLOR, GL_ZERO);
+    } else if (additive) {   /* D1018, Dab gfx_opengl.cpp:957 */
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE);
     } else {
         glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     }
@@ -1369,6 +1395,55 @@ extern "C" bool gfx_opengl_dump_bound_fbo(uint32_t width, uint32_t height, const
     {
         GLenum e = glGetError();
         if (e) sysLogPrintf(LOG_WARNING, "dump_bound_fbo: glReadPixels err 0x%x (%ux%u)", (unsigned)e, width, height);
+    }
+    {
+        /* D1004: a ".png" path (F12) is written as PNG - zlib, RGB8, rows top
+         * first; anything else stays the P6 PPM the capture tools read */
+        const size_t pl = strlen(path);
+        if (pl > 4 && !strcmp(path + pl - 4, ".png")) {
+            const size_t stride = (size_t)width * 3, raw = (stride + 1) * height;
+            uint8_t* filt = (uint8_t*)malloc(raw);
+            uLongf zlen = compressBound((uLong)raw);
+            uint8_t* z = (uint8_t*)malloc(zlen);
+            bool ok = false;
+            if (filt && z) {
+                for (uint32_t row = 0; row < height; row++) {
+                    filt[row * (stride + 1)] = 0;
+                    memcpy(filt + row * (stride + 1) + 1, pixels + (size_t)(height - 1 - row) * stride, stride);
+                }
+                if (compress2(z, &zlen, filt, (uLong)raw, 6) == Z_OK) {
+                    FILE* pf = fopen(path, "wb");
+                    if (pf) {
+                        auto be32 = [](uint8_t* b, uint32_t v) { b[0] = v >> 24; b[1] = v >> 16; b[2] = v >> 8; b[3] = v; };
+                        auto chunk = [&](const char* type, const uint8_t* data, uint32_t len) {
+                            uint8_t hdr[8], c[4];
+                            be32(hdr, len);
+                            memcpy(hdr + 4, type, 4);
+                            fwrite(hdr, 1, 8, pf);
+                            if (len) fwrite(data, 1, len, pf);
+                            uLong crc = crc32(0L, (const Bytef*)type, 4);
+                            if (len) crc = crc32(crc, data, len);
+                            be32(c, (uint32_t)crc);
+                            fwrite(c, 1, 4, pf);
+                        };
+                        static const uint8_t sig[8] = { 0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a };
+                        uint8_t ihdr[13];
+                        be32(ihdr, width);
+                        be32(ihdr + 4, height);
+                        ihdr[8] = 8; ihdr[9] = 2; ihdr[10] = 0; ihdr[11] = 0; ihdr[12] = 0;
+                        fwrite(sig, 1, 8, pf);
+                        chunk("IHDR", ihdr, 13);
+                        chunk("IDAT", z, (uint32_t)zlen);
+                        chunk("IEND", NULL, 0);
+                        ok = fclose(pf) == 0;
+                    }
+                }
+            }
+            free(filt);
+            free(z);
+            free(pixels);
+            return ok;
+        }
     }
     FILE* f = fopen(path, "wb");
     if (!f) { free(pixels); return false; }

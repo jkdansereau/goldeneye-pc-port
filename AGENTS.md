@@ -4,7 +4,7 @@
 
 - `n64decomp/007`: WIP decompilation of GoldenEye 007 (N64), byte-matches US/EU/JP ROMs.
 - Active work: **PC port** modelled on the Perfect Dark PC port (same Rare "Indy" engine family).
-- **Reference docs:** `docs/internals.md` — architecture, GE-specific RSP deltas, phased plan (§1–§10). `docs/dev/findings.md` — the `Dxx` finding log (§F + §H). **Look up findings via `docs/dev/findings-index.csv` (label, one-liner, status; regenerate with `tools_pc/gen_findings_index.py`), then read only the specific `## Dxx` entry (multi-pass labels like D202/D176(a) have large sections — grep within the section or read with offset/limit, don't slurp it whole). Never linear-read.** `docs/porting-notes.md` — the recurring N64→PC bug classes (dense; skim the headers, read what's relevant).
+- **Reference docs:** `docs/internals.md` — architecture, GE-specific RSP deltas, phased plan (§1–§10). `docs/dev/findings.md` — the `Dxx` finding log (§F + §H). **Look up findings via `docs/dev/findings-index.csv` (label, one-liner, status; regenerate with `tools_pc/gen_findings_index.py`), then read only the specific `## Dxx` entry (multi-pass labels like D202/D176(a) have large sections — grep within the section or read with offset/limit, don't slurp it whole). Never linear-read.** The other two mega-docs have the same treatment: `docs/ROADMAP.md` rows via `docs/dev/roadmap-index.csv` and `docs/porting-notes.md` entries via `docs/dev/porting-notes-index.csv` (label/section, one-liner, status; regenerate both with `tools_pc/gen_tracker_indexes.py`, staleness check with `--check`) — grep the CSV, then read only the matching row/entry. `docs/porting-notes.md` — the recurring N64→PC bug classes (dense; skim the headers, read what's relevant).
 - **Open work / known issues:** `docs/ROADMAP.md` — the single tracker; add new items there, never start a new backlog/roadmap file.
 - **Current status:** the README "Status" section (`docs/dev/LEVEL-STATUS.md` is a historical per-level sweep record). Current task + environment: `docs/HANDOFF.md` (a rolling local working file — may be absent in a fresh clone; fall back to the README "Status" section).
 - **Dispatching subagents?** `docs/dev-process.md` — task budgets/deadlines, file partitioning, pre-flight, the standard brief template. Every investigation subagent reads `docs/porting-notes.md` first and appends to it.
@@ -84,6 +84,17 @@ mostly agent-authored.
    README Legal section must name every rights holder the game's trademarks
    implicate. Rewriting pushed history (squash) needs explicit maintainer
    consent, and any such report states the remote + branch it applies to.
+   **Remote split (maintainer policy, ratified after the 2026-10-20
+   accidental `git push origin main`):** all day-to-day pushes go to Forgejo
+   (`forgejo`), the canonical live copy. GitHub (`origin`) is push-restricted:
+   release content goes to a `release/` branch only — NEVER direct to
+   `main` on GitHub. This clone additionally has origin's push URL disabled
+   so any `origin` push fails locally; for a gate push restore it (`git
+   remote set-url --push origin <github-url>`), push the `release/` branch
+   only, then re-disable it. When rewinding an accidental GitHub push, the
+   target is the last state GitHub actually had (`git reflog show
+   origin/main`), not "the tip before this session" — the two differ when
+   the local line is days ahead of the remote.
 7. **Squashes and history rebuilds must not erase contributor PRs.** Release
    lines may squash *our own* work, but every contributor PR whose content
    shipped gets a zero-diff record merge at its timeline position (merge
@@ -97,6 +108,22 @@ mostly agent-authored.
    (`backup/<branch>-pre-rebuild-<date>`), pass a byte-identical tree-diff
    gate against the old tip, re-run CI, and note the rebuild in any open
    issue that tells people to build the branch.
+8. **Commit authorship is the canonical maintainer identity only.** Commits
+   land as `James Dansereau <106631954+jkdansereau@users.noreply.github.com>`
+   (the noreply GitHub links to the maintainer account). Never commit under
+   a machine/session identity (`james@...`, `maintainer@...`, local names):
+   GitHub attributes commits by email to *any* account that owns it, so a
+   stray identity can tag a stranger's profile as a contributor of this
+   repo (the 2026-10-20 incident: `james@users.noreply.github.com` and
+   `maintainer@users.noreply.github.com` appeared in the contributor graph
+   from six of our own commits). Pre-push gate: `git shortlog -sne
+   origin/main..HEAD` (or the release line's base) must show only the
+   canonical identity plus known contributor emails (their PR record-merges
+   carry *their* authorship, which is correct). The six 2026-10-07/11 stray
+   commits mapped in `.mailmap` are the only known exception and vanish once
+   the `release/v0.7.0` line is rebuilt with `filter-repo --mailmap` and
+   origin's ref moves onto it. The `.mailmap` also normalizes local reads; 
+   GitHub ignores it, so the gate is the only protection for the public graph.
 
 ## Critical files
 
@@ -122,91 +149,15 @@ Needs CMake + SDL2 + zlib + OpenGL, and must run from the MSYS2 MINGW64 shell
 (see `build-pc.sh` header and `docs/building.md`). ROM goes in `./data/`
 (not distributed); assets must be extracted from it first (`docs/building.md`).
 
-**Windows build environment (three recurring failure modes — diagnose in this order):**
-
-1. **`Cannot create temporary file in C:\Windows\: Permission denied`** at the
-   link step. The PE toolchain (ninja → cmd → gcc/ld) needs a writable
-   TMP/TEMP; the msys→native env conversion drops it in non-login shells
-   (agent harnesses; the `C:/msys64` tree here was built for a relocated MSYS2
-   root — `<msys>` in the placeholder legend — so its path conversion is
-   unreliable). `build-pc.sh` now **self-heals**: it
-   probes a native child's TMP (via a file — piped `cmd.exe` stdout is
-   unreliable under msys console emulation) and, if broken, re-runs
-   cmake+build under PowerShell with `TMP`/`TEMP` set natively (the
-   native→native boundary passes env through intact; only msys→native is
-   broken). If you run cmake/ninja *by hand* from a broken shell: run them
-   from cmd/PowerShell with `C:\msys64\mingw64\bin` on PATH.
-   **Guard revision (2026-09-28):** the re-exec writes a self-contained
-   `.ps1` to a temp file and runs `powershell -File` with plain path/word
-   args only (the msys→native argv conversion mangles `$`-bearing
-   `-Command` strings; a file write is conversion-free). Inside: PATH is
-   built explicitly (never trust the inherited value); TMP is chosen from
-   writable candidates (`%LocalAppData%\Temp` first —
-   `[System.IO.Path]::GetTempPath()` honours the inherited *broken* TMP,
-   observed as `C:\Windows\`); every native step self-logs to
-   `build-pc/ge007-native-reexec-{diag,cmake,build}.log`; a null
-   `$LASTEXITCODE` ("did not execute") is a distinct failure (exit 2/3) —
-   in PS 5.1 a piped native command errors out non-terminating and never
-   sets it, so an unguarded `if ($LASTEXITCODE -ne 0)` passes vacuously.
-   In `.ps1`, `-DROMID=$Var` is a literal (bare tokens don't expand) — it
-   must be `"-DROMID=$Var"`. Launch powershell plainly — `env -i` before it
-   breaks the nested cmake launch (verified 2026-09-28).
-   **FIXED 2026-09-30 (`fix/build-pc-tmp-reexec`):** the heredoc `.ps1`
-   was byte-identical to a hand-extracted copy — not line endings. Three
-   real bugs: (a) the TMP probe's inline `cmd //c "... \"path\" ..."` never
-   ran (msys re-escapes embedded quotes as `\"`, which cmd rejects), so
-   *every* build took the re-exec, and it only tested that TMP existed;
-   (b) the `.ps1`'s toolchain dirs were derived from `command -v cmake`,
-   which in Git Bash/agent shells is a pip cmake (no MSYS2 toolchain) —
-   the hand-run worked because it passed explicit `C:\msys64\...` paths;
-   (c) `/tmp` + `cygpath` disagree when Git Bash and MSYS2 `usr/bin` are
-   both on PATH, so the `.ps1` could be written to one `/tmp` and
-   powershell pointed at the other (it then exits 0 having done nothing).
-   Now: the MSYS2 `mingw64/bin` is located and validated (override:
-   `GE_MSYS2_ROOT`) and prepended to PATH; the probe is a `.cmd` file that
-   tests TMP *writability*; all native-facing files live in the build dir
-   with paths from bash's own `pwd -W`. Verified from an agent Git Bash
-   shell: fresh + incremental builds, both on the direct path and with a
-   forced unwritable TMP (`TMP=C:\Windows\`) through the re-exec.
-   **FIXED 2026-09-30 (`fix/build-pc-reexec-noop`): the re-exec exited rc=2
-   with the diag log ending `cmake ran LASTEXITCODE=[]`.** From a shell with
-   MSYS2 `usr/bin` first on PATH, powershell inherits a stripped ~13-var env
-   with `PATHEXT=.CPL` and no ComSpec/TMP/TEMP, so `& cmake.exe` silently
-   launches nothing. The `.ps1` now restores PATHEXT and ComSpec. In that
-   shell the re-exec itself is legitimately needed (no TMP), so the probe
-   is correct. Verified: MSYS2-PATH shell, forced `TMP=C:\Windows\`, and a
-   no-change incremental run all exit 0 with a fresh exe.
-   **FIXED 2026-10-04 (`fix/build-arch-tag`, D515):** a FRESH build dir
-   configured through the re-exec cached `CMAKE_HOST_SYSTEM_PROCESSOR ""` /
-   `CMAKE_SYSTEM_PROCESSOR ""` (the stripped env also drops
-   `PROCESSOR_ARCHITECTURE`, which CMake reads for the host processor — same
-   class as PATHEXT/ComSpec), so `cmake/TargetArch.cmake` produced an empty
-   arch tag: `Target arch:  (64bit=FALSE)`, binary named `ge007..exe`
-   (a correct 64-bit build; only the name was wrong — found during T7, D513).
-   The `.ps1` now restores `PROCESSOR_ARCHITECTURE` from the machine
-   environment (fallback `AMD64`; `SystemRoot`/`windir` likewise) and logs
-   the four vars to the diag log; `cmake/TargetArch.cmake` falls back to
-   `${CMAKE_C_COMPILER} -dumpmachine` when `CMAKE_SYSTEM_PROCESSOR` is empty
-   and FATAL_ERRORs instead of emitting an untagged binary. Existing build
-   dirs are unaffected (value already cached); a dir configured before the
-   fix picks up x86_64 on its next in-place reconfigure.
-   **Stale-binary tell (2026-09-28):** when the re-exec guard fails, `build-pc.sh`
-   can still print `==> Building` / `[1/1] Linking` / `==> Done.` while the exe is
-   NOT rebuilt (cmake never ran). Never trust that output. After any build,
-   check the exe mtime (`ls -la build-pc/ge007*.exe`) and, for a new env probe,
-   `grep -c <GE_PROBE_NAME> build-pc/ge007*.exe` must be >= 1. The output name
-   is `ge007..exe` or `ge007.x86_64.exe` depending on the build path; a stale
-   sibling of the other name can sit beside the fresh one, so run the newest.
-2. **`cannot open output file ge007.x86_64.exe: Permission denied`.** A
-   **running** `ge007.x86_64.exe` locks the output file (Windows rule; you
-   can't relink over a live PE). Check with `Get-Process | Where-Object {
-   $_.ProcessName -like '*ge007*' }` and close the game before rebuilding.
-   An agent must not kill the user's game process to make a link succeed.
-3. **`cc1.exe: ... libmpfr-6.dll: cannot open shared object file`.** The
-   calling PATH lacks `C:\msys64\mingw64\bin` (the gcc driver finds cc1 via
-   its own directory, but the child needs the mingw DLL dir on PATH). In an
-   msys shell: `export PATH="/c/msys64/mingw64/bin:/c/msys64/usr/bin:$PATH"`
-   before building.
+**Windows build failures — diagnose in this order** (full fix history:
+`docs/building.md` → "Windows build environment"): unwritable native TMP at
+the link step ("Cannot create temporary file in C:\Windows\") — `build-pc.sh`
+self-heals via the PowerShell re-exec; a running `ge007*.exe` locking the
+output file ("Permission denied" relink) — close the game, never kill the
+user's process; missing `C:\msys64\mingw64\bin` on the calling PATH ("libmpfr-6.dll
+cannot open"). **Stale-binary tell:** after any build, check the exe mtime and
+that a current env probe string greps inside it — `build-pc.sh` output can
+claim success while the exe was not rebuilt.
 
 ## Verification ritual (after any build-affecting change)
 
@@ -217,8 +168,76 @@ Needs CMake + SDL2 + zlib + OpenGL, and must run from the MSYS2 MINGW64 shell
 
 Run `/linkcheck` for this sweep. Record new findings in `docs/dev/findings.md` §F/§H style (next `Dxx` label after the last used) and add the label to the §F index.
 
+## Orchestrator operating rules (all harnesses)
+
+Applies to every orchestrator session — the local LLM driving via pi and
+Claude alike. The lead owns judgment, planning, and the verification gate.
+
+**Doc load order — read deliberately, not everything** (context is scarce):
+- **Tier 0 — always (auto-loaded):** `AGENTS.md` (plus `CLAUDE.md`, which
+  imports it, on the Claude side).
+- **Tier 1 — every session start:** `docs/HANDOFF.md` (current state + next
+  task + environment — rolling local working file; may be absent in a fresh
+  clone, then read the README "Status" section instead); `docs/ROADMAP.md`
+  (the single tracker — grep `docs/dev/roadmap-index.csv` for the relevant
+  row(s), then read only those rows); `docs/porting-notes.md` (recurring bug
+  classes — grep `docs/dev/porting-notes-index.csv`, read the relevant
+  entries; both CSVs regenerate via `tools_pc/gen_tracker_indexes.py`);
+  `docs/dev-process.md` if you may dispatch a
+  subagent this session (read it NOW, not at dispatch time).
+- **Tier 2 — on demand, never start-to-finish:** `docs/internals.md` (the
+  section you need); findings via `docs/dev/findings-index.csv` then the
+  specific `## Dxx` entry in `docs/dev/findings.md` (`grep -n '^## D<nnn>'`,
+  read with offset/limit; combined-label rows like `D266-D269` are one entry
+  — a search for `D267` coming up "missing" is expected);
+  `docs/dev/HANDOFF-ARCHIVE.md` → prior-session narrative (only when
+  tracing one fix's history).
+
+**Session preflight — first few tool calls, before acting.** Having a
+concrete "next step" from the handoff is NOT license to skip this: read the
+Tier 1 docs (you will re-derive catalogued bugs without them), skim the
+README "Status", and note that tree hygiene (§Tree hygiene & release gate)
+applies to anything you commit.
+
+**Dispatch preflight — EVERY subagent spawn, no exceptions.** A brief is
+INVALID without: **FILES YOU MAY TOUCH** (disjoint from every other running
+agent); **BUDGET** (`<= N build->run->inspect cycles` or `~M min`); **ON
+EXPIRY** (stop, revert temp probes, write up what you have in
+`docs/dev/findings.md` §F with an explicit confidence rating — a good
+write-up of a half-solved bug is a deliverable); **KNOWN-GOOD / RULED OUT**,
+**CONSTRAINTS** (no game-logic changes; ABI/layout/format only; `#ifdef
+PORT`; documented in §F), **REPORT** shape; **VERIFY** (the exact
+`tools_pc/verify.sh` / probe invocation that proves it done, or "runtime
+verification impossible here; a human must run X"); and the instruction to
+read `docs/porting-notes.md` first and append any generalisable quirk.
+Full template: `docs/dev-process.md` → "Investigation-brief template".
+
+**Verification cadence (integrator / overseer).** Per merged patch: single-
+frame `GE_PCDUMP` capture diffed against the committed golden baseline (do
+NOT gate every patch on a long soak). Per batch: one 60s `-level_09`
+crash-free run. Subagents on small disjoint subsystems don't run the game —
+the overseer verifies. **A sweep result is not evidence; a reproduced result
+is:** gate verdicts run at `-j 1` with the GPU idle (`-j 2/3` is coverage
+smoke only — parallel runs drift wall-clock pacing, D966 class); a
+REGRESSION row is actionable only after one single-level rerun
+(`tools_pc/verify.sh <level> --json`) confirms it. Name/head every sweep log
+with branch, tip sha, exe md5 and date.
+
+**Branch topology — before claiming something is not implemented.** History
+is squashed and there are many branches/worktrees; check in order:
+`git grep <symbol> HEAD` (the tree is ground truth, the log is not), then
+`git branch --contains <sha>` / `git ls-tree <branch> <path>` (a feature can
+exist only on an unmerged branch — the deliverable is "cherry-pick it").
+Never infer implementation status from a doc mention.
+
+**Worktree discipline.** Every handoff states, in its FIRST line: cwd,
+branch, tip sha. Never assume the current checkout is the branch the task
+means (`git worktree list`). One writer per worktree; if two agents need the
+same area, one gets a worktree.
+
 ## Phase status
 
 Do not keep a status summary here — it goes stale. Open work, known issues
-and decisions owed: **`docs/ROADMAP.md`** (the single tracker). Current
+and decisions owed: **`docs/ROADMAP.md`** (the single tracker; its rows are
+indexed in `docs/dev/roadmap-index.csv` for grep-based lookup). Current
 release state: the README "Status" section.

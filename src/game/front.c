@@ -6826,6 +6826,16 @@ void load_briefing_text_for_stage(void)
     Gfx *temp_s0;
     s32 argg;
 
+#ifdef PORT
+    {
+        /* D1043: a files-only mod picked in F10 from the menus applies here,
+         * before this briefing reads its files, rather than at the next stage
+         * load (the mission start). Inert unless a swap is pending. */
+        extern void rommodSwapApply(void);
+        rommodSwapApply();
+    }
+#endif
+
     // what is this
 #ifdef PORT
     /* File-select folders (M-201): past the PC wallet model's 0x17000
@@ -8145,7 +8155,7 @@ void init_menu18_displaycast(void)
     /* PC port (D45/D46): cast-screen chain strict bound is 0x240DC (rifle);
      * D46 overlap-safety analysis: R >= P_conv + 16*M_actual, so the zbuf
      * below must not be clobbered by marker expansion into [P_conv, R). */
-    bufferRemaining = 0x25000; 
+    bufferRemaining = rommodCastBufSize(); /* D1030: 0x25000 unless a mod's models need more */
 #else
     bufferRemaining = 0x18160; 
 #endif
