@@ -6,6 +6,9 @@
 #include "bondview.h"
 #include "gun.h"
 #include "player.h"
+#ifdef GE_ONLINE
+#include <net/coopmode.h> /* D1088: netCoopSoloSetup */
+#endif
 
 
 #ifdef REFRESH_PAL
@@ -237,7 +240,13 @@ void init_player_BONDdata_stats(void)
 
     g_CurrentPlayer->ptr_hand_weapon_buffer[GUNRIGHT] = mempAllocBytesInBank(size_item_buffer[0], MEMPOOL_STAGE);
 
+#ifdef GE_ONLINE
+    /* D1088: a co-op load of a solo stage runs the retail 1P item paths (D1072 H2),
+     * which load dual-wield/left-hand models into this buffer -- allocate it as 1P does */
+    if (getPlayerCount() == 1 || netCoopSoloSetup())
+#else
     if (getPlayerCount() == 1)
+#endif
     {
         g_CurrentPlayer->ptr_hand_weapon_buffer[GUNLEFT] = mempAllocBytesInBank(size_item_buffer[1], MEMPOOL_STAGE);
     }
