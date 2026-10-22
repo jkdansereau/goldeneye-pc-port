@@ -927,6 +927,12 @@ void bossMainloop(void)
  *     redirect to 70006950: A0=0x5A
  */
 void bossRunTitleStage(void) {
+#ifdef GE_ONLINE
+    /* D1072 H6 / D1091: every in-stage exit funnels here (death replay end,
+     * FADE_TO_TITLE, ...); the co-op host sends MISSION_END once per stage
+     * (no-op if bossReturnTitleStage / the abort already sent, or not co-op) */
+    netCoopMissionEndHost(-1);
+#endif
     bossSetLoadedStage(LEVELID_TITLE);
 }
 
