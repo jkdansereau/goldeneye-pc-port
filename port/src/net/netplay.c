@@ -2307,6 +2307,19 @@ int netplayLaunchMpStage(s32 stageId)
     return rc;
 }
 
+/* D1094: a netplay launch clears selected_folder_num (D479: no Bond file's
+ * options in a net match). Keep the player's folder and put it back when the
+ * front end is reached again, or the solo menus (mission select, the mission
+ * complete best time) dereference fileGetSaveForFoldernum(-1) == NULL. */
+static s32 s_folderSaved = -1;
+
+static void npFolderClear(void)
+{
+    if (selected_folder_num >= 0)
+        s_folderSaved = selected_folder_num;
+    selected_folder_num = -1;
+}
+
 static int netplayLaunchMpStageInner(s32 stageId)
 {
     s32 i, n = mpStagesCount(), idx = -1;
@@ -2321,7 +2334,7 @@ static int netplayLaunchMpStageInner(s32 stageId)
      * Statue, ...) take this path too (D1078). */
     if (netCoopRequested() && netCoopStageIsCampaign(stageId)) {
         gamemode = GAMEMODE_MULTI;
-        selected_folder_num = -1;
+        npFolderClear();
         init_mp_options_for_scenario(2);
         MP_stage_selected = 0;
         selected_stage = stageId;
@@ -2340,7 +2353,7 @@ static int netplayLaunchMpStageInner(s32 stageId)
         return -1;
     }
     gamemode = GAMEMODE_MULTI;
-    selected_folder_num = -1;        /* no Bond file's options (D479) */
+    npFolderClear();                 /* no Bond file's options (D479) */
     init_mp_options_for_scenario(2);
     MP_stage_selected = idx;
     selected_stage = stageId;
@@ -4156,6 +4169,10 @@ static void npEndFlowTick(void)
     if (inStage && !s_endPrevInStage) {
         s_endApplied = 0;
         s_endLogged = 0;
+    }
+    if (!inStage && s_endPrevInStage && selected_folder_num < 0 && s_folderSaved >= 0) {
+        selected_folder_num = s_folderSaved;   /* D1094 */
+        sysLogPrintf(LOG_NOTE, "netplay: front end: restored save folder %d", (int)s_folderSaved);
     }
     if (!inStage && s_endPrevInStage && s_endHadSession) {
         sysLogPrintf(LOG_WARNING,
