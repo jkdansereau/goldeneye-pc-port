@@ -121,10 +121,12 @@ static u32 hashChrs(char *posout, size_t poscap, char *listout, size_t listcap)
     h = h32(h, (u32)max);
     for (i = 0; i < max; i++) {
         const ChrRecord *c = &g_ChrSlots[i];
-        int live = (c->model != NULL);
+        /* R2 (D1078): player bodies (PROP_TYPE_VIEWER chrs) are not guards; their slots are
+         * seat-swapped on the client, so they are hashed as not live. */
+        int live = (c->model != NULL) && !(c->prop != NULL && c->prop->type == PROP_TYPE_VIEWER);
         int animid = -1;
 
-        h = h16(h, (u32)(u16)c->chrnum);
+        h = h16(h, (c->model != NULL && !live) ? 0xFFFFu : (u32)(u16)c->chrnum);
         h = h8(h, live ? 1 : 0);
         if (live) {
             h = h8(h, (u32)c->actiontype);

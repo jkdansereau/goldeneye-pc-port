@@ -570,7 +570,7 @@ static void ncApplyOne(ChrRecord *c, const NetEnt *lo, const NetEnt *hi, f32 t)
         f32 dx = c->prop->pos.x - P.x, dz = c->prop->pos.z - P.z, dy = c->prop->pos.y - P.y;
         f32 dh = fabsf(getsubroty(m) - ph);
 
-        if (dx * dx + dz * dz > 36.0f || fabsf(dy) > 60.0f) {
+        if (dx * dx + dz * dz > 36.0f || fabsf(dy) > 20.0f) {
             StandTile *tile = (StandTile *)netplayTileValidate(rd16((t >= 0.5f ? sh : st) + s_off[F_TILE]),
                                                                P.x, P.z, "SNAP");
             if (tile == NULL)
