@@ -41,6 +41,13 @@ int  netCoopActive(void);
  * steers the setup name and the setup-load count>=2 branches to the 1P arm. */
 int  netCoopSoloSetup(void);
 
+/* D1089: the boss.c stage memory string for a co-op load of a solo stage. The
+ * 2P lookup takes the stage's MP row (<stage>+400), sized for the MP setup, but
+ * co-op loads the solo setup (D1072 H1). Returns the per-field max of the solo
+ * and MP rows (capacity only, never smaller than either), or NULL when this is
+ * not a co-op solo-stage load or the stage has no MP row. */
+const char *netCoopMemallocString(s32 stageId, int selectedPlayers);
+
 /* True for a campaign level (it has a solo setup), whether or not its id is
  * also in the MP stage table. The co-op launcher and netCoopSoloSetup use it. */
 int  netCoopStageIsCampaign(s32 stageId);

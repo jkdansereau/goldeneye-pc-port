@@ -25,6 +25,7 @@
 #include "bondconstants.h" /* LEVELID_TITLE */
 #include "bondview.h"      /* struct player: health, armour (GE_NETCOOPDMG) */
 #include "lv.h"            /* g_ClockTimer, g_GlobalTimerDelta */
+#include "boss.h"          /* struct memallocstring (D1089) */
 
 extern s32 g_StageNum;
 extern f32 g_AiDamageModifier;
@@ -118,6 +119,70 @@ int netCoopStageIsCampaign(s32 stageId)
 int netCoopSoloSetup(void)
 {
     return netCoopActive() && netCoopStageIsCampaign(g_StageNum);
+}
+
+/* D1089: per-field max of two "-m<key><n>" memory strings (boss.c table rows).
+ * Keys present in only one row keep that row's value. */
+static void coopMergeMemString(char *out, size_t outsz, const char *a, const char *b)
+{
+    struct { char key[8]; long val; } f[16];
+    int n = 0, i, pass;
+    const char *src[2];
+    size_t len = 0;
+
+    src[0] = a;
+    src[1] = b;
+    for (pass = 0; pass < 2; pass++) {
+        const char *p = src[pass];
+        while (p && *p) {
+            char key[8];
+            int k = 0;
+            long val;
+            char *end;
+
+            while (*p == ' ') p++;
+            if (p[0] != '-' || p[1] != 'm') { while (*p && *p != ' ') p++; continue; }
+            p++;
+            while (*p >= 'a' && *p <= 'z' && k < 7) key[k++] = *p++;
+            key[k] = 0;
+            val = strtol(p, &end, 10);
+            p = end;
+            for (i = 0; i < n; i++)
+                if (strcmp(f[i].key, key) == 0) break;
+            if (i == n) {
+                if (n == 16) continue;
+                strcpy(f[n].key, key);
+                f[n].val = val;
+                n++;
+            } else if (val > f[i].val) {
+                f[i].val = val;
+            }
+        }
+    }
+    out[0] = 0;
+    for (i = 0; i < n && len < outsz; i++)
+        len += (size_t)snprintf(out + len, outsz - len, "%s-%s%ld", i ? " " : "", f[i].key, f[i].val);
+}
+
+extern struct memallocstring memallocstringtable[]; /* boss.c */
+
+const char *netCoopMemallocString(s32 stageId, int selectedPlayers)
+{
+    static char buf[128];
+    const char *solo = NULL, *mp = NULL;
+    int k;
+
+    if (!s_requested || !netplayActive() || selectedPlayers < 2 || !netCoopStageIsCampaign(stageId))
+        return NULL;
+    for (k = 0; memallocstringtable[k].id != 0; k++) {
+        if (memallocstringtable[k].id == stageId) solo = (const char *)memallocstringtable[k].string;
+        if (memallocstringtable[k].id == stageId + 400) mp = (const char *)memallocstringtable[k].string;
+    }
+    if (solo == NULL || mp == NULL)
+        return NULL;
+    coopMergeMemString(buf, sizeof(buf), solo, mp);
+    sysLogPrintf(LOG_NOTE, "netcoop: stage %d memory string '%s' (solo '%s' + MP '%s')", (int)stageId, buf, solo, mp);
+    return buf;
 }
 
 int netCoopSimOwner(void)

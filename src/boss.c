@@ -38,6 +38,9 @@
 #include "game/lv.h"
 #include "game/ramromreplay.h"
 #include "game/rsp.h"
+#ifdef GE_ONLINE
+#include <net/coopmode.h> /* D1089: co-op solo-stage memory string */
+#endif
 #include "game/stan.h"
 #include "game/textrelated.h"
 #include "game/player.h"
@@ -486,7 +489,16 @@ void bossMainloop(void)
                 }
             }
 
+#ifdef GE_ONLINE
+            /* D1089: a co-op load of a solo stage takes the solo setup (D1072 H1),
+             * so its pools must fit the solo setup too: per-field max of both rows */
+            {
+                const char *coopmem = netCoopMemallocString(g_StageNum, get_selected_num_players());
+                tokenSetString(coopmem != NULL ? coopmem : (const char *)memallocstringtable[stringIndex].string);
+            }
+#else
             tokenSetString(memallocstringtable[stringIndex].string);
+#endif
         }
 
         mempResetBank(MEMPOOL_STAGE);
