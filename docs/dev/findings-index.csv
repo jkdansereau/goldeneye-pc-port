@@ -594,6 +594,7 @@ D1085,PARTIAL,co-op R2b: the startup unknownchr=5 transient is the D1079 30-fram
 D1087,PARTIAL,co-op R2c: the watch/gadget menu is single-player-gated; co-op campaign needs it (OPEN trigger relaxed to netCoopSoloSetup()) - the watch OPEN trigger in bondv…,LANDED 2026-10-21 on feat/coop-r2 (by-eye owed)
 D1088,FIXED,"co-op: the left-hand weapon buffer is never allocated at 2P, so a co-op dual-wield/left-hand model load crashes texLoad (NULL pool base) - byeye5 (stage 27 / B…",FIXED + VERIFIED 2026-10-22 (feat/coop-r2; scripted watch-open A/B:
 D1089,FIXED,"co-op: a solo-stage co-op load took the stage's MP memory row, so the stage texture pool overflowed and textures fell back to the pool start (the scrambled Bon…",FIXED + VERIFIED (probe) 2026-10-22 (feat/coop-r2; visual by-eye owed)
+D1090,FIXED,co-op: campaign stages drew the generic MP fog environment instead of their solo one - fogLoadLevelEnvironment (bgfog.c) looks up <stage>+200 at 2P and otherwi…,FIXED + VERIFIED (probe) 2026-10-22 (feat/coop-r2; by-eye owed)
 D630,FIXED,HD-pack stutter in Dam:,FIXED 2026-10-10 (feat/texpack-perf):
 D631,FIXED,HD-pack picture join:,BUILT 2026-10-10 (feat/texpack-perf):
 D634,OPEN,Title-screen attract demo plays 2-3x too fast:,"FIX BUILT 2026-10-10, re-applied onto main 2026-10-18 (Rule 2 approved, D155 class); maintainer check vs 1964 owed"
