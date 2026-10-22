@@ -96,7 +96,23 @@ def main():
         print("netplay_hashdiff: no common seq (nothing compared)")
         return 2
 
+    # D1079: a seq whose host and client stamps name different stages compares two
+    # different levels (an orphaned client): drop it from every section and report
+    # it; with a --gate it is a failure of its own.
+    mis = [s for s in seqs if any(c.get("stage") != host[s][-1].get("stage") for c in client[s])]
     fail = False
+    if mis:
+        print("  stage-mismatch %d joined sample(s) compare different stages (first seq=%s, host stage %s vs client %s)"
+              " -- excluded from the sections below%s"
+              % (len(mis), mis[0], host[mis[0]][-1].get("stage"), client[mis[0]][0].get("stage"),
+                 " [gated]" if gate else ""))
+        if gate:
+            fail = True
+        ms = set(mis)
+        seqs = [s for s in seqs if s not in ms]
+        if not seqs:
+            print("netplay_hashdiff: no same-stage seq (nothing compared)")
+            return 2
     for sec in HASHED:
         total = bad = windowed = 0
         first = None

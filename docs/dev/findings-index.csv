@@ -585,6 +585,7 @@ D1075,?,"RULE-2-SIGNOFF: co-op door use + door animation on the client (D1072 am
 D1076,PARTIAL,"Co-op R1: doors replicated host->client, client door use via the host (H7) - EVT/KEY/USE wire, door ordinals, H7(a)+(b) hunks, harness + accept, test-window fi…",CODE LANDED on feat/coop-r1; accept not green headless (see entry); by-eye owed
 D1077,?,"RULE-2-SIGNOFF: co-op client applies no damage to guards (D1072 amendment H8) - under #ifdef GE_ONLINE, co-op client only:",GRANTED 2026-10-21 (maintainer); code lands in R2 (D1078)
 D1078,PARTIAL,"Co-op R2: guard snapshot replication (netent core + netchr serializer/apply), H8 fences, music-state trap guard - NET_MSG_SNAP, MOVE ack (protocol 0x05), hashd…",CODE LANDED on feat/coop-r2; by-eye owed
+D1079,PARTIAL,Co-op R2b: fixes from the first by-hand co-op session (data/byeye2 logs) - offline analysis (Bunker 1 portion):,CODE LANDED on feat/coop-r2; reinforcement spawn + stage follow NOT run live; by-eye owed
 D630,FIXED,HD-pack stutter in Dam:,FIXED 2026-10-10 (feat/texpack-perf):
 D631,FIXED,HD-pack picture join:,BUILT 2026-10-10 (feat/texpack-perf):
 D634,OPEN,Title-screen attract demo plays 2-3x too fast:,"FIX BUILT 2026-10-10, re-applied onto main 2026-10-18 (Rule 2 approved, D155 class); maintainer check vs 1964 owed"
