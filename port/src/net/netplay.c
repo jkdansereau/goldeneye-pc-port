@@ -2650,6 +2650,14 @@ static void npFillSample(struct contsample *s)
     s->pads[0].button |= npRespPress();
     if (remoteLive) {
         s->pads[1].button  = s_remote.button;
+        /* D1096: in co-op the partner's watch is local to the partner's
+         * process. Fed to the host's sim, START opens a second watch for the
+         * partner's seat there, and the watch is not seat-safe: an open watch
+         * clears the global room-draw flag (lv.c sub_GAME_7F0BD8FC -> bg.c, the
+         * host's world vanished) and reads PLAYER_1's pad (the host's own
+         * controls froze into the watch). */
+        if (netCoopActive())
+            s->pads[1].button &= (u16)~START_BUTTON;
         s->pads[1].stick_x = s_remote.stickX;
         s->pads[1].stick_y = s_remote.stickY;
         /* GE_NETAUTH: while the client's authoritative position is
