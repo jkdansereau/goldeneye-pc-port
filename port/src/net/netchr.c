@@ -346,8 +346,7 @@ static NetEntRx s_rx;
 static int s_rxInit = 0;
 static struct ncCliMem s_cm[NC_MAX_CHRNUM];
 static u8 s_present[NC_MAX_CHRNUM / 8];
-static u8 s_everHad[NC_MAX_CHRNUM / 8];   /* R2b: chrnums this side's slots ever held this stage */
-static int s_haveGuards = 0;               /* R2b: the client's setup guards exist */
+static int s_haveGuards = 0;               /* R2b: the client's setup guards exist (setup loads together at stage start) */
 static int s_havePresent = 0;
 static u16 s_prevLatest;
 static int s_havePrev = 0;
@@ -369,7 +368,6 @@ void netChrStageReset(void)
     }
     memset(s_cm, 0, sizeof(s_cm));
     memset(s_present, 0, sizeof(s_present));
-    memset(s_everHad, 0, sizeof(s_everHad));
     s_haveGuards = 0;
     s_havePresent = 0;
     s_havePrev = 0;
@@ -750,10 +748,8 @@ static void ncClientFrame(void)
         const ChrRecord *c = &g_ChrSlots[i];
         if (ncGuardOk(c) && s_cslot[c->chrnum] < 0)
             s_cslot[c->chrnum] = (s16)i;
-        if (ncGuardOk(c)) {
-            s_everHad[c->chrnum >> 3] |= (u8)(1u << (c->chrnum & 7));
+        if (ncGuardOk(c))
             s_haveGuards = 1;
-        }
     }
 
     for (i = 0; i < (int)lo->n; i++) {
@@ -766,11 +762,18 @@ static void ncClientFrame(void)
 
         if (chrnum < 0 || chrnum >= NC_MAX_CHRNUM)
             continue;
-        /* R2b (D1079): spawn only a chrnum this side's slots never held while
-         * the setup guards exist -- a reinforcement, not a setup guard whose
-         * load has not run yet (or one this side already freed). */
-        if (s_cslot[chrnum] < 0 && s_haveGuards && s_cliFrames > 30 &&
-            !(s_everHad[chrnum >> 3] & (1u << (chrnum & 7))))
+        /* R2b (D1079): spawn a chrnum this side has no local copy of (its setup
+         * guards exist, the 30-frame gate covers the client's setup-load lag).
+         * D1083: the stage AI REUSES chrnums when it respawns guards (byeye5:
+         * chrnum 8/9 corpses freed at ~seq 1590/1620, new guards respawned with
+         * the same chrnums at ~1650). The old gate (s_everHad: never spawn a
+         * chrnum this side held) silently dropped those respawns -- the client
+         * kept 3 guards while the host ran 5, a permanent desync. "No local
+         * copy right now" is the correct gate: setup guards load together at
+         * stage start, and a chrnum whose local copy was freed because the host
+         * removed it is exactly what must be re-spawned when the host brings it
+         * back. */
+        if (s_cslot[chrnum] < 0 && s_haveGuards && s_cliFrames > 30)
             s_cslot[chrnum] = (s16)ncSpawnUnknown(chrnum, e);
         if (s_cslot[chrnum] < 0) {
             if (!s_cm[chrnum].unkWarned) {
@@ -811,6 +814,11 @@ static void ncClientFrame(void)
                     g_ChrSlots[s_cslot[i]].hidden |= CHRHIDDEN_REMOVE;
                     s_cliRemoved++;
                     s_cm[i].evInit = 0;
+                    /* D1083: the host may bring this chrnum back (respawn with the
+                     * same chrnum); clear the failed-spawn memory so a later
+                     * sighting gets a fresh retry budget. */
+                    s_cm[i].spawnTries = 0;
+                    s_cm[i].spawnWait = 0;
                 }
             }
         }

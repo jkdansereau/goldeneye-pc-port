@@ -8,6 +8,7 @@
 #include <PR/ultratypes.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "platform.h"
 #include "system.h"
@@ -18,6 +19,8 @@
 
 #include "front.h"         /* gamemode, GAMEMODE_MULTI */
 #include "mpstages.h"      /* mpStagesTable / mpStagesCount */
+#include "bondaicommands.h" /* HIT_CHEST (GE_NETGUARDKILL, D1083) */
+#include "chr.h"           /* g_ChrSlots / g_NumChrSlots (GE_NETGUARDKILL, D1083) */
 #include "player.h"        /* getPlayerCount, get_cur_playernum, shuffled position */
 #include "bondconstants.h" /* LEVELID_TITLE */
 #include "bondview.h"      /* struct player: health, armour (GE_NETCOOPDMG) */
@@ -202,6 +205,137 @@ int netCoopDmgProbeOn(void)
 
 int netCoopTgtProbeOn(void) { return netCoopDmgProbeOn(); }
 
+/* ---- GE_NETGUARDKILL (D1083) -------------------------------------------
+ * Host-side deterministic guard-kill trigger + both-side GUARDST census,
+ * always compiled, env-gated (inert without the env var). See
+ * scratch/d1083/coopmode_d1083.c (staging record) for the design: the kill
+ * sets damage := maxdamage and calls the game's own shot-hit death branch
+ * (chraction.c triggered_on_shot_hit) once, with the shot DIRECTION as arg1
+ * (call sites pass &shot->dir, chr.c:3779) and angle pi (deterministically
+ * skips the 1/20-random stagger-death sub-branch). The guard then runs its
+ * normal ACT_DIE -> corpse -> stage-AI chrnum recycle -> same-chrnum
+ * respawn (the D1083 trigger). GUARDST (every 30 frames, both sides) logs
+ * the local guard-record census with the netchr.c spawn-gate's own test
+ * (ncGuardOk semantics: model + prop + PROP_TYPE_CHR + chrnum < 0x1000).
+ */
+
+/* chraction.c's shot-hit death branch, not declared in a header (file-scope
+ * forward decl at chraction.c:95 only) -- the netchr.c-style extern. */
+extern void triggered_on_shot_hit(ChrRecord *self, coord3d *arg1, f32 arg2, s32 req_animation_id, ITEM_IDS item);
+
+static int   s_gkOn = -1;
+static int   s_gkFrame = -1;
+static int   s_gkChr[8];
+static int   s_gkChrN = 0;
+
+static int guardKillProbeOn(void)
+{
+    const char *p, *c;
+    if (s_gkOn < 0) {
+        s_gkOn = 0;
+        p = getenv("GE_NETGUARDKILL");
+        if (!p || !*p)
+            return 0;
+        c = strchr(p, '@');
+        if (!c || c == p) {
+            sysLogPrintf(LOG_WARNING,
+                "GUARDKILL: bad GE_NETGUARDKILL '%s' (want <frame>@<chr[,chr...]>)", p);
+            return 0;
+        }
+        s_gkFrame = atoi(p);
+        for (c++; *c; ) {
+            int v = atoi(c);
+            if (v < 0 || v >= 0x1000) {
+                sysLogPrintf(LOG_WARNING, "GUARDKILL: bad chrnum in '%s'", p);
+                return 0;
+            }
+            s_gkChr[s_gkChrN++] = v;
+            if (s_gkChrN >= 8)
+                break;
+            c = strchr(c, ',');
+            if (!c)
+                break;
+            c++;   /* step past the comma (atoi(",9") == 0 -- the run1 chr=0 SKIPs) */
+        }
+        if (s_gkChrN == 0) {
+            sysLogPrintf(LOG_WARNING, "GUARDKILL: no chrs in '%s'", p);
+            return 0;
+        }
+        s_gkOn = 1;
+        sysLogPrintf(LOG_NOTE,
+            "GUARDKILL: armed frame=%d chrs=[%d%s] (host-side trigger; GUARDST both sides)",
+            s_gkFrame, s_gkChr[0],
+            (s_gkChrN > 1) ? ",..." : "");
+    }
+    return s_gkOn;
+}
+
+/* Called from netCoopProbeFrame() every frame, just before s_probeFrame++. */
+static void guardKillTick(void)
+{
+    int i, n;
+    if (!guardKillProbeOn())
+        return;
+
+    if (netplayIsHost() && s_probeFrame == (u32)s_gkFrame) {
+        for (i = 0; i < s_gkChrN; i++) {
+            int found = -1;
+            for (n = 0; n < g_NumChrSlots; n++) {
+                const ChrRecord *c = &g_ChrSlots[n];
+                if (c->chrnum == s_gkChr[i] && c->model != NULL && c->prop != NULL &&
+                    c->prop->type == PROP_TYPE_CHR)
+                {
+                    found = n;
+                    break;
+                }
+            }
+            if (found < 0) {
+                sysLogPrintf(LOG_NOTE, "GUARDKILL side=H f=%u chr=%d SKIP: no live local record",
+                             (unsigned)s_probeFrame, s_gkChr[i]);
+                continue;
+            }
+            {
+                ChrRecord *c = &g_ChrSlots[found];
+                coord3d v;
+                if (c->actiontype == ACT_DIE || c->actiontype == ACT_DEAD) {
+                    sysLogPrintf(LOG_NOTE, "GUARDKILL side=H f=%u chr=%d SKIP: already dying/dead",
+                                 (unsigned)s_probeFrame, s_gkChr[i]);
+                    continue;
+                }
+                /* Shot direction (NOT a position): the guard is launched along
+                 * +x by the pistol's impact force, as a real bullet would. */
+                v.f[0] = 1.0f;
+                v.f[1] = 0.0f;
+                v.f[2] = 0.0f;
+                c->damage = c->maxdamage;   /* the lethal state the game's own damage path clamps to */
+                triggered_on_shot_hit(c, &v, 3.14159265f, HIT_CHEST, ITEM_TT33);
+                sysLogPrintf(LOG_NOTE,
+                    "GUARDKILL side=H f=%u chr=%d killed via the game's own death path (act=%d)",
+                    (unsigned)s_probeFrame, s_gkChr[i], (int)c->actiontype);
+            }
+        }
+    }
+
+    if (s_probeFrame % 30 == 0) {
+        int live = 0, side = netplayIsHost() ? 'H' : 'C';
+        char nums[160];
+        int pos = 0;
+        for (n = 0; n < g_NumChrSlots && n < 512; n++) {
+            const ChrRecord *c = &g_ChrSlots[n];
+            if (c->model != NULL && c->prop != NULL && c->prop->type == PROP_TYPE_CHR &&
+                c->chrnum >= 0 && c->chrnum < 0x1000)
+            {
+                live++;
+                if (pos < (int)sizeof(nums) - 8)
+                    pos += snprintf(nums + pos, (size_t)((int)sizeof(nums) - pos),
+                                    "%s%d", pos ? "," : "", c->chrnum);
+            }
+        }
+        sysLogPrintf(LOG_NOTE, "GUARDST side=%c f=%u guards=%d nums=%s",
+                     (char)side, (unsigned)s_probeFrame, live, nums);
+    }
+}
+
 /* ---- Net.CoopFriendlyFire (D1082) -------------------------------------
  * 0 (default): in a live co-op stage a player's bullets/explosions never
  * damage the other player, on either side. 1: they do, host-authoritative
@@ -330,6 +464,7 @@ void netCoopProbeFrame(void)
     }
     if (netCoopDmgProbeOn())
         dmgFrameEnd();
+    guardKillTick();
     s_probeFrame++;
     s_probeAi = 0;
     s_probeBgAi = 0;

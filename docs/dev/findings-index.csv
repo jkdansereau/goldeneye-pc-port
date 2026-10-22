@@ -586,6 +586,10 @@ D1076,PARTIAL,"Co-op R1: doors replicated host->client, client door use via the 
 D1077,?,"RULE-2-SIGNOFF: co-op client applies no damage to guards (D1072 amendment H8) - under #ifdef GE_ONLINE, co-op client only:",GRANTED 2026-10-21 (maintainer); code lands in R2 (D1078)
 D1078,PARTIAL,"Co-op R2: guard snapshot replication (netent core + netchr serializer/apply), H8 fences, music-state trap guard - NET_MSG_SNAP, MOVE ack (protocol 0x05), hashd…",CODE LANDED on feat/coop-r2; by-eye owed
 D1079,PARTIAL,Co-op R2b: fixes from the first by-hand co-op session (data/byeye2 logs) - offline analysis (Bunker 1 portion):,CODE LANDED on feat/coop-r2; reinforcement spawn + stage follow NOT run live; by-eye owed
+D1080,FIXED,co-op: guard shots damage the player they target (set_cur_player swap in chrlvUpdateShotbondsum) - D1080 probe + D1081 fix context; chrlvUpdateShotbondsum now…,FIXED (see D1081)
+D1081,PARTIAL,"co-op R2c: guard damage x10 (Hero handicap), per-player sight + target hysteresis, client stage lock, GE_NETCOOPDMG probes - agent-difficulty guard hits now ta…",LANDED 2026-10-21 on feat/coop-r2; by-eye owed
+D1082,PARTIAL,co-op friendly fire off by default (Net.CoopFriendlyFire); post-respawn P2 report - Net.CoopFriendlyFire int 0/1 default 0; netCoopFriendlyFireBlocked drops te…,LANDED 2026-10-21 on feat/coop-r2; P2 report UNRESOLVED
+D1083,PARTIAL,co-op R2b: stage AI REUSES chrnums on guard respawns; client everHad gate dropped them forever - byeye5:,LANDED on feat/coop-r2; respawn A/B VERIFIED 2026-10-21 (tools_pc/netplay_guardrespawn_accept.sh GUARDRESPAWN_ACCEPT=1)
 D630,FIXED,HD-pack stutter in Dam:,FIXED 2026-10-10 (feat/texpack-perf):
 D631,FIXED,HD-pack picture join:,BUILT 2026-10-10 (feat/texpack-perf):
 D634,OPEN,Title-screen attract demo plays 2-3x too fast:,"FIX BUILT 2026-10-10, re-applied onto main 2026-10-18 (Rule 2 approved, D155 class); maintainer check vs 1964 owed"
