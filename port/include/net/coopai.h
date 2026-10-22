@@ -65,6 +65,14 @@ PropRecord *coopAiGetTargetProp(const void *chr);
  * with no prop. */
 void coopAiStimulus(const void *chr, s32 playerNum);
 
+/* D1081: stimulus kinds (the guard's committed target is re-evaluated once
+ * per frame; see coopai.c). coopAiStimulus == COOPAI_SEEN. */
+enum { COOPAI_SEEN = 0, COOPAI_SHOT = 1, COOPAI_HEARD = 2 };
+void coopAiStimulusKind(const void *chr, s32 playerNum, int kind);
+
+/* Once per netplay frame: the AI target clock. */
+void coopAiFrameTick(void);
+
 #ifdef __cplusplus
 }
 #endif

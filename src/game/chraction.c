@@ -2567,7 +2567,7 @@ bool handles_shot_actors(ChrRecord *self, s32 hitpart, coord3d *vector, s32 weap
      * shooter (g_CurrentPlayer at the call site) re-owns the guard's
      * target. AI-on-AI shots (isPlayer false) do not. */
     if (isPlayer)
-        coopAiStimulus(self, get_cur_playernum());
+        coopAiStimulusKind(self, get_cur_playernum(), COOPAI_SHOT);   /* D1081 */
 #endif
 
     // Handle hat shots.
@@ -4101,10 +4101,49 @@ s32 chrlvAttackRelated7F0292A8(ChrRecord *self, coord3d *arg1, StandTile *arg2)
 
 
 
+#ifdef GE_ONLINE
+static bool chrCanSeeBondPass(ChrRecord *self);
+
+/**
+ * D1081 RULE-2 (standing grant 2026-10-21): the sight test reads "Bond" as the
+ * CURRENT player, and the host's AI runs on a single (position-0) pass, so a
+ * guard could only ever see that one player. In co-op, test every living
+ * player (making each current in turn, as D1080 does) and report whether any
+ * is seen; each seen player records its own stimulus (chrCanSeeBondPass).
+ * Co-op only; the faithful path is the unchanged body below.
+ */
+bool chrCanSeeBond(ChrRecord *self)
+{
+    s32 n = getPlayerCount();
+    s32 i;
+    s32 saved;
+    bool any = FALSE;
+
+    if (!netCoopActive() || n < 2)
+    {
+        return chrCanSeeBondPass(self);
+    }
+
+    saved = get_cur_playernum();
+    for (i = 0; i < n; i++)
+    {
+        if (g_playerPointers[i] == NULL || g_playerPointers[i]->bonddead)
+            continue;
+        set_cur_player(i);
+        if (chrCanSeeBondPass(self))
+            any = TRUE;
+    }
+    set_cur_player(saved);
+    return any;
+}
+
+static bool chrCanSeeBondPass(ChrRecord *self)
+#else
 /**
  * Address 0x7F0294BC.
 */
 bool chrCanSeeBond(ChrRecord *self)
+#endif
 {
     bool pass = FALSE;
     PropRecord *myprop;
@@ -6650,6 +6689,7 @@ void chrlvUpdateShotbondsum(ChrRecord *self, s32 *arg1, s32 *arg2, ITEM_IDS item
 #endif
 
 #ifdef GE_ONLINE
+    netCoopProbeShotCall(self);   /* D1081: GE_NETCOOPDMG (inert unless set) */
     player_prop = coopAiGetTargetProp(self);   /* D1061 (D1054 piece 3) */
     /* D1080 RULE-2 (standing grant 2026-10-21): the shot is aimed at the
      * co-op target, but its damage and hit-flash act on the CURRENT player
@@ -6759,7 +6799,13 @@ void chrlvUpdateShotbondsum(ChrRecord *self, s32 *arg1, s32 *arg2, ITEM_IDS item
                 t2 *= 3.0f;
             }
 
+#ifdef GE_ONLINE
+            netCoopProbeDmg(self, t2, 0);   /* D1081: GE_NETCOOPDMG */
+#endif
             bondviewCallRecordDamageKills(t2, subroty, -1, 1);
+#ifdef GE_ONLINE
+            netCoopProbeDmg(self, t2, 1);
+#endif
 
             self->shotbondsum = 0.0f;
 

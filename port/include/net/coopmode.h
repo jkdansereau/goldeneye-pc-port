@@ -70,6 +70,15 @@ void netCoopProbeAnim(void);
 void netCoopProbeChrTick(void);
 void netCoopProbeFrame(void);
 
+/* GE_NETCOOPDMG=1 (D1081): COOPDMG / COOPDMGSEC / COOPTGT logs.
+ * netCoopProbeShotCall: chrlvUpdateShotbondsum entry (counts calls per guard
+ * per frame; remembers the pass). netCoopProbeDmg(chr, amt, 0|1): before /
+ * after the guard-shot damage application. */
+int  netCoopDmgProbeOn(void);
+int  netCoopTgtProbeOn(void);
+void netCoopProbeShotCall(const void *chr);
+void netCoopProbeDmg(const void *chr, f32 amt, int phase);
+
 #ifdef __cplusplus
 }
 #endif

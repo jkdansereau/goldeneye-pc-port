@@ -2237,13 +2237,40 @@ void netplayEndTick(void)
 /* ------------------------------------------------------------------ */
 
 extern void init_mp_options_for_scenario(s32 numplayers);   /* front.c */
+static int netplayLaunchMpStageInner(s32 stageId);
 
 /* Load MP stage `stageId` for the 2-player session through the front
  * end's own start path, the way the MP setup's START tab does
  * (front.c: selected_stage + briefingpage = -1 +
  * frontChangeMenu(MENU_RUN_STAGE, 1)). The client calls it on
  * STAGE_START; the host harness/UI calls it to start a match. */
+static int s_ownLaunch;   /* D1081: set while the follow path itself starts a stage */
+
+/* D1081 client stage lock: called from src/game/front.c frontChangeMenu. In a
+ * live client session the host picks the mission, so a MENU_RUN_STAGE request
+ * that is not our own follow launch is dropped (the host beacon, D1079, pulls
+ * the client to the host's stage). */
+s32 netplayClientStartLocked(s32 isRunStage)
+{
+    static int s_noted;
+    if (!isRunStage || s_ownLaunch || !s_active || s_role != NP_ROLE_CLIENT)
+        return 0;
+    if ((s_noted++ & 63) == 0)
+        sysLogPrintf(LOG_NOTE,
+            "netplay: stage start ignored -- the host picks the mission in a live session (client lock, D1081)");
+    return 1;
+}
+
 int netplayLaunchMpStage(s32 stageId)
+{
+    int rc;
+    s_ownLaunch = 1;
+    rc = netplayLaunchMpStageInner(stageId);
+    s_ownLaunch = 0;
+    return rc;
+}
+
+static int netplayLaunchMpStageInner(s32 stageId)
 {
     s32 i, n = mpStagesCount(), idx = -1;
     struct mp_stage_setup *tbl = mpStagesTable();
@@ -2296,6 +2323,19 @@ int netplayLaunchMpStage(s32 stageId)
  * a residual (D1067). */
 static void npPinBondChars(void)
 {
+    /* D1081: init_mp_options_for_scenario only seeds player_handicap[i] = 5
+     * ("Health +0 (Normal)", damage modifier 1.0) while player_char[i] is
+     * still -1 -- and the pin below has already set it to 0 by launch time,
+     * so the seeding was skipped and player_handicap stayed 0 = table[0]
+     * "Health -10 (Hero)": every hit on a player was x10 (GE_NETCOOPDMG
+     * showed amt 0.0625 -> dmg 0.625). Co-op: both seats Normal. */
+    if (netCoopRequested() && (player_handicap[0] != 5 || player_handicap[1] != 5)) {
+        sysLogPrintf(LOG_NOTE,
+            "netplay: co-op seats pinned to Normal health handicap (was %d/%d)",
+            (int)player_handicap[0], (int)player_handicap[1]);
+        player_handicap[0] = 5;
+        player_handicap[1] = 5;
+    }
     if (player_char[0] != 0 || player_char[1] != 0) {
         sysLogPrintf(LOG_NOTE,
             "netplay: both seats pinned to Bond (MP character 0; was %d/%d)",

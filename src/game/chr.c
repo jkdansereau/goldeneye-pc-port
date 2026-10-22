@@ -3979,7 +3979,7 @@ void chrCheckGuardsHeardSound(f32 noise)
                 if (d < g_ChrSlots[i].hearingscale * (noise * 100.0f))
                 {
                     chrlvAlertGuardToPlayerPosition(&g_ChrSlots[i]);
-                    coopAiStimulus(&g_ChrSlots[i], get_cur_playernum());
+                    coopAiStimulusKind(&g_ChrSlots[i], get_cur_playernum(), COOPAI_HEARD);   /* D1081 */
                 }
             }
 #else

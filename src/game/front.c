@@ -8765,8 +8765,20 @@ Gfx * constructor_menu19_spectrum(Gfx * DL)
 #endif
 
 
+#ifdef GE_ONLINE
+extern s32 netplayClientStartLocked(s32 isRunStage);   /* D1081 (port/src/net/netplay.c) */
+#endif
+
 void frontChangeMenu(MENU menu, s32 reload)
 {
+#ifdef GE_ONLINE
+    /* D1081 RULE-2 (standing grant 2026-10-21): in a live session the host
+     * picks the mission; the client's own stage start is a no-op. */
+    if (netplayClientStartLocked(menu == MENU_RUN_STAGE))
+    {
+        return;
+    }
+#endif
     if ((menu == MENU_RUN_STAGE) || (menu == MENU_SPECTRUM_EMU))
     {
         is_emulating_spectrum = TRUE;
