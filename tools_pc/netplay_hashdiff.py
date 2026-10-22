@@ -36,6 +36,24 @@ def parse(path):
     return out
 
 
+def lag_ok(host, seqs, s, c, lag):
+    """chrs.discrete lag window: per guard, client tuple in {host tuple at s .. s-lag samples}."""
+    cl = c.get("chrs.list")
+    if cl is None:
+        return False
+    i = seqs.index(s)
+    cands = []
+    for j in range(max(0, i - lag), i + 1):
+        hl = host[seqs[j]][-1].get("chrs.list")
+        if hl is not None:
+            cands.append(hl.split("/"))
+    ct = cl.split("/")
+    for gi, tup in enumerate(ct):
+        if not any(gi < len(h) and h[gi] == tup for h in cands):
+            return False
+    return bool(cands)
+
+
 def pos_list(s):
     pts = []
     for item in s.split("/"):
@@ -54,6 +72,11 @@ def main():
     ap.add_argument("host")
     ap.add_argument("client")
     ap.add_argument("--gate", default="", help="comma list of sections that must agree")
+    ap.add_argument("--lag", type=int, default=1,
+                    help="R2 (D1078) lag window for chrs.discrete: the client renders ~4 host frames behind, "
+                         "so a sample whose hash differs still AGREEs when every guard's chrs.list tuple "
+                         "(chrnum:live:act:anim:hidden) equals the host's tuple at the same seq or at one "
+                         "of the previous LAG host samples (default 1; 0 = exact hashes only)")
     a = ap.parse_args()
     gate = [g for g in a.gate.split(",") if g]
     for g in gate:
@@ -75,7 +98,7 @@ def main():
 
     fail = False
     for sec in HASHED:
-        total = bad = 0
+        total = bad = windowed = 0
         first = None
         for s in seqs:
             # the host's value at this seq vs every client sample stamped with it
@@ -85,6 +108,9 @@ def main():
                 if hv is None or cv is None:
                     continue
                 total += 1
+                if hv != cv and sec == "chrs.discrete" and a.lag > 0 and lag_ok(host, seqs, s, c, a.lag):
+                    windowed += 1
+                    continue
                 if hv != cv:
                     bad += 1
                     if first is None:
@@ -109,6 +135,8 @@ def main():
         extra = "" if bad == 0 else " (%d/%d samples differ, first seq=%s)" % (bad, total, first)
         if sec == "doors" and bad:
             extra += " [persistent (2+ consecutive): %d]" % pers
+        if windowed:
+            extra += " [%d sample(s) matched only inside the lag window of %d host sample(s)]" % (windowed, a.lag)
         gated = " [gated]" if sec in gate else ""
         print("  %-14s %s%s%s" % (sec, verdict, extra, gated))
         if sec in gate and (eff or not total):
@@ -121,6 +149,7 @@ def main():
 
     # chrs.pos: max error across the joined samples (never gated)
     worst = 0.0
+    errs = []
     compared = 0
     for s in seqs:
         hp = host[s][-1].get("chrs.pos")
@@ -135,10 +164,16 @@ def main():
                 if h is None or q is None:
                     continue
                 compared += 1
-                worst = max(worst, math.dist(h, q))
+                e = math.dist(h, q)
+                errs.append(e)
+                worst = max(worst, e)
     if compared:
+        errs.sort()
+        p50 = errs[len(errs) // 2]
+        p99 = errs[min(len(errs) - 1, int(len(errs) * 0.99))]
         print("  %-14s max error %.1f units over %d chr samples [not gated]"
               % ("chrs.pos", worst, compared))
+        print("  chrs.pos.p50=%.1f chrs.pos.p99=%.1f" % (p50, p99))
     else:
         print("  %-14s NO DATA [not gated]" % "chrs.pos")
 

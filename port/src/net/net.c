@@ -29,6 +29,7 @@
 #include "net/netplay.h"   /* D1056: the P1 payload handlers (MOVE/STATE) */
 #include "net/sha256.h"
 #include "net/coopdoor.h"   /* D1076 (R1): the door wire handlers */
+#include "net/netchr.h"     /* R2 (D1078): the guard snapshot handler */
 #include "enet/enet.h"
 
 /* D38: <string.h> resolves to the decomp stub (no memcmp), so declare the
@@ -367,6 +368,7 @@ static void netServerHandleReceive(ENetPeer *peer, const u8 *data, size_t n)
     case NET_MSG_SCORES:
     case NET_MSG_DOOR_EVT:
     case NET_MSG_DOOR_KEY:
+    case NET_MSG_SNAP:
         sysLogPrintf(LOG_WARNING,
             "NET: dropping client->server kind %u (server-only message)",
             (unsigned)kind);
@@ -549,6 +551,10 @@ static void netClientHandleReceive(ENetPacket *pkt)
 
     case NET_MSG_DOOR_KEY:
         netCoopDoorOnKey(payload, payloadLen);   /* D1076 (R1) */
+        break;
+
+    case NET_MSG_SNAP:
+        netChrOnSnap(payload, payloadLen);   /* R2 (D1078): one netent part */
         break;
 
     case NET_MSG_NAME_HOST:

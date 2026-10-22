@@ -4,7 +4,7 @@
  *
  * Sections: players, doors, chrs.discrete, chrs.pos (quantized list, max-error
  * stat computed by tools_pc/netplay_hashdiff.py), chrs.list (per-guard
- * chrnum:live:actiontype:animid breakdown, so a diff names WHICH guard
+ * chrnum:live:actiontype:animid:hidden breakdown, so a diff names WHICH guard
  * diverged), objs, objectives.
  */
 
@@ -109,7 +109,7 @@ static void hashSetup(u32 *doors, u32 *objs, u32 *doorsOpen)
 }
 
 /* chrs.discrete (hash) + chrs.pos (list written to posout) + chrs.list
- * (per-guard chrnum:live:actiontype:animid breakdown written to listout). */
+ * (per-guard chrnum:live:actiontype:animid:hidden breakdown written to listout). */
 static u32 hashChrs(char *posout, size_t poscap, char *listout, size_t listcap)
 {
     u32 h = FNV_BASIS;
@@ -149,8 +149,9 @@ static u32 hashChrs(char *posout, size_t poscap, char *listout, size_t listcap)
         if (loff + 48 < listcap) {
             if (live)
                 loff += (size_t)snprintf(listout + loff, listcap - loff,
-                    "%s%d:%d:%d:%d", i ? "/" : "", (int)c->chrnum, live,
-                    (int)c->actiontype, (int)animid);
+                    "%s%d:%d:%d:%d:%d", i ? "/" : "", (int)c->chrnum, live,
+                    (int)c->actiontype, (int)animid,
+                    (c->chrflags & CHRFLAG_HIDDEN) ? 1 : 0);
             else
                 loff += (size_t)snprintf(listout + loff, listcap - loff, "%s-",
                     i ? "/" : "");

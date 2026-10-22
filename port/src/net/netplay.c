@@ -38,6 +38,7 @@
 #include "net/coopmode.h"   /* D1073: the co-op GAME MODE predicate */
 #include "net/coopdoor.h"   /* D1076 (R1) */
 #include "net/nethash.h"    /* D1073: GE_NETHASH */
+#include "net/netchr.h"     /* R2 (D1078): guard snapshot hooks */
 
 #include "front.h"         /* D1067: the MP start state (gamemode, selected_stage, ...) */
 #include "mpstages.h"      /* D1067: mpStagesTable (stage id -> table index) */
@@ -244,6 +245,17 @@ static StandTile *npTileValidateHint(u16 ord, f32 x, f32 z, const char *what)
         return NULL;
     }
     return t;
+}
+
+/* R2 (D1078): public wrappers for the guard serializer (netchr.c). */
+u16 netplayTileOrdinal(void *tile)
+{
+    return npTileOrdinal((StandTile *)tile);
+}
+
+void *netplayTileValidate(u16 ordinal, float x, float z, const char *what)
+{
+    return npTileValidateHint(ordinal, x, z, what);
 }
 
 /* GE_NETTILECHECK=1: at stage load, walk every tile and assert the
@@ -1071,7 +1083,7 @@ void netplayDeactivate(const char *why)
 /* ------------------------------------------------------------------ */
 
 /* Payload max: 2 (seq) + 2 (dirty) + 2 + 1 + 1 + 8 + 8 + 1 + 14
- * (D1074: POS is 3 x f32 + a u16 tile ordinal) = 39 bytes. */
+ * (D1074: POS is 3 x f32 + a u16 tile ordinal) + 2 (R2 ACK) = 41 bytes. */
 #define NP_MOVE_BUF (NET_MSG_OVERHEAD + 42)
 
 static size_t npMoveEncode(u8 *buf, size_t cap, u16 seq, u16 dirty,
@@ -1117,6 +1129,11 @@ static size_t npMoveEncode(u8 *buf, size_t cap, u16 seq, u16 dirty,
             buf[off + 12] = (u8)(s->tile >> 8);      /* D1074 tile ordinal */
             buf[off + 13] = (u8)(s->tile & 0xff);
             off += 14;
+        }
+        if (dirty & NET_MOVE_ACK) {   /* R2 (D1078) */
+            buf[off]     = (u8)(s->ack >> 8);
+            buf[off + 1] = (u8)(s->ack & 0xff);
+            off += 2;
         }
         buf[10] = (u8)((off - NET_MSG_OVERHEAD) >> 8);
         buf[11] = (u8)((off - NET_MSG_OVERHEAD) & 0xff);
@@ -1199,6 +1216,11 @@ void netplayServerOnMove(const u8 *p, u16 n)
             }
         }
 
+        if (ok && (dirty & NET_MOVE_ACK)) {   /* R2 (D1078) */
+            if (left < 2) ok = 0;
+            else { cur.ack = (u16)(((u16)q[0] << 8) | (u16)q[1]); q += 2; left -= 2; }
+        }
+
         if (!ok) {
             sysLogPrintf(LOG_WARNING,
                 "NET: dropping MOVE: payload truncated mid-field (dirty=0x%04x, "
@@ -1214,6 +1236,8 @@ void netplayServerOnMove(const u8 *p, u16 n)
         }
         s_remote = cur;
         s_remoteHave = 1;
+        if (dirty & NET_MOVE_ACK)
+            netChrHostOnAck(cur.ack);   /* R2 (D1078) */
         if (s_moveLastSeqHave && (u16)(seq - s_moveLastSeq) != 1 &&
             (s16)(seq - s_moveLastSeq) > 0)
             s_moveSeqGaps++;
@@ -2984,6 +3008,7 @@ static void npClientSendMove(void)
     }
     inputNetLocalSampleGet(&cap);
     cap.button |= npRespPress();
+    cap.ack = netChrClientAck();   /* R2 (D1078): the newest guard SNAP applied */
     {
         struct player *me = g_playerPointers[0];
         if (me && me->prop) {
@@ -3059,6 +3084,8 @@ static void npClientSendMove(void)
             dirty |= NET_MOVE_CAM;
         if (cap.crouch != s_lastSent.crouch)
             dirty |= NET_MOVE_CROUCH;
+        if (cap.ack != s_lastSent.ack)
+            dirty |= NET_MOVE_ACK;
         if (s_netauth) {
             /* the own position: on change, and in every full keyframe
              * (<=30 frames apart even when nothing changed -- a dropped
@@ -3085,7 +3112,7 @@ static void npClientSendMove(void)
             if (++s_sendKeyCount >= 30) {
                 keyframe = 1;
                 dirty = (u16)(NET_MOVE_BUTTON | NET_MOVE_STICKX | NET_MOVE_STICKY |
-                              NET_MOVE_AIM | NET_MOVE_CAM | NET_MOVE_CROUCH |
+                              NET_MOVE_AIM | NET_MOVE_CAM | NET_MOVE_CROUCH | NET_MOVE_ACK |
                               ((s_posSuppress > 0 || s_ownSnap || s_traceCorr[0] > 50.0f) ? 0 : NET_MOVE_POS));
             }
             if (keyframe)
@@ -3924,6 +3951,7 @@ void netplayFrameHook(void)
         /* D1074: the stage tile table (rebuilds only if stan_prefix
          * changed) + the optional ordinal round-trip check. */
         npTileTableEnsure();
+        netChrStageReset();   /* R2 (D1078): the previous stage's guard snapshots are void */
     }
     /* D1074 harness: the in-stage edge also fires in the front end (stage 90,
      * a hosted lobby), so run the round-trip check once per real stage load
@@ -4010,6 +4038,8 @@ void netplayFrameHook(void)
     if (s_active) {
         if (npInStage() && g_StageNum != LEVELID_TITLE)
             netCoopDoorFrame(s_role == NP_ROLE_HOST);   /* D1076 (R1): door diff/keyframe/probe */
+        if (npInStage() && g_StageNum != LEVELID_TITLE && netCoopActive())
+            netChrFrame(s_role == NP_ROLE_HOST);   /* R2 (D1078): guard snapshot send / apply */
         netCoopProbeFrame();   /* D1073: GE_NETCOOPPROBE (inert unless set) */
         /* D1073: GE_NETHASH. Host stamps the last published STATE seq; the
          * client the last host seq it applied. */
