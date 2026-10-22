@@ -25458,6 +25458,14 @@ Implements D1075 (Rule-2 H7). Branch `feat/coop-r1`. Confidence: medium. Code is
 
 **By-eye for the maintainer** (Statue launch env: host `GE_NETCOOP=22 GE_NETCOOPDIFF=0 GE_NETUI_HOST=1 GE_NETUI_START=22`; client `GE_NETUI_JOIN=127.0.0.1`; add `GE_NETHASH=30 GE_NETTRACE=60` for logs): both screens show the same guards (faces/bodies); trigger a reinforcement and check it appears on the client; leave/finish a stage on the host (start stages from the Online page) and check the client follows (log `following the host into stage` / `leaving stage`); host back to menus -> the client leaves its stage after about 3 s. Damage feel and P2 shots remain open.
 
+## D1080: co-op -- guard shots damage the player they target (set_cur_player swap in chrlvUpdateShotbondsum)
+
+**Status:** LANDED 2026-10-21 (lead commit 7141c665, branch `feat/coop-r2`). RULE-2 standing grant (`#ifdef GE_ONLINE`, co-op-only predicate, faithful build unchanged). Confidence HIGH on cause; `gcc -E -P` of the faithful build proven identical to main.
+
+**Cause.** The aimed shot is at the co-op target (`coopAiGetTargetProp`, D1061), but `bondviewCallRecordDamageKills` / `bondviewGetIfCurrentPlayerDamageShowTime` in `chrlvUpdateShotbondsum` (src/game/chraction.c) act on the CURRENT player. The host's single AI pass has either seat current, so hits landed on the wrong player.
+
+**Fix.** `chrlvUpdateShotbondsum` makes the target seat current (`set_cur_player(getPlayerPointerIndex(player_prop))`) for the function and restores it at the end, as the player-hit path in chraction.c already does. Gated `netCoopActive()`.
+
 ## D1081: co-op R2c -- guard damage x10 (Hero handicap), per-player sight + target hysteresis, client stage lock, GE_NETCOOPDMG probes
 
 **Status:** LANDED 2026-10-21 (worker, branch `feat/coop-r2`). Confidence: damage root cause HIGH (probe-proven, 2 smokes); targeting MEDIUM (logic + COOPTGT trace, feel owed to the maintainer); lock MEDIUM (compiled, follow-launch passes through it, a client-initiated start was not exercised).
@@ -25475,3 +25483,16 @@ Implements D1075 (Rule-2 H7). Branch `feat/coop-r1`. Confidence: medium. Code is
 **Smoke note.** Local acceptance gate still reports BAD rows unrelated to this change (tile-ordinal NET drops, spawn separation 90 vs 100 in one run, chrTick/anim ratio on 2 frames); not investigated.
 
 **By-eye list (maintainer).** (1) Agent-difficulty guard hits now take ~1/16 health, not 10x. (2) Guards switch to the nearer visible player / whoever shoots them, without flip-flopping. (3) Client cannot start a stage from its menus (log line only, no on-screen text). Probe env: `GE_NETCOOPDMG=1` (and `GE_NETCOOPPROBE=1` for COOPTICK).
+
+## D1082: co-op friendly fire off by default (Net.CoopFriendlyFire); post-respawn P2 report
+
+**Status:** LANDED 2026-10-21 (branch `feat/coop-r2`). RULE-2 standing grant. Confidence: cause HIGH (code); inconsistency explanation MEDIUM (no runtime repro); respawn report UNRESOLVED (see below).
+
+**Paths (player -> player damage).** (1) Bullets: `chrHit`-side player branch, src/game/chraction.c (`self->prop->type == PROP_TYPE_VIEWER`): swaps to the victim seat and calls `record_damage_kills(..., playerNum /*shooter*/, 1)`. (2) Explosions: src/game/explosion.c `explosionInflictDamage` (PROP_TYPE_VIEWER arm): same swap, `record_damage_kills(minfrac, ..., temp_s2->player, 1)`. Both end in `record_damage_kills` (bondview2.c). Nothing excluded a teammate. Why inconsistent: the client applies no local damage (`netplayClientSuppressLocalDamage`, D1066), so only the host sim decides; the host sim runs the client seat's fire from its relayed buttons, and the host's own shots run on the host, so the two directions differ in timing and aim source (host aim local, client aim relayed and sanitised) while both are live. Explosions hit the owner too (own rocket), unchanged.
+
+**Fix.** `Net.CoopFriendlyFire` (int 0/1, default 0; coopmode.c `configRegisterInt`). `netCoopFriendlyFireBlocked(shooter, target, amt)` (coopmode.c): live co-op only, shooter != target, drops the hit when 0. Called at the two sites above (`#ifdef GE_ONLINE`; bullet path returns FALSE, explosion path `continue`s). 1 = previous behaviour, host-authoritative. Probe (GE_NETCOOPDMG=1): `COOPFF f= shooter= target= amt= applied=0|1`.
+
+**Faithful proof.** `gcc -E -P` (no GE_ONLINE) of chraction.c and explosion.c vs `git show main:` versions: identical in US, EU and JP.
+
+**Post-respawn P2 report (no fix; evidence).** The host's seat-1 prop is fine after the respawn: flags 0x04 (ENABLED) is constant; the 0x80 bit alternating (0x84/0x04) is the per-view ONSCREEN result, not a hide. COOPTGT retargets to seat 1 repeatedly after the respawn (f=3739.. 5912), so the all-players sight test works. In NETTRACE the client seat's yaw is frozen at the respawn yaw (2.7) from host f=2400 to ~2940 and again at 231/225.7 from ~3300 (position frozen from ~3900 to the end) while MOVEs keep arriving (moveage=1, moverx rising): the host receives a neutral client input. No RSP-* anomaly. Hypotheses to test next: client input frozen after respawn (focus/menu state) versus a client-side lock; needs a client-input trace (GE_NETTRACE + a client-side button log) from the maintainer's next run.
+
