@@ -173,6 +173,14 @@ static void npTileTableRebuild(void)
 
 static void npTileTableEnsure(void)
 {
+    /* D1074 fix: in the front end stan_prefix still points at the last
+     * stage's freed stan data (a client whose stage launch failed, then lost
+     * the host, walked it and faulted), so never build or walk it there. */
+    if (g_StageNum == LEVELID_TITLE) {
+        if (s_tilesValid || s_tiles != NULL)
+            npTileTableFree();
+        return;
+    }
     if (s_tilesValid && s_tilesPrefix == stan_prefix)
         return;
     npTileTableRebuild();
