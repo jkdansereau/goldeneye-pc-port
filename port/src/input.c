@@ -4460,6 +4460,16 @@ void inputNetSessionState(int active)
     inputRequestRescan();   /* D1067: re-derive the controller mask (seat 1 = the net player) */
 }
 
+/* D1082 (GE_NETBTNPROBE): the env gate for the NETBTN capture log (see
+ * inputNetLocalSampleGet). -1 = not yet probed. */
+static int npBtnProbeOn(void)
+{
+    static int s_on = -1;
+    if (s_on < 0)
+        s_on = getenv("GE_NETBTNPROBE") != NULL ? 1 : 0;
+    return s_on;
+}
+
 /* Local seat-0 aim turn in the PD hook's own unit (crosshair position
  * over GEPD_CROSSHAIR_LIMIT, aimRangeScale applied -- the hook's output).
  * (0,0) when the mouse/gyro is not driving the aim: the stick aim rides
@@ -4493,6 +4503,42 @@ void inputNetLocalSampleGet(struct netplaySample *out)
     out->camYawDeg   = (p != NULL) ? p->vv_theta : 0.0f;
     out->camPitchDeg = (p != NULL) ? p->vv_verta : 0.0f;
     out->crouch      = (p != NULL && p->crouchpos == CROUCH_SQUAT) ? 1 : 0;
+
+#ifdef GE_ONLINE
+    /* D1082 (GE_NETBTNPROBE, env-gated, inert unless set): the client's
+     * MOVE-capture truth, logged at the capture itself (the sender's side
+     * of the wire) plus the window focus state. The D1082 manual-session
+     * signature (a frozen client yaw/position while MOVEs keep arriving
+     * as neutral) did NOT reproduce in the scripted harness (the local
+     * sim, camera and walk all keep running post-respawn), so the next
+     * evidence is what the capture actually sees: if the buttons are 0
+     * and the camera is static while kf/mf (keyboard/mouse focus) are
+     * lost, the freeze is at the input source (window focus), not the
+     * netplay layer. In-stage frame counts per stage load; one line
+     * every 30. */
+    if (npBtnProbeOn()) {
+        extern s32 g_StageNum;
+        static u32 s_btnF = 0;
+        static s32  s_btnStage = -1;
+        s32 st = g_StageNum;
+        if (st != s_btnStage) { s_btnStage = st; s_btnF = 0; }
+        s_btnF++;
+        if (st >= 0 && st != 90 && (s_btnF % 30u) == 0) {
+            SDL_Window *kwin = SDL_GetKeyboardFocus();
+            SDL_Window *mwin = SDL_GetMouseFocus();
+            sysLogPrintf(LOG_WARNING,
+                "NETBTN f=%u btn=0x%04x sx=%d sy=%d aim=%.2f,%.2f "
+                "yaw=%.1f pitch=%.1f cr=%d dead=%d kf=%d mf=%d",
+                (unsigned)s_btnF, (unsigned)out->button,
+                (int)out->stickX, (int)out->stickY,
+                (double)out->aimX, (double)out->aimY,
+                (double)out->camYawDeg, (double)out->camPitchDeg,
+                (int)out->crouch,
+                (p != NULL) ? (int)(p->bonddead != 0) : -1,
+                kwin != NULL, mwin != NULL);
+        }
+    }
+#endif
 }
 
 /* The host's injected remote aim per seat (written every frame from
