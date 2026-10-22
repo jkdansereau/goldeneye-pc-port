@@ -591,6 +591,7 @@ D1081,PARTIAL,"co-op R2c: guard damage x10 (Hero handicap), per-player sight + t
 D1082,PARTIAL,co-op friendly fire off by default (Net.CoopFriendlyFire); post-respawn P2 report - Net.CoopFriendlyFire int 0/1 default 0; netCoopFriendlyFireBlocked drops te…,LANDED 2026-10-21 on feat/coop-r2; manual kf/mf re-verification owed
 D1083,PARTIAL,co-op R2b: stage AI REUSES chrnums on guard respawns; client everHad gate dropped them forever - byeye5:,LANDED on feat/coop-r2; respawn A/B VERIFIED 2026-10-21 (tools_pc/netplay_guardrespawn_accept.sh GUARDRESPAWN_ACCEPT=1)
 D1085,PARTIAL,co-op R2b: the startup unknownchr=5 transient is the D1079 30-frame gate's blind window - during the client's first 30 snapshot frames neither the apply path (…,LANDED + A/B VERIFIED 2026-10-21 on feat/coop-r2
+D1087,PARTIAL,co-op R2c: the watch/gadget menu is single-player-gated; co-op campaign needs it (OPEN trigger relaxed to netCoopSoloSetup()) - the watch OPEN trigger in bondv…,LANDED 2026-10-21 on feat/coop-r2 (by-eye owed)
 D630,FIXED,HD-pack stutter in Dam:,FIXED 2026-10-10 (feat/texpack-perf):
 D631,FIXED,HD-pack picture join:,BUILT 2026-10-10 (feat/texpack-perf):
 D634,OPEN,Title-screen attract demo plays 2-3x too fast:,"FIX BUILT 2026-10-10, re-applied onto main 2026-10-18 (Rule 2 approved, D155 class); maintainer check vs 1964 owed"

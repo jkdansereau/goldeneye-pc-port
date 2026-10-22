@@ -62,6 +62,7 @@
 
 #ifdef GE_ONLINE
 #include <net/netplay.h> /* D1063: respawn ucmd + role helpers */
+#include <net/coopmode.h> /* D1087: netCoopSoloSetup() for the watch/gadget menu gate */
 #endif
 
 #ifdef VERSION_EU
@@ -5036,7 +5037,16 @@ void bondviewProcessInput(s8 stick_x, s8 stick_y, u16 buttons, u16 oldbuttons)
             (g_CurrentPlayer->watch_animation_state == WATCH_ANIMATION_0x5
                 && g_CurrentPlayer->open_close_solo_watch_menu)
         )
-        && (getPlayerCount() == 1))
+        && (getPlayerCount() == 1
+#ifdef GE_ONLINE
+            || netCoopSoloSetup() /* D1087: co-op campaign (2P sim, one seat rendered per
+                                    * process) needs the watch/gadget menu to switch
+                                    * gadgets/weapons; the N64 gate is single-player-only
+                                    * (2P was gun-battle). bondviewInitPauseTransition is a
+                                    * per-player camera transition, so opening the watch does
+                                    * not freeze the networked sim or the peer. */
+#endif
+           ))
     {
         trigger_solo_watch_menu(0);
     }
