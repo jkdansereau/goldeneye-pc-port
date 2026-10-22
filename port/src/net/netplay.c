@@ -4169,6 +4169,10 @@ static void npEndFlowTick(void)
     if (inStage && !s_endPrevInStage) {
         s_endApplied = 0;
         s_endLogged = 0;
+        /* D1095: a co-op launch from the briefing kept the page for the
+         * briefing's last redraw; the stage runs with -1 (no solo save) */
+        if (netCoopRequested())
+            briefingpage = -1;
     }
     if (!inStage && s_endPrevInStage && selected_folder_num < 0 && s_folderSaved >= 0) {
         selected_folder_num = s_folderSaved;   /* D1094 */

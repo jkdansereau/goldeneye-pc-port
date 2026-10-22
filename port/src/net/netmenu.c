@@ -310,7 +310,10 @@ int netmenuCoopStart(void)
  * (difficulty 3, custom parameters) stays a solo launch. */
 int netmenuCoopFromSolo(s32 stage, int difficulty)
 {
+    extern s32 briefingpage;
     char st[96];
+    s32 keep;
+    int rc;
     if (!netCoopStageIsCampaign(stage) || difficulty < 0 || difficulty > 2)
         return 0;
     if (netplayStatus(st, sizeof(st)) != 3)
@@ -318,7 +321,14 @@ int netmenuCoopFromSolo(s32 stage, int difficulty)
     sysLogPrintf(LOG_NOTE, "netmenu: mission select -> co-op stage %d difficulty %d",
                  (int)stage, difficulty);
     netCoopHostSelect(stage, difficulty);
-    return netplayLaunchMpStage(stage) == 0;
+    keep = briefingpage;
+    rc = netplayLaunchMpStage(stage);
+    /* the launch sets briefingpage = -1 (no solo save at the stage end), but the
+     * briefing's constructor still runs once this frame (menu changes are
+     * deferred) and indexes mission_folder_setup_entries[briefingpage]: keep the
+     * page until the stage is entered (netplay.c npEndFlowTick resets it) */
+    briefingpage = keep;
+    return rc == 0;
 }
 
 /* ---- the GE_NETUI_* harness (inert unless set) ----------------------- */
