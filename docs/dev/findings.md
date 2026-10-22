@@ -25697,6 +25697,12 @@ Implements D1075 (Rule-2 H7). Branch `feat/coop-r1`. Confidence: medium. Code is
   - A client-initiated abort is not replicated: it shows the client's own aborted report. That is the intended D1070 "client leaves" behavior.
 - **Owed by-eye:** the report reads correctly on both seats (objective list and statuses), and the HUD "objective completed" text appears on both seats mid-mission.
 
+**Catch-all end seam (lead, 2026-10-22, `1c40c346`).**
+- `bossRunTitleStage` (src/boss.c) now also calls `netCoopMissionEndHost(-1)` under `#ifdef GE_ONLINE`. Every in-stage exit funnels there: the death-replay end (bondview2.c:~1095), the solo death end (~8354) and `CAMERAMODE_FADE_TO_TITLE` (~8360).
+- The per-stage `s_reportSentStage` guard makes it a no-op once `bossReturnTitleStage` or the abort has sent. This closes the "ends that bypass bossReturnTitleStage send no MISSION_END" gap.
+- Re-verified: the end run logs exactly one MISSION_END line per role.
+- The harness hex mask is now parsed by hand: the port include path's `stdlib.h` has no `strtoul` (implicit declaration).
+
 ## D1092: co-op mission picker on the Online page (D1072 C4 menu)
 
 - **Status:** built (online build links, no new warnings in touched files); env-path regression run clean; the menu rows themselves are not yet exercised. Confidence: medium-high on the wiring, untested on the UI.
@@ -25709,3 +25715,12 @@ Implements D1075 (Rule-2 H7). Branch `feat/coop-r1`. Confidence: medium. Code is
 - **Files:** port/src/optionsoverlay.c, port/src/net/netmenu.c, port/include/net/netmenu.h, port/src/net/coopmode.c, port/include/net/coopmode.h.
 - **Verification as run:** `cmake --build build-pc-online -j 12` links; scratch_syntax3 SYNTAX_OK on the three .c files; `remote_coop_pair.sh <pc2> ... 27 900` host and client both log `netcoop: stage 27 setup file 'UsetupsevbZ' (solo=1)` and `quit requested (GE_QUITFRAME)`.
 - **Owed by-eye:** open F10, then Online. Host game; Co-op mission shows "Off (multiplayer)" and Start mission shows "choose a mission". Cycle left and right through the stages and difficulties, and check they persist after restart. Before a partner joins, Start shows "waiting for partner". With a partner connected, Start mission launches the stage in co-op on both seats and the overlay closes. Set the mission to Off and confirm the old MP launch is unaffected.
+
+**Lead review (2026-10-22).**
+- `netCoopReportExit` now drops the host's co-op request (`netCoopHostSelect(-1, 0)`).
+  - Without that, a plain MP match launched from MP options after a co-op report, on a shared-id stage (Facility, Archives, Bunker 2, ...), would still load the solo setup.
+  - "Start mission" re-selects, so the next co-op mission is unaffected.
+- Final combined run on <pc2> (OBJTEST + ENDTEST + ms-scripted B):
+  - OBJ replication, one MISSION_END, and the report route and exit on both roles.
+  - Clean quit, 0 faults.
+- The menu rows themselves are by-eye owed; the steps are in the worker report above.

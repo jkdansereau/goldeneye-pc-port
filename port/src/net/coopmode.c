@@ -522,6 +522,11 @@ int netCoopReportExit(void)
     if (!s_reportShown)
         return 0;
     netCoopReportClear();
+    /* the next launch from MP options is a plain MP match unless the host picks
+     * "Start mission" again (which re-selects): drop the co-op request so a
+     * shared-id MP stage does not load the solo setup (D1092) */
+    if (netplayIsHost())
+        netCoopHostSelect(-1, 0);
     /* briefingpage stays: the report's own constructor may still run once this
      * frame (menu changes are deferred); every stage launch sets it to -1. */
     sysLogPrintf(LOG_NOTE, "netcoop: report exit -> MP options");
@@ -542,7 +547,18 @@ static void coHarnessTick(void)
         init = 1;
         if (o && *o && strchr(o, ':')) {
             objFrame = (u32)atoi(o);
-            objMask = (s32)strtoul(strchr(o, ':') + 1, NULL, 16);
+            {   /* hex mask, parsed by hand (the port include path's stdlib.h has no strtoul) */
+                const char *h = strchr(o, ':') + 1;
+                u32 v = 0;
+                if (h[0] == '0' && (h[1] == 'x' || h[1] == 'X')) h += 2;
+                for (; *h; h++) {
+                    int d = (*h >= '0' && *h <= '9') ? *h - '0' : (*h >= 'a' && *h <= 'f') ? *h - 'a' + 10 :
+                            (*h >= 'A' && *h <= 'F') ? *h - 'A' + 10 : -1;
+                    if (d < 0) break;
+                    v = (v << 4) | (u32)d;
+                }
+                objMask = (s32)v;
+            }
             objOn = 1;
         }
         if (e && *e) {
