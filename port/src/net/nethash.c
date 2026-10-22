@@ -76,11 +76,11 @@ static int isObjType(u8 t)
 }
 
 /* Walk the setup propdefs in file order; doors and objects hashed apart. */
-static void hashSetup(u32 *doors, u32 *objs)
+static void hashSetup(u32 *doors, u32 *objs, u32 *doorsOpen)
 {
     PropDefHeaderRecord *phead = g_CurrentSetup.propDefs;
     u32 hd = FNV_BASIS, ho = FNV_BASIS;
-    u32 idx = 0;
+    u32 idx = 0, nopen = 0;
 
     if (phead != NULL) {
         while (phead->type != PROPDEF_END) {
@@ -89,6 +89,8 @@ static void hashSetup(u32 *doors, u32 *objs)
                 hd = h32(hd, idx);
                 hd = h8(hd, (u32)(s32)d->openstate);
                 hd = h8(hd, phead->state);
+                if (d->openstate != DOORSTATE_STATIONARY || d->openPosition > 0.0f)
+                    nopen++;
             } else if (isObjType(phead->type)) {
                 ho = h32(ho, idx);
                 ho = h8(ho, phead->type);
@@ -100,6 +102,7 @@ static void hashSetup(u32 *doors, u32 *objs)
     }
     *doors = hd;
     *objs = ho;
+    *doorsOpen = nopen;   /* D1076: doors not fully closed (the doors section is vacuous at 0) */
 }
 
 /* chrs.discrete (hash) + chrs.pos (list written to out). */
@@ -155,7 +158,7 @@ void netHashFrame(unsigned seq, int isHost, int inStage)
     static unsigned s_frames = 0;
     static unsigned s_lastBucket = 0;
     static char s_pos[4096];
-    u32 hp, hd, ho, hc, hobj;
+    u32 hp, hd, ho, hc, hobj, hopen;
 
     if (s_every < 0) {
         const char *e = getenv("GE_NETHASH");
@@ -185,12 +188,12 @@ void netHashFrame(unsigned seq, int isHost, int inStage)
         return;
 
     hp = hashPlayers(isHost);
-    hashSetup(&hd, &ho);
+    hashSetup(&hd, &ho, &hopen);
     hc = hashChrs(s_pos, sizeof(s_pos));
     hobj = hashObjectives();
     sysLogPrintf(LOG_NOTE,
         "NETHASH seq=%u stage=%d players=%08x doors=%08x chrs.discrete=%08x "
-        "chrs.pos=%s objs=%08x objectives=%08x",
+        "chrs.pos=%s objs=%08x objectives=%08x doors.open=%u",
         seq, (int)g_StageNum, (unsigned)hp, (unsigned)hd, (unsigned)hc, s_pos,
-        (unsigned)ho, (unsigned)hobj);
+        (unsigned)ho, (unsigned)hobj, (unsigned)hopen);
 }

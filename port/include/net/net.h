@@ -43,9 +43,11 @@ extern "C" {
 #define NET_CHANNEL_COUNT     2
 
 /* Wire envelope, big-endian: [magic 8][kind u16][payloadLen u16][payload].
- * The magic is this port's own ("GECQP01" + 0x02; D1073 bumped the version byte for the STAGE_START mode/difficulty fields, so a mismatched peer is dropped at connect), NOT port-net's
- * PDQM\x01 — presence packets must not be interchangeable between ports. */
-#define NET_MAGIC "GECQP01\x02"
+ * The magic is this port's own ("GECQP01" + a version byte), NOT port-net's
+ * PDQM\x01 — presence packets must not be interchangeable between ports.
+ * The version byte rejects a mismatched peer at connect ("bad magic"). */
+/* D1074: version byte 0x03 — the tile-ordinal fields on STATE / MOVE-POS and the RESPAWN_EVT pad field (0x02 = the D1073 STAGE_START mode/difficulty fields). */
+#define NET_MAGIC "GECQP01\x04"
 #define NET_MAGIC_LEN 8
 #define NET_MSG_OVERHEAD 12   /* magic + kind + payloadLen */
 

@@ -89,12 +89,35 @@ def main():
                     bad += 1
                     if first is None:
                         first = s
-        verdict = "AGREE" if bad == 0 and total else ("NO DATA" if not total else "DIVERGE")
+        # D1076: the doors section also reports PERSISTENT mismatches. Host and client
+        # stamp the same STATE seq bucket a frame or two apart and a door event rides
+        # the reliable channel, so a sample taken inside a door transition can differ
+        # for those frames (a transient); a desync persists across the next sample.
+        # Doors are gated on persistent mismatches only (raw count is still printed).
+        pers = 0
+        if sec == "doors" and bad:
+            diffs = []
+            for s in seqs:
+                hv = host[s][-1].get(sec)
+                for c in client[s]:
+                    cv = c.get(sec)
+                    if hv is not None and cv is not None:
+                        diffs.append(hv != cv)
+            pers = sum(1 for i, d in enumerate(diffs) if d and ((i > 0 and diffs[i - 1]) or (i + 1 < len(diffs) and diffs[i + 1])))
+        eff = pers if sec == "doors" else bad
+        verdict = "AGREE" if eff == 0 and total else ("NO DATA" if not total else "DIVERGE")
         extra = "" if bad == 0 else " (%d/%d samples differ, first seq=%s)" % (bad, total, first)
+        if sec == "doors" and bad:
+            extra += " [persistent (2+ consecutive): %d]" % pers
         gated = " [gated]" if sec in gate else ""
         print("  %-14s %s%s%s" % (sec, verdict, extra, gated))
-        if sec in gate and (bad or not total):
+        if sec in gate and (eff or not total):
             fail = True
+
+    # D1076: how many joined samples had any door not fully closed (host side):
+    # 0 means the doors section compared nothing but closed doors (vacuous).
+    nopen = sum(1 for s in seqs if int(host[s][-1].get("doors.open", "0") or 0) > 0)
+    print("  doors.open     %d of %d joined samples had a door not fully closed (host)" % (nopen, len(seqs)))
 
     # chrs.pos: max error across the joined samples (never gated)
     worst = 0.0

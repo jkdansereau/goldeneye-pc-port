@@ -36,6 +36,7 @@
 #include "net/netplay.h"
 #include "net/netmenu.h"
 #include "net/coopmode.h"   /* D1073: the co-op GAME MODE predicate */
+#include "net/coopdoor.h"   /* D1076 (R1) */
 #include "net/nethash.h"    /* D1073: GE_NETHASH */
 
 #include "front.h"         /* D1067: the MP start state (gamemode, selected_stage, ...) */
@@ -89,9 +90,186 @@ extern s32 g_MpTime;                     /* src/game/lv.c (frames; 0 = off) */
 extern s32 g_MpPoint;                    /* src/game/lv.c (kills; 0 = off) */
 extern s32 D_80048394;                   /* src/game/lv.c (accumulated MP ticks) */
 extern void bossRunTitleStage(void);     /* src/boss.c */
+extern stagesetup g_CurrentSetup;       /* src/game/chrai.h (the loaded stage setup: the full pad list) */
+extern void mp_respawn_handler(void);   /* src/game/bondview2.c (the faithful campaign respawn, run under set_cur_player) */
+
+/* D1074: the stage tile table (tile identity on the wire). The walk is
+ * stanBuildRoomData (src/game/stan.c:284-320) verbatim: start at
+ * stan_prefix->ptr_firstroom, loop while (*(u32 *)tile), advance with
+ * list_of_tilesizes[tile->tail.hdrTail.pointCount & 0xf]. Both globals
+ * are non-static in stan.c (stan_prefix: stan.c:39, list_of_tilesizes:
+ * stan.c:96); the struct definition mirrors stan.c's (stanfile s32 +
+ * ptr_firstroom StandTile*) -- stan.c owns it, the port side mirrors the
+ * layout and never edits the game file. Tiles are in increasing address
+ * order, so the ordinal is a binary search. The table is rebuilt when
+ * stan_prefix changes (stage load) and freed at stage end; a stage with
+ * more than 65534 tiles cannot be covered by the u16 ordinal (logged;
+ * those stages send 0xFFFF = no tile identity). */
+struct StanPrefixRecord {
+    s32 stanfile;
+    StandTile *ptr_firstroom;
+};
+extern struct StanPrefixRecord *stan_prefix;   /* src/game/stan.c */
+extern u8 list_of_tilesizes[];                 /* src/game/stan.c */
+
+#define NP_TILE_NONE 0xFFFF   /* wire: no tile / not found */
+static StandTile **s_tiles = NULL;
+static u32  s_tilesCap = 0;   /* table entries (capped at 65534) */
+static int  s_tilesValid = 0;
+static struct StanPrefixRecord *s_tilesPrefix = NULL;
+
+static void npTileTableFree(void)
+{
+    free(s_tiles);
+    s_tiles = NULL;
+    s_tilesCap = 0;
+    s_tilesValid = 0;
+    s_tilesPrefix = NULL;
+}
+
+static void npTileTableRebuild(void)
+{
+    StandTile *tile;
+
+    npTileTableFree();
+    if (stan_prefix == NULL || stan_prefix->ptr_firstroom == NULL)
+        return;
+    s_tilesPrefix = stan_prefix;
+    tile = stan_prefix->ptr_firstroom;
+    while (*(u32 *)tile) {
+        s_tilesCap++;
+        tile = (StandTile *)((u8 *)tile + list_of_tilesizes[tile->tail.hdrTail.pointCount & 0xf]);
+    }
+    if (s_tilesCap > 65534) {
+        sysLogPrintf(LOG_WARNING,
+            "NETTILE: stage has %u stan tiles (> 65534) -- the u16 ordinal "
+            "cannot cover them; tile identity is sent as 0xFFFF (none)",
+            (unsigned)s_tilesCap);
+        s_tilesCap = 65534;
+    }
+    if (s_tilesCap == 0) {
+        s_tilesValid = 1;
+        return;
+    }
+    s_tiles = (StandTile **)malloc((size_t)s_tilesCap * sizeof(StandTile *));
+    if (s_tiles == NULL) {
+        sysLogPrintf(LOG_WARNING, "NETTILE: tile table allocation failed (%u tiles)", (unsigned)s_tilesCap);
+        s_tilesCap = 0;
+        return;
+    }
+    {
+        u32 i = 0;
+        tile = stan_prefix->ptr_firstroom;
+        while (i < s_tilesCap && *(u32 *)tile) {
+            s_tiles[i++] = tile;
+            tile = (StandTile *)((u8 *)tile + list_of_tilesizes[tile->tail.hdrTail.pointCount & 0xf]);
+        }
+    }
+    s_tilesValid = 1;
+    sysLogPrintf(LOG_NOTE,
+        "NETTILE: tile table built for the current stage: %u tiles (prefix %p)",
+        (unsigned)s_tilesCap, (void *)s_tilesPrefix);
+}
+
+static void npTileTableEnsure(void)
+{
+    /* D1074 fix: in the front end stan_prefix still points at the last
+     * stage's freed stan data (a client whose stage launch failed, then lost
+     * the host, walked it and faulted), so never build or walk it there. */
+    if (g_StageNum == LEVELID_TITLE) {
+        if (s_tilesValid || s_tiles != NULL)
+            npTileTableFree();
+        return;
+    }
+    if (s_tilesValid && s_tilesPrefix == stan_prefix)
+        return;
+    npTileTableRebuild();
+}
+
+/* Pointer -> ordinal. Binary search (tiles are in increasing address
+ * order); 0xFFFF when absent (NULL, no table, or past the u16 cap). */
+static u16 npTileOrdinal(StandTile *t)
+{
+    u32 lo, hi;
+
+    npTileTableEnsure();
+    if (t == NULL || !s_tilesValid)
+        return NP_TILE_NONE;
+    lo = 0;
+    hi = s_tilesCap;
+    while (lo < hi) {
+        u32 mid = (lo + hi) / 2;
+        if (s_tiles[mid] < t)
+            lo = mid + 1;
+        else
+            hi = mid;
+    }
+    if (lo < s_tilesCap && s_tiles[lo] == t)
+        return (u16)lo;
+    return NP_TILE_NONE;
+}
+
+/* Ordinal -> tile. NULL for 0xFFFF / out of range / no table. */
+static StandTile *npTileByOrdinal(u16 ord)
+{
+    npTileTableEnsure();
+    if (ord == NP_TILE_NONE || !s_tilesValid || ord >= s_tilesCap)
+        return NULL;
+    return s_tiles[ord];
+}
+
+/* D1074 wire validation (parser law): the ordinal is in range AND the
+ * within-tile bounds test holds for the target point. A failed check
+ * drops the tile identity (logged) -- the caller falls back to the
+ * search; never a trap. NULL (no hint) is the no-identity case. */
+static StandTile *npTileValidateHint(u16 ord, f32 x, f32 z, const char *what)
+{
+    StandTile *t;
+
+    if (ord == NP_TILE_NONE)
+        return NULL;
+    t = npTileByOrdinal(ord);
+    if (t == NULL) {
+        sysLogPrintf(LOG_WARNING,
+            "NET: dropping tile ordinal %u from %s (no such tile in the %u-tile "
+            "table; malformed; search fallback, session kept)",
+            (unsigned)ord, what, (unsigned)s_tilesCap);
+        return NULL;
+    }
+    if (!stanTestPointWithinTileBoundsMaybe(t, x, z)) {
+        sysLogPrintf(LOG_WARNING,
+            "NET: dropping tile ordinal %u from %s: the within-tile bounds test "
+            "fails at (%.1f, %.1f) (search fallback, session kept)",
+            (unsigned)ord, what, (double)x, (double)z);
+        return NULL;
+    }
+    return t;
+}
+
+/* GE_NETTILECHECK=1: at stage load, walk every tile and assert the
+ * ordinal round-trip ordinal(s_tiles[i]) == i. Logs the count + pass/fail. */
+static void npTileCheckRun(void)
+{
+    u32 i;
+    int ok = 1;
+
+    npTileTableEnsure();
+    for (i = 0; i < s_tilesCap; i++)
+        if (npTileOrdinal(s_tiles[i]) != (u16)i)
+            {
+                ok = 0;
+                sysLogPrintf(LOG_WARNING, "NETTILECHECK: FAIL at tile %u (ordinal %u)",
+                             (unsigned)i, (unsigned)npTileOrdinal(s_tiles[i]));
+                break;
+            }
+    sysLogPrintf(ok ? LOG_NOTE : LOG_WARNING,
+        "NETTILECHECK: stage %d: %u tiles, ordinal identity %s",
+        (int)g_StageNum, (unsigned)s_tilesCap, ok ? "PASS" : "FAIL");
+}
 
 /* The STATE per-player entry, sanitized (30 wire bytes, see
- * npStateDecode). */
+ * npStateDecode). D1074: bytes 28..30 carry the sender's current_tile_ptr
+ * as a u16 ordinal (NP_TILE_NONE = 0xFFFF = none / not found). */
 struct npState {
     u8   id;
     u8   flags;        /* NET_STATE_* bits */
@@ -100,6 +278,7 @@ struct npState {
     f32  pitch;
     f32  health;
     u16  weapon;
+    u16  tile;         /* D1074: tile ordinal (0xFFFF = none) */
 };
 #define NP_STATE_SIZE 30
 
@@ -140,9 +319,21 @@ static int   s_authHold = 0;          /* host: frames to ignore POS (just respaw
 static int   s_authRejectLogged = 0;
 static u32   s_authRejects = 0;
 static f32   s_authMaxSpeed = 0.0f;   /* host: max accepted units/frame (tuning evidence) */
+static StandTile *s_authTileHint = NULL; /* D1074: host: the validated tile of the last ACCEPTED client POS */
 static u32   s_sendKeyCount = 0;      /* client: frames since the last full keyframe */
 static int   s_ownSnap = 1;           /* client: snap the own player to the next STATE record */
 static int   s_posSuppress = 0;       /* client: frames to omit POS after a respawn snap */
+
+/* D1074 harness (inert unless the env flags are set): GE_NETTILECHECK=1
+ * runs the ordinal round-trip walk at stage load; GE_NETTILEBAD=1 fires
+ * one corrupted tile ordinal per side (the host corrupts one STATE entry,
+ * the client sends one MOVE whose POS tile is 65534 -- always >= the
+ * tile count) so the receiver's drop + search-fallback path is exercised
+ * end to end. */
+static int   s_tileCheck = 0;
+static int   s_tileBad = 0;
+static int   s_tileBadHostFired = 0;
+static int   s_tileBadClientFired = 0;
 
 /* GE_NETTRACE=<N>: one greppable divergence line per player every N
  * in-stage frames (0 = off). */
@@ -188,6 +379,32 @@ static int  s_have[NET_PLAYER_CAPACITY];
 static int   s_demoOn = 0;
 static u32   s_demoFrame = 0;      /* in-stage frame counter (demo mode) */
 static int   s_demoWalk2 = 0;
+static u32   s_pairBucket = 0xFFFFFFFFu;   /* D1076: NETPAIR bucket (reset per stage) */
+/* D1076 (R1 piece 0) GE_NETDEMO_USE=1: the door-capable route harness. When the
+ * scripted walk is commanded but the seat makes < 20 units of progress over 60
+ * frames, press USE (B) for 6 frames from where it stands, then stand still for
+ * a 300-frame cooldown so a mechanical door opens fully, then resume. No
+ * pathfinding. Logs NETUSE lines (presses, room changes). */
+static int   s_demoUse = 0;
+static u32   s_useWinF = 0;
+static f32   s_useWinPos[2];
+static u32   s_usePressUntil = 0;
+static u32   s_useCoolUntil = 0;
+static u32   s_usePresses = 0;
+static int   s_useRoom = -2;
+static f32   s_useYawOff = 0.0f;     /* added to the scripted walk yaw */
+static f32   s_useBaseYaw = 0.0f;    /* this frame's scripted yaw before the offset */
+static int   s_useTurnSign = 1;
+static int   s_useMode = 0;          /* 0 walk, 1 turn, 2 press, 3 cooldown */
+static u32   s_useModeF = 0;
+static f32   s_useFace = 0.0f;
+static int   s_useDoor = -1, s_useState0 = 0, s_useOnscr = 0;
+static u32   s_usePressOpened = 0;
+#define NP_PAD_B 0x4000
+#define NP_USE_WINDOW 60u
+#define NP_USE_MINMOVE 20.0f
+#define NP_USE_PRESS 6u
+#define NP_USE_COOLDOWN 300u
 /* D1070 GE_NETVISWARP=1 (both sides): the render-truth test. At in-stage
  * frame NP_VW_WARP the HOST moves the client's seat next to its own player
  * (through the respawn-style hold, so the POS validator and the client's
@@ -461,6 +678,7 @@ static void npSessionInit(int isHost, const char *uiName)
         const char *dv = getenv("GE_NETDEMO");
         s_demoWalk = (dv && (strcmp(dv, "walk") == 0 || strcmp(dv, "walk2") == 0));
         s_demoWalk2 = (dv && strcmp(dv, "walk2") == 0);   /* both seats walk (mirror-anim test) */
+        s_demoUse = npEnvFlag("GE_NETDEMO_USE");          /* D1076 (R1 piece 0) */
         s_visWarp = npEnvFlag("GE_NETVISWARP");
         {
             const char *et = getenv("GE_NETENDTEST"), *ew = getenv("GE_NETENDWHO");
@@ -469,6 +687,8 @@ static void npSessionInit(int isHost, const char *uiName)
         }
     }
     s_sanOn = npEnvFlag("GE_NETSAN");
+    s_tileCheck = npEnvFlag("GE_NETTILECHECK");   /* D1074 */
+    s_tileBad = npEnvFlag("GE_NETTILEBAD");       /* D1074 */
     {
         const char *na = getenv("GE_NETAUTH");
         s_netauth = !(na && *na && strcmp(na, "0") == 0);
@@ -850,8 +1070,9 @@ void netplayDeactivate(const char *why)
 /* wire: MOVE (C->S)                                                   */
 /* ------------------------------------------------------------------ */
 
-/* Payload max: 2 (seq) + 2 (dirty) + 2 + 1 + 1 + 8 + 8 + 1 = 23 bytes. */
-#define NP_MOVE_BUF (NET_MSG_OVERHEAD + 36)
+/* Payload max: 2 (seq) + 2 (dirty) + 2 + 1 + 1 + 8 + 8 + 1 + 14
+ * (D1074: POS is 3 x f32 + a u16 tile ordinal) = 39 bytes. */
+#define NP_MOVE_BUF (NET_MSG_OVERHEAD + 42)
 
 static size_t npMoveEncode(u8 *buf, size_t cap, u16 seq, u16 dirty,
                            const struct netplaySample *s)
@@ -893,7 +1114,9 @@ static size_t npMoveEncode(u8 *buf, size_t cap, u16 seq, u16 dirty,
             npF32BEout(buf + off, s->pos[0]);
             npF32BEout(buf + off + 4, s->pos[1]);
             npF32BEout(buf + off + 8, s->pos[2]);
-            off += 12;
+            buf[off + 12] = (u8)(s->tile >> 8);      /* D1074 tile ordinal */
+            buf[off + 13] = (u8)(s->tile & 0xff);
+            off += 14;
         }
         buf[10] = (u8)((off - NET_MSG_OVERHEAD) >> 8);
         buf[11] = (u8)((off - NET_MSG_OVERHEAD) & 0xff);
@@ -966,12 +1189,13 @@ void netplayServerOnMove(const u8 *p, u16 n)
             else { cur.crouch = (u8)(q[0] & 1); q++; left--; }
         }
         if (ok && (dirty & NET_MOVE_POS)) {
-            if (left < 12) ok = 0;
+            if (left < 14) ok = 0;
             else {
                 cur.pos[0] = npF32BEin(q);
                 cur.pos[1] = npF32BEin(q + 4);
                 cur.pos[2] = npF32BEin(q + 8);
-                q += 12; left -= 12;
+                cur.tile = (u16)(((u16)q[12] << 8) | (u16)q[13]);   /* D1074 */
+                q += 14; left -= 14;
             }
         }
 
@@ -1082,9 +1306,14 @@ static void npHostPublishState(void)
             e[26] = (u8)((u16)p->hands[GUNRIGHT].weaponnum >> 8);
             e[27] = (u8)((u16)p->hands[GUNRIGHT].weaponnum & 0xff);
         }
+        /* D1074: the sender's current tile as a u16 ordinal (0xFFFF =
+         * none / not found). A NULL player (the zeroed entry) stays 0xFFFF. */
+        {
+            u16 ord = p ? npTileOrdinal(p->field_488.current_tile_ptr) : NP_TILE_NONE;
+            e[28] = (u8)(ord >> 8);
+            e[29] = (u8)(ord & 0xff);
+        }
         e[1] = flags;
-        e[28] = 0;
-        e[29] = 0;
         off += NP_STATE_SIZE;
     }
     buf[10] = (u8)((off - NET_MSG_OVERHEAD) >> 8);
@@ -1096,6 +1325,19 @@ static void npHostPublishState(void)
          * payload header; pos.x sits at entry offset 2. */
         s_sanStateFired = 1;
         npF32BEout(buf + NET_MSG_OVERHEAD + 4 + 2, 1.0e30f);
+    }
+    if (s_tileBad && !s_tileBadHostFired && n >= 1 && g_StageNum != 90 && s_traceFrame >= 300) {
+        /* D1074 bad-packet gate: corrupt entry 0's tile ordinal (bytes
+         * 28..30) to 65534 -- always >= the tile count (the count is
+         * capped at 65534), so the client's decoder must drop the hint
+         * (log + search fallback) and keep mirroring. */
+        s_tileBadHostFired = 1;
+        buf[NET_MSG_OVERHEAD + 4 + 28] = 0xFF;
+        buf[NET_MSG_OVERHEAD + 4 + 29] = 0xFE;
+        sysLogPrintf(LOG_WARNING,
+            "NETTILEBAD: corrupted STATE entry 0's tile ordinal to 65534 "
+            "(>= the tile count); the client must drop the hint and use "
+            "the search fallback");
     }
     netServerSendRawUnreliable(buf, (u32)off);
 }
@@ -1166,6 +1408,7 @@ void netplayClientOnState(const u8 *p, u16 n)
                                                 NETPLAY_HP_MAX,
                                                 "STATE: health");
                         st.weapon = (u16)(((u16)q[26] << 8) | (u16)q[27]) & 0x3f;
+                        st.tile = (u16)(((u16)q[28] << 8) | (u16)q[29]);   /* D1074 */
                         e = &s_ring[id][seq & 7];
                         e->seq = seq;
                         e->st = st;
@@ -1314,26 +1557,47 @@ static int s_respGrace[NET_PLAYER_CAPACITY];
  * cannot derive on its own -- a dropped event would leave the peer's
  * mirror of that player dead (its STATE flags carry NET_STATE_DEAD and
  * the pose snaps never apply while dead). No-op outside a host
- * session or for a bad index. */
+ * session or for a bad index.
+ * D1074: the event carries the host's campaign respawn-pad choice
+ * ([playerId u8][pad u16 BE], 0xFFFF = faithful). Both of the host's
+ * respawn paths route through this function immediately after their
+ * faithful mp_respawn_handler(), so the host decides the pad, applies
+ * it locally, and the same pad rides the wire for the client to apply
+ * after its mirrored mp_respawn_handler(). */
+static u16 npCoopPickRespawnPad(s32 respawnedSeat);
+static void npCoopApplyRespawnPad(s32 seat, u16 pad, const char *side);
+
 void netplayServerEmitRespawnEvent(s32 playerIndex)
 {
-    u8 buf[NET_MSG_OVERHEAD + 1];
-    u8 pi;
+    u8 buf[NET_MSG_OVERHEAD + 3];
+    u8 ev[3];
     size_t m;
+    u16 pad = NP_RESPAWN_PAD_NONE;
 
     if (!s_active || s_role != NP_ROLE_HOST)
         return;
     if (playerIndex < 0 || playerIndex >= NET_PLAYER_CAPACITY)
         return;
 
-    pi = (u8)playerIndex;
-    m = netMsgEncode(buf, sizeof(buf), NET_MSG_RESPAWN_EVT, &pi, 1);
+    if (netCoopActive()) {
+        pad = npCoopPickRespawnPad(playerIndex);
+        if (pad != NP_RESPAWN_PAD_NONE)
+            npCoopApplyRespawnPad(playerIndex, pad, "H");
+    }
+
+    ev[0] = (u8)playerIndex;
+    ev[1] = (u8)(pad >> 8);
+    ev[2] = (u8)(pad & 0xff);
+    m = netMsgEncode(buf, sizeof(buf), NET_MSG_RESPAWN_EVT, ev, 3);
     if (m == 0) {
         sysLogPrintf(LOG_NOTE, "NET: respawn event encode failed");
         return;
     }
     netServerSendRaw(NET_CHANNEL_RELIABLE, buf, (u32)m);
-    sysLogPrintf(LOG_NOTE, "NET: server emitted RESPAWN_EVT for player %d", (int)playerIndex);
+    sysLogPrintf(LOG_NOTE,
+        "NET: server emitted RESPAWN_EVT for player %d (pad=%u%s)",
+        (int)playerIndex, (unsigned)pad,
+        pad == NP_RESPAWN_PAD_NONE ? " (faithful)" : " (campaign, host-decided)");
 }
 
 /* Client: the server set player <idx> on a new life; mirror it.
@@ -1348,17 +1612,19 @@ void netplayClientOnRespawnEvent(const u8 *payload, u16 payloadLen)
 {
     s32 idx;
     s32 saved;
+    u16 pad;
 
     if (!s_active || s_role != NP_ROLE_CLIENT)
         return;
-    if (payloadLen != 1) {
+    if (payloadLen != 3) {
         sysLogPrintf(LOG_NOTE,
-                     "NET: RESPAWN_EVT with a %u-byte payload (want 1); dropped",
+                     "NET: RESPAWN_EVT with a %u-byte payload (want 3); dropped",
                      (unsigned)payloadLen);
         return;
     }
 
     idx = (s32)payload[0];
+    pad = (u16)(((u16)payload[1] << 8) | (u16)payload[2]);   /* D1074 */
     if (idx < 0 || idx >= NET_PLAYER_CAPACITY) {
         sysLogPrintf(LOG_NOTE, "NET: RESPAWN_EVT for bad player id %d; dropped", (int)idx);
         return;
@@ -1379,8 +1645,15 @@ void netplayClientOnRespawnEvent(const u8 *payload, u16 payloadLen)
     if (idx == 0)
         s_ownSnap = 1;              /* GE_NETAUTH: take the server's spawn pad */
 
-    sysLogPrintf(LOG_NOTE, "NET: mirrored respawn event for player %d (wire %d)",
-                 (int)idx, (int)payload[0]);
+    /* D1074: the same pad on this side (co-op stages only; the faithful
+     * pad stands when the event carries 0xFFFF or this is not a co-op
+     * stage -- the MP behavior change is limited to co-op). */
+    if (netCoopActive())
+        npCoopApplyRespawnPad(idx, pad, "C");
+
+    sysLogPrintf(LOG_NOTE,
+                 "NET: mirrored respawn event for player %d (wire %d, pad=%u)",
+                 (int)idx, (int)payload[0], (unsigned)pad);
 }
 
 /* ------------------------------------------------------------------ */
@@ -2120,14 +2393,24 @@ static void npHostApplyRemote(void)
  * camera's portal root (an all-black view outside the map) and the
  * collision walk origin (door-frame snags). */
 extern void bondviewUpdatePlayerRoom(struct player *player);
-static void npRelocate(struct player *p, const coord3d *to, int snap)
+static void npRelocate(struct player *p, const coord3d *to, int snap, StandTile *hint)
 {
     struct collision434 *c = &p->field_488;
     StandTile *tile = c->current_tile_ptr;
     StandTile *before = tile;
     coord3d q = *to;
 
-    if (snap || tile == NULL || !stanTestPointWithinTileBoundsMaybe(tile, q.f[0], q.f[2])) {
+    /* D1074: a valid hint wins -- it is the SENDER's own current tile (the
+     * wire-carrying case) or the harness's anchor tile, so the receiver
+     * reproduces the sender's exact (position, tile) state and its
+     * collision walk settles on the same floor instead of re-deriving a
+     * lower/phantom tile from the search. A hint that fails the bounds
+     * test takes the existing search path exactly as before (a valid
+     * wire hint already passed the same test at validation, so this only
+     * bites the no-hint and the harness paths). */
+    if (hint != NULL && stanTestPointWithinTileBoundsMaybe(hint, q.f[0], q.f[2])) {
+        tile = hint;
+    } else if (snap || tile == NULL || !stanTestPointWithinTileBoundsMaybe(tile, q.f[0], q.f[2])) {
         StandTile *found = stanFindTileBelowPos(&q, NULL, NULL);
         if (found != NULL)
             tile = found;          /* else keep the old tile (never NULL it) */
@@ -2143,6 +2426,95 @@ static void npRelocate(struct player *p, const coord3d *to, int snap)
         p->bondprevpos = q;    /* no walk velocity across a teleport */
     if (tile != NULL && (snap || tile != before))
         bondviewUpdatePlayerRoom(p);
+}
+
+/* D1074: the campaign respawn pad (co-op stages only; the host decides).
+ * The pad is chosen from the stage's FULL pad list -- the NULL-terminated
+ * g_CurrentSetup.pads array (the game's own walk, prop.c's setup rebase:
+ * entries until plink == NULL; the terminator entry keeps a NULL plink
+ * after the rebase, which only touches in-list entries) -- not the
+ * startpad table. The pick: the pad nearest the LIVING teammate that is
+ * >= 100 units (XZ) away and has a non-NULL stan; ties break by pad
+ * index (strict < keeps the lower index). With no living teammate (or
+ * outside a co-op stage, or no pad list) the faithful respawn pad stands
+ * (NP_RESPAWN_PAD_NONE). */
+static u16 npCoopPickRespawnPad(s32 respawnedSeat)
+{
+    PadRecord *pads = g_CurrentSetup.pads;
+    s32 teammate;
+    struct player *m;
+    f32 mx, mz, bestD;
+    u16 best = NP_RESPAWN_PAD_NONE;
+    s32 i;
+
+    if (!netCoopActive() || pads == NULL)
+        return NP_RESPAWN_PAD_NONE;
+    teammate = respawnedSeat ^ 1;
+    m = g_playerPointers[teammate];
+    if (m == NULL || m->prop == NULL || m->bonddead != 0)
+        return NP_RESPAWN_PAD_NONE;   /* no living teammate: faithful pad */
+    mx = m->field_488.collision_position.f[0];
+    mz = m->field_488.collision_position.f[2];
+    bestD = 1.0e30f;
+    for (i = 0; pads[i].plink != NULL; i++) {
+        f32 dx = pads[i].pos.x - mx;
+        f32 dz = pads[i].pos.z - mz;
+        f32 d = sqrtf(dx * dx + dz * dz);
+
+        if (pads[i].stan == NULL || d < 100.0f)
+            continue;
+        if (d < bestD) {             /* strict <: ties keep the lower pad index */
+            bestD = d;
+            best = (u16)i;
+        }
+    }
+    return best;
+}
+
+/* Snap the respawned seat onto the chosen pad (the pad's stan as the
+ * npRelocate hint, so the tile follows). Called by both roles in the
+ * same handler after their mirrored mp_respawn_handler(). A pad index
+ * that is not in the local pad list (or has no stan) keeps the faithful
+ * placement -- drop + log, never a trap. The log carries a stable
+ * per-seat identity: the wire id (the server's seat number, comparable
+ * across the two processes), never the local g_playerPointers index
+ * (the D1058 shuffle caveat). */
+static void npCoopApplyRespawnPad(s32 seat, u16 pad, const char *side)
+{
+    PadRecord *pads = g_CurrentSetup.pads;
+    struct player *p;
+    s32 wire;
+    s32 i;
+    coord3d to;
+
+    if (pad == NP_RESPAWN_PAD_NONE)
+        return;
+    p = g_playerPointers[seat];
+    if (p == NULL || p->prop == NULL || pads == NULL)
+        return;
+    for (i = 0; i < (s32)pad; i++)
+        if (pads[i].plink == NULL)
+            break;
+    if (i != (s32)pad || pads[i].stan == NULL) {
+        sysLogPrintf(LOG_WARNING,
+            "COOP-RESPAWN side=%s seat=%d wire=%d: pad %u from the wire is not "
+            "in the local pad list (or has no stan); the faithful respawn pad "
+            "stands", side, (int)seat,
+            (s_role == NP_ROLE_HOST) ? seat : npClientSeatFromWire(seat),
+            (unsigned)pad);
+        return;
+    }
+    wire = (s_role == NP_ROLE_HOST) ? seat : npClientSeatFromWire(seat);
+    to.x = pads[i].pos.x;
+    to.y = p->eyeheight + stanGetPositionYValue(pads[i].stan, to.x, to.z);
+    to.z = pads[i].pos.z;
+    npRelocate(p, &to, 1, pads[i].stan);
+    sysLogPrintf(LOG_NOTE,
+        "COOP-RESPAWN side=%s seat=%d wire=%d pad=%u pos=(%.0f,%.0f,%.0f) -- the "
+        "campaign respawn pad (nearest >= 100 from the living teammate, "
+        "host-decided)",
+        side, (int)seat, wire, (unsigned)pad,
+        (double)to.x, (double)to.y, (double)to.z);
 }
 
 /* GE_NETAUTH, host: adopt the client's authoritative own position.
@@ -2207,6 +2579,9 @@ static void npHostApplyRemotePos(void)
             if (spd > s_authMaxSpeed)
                 s_authMaxSpeed = spd;
             s_authPos[0] = q[0]; s_authPos[1] = q[1]; s_authPos[2] = q[2];
+            s_authTileHint =
+                npTileValidateHint(s_remote.tile, q[0], q[2],
+                                   "the client's POS tile");   /* D1074 */
             s_authHave = 1;
             s_authAge = 0;
             s_authFramesSince = 0;
@@ -2217,7 +2592,11 @@ static void npHostApplyRemotePos(void)
         const f32 *cp = p->field_488.collision_position.f;
         f32 dx = s_authPos[0] - cp[0], dz = s_authPos[2] - cp[2];
         to.f[0] = s_authPos[0]; to.f[1] = s_authPos[1]; to.f[2] = s_authPos[2];
-        npRelocate(p, &to, (dx * dx + dz * dz) > 200.0f * 200.0f);
+        /* D1074: the validated tile of the last accepted POS rides the pin
+         * as npRelocate's hint, so the held (position, tile) pair is the
+         * client's own, not a fresh search at the held position. */
+        npRelocate(p, &to, (dx * dx + dz * dz) > 200.0f * 200.0f,
+                   s_authTileHint);
     }
 }
 
@@ -2478,8 +2857,16 @@ static void npClientApplyState(void)
                 to.f[1] = cp->f[1] + (t.pos[1] - cp->f[1]) * k;
                 to.f[2] = cp->f[2] + (t.pos[2] - cp->f[2]) * k;
             }
-            /* Physics + render position + stan/room in one step. */
-            npRelocate(p, &to, force);
+            /* Physics + render position + stan/room in one step.
+             * D1074: the sender's tile (validated above the wire: in-range +
+             * the within-tile bounds test for `to`) rides as npRelocate's
+             * hint, so the mirror body keeps the sender's own tile instead
+             * of re-deriving a lower/phantom floor from the search. */
+            {
+                StandTile *hint = npTileValidateHint(t.tile, to.f[0], to.f[2],
+                                                     "the STATE tile");
+                npRelocate(p, &to, force, hint);
+            }
             {
                 f32 dx = cp->f[0] - before[0], dy = cp->f[1] - before[1], dz = cp->f[2] - before[2];
                 s_traceCorr[i] = sqrtf(dx * dx + dy * dy + dz * dz);
@@ -2603,10 +2990,14 @@ static void npClientSendMove(void)
             cap.pos[0] = me->field_488.collision_position.f[0];
             cap.pos[1] = me->field_488.collision_position.f[1];
             cap.pos[2] = me->field_488.collision_position.f[2];
+            /* D1074: my own current tile as a u16 ordinal (0xFFFF when
+             * absent) -- the host adopts it with my POS. */
+            cap.tile = npTileOrdinal(me->field_488.current_tile_ptr);
         } else {
             cap.pos[0] = s_lastSent.pos[0];
             cap.pos[1] = s_lastSent.pos[1];
             cap.pos[2] = s_lastSent.pos[2];
+            cap.tile = s_lastSent.tile;
         }
     }
 
@@ -2688,7 +3079,8 @@ static void npClientSendMove(void)
                 s_posSuppress--;
             else if (fabsf(cap.pos[0] - s_lastSent.pos[0]) > 0.05f ||
                      fabsf(cap.pos[1] - s_lastSent.pos[1]) > 0.05f ||
-                     fabsf(cap.pos[2] - s_lastSent.pos[2]) > 0.05f)
+                     fabsf(cap.pos[2] - s_lastSent.pos[2]) > 0.05f ||
+                     cap.tile != s_lastSent.tile)   /* D1074: a tile change resends the POS */
                 dirty |= NET_MOVE_POS;
             if (++s_sendKeyCount >= 30) {
                 keyframe = 1;
@@ -2706,14 +3098,41 @@ static void npClientSendMove(void)
             len = npMoveEncode(buf, sizeof(buf), s_moveSeq, dirty, &cap);
             if (len) {
                 f32 keep[3] = { s_lastSent.pos[0], s_lastSent.pos[1], s_lastSent.pos[2] };
+                u16 keepTile = s_lastSent.tile;   /* D1074 */
                 netClientSendRawUnreliable(buf, (u32)len);
                 s_lastSent = cap;
                 if (!(dirty & NET_MOVE_POS)) {   /* an unsent pos stays dirty */
                     s_lastSent.pos[0] = keep[0];
                     s_lastSent.pos[1] = keep[1];
                     s_lastSent.pos[2] = keep[2];
+                    s_lastSent.tile = keepTile;
                 }
             }
+        }
+    }
+
+    if (s_tileBad && !s_tileBadClientFired && s_netauth && s_traceFrame >= 120 && g_StageNum != 90) {
+        /* D1074 bad-packet gate: one MOVE whose POS tile ordinal is
+         * corrupted to 65534 (always >= the tile count) -- the host's
+         * decoder must drop the hint (log + search fallback) and keep
+         * the session. The position itself is the real one, so the
+         * adoption path (and the auth speed window) behave normally. */
+        u8 buf[NP_MOVE_BUF];
+        size_t len;
+
+        s_tileBadClientFired = 1;
+        s_moveSeq = (u16)(s_moveSeq + 1);
+        len = npMoveEncode(buf, sizeof(buf), s_moveSeq, NET_MOVE_POS, &cap);
+        if (len >= NET_MSG_OVERHEAD + 4 + 14) {
+            size_t toff = NET_MSG_OVERHEAD + 4 + 12;
+
+            buf[toff] = 0xFF;
+            buf[toff + 1] = 0xFE;
+            netClientSendRawUnreliable(buf, (u32)len);
+            sysLogPrintf(LOG_WARNING,
+                "NETTILEBAD: sent a MOVE whose POS tile ordinal is corrupted "
+                "to 65534 (>= the tile count); the host must drop the hint "
+                "and use the search fallback");
         }
     }
 }
@@ -2721,6 +3140,116 @@ static void npClientSendMove(void)
 /* ------------------------------------------------------------------ */
 /* GE_NETDEMO: the scripted synthetic seat moves (the D1056 gate A)    */
 /* ------------------------------------------------------------------ */
+
+/* D1076 (R1 piece 0): the stuck -> USE harness (GE_NETDEMO_USE=1). Called from
+ * npDemoTick after the walk script chose this frame's pad. */
+static void npDemoUseTick(struct player *p0, u16 *button, s8 *stickY)
+{
+    const f32 *cp = p0->field_488.collision_position.f;
+    int room = p0->field_488.current_tile_ptr ? (int)p0->field_488.current_tile_ptr->room : -1;
+    char side = (s_role == NP_ROLE_HOST) ? 'H' : 'C';
+    int ost = 0, onscr = 0;
+
+    if (room != s_useRoom) {
+        sysLogPrintf(LOG_WARNING, "NETUSE side=%c f=%u room %d->%d pos=%.1f,%.1f,%.1f",
+                     side, (unsigned)s_demoFrame, s_useRoom, room,
+                     (double)cp[0], (double)cp[1], (double)cp[2]);
+        s_useRoom = room;
+    }
+    if (s_useMode == 1) {            /* TURN toward the door, no B */
+        f32 d = p0->vv_theta - s_useFace;
+        while (d > 180.0f) d -= 360.0f;
+        while (d < -180.0f) d += 360.0f;
+        p0->vv_theta = s_useFace;
+        *button = 0; *stickY = 0;
+        netCoopDoorProbe(s_useDoor, &ost, &onscr);
+        if (ost != 0 || netCoopDoorOpenPosition(s_useDoor) >= 0.5f) {   /* D1076 A2: the other seat got there first */
+            sysLogPrintf(LOG_WARNING, "NETUSE side=%c f=%u abort press door=%d: no longer closed (openstate=%d)",
+                         side, (unsigned)s_demoFrame, s_useDoor, ost);
+            s_useMode = 0; s_useWinF = 0;
+            return;
+        }
+        if ((s_demoFrame - s_useModeF >= 2 && d < 15.0f && d > -15.0f) || s_demoFrame - s_useModeF >= 60) {
+            netCoopDoorProbe(s_useDoor, &ost, &onscr);
+            s_useState0 = ost; s_useOnscr = onscr;
+            sysLogPrintf(LOG_WARNING,
+                "NETUSE side=%c f=%u press door=%d after %u turn frames (yaw err %.1f%s): openstate=%d onscreen=%d",
+                side, (unsigned)s_demoFrame, s_useDoor, (unsigned)(s_demoFrame - s_useModeF), (double)d,
+                (s_demoFrame - s_useModeF >= 60) ? ", GAVE UP waiting" : "", ost, onscr);
+            s_useMode = 2; s_useModeF = s_demoFrame; s_usePresses++;
+        }
+        return;
+    }
+    if (s_useMode == 2) {            /* PRESS: hold B until the door's openstate changes or 30 frames */
+        p0->vv_theta = s_useFace;
+        netCoopDoorProbe(s_useDoor, &ost, &onscr);
+        *button = NP_PAD_B; *stickY = 0;
+        if (ost != s_useState0 || s_demoFrame - s_useModeF >= 30) {
+            int changed = (ost != s_useState0);
+            if (changed) s_usePressOpened++;
+            sysLogPrintf(LOG_WARNING,
+                "NETUSE side=%c f=%u release door=%d after %u frames: openstate %d->%d %s (presses=%u changed=%u)",
+                side, (unsigned)s_demoFrame, s_useDoor, (unsigned)(s_demoFrame - s_useModeF),
+                s_useState0, ost, changed ? (side == 'H' ? "CHANGED" : "OBSERVED-CHANGE") : "no change", (unsigned)s_usePresses, (unsigned)s_usePressOpened);
+            s_useMode = 3; s_useModeF = s_demoFrame;
+        }
+        return;
+    }
+    if (s_useMode == 3) {            /* COOLDOWN: stand still */
+        *button = 0; *stickY = 0;
+        if (s_demoFrame - s_useModeF >= NP_USE_COOLDOWN) {
+            s_useMode = 0; s_useWinF = 0;
+        }
+        return;
+    }
+    if (s_useWinF == 0) {
+        s_useWinF = s_demoFrame; s_useWinPos[0] = cp[0]; s_useWinPos[1] = cp[2];
+        return;
+    }
+    if (s_demoFrame - s_useWinF >= NP_USE_WINDOW) {
+        f32 dx = cp[0] - s_useWinPos[0], dz = cp[2] - s_useWinPos[1];
+        f32 prog = sqrtf(dx * dx + dz * dz);
+        if (prog < NP_USE_MINMOVE) {
+            f32 dpos[3], ddist = 0.0f;
+            int dord = netCoopDoorNearest(cp, dpos, &ddist);
+            int dst = 0, donscr = 0;
+            if (dord >= 0) {
+                /* D1076 A2: only a door that is closed and stationary is a press
+                 * target (retail: a second B on an opening door closes it). An
+                 * opening/open/closing door is a pass-through: keep walking. */
+                netCoopDoorProbe(dord, &dst, &donscr);
+                if (dst != 0 || netCoopDoorOpenPosition(dord) >= 0.5f) {
+                    sysLogPrintf(LOG_WARNING,
+                        "NETUSE side=%c f=%u stall: door=%d not closed (openstate=%d pos=%.3f): no press, walking on",
+                        side, (unsigned)s_demoFrame, dord, dst, (double)netCoopDoorOpenPosition(dord));
+                    dord = -2;
+                }
+            }
+            if (dord == -2) {
+                ;   /* pass-through: leave the heading alone */
+            } else if (dord >= 0) {
+                /* (1) a door in interact range: turn to face it first, then press */
+                f32 face = (f32)(atan2((double)(dpos[0] - cp[0]), (double)(-(dpos[2] - cp[2]))) * (180.0 / NP_PI)) + 180.0f;   /* D1070: the engine's forward is the opposite of the atan2 bearing */
+                if (face > 180.0f) face -= 360.0f;
+                s_useYawOff = face - s_useBaseYaw;
+                s_useFace = face; s_useDoor = dord;
+                s_useMode = 1; s_useModeF = s_demoFrame;
+                sysLogPrintf(LOG_WARNING,
+                    "NETUSE side=%c f=%u stall: door=%d dist=%.0f bearing=%.1f (turning first) at %.1f,%.1f,%.1f room=%d",
+                    side, (unsigned)s_demoFrame, dord, (double)ddist, (double)face,
+                    (double)cp[0], (double)cp[1], (double)cp[2], room);
+            } else {
+                /* (2) no door in range: turn ~90 degrees (alternating) and keep walking */
+                s_useYawOff += 90.0f * (f32)s_useTurnSign;
+                sysLogPrintf(LOG_WARNING,
+                    "NETUSE side=%c f=%u stall: no door in range, turn=%d at %.1f,%.1f,%.1f room=%d",
+                    side, (unsigned)s_demoFrame, 90 * s_useTurnSign, (double)cp[0], (double)cp[1], (double)cp[2], room);
+                s_useTurnSign = -s_useTurnSign;
+            }
+        }
+        s_useWinF = s_demoFrame; s_useWinPos[0] = cp[0]; s_useWinPos[1] = cp[2];
+    }
+}
 
 /* Runs once per frame from netplayFrameHook (game thread, the snapshot
  * path) while a demo session is live and a stage runs. Seat 0 is local
@@ -2778,7 +3307,8 @@ static void npDemoTick(void)
             f32 yaw = 0.0f;
             for (u32 k = 0; k < leg; k++)
                 yaw += (k & 1) ? -40.0f : 70.0f;
-            p0->vv_theta = yaw;
+            s_useBaseYaw = yaw;
+            p0->vv_theta = yaw + (s_demoUse ? s_useYawOff : 0.0f);
             p0->vv_verta = 0.0f;
         } else {
             button = 0;
@@ -2873,6 +3403,11 @@ static void npDemoTick(void)
             stickY = 0;
         }
     }
+
+    /* D1076 (R1 piece 0): stuck -> USE (walk scripts only; the pad fixed point
+     * below takes whatever it leaves in button/stickY). */
+    if (s_demoUse && s_demoWalk && !(s_role == NP_ROLE_CLIENT && s_demoFrame < 90))   /* D1076 A2: stagger the client by 90 frames so the seats don't stall in lockstep */
+        npDemoUseTick(p0, &button, &stickY);
 
     /* The crouch duty (exercises the crouch relay): squat 20 of every
      * 200 frames. */
@@ -3090,6 +3625,7 @@ static void npVisWarpTick(void)
          * standing there) and move the HOST's body (the one the client must
          * draw) down next to it. Both then share the client's room and floor. */
         StandTile *ct = c->field_488.current_tile_ptr;
+        StandTile *anchorTile = NULL;   /* D1074: the tile `to` lands on */
         f32 anchorFloorY = ct ? stanGetPositionYValue(ct, cp[0], cp[2]) : -1.0e9f;
         f32 dbgY = 0.0f;
         for (k = 0; k < 32 && !ok; k++) {
@@ -3105,6 +3641,7 @@ static void npVisWarpTick(void)
             if (ct && stanTestPointWithinTileBoundsMaybe(ct, q.f[0], q.f[2]) &&
                 fabsf(stanGetPositionYValue(ct, q.f[0], q.f[2]) - anchorFloorY) < 30.0f) {
                 to = q;                         /* same tile: the anchor's height */
+                anchorTile = ct;
                 ok = 1;
                 break;
             }
@@ -3112,6 +3649,7 @@ static void npVisWarpTick(void)
             if (k == 0) dbgY = y;
             if (t != NULL && fabsf(y - anchorFloorY) < 30.0f) {
                 to.f[0] = q.f[0]; to.f[1] = cp[1]; to.f[2] = q.f[2];
+                anchorTile = t;
                 ok = 1;
             }
         }
@@ -3129,7 +3667,11 @@ static void npVisWarpTick(void)
         {
             const f32 *hp = h->field_488.collision_position.f;
             f32 fx = hp[0], fy = hp[1], fz = hp[2];
-            npRelocate(h, &to, 1);
+            /* D1074: the anchor tile (the client's own tile or the probed
+             * tile `to` was found on) rides the relocate as the hint, so
+             * the host body keeps the floor it was placed on instead of
+             * re-searching. */
+            npRelocate(h, &to, 1, anchorTile);
             sysLogPrintf(LOG_WARNING,
                 "NETVISWARP: host body moved next to the client seat: "
                 "(%.0f,%.0f,%.0f) -> (%.0f,%.0f,%.0f)",
@@ -3149,6 +3691,29 @@ static void npTraceTick(void)
     s_traceFrame++;
     npVisWarpTick();
     npRspTick();
+    /* D1076 (R1 piece 1): NETPAIR lines, one per player per 60 STATE seqs,
+     * stamped with the bucket base of the host's published seq (host) / the
+     * last host seq applied (client): the matrix pairs on this, not on each
+     * side's own in-stage frame (a late client stage entry shifts that). */
+    if (s_traceN > 0 && getPlayerCount() >= 1 && getPlayerCount() <= NET_PLAYER_CAPACITY) {
+        u32 seq = (s_role == NP_ROLE_HOST) ? (u32)s_stateSeq : (u32)s_latest[0];
+        u32 bucket = seq / 60u;
+        if (s_pairBucket != bucket && s_traceFrame >= 2) {
+            s_pairBucket = bucket;
+            for (s32 i = 0; i < getPlayerCount(); i++) {
+                struct player *p = g_playerPointers[i];
+                s32 wire = (s_role == NP_ROLE_HOST) ? i : npClientSeatFromWire(i);
+                const f32 *cp;
+                if (!p || !p->prop)
+                    continue;
+                cp = p->field_488.collision_position.f;
+                sysLogPrintf(LOG_WARNING,
+                    "NETPAIR side=%c wire=%d f=%u hseq=%u pos=%.1f,%.1f,%.1f",
+                    s_role == NP_ROLE_HOST ? 'H' : 'C', (int)wire, (unsigned)s_traceFrame,
+                    (unsigned)(bucket * 60u), (double)cp[0], (double)cp[1], (double)cp[2]);
+            }
+        }
+    }
     if (s_traceN <= 0 || (s_traceFrame % (u32)s_traceN) != 0)
         return;
     if (n < 1 || n > NET_PLAYER_CAPACITY)
@@ -3335,11 +3900,15 @@ void netplayFrameHook(void)
          * client takes the server's spawn pad (the pad choice is indexed by
          * local seat, so the two sides start the seats on swapped pads). */
         s_traceFrame = 0;
+        s_pairBucket = 0xFFFFFFFFu;
+        s_useWinF = 0; s_usePressUntil = 0; s_useCoolUntil = 0; s_useRoom = -2; s_useYawOff = 0.0f; s_useTurnSign = 1; s_useMode = 0;   /* D1076 */
         s_rspPrevInit = 0;
         for (int k = 0; k < NET_PLAYER_CAPACITY; k++)
             s_respGrace[k] = 0;
         s_moveRxCount = 0;
         s_authHave = 0;
+        s_authTileHint = NULL;   /* D1074: the previous stage's tile is void */
+        s_remote.tile = NP_TILE_NONE;
         s_authAge = 9999;
         s_authHold = 0;
         s_remotePosFresh = 0;
@@ -3350,6 +3919,27 @@ void netplayFrameHook(void)
         s_sendKeyCount = 0;
         s_scoresLastLen = 0;
         s_scoresSince = 0;
+        s_tileBadHostFired = 0;   /* D1074: one bad tile per stage per side */
+        s_tileBadClientFired = 0;
+        /* D1074: the stage tile table (rebuilds only if stan_prefix
+         * changed) + the optional ordinal round-trip check. */
+        npTileTableEnsure();
+    }
+    /* D1074 harness: the in-stage edge also fires in the front end (stage 90,
+     * a hosted lobby), so run the round-trip check once per real stage load
+     * (the tile table's stan_prefix changing). */
+    if (s_tileCheck && seamWanted && g_StageNum != 90) {
+        static void *s_checkedPrefix = NULL;
+
+        npTileTableEnsure();
+        if (s_tilesValid && (void *)s_tilesPrefix != s_checkedPrefix) {
+            s_checkedPrefix = (void *)s_tilesPrefix;
+            npTileCheckRun();
+        }
+    }
+    if (s_inStagePrev && !seamWanted) {
+        npTileTableFree();   /* D1074: stage end: free the tile table */
+        netCoopDoorStageEnd();   /* D1076: ... and the door ordinal table */
     }
     s_inStagePrev = seamWanted;
 
@@ -3418,6 +4008,8 @@ void netplayFrameHook(void)
         npDemoTick();
 
     if (s_active) {
+        if (npInStage() && g_StageNum != LEVELID_TITLE)
+            netCoopDoorFrame(s_role == NP_ROLE_HOST);   /* D1076 (R1): door diff/keyframe/probe */
         netCoopProbeFrame();   /* D1073: GE_NETCOOPPROBE (inert unless set) */
         /* D1073: GE_NETHASH. Host stamps the last published STATE seq; the
          * client the last host seq it applied. */

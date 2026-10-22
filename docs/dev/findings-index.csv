@@ -580,6 +580,10 @@ D1070,?,"Co-op v1: all-stage matrix, Cradle diagnosis, match-end flow - tools_pc
 D1071,RESOLVED,"Co-op v1: Caverns client-side ""remote body never drawn"" RESOLVED - the host stands on a catwalk with no stan tile - the GE_NETVISWARP adjacency test moved the…",RESOLVED 2026-10-21 (branch fix/coop-caverns):
 D1072,?,"RULE-2-SIGNOFF: co-op GAME MODE fenced src/game amendment (H1-H6) - under #ifdef GE_ONLINE, only while a co-op stage is loaded:",GRANTED 2026-10-21 (maintainer); code not yet written (C1 brief)
 D1073,OPEN,"Co-op C1: the stage boots - mode predicate + STAGE_START mode/difficulty (protocol v2), solo setup at 2P (H1/H2, 6 prop.c sites), MP limits zeroed port-side (H…",DONE on feat/coop-c1 (unmerged; lead re-verify pending; R1-R4/C2/C4 open)
+D1074,?,"Co-op C2: tile identity on the wire + campaign respawn pad - u16 stan-tile ordinal on MOVE POS (12->14 B) and STATE entry (bytes 28..30), envelope magic 0x02->…","BUILT on feat/coop-c2 (unmerged); accepts pass; 13-stage matrix REGRESSES vs main, see entry"
+D1075,?,"RULE-2-SIGNOFF: co-op door use + door animation on the client (D1072 amendment H7) - under #ifdef GE_ONLINE, co-op client only:",GRANTED 2026-10-21 (maintainer); code not yet written (R1 brief)
+D1076,PARTIAL,"Co-op R1: doors replicated host->client, client door use via the host (H7) - EVT/KEY/USE wire, door ordinals, H7(a)+(b) hunks, harness + accept, test-window fi…",CODE LANDED on feat/coop-r1; accept not green headless (see entry); by-eye owed
+D1077,?,"RULE-2-SIGNOFF: co-op client applies no damage to guards (D1072 amendment H8) - under #ifdef GE_ONLINE, co-op client only:",GRANTED 2026-10-21 (maintainer); code lands in R2 (D1078)
 D630,FIXED,HD-pack stutter in Dam:,FIXED 2026-10-10 (feat/texpack-perf):
 D631,FIXED,HD-pack picture join:,BUILT 2026-10-10 (feat/texpack-perf):
 D634,OPEN,Title-screen attract demo plays 2-3x too fast:,"FIX BUILT 2026-10-10, re-applied onto main 2026-10-18 (Rule 2 approved, D155 class); maintainer check vs 1964 owed"

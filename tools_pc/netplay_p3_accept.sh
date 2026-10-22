@@ -20,12 +20,12 @@ taskkill //F //IM ge007.x86_64.exe >/dev/null 2>&1 || true
 sleep 1
 
 GE_NET_HOST=1 GE_NETDEMO=1 GE_FORCE2P=1 GE_NETGATE_TIME=900 \
-    GE_NET_NAME=HostBond GE_QUITFRAME=2400 \
+    GE_WINRECT=${WINRECT_H:-20,40,640,480} GE_NET_NAME=HostBond GE_QUITFRAME=2400 \
     "$EXE" -level_27 > "$LOGH" 2>&1 &
 HP=$!
 sleep 4
 GE_NET_JOIN=127.0.0.1 GE_NETDEMO=1 GE_FORCE2P=1 \
-    GE_NET_NAME=ClientPartner GE_QUITFRAME=2400 \
+    GE_WINRECT=${WINRECT_C:-680,40,640,480} GE_NET_NAME=ClientPartner GE_QUITFRAME=2400 \
     "$EXE" -level_27 > "$LOGC" 2>&1 &
 CP=$!
 

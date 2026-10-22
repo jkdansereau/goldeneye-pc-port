@@ -14,11 +14,11 @@ LOGC=data/netwalk-auth$AUTH-client.log
 taskkill //F //IM ge007.x86_64.exe >/dev/null 2>&1 || true
 sleep 1
 GE_NET_HOST=1 GE_NETDEMO=${DEMO:-walk} GE_FORCE2P=1 GE_NETAUTH=$AUTH GE_NETTRACE=$EVERY \
-    GE_NET_NAME=HostBond GE_QUITFRAME=$FRAMES "$EXE" -level_27 > "$LOGH" 2>&1 &
+    GE_WINRECT=${WINRECT_H:-20,40,640,480} GE_NET_NAME=HostBond GE_QUITFRAME=$FRAMES "$EXE" -level_27 > "$LOGH" 2>&1 &
 HP=$!
 sleep 4
 GE_NET_JOIN=127.0.0.1 GE_NETDEMO=${DEMO:-walk} GE_FORCE2P=1 GE_NETAUTH=$AUTH GE_NETTRACE=$EVERY \
-    GE_NET_NAME=ClientPartner GE_QUITFRAME=$FRAMES "$EXE" -level_27 > "$LOGC" 2>&1 &
+    GE_WINRECT=${WINRECT_C:-680,40,640,480} GE_NET_NAME=ClientPartner GE_QUITFRAME=$FRAMES "$EXE" -level_27 > "$LOGC" 2>&1 &
 CP=$!
 deadline=$(( $(date +%s) + 240 ))
 while kill -0 "$HP" 2>/dev/null || kill -0 "$CP" 2>/dev/null; do
