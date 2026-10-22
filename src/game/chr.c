@@ -35,6 +35,7 @@
 #include "bondview.h"    /* getCurrentPlayerProp (the hearing-path noiser) */
 #include <net/coopai.h>  /* D1061 (D1054 piece 3): the AI target sidecar */
 #include <net/coopmode.h> /* D1072 H4: co-op anim pass */
+#include <net/netchr.h>  /* D1077 H8: co-op client guard-damage fence */
 #endif
 
 #include "model.h"
@@ -3799,10 +3800,24 @@ void chrHandleBulletHit(struct ShotData *shot, struct BulletHit *bhit)
                         ((WeaponObjRecord *)weaponobj)->weaponnum == ITEM_PROXIMITYMINE
                     )
                     {
+#ifdef GE_ONLINE
+                        /* D1077 H8: the co-op client does not detonate held
+                         * explosives; the snapshot carries the outcome. The
+                         * bullet-impact sound in the else branch below is
+                         * cosmetic and stays. */
+                        if (!netCoopClientNoChrDamage())
+                        {
+                            propobjSetDropped(prop, 1);
+                            chr->hidden |= 1;
+
+                            objApplyDamage(prop->obj, gunItemGetDestructionAmount(shot->weapon), &hitpos, shot->weapon, get_cur_playernum());
+                        }
+#else
                         propobjSetDropped(prop, 1);
                         chr->hidden |= 1;
 
                         objApplyDamage(prop->obj, gunItemGetDestructionAmount(shot->weapon), &hitpos, shot->weapon, get_cur_playernum());
+#endif
                     // Create a bullet hole on the character's held weapon.
                     } else {
                         if (bhit->hit.texturenum < 0) {
@@ -3964,7 +3979,7 @@ void chrCheckGuardsHeardSound(f32 noise)
                 if (d < g_ChrSlots[i].hearingscale * (noise * 100.0f))
                 {
                     chrlvAlertGuardToPlayerPosition(&g_ChrSlots[i]);
-                    coopAiStimulus(&g_ChrSlots[i], get_cur_playernum());
+                    coopAiStimulusKind(&g_ChrSlots[i], get_cur_playernum(), COOPAI_HEARD);   /* D1081 */
                 }
             }
 #else

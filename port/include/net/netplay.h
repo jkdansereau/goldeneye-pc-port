@@ -101,7 +101,7 @@ extern "C" {
 #define NET_MSG_STAGE_START 10 /* S->C reliable ch0: [stageId u8][syncid u64 BE][mode u8][difficulty u8] (D1073) */
 #define NET_MSG_STAGE_END 11   /* S->C reliable ch0: [syncid u64 BE] */
 
-#define NP_STAGE_START_PAYLOAD 11 /* stageId + syncid + mode + difficulty (D1073) */
+#define NP_STAGE_START_PAYLOAD 15 /* stageId + syncid + mode + difficulty (D1073) + RNG seed u32 BE (D1079) */
 #define NP_STAGE_END_PAYLOAD 8    /* syncid */
 
 /* D1065 (P3): the player display names (the D1054 Q6 "fixed Bond" ruling:
@@ -130,6 +130,14 @@ extern "C" {
 #define NET_MSG_DOOR_EVT 15  /* S->C reliable ch0: [ordinal u16][state u8] */
 #define NET_MSG_DOOR_KEY 16  /* S->C unreliable ch1: [n u16] n x [ordinal u16][state u8][openPosition f32] */
 #define NET_MSG_DOOR_USE 17  /* C->S reliable ch0: [ordinal u16] */
+/* R2 (D1078): the guard snapshot. S->C unreliable ch1: one netent part
+ * (port/include/net/netent.h wire) per message; the client acks the newest
+ * snapshot seq it applied on its MOVE (NET_MOVE_ACK). */
+#define NET_MSG_SNAP 18      /* S->C unreliable ch1 */
+/* R4 (D1091): co-op objectives + mission end (port/include/net/coopmode.h has the layouts). */
+#define NET_MSG_COOP_OBJ 19     /* S->C reliable ch0: [n u8][status u8 x n] */
+#define NET_MSG_MISSION_END 20  /* S->C reliable ch0: [syncid u64][reason u8][kia u8][aborted u8][timer s32][n u8][status u8 x n] */
+
 #define NP_SCORES_PER_PLAYER 30
 #define NP_SCORES_REFRESH 180
 
@@ -143,6 +151,7 @@ extern "C" {
 #define NET_MOVE_CAM      0x10   /* camYawDeg + camPitchDeg (absolute, degrees) */
 #define NET_MOVE_CROUCH   0x20
 #define NET_MOVE_POS      0x40   /* GE_NETAUTH: the client's absolute own position (3 x f32) */
+#define NET_MOVE_ACK      0x80   /* R2 (D1078): the newest SNAP seq the client applied (u16 BE; 0xFFFF = none) */
 
 /* STATE per-player flag bits. */
 #define NET_STATE_DEAD     0x01
@@ -180,6 +189,7 @@ struct netplaySample {
     u8  crouch;       /* 0 = stand, 1 = squat */
     f32 pos[3];       /* GE_NETAUTH: the client's own collision_position (NET_MOVE_POS) */
     u16 tile;         /* D1074: the client's own current_tile_ptr as a u16 ordinal into the stage tile table (rides NET_MOVE_POS); 0xFFFF = none / not found */
+    u16 ack;          /* R2 (D1078): newest SNAP seq applied (NET_MOVE_ACK); 0xFFFF = none */
 };
 
 /* D1074: the STATE per-player entry also carries the sender's
@@ -225,6 +235,8 @@ int  netplayActive(void);
  * server's STATE is the only source of the client's health/death. */
 int  netplayClientSuppressLocalDamage(void);
 int  netplayIsHost(void);
+/* R4 (D1091): the current stage announce's syncid (host). */
+u64  netplayStageSyncId(void);
 
 /* Session teardown (disconnect detection runs this mid-game from the
  * frame tick; a mid-stage disconnect keeps the local game running with
@@ -301,6 +313,9 @@ void osContMirrorSampleGet(void *out);
  * bounds-checks its own payload and drops + logs on any violation
  * (parser law, architecture note §1.5). */
 void netplayServerOnMove(const u8 *payload, u16 payloadLen);
+/* R2 (D1078): tile ordinal helpers for the guard serializer (void* = StandTile*). */
+u16   netplayTileOrdinal(void *tile);
+void *netplayTileValidate(u16 ordinal, float x, float z, const char *what);
 void netplayClientOnState(const u8 *payload, u16 payloadLen);
 /* D1063: the respawn ucmd. netplayRespawnRequest() -- the client's dead
  * local player asks the server for a new life (reliable ch0, empty).

@@ -37,6 +37,7 @@
 #ifdef GE_ONLINE
 #include <net/coopai.h>   /* D1061 (D1054 piece 3): the AI target sidecar */
 #include <net/coopmode.h>  /* D1072 H4: the co-op sim-owner predicate */
+#include <net/netchr.h>   /* D1077 H8: co-op client guard-damage fence */
 #endif
 
 /* D119: many sites below pun weapons_held[]->chr (really a WeaponObjRecord*)
@@ -2566,7 +2567,7 @@ bool handles_shot_actors(ChrRecord *self, s32 hitpart, coord3d *vector, s32 weap
      * shooter (g_CurrentPlayer at the call site) re-owns the guard's
      * target. AI-on-AI shots (isPlayer false) do not. */
     if (isPlayer)
-        coopAiStimulus(self, get_cur_playernum());
+        coopAiStimulusKind(self, get_cur_playernum(), COOPAI_SHOT);   /* D1081 */
 #endif
 
     // Handle hat shots.
@@ -2580,8 +2581,19 @@ bool handles_shot_actors(ChrRecord *self, s32 hitpart, coord3d *vector, s32 weap
         }
         else if (hattype != HATTYPE_HELMATE) //normal hats - knock off
         {
+#ifdef GE_ONLINE
+            /* D1077 H8: the co-op client does not knock hats off; the
+             * snapshot carries the hat state. The helmet ricochet sound
+             * below is cosmetic and stays. */
+            if (!netCoopClientNoChrDamage())
+            {
+                propobjSetDropped(self->handle_positiondata_hat, 4); //propobjSetDropped
+                self->hidden |= CHRHIDDEN_DROP_HELD_ITEMS;           //drop hat
+            }
+#else
             propobjSetDropped(self->handle_positiondata_hat, 4); //propobjSetDropped
             self->hidden |= CHRHIDDEN_DROP_HELD_ITEMS;           //drop hat
+#endif
         }
         else //steel helmate - ricochet
         {
@@ -2628,8 +2640,18 @@ bool handles_shot_actors(ChrRecord *self, s32 hitpart, coord3d *vector, s32 weap
         }
     }
 
+#ifdef GE_ONLINE
+    /* D1077 H8: the co-op client does not increment hit counters or set
+     * WAS_HIT; the snapshot carries those. */
+    if (!netCoopClientNoChrDamage())
+    {
+        self->numarghs++;
+        self->chrflags |= CHRFLAG_WAS_HIT;
+    }
+#else
     self->numarghs++;
     self->chrflags |= CHRFLAG_WAS_HIT;
+#endif
 
     // If the chr is invincible, make them flinch then we're done
     if (self->chrflags & CHRFLAG_INVINCIBLE)
@@ -2641,6 +2663,21 @@ bool handles_shot_actors(ChrRecord *self, s32 hitpart, coord3d *vector, s32 weap
     // If chr is dying or already dead then we're done
     if ((self->actiontype != ACT_DIE) && (self->actiontype != ACT_DEAD))
     {
+#ifdef GE_ONLINE
+        /* D1077 H8: the co-op client runs no guard damage, knockback, hit
+         * reaction or death; the snapshot carries the outcome. The yelp
+         * (play_sound_for_shot_actor) is cosmetic and is called here under
+         * the same retail condition: we are past the actiontype guard AND
+         * hitpart != HIT_HAT (evaluated after the hat reclassification
+         * above). */
+        if (netCoopClientNoChrDamage())
+        {
+            if (hitpart != HIT_HAT)
+                play_sound_for_shot_actor(self);
+        }
+        else
+        {
+#endif
         vec3d vec;
         f32   angle;
         f32   damageToCause;
@@ -2717,6 +2754,11 @@ bool handles_shot_actors(ChrRecord *self, s32 hitpart, coord3d *vector, s32 weap
         if (self->prop->type == PROP_TYPE_VIEWER)
         {
             playerNum = get_cur_playernum();
+#ifdef GE_ONLINE
+            /* D1082 RULE-2 (standing grant): co-op friendly fire off by default. */
+            if (netCoopFriendlyFireBlocked(playerNum, getPlayerPointerIndex(self->prop), damageToCause * 0.125f))
+                return FALSE;
+#endif
             set_cur_player(getPlayerPointerIndex(self->prop));
             record_damage_kills(damageToCause * 0.125f, vector->x, vector->z, playerNum, 1);
             set_cur_player(playerNum);
@@ -2767,6 +2809,9 @@ bool handles_shot_actors(ChrRecord *self, s32 hitpart, coord3d *vector, s32 weap
                 triggered_on_shot_hit(self, vector, angle, hitpart, weaponid);
             }
         }
+#ifdef GE_ONLINE
+        }
+#endif
     }
 
     return TRUE;
@@ -2798,6 +2843,13 @@ s32 chrlvExplosionDamage(ChrRecord *self, coord3d *arg1, f32 damage, s32 arg3)
     {
         return 0;
     }
+#ifdef GE_ONLINE
+    /* D1077 H8: the co-op client applies no guard damage from explosions;
+     * the snapshot carries the outcome. Return 0, matching the early
+     * return above. */
+    if (netCoopClientNoChrDamage())
+        return 0;
+#endif
 
     self->chrflags |= CHRFLAG_WAS_HIT;
     if (self->chrflags & CHRFLAG_INVINCIBLE)
@@ -4054,10 +4106,49 @@ s32 chrlvAttackRelated7F0292A8(ChrRecord *self, coord3d *arg1, StandTile *arg2)
 
 
 
+#ifdef GE_ONLINE
+static bool chrCanSeeBondPass(ChrRecord *self);
+
+/**
+ * D1081 RULE-2 (standing grant 2026-10-21): the sight test reads "Bond" as the
+ * CURRENT player, and the host's AI runs on a single (position-0) pass, so a
+ * guard could only ever see that one player. In co-op, test every living
+ * player (making each current in turn, as D1080 does) and report whether any
+ * is seen; each seen player records its own stimulus (chrCanSeeBondPass).
+ * Co-op only; the faithful path is the unchanged body below.
+ */
+bool chrCanSeeBond(ChrRecord *self)
+{
+    s32 n = getPlayerCount();
+    s32 i;
+    s32 saved;
+    bool any = FALSE;
+
+    if (!netCoopActive() || n < 2)
+    {
+        return chrCanSeeBondPass(self);
+    }
+
+    saved = get_cur_playernum();
+    for (i = 0; i < n; i++)
+    {
+        if (g_playerPointers[i] == NULL || g_playerPointers[i]->bonddead)
+            continue;
+        set_cur_player(i);
+        if (chrCanSeeBondPass(self))
+            any = TRUE;
+    }
+    set_cur_player(saved);
+    return any;
+}
+
+static bool chrCanSeeBondPass(ChrRecord *self)
+#else
 /**
  * Address 0x7F0294BC.
 */
 bool chrCanSeeBond(ChrRecord *self)
+#endif
 {
     bool pass = FALSE;
     PropRecord *myprop;
@@ -6598,9 +6689,27 @@ void chrlvUpdateShotbondsum(ChrRecord *self, s32 *arg1, s32 *arg2, ITEM_IDS item
     f32 phi_f2_4; // sp44
     s32 padding; // unused
     s32 phi_v1;
+#ifdef GE_ONLINE
+    s32 coopSavedPlayer = -1;   /* D1080 */
+#endif
 
 #ifdef GE_ONLINE
+    netCoopProbeShotCall(self);   /* D1081: GE_NETCOOPDMG (inert unless set) */
     player_prop = coopAiGetTargetProp(self);   /* D1061 (D1054 piece 3) */
+    /* D1080 RULE-2 (standing grant 2026-10-21): the shot is aimed at the
+     * co-op target, but its damage and hit-flash act on the CURRENT player
+     * (bondviewCallRecordDamageKills / ...DamageShowTime). The host's single
+     * AI pass has either seat current, so hits landed on the wrong player.
+     * Make the target current for this function, as the hit path at
+     * set_cur_player (~2757) does. Co-op only. */
+    {
+        s32 coopTgt = netCoopActive() ? getPlayerPointerIndex(player_prop) : -1;
+        coopSavedPlayer = get_cur_playernum();
+        if (coopTgt >= 0 && coopTgt != coopSavedPlayer)
+            set_cur_player(coopTgt);
+        else
+            coopSavedPlayer = -1;
+    }
 #else
     player_prop = getCurrentPlayerProp();
 #endif
@@ -6695,7 +6804,13 @@ void chrlvUpdateShotbondsum(ChrRecord *self, s32 *arg1, s32 *arg2, ITEM_IDS item
                 t2 *= 3.0f;
             }
 
+#ifdef GE_ONLINE
+            netCoopProbeDmg(self, t2, 0);   /* D1081: GE_NETCOOPDMG */
+#endif
             bondviewCallRecordDamageKills(t2, subroty, -1, 1);
+#ifdef GE_ONLINE
+            netCoopProbeDmg(self, t2, 1);
+#endif
 
             self->shotbondsum = 0.0f;
 
@@ -6705,6 +6820,10 @@ void chrlvUpdateShotbondsum(ChrRecord *self, s32 *arg1, s32 *arg2, ITEM_IDS item
             }
         }
     }
+#ifdef GE_ONLINE
+    if (coopSavedPlayer >= 0)
+        set_cur_player(coopSavedPlayer);   /* D1080 */
+#endif
 }
 
 

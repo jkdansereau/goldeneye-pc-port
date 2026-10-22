@@ -19,6 +19,8 @@
 #include "net/net.h"
 #include "net/netplay.h"
 #include "net/netmenu.h"
+#include "net/coopmode.h"
+#include "bondconstants.h"   /* LEVELID_* (D1092) */
 
 /* D38: <string.h> resolves to the decomp stub; declare what is used. */
 extern void *memset(void *s, int c, unsigned long long n);
@@ -39,8 +41,37 @@ static int  s_editField = -1;               /* -1 = not editing */
 static char s_edit[NM_ADDR_MAX + 1];
 static int  s_editLen = 0;
 
+/* D1092: campaign co-op mission picker. */
+static const struct { int stage; const char *label; } kCoopStages[] = {
+    /* every campaign mission, in campaign order (D1093) */
+    { LEVELID_DAM, "Dam" }, { LEVELID_FACILITY, "Facility" },
+    { LEVELID_RUNWAY, "Runway" }, { LEVELID_SURFACE, "Surface 1" },
+    { LEVELID_BUNKER1, "Bunker 1" }, { LEVELID_SILO, "Silo" },
+    { LEVELID_FRIGATE, "Frigate" }, { LEVELID_SURFACE2, "Surface 2" },
+    { LEVELID_BUNKER2, "Bunker 2" }, { LEVELID_STATUE, "Statue" },
+    { LEVELID_ARCHIVES, "Archives" }, { LEVELID_STREETS, "Streets" },
+    { LEVELID_DEPOT, "Depot" }, { LEVELID_TRAIN, "Train" },
+    { LEVELID_JUNGLE, "Jungle" }, { LEVELID_CONTROL, "Control" },
+    { LEVELID_CAVERNS, "Caverns" }, { LEVELID_CRADLE, "Cradle" },
+    { LEVELID_AZTEC, "Aztec" }, { LEVELID_EGYPT, "Egyptian" },
+};
+#define NM_COOP_STAGES ((int)(sizeof(kCoopStages) / sizeof(kCoopStages[0])))
+static const char *const kCoopDiff[3] = { "Agent", "Secret Agent", "00 Agent" };
+static int s_coopMission = -1;   /* stage id, -1 = off */
+static int s_coopDiff = 0;
+
+static int coopIndex(void)   /* -1 = off / not in the table */
+{
+    for (int i = 0; i < NM_COOP_STAGES; i++)
+        if (kCoopStages[i].stage == s_coopMission)
+            return i;
+    return -1;
+}
+
 PD_CONSTRUCTOR static void netmenuConfigInit(void)
 {
+    configRegisterInt("Net.CoopMission", &s_coopMission, -1, 255);
+    configRegisterInt("Net.CoopDifficulty", &s_coopDiff, 0, 2);
     configRegisterString("Net.Name", s_name, sizeof(s_name));
     configRegisterString("Net.HostPort", s_port, sizeof(s_port));
     configRegisterString("Net.JoinAddress", s_addr, sizeof(s_addr));
@@ -216,6 +247,88 @@ void netmenuLeave(void)
 int netmenuStatus(char *out, int n)
 {
     return netplayStatus(out, n);
+}
+
+/* D1092: dir > 0 forward, < 0 backward; Off -> stages -> Off. */
+void netmenuCoopCycle(int what, int dir)
+{
+    if (what == NETMENU_COOP_MISSION) {
+        int i = coopIndex();   /* -1 = Off; ring has NM_COOP_STAGES + 1 slots */
+        int slot = (i + 1 + (dir >= 0 ? 1 : NM_COOP_STAGES)) % (NM_COOP_STAGES + 1);
+        s_coopMission = slot == 0 ? -1 : kCoopStages[slot - 1].stage;
+    } else {
+        s_coopDiff = (s_coopDiff + (dir >= 0 ? 1 : 2)) % 3;
+    }
+    configSave();
+}
+
+/* 0 = Start is allowed; otherwise the reason text. */
+static const char *coopStartBlock(void)
+{
+    char st[96];
+    int code = netplayStatus(st, sizeof(st));
+    if (coopIndex() < 0)
+        return "choose a mission";
+    if (code == 1)
+        return "waiting for partner";
+    if (code != 3)
+        return "host first";
+    return NULL;
+}
+
+void netmenuCoopText(int what, char *out, int n)
+{
+    int i;
+    const char *why;
+    if (n <= 0)
+        return;
+    if (what == NETMENU_COOP_MISSION) {
+        i = coopIndex();
+        snprintf(out, (size_t)n, "%s", i < 0 ? "Off (multiplayer)" : kCoopStages[i].label);
+    } else if (what == NETMENU_COOP_DIFF) {
+        snprintf(out, (size_t)n, "%s", kCoopDiff[s_coopDiff < 0 || s_coopDiff > 2 ? 0 : s_coopDiff]);
+    } else {
+        why = coopStartBlock();
+        snprintf(out, (size_t)n, "%s", why ? why : "ready");
+    }
+}
+
+int netmenuCoopStart(void)
+{
+    int i = coopIndex();
+    if (coopStartBlock())
+        return -1;
+    sysLogPrintf(LOG_NOTE, "netmenu: Start mission: stage %d (%s) difficulty %d",
+                 kCoopStages[i].stage, kCoopStages[i].label, s_coopDiff);
+    netCoopHostSelect(kCoopStages[i].stage, s_coopDiff);
+    return netplayLaunchMpStage(kCoopStages[i].stage);
+}
+
+/* D1095: the front end's own solo launch (briefing / 007 options) while
+ * hosting with a partner connected becomes a co-op launch of that mission, so
+ * the normal mission select works as well as the F10 picker. 007 mode
+ * (difficulty 3, custom parameters) stays a solo launch. */
+int netmenuCoopFromSolo(s32 stage, int difficulty)
+{
+    extern s32 briefingpage;
+    char st[96];
+    s32 keep;
+    int rc;
+    if (!netCoopStageIsCampaign(stage) || difficulty < 0 || difficulty > 2)
+        return 0;
+    if (netplayStatus(st, sizeof(st)) != 3)
+        return 0;
+    sysLogPrintf(LOG_NOTE, "netmenu: mission select -> co-op stage %d difficulty %d",
+                 (int)stage, difficulty);
+    netCoopHostSelect(stage, difficulty);
+    keep = briefingpage;
+    rc = netplayLaunchMpStage(stage);
+    /* the launch sets briefingpage = -1 (no solo save at the stage end), but the
+     * briefing's constructor still runs once this frame (menu changes are
+     * deferred) and indexes mission_folder_setup_entries[briefingpage]: keep the
+     * page until the stage is entered (netplay.c npEndFlowTick resets it) */
+    briefingpage = keep;
+    return rc == 0;
 }
 
 /* ---- the GE_NETUI_* harness (inert unless set) ----------------------- */

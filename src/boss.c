@@ -38,6 +38,9 @@
 #include "game/lv.h"
 #include "game/ramromreplay.h"
 #include "game/rsp.h"
+#ifdef GE_ONLINE
+#include <net/coopmode.h> /* D1089: co-op solo-stage memory string */
+#endif
 #include "game/stan.h"
 #include "game/textrelated.h"
 #include "game/player.h"
@@ -486,7 +489,16 @@ void bossMainloop(void)
                 }
             }
 
+#ifdef GE_ONLINE
+            /* D1089: a co-op load of a solo stage takes the solo setup (D1072 H1),
+             * so its pools must fit the solo setup too: per-field max of both rows */
+            {
+                const char *coopmem = netCoopMemallocString(g_StageNum, get_selected_num_players());
+                tokenSetString(coopmem != NULL ? coopmem : (const char *)memallocstringtable[stringIndex].string);
+            }
+#else
             tokenSetString(memallocstringtable[stringIndex].string);
+#endif
         }
 
         mempResetBank(MEMPOOL_STAGE);
@@ -915,6 +927,12 @@ void bossMainloop(void)
  *     redirect to 70006950: A0=0x5A
  */
 void bossRunTitleStage(void) {
+#ifdef GE_ONLINE
+    /* D1072 H6 / D1091: every in-stage exit funnels here (death replay end,
+     * FADE_TO_TITLE, ...); the co-op host sends MISSION_END once per stage
+     * (no-op if bossReturnTitleStage / the abort already sent, or not co-op) */
+    netCoopMissionEndHost(-1);
+#endif
     bossSetLoadedStage(LEVELID_TITLE);
 }
 
@@ -963,6 +981,11 @@ void bossReturnTitleStage(void) {
     if ((bossGetStageNum() != LEVELID_CUBA) && (objectiveIsAllComplete() != 0x0)) {
         end_of_mission_briefing();
     }
+#ifdef GE_ONLINE
+    /* D1072 H6 / D1091: the co-op host freezes the statuses and sends MISSION_END
+     * before leaving the stage (no-op outside a co-op session) */
+    netCoopMissionEndHost(-1);
+#endif
     bossRunTitleStage();
 }
 

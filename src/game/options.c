@@ -19,6 +19,9 @@
 #include "assets/obseg/text/LoptionE.h"
 #if defined(PORT)
 #include "portaddr.h"
+#ifdef GE_ONLINE
+#include <net/coopmode.h> /* D1072 H6 / D1091 */
+#endif
 #else
 /* N64 build: the port address window is the identity (see port_addr.h). */
 #define PORT_N64PTR(T, x) ((T *)(x))
@@ -800,9 +803,24 @@ void watch_screen0_navigation(void)
     {
         D_800409A4 = 0;
         set_missionstate(MISSION_STATE_0);
+#ifdef GE_ONLINE
+        /* D1072 H6 / D1091: a co-op abort sends MISSION_END (aborted) and has no
+         * Bond folder to delete (selected_folder_num is -1) */
+        if (netCoopSoloSetup())
+        {
+            netCoopMissionEndHost(2);
+            bossRunTitleStage();
+            mission_failed_or_aborted = TRUE;
+        }
+        else
+        {
+#endif
         bossRunTitleStage();
         mission_failed_or_aborted = TRUE;
         deleteCurrentSelectedFolder();
+#ifdef GE_ONLINE
+        }
+#endif
     }
 }
 

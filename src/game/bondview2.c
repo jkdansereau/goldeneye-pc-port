@@ -62,6 +62,7 @@
 
 #ifdef GE_ONLINE
 #include <net/netplay.h> /* D1063: respawn ucmd + role helpers */
+#include <net/coopmode.h> /* D1087: netCoopSoloSetup() for the watch/gadget menu gate */
 #endif
 
 #ifdef VERSION_EU
@@ -5036,7 +5037,16 @@ void bondviewProcessInput(s8 stick_x, s8 stick_y, u16 buttons, u16 oldbuttons)
             (g_CurrentPlayer->watch_animation_state == WATCH_ANIMATION_0x5
                 && g_CurrentPlayer->open_close_solo_watch_menu)
         )
-        && (getPlayerCount() == 1))
+        && (getPlayerCount() == 1
+#ifdef GE_ONLINE
+            || netCoopSoloSetup() /* D1087: co-op campaign (2P sim, one seat rendered per
+                                    * process) needs the watch/gadget menu to switch
+                                    * gadgets/weapons; the N64 gate is single-player-only
+                                    * (2P was gun-battle). bondviewInitPauseTransition is a
+                                    * per-player camera transition, so opening the watch does
+                                    * not freeze the networked sim or the peer. */
+#endif
+           ))
     {
         trigger_solo_watch_menu(0);
     }
@@ -9486,7 +9496,15 @@ Gfx *maybe_mp_interface(Gfx *gdl)
         }
     }
 
+#ifdef GE_ONLINE
+    /* D1072 H6 / D1091: a co-op solo-stage session (2P) also refreshes the
+     * objective cache + HUD text (from the host's statuses on the client); only on
+     * the local seat's pass (seat 0 on both sides, D1069) so the text lands on the
+     * rendered HUD */
+    if (getPlayerCount() == 1 || (netCoopSoloSetup() && get_cur_playernum() == 0))
+#else
     if (getPlayerCount() == 1)
+#endif
     {
         display_objective_status_text_on_status_change();
     }
@@ -9734,6 +9752,10 @@ void bondviewKillCurrentPlayer(void)
             trigger_solo_watch_menu(1);
         }
 
+#ifdef GE_ONLINE
+        /* D1072 H6 / D1091: a co-op death respawns (D1068); it is not a mission KIA */
+        if (!netCoopSoloSetup())
+#endif
         g_isBondKIA = 1;
         g_CurrentPlayer->bonddead = 1;
 

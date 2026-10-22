@@ -3,7 +3,9 @@
  * only (SRC_NET). Written from the #141 idea only (no #141 code).
  *
  * Sections: players, doors, chrs.discrete, chrs.pos (quantized list, max-error
- * stat computed by tools_pc/netplay_hashdiff.py), objs, objectives.
+ * stat computed by tools_pc/netplay_hashdiff.py), chrs.list (per-guard
+ * chrnum:live:actiontype:animid:hidden breakdown, so a diff names WHICH guard
+ * diverged), objs, objectives.
  */
 
 #include <PR/ultratypes.h>
@@ -24,6 +26,7 @@
 #include "chrai.h"           /* g_CurrentSetup */
 #include "loadobjectmodel.h" /* sizepropdef */
 #include "objective_status.h"
+#include "initanitable.h"    /* ptr_animation_table (guard animation table) */
 
 extern s32 g_StageNum;
 
@@ -105,34 +108,61 @@ static void hashSetup(u32 *doors, u32 *objs, u32 *doorsOpen)
     *doorsOpen = nopen;   /* D1076: doors not fully closed (the doors section is vacuous at 0) */
 }
 
-/* chrs.discrete (hash) + chrs.pos (list written to out). */
-static u32 hashChrs(char *out, size_t cap)
+/* chrs.discrete (hash) + chrs.pos (list written to posout) + chrs.list
+ * (per-guard chrnum:live:actiontype:animid:hidden breakdown written to listout). */
+static u32 hashChrs(char *posout, size_t poscap, char *listout, size_t listcap)
 {
     u32 h = FNV_BASIS;
     s32 i, max = get_numguards();
-    size_t off = 0;
+    size_t off = 0, loff = 0;
+    const char *abase = (ptr_animation_table != NULL)
+        ? (const char *)&ptr_animation_table->data : NULL;
 
     h = h32(h, (u32)max);
     for (i = 0; i < max; i++) {
         const ChrRecord *c = &g_ChrSlots[i];
-        int live = (c->model != NULL);
-        h = h16(h, (u32)(u16)c->chrnum);
+        /* R2 (D1078): player bodies (PROP_TYPE_VIEWER chrs) are not guards; their slots are
+         * seat-swapped on the client, so they are hashed as not live. */
+        int live = (c->model != NULL) && !(c->prop != NULL && c->prop->type == PROP_TYPE_VIEWER);
+        int animid = -1;
+
+        h = h16(h, (c->model != NULL && !live) ? 0xFFFFu : (u32)(u16)c->chrnum);
         h = h8(h, live ? 1 : 0);
         if (live) {
             h = h8(h, (u32)c->actiontype);
             h = h8(h, (c->chrflags & CHRFLAG_HIDDEN) ? 1 : 0);
+            /* Current animation: stable id = byte offset of model->anim within
+             * the guard animation table (the ANIM_DATA_* / PTR_ANIM_* offset --
+             * the same base the game re-bases pointers to in initanitable.c).
+             * The anim frame is excluded: the client lags ~1 RTT, so even
+             * its integer part differs on most samples. */
+            if (c->model->anim != NULL && abase != NULL)
+                animid = (s32)((const char *)c->model->anim - abase);
+            h = h16(h, (u32)(u16)animid);
         }
-        if (off + 48 < cap) {
+        if (off + 48 < poscap) {
             if (live && c->prop != NULL)
-                off += (size_t)snprintf(out + off, cap - off, "%s%d,%d,%d",
+                off += (size_t)snprintf(posout + off, poscap - off, "%s%d,%d,%d",
                     i ? "/" : "", (int)c->prop->pos.x, (int)c->prop->pos.y,
                     (int)c->prop->pos.z);
             else
-                off += (size_t)snprintf(out + off, cap - off, "%s-", i ? "/" : "");
+                off += (size_t)snprintf(posout + off, poscap - off, "%s-", i ? "/" : "");
+        }
+        if (loff + 48 < listcap) {
+            if (live)
+                loff += (size_t)snprintf(listout + loff, listcap - loff,
+                    "%s%d:%d:%d:%d:%d", i ? "/" : "", (int)c->chrnum, live,
+                    (int)c->actiontype, (int)animid,
+                    (c->chrflags & CHRFLAG_HIDDEN) ? 1 : 0);
+            else
+                loff += (size_t)snprintf(listout + loff, listcap - loff, "%s-",
+                    i ? "/" : "");
         }
     }
-    if (off == 0 && cap)
-        snprintf(out, cap, "-");
+    if (off == 0 && poscap)
+        snprintf(posout, poscap, "-");
+    if (loff == 0 && listcap)
+        snprintf(listout, listcap, "-");
     return h;
 }
 
@@ -158,6 +188,7 @@ void netHashFrame(unsigned seq, int isHost, int inStage)
     static unsigned s_frames = 0;
     static unsigned s_lastBucket = 0;
     static char s_pos[4096];
+    static char s_list[4096];
     u32 hp, hd, ho, hc, hobj, hopen;
 
     if (s_every < 0) {
@@ -189,11 +220,11 @@ void netHashFrame(unsigned seq, int isHost, int inStage)
 
     hp = hashPlayers(isHost);
     hashSetup(&hd, &ho, &hopen);
-    hc = hashChrs(s_pos, sizeof(s_pos));
+    hc = hashChrs(s_pos, sizeof(s_pos), s_list, sizeof(s_list));
     hobj = hashObjectives();
     sysLogPrintf(LOG_NOTE,
         "NETHASH seq=%u stage=%d players=%08x doors=%08x chrs.discrete=%08x "
-        "chrs.pos=%s objs=%08x objectives=%08x doors.open=%u",
+        "chrs.pos=%s chrs.list=%s objs=%08x objectives=%08x doors.open=%u",
         seq, (int)g_StageNum, (unsigned)hp, (unsigned)hd, (unsigned)hc, s_pos,
-        (unsigned)ho, (unsigned)hobj, (unsigned)hopen);
+        s_list, (unsigned)ho, (unsigned)hobj, (unsigned)hopen);
 }

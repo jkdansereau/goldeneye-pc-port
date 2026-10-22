@@ -9,6 +9,9 @@
 #include "options.h"
 #include "mp_music.h"
 #include "lv.h"
+#ifdef GE_ONLINE
+#include <net/coopmode.h> /* D1078 RULE-2 (standing grant 2026-10-21): co-op music-state trap */
+#endif
 
 #ifdef VERSION_EU
 #define MP_MUSIC_FRAMERATE 50
@@ -328,6 +331,17 @@ void set_missionstate(MISSION_STATE_ID arg0)
     osSyncPrintf("Invalid current music state %d\n", arg0);
 #endif
 
+#ifdef GE_ONLINE
+    /* D1078 RULE-2 (standing grant 2026-10-21): on a live co-op stage an
+     * unhandled (old,new) music-state pair must not spin the host forever
+     * (D1076 Open 5: the host froze here ~45 s into co-op Bunker 1 and the
+     * client rubber-banded). Keep the new state and carry on. Retail never
+     * reaches this; the #else is the retail trap verbatim. */
+    if (netCoopActive())
+    {
+        return;
+    }
+#endif
     while(1)
     {
         // error

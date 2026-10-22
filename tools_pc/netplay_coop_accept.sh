@@ -63,8 +63,12 @@ chk() { # <label> <log> <pattern> <want: 1|0>
     if { [ "$4" = 1 ] && [ "$n" -ge 1 ]; } || { [ "$4" = 0 ] && [ "$n" = 0 ]; }; then r=ok; else r=BAD; OK=0; fi
     echo "  [$r] $1 (count $n, want $4)"
 }
-chk "host: zero NET parse drops" "$LOGH" "NET: dropping" 0
-chk "client: zero NET parse drops" "$LOGC" "NET: dropping" 0
+# "NET: dropping" alone also matches D1074's tile-ordinal SEARCH-FALLBACK
+# warnings ("NET: dropping tile ordinal N ... (search fallback, session
+# kept)") -- an intended validation path, not a parse failure. Gate on the
+# real parse drops only (MOVE/STATE payload truncation, netplay.c).
+chk "host: zero NET parse drops" "$LOGH" "NET: dropping \(MOVE\|STATE\):" 0
+chk "client: zero NET parse drops" "$LOGC" "NET: dropping \(MOVE\|STATE\):" 0
 chk "host: solo setup resolved" "$LOGH" "netcoop: stage $STAGE setup file 'U[^m].*(solo=1)" 1
 chk "client: solo setup resolved" "$LOGC" "netcoop: stage $STAGE setup file 'U[^m].*(solo=1)" 1
 chk "host: no D988 absent setup" "$LOGH" "D988: level $STAGE setup" 0

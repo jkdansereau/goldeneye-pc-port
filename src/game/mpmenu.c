@@ -17,6 +17,9 @@
 #include "mp_music.h"
 #include "file.h"
 #include "assets/obseg/text/LmpmenuE.h"
+#ifdef GE_ONLINE
+#include <net/coopmode.h> /* D1094: netCoopSoloSetup() */
+#endif
 #if defined(PORT)
 #include "portaddr.h"
 #else
@@ -749,7 +752,13 @@ void mpwatchMenuTick(void)
                 return;
             }
 
-            if (joyGetButtonsPressedThisFrame(player_num, START_BUTTON))
+            if (joyGetButtonsPressedThisFrame(player_num, START_BUTTON)
+#ifdef GE_ONLINE
+                /* D1094: in co-op campaign START opens the solo watch (D1087) only;
+                 * the MP pause/score menu would draw on top of it */
+                && !netCoopSoloSetup()
+#endif
+                )
             {
                 mpwatchPlayBeep();
                 g_CurrentPlayer->mpmenuon = TRUE;

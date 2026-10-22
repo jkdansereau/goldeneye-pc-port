@@ -46,8 +46,11 @@ extern "C" {
  * The magic is this port's own ("GECQP01" + a version byte), NOT port-net's
  * PDQM\x01 — presence packets must not be interchangeable between ports.
  * The version byte rejects a mismatched peer at connect ("bad magic"). */
+/* R2 (D1078): version byte 0x05 -- NET_MOVE_ACK + NET_MSG_SNAP (0x04 = D1074 tile ordinals). */
 /* D1074: version byte 0x03 — the tile-ordinal fields on STATE / MOVE-POS and the RESPAWN_EVT pad field (0x02 = the D1073 STAGE_START mode/difficulty fields). */
-#define NET_MAGIC "GECQP01\x04"
+/* D1079: version byte 0x06 -- STAGE_START gains the stage RNG seed (+4 bytes). */
+/* R4 (D1091): version byte 0x07 -- NET_MSG_COOP_OBJ + NET_MSG_MISSION_END. */
+#define NET_MAGIC "GECQP01\x07"
 #define NET_MAGIC_LEN 8
 #define NET_MSG_OVERHEAD 12   /* magic + kind + payloadLen */
 

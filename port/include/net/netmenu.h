@@ -38,6 +38,15 @@ void netmenuEditText(const char *utf8);
 void netmenuHost(void);
 void netmenuJoin(void);
 void netmenuLeave(void);
+/* D1092: the campaign co-op mission picker (Net.CoopMission = stage id,
+ * -1 off; Net.CoopDifficulty 0..2). Cycle dir > 0 / < 0; Text is the value
+ * column; Start (host, mission chosen, client connected) selects the co-op
+ * request and launches the stage; returns 0 launched, -1 not allowed. */
+enum { NETMENU_COOP_MISSION = 0, NETMENU_COOP_DIFF, NETMENU_COOP_START };
+void netmenuCoopCycle(int what, int dir);
+void netmenuCoopText(int what, char *out, int n);
+int  netmenuCoopStart(void);
+
 /* One-line status for the Online page; returns netplayStatus()'s code. */
 int  netmenuStatus(char *out, int n);
 
