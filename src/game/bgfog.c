@@ -10,6 +10,9 @@
 #ifdef PORT
 #include <stdio.h>
 #include <stdlib.h>
+#ifdef GE_ONLINE
+#include <net/coopmode.h> /* D1090: co-op solo-stage environment */
+#endif
 #endif
 
 /**
@@ -540,7 +543,14 @@ void fogLoadLevelEnvironment(s32 level_id, s32 arg1)
 
     num_players = getPlayerCount();
 
+#ifdef GE_ONLINE
+    /* D1090: a co-op load of a solo stage uses the solo setup (D1072 H1), so it
+     * takes the solo environment too -- not the stage's 2P row or the generic
+     * 2P (Id 200) fallback */
+    if (num_players == 1 || (netCoopActive() && netCoopStageIsCampaign(level_id)))
+#else
     if (num_players == 1)
+#endif
     {
         num_players = 0;
     }
