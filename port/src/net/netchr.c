@@ -48,6 +48,7 @@
 #include "model.h"
 #include "stan.h"
 #include "initanitable.h"
+#include "chrobjdata.h"   /* c_item_entries (the body table) */
 
 extern s32 g_StageNum;
 
@@ -55,6 +56,8 @@ extern s32 g_StageNum;
 extern void sub_GAME_7F02BFE4(ChrRecord *self, s32 hand, s32 firing);
 extern void play_sound_for_shot_actor(ChrRecord *chr);
 extern void *bullet_spark_create(coord3d *pos, s32 count, f32 size, s16 room);
+extern PropRecord *chrSpawnAtCoord(s32 bodynum, s32 headnum, coord3d *pos, StandTile *stan,
+                                   f32 angle, AIListRecord *ailist, s32 spawnflags);
 
 /* ------------------------------------------------------------------ */
 /* D1077 H8                                                            */
@@ -335,12 +338,16 @@ struct ncCliMem {
     u8 flash[2];        /* frames until the muzzle flash is cleared */
     u8 bodyWarned;
     u8 unkWarned;
+    u8 spawnTries;      /* R2b (D1079): client spawn attempts for an unknown chrnum */
+    u8 spawnWait;       /* frames until the next attempt */
 };
 
 static NetEntRx s_rx;
 static int s_rxInit = 0;
 static struct ncCliMem s_cm[NC_MAX_CHRNUM];
 static u8 s_present[NC_MAX_CHRNUM / 8];
+static u8 s_everHad[NC_MAX_CHRNUM / 8];   /* R2b: chrnums this side's slots ever held this stage */
+static int s_haveGuards = 0;               /* R2b: the client's setup guards exist */
 static int s_havePresent = 0;
 static u16 s_prevLatest;
 static int s_havePrev = 0;
@@ -349,7 +356,7 @@ static s16 s_cslot[NC_MAX_CHRNUM];
 static u32 s_cliFrames, s_cliSnaps, s_cliMalformed, s_cliUnknown, s_cliCorr,
            s_cliAnimSet, s_cliFrameFix, s_cliEvHit, s_cliEvDeath, s_cliEvFire, s_cliRemoved,
            s_cliBodyMismatch, s_cliBadAnim, s_cliBadVal;
-static u32 s_cliBytes, s_cliLogFrame;
+static u32 s_cliBytes, s_cliLogFrame, s_cliSpawned, s_cliSpawnFail;
 
 void netChrStageReset(void)
 {
@@ -362,13 +369,15 @@ void netChrStageReset(void)
     }
     memset(s_cm, 0, sizeof(s_cm));
     memset(s_present, 0, sizeof(s_present));
+    memset(s_everHad, 0, sizeof(s_everHad));
+    s_haveGuards = 0;
     s_havePresent = 0;
     s_havePrev = 0;
     s_offF = (f32)NC_DELAY;
     s_cliFrames = s_cliSnaps = s_cliMalformed = s_cliUnknown = s_cliCorr = 0;
     s_cliAnimSet = s_cliFrameFix = s_cliEvHit = s_cliEvDeath = s_cliEvFire = s_cliRemoved = 0;
     s_cliBodyMismatch = s_cliBadAnim = s_cliBadVal = 0;
-    s_cliBytes = s_cliLogFrame = 0;
+    s_cliBytes = s_cliLogFrame = s_cliSpawned = s_cliSpawnFail = 0;
     s_bytesWin = s_bytesTot = s_pktsWin = s_framesWin = s_entsWin = s_fullWin = 0;
 }
 
@@ -466,6 +475,75 @@ static void ncApplyEvents(ChrRecord *c, u8 ev)
             s_cliEvFire++;
         }
     }
+}
+
+/* R2b (D1079): the host has a guard this side lacks (a reinforcement the host's
+ * level AI spawned: the client's AI never fires the same trigger). Spawn it
+ * through the game's own spawn routine (chrSpawnAtCoord, the one
+ * AI_TRYSpawningChrAtPad / ...NextToChr end in) with the host's body/head at the
+ * snapshot position, no AI list (a puppet: the client runs no guard AI), and
+ * give it the host's chrnum (the host's own AI scripts set theirs after the
+ * spawn). Returns the slot or -1 (retried a few times: the chr pool or the
+ * model load may refuse). */
+static int ncSpawnUnknown(int chrnum, const NetEnt *e)
+{
+    struct ncCliMem *cm = &s_cm[chrnum];
+    const u8 *st = e->state;
+    s32 body = (s8)st[s_off[F_BODY]];
+    s32 head = (s8)st[s_off[F_BODY] + 1];
+    coord3d P;
+    f32 ph;
+    StandTile *tile;
+    PropRecord *prop;
+    int i, nbodies = 0;
+
+    if (cm->spawnTries >= 10)
+        return -1;
+    if (cm->spawnWait > 0) {
+        cm->spawnWait--;
+        return -1;
+    }
+    cm->spawnTries++;
+    cm->spawnWait = 30;
+
+    while (nbodies < 512 && c_item_entries[nbodies].header != 0)
+        nbodies++;
+    P.x = rdf(st + s_off[F_POS]);
+    P.y = rdf(st + s_off[F_POS] + 4);
+    P.z = rdf(st + s_off[F_POS] + 8);
+    if (body < 0 || body >= nbodies || head < -1 || head > 255 ||
+        !ncFinite(P.x) || !ncFinite(P.y) || !ncFinite(P.z)) {
+        s_cliBadVal++;
+        s_cliSpawnFail++;
+        sysLogPrintf(LOG_WARNING, "NETSNAP: refusing to spawn chrnum %d: body %d head %d out of range", chrnum, (int)body, (int)head);
+        cm->spawnTries = 10;
+        return -1;
+    }
+    ph = (f32)rd16(st + s_off[F_HEAD]) * (NC_TAU / 65536.0f);
+    tile = (StandTile *)netplayTileValidate(rd16(st + s_off[F_TILE]), P.x, P.z, "SPAWN");
+    if (tile == NULL)
+        tile = stanFindTileBelowPos(&P, NULL, NULL);
+    if (tile == NULL) {
+        s_cliSpawnFail++;
+        return -1;
+    }
+    prop = chrSpawnAtCoord(body, head, &P, tile, ph, NULL, 0);
+    if (prop == NULL || prop->chr == NULL) {
+        s_cliSpawnFail++;
+        sysLogPrintf(LOG_WARNING, "NETSNAP: spawn of chrnum %d failed (try %u; pool/model)", chrnum, (unsigned)cm->spawnTries);
+        return -1;
+    }
+    prop->chr->chrnum = (s16)chrnum;
+    for (i = 0; i < g_NumChrSlots; i++) {
+        if (&g_ChrSlots[i] == prop->chr) {
+            s_cliSpawned++;
+            sysLogPrintf(LOG_NOTE,
+                "NETSNAP: spawned chrnum %d on the client (body %d head %d pos %.0f,%.0f,%.0f slot %d)",
+                chrnum, (int)body, (int)head, (double)P.x, (double)P.y, (double)P.z, i);
+            return i;
+        }
+    }
+    return -1;
 }
 
 /* Apply one entity. `lo` is the discrete-state snapshot entity, `hi` the later
@@ -672,6 +750,10 @@ static void ncClientFrame(void)
         const ChrRecord *c = &g_ChrSlots[i];
         if (ncGuardOk(c) && s_cslot[c->chrnum] < 0)
             s_cslot[c->chrnum] = (s16)i;
+        if (ncGuardOk(c)) {
+            s_everHad[c->chrnum >> 3] |= (u8)(1u << (c->chrnum & 7));
+            s_haveGuards = 1;
+        }
     }
 
     for (i = 0; i < (int)lo->n; i++) {
@@ -684,6 +766,12 @@ static void ncClientFrame(void)
 
         if (chrnum < 0 || chrnum >= NC_MAX_CHRNUM)
             continue;
+        /* R2b (D1079): spawn only a chrnum this side's slots never held while
+         * the setup guards exist -- a reinforcement, not a setup guard whose
+         * load has not run yet (or one this side already freed). */
+        if (s_cslot[chrnum] < 0 && s_haveGuards && s_cliFrames > 30 &&
+            !(s_everHad[chrnum >> 3] & (1u << (chrnum & 7))))
+            s_cslot[chrnum] = (s16)ncSpawnUnknown(chrnum, e);
         if (s_cslot[chrnum] < 0) {
             if (!s_cm[chrnum].unkWarned) {
                 s_cm[chrnum].unkWarned = 1;
@@ -734,11 +822,11 @@ static void ncClientFrame(void)
         u32 fr = s_cliFrames - s_cliLogFrame;
         sysLogPrintf(LOG_NOTE,
             "NETSNAP-CLI: frames=%u snaps=%u malformed=%u rx=%u B (%.0f B/s @60) latest=%u off=%.1f corr=%u animset=%u framefix=%u "
-            "ev(hit=%u death=%u fire=%u) removed=%u unknownchr=%u badanim=%u badval=%u body/head-mismatch=%u",
+            "ev(hit=%u death=%u fire=%u) removed=%u unknownchr=%u badanim=%u badval=%u body/head-mismatch=%u spawned=%u spawnfail=%u",
             fr, s_cliSnaps, s_cliMalformed, s_cliBytes, (double)s_cliBytes * 60.0 / (double)fr,
             (unsigned)latestSeq, (double)s_offF, s_cliCorr, s_cliAnimSet, s_cliFrameFix, s_cliEvHit,
             s_cliEvDeath, s_cliEvFire, s_cliRemoved, s_cliUnknown, s_cliBadAnim, s_cliBadVal,
-            s_cliBodyMismatch);
+            s_cliBodyMismatch, s_cliSpawned, s_cliSpawnFail);
         s_cliBytes = 0;
         s_cliLogFrame = s_cliFrames;
     }
