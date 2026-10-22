@@ -9498,8 +9498,10 @@ Gfx *maybe_mp_interface(Gfx *gdl)
 
 #ifdef GE_ONLINE
     /* D1072 H6 / D1091: a co-op solo-stage session (2P) also refreshes the
-     * objective cache + HUD text (from the host's statuses on the client) */
-    if (getPlayerCount() == 1 || netCoopSoloSetup())
+     * objective cache + HUD text (from the host's statuses on the client); only on
+     * the local seat's pass (seat 0 on both sides, D1069) so the text lands on the
+     * rendered HUD */
+    if (getPlayerCount() == 1 || (netCoopSoloSetup() && get_cur_playernum() == 0))
 #else
     if (getPlayerCount() == 1)
 #endif

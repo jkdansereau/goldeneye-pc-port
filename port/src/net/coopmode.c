@@ -287,7 +287,7 @@ void netCoopObjOnMsg(const u8 *p, u16 len)
         return;
     }
     for (i = 0; i < n; i++)
-        s_cliObj[i] = p[1 + i];
+        s_cliObj[i] = p[1 + i] <= 2 ? p[1 + i] : 0;   /* parser law: unknown status -> incomplete */
     s_cliObjN = n;
     s_cliObjHave = 1;
     if (netCoopActive()) {
@@ -321,7 +321,7 @@ void netCoopMissionEndOnMsg(const u8 *p, u16 len)
     e.timer = (s32)(((u32)p[11] << 24) | ((u32)p[12] << 16) | ((u32)p[13] << 8) | (u32)p[14]);
     e.n = (u8)n;
     for (i = 0; i < NET_COOP_OBJ_MAX; i++)
-        e.st[i] = (i < n) ? p[16 + i] : 0;
+        e.st[i] = (i < n && p[16 + i] <= 2) ? p[16 + i] : 0;   /* unknown status -> incomplete */
     if (e.reason > 2) {
         sysLogPrintf(LOG_WARNING, "NET: dropping MISSION_END with reason %u", (unsigned)e.reason);
         return;
