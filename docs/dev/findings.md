@@ -25703,6 +25703,15 @@ Implements D1075 (Rule-2 H7). Branch `feat/coop-r1`. Confidence: medium. Code is
 - Re-verified: the end run logs exactly one MISSION_END line per role.
 - The harness hex mask is now parsed by hand: the port include path's `stdlib.h` has no `strtoul` (implicit declaration).
 
+**v1 stage matrix (2026-10-22, `tools_pc/netplay_coop_v1matrix.sh`, feat/coop-r4 `5a9a9ddd`, exe md5 1139f6e4, <pc2>).**
+- Result: **11/11 PASS** across Dam 33, Facility 34, Runway 35, Surface 1 36, Bunker 1 9, Bunker 2 27, Archives 24, Control 23, Frigate 26, Jungle 37 and Caverns 39.
+- On every stage, both roles showed:
+  - the solo `U...` setup;
+  - 0 `GE_D85TEX` pool-full lines (the D1089 class) and 0 faults;
+  - MISSION_END sent and applied, and the report menu entered;
+  - a GE_QUITFRAME quit.
+- Coverage limit: the runs are idle (no walking). In-stage texture streaming is covered by construction, since the co-op pool is the max of the solo and MP rows.
+
 ## D1092: co-op mission picker on the Online page (D1072 C4 menu)
 
 - **Status:** built (online build links, no new warnings in touched files); env-path regression run clean; the menu rows themselves are not yet exercised. Confidence: medium-high on the wiring, untested on the UI.
