@@ -48,7 +48,8 @@ extern "C" {
  * The version byte rejects a mismatched peer at connect ("bad magic"). */
 /* R2 (D1078): version byte 0x05 -- NET_MOVE_ACK + NET_MSG_SNAP (0x04 = D1074 tile ordinals). */
 /* D1074: version byte 0x03 — the tile-ordinal fields on STATE / MOVE-POS and the RESPAWN_EVT pad field (0x02 = the D1073 STAGE_START mode/difficulty fields). */
-#define NET_MAGIC "GECQP01\x05"
+/* D1079: version byte 0x06 -- STAGE_START gains the stage RNG seed (+4 bytes). */
+#define NET_MAGIC "GECQP01\x06"
 #define NET_MAGIC_LEN 8
 #define NET_MSG_OVERHEAD 12   /* magic + kind + payloadLen */
 

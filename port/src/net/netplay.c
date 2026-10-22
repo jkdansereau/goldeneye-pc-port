@@ -40,6 +40,7 @@
 #include "net/nethash.h"    /* D1073: GE_NETHASH */
 #include "net/netchr.h"     /* R2 (D1078): guard snapshot hooks */
 
+#include "random.h"        /* D1079: randomGetNext / randomSetSeed (the stage RNG sync) */
 #include "front.h"         /* D1067: the MP start state (gamemode, selected_stage, ...) */
 #include "mpstages.h"      /* D1067: mpStagesTable (stage id -> table index) */
 #include "mpmenu.h"        /* D1070: mpCalculateAwards, g_gameOverFlag */
@@ -486,6 +487,30 @@ static s32   s_prevGameOver = 0;   /* the host's g_gameOverFlag, last frame */
 /* Client-side stage sync. */
 static u64   s_clientSyncId = 0;
 static int   s_clientHaveSync = 0;
+
+/* D1079: the client follows the host's stage. s_followPending: leave the
+ * current stage (bossSetLoadedStage(TITLE), the game's own exit) and, when
+ * s_followStage >= 0, launch that stage from the front end. The host re-sends
+ * STAGE_START about once a second as a beacon (same syncid); a client that
+ * missed the real announce, or is in a different stage, converges. */
+extern s32 g_MainStageNum;                  /* src/boss.c: >= 0 while a stage switch is queued */
+extern void bossSetLoadedStage(LEVELID stage);
+static int   s_followPending = 0;
+static s32   s_followStage = -1;
+static int   s_followExitIssued = 0;
+static int   s_followSettle = 0;
+static int   s_hostTitleBeacons = 0;        /* consecutive "host is in the front end" beacons */
+static u32   s_beaconFrame = 0;             /* host: frames since the last beacon */
+static int   s_hostEverAnnounced = 0;
+/* D1079 RNG sync: the host picks a seed when its stage load reaches
+ * bodiesReset (netCoopStageSeedRng, called from src/game/lv.c); it rides
+ * STAGE_START; the client applies it at the same point of its own load, so the
+ * random body/head choices of the setup guards match. 0 = none. */
+static u32   s_hostSeed = 0;       /* the seed the last/next announce carries */
+static int   s_hostSeedPending = 0;/* announced before this side's load ran: the load must use s_hostSeed */
+static u32   s_hostLoads = 0;      /* stage loads that reached the seed hook */
+static u32   s_hostLoadsAnnounced = 0;
+static u32   s_cliSeed = 0;
 
 /* GE_NETGATE_TIME=<frames> (host only, gate harness): shorten the host's
  * MP time limit at stage-live so the game's own timeout end (the
@@ -1070,6 +1095,16 @@ void netplayDeactivate(const char *why)
     s_matchEndSent = 0;
     s_prevGameOver = 0;
     s_clientHaveSync = 0;
+    s_clientSyncId = 0;
+    s_followPending = 0;
+    s_followStage = -1;
+    s_followExitIssued = 0;
+    s_hostTitleBeacons = 0;
+    s_hostEverAnnounced = 0;
+    s_hostSeed = 0;
+    s_hostSeedPending = 0;
+    s_hostLoads = s_hostLoadsAnnounced = 0;
+    s_cliSeed = 0;
     netCoopReset();
     inputNetSessionState(0);
     sysLogPrintf(LOG_WARNING,
@@ -1817,11 +1852,36 @@ static void npHostSendStageEnd(void)
         netplayPeerName(), (unsigned long long)s_stageSeq);
 }
 
+/* D1079: send STAGE_START for `stage` (the current announce's syncid, mode,
+ * difficulty and RNG seed). Returns 0 on success. */
+static int npHostSendStageStart(s32 stage)
+{
+    u8 buf[NET_MSG_OVERHEAD + NP_STAGE_START_PAYLOAD];
+    size_t m;
+
+    buf[NET_MSG_OVERHEAD] = (u8)(stage & 0xff);
+    npU64BEout(buf + NET_MSG_OVERHEAD + 1, s_stageSeq);
+    /* D1073: [mode u8][difficulty u8] -- 1 = campaign co-op */
+    buf[NET_MSG_OVERHEAD + 9] = (u8)(netCoopRequested() ? 1 : 0);
+    buf[NET_MSG_OVERHEAD + 10] = (u8)netCoopDifficulty();
+    /* D1079: [seed u32 BE] the stage RNG seed (0 = none) */
+    buf[NET_MSG_OVERHEAD + 11] = (u8)(s_hostSeed >> 24);
+    buf[NET_MSG_OVERHEAD + 12] = (u8)(s_hostSeed >> 16);
+    buf[NET_MSG_OVERHEAD + 13] = (u8)(s_hostSeed >> 8);
+    buf[NET_MSG_OVERHEAD + 14] = (u8)s_hostSeed;
+    m = netMsgEncode(buf, sizeof(buf), NET_MSG_STAGE_START,
+                     buf + NET_MSG_OVERHEAD, NP_STAGE_START_PAYLOAD);
+    if (m && netServerSendRaw(NET_CHANNEL_RELIABLE, buf, (u32)m) == 0)
+        return 0;
+    return -1;
+}
+
 /* Host, once per frame while in a stage: the gate-harness time-shorten,
  * the once-per-stage STAGE_START announce, and the end-edge broadcast.
  * The 0->nonzero edge of g_gameOverFlag is the authoritative end --
  * every end path (the timeout crossing, the kill limit, YOLT) runs
  * through mpCalculateAwards(), which sets the flag. */
+static void npClientFollowTick(void);
 static void npHostStageSync(void)
 {
     /* The title stage is not a match: during the boot transition
@@ -1831,6 +1891,15 @@ static void npHostStageSync(void)
      * "confirm" a stage it will be told to leave a moment later. */
     if (g_StageNum == LEVELID_TITLE) {
         s_prevGameOver = g_gameOverFlag;
+        /* D1079: the host left its stage (or is between two): the next stage
+         * gets a fresh announce even when it is the same id, and the client
+         * is told where the host is (a title beacon, stage 90). */
+        s_stageAnnounced = 0;
+        s_announcedStage = -1;
+        if (s_hostEverAnnounced && netServerPeerConnected() && ++s_beaconFrame >= 60) {
+            s_beaconFrame = 0;
+            npHostSendStageStart(LEVELID_TITLE);
+        }
         return;
     }
 
@@ -1854,31 +1923,35 @@ static void npHostStageSync(void)
 
     if (!s_stageAnnounced || g_StageNum != s_announcedStage) {
         if (netServerPeerConnected()) {
-            u8 buf[NET_MSG_OVERHEAD + NP_STAGE_START_PAYLOAD];
-            size_t m;
             s_stageSeq++;
+            /* D1079 RNG sync: the announce normally lands BEFORE this side's
+             * own stage load reaches the seed hook (the client starts loading
+             * on it), so pick the seed now and let the load use it; if the
+             * load already ran (a peer that joined mid-stage), send the seed
+             * it used. */
+            if (s_hostLoads == s_hostLoadsAnnounced) {
+                s_hostSeed = randomGetNext() | 1u;
+                s_hostSeedPending = 1;
+            }
+            s_hostLoadsAnnounced = s_hostLoads;
             s_announcedStage = g_StageNum;
             s_stageAnnounced = 1;
             s_matchEndSent = 0;
             s_prevGameOver = g_gameOverFlag;
-            buf[NET_MSG_OVERHEAD] = (u8)(g_StageNum & 0xff);
-            npU64BEout(buf + NET_MSG_OVERHEAD + 1, s_stageSeq);
-            /* D1073: [mode u8][difficulty u8] -- 1 = campaign co-op */
-            buf[NET_MSG_OVERHEAD + 9] = (u8)(netCoopRequested() ? 1 : 0);
-            buf[NET_MSG_OVERHEAD + 10] = (u8)netCoopDifficulty();
-            m = netMsgEncode(buf, sizeof(buf), NET_MSG_STAGE_START,
-                             buf + NET_MSG_OVERHEAD, NP_STAGE_START_PAYLOAD);
-            if (m && netServerSendRaw(NET_CHANNEL_RELIABLE, buf, (u32)m) == 0) {
-                sysLogPrintf(LOG_NOTE,
-                    "netplay: STAGE_START announced to '%s': stage %d "
-                    "(syncid %llu) mode %d diff %d", netplayPeerName(),
-                    (int)g_StageNum, (unsigned long long)s_stageSeq,
-                    netCoopRequested() ? 1 : 0, netCoopDifficulty());
-            } else {
+            s_beaconFrame = 0;
+            if (npHostSendStageStart(g_StageNum) != 0) {
                 sysLogPrintf(LOG_WARNING,
                     "netplay: STAGE_START could not be sent (peer gone?); "
                     "will retry next frame");
                 s_stageAnnounced = 0;
+            } else {
+                s_hostEverAnnounced = 1;
+                sysLogPrintf(LOG_NOTE,
+                    "netplay: STAGE_START announced to '%s': stage %d "
+                    "(syncid %llu) mode %d diff %d seed %08x", netplayPeerName(),
+                    (int)g_StageNum, (unsigned long long)s_stageSeq,
+                    netCoopRequested() ? 1 : 0, netCoopDifficulty(),
+                    (unsigned)s_hostSeed);
             }
             /* A peer that joins after the match already ended gets the
              * end immediately (it returns to title; the host stays on
@@ -1886,6 +1959,14 @@ static void npHostStageSync(void)
             if (g_gameOverFlag != 0)
                 npHostSendStageEnd();
         }
+    } else if (!s_matchEndSent && g_gameOverFlag == 0 && netServerPeerConnected() &&
+               ++s_beaconFrame >= 60) {
+        /* D1079 beacon: the same announce again (same syncid) about once a
+         * second, so a client that missed it, or sits in another stage,
+         * converges. Not while the match is over (the client is on its
+         * results screen and must not be pulled back into the stage). */
+        s_beaconFrame = 0;
+        (void)npHostSendStageStart(g_StageNum);
     }
 
     if (s_stageAnnounced && !s_matchEndSent &&
@@ -1896,12 +1977,84 @@ static void npHostStageSync(void)
     s_prevGameOver = g_gameOverFlag;
 }
 
-/* Client: the host announced the stage it runs. v1 loads the stage on
- * both sides (the operator / harness does), so the verification is a
- * logged check, not a corrective load. */
+/* D1079: runs every frame on a client session. Executes the follow: the
+ * game's own stage exit (bossSetLoadedStage(LEVELID_TITLE) only queues the
+ * switch; the boss loop performs it at its own safe point), then, settled at
+ * the front end, the same launch path the first stage load used. */
+static void npClientFollowTick(void)
+{
+    if (!s_followPending) {
+        s_followExitIssued = 0;
+        s_followSettle = 0;
+        return;
+    }
+    if (g_StageNum != LEVELID_TITLE) {
+        if (g_MainStageNum < 0 && !s_followExitIssued) {
+            s_followExitIssued = 1;
+            sysLogPrintf(LOG_NOTE,
+                "netplay: leaving stage %d (bossSetLoadedStage(TITLE)) to follow the host",
+                (int)g_StageNum);
+            bossSetLoadedStage(LEVELID_TITLE);
+        }
+        s_followSettle = 0;
+        return;
+    }
+    /* at the front end */
+    s_followExitIssued = 0;
+    if (s_followStage < 0) {
+        s_followPending = 0;
+        return;
+    }
+    if (g_MainStageNum >= 0 || current_menu == NP_MENU_RUN_STAGE) {
+        s_followSettle = 0;
+        return;
+    }
+    if (++s_followSettle < 90)   /* ~1.5 s: let the front end finish its own init */
+        return;
+    sysLogPrintf(LOG_NOTE,
+        "netplay: following the host into stage %d", (int)s_followStage);
+    (void)netplayLaunchMpStage(s_followStage);
+    s_followPending = 0;
+    s_followStage = -1;
+    s_followSettle = 0;
+}
+
+/* D1079 (called from src/game/lv.c right before bodiesReset, GE_ONLINE only):
+ * the stage RNG sync. Host: pick a seed from its own stream and re-seed with
+ * it (announced in STAGE_START). Client: apply the host's seed. Inert unless a
+ * co-op session is live. */
+void netCoopStageSeedRng(s32 stage)
+{
+    if (!s_active || !netCoopRequested() || stage == LEVELID_TITLE)
+        return;   /* the front end's own load must not eat the seed */
+    if (s_role == NP_ROLE_HOST) {
+        s_hostLoads++;
+        if (!s_hostSeedPending)
+            s_hostSeed = randomGetNext() | 1u;   /* no announce yet: announced after the load */
+        s_hostSeedPending = 0;
+        randomSetSeed(s_hostSeed);
+        sysLogPrintf(LOG_NOTE, "netplay: stage RNG seeded %08x (host)", (unsigned)s_hostSeed);
+    } else {
+        if (s_cliSeed != 0) {
+            randomSetSeed(s_cliSeed);
+            sysLogPrintf(LOG_NOTE, "netplay: stage RNG seeded %08x (from the host)",
+                         (unsigned)s_cliSeed);
+            s_cliSeed = 0;
+        } else {
+            sysLogPrintf(LOG_WARNING,
+                "netplay: no host RNG seed for this stage load (setup guards may differ in body/head)");
+        }
+    }
+}
+
+/* Client: the host announced the stage it runs (and re-sends the same
+ * announce about once a second as a beacon, D1079). */
 void netplayClientOnStageStart(const u8 *payload, u16 payloadLen)
 {
     s32 stageId;
+    u64 syncId, prevSync;
+    int isBeacon;
+    int inRealStage;
 
     if (!s_active || s_role != NP_ROLE_CLIENT)
         return;
@@ -1912,8 +2065,7 @@ void netplayClientOnStageStart(const u8 *payload, u16 payloadLen)
         return;
     }
     stageId = (s32)payload[0];
-    s_clientSyncId = npU64BEin(payload + 1);
-    s_clientHaveSync = 1;
+    syncId = npU64BEin(payload + 1);
     /* D1073: the mode + difficulty precede any stage load on this side. */
     if (payload[9] > 1 || payload[10] > 3) {
         sysLogPrintf(LOG_NOTE,
@@ -1922,13 +2074,68 @@ void netplayClientOnStageStart(const u8 *payload, u16 payloadLen)
         s_clientHaveSync = 0;
         return;
     }
-    if (npInStage() && g_StageNum != LEVELID_TITLE &&
-        (payload[9] != 0) != (netCoopRequested() != 0))
+    /* D1079: the same announce again = the host's ~1 Hz beacon. */
+    isBeacon = (s_clientHaveSync && syncId == s_clientSyncId);
+    inRealStage = npInStage() && g_StageNum != LEVELID_TITLE;
+
+    if (isBeacon) {
+        /* Converge without re-running the announce side effects. */
+        if (stageId == LEVELID_TITLE) {
+            /* The host is in the front end. Leave our stage once it has
+             * said so a few beacons in a row (the host's own stage swap
+             * passes through the title for a moment). */
+            if (inRealStage && !s_endApplied && g_gameOverFlag == 0 &&
+                ++s_hostTitleBeacons >= 3 && !s_followPending) {
+                sysLogPrintf(LOG_NOTE,
+                    "netplay: the host returned to the front end -- leaving stage %d",
+                    (int)g_StageNum);
+                s_followPending = 1;
+                s_followStage = -1;
+            }
+        } else {
+            s_hostTitleBeacons = 0;
+            if (inRealStage && stageId != g_StageNum && !s_followPending) {
+                sysLogPrintf(LOG_NOTE,
+                    "netplay: beacon: the host is in stage %d, this side in %d -- following",
+                    (int)stageId, (int)g_StageNum);
+                s_followPending = 1;
+                s_followStage = stageId;
+            }
+        }
+        return;
+    }
+
+    if (stageId == LEVELID_TITLE) {
+        /* a title announce only ever rides the beacon of an earlier announce;
+         * a first one (client joined while the host sits in the front end)
+         * has nothing to load */
+        return;
+    }
+    prevSync = s_clientSyncId;
+    s_clientSyncId = syncId;
+    s_clientHaveSync = 1;
+    s_hostTitleBeacons = 0;
+    s_cliSeed = ((u32)payload[11] << 24) | ((u32)payload[12] << 16) |
+                ((u32)payload[13] << 8) | (u32)payload[14];
+    netCoopClientSet((int)payload[9], (int)payload[10]);
+    if (inRealStage && (stageId != g_StageNum ||
+                        (prevSync != 0 && prevSync != syncId && !s_endApplied))) {
+        /* D1079: the host moved on (next stage, a different one than we
+         * were launched into, or a restart of the same stage = a new
+         * syncid after an earlier one): leave ours the game's own way, then
+         * load the host's. */
+        sysLogPrintf(LOG_NOTE,
+            "netplay: STAGE_START stage %d != this side's stage %d -- leaving it "
+            "and following the host", (int)stageId, (int)g_StageNum);
+        s_followPending = 1;
+        s_followStage = stageId;
+        return;
+    }
+    if (inRealStage && (payload[9] != 0) != (netCoopRequested() != 0))
         sysLogPrintf(LOG_WARNING,
             "netplay: STAGE_START mode %u differs from this side's loaded "
             "stage (mode %d); the mode applies from the next stage load",
             (unsigned)payload[9], netCoopRequested() ? 1 : 0);
-    netCoopClientSet((int)payload[9], (int)payload[10]);
     if (g_StageNum == LEVELID_TITLE && current_menu != NP_MENU_RUN_STAGE) {
         /* D1067: at the front end (the UI-started session): follow the
          * host into its MP stage through the front end's own start path. */
@@ -1937,17 +2144,14 @@ void netplayClientOnStageStart(const u8 *payload, u16 payloadLen)
         (void)netplayLaunchMpStage(stageId);
         return;
     }
-    if (!npInStage()) {
-        sysLogPrintf(LOG_WARNING,
-            "netplay: the host is running stage %d but this side is not in "
-            "a stage — could not follow it", (int)stageId);
-        return;
-    }
-    if (stageId != g_StageNum) {
-        sysLogPrintf(LOG_WARNING,
-            "netplay: STAGE_START stage %d != this side's stage %d — v1 "
-            "requires the same stage on both sides (load stage %d)",
-            (int)stageId, (int)g_StageNum, (int)stageId);
+    if (!inRealStage) {
+        /* loading (menu RUN_STAGE) or a stage switch in flight: follow once
+         * we are settled at the front end */
+        sysLogPrintf(LOG_NOTE,
+            "netplay: the host is running stage %d; this side is switching stages "
+            "-- will follow", (int)stageId);
+        s_followPending = 1;
+        s_followStage = stageId;
         return;
     }
     sysLogPrintf(LOG_NOTE,
@@ -4007,10 +4211,14 @@ void netplayFrameHook(void)
             npKillTestTick();
             npRespTestTick();
         }
+    } else if (s_active && s_role == NP_ROLE_HOST && g_StageNum == LEVELID_TITLE) {
+        npHostStageSync();   /* D1079: the title beacon (the host is in the front-end menus) */
     } else if (s_active && s_role == NP_ROLE_CLIENT && npInStage()) {
         g_MpTime = 0;
         g_MpPoint = 0;
     }
+    if (s_active && s_role == NP_ROLE_CLIENT)
+        npClientFollowTick();   /* D1079: leave/load to follow the host's stage */
     /* D1072 H3 (port-side route, no src/game fence): a campaign has no MP
      * time/kill limit. lvlManageMpGame's time block, "one minute left" and
      * kill-limit end all key on g_MpTime > 0 / g_MpPoint > 0, which the stage

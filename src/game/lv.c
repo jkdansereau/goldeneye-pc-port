@@ -613,6 +613,9 @@ void lvlStageLoad(s32 stage)
     reinit_between_menus();
     init_sound_effects_registers();
     init_guards();
+#ifdef GE_ONLINE
+    { extern void netCoopStageSeedRng(s32 stage); netCoopStageSeedRng(stage); } /* D1079: co-op stage RNG sync (inert off a live co-op session) */
+#endif
     bodiesReset(stage);
     proplvreset2(stage);
 #ifdef PORT
