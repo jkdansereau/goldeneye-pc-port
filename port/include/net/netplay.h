@@ -134,6 +134,9 @@ extern "C" {
  * (port/include/net/netent.h wire) per message; the client acks the newest
  * snapshot seq it applied on its MOVE (NET_MOVE_ACK). */
 #define NET_MSG_SNAP 18      /* S->C unreliable ch1 */
+/* R4 (D1091): co-op objectives + mission end (port/include/net/coopmode.h has the layouts). */
+#define NET_MSG_COOP_OBJ 19     /* S->C reliable ch0: [n u8][status u8 x n] */
+#define NET_MSG_MISSION_END 20  /* S->C reliable ch0: [syncid u64][reason u8][kia u8][aborted u8][timer s32][n u8][status u8 x n] */
 
 #define NP_SCORES_PER_PLAYER 30
 #define NP_SCORES_REFRESH 180
@@ -232,6 +235,8 @@ int  netplayActive(void);
  * server's STATE is the only source of the client's health/death. */
 int  netplayClientSuppressLocalDamage(void);
 int  netplayIsHost(void);
+/* R4 (D1091): the current stage announce's syncid (host). */
+u64  netplayStageSyncId(void);
 
 /* Session teardown (disconnect detection runs this mid-game from the
  * frame tick; a mid-stage disconnect keeps the local game running with

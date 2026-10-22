@@ -89,6 +89,51 @@ void netCoopProbeDmg(const void *chr, f32 amt, int phase);
 /* D1082: Net.CoopFriendlyFire (default 0). 1 = drop this player->player hit. */
 int  netCoopFriendlyFireBlocked(int shooter, int target, float amt);
 
+
+/* ---- D1091 / R4 (C4): co-op objectives + mission end + the solo report ----
+ * (D1072 H6). Host statuses are authoritative: the client runs no AI, so its
+ * own get_status_of_objective() recompute is wrong. NET_MSG_COOP_OBJ carries
+ * [n u8][status u8 x n]; NET_MSG_MISSION_END carries
+ * [syncid u64][reason u8 0 complete/1 failed/2 aborted][kia u8][aborted u8]
+ * [timer s32][n u8][status u8 x n] (all big-endian). */
+#define NET_COOP_OBJ_MAX 10
+
+typedef struct NetCoopEnd {
+    u64 syncid;
+    u8  reason, kia, aborted;
+    s32 timer;
+    u8  n;
+    u8  st[NET_COOP_OBJ_MAX];
+} NetCoopEnd;
+
+/* src/game/objective_status.c hook: nonzero = *st is the status to return. */
+int  netCoopObjectiveOverride(s32 objectiveNum, s32 *st);
+/* Per frame, game thread. inStage = a stage (not the title) is running. */
+void netCoopMissionFrame(int isHost, int inStage);
+/* Net poll thread: store only; never touch game state. */
+void netCoopObjOnMsg(const u8 *payload, u16 payloadLen);
+void netCoopMissionEndOnMsg(const u8 *payload, u16 payloadLen);
+/* Game thread: 1 once when a MISSION_END is waiting (copied to *e). */
+int  netCoopMissionEndTake(NetCoopEnd *e);
+/* Game thread: apply a taken MISSION_END (flags, timer, frozen statuses). */
+void netCoopMissionEndApply(const NetCoopEnd *e);
+/* Host: freeze the statuses, send MISSION_END (reason 0/1/2, -1 = derive from
+ * objectiveIsAllComplete), set the report flag. Idempotent per stage. */
+void netCoopMissionEndHost(int reason);
+/* The co-op solo-report state (front.c router/exits). */
+/* front.c: the post-stage menu is chosen when the stage is QUEUED (the router at
+ * MENU_RUN_STAGE sets menu_update; init_menus_or_reset keeps it across the
+ * stage). netCoopReportRoute() = this launch is a co-op campaign stage: the
+ * router sends it to the solo report (MENU_MISSION_FAILED). */
+int  netCoopReportRoute(void);
+/* init_menu0C (post-stage): resolve briefingpage from selected_stage and mark
+ * the report shown. 0 = not a routed co-op report (retail path). */
+int  netCoopReportEnter(void);
+/* 1 while the co-op report is showing (front.c exits, stats screen). */
+int  netCoopReportActive(void);
+int  netCoopReportExit(void);    /* 1 = was a co-op report; flags cleared */
+void netCoopReportClear(void);
+
 #ifdef __cplusplus
 }
 #endif

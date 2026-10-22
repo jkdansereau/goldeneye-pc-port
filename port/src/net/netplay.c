@@ -1078,6 +1078,12 @@ int netplayActive(void)
     return s_active;
 }
 
+/* R4 (D1091): the host's current stage announce syncid (MISSION_END carries it). */
+u64 netplayStageSyncId(void)
+{
+    return s_stageSeq;
+}
+
 int netplayIsHost(void)
 {
     return s_active && s_role == NP_ROLE_HOST;
@@ -2212,6 +2218,35 @@ void netplayClientOnStageEnd(const u8 *payload, u16 payloadLen)
                          * the net poll (client hang, 2026-10-21 first run) */
 }
 
+/* R4 (D1091): the client applies the host's MISSION_END on the game thread
+ * (the poll thread only stored it). Sets the end-state globals + the frozen
+ * statuses, marks the end applied (so the title-beacon follow does not exit a
+ * second time) and leaves the stage the same way npClientFollowTick does; the
+ * front-end router then enters the solo report. The beacon follow remains the
+ * fallback when no MISSION_END arrives. */
+static void npCoopMissionEndTick(void)
+{
+    NetCoopEnd e;
+
+    if (s_role != NP_ROLE_CLIENT || !netCoopMissionEndTake(&e))
+        return;
+    if (!npInStage() || g_StageNum == LEVELID_TITLE || !netCoopActive()) {
+        sysLogPrintf(LOG_NOTE,
+            "netcoop: MISSION_END while not in a co-op stage; ignored (the beacon follow handles the exit)");
+        return;
+    }
+    if (s_clientHaveSync && e.syncid != s_clientSyncId) {
+        sysLogPrintf(LOG_WARNING,
+            "netcoop: MISSION_END syncid %llu != the announced %llu; ignored",
+            (unsigned long long)e.syncid, (unsigned long long)s_clientSyncId);
+        return;
+    }
+    netCoopMissionEndApply(&e);
+    s_endApplied = 1;
+    s_followPending = 1;
+    s_followStage = -1;
+}
+
 /* src/game/lv.c lvlManageMpGame (inert GE_ONLINE hook arm, top of the
  * function = the context the host's own limit/Exit paths call
  * mpCalculateAwards from). */
@@ -2265,6 +2300,7 @@ s32 netplayClientStartLocked(s32 isRunStage)
 int netplayLaunchMpStage(s32 stageId)
 {
     int rc;
+    netCoopReportClear();   /* R4 (D1091): a new stage supersedes the co-op report */
     s_ownLaunch = 1;
     rc = netplayLaunchMpStageInner(stageId);
     s_ownLaunch = 0;
@@ -4285,6 +4321,11 @@ void netplayFrameHook(void)
     if (s_demoOn && npInStage() && (s_active || s_endTest))
         npDemoTick();
 
+    if (s_active) {
+        /* R4 (D1091): objective statuses (host send / client reset) + the client's MISSION_END */
+        netCoopMissionFrame(s_role == NP_ROLE_HOST, npInStage() && g_StageNum != LEVELID_TITLE);
+        npCoopMissionEndTick();
+    }
     if (s_active) {
         if (npInStage() && g_StageNum != LEVELID_TITLE)
             netCoopDoorFrame(s_role == NP_ROLE_HOST);   /* D1076 (R1): door diff/keyframe/probe */

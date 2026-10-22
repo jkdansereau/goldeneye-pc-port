@@ -13,6 +13,7 @@
 #include "platform.h"
 #include "system.h"
 #include "config.h"
+#include "net/net.h"
 #include "net/netplay.h"
 #include "net/coopmode.h"
 #include "net/coopai.h"
@@ -25,7 +26,9 @@
 #include "bondconstants.h" /* LEVELID_TITLE */
 #include "bondview.h"      /* struct player: health, armour (GE_NETCOOPDMG) */
 #include "lv.h"            /* g_ClockTimer, g_GlobalTimerDelta */
-#include "boss.h"          /* struct memallocstring (D1089) */
+#include "boss.h"          /* struct memallocstring (D1089); bossReturnTitleStage (D1091) */
+#include "objective_status.h" /* get_status_of_objective (D1091) */
+#include "chraction.h"     /* chrSetStageFlags (GE_NETCOOPOBJTEST, D1091) */
 
 extern s32 g_StageNum;
 extern f32 g_AiDamageModifier;
@@ -81,6 +84,7 @@ void netCoopReset(void)
     s_hostStage = -1;
     s_difficulty = 0;
     s_hostInit = 0;     /* the next host start re-reads the env */
+    netCoopReportClear();   /* D1091 */
 }
 
 int netCoopRequested(void)  { return s_requested; }
@@ -199,6 +203,363 @@ int netCoopSimOwnerFrame(void)
 int netCoopAnimPass(void)
 {
     return get_player_position_in_shuffled(get_cur_playernum()) == 0;
+}
+
+/* ---- D1091 / R4 (C4): objectives replication, MISSION_END, the report ----
+ * See net/coopmode.h. State is port-allocated. The client handlers run on the
+ * net poll thread and only store; every game-state touch is on the game
+ * thread (netCoopMissionFrame / netCoopMissionEndTake+Apply, from netplay's
+ * per-frame hook). */
+
+extern s32 mission_timer;   /* bondview2.c */
+
+#define CO_HEARTBEAT 120    /* frames: a lost/early first OBJ is re-sent */
+#define CO_PERIOD 15
+
+static volatile int s_cliObjHave = 0;
+static volatile int s_cliObjN = 0;
+static volatile u8  s_cliObj[NET_COOP_OBJ_MAX];
+
+static int s_hostObjN = -1;                 /* last sent (-1 = none yet this stage) */
+static u8  s_hostObj[NET_COOP_OBJ_MAX];
+static u32 s_hostObjFrame = 0;
+static u32 s_hostObjSince = 0;
+
+static int s_ovBypass = 0;                  /* the host's own recompute bypasses the override */
+static int s_reportPending = 0;
+static int s_frozenN = 0;
+static u8  s_frozen[NET_COOP_OBJ_MAX];
+
+static volatile int s_endHave = 0;
+static NetCoopEnd   s_endMsg;
+static int s_coWasIn = 0;
+static int s_reportSentStage = 0;           /* host: MISSION_END already sent for this stage */
+
+static const char *coFmt(char *out, size_t sz, const u8 *st, int n)
+{
+    int i;
+    size_t len = 0;
+    out[0] = 0;
+    for (i = 0; i < n && len + 4 < sz; i++)
+        len += (size_t)snprintf(out + len, sz - len, "%s%d", i ? "," : "", (int)st[i]);
+    return out;
+}
+
+static int coCount(void)
+{
+    s32 n = objectiveGetCount();
+    if (n < 0) n = 0;
+    if (n > NET_COOP_OBJ_MAX) n = NET_COOP_OBJ_MAX;
+    return (int)n;
+}
+
+/* Live statuses from the game's own recompute (override bypassed). */
+static int coLive(u8 *st)
+{
+    int i, n = coCount();
+    s_ovBypass = 1;
+    for (i = 0; i < n; i++)
+        st[i] = (u8)get_status_of_objective(i);
+    s_ovBypass = 0;
+    return n;
+}
+
+int netCoopObjectiveOverride(s32 i, s32 *st)
+{
+    if (s_ovBypass || i < 0 || i >= NET_COOP_OBJ_MAX)
+        return 0;
+    if (s_reportPending) {
+        *st = (i < s_frozenN) ? (s32)s_frozen[i] : 0;
+        return 1;
+    }
+    if (netCoopActive() && !netplayIsHost()) {
+        *st = (s_cliObjHave && i < s_cliObjN) ? (s32)s_cliObj[i] : 0;
+        return 1;
+    }
+    return 0;
+}
+
+void netCoopObjOnMsg(const u8 *p, u16 len)
+{
+    int n, i;
+    if (len < 1 || (n = p[0]) > NET_COOP_OBJ_MAX || len != (u16)(1 + n)) {
+        sysLogPrintf(LOG_WARNING, "NET: dropping COOP_OBJ with a %u-byte payload", (unsigned)len);
+        return;
+    }
+    for (i = 0; i < n; i++)
+        s_cliObj[i] = p[1 + i];
+    s_cliObjN = n;
+    s_cliObjHave = 1;
+    if (netCoopActive()) {
+        char b[64];
+        u8 tmp[NET_COOP_OBJ_MAX];
+        memcpy(tmp, p + 1, (size_t)n);
+        sysLogPrintf(LOG_NOTE, "netcoop: OBJ apply n=%d [%s]", n, coFmt(b, sizeof(b), tmp, n));
+    }
+}
+
+static void coPut32(u8 *p, s32 v)
+{
+    p[0] = (u8)((u32)v >> 24); p[1] = (u8)((u32)v >> 16); p[2] = (u8)((u32)v >> 8); p[3] = (u8)v;
+}
+
+void netCoopMissionEndOnMsg(const u8 *p, u16 len)
+{
+    NetCoopEnd e;
+    int i, n;
+
+    if (len < 16 || (n = p[15]) > NET_COOP_OBJ_MAX || len != (u16)(16 + n)) {
+        sysLogPrintf(LOG_WARNING, "NET: dropping MISSION_END with a %u-byte payload", (unsigned)len);
+        return;
+    }
+    e.syncid = 0;
+    for (i = 0; i < 8; i++)
+        e.syncid = (e.syncid << 8) | p[i];
+    e.reason = p[8];
+    e.kia = p[9];
+    e.aborted = p[10];
+    e.timer = (s32)(((u32)p[11] << 24) | ((u32)p[12] << 16) | ((u32)p[13] << 8) | (u32)p[14]);
+    e.n = (u8)n;
+    for (i = 0; i < NET_COOP_OBJ_MAX; i++)
+        e.st[i] = (i < n) ? p[16 + i] : 0;
+    if (e.reason > 2) {
+        sysLogPrintf(LOG_WARNING, "NET: dropping MISSION_END with reason %u", (unsigned)e.reason);
+        return;
+    }
+    s_endMsg = e;
+    s_endHave = 1;   /* last: the game thread reads s_endMsg after seeing this */
+}
+
+int netCoopMissionEndTake(NetCoopEnd *e)
+{
+    if (!s_endHave)
+        return 0;
+    *e = s_endMsg;
+    s_endHave = 0;
+    return 1;
+}
+
+static void coFreeze(const u8 *st, int n)
+{
+    int i;
+    for (i = 0; i < NET_COOP_OBJ_MAX; i++)
+        s_frozen[i] = (i < n) ? st[i] : 0;
+    s_frozenN = n;
+    s_reportPending = 1;
+}
+
+void netCoopMissionEndApply(const NetCoopEnd *e)
+{
+    char b[64];
+    mission_failed_or_aborted = (e->reason == 2 || e->aborted) ? TRUE : FALSE;
+    g_isBondKIA = e->kia ? TRUE : FALSE;
+    mission_timer = e->timer;
+    coFreeze(e->st, e->n);
+    sysLogPrintf(LOG_NOTE,
+        "netcoop: MISSION_END apply reason=%d kia=%d aborted=%d timer=%d [%s]",
+        (int)e->reason, (int)e->kia, (int)e->aborted, (int)e->timer, coFmt(b, sizeof(b), e->st, e->n));
+}
+
+void netCoopMissionEndHost(int reason)
+{
+    u8 st[NET_COOP_OBJ_MAX];
+    u8 buf[NET_MSG_OVERHEAD + 16 + NET_COOP_OBJ_MAX];
+    u8 *pl = buf + NET_MSG_OVERHEAD;
+    char b[64];
+    u64 sid;
+    int n, i;
+    size_t m;
+
+    if (!netCoopActive() || !netplayIsHost() || s_reportSentStage)
+        return;
+    s_reportSentStage = 1;
+    n = coLive(st);
+    if (reason < 0) {
+        s_ovBypass = 1;
+        reason = objectiveIsAllComplete() ? 0 : 1;
+        s_ovBypass = 0;
+    }
+    if (reason == 2)
+        mission_failed_or_aborted = TRUE;
+    coFreeze(st, n);
+    sid = netplayStageSyncId();
+    for (i = 0; i < 8; i++)
+        pl[i] = (u8)(sid >> (56 - 8 * i));
+    pl[8] = (u8)reason;
+    pl[9] = (u8)(g_isBondKIA ? 1 : 0);
+    pl[10] = (u8)(mission_failed_or_aborted ? 1 : 0);
+    coPut32(pl + 11, mission_timer);
+    pl[15] = (u8)n;
+    for (i = 0; i < n; i++)
+        pl[16 + i] = st[i];
+    sysLogPrintf(LOG_NOTE,
+        "netcoop: MISSION_END send reason=%d kia=%d aborted=%d timer=%d [%s]",
+        reason, (int)pl[9], (int)pl[10], (int)mission_timer, coFmt(b, sizeof(b), st, n));
+    if (!netServerPeerConnected())
+        return;
+    m = netMsgEncode(buf, sizeof(buf), NET_MSG_MISSION_END, pl, (u16)(16 + n));
+    if (!m || netServerSendRaw(NET_CHANNEL_RELIABLE, buf, (u32)m) != 0)
+        sysLogPrintf(LOG_WARNING, "netcoop: MISSION_END could not be sent (the client follows the host's title beacons)");
+}
+
+static void coHostObjSend(const u8 *st, int n, int quiet)
+{
+    u8 buf[NET_MSG_OVERHEAD + 1 + NET_COOP_OBJ_MAX];
+    u8 *pl = buf + NET_MSG_OVERHEAD;
+    char b[64];
+    int i;
+    size_t m;
+
+    pl[0] = (u8)n;
+    for (i = 0; i < n; i++)
+        pl[1 + i] = st[i];
+    m = netMsgEncode(buf, sizeof(buf), NET_MSG_COOP_OBJ, pl, (u16)(1 + n));
+    if (!quiet)
+        sysLogPrintf(LOG_NOTE, "netcoop: OBJ send n=%d [%s]", n, coFmt(b, sizeof(b), st, n));
+    if (m)
+        (void)netServerSendRaw(NET_CHANNEL_RELIABLE, buf, (u32)m);
+}
+
+void netCoopMissionFrame(int isHost, int inStage)
+{
+    u8 st[NET_COOP_OBJ_MAX];
+    int n, changed;
+
+    if (!inStage) {
+        if (s_coWasIn) {
+            /* stage left: forget this stage's replicated statuses */
+            s_cliObjHave = 0;
+            s_cliObjN = 0;
+            s_hostObjN = -1;
+            s_hostObjFrame = 0;
+            s_hostObjSince = 0;
+            s_reportSentStage = 0;
+        }
+        s_coWasIn = 0;
+        return;
+    }
+    s_coWasIn = 1;
+    if (!isHost || !netCoopActive() || s_reportPending || !netServerPeerConnected())
+        return;
+    if (s_hostObjFrame++ % CO_PERIOD != 0)
+        return;
+    n = coLive(st);
+    s_hostObjSince += CO_PERIOD;
+    changed = (s_hostObjN != n) || memcmp(s_hostObj, st, (size_t)n) != 0;
+    if (changed) {
+        coHostObjSend(st, n, 0);   /* the first send after a stage start is "changed" (N = -1) */
+    } else if (s_hostObjSince >= CO_HEARTBEAT) {
+        coHostObjSend(st, n, 1);   /* heartbeat: a client that was still loading catches up */
+    } else {
+        return;
+    }
+    memcpy(s_hostObj, st, (size_t)n);
+    s_hostObjN = n;
+    s_hostObjSince = 0;
+}
+
+static int s_reportRouted = 0;   /* the router sent this stage's end to the report */
+static int s_reportShown = 0;    /* the report menu is up */
+
+void netCoopReportClear(void)
+{
+    s_reportPending = 0;
+    s_reportRouted = 0;
+    s_reportShown = 0;
+    s_frozenN = 0;
+}
+
+int netCoopReportRoute(void)
+{
+    if (!netCoopRequested() || !netplayActive() || !netCoopStageIsCampaign(selected_stage))
+        return 0;
+    s_reportRouted = 1;
+    return 1;
+}
+
+int netCoopReportActive(void) { return s_reportShown; }
+
+int netCoopReportEnter(void)
+{
+    int i, first = -1;
+    if (!s_reportRouted)
+        return 0;
+    s_reportRouted = 0;
+    for (i = 0; mission_folder_setup_entries[i].folder_text_preset; i++) {
+        if (first < 0 && mission_folder_setup_entries[i].stage_id >= 0)
+            first = i;
+        if (mission_folder_setup_entries[i].stage_id == selected_stage) {
+            first = i;
+            break;
+        }
+    }
+    if (first < 0 || mission_folder_setup_entries[first].stage_id != selected_stage)
+        sysLogPrintf(LOG_WARNING,
+            "netcoop: report menu: no briefing entry for stage %d; using entry %d",
+            (int)selected_stage, first);
+    if (first < 0)
+        first = 0;
+    briefingpage = first;
+    s_reportShown = 1;
+    sysLogPrintf(LOG_NOTE, "netcoop: report menu briefingpage=%d stage=%d frozen=%d",
+                 (int)briefingpage, (int)selected_stage, s_reportPending);
+    return 1;
+}
+
+int netCoopReportExit(void)
+{
+    if (!s_reportShown)
+        return 0;
+    netCoopReportClear();
+    /* briefingpage stays: the report's own constructor may still run once this
+     * frame (menu changes are deferred); every stage launch sets it to -1. */
+    sysLogPrintf(LOG_NOTE, "netcoop: report exit -> MP options");
+    return 1;
+}
+
+/* GE_NETCOOPOBJTEST=<frame>:<hexmask>  host: chrSetStageFlags(NULL, mask)
+ * GE_NETCOOPENDTEST=<frame>[:abort]    host: bossReturnTitleStage() / abort path
+ * Both fire once, on the s_probeFrame counter (netCoopProbeFrame). */
+static void coHarnessTick(void)
+{
+    static int init = 0, objOn = 0, endOn = 0, endAbort = 0;
+    static u32 objFrame, endFrame;
+    static s32 objMask;
+
+    if (!init) {
+        const char *o = getenv("GE_NETCOOPOBJTEST"), *e = getenv("GE_NETCOOPENDTEST");
+        init = 1;
+        if (o && *o && strchr(o, ':')) {
+            objFrame = (u32)atoi(o);
+            objMask = (s32)strtoul(strchr(o, ':') + 1, NULL, 16);
+            objOn = 1;
+        }
+        if (e && *e) {
+            endFrame = (u32)atoi(e);
+            endAbort = strstr(e, ":abort") != NULL;
+            endOn = 1;
+        }
+    }
+    if (!netplayIsHost())
+        return;
+    if (objOn && s_probeFrame == objFrame) {
+        objOn = 0;
+        sysLogPrintf(LOG_NOTE, "netcoop: harness OBJTEST f=%u chrSetStageFlags(NULL, 0x%x)",
+                     (unsigned)s_probeFrame, (unsigned)objMask);
+        chrSetStageFlags(NULL, objMask);
+    }
+    if (endOn && s_probeFrame == endFrame) {
+        endOn = 0;
+        sysLogPrintf(LOG_NOTE, "netcoop: harness ENDTEST f=%u %s", (unsigned)s_probeFrame,
+                     endAbort ? "abort" : "bossReturnTitleStage");
+        if (endAbort) {
+            netCoopMissionEndHost(2);
+            mission_failed_or_aborted = TRUE;
+            bossRunTitleStage();
+        } else {
+            bossReturnTitleStage();
+        }
+    }
 }
 
 /* ---- GE_NETCOOPPROBE ------------------------------------------------ */
@@ -530,6 +891,7 @@ void netCoopProbeFrame(void)
     if (netCoopDmgProbeOn())
         dmgFrameEnd();
     guardKillTick();
+    coHarnessTick();     /* D1091: GE_NETCOOPOBJTEST / GE_NETCOOPENDTEST */
     s_probeFrame++;
     s_probeAi = 0;
     s_probeBgAi = 0;

@@ -29,6 +29,7 @@
 #include "net/netplay.h"   /* D1056: the P1 payload handlers (MOVE/STATE) */
 #include "net/sha256.h"
 #include "net/coopdoor.h"   /* D1076 (R1): the door wire handlers */
+#include "net/coopmode.h"   /* D1091 (R4): COOP_OBJ / MISSION_END handlers */
 #include "net/netchr.h"     /* R2 (D1078): the guard snapshot handler */
 #include "enet/enet.h"
 
@@ -369,6 +370,8 @@ static void netServerHandleReceive(ENetPeer *peer, const u8 *data, size_t n)
     case NET_MSG_DOOR_EVT:
     case NET_MSG_DOOR_KEY:
     case NET_MSG_SNAP:
+    case NET_MSG_COOP_OBJ:
+    case NET_MSG_MISSION_END:
         sysLogPrintf(LOG_WARNING,
             "NET: dropping client->server kind %u (server-only message)",
             (unsigned)kind);
@@ -555,6 +558,14 @@ static void netClientHandleReceive(ENetPacket *pkt)
 
     case NET_MSG_SNAP:
         netChrOnSnap(payload, payloadLen);   /* R2 (D1078): one netent part */
+        break;
+
+    case NET_MSG_COOP_OBJ:
+        netCoopObjOnMsg(payload, payloadLen);   /* R4 (D1091): host objective statuses (stores only) */
+        break;
+
+    case NET_MSG_MISSION_END:
+        netCoopMissionEndOnMsg(payload, payloadLen);   /* R4 (D1091): stores; the game thread applies */
         break;
 
     case NET_MSG_NAME_HOST:

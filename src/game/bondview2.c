@@ -9496,7 +9496,13 @@ Gfx *maybe_mp_interface(Gfx *gdl)
         }
     }
 
+#ifdef GE_ONLINE
+    /* D1072 H6 / D1091: a co-op solo-stage session (2P) also refreshes the
+     * objective cache + HUD text (from the host's statuses on the client) */
+    if (getPlayerCount() == 1 || netCoopSoloSetup())
+#else
     if (getPlayerCount() == 1)
+#endif
     {
         display_objective_status_text_on_status_change();
     }
@@ -9744,6 +9750,10 @@ void bondviewKillCurrentPlayer(void)
             trigger_solo_watch_menu(1);
         }
 
+#ifdef GE_ONLINE
+        /* D1072 H6 / D1091: a co-op death respawns (D1068); it is not a mission KIA */
+        if (!netCoopSoloSetup())
+#endif
         g_isBondKIA = 1;
         g_CurrentPlayer->bonddead = 1;
 

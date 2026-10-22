@@ -975,6 +975,11 @@ void bossReturnTitleStage(void) {
     if ((bossGetStageNum() != LEVELID_CUBA) && (objectiveIsAllComplete() != 0x0)) {
         end_of_mission_briefing();
     }
+#ifdef GE_ONLINE
+    /* D1072 H6 / D1091: the co-op host freezes the statuses and sends MISSION_END
+     * before leaving the stage (no-op outside a co-op session) */
+    netCoopMissionEndHost(-1);
+#endif
     bossRunTitleStage();
 }
 
