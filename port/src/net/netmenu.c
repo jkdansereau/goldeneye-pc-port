@@ -41,15 +41,19 @@ static int  s_editField = -1;               /* -1 = not editing */
 static char s_edit[NM_ADDR_MAX + 1];
 static int  s_editLen = 0;
 
-/* D1092: campaign co-op mission picker. v1 list = the D1072 plan's D2
- * recommendation; maintainer confirmation owed. */
+/* D1092: campaign co-op mission picker. */
 static const struct { int stage; const char *label; } kCoopStages[] = {
+    /* every campaign mission, in campaign order (D1093) */
     { LEVELID_DAM, "Dam" }, { LEVELID_FACILITY, "Facility" },
     { LEVELID_RUNWAY, "Runway" }, { LEVELID_SURFACE, "Surface 1" },
-    { LEVELID_BUNKER1, "Bunker 1" }, { LEVELID_BUNKER2, "Bunker 2" },
-    { LEVELID_ARCHIVES, "Archives" }, { LEVELID_CONTROL, "Control" },
-    { LEVELID_FRIGATE, "Frigate" }, { LEVELID_JUNGLE, "Jungle" },
-    { LEVELID_CAVERNS, "Caverns" },
+    { LEVELID_BUNKER1, "Bunker 1" }, { LEVELID_SILO, "Silo" },
+    { LEVELID_FRIGATE, "Frigate" }, { LEVELID_SURFACE2, "Surface 2" },
+    { LEVELID_BUNKER2, "Bunker 2" }, { LEVELID_STATUE, "Statue" },
+    { LEVELID_ARCHIVES, "Archives" }, { LEVELID_STREETS, "Streets" },
+    { LEVELID_DEPOT, "Depot" }, { LEVELID_TRAIN, "Train" },
+    { LEVELID_JUNGLE, "Jungle" }, { LEVELID_CONTROL, "Control" },
+    { LEVELID_CAVERNS, "Caverns" }, { LEVELID_CRADLE, "Cradle" },
+    { LEVELID_AZTEC, "Aztec" }, { LEVELID_EGYPT, "Egyptian" },
 };
 #define NM_COOP_STAGES ((int)(sizeof(kCoopStages) / sizeof(kCoopStages[0])))
 static const char *const kCoopDiff[3] = { "Agent", "Secret Agent", "00 Agent" };

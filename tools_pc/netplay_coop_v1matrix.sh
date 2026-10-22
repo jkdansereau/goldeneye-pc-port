@@ -7,9 +7,11 @@
 # Prints one line per stage plus V1MATRIX_PASS=1|0.
 #
 # Usage: sh tools_pc/netplay_coop_v1matrix.sh <ssh-host> <remote-dir> [frames=1800] ["id id ..."]
-#   Default stage list = the netmenu.c kCoopStages v1 list (D2 recommendation):
-#   Dam 33, Facility 34, Runway 35, Surface 1 36, Bunker 1 9, Bunker 2 27,
-#   Archives 24, Control 23, Frigate 26, Jungle 37, Caverns 39.
+#   Default stage list = the netmenu.c kCoopStages list, every campaign
+#   mission in campaign order (D1093): Dam 33, Facility 34, Runway 35,
+#   Surface 1 36, Bunker 1 9, Silo 20, Frigate 26, Surface 2 43, Bunker 2 27,
+#   Statue 22, Archives 24, Streets 29, Depot 30, Train 25, Jungle 37,
+#   Control 23, Caverns 39, Cradle 41, Aztec 28, Egyptian 32.
 # Needs a current build-pc-online exe (copied by remote_coop_pair.sh).
 # PASS per stage: a solo 'U...' setup file, 0 pool-full and 0 FAULT lines on
 # both roles, MISSION_END sent (host) + applied (client), the report menu on
@@ -18,7 +20,7 @@ set -u
 H=${1:?ssh host}
 RD=${2:?remote dir}
 FR=${3:-1800}
-STAGES=${4:-"33 34 35 36 9 27 24 23 26 37 39"}
+STAGES=${4:-"33 34 35 36 9 20 26 43 27 22 24 29 30 25 37 23 39 41 28 32"}
 END=$((FR / 2))   # the harness counts stage frames; GE_QUITFRAME counts from boot
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 OUTROOT="$ROOT/scratch/out/v1matrix"
