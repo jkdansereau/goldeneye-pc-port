@@ -23,6 +23,10 @@
 #     duplicate actors); nums include 8 and 9; 8/9 reappear within KILLF+900;
 #     no "NETSNAP: dropping entity chrnum 8/9" after the client's 8/9
 #     reappear (the startup unknownchr transient is allowed before it)
+#   D1085: client NETSNAP-CLI unknownchr=0 on every line (post-gate drops
+#     are the real signal; the first-30-frames startup-gate blind window is
+#     counted separately as blind=N and reported, not gated); the client's
+#     first non-empty GUARDST set == the host's (initial setup counts match)
 #
 # Usage: sh tools_pc/netplay_guardrespawn_accept.sh [stage=22] [frames=2600]
 #        [killframe=1500] [killchrs=8,9] [difficulty=0]
@@ -151,6 +155,31 @@ if resp:
         lineno += 1
     say(late == 0, "client: no 'NETSNAP: dropping entity' for %s after the re-appearance" %
         ",".join(map(str, sorted(want))))
+
+# D1085: the startup-gate blind window. The client's own setup load is not
+# complete for the first 30 snapshot frames, so host guard entities seen
+# then cannot be applied or spawned -- EXPECTED, and counted separately
+# (blind=) since the local load creates the same chrnums (deterministic
+# setup) and host state applies from frame 31. Past the gate a drop is a
+# real signal, so unknownchr=0 is now a CLEAN gate (it used to include the
+# startup transient, which is why 'initial setup counts match' could not
+# be asserted before).
+cs = []
+for line in open(client, errors="replace"):
+    m = re.search(r"unknownchr=(\d+) blind=(\d+)", line)
+    if m:
+        cs.append((int(m.group(1)), int(m.group(2))))
+say(bool(cs), "client NETSNAP-CLI lines carry unknownchr + blind counters (n=%d)" % len(cs))
+if cs:
+    say(max(u for u, b in cs) == 0, "client unknownchr=0 (no post-gate drops -- the real-signal gate)")
+    print("        startup-gate blind drops: %d (expected at setup-load lag; the %d-note summary is the only log)" %
+          (max(b for u, b in cs), max(b for u, b in cs)))
+chost0 = next((r for r in h if r[2]), None)
+clien0 = next((r for r in c if r[2]), None)
+say(chost0 is not None and clien0 is not None and clien0[2] == chost0[2],
+    "initial setup counts match once loaded (client first non-empty GUARDST %s == host %s)" %
+    (",".join(map(str, sorted(clien0[2]))) if clien0 else "-",
+     ",".join(map(str, sorted(chost0[2]))) if chost0 else "-"))
 sys.exit(0 if ok else 1)
 PY
 

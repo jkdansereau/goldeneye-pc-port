@@ -76,6 +76,7 @@ int netCoopClientNoChrDamage(void)
 #define NC_MAX_CHRNUM 0x1000
 #define NC_MTU        1100   /* netent part size; + the 12-byte envelope < 1200 */
 #define NC_DELAY      4      /* render delay, host frames */
+#define NC_STARTUP_GATE 30   /* D1079: the client's setup-load window (frames); D1085: named + the blind-window drops it causes are counted separately */
 #define NC_TAU        6.28318530718f
 
 enum {
@@ -355,7 +356,7 @@ static s16 s_cslot[NC_MAX_CHRNUM];
 static u32 s_cliFrames, s_cliSnaps, s_cliMalformed, s_cliUnknown, s_cliCorr,
            s_cliAnimSet, s_cliFrameFix, s_cliEvHit, s_cliEvDeath, s_cliEvFire, s_cliRemoved,
            s_cliBodyMismatch, s_cliBadAnim, s_cliBadVal;
-static u32 s_cliBytes, s_cliLogFrame, s_cliSpawned, s_cliSpawnFail;
+static u32 s_cliBytes, s_cliLogFrame, s_cliSpawned, s_cliSpawnFail, s_cliBlind;
 
 void netChrStageReset(void)
 {
@@ -375,7 +376,7 @@ void netChrStageReset(void)
     s_cliFrames = s_cliSnaps = s_cliMalformed = s_cliUnknown = s_cliCorr = 0;
     s_cliAnimSet = s_cliFrameFix = s_cliEvHit = s_cliEvDeath = s_cliEvFire = s_cliRemoved = 0;
     s_cliBodyMismatch = s_cliBadAnim = s_cliBadVal = 0;
-    s_cliBytes = s_cliLogFrame = s_cliSpawned = s_cliSpawnFail = 0;
+    s_cliBytes = s_cliLogFrame = s_cliSpawned = s_cliSpawnFail = s_cliBlind = 0;
     s_bytesWin = s_bytesTot = s_pktsWin = s_framesWin = s_entsWin = s_fullWin = 0;
 }
 
@@ -680,6 +681,20 @@ static void ncClientFrame(void)
     latest = netEntRxLatest(&s_rx);
     s_cliFrames++;
 
+    /* D1085: one summary when the D1079 startup-gate window closes. Drops
+     * inside it are EXPECTED (the client's own setup guards have not loaded
+     * yet, so neither the apply path nor the spawn gate can act), not a
+     * desync: the stage setup is deterministic, so the client's load creates
+     * the same chrnums and host state applies from the next frame. */
+    if (s_cliFrames == (u32)NC_STARTUP_GATE + 1u && s_cliBlind > 0) {
+        sysLogPrintf(LOG_NOTE,
+            "NETSNAP-CLI: startup gate (first %d frames): %u host guard "
+            "entit(y/ies) not applied while the client's setup load was "
+            "incomplete (expected; self-heal -- the local setup load creates "
+            "the same chrnums, host state applies from frame %d)",
+            NC_STARTUP_GATE, (unsigned)s_cliBlind, NC_STARTUP_GATE + 1);
+    }
+
     /* muzzle-flash clears run even without a new snapshot */
     for (i = 0; i < g_NumChrSlots; i++) {
         ChrRecord *c = &g_ChrSlots[i];
@@ -773,11 +788,19 @@ static void ncClientFrame(void)
          * stage start, and a chrnum whose local copy was freed because the host
          * removed it is exactly what must be re-spawned when the host brings it
          * back. */
-        if (s_cslot[chrnum] < 0 && s_haveGuards && s_cliFrames > 30)
+        if (s_cslot[chrnum] < 0 && s_haveGuards && s_cliFrames > NC_STARTUP_GATE)
             s_cslot[chrnum] = (s16)ncSpawnUnknown(chrnum, e);
         if (s_cslot[chrnum] < 0) {
             if (!s_cm[chrnum].unkWarned) {
                 s_cm[chrnum].unkWarned = 1;
+                /* D1085: inside the startup-gate window this is the expected
+                 * blind spot (the summary above counts it); past the gate a
+                 * drop is a real signal (spawn failed / no local copy) and
+                 * keeps the per-chrnum line + the unknownchr gate. */
+                if (s_cliFrames <= (u32)NC_STARTUP_GATE) {
+                    s_cliBlind++;
+                    continue;
+                }
                 s_cliUnknown++;
                 sysLogPrintf(LOG_NOTE, "NETSNAP: dropping entity chrnum %d: no such guard on this side (logged once)", chrnum);
             }
@@ -830,10 +853,10 @@ static void ncClientFrame(void)
         u32 fr = s_cliFrames - s_cliLogFrame;
         sysLogPrintf(LOG_NOTE,
             "NETSNAP-CLI: frames=%u snaps=%u malformed=%u rx=%u B (%.0f B/s @60) latest=%u off=%.1f corr=%u animset=%u framefix=%u "
-            "ev(hit=%u death=%u fire=%u) removed=%u unknownchr=%u badanim=%u badval=%u body/head-mismatch=%u spawned=%u spawnfail=%u",
+            "ev(hit=%u death=%u fire=%u) removed=%u unknownchr=%u blind=%u badanim=%u badval=%u body/head-mismatch=%u spawned=%u spawnfail=%u",
             fr, s_cliSnaps, s_cliMalformed, s_cliBytes, (double)s_cliBytes * 60.0 / (double)fr,
             (unsigned)latestSeq, (double)s_offF, s_cliCorr, s_cliAnimSet, s_cliFrameFix, s_cliEvHit,
-            s_cliEvDeath, s_cliEvFire, s_cliRemoved, s_cliUnknown, s_cliBadAnim, s_cliBadVal,
+            s_cliEvDeath, s_cliEvFire, s_cliRemoved, s_cliUnknown, s_cliBlind, s_cliBadAnim, s_cliBadVal,
             s_cliBodyMismatch, s_cliSpawned, s_cliSpawnFail);
         s_cliBytes = 0;
         s_cliLogFrame = s_cliFrames;
