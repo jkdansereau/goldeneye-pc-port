@@ -41,6 +41,10 @@ int  netCoopActive(void);
  * steers the setup name and the setup-load count>=2 branches to the 1P arm. */
 int  netCoopSoloSetup(void);
 
+/* True for a campaign level (it has a solo setup), whether or not its id is
+ * also in the MP stage table. The co-op launcher and netCoopSoloSetup use it. */
+int  netCoopStageIsCampaign(s32 stageId);
+
 /* True on the host's shuffled-position-0 pass; never on the client. The
  * single predicate for "run campaign AI / object sim now". */
 int  netCoopSimOwner(void);

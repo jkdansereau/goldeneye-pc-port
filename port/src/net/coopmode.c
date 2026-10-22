@@ -87,21 +87,29 @@ int netCoopActive(void)
     return getPlayerCount() >= 2;
 }
 
-static int netCoopStageIsMp(s32 stageId)
+/* A campaign level with a solo setup. Many share their id with an MP
+ * stage (Facility, Archives, Caverns, Egypt, Bunker 2, Statue, Cradle), so
+ * MP-table membership cannot decide the setup; the MP-only arenas
+ * (Complex, Temple, Basement, Stack, Library, Caves, Citadel) have none. */
+int netCoopStageIsCampaign(s32 stageId)
 {
-    s32 i, n = mpStagesCount();
-    struct mp_stage_setup *tbl = mpStagesTable();
-
-    for (i = 0; i < n; i++) {
-        if (tbl[i].stage_id == stageId)
-            return 1;
+    switch (stageId) {
+    case LEVELID_BUNKER1: case LEVELID_SILO: case LEVELID_STATUE:
+    case LEVELID_CONTROL: case LEVELID_ARCHIVES: case LEVELID_TRAIN:
+    case LEVELID_FRIGATE: case LEVELID_BUNKER2: case LEVELID_AZTEC:
+    case LEVELID_STREETS: case LEVELID_DEPOT: case LEVELID_EGYPT:
+    case LEVELID_DAM: case LEVELID_FACILITY: case LEVELID_RUNWAY:
+    case LEVELID_SURFACE: case LEVELID_JUNGLE: case LEVELID_CAVERNS:
+    case LEVELID_CRADLE: case LEVELID_SURFACE2:
+        return 1;
+    default:
+        return 0;
     }
-    return 0;
 }
 
 int netCoopSoloSetup(void)
 {
-    return netCoopActive() && !netCoopStageIsMp(g_StageNum);
+    return netCoopActive() && netCoopStageIsCampaign(g_StageNum);
 }
 
 int netCoopSimOwner(void)

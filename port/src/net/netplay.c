@@ -2047,10 +2047,11 @@ int netplayLaunchMpStage(s32 stageId)
     for (i = 0; i < n; i++) {
         if (tbl[i].stage_id == stageId) { idx = i; break; }
     }
-    /* D1073: a co-op session launches a SOLO stage (not in the MP table)
-     * through the same front-end start path; the setup load then takes
-     * the 1P arm via netCoopSoloSetup(). */
-    if (idx < 0 && netCoopRequested()) {
+    /* D1073: a co-op session launches a campaign stage through the same
+     * front-end start path; the setup load then takes the 1P arm via
+     * netCoopSoloSetup(). Campaign ids shared with the MP table (Facility,
+     * Statue, ...) take this path too (D1078). */
+    if (netCoopRequested() && netCoopStageIsCampaign(stageId)) {
         gamemode = GAMEMODE_MULTI;
         selected_folder_num = -1;
         init_mp_options_for_scenario(2);
