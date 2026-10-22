@@ -25,6 +25,9 @@ extern "C" {
 void netCoopHostInit(void);
 /* D1092: the Online page's mission picker; stageId < 0 clears the request. */
 void netCoopHostSelect(s32 stageId, int difficulty);
+/* D1095 (netmenu.c): host + partner connected: launch a mission chosen in the
+ * normal mission select as co-op. Returns 1 when it launched (caller returns). */
+int  netmenuCoopFromSolo(s32 stage, int difficulty);
 void netCoopClientSet(int mode, int difficulty);
 void netCoopReset(void);
 

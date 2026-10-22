@@ -6985,6 +6985,13 @@ void interface_menu0A_briefing(void)
     frontUpdateControlStickPosition();
     if (tab_next_selected)
     {
+#ifdef GE_ONLINE
+        /* D1095: hosting with a partner connected: the mission starts as co-op */
+        if (netmenuCoopFromSolo(selected_stage, selected_difficulty))
+        {
+            return;
+        }
+#endif
         frontChangeMenu(MENU_RUN_STAGE, TRUE);
         return;
     }

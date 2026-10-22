@@ -304,6 +304,23 @@ int netmenuCoopStart(void)
     return netplayLaunchMpStage(kCoopStages[i].stage);
 }
 
+/* D1095: the front end's own solo launch (briefing / 007 options) while
+ * hosting with a partner connected becomes a co-op launch of that mission, so
+ * the normal mission select works as well as the F10 picker. 007 mode
+ * (difficulty 3, custom parameters) stays a solo launch. */
+int netmenuCoopFromSolo(s32 stage, int difficulty)
+{
+    char st[96];
+    if (!netCoopStageIsCampaign(stage) || difficulty < 0 || difficulty > 2)
+        return 0;
+    if (netplayStatus(st, sizeof(st)) != 3)
+        return 0;
+    sysLogPrintf(LOG_NOTE, "netmenu: mission select -> co-op stage %d difficulty %d",
+                 (int)stage, difficulty);
+    netCoopHostSelect(stage, difficulty);
+    return netplayLaunchMpStage(stage) == 0;
+}
+
 /* ---- the GE_NETUI_* harness (inert unless set) ----------------------- */
 
 void netmenuHarnessTick(void)
