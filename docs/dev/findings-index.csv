@@ -667,3 +667,4 @@ D946,FIXED,"XBLA sky (D930) referenced its arena vertices / lists through osVirt
 D947,OPEN,HD character cut-out pictures (hair cards) alpha-tested in the body / head lists; translucent ones too for now (Dab's translucent spans owed).,PART (behind GE_XBCHARS; by eye owed)
 D948,?,HD character skinning:,DONE
 D949,?,"Mod.XblaChars (ini / F10 'XBLA HD characters', restart):",DONE
+D1086,MECHANISM-RESOLVED,"Co-op R3: client local object-damage vs the host-authoritative netobj mirror (the D1084 known-partial (c) reconcile lane): client local sim applies its own shots to world objects with NO role gate (objHit -> objApplyDamage, propobj.c:9827); only the held-explosive path is gated (D1077 H8). Host mirror overwrites each snapshot; normal case idempotent; two divergence edge-cases (shatter-revert pop, deform-without-explosion).",KEEP client-prediction vs ADD suppression -- decision + by-eye verification owed to maintainer
