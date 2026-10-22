@@ -1,4 +1,4 @@
-/* D1xxx (R3): co-op OBJECT replication (host -> client), the stable-id
+/* D1084 (R3): co-op OBJECT replication (host -> client), the stable-id
  * SETUP-object half of the R3 object lane. GE_ONLINE only (SRC_NET). Port
  * code only -- no game-logic change; the logical destroyed state is mirrored
  * through the game's own ObjectRecord fields and the cosmetic objDeform.
@@ -23,13 +23,17 @@
  * destroyed. It never calls objExplode / objApplyDamage (those re-run the
  * RNG-seeded destruction and would not match the host; R2/D1076 model).
  *
- * NOT WIRED YET: netplay.c owns the transport (one combined NetEntSchema +
- * one NetEntTx/NetEntRx per peer, guards+objects+doors in one snapshot). The
- * units below are this lane's self-contained pieces (session-guarded; safe to
- * call every frame), driven by the wiring lane:
- *   - netObjSchemaAdd  registers the object id-range into the combined schema;
- *   - netObjHostFill   serializes the live objects into a snapshot's ents[];
- *   - netObjClientApply applies one received object ent.
+ * WIRING (landed in the same lane): netchr.c owns the transport (one combined
+ * NetEntSchema + one NetEntTx/NetEntRx per peer; guards and objects ride in
+ * the same NET_MSG_SNAP stream):
+ *   - ncSchemaInit calls netObjSchemaAdd alongside the guard range;
+ *   - ncHostFrame calls netObjHostFill before the encode (the core
+ *     delta-encodes the object ents exactly like the guards);
+ *   - the ncClientFrame ent dispatch routes ids >= NETOBJ_ID_BASE to
+ *     netObjClientApply (lo-snapshot only -- a logical transition is
+ *     edge-triggered, not interpolated);
+ *   - netChrStageReset calls netObjStageEnd;
+ *   - the netplay tick calls netObjFrame (both roles; runs the sweep probe).
  */
 #ifndef PORT_NET_NETOBJ_H
 #define PORT_NET_NETOBJ_H
@@ -62,6 +66,14 @@ void netObjClientApply(const NetEnt *e);
 
 /* both: a new stage / session end -- free the per-stage ordinal table. */
 void netObjStageEnd(void);
+
+/* both: the netplay per-stage tick (mirrors netChrFrame). Host: runs the
+ * GE_NETOBJTEST / GE_NETOBJCLEAR sweep probe (inert unless set) -- at the
+ * given in-stage frame, K<ord> destroys the object through the game's own
+ * damage path and C<ord> clears PROPSTATE_DESTROYED directly (sweep-only
+ * clear-direction test). Both roles: while a probe is set, a destroyed-set
+ * census every 120 frames (NETOBJST). */
+void netObjFrame(int isHost);
 
 #endif /* GE_ONLINE */
 #endif /* PORT_NET_NETOBJ_H */

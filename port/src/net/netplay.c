@@ -39,6 +39,7 @@
 #include "net/coopdoor.h"   /* D1076 (R1) */
 #include "net/nethash.h"    /* D1073: GE_NETHASH */
 #include "net/netchr.h"     /* R2 (D1078): guard snapshot hooks */
+#include "net/netobj.h"     /* R3 (D1084): object snapshot hooks */
 
 #include "random.h"        /* D1079: randomGetNext / randomSetSeed (the stage RNG sync) */
 #include "front.h"         /* D1067: the MP start state (gamemode, selected_stage, ...) */
@@ -4247,8 +4248,10 @@ void netplayFrameHook(void)
     if (s_active) {
         if (npInStage() && g_StageNum != LEVELID_TITLE)
             netCoopDoorFrame(s_role == NP_ROLE_HOST);   /* D1076 (R1): door diff/keyframe/probe */
-        if (npInStage() && g_StageNum != LEVELID_TITLE && netCoopActive())
+        if (npInStage() && g_StageNum != LEVELID_TITLE && netCoopActive()) {
             netChrFrame(s_role == NP_ROLE_HOST);   /* R2 (D1078): guard snapshot send / apply */
+            netObjFrame(s_role == NP_ROLE_HOST);   /* R3 (D1084): object snapshot probe */
+        }
         netCoopProbeFrame();   /* D1073: GE_NETCOOPPROBE (inert unless set) */
         /* D1073: GE_NETHASH. Host stamps the last published STATE seq; the
          * client the last host seq it applied. */

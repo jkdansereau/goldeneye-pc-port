@@ -14,7 +14,9 @@
 
 #include <PR/ultratypes.h>
 #include <stddef.h>
+#include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "platform.h"
 #include "system.h"
@@ -160,7 +162,18 @@ static void objEnsure(void)
             s_objs[i] = (ObjectRecord *)phead;
             i++;
         }
-    sysLogPrintf(LOG_NOTE, "NETOBJ: stage %d object table: %u objects", (int)g_StageNum, (unsigned)s_n);
+    char mortals[384] = "-";
+    int moff = 0, nmortal = 0;
+    for (i = 0; i < n; i++) {
+        if (s_objs[i] != NULL && objIsMortal(s_objs[i])) {
+            if (nmortal < 32)
+                moff += (int)snprintf(mortals + moff, sizeof(mortals) - (size_t)moff - 1,
+                                      "%s%d", nmortal ? "," : "", (int)i);
+            nmortal++;
+        }
+    }
+    sysLogPrintf(LOG_NOTE, "NETOBJ: stage %d object table: %u objects (mortal: %s)",
+                 (int)g_StageNum, (unsigned)s_n, mortals);
 }
 
 void netObjStageEnd(void)
@@ -273,8 +286,138 @@ void netObjClientApply(const NetEnt *e)
      * objDeform reads obj->model; skip it if the object's model is absent. */
     if ((flags & OBJF_DESTROYED) && !wasDestroyed) {
         u32 lv = (level > 0) ? (u32)level : 1u;
+        sysLogPrintf(LOG_NOTE,
+            "NETOBJ-CLIENT: obj %u -> destroyed (level %u, maxd %u; objDeform on transition)",
+            (unsigned)ord, (unsigned)lv, (unsigned)maxd);
         if (o->model != NULL)
             objDeform(o, (E_EXPLOSIONTYPE)lv);
+    } else if (!(flags & OBJF_DESTROYED) && wasDestroyed) {
+        sysLogPrintf(LOG_NOTE,
+            "NETOBJ-CLIENT: obj %u -> alive (clear direction; no deform)", (unsigned)ord);
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* sweep harness (D1084 acceptance)                                    */
+/* ------------------------------------------------------------------ */
+
+/* GE_NETOBJTEST=K<ord>@<frame>[,...] -- host: at <frame>, destroy the setup
+ * object <ord> through the game's own damage path (objApplyDamage, the
+ * chrAI shot convention: runtime_pos, item 0x1D, playernum -1); the host
+ * runs the full destruction (R2/D1076 model) and the client must mirror
+ * purely from the snapshot. GE_NETOBJCLEAR=C<ord>@<frame>[,...] -- host:
+ * clear PROPSTATE_DESTROYED + RUNTIMEBITFLAG_REMOVE directly (no such game
+ * path exists; sweep-only, tests the mirror's clear direction). While
+ * GE_NETOBJTEST or GE_NETOBJCLEAR is set, both sides log a census every
+ * 120 frames: NETOBJST role=(H|C) f=<n> destroyed=<k>/<N> nums=<comma list
+ * of destroyed ordinals> -- both sides' destroyed sets must match.
+ */
+#define OBJPROBE_MAX 8
+
+struct objProbeEv { int kind; s32 ord; s32 frame; int done; };   /* 0 = K, 1 = C */
+static struct objProbeEv s_pe[OBJPROBE_MAX];
+static int s_peN = -1;   /* -1 = not parsed */
+static u32 s_objFrames;
+
+static void objProbeParseEnv(const char *v, int kind)
+{
+    char buf[256];
+    const char *p;
+
+    if (v == NULL || *v == '\0')
+        return;
+    strncpy(buf, v, sizeof(buf) - 1);
+    buf[sizeof(buf) - 1] = '\0';
+    for (p = buf; *p && s_peN < OBJPROBE_MAX; ) {
+        char *comma = strchr(p, ',');
+        char *end = NULL;
+        long ord, frame;
+        const char *next = (comma != NULL) ? comma + 1 : p + strlen(p);
+
+        if (comma != NULL)
+            *comma = '\0';   /* bound the entry; strtol ends here, not at the next entry */
+        if (*p != 'K' && *p != 'C') {
+            sysLogPrintf(LOG_WARNING, "NETOBJ: probe entry '%s' ignored (want K/C<ord>@<frame>)", p);
+            if (comma != NULL)
+                *comma = ',';
+            p = next;
+            continue;
+        }
+        if (comma != NULL)
+            *comma = ',';
+        ord = strtol(p + 1, &end, 10);
+        if (end == NULL || *end != '@' || ord < 0 || ord >= NETOBJ_MAX) {
+            p = next;
+            continue;
+        }
+        frame = strtol(end + 1, NULL, 10);
+        if (frame < 1)
+            frame = 1;
+        s_pe[s_peN].kind = kind;
+        s_pe[s_peN].ord = (s32)ord;
+        s_pe[s_peN].frame = (s32)frame;
+        s_pe[s_peN].done = 0;
+        s_peN++;
+        p = next;
+    }
+}
+
+void netObjFrame(int isHost)
+{
+    int i;
+
+    if (!netCoopActive())
+        return;
+    if (s_peN < 0) {
+        s_peN = 0;
+        objProbeParseEnv(getenv("GE_NETOBJTEST"), 0);
+        objProbeParseEnv(getenv("GE_NETOBJCLEAR"), 1);
+        if (isHost)
+            sysLogPrintf(LOG_NOTE, "NETOBJ: probe parsed (%d K/C entries; 0 = census off)", s_peN);
+    }
+    if (s_peN == 0)
+        return;
+    objEnsure();
+    s_objFrames++;
+    if (isHost) {
+        for (i = 0; i < s_peN; i++) {
+            ObjectRecord *o;
+            if (s_pe[i].done || (s32)s_objFrames != s_pe[i].frame)
+                continue;
+            s_pe[i].done = 1;
+            o = (s_pe[i].ord < (s32)s_n) ? s_objs[s_pe[i].ord] : NULL;
+            if (o == NULL) {
+                sysLogPrintf(LOG_WARNING, "NETOBJ: OBJ%s ord %d: SKIP (no such object, table has %u)",
+                             s_pe[i].kind ? "CLEAR" : "KILL", s_pe[i].ord, (unsigned)s_n);
+                continue;
+            }
+            if (s_pe[i].kind == 0) {
+                objApplyDamage(o, 10000.0f, &o->runtime_pos, 0x1D, -1);
+                sysLogPrintf(LOG_WARNING, "NETOBJ: OBJKILL side=H f=%u ord=%d via the game's damage path (state now 0x%02X)",
+                             (unsigned)s_objFrames, s_pe[i].ord, (unsigned)o->state);
+            } else {
+                o->state = (u8)(o->state & ~PROPSTATE_DESTROYED);
+                o->runtime_bitflags = (u32)(o->runtime_bitflags & ~RUNTIMEBITFLAG_REMOVE);
+                sysLogPrintf(LOG_WARNING, "NETOBJ: OBJCLEAR side=H f=%u ord=%d (state now 0x%02X)",
+                             (unsigned)s_objFrames, s_pe[i].ord, (unsigned)o->state);
+            }
+        }
+    }
+    if ((s_objFrames % 120) == 0) {
+        char nums[64] = "-";
+        int nd = 0, off = 0;
+        for (i = 0; i < (int)s_n; i++) {
+            if (s_objs[i] != NULL && (s_objs[i]->state & PROPSTATE_DESTROYED)) {
+                if (nd < 16) {
+                    off += (int)snprintf(nums + off, sizeof(nums) - (size_t)off - 1, "%s%d",
+                                         nd ? "," : "", i);
+                }
+                nd++;
+            }
+        }
+        sysLogPrintf(LOG_NOTE,
+            "NETOBJST role=%c f=%u destroyed=%d/%u nums=%s",
+            isHost ? 'H' : 'C', (unsigned)s_objFrames, nd, (unsigned)s_n, nums);
     }
 }
 

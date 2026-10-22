@@ -38,6 +38,7 @@
 #include "net/net.h"
 #include "net/netent.h"
 #include "net/netchr.h"
+#include "net/netobj.h"
 #include "net/coopmode.h"
 #include "net/netplay.h"
 
@@ -103,10 +104,14 @@ static void ncSchemaInit(void)
         off += s_sizes[i];
     }
     if (netEntSchemaAdd(&s_schema, NC_ID_BASE, NC_ID_BASE + NC_MAX_CHRNUM - 1,
-                        s_sizes, NC_NFIELDS) != 0)
+                        s_sizes, NC_NFIELDS) != 0) {
         sysLogPrintf(LOG_ERROR, "NETSNAP: schema add failed");
-    else
+    } else {
         s_schemaOk = 1;
+        /* R3 (D1084): the setup-object range in the same combined schema. */
+        if (netObjSchemaAdd(&s_schema) != 0)
+            sysLogPrintf(LOG_WARNING, "NETSNAP: object schema add failed");
+    }
 }
 
 static void wr16(u8 *p, u32 v) { p[0] = (u8)(v >> 8); p[1] = (u8)v; }
@@ -293,6 +298,9 @@ static void ncHostFrame(void)
         ncWriteState(s_cur.ents[n].state, &g_ChrSlots[s_slotOfChrnum[i]], &s_hm[i]);
         n++;
     }
+    /* R3 (D1084): the live setup objects share this snapshot (ids 0x2000+).
+     * The core delta-encodes them exactly like the guards. */
+    n += netObjHostFill(&s_cur.ents[n], (u16)(NETENT_MAX_ENTS - n));
     s_cur.n = (u16)n;
     {
         int parts = netEntTxEncode(&s_tx, &s_cur, NC_MTU, ncEmit, NULL);
@@ -361,6 +369,7 @@ static u32 s_cliBytes, s_cliLogFrame, s_cliSpawned, s_cliSpawnFail;
 void netChrStageReset(void)
 {
     memset(s_hm, 0, sizeof(s_hm));
+    netObjStageEnd();   /* R3 (D1084): free the per-stage object ordinal table */
     s_txInit = 0;   /* nextSeq is kept */
     ncSchemaInit();
     if (s_schemaOk) {
@@ -758,6 +767,12 @@ static void ncClientFrame(void)
 
     for (i = 0; i < (int)lo->n; i++) {
         const NetEnt *e = &lo->ents[i];
+        if (e->id >= NETOBJ_ID_BASE) {
+            /* R3 (D1084): logical destroyed state, not interpolated --
+             * apply from lo only (a transition is edge-triggered). */
+            netObjClientApply(e);
+            continue;
+        }
         const NetEnt *eh = (hi != lo) ? ncFind(hi, e->id) : NULL;
         int chrnum = (int)e->id - (int)NC_ID_BASE;
         ChrRecord *c;
