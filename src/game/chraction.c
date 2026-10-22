@@ -6645,9 +6645,26 @@ void chrlvUpdateShotbondsum(ChrRecord *self, s32 *arg1, s32 *arg2, ITEM_IDS item
     f32 phi_f2_4; // sp44
     s32 padding; // unused
     s32 phi_v1;
+#ifdef GE_ONLINE
+    s32 coopSavedPlayer = -1;   /* D1080 */
+#endif
 
 #ifdef GE_ONLINE
     player_prop = coopAiGetTargetProp(self);   /* D1061 (D1054 piece 3) */
+    /* D1080 RULE-2 (standing grant 2026-10-21): the shot is aimed at the
+     * co-op target, but its damage and hit-flash act on the CURRENT player
+     * (bondviewCallRecordDamageKills / ...DamageShowTime). The host's single
+     * AI pass has either seat current, so hits landed on the wrong player.
+     * Make the target current for this function, as the hit path at
+     * set_cur_player (~2757) does. Co-op only. */
+    {
+        s32 coopTgt = netCoopActive() ? getPlayerPointerIndex(player_prop) : -1;
+        coopSavedPlayer = get_cur_playernum();
+        if (coopTgt >= 0 && coopTgt != coopSavedPlayer)
+            set_cur_player(coopTgt);
+        else
+            coopSavedPlayer = -1;
+    }
 #else
     player_prop = getCurrentPlayerProp();
 #endif
@@ -6752,6 +6769,10 @@ void chrlvUpdateShotbondsum(ChrRecord *self, s32 *arg1, s32 *arg2, ITEM_IDS item
             }
         }
     }
+#ifdef GE_ONLINE
+    if (coopSavedPlayer >= 0)
+        set_cur_player(coopSavedPlayer);   /* D1080 */
+#endif
 }
 
 
