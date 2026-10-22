@@ -656,6 +656,11 @@ void explosionInflictDamage(PropRecord *arg0, f32 horiz_range, f32 vert_range)
                                 zdist *= 1.0f / temp_f2_3;
                             }
 
+#ifdef GE_ONLINE
+                            /* D1082 RULE-2 (standing grant): co-op friendly fire off by default. */
+                            if (netCoopFriendlyFireBlocked((s32) temp_s2->player, getPlayerPointerIndex(temp_s0), minfrac))
+                                continue;
+#endif
                             sp90 = get_cur_playernum();
                             set_cur_player(getPlayerPointerIndex(temp_s0));
 

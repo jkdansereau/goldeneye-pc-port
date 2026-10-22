@@ -2754,6 +2754,11 @@ bool handles_shot_actors(ChrRecord *self, s32 hitpart, coord3d *vector, s32 weap
         if (self->prop->type == PROP_TYPE_VIEWER)
         {
             playerNum = get_cur_playernum();
+#ifdef GE_ONLINE
+            /* D1082 RULE-2 (standing grant): co-op friendly fire off by default. */
+            if (netCoopFriendlyFireBlocked(playerNum, getPlayerPointerIndex(self->prop), damageToCause * 0.125f))
+                return FALSE;
+#endif
             set_cur_player(getPlayerPointerIndex(self->prop));
             record_damage_kills(damageToCause * 0.125f, vector->x, vector->z, playerNum, 1);
             set_cur_player(playerNum);

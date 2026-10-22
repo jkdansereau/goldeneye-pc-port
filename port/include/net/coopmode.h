@@ -79,6 +79,9 @@ int  netCoopTgtProbeOn(void);
 void netCoopProbeShotCall(const void *chr);
 void netCoopProbeDmg(const void *chr, f32 amt, int phase);
 
+/* D1082: Net.CoopFriendlyFire (default 0). 1 = drop this player->player hit. */
+int  netCoopFriendlyFireBlocked(int shooter, int target, float amt);
+
 #ifdef __cplusplus
 }
 #endif

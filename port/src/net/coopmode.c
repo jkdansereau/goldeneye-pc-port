@@ -11,6 +11,7 @@
 
 #include "platform.h"
 #include "system.h"
+#include "config.h"
 #include "net/netplay.h"
 #include "net/coopmode.h"
 #include "net/coopai.h"
@@ -200,6 +201,32 @@ int netCoopDmgProbeOn(void)
 }
 
 int netCoopTgtProbeOn(void) { return netCoopDmgProbeOn(); }
+
+/* ---- Net.CoopFriendlyFire (D1082) -------------------------------------
+ * 0 (default): in a live co-op stage a player's bullets/explosions never
+ * damage the other player, on either side. 1: they do, host-authoritative
+ * (D1066: the client applies no local damage, so only the host's sim
+ * decides). Self-damage (own rocket) is never blocked. */
+static int s_friendlyFire = 0;
+
+PD_CONSTRUCTOR static void coopFfConfigInit(void)
+{
+    configRegisterInt("Net.CoopFriendlyFire", &s_friendlyFire, 0, 1);
+}
+
+/* Returns 1 when the player->player hit must be dropped. */
+int netCoopFriendlyFireBlocked(int shooter, int target, float amt)
+{
+    int blocked = 0;
+    if (!netCoopActive() || shooter < 0 || shooter == target)
+        return 0;
+    blocked = !s_friendlyFire;
+    if (netCoopDmgProbeOn())
+        sysLogPrintf(LOG_NOTE, "COOPFF f=%u shooter=%d target=%d amt=%.4f applied=%d",
+                     (unsigned)s_probeFrame, shooter, target, (double)amt, blocked ? 0 : 1);
+    return blocked;
+}
+
 
 static struct dmgChr *dmgFind(const void *chr)
 {
