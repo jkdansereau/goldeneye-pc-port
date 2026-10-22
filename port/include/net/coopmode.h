@@ -23,6 +23,8 @@ extern "C" {
 /* Host: read GE_NETCOOP / GE_NETCOOPDIFF (idempotent). Client: set from
  * the host's STAGE_START before the stage load. */
 void netCoopHostInit(void);
+/* D1092: the Online page's mission picker; stageId < 0 clears the request. */
+void netCoopHostSelect(s32 stageId, int difficulty);
 void netCoopClientSet(int mode, int difficulty);
 void netCoopReset(void);
 

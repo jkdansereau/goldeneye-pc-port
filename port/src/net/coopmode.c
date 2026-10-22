@@ -57,15 +57,26 @@ void netCoopHostInit(void)
     c = getenv("GE_NETCOOP");
     if (!c || !*c)
         return;
-    s_hostStage = atoi(c);
     d = getenv("GE_NETCOOPDIFF");
-    s_difficulty = (d && *d) ? atoi(d) : 0;
-    if (s_difficulty < 0 || s_difficulty > 3)
-        s_difficulty = 0;
-    s_requested = 1;
+    netCoopHostSelect(atoi(c), (d && *d) ? atoi(d) : 0);
     sysLogPrintf(LOG_NOTE,
         "netcoop: host co-op requested: stage %d difficulty %d (GE_NETCOOP)",
         s_hostStage, s_difficulty);
+}
+
+/* D1092: the shared host-side request (env path above, Online-page menu path).
+ * stageId < 0 clears the request. */
+void netCoopHostSelect(s32 stageId, int difficulty)
+{
+    if (stageId < 0) {
+        s_requested = 0;
+        s_hostStage = -1;
+        s_difficulty = 0;
+        return;
+    }
+    s_hostStage = stageId;
+    s_difficulty = (difficulty < 0 || difficulty > 3) ? 0 : difficulty;
+    s_requested = 1;
 }
 
 void netCoopClientSet(int mode, int difficulty)

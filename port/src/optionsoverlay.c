@@ -510,6 +510,9 @@ static struct Row rows[] = {
     { .key="__NetName", .label="Player name", .kind=ROW_ACTION },
     { .key="__NetPort", .label="Host port", .kind=ROW_ACTION },
     { .key="__NetHost", .label="Host game", .kind=ROW_ACTION },
+    { .key="__NetCoopMission", .label="Co-op mission", .kind=ROW_ACTION },   /* D1092 */
+    { .key="__NetCoopDiff", .label="Difficulty", .kind=ROW_ACTION },
+    { .key="__NetCoopStart", .label="Start mission", .kind=ROW_ACTION },
     SEP(N2),
     { .key="__NetAddr", .label="Join address", .kind=ROW_ACTION },
     { .key="__NetJoin", .label="Join game", .kind=ROW_ACTION },
@@ -1890,7 +1893,13 @@ static void rowAdjust(struct Row *r, int dir)
         }
 #ifdef GE_ONLINE
         if (!strncmp(r->key, "__Net", 5)) {   /* D1067: the Online page */
+            if (!strcmp(r->key, "__NetCoopMission")) { netmenuCoopCycle(NETMENU_COOP_MISSION, dir); break; }   /* D1092: left/right cycle */
+            if (!strcmp(r->key, "__NetCoopDiff")) { netmenuCoopCycle(NETMENU_COOP_DIFF, dir); break; }
             if (dir <= 0) break;
+            if (!strcmp(r->key, "__NetCoopStart")) {
+                if (netmenuCoopStart() == 0 && s_open) optionsOverlayToggle();   /* launched: close the overlay */
+                break;
+            }
             if (!strcmp(r->key, "__NetName")) netmenuEditBegin(NETMENU_NAME);
             else if (!strcmp(r->key, "__NetPort")) netmenuEditBegin(NETMENU_PORT);
             else if (!strcmp(r->key, "__NetAddr")) netmenuEditBegin(NETMENU_ADDR);
@@ -3188,6 +3197,9 @@ static void valueText(int i, char *out, int n)
         else if (!strcmp(r->key, "__NetPort")) netmenuFieldText(NETMENU_PORT, out, n);
         else if (!strcmp(r->key, "__NetAddr")) netmenuFieldText(NETMENU_ADDR, out, n);
         else if (!strcmp(r->key, "__NetStatus")) netmenuStatus(out, n);
+        else if (!strcmp(r->key, "__NetCoopMission")) netmenuCoopText(NETMENU_COOP_MISSION, out, n);
+        else if (!strcmp(r->key, "__NetCoopDiff")) netmenuCoopText(NETMENU_COOP_DIFF, out, n);
+        else if (!strcmp(r->key, "__NetCoopStart")) netmenuCoopText(NETMENU_COOP_START, out, n);
         else if (n > 0) out[0] = 0;
         return;
     }
