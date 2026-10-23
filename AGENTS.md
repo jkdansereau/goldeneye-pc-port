@@ -179,6 +179,17 @@ commit → dispatch the next. Any harness workflow call must carry
 when the maintainer asks for it explicitly in the current request. Details in
 `docs/dev-process.md` §9; the breach this rule came from is `## D1127`.
 
+**Thinking ceiling for children (maintainer rule, 2026-10-23): never above
+`medium`, and default to `low`/none unless the issue is genuinely hard.** High
+thinking burns tokens and time for no gain on build/run/grep/doc lanes. Enforced
+in harness config (`subagents.maxThinking: "medium"`, `agentOverrides` pinning
+worker/developer/coder/implementer/develop/delegate/scout to `low`, reviewer/oracle/
+advisor/evidence-auditor/researcher to `medium`), so an over-budget request fails
+before the child starts. Do not trust agent defaults — the builtin `worker` family
+shipped at `high`. Check with `subagent({action:"models"})` and pass an explicit
+suffix on the launch (`model: "<provider>/<id>:low"`, `:medium` only for a hard
+diagnosis); the `thinking` tool parameter is watchdog-only and ignored at dispatch.
+
 Applies to every orchestrator session — the local LLM driving via pi and
 Claude alike. The lead owns judgment, planning, and the verification gate.
 
