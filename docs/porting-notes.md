@@ -2433,12 +2433,16 @@ Recorded 2026-10-23 (v0.7.0 T8 build matrix + T11 JPN gate). Four facts that cos
 Recorded 2026-10-23 (T4 audio diagnosis, `scratch/out/fasttrack-2026-10-23/T4-audio-diagnosis.md`, `## D1128`). Four
 traps that will make any future audio diagnosis wrong:
 
-1. **`GE_DETERM=1` and the co-op harness logs produce drop storms by construction** — 89 existing logs in this tree show
+1. **`GE_DETERM` and the co-op harness logs produce drop storms by construction** — 89 existing logs in this tree show
    1 025-1 921 dropped blocks each. Those are the determinism harness forcing the audio path, not audio bugs. Exclude them
-   before counting anything.
-2. **The loss counter only reports every 128th event**: `port/src/audio.c:470` is `else if (dropCount++ % 128 == 0)`. One
-   logged `drop=4` line can represent hundreds of real loss events. Never treat a logged count as the true count until
-   that modulo is removed.
+   before counting anything. **And `GE_DETERM` is presence-based** (`g_determEnabled = getenv("GE_DETERM") != NULL`,
+   `port/src/libultra.c:429`), so `GE_DETERM=0` turns deterministic pacing **on**: a wall-clock control must *unset* it
+   (`env -u GE_DETERM -u GE_DETERM_TRACE`), not set it to 0. A "control" arm written as `GE_DETERM=0` measures the storm.
+2. **The loss counter used to report only every 128th event**: `port/src/audio.c` gated its one drop line on
+   `else if (dropCount++ % 128 == 0)`, so one logged `drop=4` could represent hundreds of real loss events — every
+   dropout count quoted from a pre-2026-10-23 log understates the loss. **Fixed 2026-10-23 (`## D1130`)**: the first 8
+   drops are logged individually and then one per 128, so a count now means what it says (the storm tail still reports
+   per 128 by design; an old log's count never does).
 3. **`GE_D204`'s `rt=` is cumulative**, so a single reading tells you nothing about when the drift happened — convert to a
    per-window instantaneous ratio (`inst_rt`) before concluding "audio ran in real time".
 4. **Staged runners must pass an ABSOLUTE exe path.** A relative path yields a one-line `run.log` and rc 0, which looks
@@ -2526,3 +2530,25 @@ Recorded 2026-10-23 (v0.7.0 breadth gate + the first PAL pixel golden, `## D1129
    `CAP_PYTHON=<python-with-Pillow>` rather than assuming PATH order is free. And a rail's `rc`
    is destroyed by a pipe (`verify.sh … | head -4; echo $?` reports `head`'s 0): gate a
    must-fail rail by running it into a file and reading `rc` directly.
+
+## D89. `./build-pc.sh <region>` without `BUILD_DIR=` reconfigures the faithful gate dir
+
+Recorded 2026-10-23 (while rebuilding the region artifacts for the `## D1130` audio change).
+
+`build-pc.sh` takes the romid as its **argument** and the build dir from the
+**environment** (`ROMID="${1:-ntsc-final}"`, `BUILD_DIR="${BUILD_DIR:-build-pc}"`). So
+`./build-pc.sh pal-final` builds a PAL binary **into `build-pc/`**: it reconfigures that
+dir's cache to `pal-final`, links `ge007.pal.x86_64.exe` (the output name is per-region,
+`CMakeLists.txt` `OUTPUT_NAME "${BIN_NAME}"`) beside the faithful `ge007.x86_64.exe`, and
+leaves `build-pc/CMakeCache.txt` pointing at the wrong region for every later NTSC gate.
+Region builds therefore need the env form: `BUILD_DIR=build-pc-pal ./build-pc.sh pal-final`.
+
+Tells and rails:
+- `verify.sh`'s D981 guard is the backstop and it fires: `error: build-pc is configured for
+  pal-final; the gate needs ntsc-final`. Since D1129 the guard compares against the
+  *selected* `--region`, so it also refuses a pal gate running out of an ntsc-configured dir.
+- `ls -la build-pc/*.exe` + the cached `ROMID:STRING` is the two-second check before citing any
+  gate run — a build dir can hold a correct-looking faithful exe while being configured for
+  another region (§D83's "the build dirs lie", one level deeper).
+- A region rebuild is not incremental in practice: switching romid recompiles ~300 targets
+  (region-conditional `#ifdef VERSION_*` arms), budget 90-120 s per region, not "one file".

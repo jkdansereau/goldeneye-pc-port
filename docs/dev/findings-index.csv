@@ -618,6 +618,7 @@ D1126,?,The XBLA HD layer ships off:,
 D1127,?,Process finding: four parallel lanes stopped by the maintainer; dispatch ceiling AND thinking ceiling are now rules - one subagent at a time (workflow calls ca…,
 D1128,?,"Windows ""audio was dropping a few times"" (maintainer 2026-10-23, ""Speakers (Focusrite USB Audio)"", driver directsound):","DIAGNOSED 2026-10-23 (v0.7.0 fast-track T4; no code changed; candidate fixes described, need lead sign-off)"
 D1129,PARTIAL,"v0.7.0 breadth gate GREEN 21/21 on the RC tip, and PAL/JPN get their first pixel goldens - verify.sh sweep -j 1 at 91e6d6a5 on the faithful exe a110d2b2 (uncha…",LANDED 2026-10-23 (tools + two golden sets + docs; no port/game code changed)
+D1130,PARTIAL,The audio drop counter's % 128 tell is removed:,LANDED 2026-10-23 (observability only)
 D607,OPEN,Address model unified into one header:,DONE 2026-10-07 (macos branch; Windows identity gate:
 D608,FIXED,D34 ANIM_DATA_x re-basing guard in assets/animationtable_data.h was __x86_64__-only:,"FIXED 2026-10-07 (macos branch; mechanical guard widening, arm64 link clean)"
 D609,FIXED,macOS arm64 SIGKILL at exec:,"FIXED 2026-10-07 (macos branch; probe-confirmed; arm64 keeps the 4 GiB pagezero, floor 11.0)"

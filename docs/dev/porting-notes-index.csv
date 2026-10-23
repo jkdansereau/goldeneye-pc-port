@@ -106,3 +106,4 @@ D85,D85. Our own audio corpus contains engineered drop storms — read the instr
 D84,D84. A staged run is not the certified run — check what the staged ini did *not* inherit,"Recorded 2026-10-23 (v0.7.0 T7 battery, `scratch/out/fasttrack-2026-10-23/T7-measurement.md`). "
 D86,"D86. A cross-region probe stages its ROM by ROMID, not by exe — read the banner before believing a mismatch test","Recorded 2026-10-23 (T11 JPN runtime gate, `scratch/out/fasttrack-2026-10-23/T11-jpn-gate.md`)."
 D88,D88. A frame-cap pin is only an exact-path pin when it equals the *region's* sim rate,"Recorded 2026-10-23 (v0.7.0 breadth gate + the first PAL pixel golden, `## D1129`)."
+D89,D89. `./build-pc.sh <region>` without `BUILD_DIR=` reconfigures the faithful gate dir,Recorded 2026-10-23 (while rebuilding the region artifacts for the `## D1130` audio change).

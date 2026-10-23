@@ -467,12 +467,21 @@ void audioSetNextBuffer(const s16 *buf, u32 len)
         if (audioGetSamplesBuffered() < queueLimit) {
             SDL_QueueAudio(dev, buf, len);
             lastBufferBytes = len;
-        } else if (dropCount++ % 128 == 0) {
+        } else {
             /* D204/F3: dropping here used to be silent, so overproduction
-             * surfaced only as unexplained dropouts. */
-            sysLogPrintf(LOG_NOTE,
-                "D204: audio queue full (%d/%d frames), dropped block #%u",
-                (int)audioGetSamplesBuffered(), queueLimit, (unsigned)dropCount);
+             * surfaced only as unexplained dropouts.
+             * D1129 follow-up (the % 128 tell): gating on `dropCount++ % 128 == 0`
+             * reported a 4-block loss as a single "block #1" and a 129-block loss as
+             * "#129", so every dropout count ever quoted understated the truth.
+             * Now the first 8 are logged individually (mirroring the oversize guard
+             * above) and then one per 128, and the number printed is always the true
+             * running count. Logging only: no sample, queue or behaviour change. */
+            if (dropCount < 8u || (dropCount % 128u) == 0u) {
+                sysLogPrintf(LOG_NOTE,
+                    "D204: audio queue full (%d/%d frames), dropped block #%u",
+                    (int)audioGetSamplesBuffered(), queueLimit, (unsigned)(dropCount + 1u));
+            }
+            dropCount++;
         }
     }
 }

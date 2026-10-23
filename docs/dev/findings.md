@@ -1021,6 +1021,7 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D1127 | **Process finding: four parallel lanes stopped by the maintainer; dispatch ceiling AND thinking ceiling are now rules** - one subagent at a time (workflow calls carry globalConcurrencyLimit:1 + maxSubagentSpawnsPerRun:1); child thinking never above medium, low/none by default (the worker family ships at high; enforced by subagents.maxThinking + agentOverrides; proven with subagent models; the thinking tool param is watchdog-only); T4/T7/T8/T10 run serially (recorded 2026-10-23) |
 | D1128 | **Windows "audio was dropping a few times" (maintainer 2026-10-23, "Speakers (Focusrite USB Audio)", driver directsound): both port-side loss paths are measurable, and in the reported session neither fired during play** - corpus of 904 logged runs on this box: 287/828 directsound runs contain `D204: audio queue full`, but 335 are exactly ONE dropped block at level start and all 89 drop storms (final counter 1025-1921 blocks = 33-62 s discarded) are `GE_DETERM=1` or netplay/coop harness runs whose pacing is not wall-clock; the maintainer's own session log has **0** drop lines (`BufferSize = 512`, `QueueLimit = 2880`). Five staged runs (FpsCap 60; `FpsCap = -1` @120 presents; 1600x900 MSAA 8 + 81 captures + scripted gunfire + 179 SLOW draw frames; `SDL_AUDIODRIVER=wasapi`; long soak) all measure per-5 s `inst_rt` 0.994-1.006 in play with `q` 208-1056 frames and `drop` frozen at 4-5, all inside the first 5 s: the only reproducible defect is **level-start, in both directions** - 0.28-0.60 s of device-side silence injected (the D204 mechanism) and/or a 4-5-block queue overflow (~0.14 s of mix discarded). Two observability gaps: `port/src/audio.c:471` logs only drop #1/#129/#257 (a 4-block loss logs once), and an underrun (queue -> 0, silence padding) logs nothing at all unless `GE_D204=1`. Also: the brief's **`## D585` (Windows-only audio dropout) does not exist** - mainline findings has no D585 row; the label is the parked present thread (video) and a macos-branch label renumbered to `## D613`. Full `## D1128` entry at file tail | **DIAGNOSED 2026-10-23** (v0.7.0 fast-track T4; no code changed; candidate fixes described, need lead sign-off) |
 | D1129 | **v0.7.0 breadth gate GREEN 21/21 on the RC tip, and PAL/JPN get their first pixel goldens** - `verify.sh sweep -j 1` at `91e6d6a5` on the faithful exe `a110d2b2` (unchanged since `aff6b9b6`): 21/21 PASS, 0 CRASH/NO-FRAMES/STALLED/REGRESSION, dam 0.40125 and bunker1 1.26625 matching their baselines; first sweep since the 2026-10-06 v0.5.0 one. Tooling: `verify.sh --region ntsc\|pal\|jpn` pairs build dir + exe name + romid + a region-variant golden set `<platform>-<region>` (default ntsc unchanged, so CI is untouched; region/linux-deck and a contradicting `GE_ROMID` both refuse with rc 2; the D981 build-dir guard is region-aware), `capture_p7.sh -e <exe>` + `CAP_PYTHON`, and the gate ini's `FpsCap` pin is now derived from the region. **The pin must equal the region's sim rate:** PAL simulates at 50 Hz, so a 60 cap turns D578 interpolation on and captures blended frames - Dam spread 0.04-2.5 % per stem at cap 60 vs 0.010-0.013 % at cap 50 (3 runs each). Committed `tools_pc/golden/dam/win-pal/` (3 PNGs, cap 50, no interp warning): gate PASS, a second independent capture reproduces at 0.035-0.039 %, and the NTSC exe against those goldens gives 0/3 REGRESSION (the falsification that the sets are genuinely separate). JPN too: `dam/win-jpn` gate PASS `worst_cell=0.0`, reproduces 0.009-0.012 % - but the NTSC run against those goldens **passes** (3/3), because JPN ships the same art at the same 60 Hz timing, so a JPN golden is an asset-decode gate and not a region proof (region proof stays the T11 log side). Porting-notes §D88 | **LANDED 2026-10-23** (tools + two golden sets + docs; no port/game code changed) |
+| D1130 | **The audio drop counter's `% 128` tell is removed: every dropout count this repo ever quoted understated the loss** - `port/src/audio.c` reported queue overflow only on `dropCount++ % 128 == 0` (a 4-block loss printed one `#1`; a 1 921-block storm printed 15 lines). Now the first 8 are logged individually (the D204/F4 oversize-guard idiom) then one per 128, and the printed number is always the true 1-based running count; the `SDL_QueueAudio` path, the queue-limit test and the discard rule are untouched. Proof (`3dc58c6e…` faithful exe, Dam): a storm run gives `#1…#8` then `#129`/`#257` while the health windows report `drop=1126` then `drop=1557`; a wall-clock control gives one `#1` line with `drop=1`, `rt=0.997`; 3-region `-fsyntax-only` clean via the new `tools_pc/syntax_regions.py`; dam gates PASS ntsc 0.02 / pal 1.0225 / jpn 0.0 on the rebuilt artifacts; leakage gate re-run clean. §D89 records the `build-pc.sh <region>` `BUILD_DIR` hazard hit while rebuilding those artifacts. Harness trap found on the way: **`GE_DETERM` is presence-based** (`port/src/libultra.c:429`), so `GE_DETERM=0` is ON and a control arm must `env -u GE_DETERM` (recorded in §D85). Does not fix the level-start loss and does not instrument underruns | **LANDED 2026-10-23** (observability only) |
 Phase 2 replaced the Phase-1 demo loop with the real `mainproc()` on real OS
 threads, compiled GE's real `src/sched.c`, and brought in PD's fast3d software
 RSP (`port/fast3d/`). The boot path now runs: ROM map → DRAM reserve → video
@@ -26785,3 +26786,39 @@ coverage the pixel gate does not provide, since its Dam frames match NTSC.
 **Status:** **LANDED 2026-10-23** (tools + one golden set + docs; no port or game code changed).
 Confidence **HIGH**: every number above was run on this box at this tip and re-run independently for
 the reproducibility and falsification halves.
+
+## D1130: the audio drop counter's `% 128` tell is removed — every dropout count this repo ever quoted understated the loss
+
+Recorded 2026-10-23 (v0.7.0 small win, D1128 candidate-fix item 1's cheap half; logging only, no behaviour change).
+
+**What the instrument did.** `port/src/audio.c` reported queue overflow only on `else if (dropCount++ % 128 == 0)`:
+one line at the first drop, then one per 128. A 4-block loss printed a single `dropped block #1`; a
+1 921-block storm printed 15 lines. The printed number was the post-increment counter (so it was truthful
+about *which* drop it was) while being silent about everything in between — which is why §D85 could only say
+"one logged `drop=4` can represent hundreds of events", and why D1128's counts were lower bounds.
+
+**Change.** First 8 drops logged individually (the same idiom as the D204/F4 oversize guard a few lines above,
+`oversizeCount++ < 8`), then one per 128 to keep a pathological run from flooding the log; the number printed
+is always the true running count (`dropCount + 1`, 1-based). The `SDL_QueueAudio` call, the queue-limit test
+and the discard rule are untouched — no sample, no device call, no timing change.
+
+**Proof (faithful NTSC exe `3dc58c6e833a829864d081d4836631e2`, built at `15b9d49c`; Dam `-level_33`, `GE_FAKE_DECK=0`, `GE_QUITFRAME=1200`, `GE_D204=1`).**
+- Engineered storm (`GE_DETERM=1 GE_DETERM_TRACE=1`): drop lines `#1 … #8`, then `#129`, `#257`, while the
+  `D204 audio health` windows report `drop=1126` then `drop=1557`. The first-8 rule fires, the tail still reports
+  per 128, and the printed numbers agree with the window totals. Under the old gate the same run printed only
+  `#1`, `#129`, `#257` and never showed that >1 100 blocks were lost.
+- Wall-clock control (`env -u GE_DETERM -u GE_DETERM_TRACE`): exactly one drop line (`#1`) with the window
+  reporting `drop=1`, `rt=0.997`, `q` 496-752/2880 — a real one-block level-start loss, now visible instead of
+  being the only line in a possibly-hundred-block event.
+- **Harness trap found while proving it:** the first "wall-clock" arm was written as `GE_DETERM=0` and produced a
+  full storm, because `g_determEnabled = getenv("GE_DETERM") != NULL` (`port/src/libultra.c:429`) — presence
+  enables it, so `GE_DETERM=0` is *on*. Unset the variable for a real control. Recorded in
+  `docs/porting-notes.md` §D85.
+- Region gates after the change, same tree: `verify.sh dam` ntsc `worst_cell=0.02`, `--region pal` `1.0225`,
+  `--region jpn` `0.0`, all PASS; `port/src/audio.c` `-fsyntax-only` clean under all three `REGION_DEFS` sets
+  (new helper `tools_pc/syntax_regions.py`, which reads the region defs from `CMakeLists.txt` and the real
+  compile flags from `compile_commands.json` instead of a hand-written `-I` list); leakage gate re-run on the
+  rebuilt faithful exe — 0 `netcoop` / `GE_NETCOOP` / `GE_ONLINE` / `enet_` strings, 0 net/enet `nm` symbols.
+
+**Status:** **LANDED 2026-10-23** (observability only). Confidence: **HIGH** — both the storm and the clean
+control were run on this box with the shipped binary, and the golden gate is unchanged.
