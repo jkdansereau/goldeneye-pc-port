@@ -11,12 +11,6 @@
  */
 #include <stdint.h>
 #include <stdlib.h>
-/* D1134: <stdlib.h> above resolves to the decomp's N64 stub, which declares no allocator; the
- * host ones are declared here with size_t (the `unsigned long long` spelling matched Windows'
- * size_t only, and AppleClang errors on the mismatch). */
-extern void *malloc(size_t size);
-extern void  free(void *ptr);
-extern void *calloc(size_t n, size_t size);
 #include <stdio.h>
 #include <string.h>
 #include <strings.h>
@@ -24,6 +18,14 @@ extern void *calloc(size_t n, size_t size);
 #ifdef _WIN32
 #include <direct.h>
 #endif
+
+/* D1134: <stdlib.h> above resolves to the decomp's N64 stub -- no allocator there, and no size_t
+ * either -- so these host declarations sit after the host headers that provide size_t. Typed with
+ * size_t rather than the `unsigned long long` spelling that matched Windows' size_t only:
+ * AppleClang errors on the mismatch and -fpermissive is gated to GNU. */
+extern void *malloc(size_t size);
+extern void  free(void *ptr);
+extern void *calloc(size_t n, size_t size);
 
 #include "system.h"
 #include "xblaarchive.h"
