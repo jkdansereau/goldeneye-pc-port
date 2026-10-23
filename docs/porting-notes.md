@@ -2378,3 +2378,36 @@ the probe, not the feature. (`run-g1-default` vs `run-eep-off`/`run-eep-on` in
 
 **Diagnostic tell:** an eep comparison "fails" while both runs played the same script, and the differing bytes
 sit in the options block rather than the progress block.
+
+**Same class, wider than the reset selftest:** `GE_PRESETPROBE` and `GE_OPTIONTREEPROBE` also rewrite the work dir's
+options on exit, so *any* run that used them is unusable as an eep/ini byte gate unless the control side ran them too
+(the 2026-10-23 T8 matrix runs all rewrote `ge007.ini`). Gate design rule: pick the probe set first, then run both
+sides of any byte-comparing gate with that same set.
+
+## D83. Release-artifact gates need symbol/unit evidence, not string greps — and the build dirs lie
+
+Recorded 2026-10-23 (v0.7.0 T8 build matrix, `scratch/out/fasttrack-2026-10-23/T8-buildmatrix.md`). Four recurring traps
+in the faithful-vs-online packaging gates:
+
+1. **String greps false-positive on the D1055 netplay-leakage gate.** `grep -ac enet` / `netcoop` / `netplay` on a
+   *faithful* exe returns hits from innocent in-tree code (`countsAsPenetration`, `static int s_netplaySession` in
+   `port/src/input.c`). The gate that actually proves absence is a triple: string counts **and** `nm` symbol counts
+   **and** the compile-unit list (`build-pc/.ninja_log` shows 0 net/enet units). Report all three or the verdict is a
+   grep artifact.
+2. **Region and online artifacts are not distinguished by file name.** `BIN_NAME` appends `.pal`/`.jpn` for the other
+   regions but nothing for the online build: `build-pc/ge007.x86_64.exe` (faithful) and
+   `build-pc-online/ge007.x86_64.exe` (netplay) are the same file name in different directories. Any packaging glob or
+   "just copy the exe" step can overwrite faithful with netplay silently.
+3. **Build dirs accumulate stale binaries.** `build-pc/` carried ten `ge007*.exe` leftovers (previous-day `.pal`/`.jpn`,
+   plus `.v060rel`/`.htl`/`.abpad`/`.d489`/`.latest` probes). A gate that checks "an exe in `build-pc/`" can pass on a
+   binary that predates the change under test. Name artifacts by exact path **and** md5, and build each region in its own
+   `BUILD_DIR`.
+4. **`VERSION_HASH` is configure-time** (`git rev-parse` at configure), so an incremental build stamps a sha older than
+   the code it just compiled, and a dirty-tree build stamps something that never existed as a commit. Use it as a
+   provenance *hint*, and prove currency with exe mtime vs. source mtimes plus a behaviour probe (the D1126 log lines),
+   not with the embedded stamp.
+
+**Also:** the scripted-run knob is `GE_INPUTSCRIPT` — `GE_LEVELSTART` (used in a few older briefs, including one written
+this week) is not a real knob; a script that "ran" without visibly moving the camera may simply have been ignored. And a
+piped `./exe | head` masks a missing-DLL startup failure as rc 0 — check the log file exists before believing the exit
+code.
