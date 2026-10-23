@@ -113,6 +113,14 @@ cmake -S . -B build-pc -DROMID=ntsc-final
 cmake --build build-pc -j
 ```
 
+**Online co-op build (optional, separate build dir):**
+`GE_ONLINE=1 BUILD_DIR=build-pc-online ./build-pc.sh ntsc-final` -- the
+faithful `build-pc/` exe contains no netplay code. Proof the online exe is
+the one you built: it contains the string `2P session live` (the CMake cache
+may say `GE_ONLINE=OFF`; the environment variable drives it). CI uploads the
+same exe as `ge007-online.x86_64.exe` in the `goldeneye-pc-port-win64-online-exe`
+artifact (non-tag builds; drop it next to the win64 bundle's DLLs).
+
 On Windows, `build-pc.sh` also locates the MSYS2 MinGW64 toolchain itself
 (so it works from Git Bash or a non-login shell too, even with another
 `cmake` earlier on PATH) and, if native child processes would get an

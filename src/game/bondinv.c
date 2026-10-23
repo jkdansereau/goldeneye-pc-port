@@ -10,6 +10,10 @@
 #include "lv.h"
 #include <bondtypes.h>
 
+#ifdef GE_ONLINE
+#include <net/coop.h>    /* D1062 (D1054 piece 4): team mission items */
+#endif
+
 void bondinvReinitInv(void)
 {
     s32 i;
@@ -307,6 +311,10 @@ s32 bondinvItemAvailableForHand(ITEM_IDS right, ITEM_IDS left)
 int bondinvAddInvItem(ITEM_IDS item)
 {
     InvItem *nextItem;
+#ifdef GE_ONLINE
+    int saved_player;
+    int s;
+#endif
 
     if (bondinvHasInvItem(item) == FALSE)
     {
@@ -329,6 +337,28 @@ int bondinvAddInvItem(ITEM_IDS item)
             return FALSE;
 #endif
         }
+#ifdef GE_ONLINE
+        /* D1062 (D1054 piece 4): mission gadgets/keys are team-owned --
+         * the current player just GAINED this item (any grant path runs
+         * through here), so mark it shared for the stage and re-grant it
+         * to every other player (idempotent: the HasInvItem guard above
+         * makes a second grant a no-op, which also bounds the recursion
+         * -- a player is granted at most once per item per stage). */
+        if (getPlayerCount() >= 2 && (item >= ITEM_BOMBCASE) && (item <= ITEM_KEYBOLT))
+        {
+            saved_player = get_cur_playernum();
+            coopItemsMarkShared(item);
+            for (s = 0; s < getPlayerCount(); s++)
+            {
+                if (s != saved_player)
+                {
+                    set_cur_player(s);
+                    bondinvAddInvItem(item);
+                }
+            }
+            set_cur_player(saved_player);
+        }
+#endif
         return TRUE;
     }
     return FALSE;

@@ -4090,7 +4090,17 @@ void                   ai(PropDefHeaderRecord *Entityp, PROP_TYPE EntityType)
                 {
                     AiIFBondYPosLessThanRecord *ai      = AiListp + Offset;
                     f32                         bondpos = (s16)ntohs(ai->Y_POS);
+#ifdef GE_ONLINE
+                    /* D1061 (D1054 piece 3): the stage-script "Bond"
+                     * reference is the canonical Bond (player 0) in 
+                     * co-op -- the script is authored single-player and
+                     * g_CurrentPlayer here is the render pass's player,
+                     * which would flip the test between the two 
+                     * players every viewport pass. */
+                    if (g_playerPointers[0]->prop->pos.y < bondpos)
+#else
                     if (getCurrentPlayerProp()->pos.y < bondpos)
+#endif
                     {
                         Offset = chraiGoToLabel(AiListp, Offset, ai->GOTOLABEL);
                     }

@@ -27,6 +27,7 @@
  */
 
 #include <PR/ultratypes.h>
+#include <stddef.h>   /* size_t (the envelope builder's signature) */
 
 #ifdef __cplusplus
 extern "C" {
@@ -42,9 +43,14 @@ extern "C" {
 #define NET_CHANNEL_COUNT     2
 
 /* Wire envelope, big-endian: [magic 8][kind u16][payloadLen u16][payload].
- * The magic is this port's own ("GECQP01" + 0x01), NOT port-net's
- * PDQM\x01 — presence packets must not be interchangeable between ports. */
-#define NET_MAGIC "GECQP01\x01"
+ * The magic is this port's own ("GECQP01" + a version byte), NOT port-net's
+ * PDQM\x01 — presence packets must not be interchangeable between ports.
+ * The version byte rejects a mismatched peer at connect ("bad magic"). */
+/* R2 (D1078): version byte 0x05 -- NET_MOVE_ACK + NET_MSG_SNAP (0x04 = D1074 tile ordinals). */
+/* D1074: version byte 0x03 — the tile-ordinal fields on STATE / MOVE-POS and the RESPAWN_EVT pad field (0x02 = the D1073 STAGE_START mode/difficulty fields). */
+/* D1079: version byte 0x06 -- STAGE_START gains the stage RNG seed (+4 bytes). */
+/* R4 (D1091): version byte 0x07 -- NET_MSG_COOP_OBJ + NET_MSG_MISSION_END. */
+#define NET_MAGIC "GECQP01\x07"
 #define NET_MAGIC_LEN 8
 #define NET_MSG_OVERHEAD 12   /* magic + kind + payloadLen */
 
@@ -120,9 +126,25 @@ void netPoll(void);
 int   netPresenceAnswered(void);
 int   netClientState(void);
 const char *netGetRefuseReason(void);  /* "" until a REFUSE arrives */
+/* D1056: 1 while an accepted client is connected (set on the handshake
+ * accept, cleared on disconnect / teardown). The netplay layer polls it
+ * for the pre-game wait and the mid-game disconnect detection. */
+int   netServerPeerConnected(void);
 /* Send raw bytes over the client's reliable channel (the probe's
  * badpacket gate feeds a deliberately truncated handshake through here). */
 int   netClientSendRaw(u8 channel, const void *data, u32 len);
+/* D1056: the P1 unreliable senders -- the per-frame move (C->S) and the
+ * server-recorded state (S->C) ride the unreliable data channel. */
+int   netClientSendRawUnreliable(const void *data, u32 len);
+int   netServerSendRawUnreliable(const void *data, u32 len);
+/* D1063: the RELIABLE server sender -- ucmds-that-matter (the respawn
+ * event) to every connected peer, same envelope as the unreliable one. */
+int   netServerSendRaw(u8 channel, const void *data, u32 len);
+/* Envelope builder (shared by the layer's message constructors):
+ * NET_MSG_OVERHEAD header + payload, big-endian. Returns the byte count
+ * or 0 if the payload would not fit (logged; parser law: no abort). */
+size_t netMsgEncode(u8 *out, size_t cap, u16 kind,
+                    const void *payload, u16 payloadLen);
 /* Send raw bytes connectionless to a typed address (the badpacket gate's
  * garbage at the socket layer; no magic is required of the caller — the
  * peer's parser law is what is under test). */

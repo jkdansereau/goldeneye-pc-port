@@ -54,6 +54,12 @@
 #include "romdata.h"
 #include "watchsettings.h"
 #include "crash.h"
+#ifdef GE_ONLINE
+#include "net/netplay.h"   /* D1056: the netplay seat-1 override + frame hook */
+#endif
+#include "player.h"      /* D1057: g_playerPointers (GE_FORCESTICK / GE_D1057PROBE) */
+#include "joy.h"         /* D1057: the in-ring reads (joyGetStickY / joyGetButtons) */
+#include "os_extension.h" /* D1057: ANY_BUTTON */
 
 #if defined(PLATFORM_WINDOWS)
 #include <windows.h> /* GetCurrentThreadId for thread-dump labels */
@@ -1264,6 +1270,32 @@ static u8 g_contConnected = 0x1; /* controller 0 connected */
  * mouse-look -> C-button bridge; this just marshals its output into the
  * OSContPad / OSContStatus arrays joy.c reads via osContGetReadData(). */
 extern void optionsSettingsCycleTick(void);   /* D963 (optionsoverlay.c) */
+
+/* D1056: the per-seat sample mirror — the same bytes the local input
+ * path writes into the controller ring (osContGetReadData's source).
+ * out must hold MAXCONTROLLERS OSContPad slots (netplay.c's fixed-point
+ * capture). Defined only for the netplay build. */
+#ifdef GE_ONLINE
+void osContMirrorSampleGet(void *out)
+{
+    memcpy(out, g_contPad, sizeof(g_contPad));
+}
+
+/* D1056 gate (GE_NETDEMO): the scripted local seat-0 pad. The override
+ * lands inside the per-frame snapshot (netplayFrameHook runs here, after
+ * the keyboard/pad fill), so it is in g_contPad before the ring push and
+ * before any mirror copy — the scripted input takes the exact same
+ * fixed-point path as real input (the local sim consumes it; the
+ * client's MOVE capture sees it). */
+void netplayDemoSeat0Pad(u16 button, s8 stickX, s8 stickY)
+{
+    g_contPad[0].button  = button;
+    g_contPad[0].stick_x = stickX;
+    g_contPad[0].stick_y = stickY;
+    g_contPad[0].errno   = 0;
+}
+#endif
+
 static void contSnapshotFromKeyboard(void)
 {
     inputUpdate();
@@ -1289,6 +1321,110 @@ static void contSnapshotFromKeyboard(void)
         g_contPad[i].stick_y = connected ? sy : 0;
         g_contPad[i].errno   = connected ? 0 : CONT_NO_RESPONSE_ERROR;
     }
+
+#ifdef PORT
+    /* D1057 (GE_FORCESTICK, env-gated, inert unless set): force a constant
+     * forward WALK on seat 0 through the same fixed point the netplay demo
+     * uses (netplayDemoSeat0Pad below / the g_contPad fill above), so the
+     * walk proof runs on the faithful build with no netplay. The walk
+     * channel depends on the seat's live control style (bondview2.c
+     * bondviewProcessInput, the "1.2 and 1.4" branch): SOLITARE (ct 1) /
+     * GOODNIGHT (ct 3) walk from the digital C-up (digitalStepForward <-
+     * U_JPAD|U_CBUTTONS) and the stick's Y is the PITCH channel there, so a
+     * stick-only force never walks in those styles; HONEY (ct 0) / KISSY
+     * (ct 2) walk from the analog stick's Y; ct >= 4 (the 2.x
+     * dual-controller family) walks from the second pad (seat + playerCount),
+     * which this fixed point does not own. The port's default (Input.
+     * NaturalPitch=1, input.c inputComputePadSlot -> wantSolitare) is
+     * SOLITARE, forced on every player each poll, so both 1P and 2P seats
+     * walk from C-up by default. GE_FORCESTICK=stick reproduces the
+     * ORIGINAL D1057 probe harness (analog stick only) for the baseline
+     * proof; any other value picks the channel by the seat's live style. */
+    {
+        const char *fs = getenv("GE_FORCESTICK");
+        struct player *p0 = g_playerPointers[0];
+        if (fs && p0 && p0->prop) {
+            int stickOnly = (fs[0] == 's');   /* GE_FORCESTICK=stick: the original stick-only probe harness */
+            s32 ct = p0->cur_player_control_type_0;
+            if (stickOnly || (ct < 4 && ct != 1 && ct != 3)) {
+                /* HONEY (ct 0) / KISSY (ct 2) -- or forced stick: walk = the
+                 * analog stick's Y; clear the digital C-up so it can't drive. */
+                g_contPad[0].stick_y = 80;    /* input.c's STICK_MAX */
+                g_contPad[0].button  &= (u16)~0x0008;
+            } else if (ct == 1 || ct == 3) {
+                /* SOLITARE (ct 1) / GOODNIGHT (ct 3): walk = the digital C-up;
+                 * the stick's Y is the pitch channel there, so zero it. */
+                g_contPad[0].button  |= 0x0008;   /* CONT_E = U_CBUTTONS */
+                g_contPad[0].stick_y = 0;
+            }
+            /* ct >= 4 (not forced stick): second-pad family; not owned here. */
+        }
+    }
+
+    /* D1057 (GE_D1057PROBE, env-gated, inert unless set): the walk evidence
+     * at the per-frame input fixed point, before the game tick consumes the
+     * pad: seat 0's control style, the pad as forced/filled, speedforwards,
+     * and the prop + collision position, every 30 frames. Port-side reads
+     * of the player struct only; no game-state write. */
+    {
+        static int d1057ProbeFrames = 0;
+        struct player *p0 = g_playerPointers[0];
+        if (getenv("GE_D1057PROBE") && p0 && p0->prop) {
+            if (++d1057ProbeFrames % 30 == 1) {
+                /* D1057 step 3: headpos is the low-pass-filtered animated
+                 * head delta in model space (bheadUpdatePos, bondhead.c) and
+                 * is the sole source of the not-in-tank walk offset in
+                 * MoveBond (bondview2.c ~7460-7472: headpos x
+                 * theta_transform x timer delta). theta_transform is the
+                 * facing. So: headpos x/z ~ 0 -> the walk animation
+                 * produced no root motion (model/animation slot missing,
+                 * D988-degrade class); headpos x/z non-zero while pos is
+                 * frozen -> the collision update rejected the offset (a
+                 * wall at the spawn). */
+                sysLogPrintf(LOG_NOTE,
+                    "D1057: f=%d ct=%d btn=0x%04x stick=(%d,%d) ring=(0x%04x,%d) "
+                    "cam=%d timerAct=%d sf=%.2f mt=%d "
+                    "pos=(%.1f,%.1f,%.1f) col=(%.1f,%.1f,%.1f) "
+                    "hp=(%.2f,%.2f,%.2f) th=(%.2f,%.2f,%.2f) hanim=%d sth=%.1f",
+                    (int)d1057ProbeFrames, (int)p0->cur_player_control_type_0,
+                    (unsigned)g_contPad[0].button, (int)g_contPad[0].stick_x,
+                    (int)g_contPad[0].stick_y, (unsigned)joyGetButtons(0, ANY_BUTTON),
+                    (int)joyGetStickY(0), (int)g_CameraMode, (int)is_timer_active,
+                    (double)p0->speedforwards, (int)mission_timer,
+                    (double)p0->prop->pos.x, (double)p0->prop->pos.y,
+                    (double)p0->prop->pos.z,
+                    (double)p0->field_488.collision_position.f[0],
+                    (double)p0->field_488.collision_position.f[1],
+                    (double)p0->field_488.collision_position.f[2],
+                    (double)p0->headpos.f[0], (double)p0->headpos.f[1],
+                    (double)p0->headpos.f[2],
+                    (double)p0->field_488.theta_transform.f[0],
+                    (double)p0->field_488.theta_transform.f[1],
+                    (double)p0->field_488.theta_transform.f[2],
+                    (int)p0->headanim, (double)p0->standheight);
+            }
+        }
+    }
+#endif
+
+#ifdef GE_ONLINE
+    /* D1056: the netplay P2 seat — a virtual pad 1, present while a 2P
+     * session is live. The netplay layer owns seat 1's sample (host:
+     * the wire move; client/inert: neutral). A physical pad in slot 1
+     * is shadowed for the session's duration (netplay v1 assumes the
+     * second seat is the net one). */
+    if (netplayActive()) {
+        netplaySeat1Sample(&g_contPad[1]);
+        g_contStatus[1].type   = CONT_TYPE_NORMAL;
+        g_contStatus[1].status = 0;   /* no rumble on the virtual seat */
+        g_contStatus[1].errno  = 0;
+        g_contConnected |= (u8)(1u << 1);
+    }
+    /* Per-frame netplay maintenance: ENet poll, disconnect detection,
+     * playback-seam registration. Runs whether or not a session is
+     * live (cheap no-ops otherwise). */
+    netplayFrameHook();
+#endif
 }
 
 #pragma pop_macro("errno")

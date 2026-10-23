@@ -30,6 +30,14 @@
 #include "player.h"
 #include "propobj.h"
 #include "stan.h"
+
+#ifdef GE_ONLINE
+#include "bondview.h"    /* getCurrentPlayerProp (the hearing-path noiser) */
+#include <net/coopai.h>  /* D1061 (D1054 piece 3): the AI target sidecar */
+#include <net/coopmode.h> /* D1072 H4: co-op anim pass */
+#include <net/netchr.h>  /* D1077 H8: co-op client guard-damage fence */
+#endif
+
 #include "model.h"
 #include "tex.h"
 
@@ -2504,6 +2512,25 @@ s32 chrTick(PropRecord *prop)
     model = chr->model;
     headVisible = 1;
     tickamount = g_ClockTimer;
+#ifdef GE_ONLINE
+    /* D1072 H4: chrTick runs once per viewport pass; at 2P a chr's animation
+     * would advance twice per frame. Advance it on the shuffled-position-0
+     * pass only (the 007 Plus tickamount = 0 shape); the matrix and render
+     * prep still run every pass. Player bodies are exempt. */
+    if (netCoopActive() && prop->type != PROP_TYPE_VIEWER)
+    {
+        netCoopProbeChrTick();
+
+        if (!netCoopAnimPass())
+        {
+            tickamount = 0;
+        }
+        else if (tickamount > 0)
+        {
+            netCoopProbeAnim();
+        }
+    }
+#endif
 
 #ifdef PORT
     d193aSample(chr, model);
@@ -3773,10 +3800,24 @@ void chrHandleBulletHit(struct ShotData *shot, struct BulletHit *bhit)
                         ((WeaponObjRecord *)weaponobj)->weaponnum == ITEM_PROXIMITYMINE
                     )
                     {
+#ifdef GE_ONLINE
+                        /* D1077 H8: the co-op client does not detonate held
+                         * explosives; the snapshot carries the outcome. The
+                         * bullet-impact sound in the else branch below is
+                         * cosmetic and stays. */
+                        if (!netCoopClientNoChrDamage())
+                        {
+                            propobjSetDropped(prop, 1);
+                            chr->hidden |= 1;
+
+                            objApplyDamage(prop->obj, gunItemGetDestructionAmount(shot->weapon), &hitpos, shot->weapon, get_cur_playernum());
+                        }
+#else
                         propobjSetDropped(prop, 1);
                         chr->hidden |= 1;
 
                         objApplyDamage(prop->obj, gunItemGetDestructionAmount(shot->weapon), &hitpos, shot->weapon, get_cur_playernum());
+#endif
                     // Create a bullet hole on the character's held weapon.
                     } else {
                         if (bhit->hit.texturenum < 0) {
@@ -3920,10 +3961,33 @@ void chrCheckGuardsHeardSound(f32 noise)
     {
         if (g_ChrSlots[i].model != NULL)
         {
+#ifdef GE_ONLINE
+            /* D1061 (D1054 piece 3): the hearing test measures the 
+             * distance to the NOISER -- the render pass's player 
+             * (g_CurrentPlayer; the shooter at the bondview2.c call 
+             * site) -- not the guard's owned target (chrGetDistanceTo
+             * Bond is owned-target now). A guard that hears the 
+             * noiser re-owns it. */
+            {
+                PropRecord *src = getCurrentPlayerProp();
+                PropRecord *gp  = g_ChrSlots[i].prop;
+                f32 dx = src->pos.x - gp->pos.x;
+                f32 dy = src->pos.y - gp->pos.y;
+                f32 dz = src->pos.z - gp->pos.z;
+                f32 d  = sqrtf(dx * dx + dy * dy + dz * dz);
+
+                if (d < g_ChrSlots[i].hearingscale * (noise * 100.0f))
+                {
+                    chrlvAlertGuardToPlayerPosition(&g_ChrSlots[i]);
+                    coopAiStimulusKind(&g_ChrSlots[i], get_cur_playernum(), COOPAI_HEARD);   /* D1081 */
+                }
+            }
+#else
             if (chrGetDistanceToBond(&g_ChrSlots[i]) < g_ChrSlots[i].hearingscale * (noise * 100.0f))
             {
                 chrlvAlertGuardToPlayerPosition(&g_ChrSlots[i]);
             }
+#endif
         }
     }
 }

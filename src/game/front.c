@@ -55,6 +55,9 @@
 #ifdef PORT
 #include "hudaspect.h"   /* D335 front-end pillarbox under native widescreen */
 #include "portaddr.h"
+#ifdef GE_ONLINE
+#include <net/coopmode.h> /* D1072 H6 / D1091: the co-op report */
+#endif
 #else
 /* N64 build: the port address window is the identity (see port_addr.h). */
 #define PORT_N64PTR(T, x) ((T *)(x))
@@ -6982,6 +6985,13 @@ void interface_menu0A_briefing(void)
     frontUpdateControlStickPosition();
     if (tab_next_selected)
     {
+#ifdef GE_ONLINE
+        /* D1095: hosting with a partner connected: the mission starts as co-op */
+        if (netmenuCoopFromSolo(selected_stage, selected_difficulty))
+        {
+            return;
+        }
+#endif
         frontChangeMenu(MENU_RUN_STAGE, TRUE);
         return;
     }
@@ -7198,6 +7208,11 @@ void init_menu0C_missionfailed(void)
 {
   tab_next_selected = FALSE;
   tab_prev_selected = FALSE;
+#ifdef GE_ONLINE
+  /* D1072 H6 / D1091: a co-op report resolves briefingpage from selected_stage
+   * (the co-op launch leaves it -1) before the briefing text loads */
+  (void)netCoopReportEnter();
+#endif
   load_walletbond();
   load_briefing_text_for_stage();
   frontSetCursorPositionToNextTab();
@@ -7275,6 +7290,14 @@ void interface_menu0C_missionfailed(void)
     }
     if (tab_prev_selected)
     {
+#ifdef GE_ONLINE
+        /* D1072 H6 / D1091: every co-op report exit returns to MP options */
+        if (netCoopReportExit())
+        {
+            frontChangeMenu(MENU_MP_OPTIONS, 1);
+            return;
+        }
+#endif
         frontChangeMenu(MENU_MISSION_SELECT, FALSE);
         set_cursor_to_stage_solo(mission_folder_setup_entries[briefingpage].mission_num);
     }
@@ -7456,6 +7479,15 @@ void interface_menu0D_missioncomplete()
     set_item_visibility_in_objinstance(walletinst[0], SW_CLASSIFIED, 1);
     frontUpdateControlStickPosition();
 
+#ifdef GE_ONLINE
+    /* D1072 H6 / D1091: every co-op report exit returns to MP options (no solo
+     * flow, no save) */
+    if ((tab_next_selected || tab_prev_selected) && netCoopReportExit())
+    {
+        frontChangeMenu(MENU_MP_OPTIONS, 1);
+        return;
+    }
+#endif
     if (tab_next_selected)
     {
         if (frontCompleteAllObjectivesAliveSuccess() && (!g_AppendCheatSinglePlayer))
@@ -7570,6 +7602,14 @@ Gfx *constructor_menu0D_missioncomplete(Gfx *DL)
     y = 0xA7;
     DL = frontPrintText(DL, &x, &y, text, ptrFontZurichBoldChars, ptrFontZurichBold, 0xFF, viGetX(), viGetY(), 0, 0);
 
+#ifdef GE_ONLINE
+    /* D1072 H6 / D1091: a co-op report has no save folder (selected_folder_num -1 -> NULL save) */
+    if (netCoopReportActive())
+    {
+        besttime = 0;
+    }
+    else
+#endif
     besttime = fileGetSaveStageDifficultyTime( fileGetSaveForFoldernum(selected_folder_num), mission_folder_setup_entries[briefingpage].mission_num, selected_difficulty);
     if ((besttime == 0) || (!(besttime < 0x3FF))) {
         besttime = -1;
@@ -8765,8 +8805,20 @@ Gfx * constructor_menu19_spectrum(Gfx * DL)
 #endif
 
 
+#ifdef GE_ONLINE
+extern s32 netplayClientStartLocked(s32 isRunStage);   /* D1081 (port/src/net/netplay.c) */
+#endif
+
 void frontChangeMenu(MENU menu, s32 reload)
 {
+#ifdef GE_ONLINE
+    /* D1081 RULE-2 (standing grant 2026-10-21): in a live session the host
+     * picks the mission; the client's own stage start is a no-op. */
+    if (netplayClientStartLocked(menu == MENU_RUN_STAGE))
+    {
+        return;
+    }
+#endif
     if ((menu == MENU_RUN_STAGE) || (menu == MENU_SPECTRUM_EMU))
     {
         is_emulating_spectrum = TRUE;
@@ -8953,6 +9005,16 @@ void menu_init(void)
             {
                 frontChangeMenu(MENU_LEGAL_SCREEN, 1);
             }
+#ifdef GE_ONLINE
+            else if (netCoopReportRoute())
+            {
+                /* D1072 H6 / D1091: this router runs when the stage is QUEUED (the
+                 * post-stage menu is chosen at stage start and kept across the
+                 * stage); a co-op campaign end routes to the solo mission report,
+                 * init_menu0C resolves briefingpage */
+                frontChangeMenu(MENU_MISSION_FAILED, 1);
+            }
+#endif
             else if (gamemode == GAMEMODE_MULTI)
             {
                 frontChangeMenu(MENU_MP_OPTIONS, 1);

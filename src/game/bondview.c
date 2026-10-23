@@ -45,6 +45,10 @@
 #include "stanintersection.h"
 #include "textrelated.h"
 
+#ifdef GE_ONLINE
+#include <net/coop.h>    /* D1062 (D1054 piece 4): team mission items */
+#endif
+
 #ifdef VERSION_EU
 
     #define BONDVIEW_AUTOAIM_TIME 0x19 /* 25 */
@@ -1270,6 +1274,49 @@ s32 bondviewGetRandomSpawnPadIndex(void)
     osSyncPrintf("choosing a start pad for player %d\n", player_num);
 #endif
 
+#ifdef GE_ONLINE
+    /* D1063 (D1054 piece 5): the retail draw below is seeded by
+     * field_29E0 (initialized from random_byte), so it diverges between
+     * the host and the client -- and both machines must agree on which
+     * pad each player takes (the server's pads are the pads). 
+     * Deterministic rule: player i takes the first pad (table order)
+     * that is >= 100 units from every ALREADY-PLACED player's (k < i)
+     * collision position -- player 0 takes pad 0 unconditionally, and
+     * player 1 takes the guaranteed distinct second pad (the thepont
+     * fallback in bondviewLoadSetupIntroSection). The positions of the
+     * not-yet-placed players are stale (previous stage) and must not be
+     * tested, so the rule stays bitwise identical on both machines. */
+    {
+        s32 j;
+        s32 k;
+        for (j = 0; j < startpadcount; j++)
+        {
+            PadRecord *cand = g_Startpad[j];
+            s32 ok = 1;
+            if (cand == 0)
+                continue;
+            for (k = 0; k < player_num; k++)
+            {
+                struct player *o = g_playerPointers[k];
+                f32 dx, dz, d;
+                if (o == 0)
+                    continue;
+                dx = cand->pos.x - o->field_488.collision_position.x;
+                dz = cand->pos.z - o->field_488.collision_position.z;
+                d = sqrtf(dx * dx + dz * dz);
+                if (d < 100.0f)
+                {
+                    ok = 0;
+                    break;
+                }
+            }
+            if (ok)
+                return j;
+        }
+        return 0;
+    }
+#endif
+
     // loop pads until no enemy is within 1000 units
     for (attempt_num = 0; enemy_nearby && (attempt_num < startpadcount);)
     {
@@ -1536,6 +1583,14 @@ void bondviewPlayerBeginLife(void)
     g_CurrentPlayer->healthdisplaytime = 0;
 
     bondinvAddInvItem(ITEM_FIST);
+
+#ifdef GE_ONLINE
+    /* D1062 (D1054 piece 4): a life start rebuilds the inventory --
+     * re-grant the team's shared mission items (stage-lifetime) so a
+     * death/respawn cannot lose a progression-critical prop. No-op
+     * single-player (and when nothing is shared yet). */
+    coopItemsRestoreToCurrentPlayer();
+#endif
 
     if (getPlayerCount() >= 2)
     {

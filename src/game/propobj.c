@@ -41,6 +41,10 @@
 #include "chr.h"
 #include "chrai.h"
 #include "chraction.h"
+#ifdef GE_ONLINE
+#include <net/coopmode.h> /* D1072 H5: co-op sim-owner predicate */
+#include <net/coopdoor.h> /* D1075 H7: co-op door use / door advance */
+#endif
 #include "chrobjdata.h"
 #include "explosion.h"
 #include "fr.h"
@@ -4494,6 +4498,31 @@ s32 objTick(struct PropRecord *prop)
 			
 		}
 	}
+#ifdef GE_ONLINE
+	/* D1072 H5: the co-op client never owns object sim; the host keeps the retail
+	 * owner rule (a projectile's owner pass need not be shuffled position 0, so the
+	 * host is not narrowed to position 0 here). */
+	if (netCoopActive() && !netCoopSimOwnerFrame())
+	{
+		isSimOwner = FALSE;
+	}
+	/* D1075 H7(b): the door displacement advance (door7F054FB4, in the isSimOwner
+	 * block below) is turned off on the co-op client by the line above, which
+	 * froze a replicated door at the host's last event (D1076 probe: client
+	 * openPosition stayed 0.000 after the open event). The client advances ONLY
+	 * doors in the host-replicated table, with the same retail once-per-frame
+	 * guard; every other door effect (auto-close, linked waiting, fall-away) stays
+	 * host-only and arrives as door events. */
+	if (obj->type == PROPDEF_DOOR && netCoopDoorClientAdvances(prop->obj))
+	{
+		struct DoorRecord *clientDoor = (struct DoorRecord *) prop->obj;
+
+		if ((clientDoor->lastcalc60i < g_GlobalTimer) || (g_ClockTimer == 0))
+		{
+			door7F054FB4(clientDoor);
+		}
+	}
+#endif
 
     /**
      * sp100 is a PropRecord* but is used to store a color here. It should really be two
@@ -5528,7 +5557,15 @@ s32 objTick(struct PropRecord *prop)
 			targetYaw = poTruck->roty;
 			waypointPosition = NULL;
 
+#ifdef GE_ONLINE
+			/* D1072 H5: object ai() runs on the host's sim-owner pass only */
+			if (!netCoopActive() || netCoopSimOwner())
+			{
+				ai((PropDefHeaderRecord *) poTruck, 1);
+			}
+#else
 			ai((PropDefHeaderRecord *) poTruck, 1);
+#endif
 
 			if (poTruck->speedtime60 >= 0.0f)
 			{
@@ -5734,7 +5771,15 @@ s32 objTick(struct PropRecord *prop)
 		{
 			render_pad2F4 = (struct AircraftRecord *) obj;
 
+#ifdef GE_ONLINE
+			/* D1072 H5: object ai() runs on the host's sim-owner pass only */
+			if (!netCoopActive() || netCoopSimOwner())
+			{
+				ai((PropDefHeaderRecord *) render_pad2F4, 1);
+			}
+#else
 			ai((PropDefHeaderRecord *) render_pad2F4, 1);
+#endif
 
 			temp_s0_6 = render_pad2F4->model;
 
@@ -14392,8 +14437,22 @@ TICKOP propdoorInteract(PropRecord* doorprop)
 
     if (sp28 != 0)
     {
+#ifdef GE_ONLINE
+        /* D1075 H7(a): in a co-op stage the host is the only authority for doors.
+         * The client's own USE is sent to the host (NET_MSG_DOOR_USE) instead of
+         * toggling its copy; on the host the remote seat's use is skipped here
+         * because it arrives as that request (so it is not applied twice). The
+         * host's own seat, and everything outside a co-op stage, runs the retail
+         * toggle below (the #else arm is the retail text). */
+        if (!netCoopDoorUseRoute(doorprop))
+        {
+            doorsChooseSwingDirection(playerprop, door);
+            doorActivateWrapper(doorprop);
+        }
+#else
         doorsChooseSwingDirection(playerprop, door);
         doorActivateWrapper(doorprop);
+#endif
     }
     else if ((door->openstate == DOORSTATE_STATIONARY) && (door->openPosition < 0.5f))
     {

@@ -85,7 +85,10 @@ def section_slug(heading: str) -> str:
 
 def gen_roadmap_index(text: str) -> str:
     out = io.StringIO()
-    w = csv.writer(out)
+    # D1121: LF line endings, matching gen_findings_index.py and .gitattributes
+    # (eol=lf). csv.writer's default "\r\n" made a freshly regenerated CSV differ
+    # from the committed one by line endings alone, so --check reported a false STALE.
+    w = csv.writer(out, lineterminator="\n")
     w.writerow(["section", "item", "status", "status_raw", "refs"])
     section = "(top)"
     lines = text.splitlines()
@@ -146,7 +149,7 @@ def entry_label(heading: str) -> str:
 def gen_portnotes_index(text: str) -> str:
     lines = text.splitlines()
     out = io.StringIO()
-    w = csv.writer(out)
+    w = csv.writer(out, lineterminator="\n")   # D1121: see gen_roadmap_index
     w.writerow(["label", "heading", "first_sentence"])
     i = 0
     while i < len(lines):

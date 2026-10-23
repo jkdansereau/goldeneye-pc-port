@@ -60,6 +60,11 @@
 #endif
 #endif
 
+#ifdef GE_ONLINE
+#include <net/netplay.h> /* D1063: respawn ucmd + role helpers */
+#include <net/coopmode.h> /* D1087: netCoopSoloSetup() for the watch/gadget menu gate */
+#endif
+
 #ifdef VERSION_EU
 
     #define BONDVIEW_AUTOAIM_TIME 0x19 /* 25 */
@@ -5032,7 +5037,16 @@ void bondviewProcessInput(s8 stick_x, s8 stick_y, u16 buttons, u16 oldbuttons)
             (g_CurrentPlayer->watch_animation_state == WATCH_ANIMATION_0x5
                 && g_CurrentPlayer->open_close_solo_watch_menu)
         )
-        && (getPlayerCount() == 1))
+        && (getPlayerCount() == 1
+#ifdef GE_ONLINE
+            || netCoopSoloSetup() /* D1087: co-op campaign (2P sim, one seat rendered per
+                                    * process) needs the watch/gadget menu to switch
+                                    * gadgets/weapons; the N64 gate is single-player-only
+                                    * (2P was gun-battle). bondviewInitPauseTransition is a
+                                    * per-player camera transition, so opening the watch does
+                                    * not freeze the networked sim or the peer. */
+#endif
+           ))
     {
         trigger_solo_watch_menu(0);
     }
@@ -7960,6 +7974,21 @@ s16 getHeight330or240(void)
     return SCREEN_HEIGHT;
 }
 
+#ifdef GE_ONLINE
+extern int netplayFullViewLocal(s32 playernum);
+/* D1069: the player count the viewport LAYOUT sees (1 for the local seat of a
+ * live online stage: full screen; the real count everywhere else). */
+static s32 bondviewLayoutPlayerCount(void)
+{
+    if (netplayFullViewLocal(get_cur_playernum()))
+        return 1;
+    return getPlayerCount();
+}
+#else
+/* Non-online builds (incl. the byte-matching N64 build) see the retail call. */
+#define bondviewLayoutPlayerCount() getPlayerCount()
+#endif
+
 s16 bondviewGetCurrentPlayerViewportWidth(void)
 {
     if (getPlayerCount() >= 3)
@@ -8008,7 +8037,7 @@ s16 bondviewGetCurrentPlayerViewportHeight(void)
 {
     f32 t;
 
-    if (getPlayerCount() >= 2)
+    if (bondviewLayoutPlayerCount() >= 2)
     {
         return VIEWPORT_HEIGHT_4P;
     }
@@ -8054,7 +8083,7 @@ s16 bondviewGetCurrentPlayerViewportUly(void)
 {
     f32 t;
 
-    if (getPlayerCount() == 2)
+    if (bondviewLayoutPlayerCount() == 2)
     {
         if (get_cur_playernum() == 0)
         {
@@ -8068,7 +8097,7 @@ s16 bondviewGetCurrentPlayerViewportUly(void)
         return VIEWPORT_ULY_2P_PLAYER_2;
     }
 
-    if (getPlayerCount() >= 3)
+    if (bondviewLayoutPlayerCount() >= 3)
     {
         if (get_cur_playernum() < 2)
         {
@@ -9467,7 +9496,15 @@ Gfx *maybe_mp_interface(Gfx *gdl)
         }
     }
 
+#ifdef GE_ONLINE
+    /* D1072 H6 / D1091: a co-op solo-stage session (2P) also refreshes the
+     * objective cache + HUD text (from the host's statuses on the client); only on
+     * the local seat's pass (seat 0 on both sides, D1069) so the text lands on the
+     * rendered HUD */
+    if (getPlayerCount() == 1 || (netCoopSoloSetup() && get_cur_playernum() == 0))
+#else
     if (getPlayerCount() == 1)
+#endif
     {
         display_objective_status_text_on_status_change();
     }
@@ -9555,7 +9592,37 @@ Gfx *maybe_mp_interface(Gfx *gdl)
                         {
                             if (joyGetButtons(get_cur_playernum(), 0xB000))
                             {
-                                mp_respawn_handler();
+#ifdef GE_ONLINE
+                                /* D1063 (D1054 piece 5): respawn is a client
+                                 * ucmd + a server event. The CLIENT sends
+                                 * the request and waits for the server's
+                                 * event (which runs mp_respawn_handler
+                                 * here); the HOST (and every non-net
+                                 * session) runs it locally and, as host,
+                                 * broadcasts the event so the client
+                                 * mirrors the host's new life. */
+                                if (netplayActive() && !netplayIsHost())
+                                {
+                                    netplayRespawnRequest();
+                                }
+                                else if (netplayActive() && get_cur_playernum() != 0)
+                                {
+                                    /* D1068: the host's sim of the REMOTE seat
+                                     * never respawns from the wire button (an
+                                     * unreliable, possibly held-from-before
+                                     * press): the client's reliable
+                                     * RESPAWN_REQ is the one authority
+                                     * (netplayServerOnRespawnReq). */
+                                }
+                                else
+                                {
+#endif
+                                    mp_respawn_handler();
+#ifdef GE_ONLINE
+                                    if (netplayIsHost())
+                                        netplayServerEmitRespawnEvent(get_cur_playernum());
+                                }
+#endif
                             }
                         }
                     }
@@ -9685,6 +9752,10 @@ void bondviewKillCurrentPlayer(void)
             trigger_solo_watch_menu(1);
         }
 
+#ifdef GE_ONLINE
+        /* D1072 H6 / D1091: a co-op death respawns (D1068); it is not a mission KIA */
+        if (!netCoopSoloSetup())
+#endif
         g_isBondKIA = 1;
         g_CurrentPlayer->bonddead = 1;
 
@@ -9747,6 +9818,15 @@ void record_damage_kills(f32 damage_amount, f32 vectorx, f32 vectorz, s32 player
         hudMakeDamageSegments(g_CurrentPlayer->health_display_values, 0x2E, -1, currentPlayerGetHealth());
     }
 
+#ifdef GE_ONLINE
+    /* D1066 (GE_ONLINE hook, inert off a live client session): the
+     * client's health and death come only from the server's STATE; the
+     * client's own sim of guards/hazards/the mirror must not subtract
+     * health or run the death path locally. */
+    if (netplayClientSuppressLocalDamage())
+        return;
+#endif
+
     if (getPlayerCount() < 2 || (g_stopPlayFlag == 0 && g_gameOverFlag == 0))
     {
         if (g_PlayerIsInTank == 1)
@@ -9793,7 +9873,20 @@ void record_damage_kills(f32 damage_amount, f32 vectorx, f32 vectorz, s32 player
                     {
                         // danger: if Bond could be damaged by toxic gas in multiplayer, playerid would be -1
                         // thus causing an out of bounds access
+#ifdef GE_ONLINE
+                        /* D1059 (D1054 piece 1): the retail per-player damage table
+                         * is indexed by the damage source's player -- in
+                         * co-op a teammate's hit is a real, recorded
+                         * event: a second Bond's prop has a valid player
+                         * index, so attribute it (a guard's shot keeps the
+                         * faithful -1 / no-record). */
+                        if (playerid >= 0)
+                        {
+                            g_playerPlayerData[playerid].damage_to_backside++;
+                        }
+#else
                         g_playerPlayerData[playerid].damage_to_backside++;
+#endif
                     }
                 }
 
@@ -9817,6 +9910,23 @@ void record_damage_kills(f32 damage_amount, f32 vectorx, f32 vectorz, s32 player
                         if (getPlayerCount() >= 2)
                         {
                             sp2C = get_cur_playernum();
+#ifdef GE_ONLINE
+                            /* D1059 (D1054 piece 1): a non-player source
+                             * (hazard/guard death: playerid = -1, or any
+                             * out-of-range index) must not reach the
+                             * per-player tables below (set_cur_player,
+                             * kill_counts): book the death as the
+                             * victim's own (the suicide path --
+                             * sp2C == playerid below) instead of invalid
+                             * player data (the CoOp-USA.ips crash class;
+                             * the D1054 grant's term "treated as the
+                             * victim's suicide"). The faithful build keeps
+                             * the retail -1 hazard (retail 2P kills always
+                             * come from a valid player; the retail comment
+                             * above the damage block is hypothetical). */
+                            if (playerid < 0 || playerid >= getPlayerCount())
+                                playerid = sp2C;
+#endif
                             sp28 = 0;
 
                             if (get_scenario() == 3 && bondinvHasGoldenGun())
@@ -10767,6 +10877,14 @@ s32 playerTick(PropRecord *prop)
         goto clear_and_return;
     }
  
+#ifdef GE_ONLINE
+    {   /* D1069 (Rule-2 pre-approved inert hook): the online mirror seat has
+         * neutral local input; feed its real ground velocity to the body-anim
+         * select below. No-op off a client session. */
+        extern void netplayMirrorMotion(s32 index);
+        netplayMirrorMotion(index);
+    }
+#endif
     anim = 0;
     firingtable = NULL;
     local90 = -1.0f;

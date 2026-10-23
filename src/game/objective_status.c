@@ -7,6 +7,9 @@
 #include "PR/os.h"
 #include "str.h"
 #include "bondview.h"
+#ifdef GE_ONLINE
+#include <net/coopmode.h> /* D1072 H6 / D1091: netCoopObjectiveOverride */
+#endif
 #ifdef PORT
 #include <stdlib.h>
 /* set by bossReturnTitleStage so the (per-frame-polled) objective logs only
@@ -173,6 +176,18 @@ OBJECTIVESTATUS get_status_of_objective(s32 objectiveNum) //#MATCH
     OBJECTIVESTATUS         currentstatus;
     OBJECTIVESTATUS         status = OBJECTIVESTATUS_COMPLETE;
 
+#ifdef GE_ONLINE
+    /* D1072 H6 / D1091: in a co-op session the host's statuses are
+     * authoritative (the client runs no AI); the co-op report shows the frozen
+     * end statuses. Inert (returns 0) outside a co-op stage / report. */
+    {
+        s32 coopst;
+        if (netCoopObjectiveOverride(objectiveNum, &coopst))
+        {
+            return (OBJECTIVESTATUS)coopst;
+        }
+    }
+#endif
     if (objectiveNum < 10)
     {
         if (!&objective_ptrs[objectiveNum]->id)

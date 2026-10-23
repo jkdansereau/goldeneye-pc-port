@@ -65,6 +65,11 @@
 #include "frametiming.h"
 #include "chr.h"
 
+#ifdef GE_ONLINE
+#include <net/coop.h>     /* D1062 (D1054 piece 4): team item set reset */
+#include <net/coopai.h>   /* D1061 (D1054 piece 3): AI target sidecar reset */
+#endif
+
 // bss
 //CODE.bss:8008C260
 u32 *ptr_font_DL;
@@ -608,6 +613,9 @@ void lvlStageLoad(s32 stage)
     reinit_between_menus();
     init_sound_effects_registers();
     init_guards();
+#ifdef GE_ONLINE
+    { extern void netCoopStageSeedRng(s32 stage); netCoopStageSeedRng(stage); } /* D1079: co-op stage RNG sync (inert off a live co-op session) */
+#endif
     bodiesReset(stage);
     proplvreset2(stage);
 #ifdef PORT
@@ -645,6 +653,35 @@ void lvlStageLoad(s32 stage)
             sets_a_bunch_of_BONDdata_values_to_default();
             disableOnscreenCheatText();
         }
+
+#ifdef GE_ONLINE
+        /* D1060 (D1054 piece 2): retail builds each player's collision
+         * bounds lazily (bondviewUpdatePlayerCollisionBounds, on that
+         * player's own first movement tick), so a second player's
+         * rectangle is uninitialized until then -- a cross-player
+         * collision query reads the garbage rectangle (007 Plus R9/R10:
+         * the FP exception in stanPointProjectsOntoEdge). Every player
+         * now has a valid spawn position, so build all bounds up front.
+         *
+         * D1061 (D1054 piece 3): a fresh stage gets a fresh AI-target
+         * sidecar (the old stage's ChrRecord pointers are stale after a
+         * level swap).
+         *
+         * D1062 (D1054 piece 4): a fresh stage gets a fresh team-shared
+         * item set (a stage N share must not re-grant on stage N+1's
+         * life start). */
+        {
+            extern void bondviewUpdatePlayerCollisionBounds(void);
+            s32 s1;
+            coopAiStageReset();
+            coopItemsStageReset();
+            for (s1 = 0; s1 < getPlayerCount(); s1++)
+            {
+                set_cur_player(s1);
+                bondviewUpdatePlayerCollisionBounds();
+            }
+        }
+#endif
 
         set_cur_player(0);
     }
@@ -833,6 +870,10 @@ Gfx* lvlRender(Gfx* DL)
 
         for(i = 0; i < pcount; i++)
         {
+#ifdef GE_ONLINE
+            Gfx *hideSave = DL;   /* D1069: a hidden seat's view is simulated, never drawn */
+            extern int netplayHideSeatView(s32 playernum);
+#endif
             set_cur_player(get_nth_player_from_shuffled(i));
 
             viSetViewSize(g_CurrentPlayer->viewx, g_CurrentPlayer->viewy);
@@ -964,6 +1005,10 @@ Gfx* lvlRender(Gfx* DL)
             }
 
             DL = mp_watch_menu_display(DL);
+#ifdef GE_ONLINE
+            if (netplayHideSeatView(get_cur_playernum()))
+                DL = hideSave;   /* drop this seat's draw commands; its ticks above already ran */
+#endif
         }
     }
 
@@ -1109,6 +1154,9 @@ void lvlSetMultipliersForDifficulty(void)
 void lvlManageMpGame(void)
 {
     tlbmanageResetCurrentEntriesCount();
+#ifdef GE_ONLINE
+    { extern void netplayEndTick(void); netplayEndTick(); } /* D1070: client's server-ordered end */
+#endif
 
     if (g_ControlsLockedFlag != 0)
     {
