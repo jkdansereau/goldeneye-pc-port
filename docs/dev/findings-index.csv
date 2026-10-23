@@ -608,8 +608,25 @@ D631,FIXED,HD-pack picture join:,BUILT 2026-10-10 (feat/texpack-perf):
 D634,OPEN,Title-screen attract demo plays 2-3x too fast:,"FIX BUILT 2026-10-10, re-applied onto main 2026-10-18 (Rule 2 approved, D155 class); maintainer check vs 1964 owed"
 D635,?,The HD pack's font art IS keyed by the original glyph fingerprint:,MEASURED 2026-10-10 (offline; local-model probe + correction).
 D950,FIXED,XBLA texture importer marked experimental:,FIXED 2026-10-13 (fix/v070-xbla-experimental); headless-verified both paths
-D1120,OPEN,QoL wave 1 re-recorded:,"OPEN (recorded 2026-10-24, v0.7.0 fast-track); framework + Game.QoLGrateClip in cycle, guard-tower probe-only, wall lighting deferred"
-D1121,FIXED,"gen_tracker_indexes.py emitted CRLF CSVs while the committed CSVs are LF, so --check reported a false STALE at a clean tree - byte-compare against csv.writer's…",FIXED 2026-10-24 (tools_pc only; verified byte-identical regeneration + row counts unchanged 187/94)
+D1120,OPEN,QoL wave 1 re-recorded:,"OPEN (recorded 2026-10-23, v0.7.0 fast-track); framework + Game.QoLGrateClip in cycle, guard-tower probe-only, wall lighting deferred"
+D1121,FIXED,"gen_tracker_indexes.py emitted CRLF CSVs while the committed CSVs are LF, so --check reported a false STALE at a clean tree - byte-compare against csv.writer's…",FIXED 2026-10-23 (tools_pc only; verified byte-identical regeneration + row counts unchanged 187/94)
+D1122,CLOSED,"QoL wave 1 item 1: the framework (the D629/D979 convention, Game.QoL*) and Game.QoLGrateClip (a decal-mode-gated scissor widening) landed, then the OPTION WAS…","SUPERSEDED 2026-10-23 (pulled; see ## D1124) - framework convention LANDED, grate item back to open"
+D1123,?,wsresetprobe: stage dispatch:,RECORDED 2026-10-23 (nothing changed; do not misattribute it)
+D1124,PARTIAL,Game.QoLGrateClip T2b census:,"LANDED 2026-10-23 (probe-only, GE_QOLGRATE=1); verdict (b) acted on:"
+D1125,PARTIAL,Dam guard-tower window/doorway (QoL wave-1 item 2):,"DIAGNOSED 2026-10-23 (v0.7.0 fast-track T3); no fix applied, no probe edit landed"
+D1126,?,The XBLA HD layer ships off:,
+D1127,?,Process finding: four parallel lanes stopped by the maintainer; dispatch ceiling AND thinking ceiling are now rules - one subagent at a time (workflow calls ca…,
+D1128,?,"Windows ""audio was dropping a few times"" (maintainer 2026-10-23, ""Speakers (Focusrite USB Audio)"", driver directsound):","DIAGNOSED 2026-10-23 (v0.7.0 fast-track T4; no code changed; candidate fixes described, need lead sign-off)"
+D1129,PARTIAL,"v0.7.0 breadth gate GREEN 21/21 on the RC tip, and PAL/JPN get their first pixel goldens - verify.sh sweep -j 1 at 91e6d6a5 on the faithful exe a110d2b2 (uncha…",LANDED 2026-10-23 (tools + two golden sets + docs; no port/game code changed)
+D1130,PARTIAL,The audio drop counter's % 128 tell is removed:,LANDED 2026-10-23 (observability only)
+D1131,PARTIAL,v0.7.0 RC matrix re-certified at the release-candidate tip:,LANDED 2026-10-23 (gate evidence + docs; no port/game code changed).
+D1132,?,"D600's display-lock is dormant on a 120 Hz Windows panel and its runaway guard disables it for the session, naming the wrong cause - the D600:","DIAGNOSED 2026-10-23, nothing changed; fix timing is a maintainer decision"
+D1133,PARTIAL,"D600's exact path now runs ONE pacemaker (the kernel tick), and its guard hardened:",LANDED 2026-10-23 after the lead gate (port-layer pacing plumbing only; 21/21 golden sweep PASS at -j 1 GPU-idle; ntsc+pal+jpn builds clean; macOS exempted via #ifdef __APPLE__ pending the owed mac r…
+D1134,FIXED,"the macOS arm64 build was broken at the tip by a Windows-only spelling of size_t in hand-rolled libc externs, and no gate we were running could see it - the fi…",FIXED 2026-10-23 (Windows 3/3 + sweep re-run; macOS re-verification in flight)
+D1135,PARTIAL,"the macOS and Deck crash gates re-verify 21/21 at the clean tip, and the two boxes fail differently:",LANDED 2026-10-23 (verification evidence; mac 21/21 + Deck 21/21 crash gates at dde87ea4.
+D1136,PARTIAL,the Deck pixel gate gets its tooling —,"LANDED 2026-10-23 (tooling + docs only; static verification only, no Deck/mac run by this lane."
+D1137,PARTIAL,the Deck pixel gate runs for real for the first time:,"LANDED 2026-10-23 (harness fix in release_gate.sh; measurement by the lead, no game/port code changed."
+D1138,OPEN,"the arm64 macOS mod path runs clean at the tag-tip-identical binary, and the probe shows our local mod fixtures never touch the writes D971 converted - mac <ma…","OPEN 2026-10-23 (macOS gate = crash + mod-load verified only; D971 remains code-verified, not write-verified."
 D607,OPEN,Address model unified into one header:,DONE 2026-10-07 (macos branch; Windows identity gate:
 D608,FIXED,D34 ANIM_DATA_x re-basing guard in assets/animationtable_data.h was __x86_64__-only:,"FIXED 2026-10-07 (macos branch; mechanical guard widening, arm64 link clean)"
 D609,FIXED,macOS arm64 SIGKILL at exec:,"FIXED 2026-10-07 (macos branch; probe-confirmed; arm64 keeps the 4 GiB pagezero, floor 11.0)"

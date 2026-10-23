@@ -3,7 +3,9 @@
 > **Local machine paths are genericised** in this archive: `<repo>` = this repo's
 > working directory, `<repos>` = the local source-repos root, `<games>` / `<videos>`
 > = the local games / video roots, `<python>` = the local CPython install, `<temp>`
-> = a writable native temp dir, `<msys>` = the local MSYS2 install root.
+> = a writable native temp dir, `<msys>` = the local MSYS2 install root,
+> `<pc2>` = the second Windows test machine (the host a co-op pair or a remote-run tool is pointed at;
+> `tools_pc/remote_coop_pair.sh` and `release_gate.sh` take it as an argument, never hard-coded).
 > Session facts are unchanged.
 
 > **Reference only.** Current state lives in the [README](../../README.md)

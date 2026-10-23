@@ -2244,3 +2244,556 @@ The MP setup refuses N players unless `joyGetControllerCount() >= N + 1` (front.
 ## D70. Co-op on a solo stage: verify spawn separation on a short, fine-grained trace before any long run (D1073)
 
 Two bodies on one pad block each other, so every later check (walking, AI, hashes) is wasted. On Bunker 1 the second player landed on pad 0 for two stacked reasons: the synthesized pad was not on reachable floor, and the client's first own-seat snap used a STATE record from before the host placed the seat, after which the host adopted the client's POS. Run `GE_NETTRACE=5` for ~1100 frames and read the wire 0/1 positions of the first 30 frames (host and client) first. Also: a per-viewport hook (`chrTick`, `objTick`) runs once per viewport pass at 2P, so anything that advances state there (timers, `ai()`, animation `tickamount`) double-ticks unless gated on the shuffled-position-0 pass; a hook in a once-per-frame function (`chrpropTick`) cannot use the pass test, because the current player is indeterminate there.
+
+## D75. A key-gated probe must count its precondition key-independently, cap its log per frame, and reject degenerate boxes (D1122)
+
+The Dam grate gate asked for "portal-clipped scissors seen with the key **off**" and got nothing: the probe's only
+log site sat inside the widening function, which returns before touching a counter when the key is off, so the
+key-independent `portal_scissors` counter (incremented in `gfx_dp_set_scissor`) was never printed. Three rules, all
+now in the D1122 probe: (1) a counter that proves a *precondition* (a portal clip happened, a box was
+sub-rectangular, a render mode matched) is incremented where the precondition is observed and **printed at frame
+end**, never from the enabled-effect branch — otherwise the OFF arm of an option gate is mute and you cannot tell
+"inert" from "not measuring"; (2) a capped "first N events" log must be capped **per frame or per level load**:
+the first N events of a process are boot and loading screens, and there all 24 slots went to frames 0-1 with
+degenerate sub-pixel boxes (`game_box=(0,0 0x0) -> view=(0,0 0x0)`, 500 "widened" batches before frame 21), so not
+one gameplay draw was ever described by a log line; (3) a sub-rectangle test that only checks the *view* is
+non-empty accepts a near-zero *game* box — reject `width < 1 || height < 1` unless you mean it, because such a box
+has nothing to un-clip and only pollutes the counts. Diagnostic tell: your probe prints nothing on the OFF arm, or
+prints only frame-0 lines.
+
+## D76. Run the OFF-vs-OFF control before believing an ON-vs-OFF pixel delta — the Dam golden window is not bit-reproducible (D1122)
+
+Two key-**OFF** runs of the identical recipe (`-level_33`, `GE_RSEED` pinned, `GE_INPUTSCRIPT=20:START`,
+`GE_PCDUMP=1500-1700:100`, `Video.FpsCap = 60`, isolated work dir) differ from each other by 202 / 371 / 164 px
+out of 307200 (0.066 % / 0.121 % / 0.053 %, maxchan 83-163) at the three golden stems — while two runs of the same
+level in a *moving-camera* window (`GE_INPUTSCRIPT=20:START;3000:SLEFT;4600:SNONE`, `1500-2600:50`) compare
+`0/307200 px, maxchan 0` on all 23 frames. So: the Dam spawn window has real run-to-run variation, the later pan
+window does not, and an ON-vs-OFF delta the size of the control spread proves nothing. Corollaries: (a) a golden
+gate verdict (`worst_cell` identical, `PASS`) is evidence of *safety* only, never of an option doing its job; (b)
+name the change with a capture pair in a window whose own OFF-vs-OFF control is zero, then localize the changed
+pixels (`scratch/.../diff_localize.py` prints the bbox and writes an off|on|mask crop strip) rather than reading a
+percentage; (c) a camera-static window cannot show an artefact whose defining property is that it *slides with the
+camera* — check what the input script actually moves (the `GE_INPUTSCRIPT` stick tokens turn; they do not strafe)
+before concluding a headless window "covers" the spot.
+
+## D77. `VERIFY_INI_EXTRA` needs real ANSI-C quoting, and an option gate must read back the ini it staged (D1122)
+
+`VERIFY_INI_EXTRA=$'[Game]\nQoLGrateClip = 1' ./tools_pc/verify.sh dam --json` works; quoting the `$'…'` inside
+double quotes writes the literal `$'` and trailing `'` into the staged ini, so the section header never registers
+and the key lands in the wrong section. The port fails closed — `config: unknown key 'Video.QoLGrateClip'
+(ignored)` — and the value stays at its registered default, so an "option ON" run silently measures the OFF path and
+both arms agree. Verify an option gate by grepping the run's own `data/ge007.ini` for the key **with the intended
+value and section** (and for `unknown key`) before trusting the verdict. Related: `verify.sh` deletes its temp work
+dir, so when a gate has to *name* a change rather than only verdict it, stage the run in your own work dir
+(`scratch/.../probe_run2.sh` copies verify.sh's recipe — 640x480 defaults-only ini, pinned `GE_RSEED`, canonical
+`tools_pc/golden/ge007.eep`, `Video.FpsCap = 60`, `DeckPresetApplied = 1`) and keep `ppm/` + `run.log`.
+
+## D78. A geometry test that mixes `int16_t` x/y with `uint32_t` width/height wraps unsigned on `y - height`, and float32 rounding hides the wrap (D1124)
+
+`port/fast3d/gfx_api.h` `XYWidthHeight` is `int16_t x, y; uint32_t width, height;`. In
+`gfx_qol_portal_clip_raw` (`port/fast3d/gfx_pc.cpp`) the vertical edges are computed as `v.y - v.height` and
+`r.y - r.height`: the `int` is converted to **unsigned** first, so any box whose height exceeds its y wraps to
+~4.29e9, and assigning that to a `float` (24-bit mantissa, 256 ulp near 2^32) rounds *both* wrapped values to the
+same number. Both vertical comparisons in the predicate then compare equal, so the "not a sub-rectangle of the
+view" rejection and the "already the whole view" rejection are decided by the bottom edge alone. Tell: a box that
+plainly sticks out of the view is accepted as a clip -- `(-3,-22 646x524)` vs view `(-3,0 646x480)` classifies as
+a portal clip (standalone repro `scratch/out/fasttrack-2026-10-23/t2b-probe/clipraw_test.cpp`). Diagnostic rule:
+in any rect helper over this struct, cast both operands before subtracting -- `(float)r.y - (float)r.height` --
+and when a rect test "passes" on a box that obviously fails, check the operand types before the geometry. Same
+family as §A1 (a typed-width misread, not a logic bug): here it is signed/unsigned width inside a port-layer
+struct rather than a 32->64-bit layout change.
+
+## D79. A probe line that prints every field as `%.0f` can be lying: `XYWidthHeight` holds `int16_t`/`uint32_t`, and a "pending record" armed by one event and logged by a later flush must be cleared when it is not armed (D1124)
+
+Two ways the D1122 widen line mis-reported its own data, both fixed with the D1124 census: (1) its rect fields were
+printed `%.0f` while the struct fields are `int16_t x, y` and `uint32_t width, height` -- varargs promote them to
+`int`/`unsigned`, `printf` reads a `double`, and the output is garbage that *looks* degenerate (`(0,0 0x0)`), so
+"the game submitted a zero box" was partly a format artefact rather than a real boot-time box. Print rect fields
+with `%d`/`%u` plus explicit casts, and when a probe reports suspiciously degenerate values, check the format
+against the field types before believing the game. (2) The record armed at widen time and logged at the batch's
+flush was left holding the previous event whenever the per-frame log cap declined to arm it, so a logged line
+could describe an earlier draw's texture/box; the non-armed branch must invalidate the pending record too
+(`s_qol_pending.valid = false`). Generalise: any "record now, print later" probe needs an explicit invalidate on
+every path that does not arm it, and a flush-time tri count is only trustworthy if the record is committed by the
+scissor/state change that actually started the batch (D1124 commits it in `gfx_apply_scissor`, after the widen
+decision, and counts `buf_vbo_num_tris` at the flush that ends it).
+
+## D80. Dam scripted runs land in two reproducible families — pair a pixel gate *within* a family before reporting a delta (D1124)
+
+Repeated `-level_33` runs on the same pinned `GE_RSEED`, same ini, `Video.FpsCap = 60`, same input script are **not
+noisy**: they fall into two deterministic families. Within a family two runs are **byte-identical** (0 px over the
+whole capture, e.g. `panon` vs `panoff2` = 0 px over 8 frames); across families they differ on **95-97 % of pixels
+per frame** with a full-frame bbox (2 290 609 px in the `3050-3400:50` window). That is what makes an option gate
+look "noisy" and then look "effective": an ON run and an OFF run drawn from different families produce a huge
+number that has nothing to do with the option, and the same pair repeated inside a family produces exactly 0. Rules
+that follow: (1) before comparing an ON arm to an OFF arm, hash a few frames of each and only compare arms of the
+same family, or run the **OFF-vs-OFF control pair first** and require it to be 0 px (D76) — if the control is
+non-zero you are cross-family and the ON number is meaningless; (2) a cross-family number is not "the artefact"
+even when it is enormous — the earlier D1122 read of 10-156 px/frame and this read of 2.29 M px are both family
+choice, not the key; (3) a capture set that must gate a small visual change should pin the family, e.g. by
+matching a first-frame hash against the committed golden family rather than accepting whatever the run landed in.
+Diagnostic tell: two identical recipes give you either 0 px or ~95 % per frame, never a small middle number — the
+distribution is bimodal, and any "small percentage" result means you averaged or paired across families.
+
+## D81. Headless camera turns need the mouse token, not the stick token — and a panned run is not byte-reproducible even when its game-state trace is (D1125)
+
+Two harness traps hit while diagnosing the Dam guard-tower artefact (`## D1125`), both about *how you prove a
+drawn-set change headlessly*:
+
+- **`GE_INPUTSCRIPT` stick-X tokens do not turn the first-person camera.** The recipe the grate work used
+  (`20:START;3000:SLEFT;4600:SNONE`, `FpsCap = 60`) was believed to be a camera pan; it is not. The tell was
+  cheap and unambiguous once looked for: the `GE_D104` per-room portal screen boxes in `src/game/bg.c` stayed
+  byte-identical every logged frame from `f=661` to `f=2401`, and the two runs that used it agreed byte-exactly
+  at shared stems. The tokens that *do* turn the view in a headless run are the scripted mouse deltas
+  `MDX<n>` / `MDY<n>` (`port/src/input.c`, the D337 sustained-scripted-mouse path that sets `mouseGrabbed`),
+  because the port's in-level aim is the D194 mouse-aim model. Before spending a run on "pan across the wall",
+  prove the turn happened (camera line via `GE_SHOTFRAME=n`, or any per-frame integer state that must move).
+- **A `MDX`-panned run is not byte-reproducible.** Two runs of a *fully identical* recipe (`-level_33`, pinned
+  `GE_RSEED`, same ini, same `GE_PCDUMP=1100-1300:5`, same `GE_QUITFRAME`) differed on **41/41** dumped stems by
+  182-193 k px per frame (~60 % of the frame, full-frame bbox) — yet their `D104` drawn-room lists and portal
+  boxes were **identical at every logged frame** (`f=1171 … r124(ld=2 1,10-4,120) r125(ld=2 1,94-4,118)`,
+  `f=1201 … 4 rooms`) and their census class histograms matched too. So the aim drifts at sub-unit precision
+  while the integer game state does not: the pose is the variable, not the simulation. Consequences: (1) any
+  pixel gate on a scripted turn window must establish an in-family control pair *first* (§D80 rule 1) or it is
+  measuring pose, not the thing under test; (2) for a visibility/culling question, prefer the **game-state
+  trace** (drawn-room list + per-room portal boxes via `GE_D104`, `GE_QOLGRATE` class histograms), which is
+  reproducible across runs and costs no captures; (3) an intra-run temporal diff on a turning camera is ~94 %
+  of pixels per 10 frames and cannot isolate a local change — compare a fixed crop against a static-camera
+  baseline, or hold the camera still and change the state some other way.
+
+Diagnostic tell: stick-token "pan" recipes give identical portal boxes; `MDX` runs give identical *logs* and
+unreproducible *pixels*. If a diagnosis needs both, split them: one run for the state trace, one pair for the
+pictures, and pin the picture pair's family by first-frame hash (§D80 rule 3).
+
+## D82. A probe env var that *writes* options invalidates a `ge007.eep` byte comparison
+
+`GE_WSPROBE_RESET=1` performs a real "reset to defaults" action, so it rewrites the saved options and
+`ge007.eep` comes out different from a run without it — 2048 bytes either way, different bytes. A "this
+feature writes no save bytes" gate (the D442 pattern: byte-identical `ge007.eep` before/after) is only valid
+when **both sides ran the same probe env set**. Pair it like: `run-off` = staged canonical eep, no probe env,
+default ini; `run-on` = same staged eep, same probe env, only the feature key added. Anything else measures
+the probe, not the feature. (`run-g1-default` vs `run-eep-off`/`run-eep-on` in
+`scratch/out/fasttrack-2026-10-23/`: the first pair differed by the reset selftest; the clean pair is md5
+`a2ddbb37de9550e1f66bd73b12bf7b03` on both sides.)
+
+**Diagnostic tell:** an eep comparison "fails" while both runs played the same script, and the differing bytes
+sit in the options block rather than the progress block.
+
+**Same class, wider than the reset selftest:** `GE_PRESETPROBE` and `GE_OPTIONTREEPROBE` also rewrite the work dir's
+options on exit, so *any* run that used them is unusable as an eep/ini byte gate unless the control side ran them too
+(the 2026-10-23 T8 matrix runs all rewrote `ge007.ini`). Gate design rule: pick the probe set first, then run both
+sides of any byte-comparing gate with that same set.
+
+## D83. Release-artifact gates need symbol/unit evidence, not string greps — and the build dirs lie
+
+Recorded 2026-10-23 (v0.7.0 T8 build matrix, `scratch/out/fasttrack-2026-10-23/T8-buildmatrix.md`). Four recurring traps
+in the faithful-vs-online packaging gates:
+
+1. **String greps false-positive on the D1055 netplay-leakage gate.** `grep -ac enet` / `netcoop` / `netplay` on a
+   *faithful* exe returns hits from innocent in-tree code (`countsAsPenetration`, `static int s_netplaySession` in
+   `port/src/input.c`). The gate that actually proves absence is a triple: string counts **and** `nm` symbol counts
+   **and** the compile-unit list (`build-pc/.ninja_log` shows 0 net/enet units). Report all three or the verdict is a
+   grep artifact.
+2. **Region and online artifacts are not distinguished by file name.** `BIN_NAME` appends `.pal`/`.jpn` for the other
+   regions but nothing for the online build: `build-pc/ge007.x86_64.exe` (faithful) and
+   `build-pc-online/ge007.x86_64.exe` (netplay) are the same file name in different directories. Any packaging glob or
+   "just copy the exe" step can overwrite faithful with netplay silently.
+3. **Build dirs accumulate stale binaries.** `build-pc/` carried ten `ge007*.exe` leftovers (previous-day `.pal`/`.jpn`,
+   plus `.v060rel`/`.htl`/`.abpad`/`.d489`/`.latest` probes). A gate that checks "an exe in `build-pc/`" can pass on a
+   binary that predates the change under test. Name artifacts by exact path **and** md5, and build each region in its own
+   `BUILD_DIR`.
+4. **`VERSION_HASH` is configure-time** (`git rev-parse` at configure), so an incremental build stamps a sha older than
+   the code it just compiled, and a dirty-tree build stamps something that never existed as a commit. Use it as a
+   provenance *hint*, and prove currency with exe mtime vs. source mtimes plus a behaviour probe (the D1126 log lines),
+   not with the embedded stamp.
+
+## D87. Region gates need a staged ROM — and the ROMs hide in gitignored `scratch/` trees
+
+Recorded 2026-10-23 (v0.7.0 T8 build matrix + T11 JPN gate). Four facts that cost us a day of wrong conclusions:
+
+1. **This repo needs `.z64`, which is big-endian**, for every region (`docs/building.md`). A `.n64` copy is the
+   byte-pair-swapped layout and will not work: the headers differ visibly — `.z64` starts `80 37 12 40 00 00 00 0f`,
+   `.n64` starts `37 80 40 12 00 00 0f 00`. Swapping adjacent byte pairs converts `.n64` → `.z64`. Endianness is a
+   container property here, not a region property: JPN needs exactly what NTSC and PAL need.
+2. **Region ROMs live in gitignored places.** A valid big-endian `ge007.jpn-final.z64` has been sitting under a probe's
+   staged data dir in `scratch/` since 2026-10-02, and a bounded search of `data/` plus the repos root therefore reported
+   "no JPN ROM on this box" — which produced a whole day of "JPN is build-only" reasoning. **Search `scratch/*/data/`
+   too** before concluding a ROM or an extracted sidecar set does not exist.
+3. **A mismatched ROM fails loudly, so treat it as a real gate.** `port/src/romdata.c` checks the cartridge ID and the
+   country byte at `0x3E`: a JPN executable given the NTSC ROM exits `rc 1` with "the ROM on disk is NTSC; this
+   executable is JPN. Run ge007.x86_64.exe instead.", and NTSC bytes renamed to the JPN filename are rejected with
+   "country byte at 0x3E is E, expected J". Nothing renders, nothing is partially mapped. Read the region banner
+   (`starting (<region>, …)`) before believing any cross-region measurement (§D86).
+4. **Extracted sidecars are trusted, not proven.** `data/pccg-<romid>` / `data/pcmodels-<romid>` manifests record no
+   source hash of the ROM they came from, so a sidecar set can silently belong to an older or different ROM. Record the
+   source ROM's md5 when you extract, and when a region gate's evidence depends on sidecars, name which set was loaded
+   (the log prints sizes and the mapped address, which is enough to tell JPN from NTSC).
+## D85. Our own audio corpus contains engineered drop storms — read the instrument before the bug
+
+Recorded 2026-10-23 (T4 audio diagnosis, `scratch/out/fasttrack-2026-10-23/T4-audio-diagnosis.md`, `## D1128`). Four
+traps that will make any future audio diagnosis wrong:
+
+1. **`GE_DETERM` and the co-op harness logs produce drop storms by construction** — 89 existing logs in this tree show
+   1 025-1 921 dropped blocks each. Those are the determinism harness forcing the audio path, not audio bugs. Exclude them
+   before counting anything. **And `GE_DETERM` is presence-based** (`g_determEnabled = getenv("GE_DETERM") != NULL`,
+   `port/src/libultra.c:429`), so `GE_DETERM=0` turns deterministic pacing **on**: a wall-clock control must *unset* it
+   (`env -u GE_DETERM -u GE_DETERM_TRACE`), not set it to 0. A "control" arm written as `GE_DETERM=0` measures the storm.
+2. **The loss counter used to report only every 128th event**: `port/src/audio.c` gated its one drop line on
+   `else if (dropCount++ % 128 == 0)`, so one logged `drop=4` could represent hundreds of real loss events — every
+   dropout count quoted from a pre-2026-10-23 log understates the loss. **Fixed 2026-10-23 (`## D1130`)**: the first 8
+   drops are logged individually and then one per 128, so a count now means what it says (the storm tail still reports
+   per 128 by design; an old log's count never does).
+3. **`GE_D204`'s `rt=` is cumulative**, so a single reading tells you nothing about when the drift happened — convert to a
+   per-window instantaneous ratio (`inst_rt`) before concluding "audio ran in real time".
+4. **Staged runners must pass an ABSOLUTE exe path.** A relative path yields a one-line `run.log` and rc 0, which looks
+   like a clean run that produced nothing (this bit both the T4 lane and `t7run.sh`).
+
+Also worth remembering: `presents=` cadence lines are only emitted by the diagnostic builds, so a plain play log may have
+no frame-rate line at all — read the `D578 interp:` line instead when present.
+
+## D84. A staged run is not the certified run — check what the staged ini did *not* inherit
+
+Recorded 2026-10-23 (v0.7.0 T7 battery, `scratch/out/fasttrack-2026-10-23/T7-measurement.md`). Two gates in this repo certify a *condition*, and a hand-built staged run silently certifies a different one:
+
+1. **`verify.sh` pins `Video.FpsCap = 60`; a staged run does not.** A hand-run PAL Dam soak reported `PERFSTAT presents=120.0/s` — the >60 Hz interpolation path (D578/D583 territory), not the condition the golden gate certifies. Before comparing two runs, read the `presents=` rate out of both logs: if they differ you are comparing frame schedules, not builds.
+2. **Every scripted run rewrites its own ini** (the log line `config: wrote data/ge007.ini`), so a staged run is never a clean byte-state baseline for an ini/eep comparison, and a "defaults unchanged" claim needs a matched control (§D82).
+
+**Also:** the scripted-run knob is `GE_INPUTSCRIPT` — `GE_LEVELSTART` (used in a few older briefs, including one written
+this week) is not a real knob; a script that "ran" without visibly moving the camera may simply have been ignored. And a
+piped `./exe | head` masks a missing-DLL startup failure as rc 0 — check the log file exists before believing the exit
+code.
+
+## D86. A cross-region probe stages its ROM by ROMID, not by exe — read the banner before believing a mismatch test
+
+Recorded 2026-10-23 (T11 JPN runtime gate, `scratch/out/fasttrack-2026-10-23/T11-jpn-gate.md`).
+
+1. **The staged pair, not the exe argument, decides the region under test.** `T8-probe.sh` /
+   `t7run.sh`-style runners copy `data/ge007.<ROMID>.z64` + `pccg-<ROMID>` + `pcmodels-<ROMID>` into
+   the run dir and take the exe as a separate argument. Passing the *target* region's ROMID while
+   handing over the exe under test stages a **matched** pair, so a "wrong region" probe silently
+   becomes a passing control: a JPN exe launched with `ROMID=jpn-final` boots, renders and looks
+   exactly like "the port accepted a foreign ROM". A real mismatch probe stages the *foreign*
+   region's ROMID and sidecars with the exe under test.
+2. **Prove the pairing out of the log, not out of the command line.** First line
+   `starting (<region>, <sha> <codename>)` plus `romdataInit: ge007.<id>.z64 (<N> bytes) mapped …`.
+   Where the names look right but the content differs, the byte counts are the tell: JPN sidecars
+   are 1 320 288 B (`pcmodels`) / 3 658 354 B (`pccg`) against NTSC 1 317 104 / 3 658 154, mapped at
+   a different address (`pccg` 0x10D42560 vs 0x10D418F0).
+3. **Fast-fail probes need `rc`, and a detached runner does not give one.** A start/poll/stop runner
+   (which exists to keep bash calls short and one-process-at-a-time) records liveness, not the exit
+   code. Wrap startup-failure probes synchronously — `timeout 90 <absolute exe> -level_33; echo rc=$?`
+   — and gate on `rc`, the `[ERROR]`/`[WARN]` lines, `frames=0` and no `ge007.crash.log`. "Exited at
+   once with no window" is a *rejection*; "ran until the watchdog" is a *silent acceptance*, and the
+   two are only distinguishable if `rc` and the frame count are both read.
+
+**Useful fact found while gating:** the JPN/NTSC mismatch is rejected on both paths, before any
+window is created (`port/src/romdata.c`: `romHeaderValid()` + `siblingTagFromRomOnDisk()` /
+`romdataRegionReexec()`), `rc=1` — a foreign ROM under its own name gives
+`romdataInit: the ROM on disk is NTSC; this executable is JPN. Run ge007.x86_64.exe instead.` (naming
+the sibling exe the user should run, when that sibling is not next to this binary), and the same
+foreign ROM mislabeled as `ge007.jpn-final.z64` gives `romdataInit: ge007.jpn-final.z64 rejected:
+country byte at 0x3E is E, expected J`. No silent acceptance, no partial map.
+
+## D88. A frame-cap pin is only an exact-path pin when it equals the *region's* sim rate
+
+Recorded 2026-10-23 (v0.7.0 breadth gate + the first PAL pixel golden, `## D1129`).
+
+1. **`FpsCap = 60` in a gate ini does not mean "exact frames".** D578 interpolation runs
+   whenever presents outrun the sim. NTSC/JPN simulate at 60 Hz, so a 60 cap is the exact
+   path; **PAL simulates at 50 Hz** (`REFRESH_PAL`), so the same cap asks for 60 presents
+   over 50 sim frames and every capture becomes a blended in-between frame. The port says
+   so out loud — read it before trusting a capture set:
+   `video: frame interpolation on: 60 fps presents, 50 Hz sim (FpsCap 60, display 120 Hz, VSync 1)`.
+2. **Measured on Dam** (`-level_33`, pinned `GE_RSEED`, canonical eep, `20:START`, window
+   `1500-1700:100`, three staged runs per setting, framediff tol 2): `FpsCap = 60` spreads
+   **0.04-0.09 %** between two runs and **2.45-2.54 %** against the third (the third left the
+   family); `FpsCap = 50` spreads **0.010-0.013 %** on every pair, and a later independent
+   capture reproduces the committed set at **0.035-0.039 %**. A gate pinned below the sim rate
+   measures display timing, not rendering.
+3. **Rule now encoded in the tools:** `verify.sh --region ntsc|pal|jpn` and `capture_p7.sh`
+   pin `FpsCap` from the romid (ntsc/jpn 60, pal 50), and both flag the blended path on the
+   verdict/result line instead of letting it read as render drift.
+4. **Region goldens are separate sets, and the separation is load-bearing.** A PAL frame is a
+   different picture at the same stem; an NTSC capture compared against `dam/win-pal` gives
+   0/3 frames within threshold. That mismatch is the *expected* answer to a cross-region
+   comparison and the falsification proof that the sets are genuinely different — never read it
+   as a regression, and never point a region gate at another region's goldens.
+   **But a cross-region match is not automatically a wiring error either:** the same NTSC run
+   compared against `dam/win-jpn` *passes* (3/3), because JPN ships the same level art at the same
+   60 Hz timing and its real differences live in the text banks and menu/HUD content. Ask which
+   region property the level actually exercises before calling either result suspicious: a golden
+   only falsifies separation where the regions genuinely render differently (PAL's 50 Hz timing does
+   at every stem; JPN's Dam frames do not), so the JPN golden is an asset-decode gate and its region
+   proof stays in the log (banner + `romdataInit` + sidecar sizes + wrong-region rejection).
+5. **Windows capture rails that bite:** the game exe needs `/mingw64/bin` **first** on PATH for
+   its runtime DLLs, and that mingw python has no Pillow, so `capture_p7.sh` now takes
+   `CAP_PYTHON=<python-with-Pillow>` rather than assuming PATH order is free. And a rail's `rc`
+   is destroyed by a pipe (`verify.sh … | head -4; echo $?` reports `head`'s 0): gate a
+   must-fail rail by running it into a file and reading `rc` directly.
+
+## D89. `./build-pc.sh <region>` without `BUILD_DIR=` reconfigures the faithful gate dir
+
+Recorded 2026-10-23 (while rebuilding the region artifacts for the `## D1130` audio change).
+
+`build-pc.sh` takes the romid as its **argument** and the build dir from the
+**environment** (`ROMID="${1:-ntsc-final}"`, `BUILD_DIR="${BUILD_DIR:-build-pc}"`). So
+`./build-pc.sh pal-final` builds a PAL binary **into `build-pc/`**: it reconfigures that
+dir's cache to `pal-final`, links `ge007.pal.x86_64.exe` (the output name is per-region,
+`CMakeLists.txt` `OUTPUT_NAME "${BIN_NAME}"`) beside the faithful `ge007.x86_64.exe`, and
+leaves `build-pc/CMakeCache.txt` pointing at the wrong region for every later NTSC gate.
+Region builds therefore need the env form: `BUILD_DIR=build-pc-pal ./build-pc.sh pal-final`.
+
+Tells and rails:
+- `verify.sh`'s D981 guard is the backstop and it fires: `error: build-pc is configured for
+  pal-final; the gate needs ntsc-final`. Since D1129 the guard compares against the
+  *selected* `--region`, so it also refuses a pal gate running out of an ntsc-configured dir.
+- `ls -la build-pc/*.exe` + the cached `ROMID:STRING` is the two-second check before citing any
+  gate run — a build dir can hold a correct-looking faithful exe while being configured for
+  another region (§D83's "the build dirs lie", one level deeper).
+- A region rebuild is not incremental in practice: switching romid recompiles ~300 targets
+  (region-conditional `#ifdef VERSION_*` arms), budget 90-120 s per region, not "one file".
+
+## D90. A subagent's pixel gate is contaminated by its own inference — run golden gates in the lead's foreground, and never read an unreproduced sweep REGRESSION as code (D1131)
+
+Recorded 2026-10-23 (R1 RC-matrix lane, `## D1131`).
+
+The same faithful NTSC binary, built once at `91966b71`, produced two opposite Dam verdicts minutes
+apart:
+
+- `11:49` — `verify.sh dam --json` → **PASS `worst_cell=0.40125`** (bit-for-bit the long-standing
+  baseline).
+- `11:51` — inside the lane's `verify.sh sweep -j 1` → **`dam: REGRESSION frames=3 worst_cell=7.79375`
+  … `16967/307200 px over tol (5.523 %, maxchan=207)`** — a content-magnitude difference, not a colour
+  drift.
+- `12:5x` — the lead's single-level rerun → **PASS `0.40125`** again. The row never reproduced.
+
+**Mechanism.** The gate ran inside an *async subagent* hosted on the same local inference backend and the
+same GPU. While the game run is in flight, the child is generating tokens for its next poll/turn —
+exactly the load the golden gate's "GPU idle, `-j 1`" rule exists to exclude (D966 class, §D84's
+"staged run ≠ certified run"). Frame pacing shifts, the `GE_PCDUMP` stride lands on different sim
+frames, and a scripted-camera level reports a large per-pixel diff. Nothing in the tree changed: the only
+code delta since the baseline was `port/src/audio.c`'s log counter.
+
+**Rails.**
+1. **Pixel gates belong to the lead's foreground** (or a detached run polled at long bounded intervals
+   with no reasoning work in between). A lane may *build* artifacts and run selftests; the 21-level sweep
+   and any golden verdict should be re-run by the lead before they enter a report. This is the D966 rule
+   restated for the subagent case: the contention source is now the agent, not a second game process.
+2. **A REGRESSION row is a hypothesis until it is re-run single-level** (`verify.sh <level> --json`).
+   AGENTS' cadence already says this; the new part is *why* it pays: an async lane can generate a
+   REGRESSION it cannot reproduce, and the honest read is the rerun.
+3. **`worst_cell` is not the gated quantity.** `framediff.py` reports `cells_over` / `worst_cell` as a
+   coarse grid diagnostic; the verdict comes from the per-pixel fraction of ≥2-channel-deviation pixels
+   against the per-level limit (`verify.sh` `golden_tolpct_for`: 1.0 %, 3.0 % for jungle/surface2, unset
+   for cuba). Same sweep: `streets` `worst_cell` read 6.47625 (PASS) and its paired rerun read 1.881875,
+   while its gated fraction stayed under 1 % both times — the coarse number is run-variable on
+   moving-camera levels (§D81: a panned run is not byte-reproducible). Quote the gated number, keep
+   `worst_cell` as a trend signal, and re-run a level whose `worst_cell` moves a lot even when it passes.
+4. **Write lane reports incrementally** (already a rule, and it paid): the R1 runner process died before
+   its final report, and `MATRIX.md` survived with G1-G3 complete plus a verdict line per gate, so the
+   harvest was two missing gate blocks rather than the whole lane.
+
+
+## D91. A feedback lock whose sensor reads its own actuator shows it in the phase log: identical consecutive samples are the tell — and the exact frame-cap path runs two pacemakers (D1132)
+
+Recorded 2026-10-23 (the `## D1132` D600 diagnosis, no code changed).
+
+**Tell 1 — identical samples with a live nudge.** A pacing lock that logs `phase/err/nudge` every N frames
+betrays its reference frame. If `t` is anchored to the display, `err` must move by
+`nudge − (P_panel − P_tick)` us per frame — here `nudge = -4` over 300 frames means `err` should fall ~1.4 ms.
+The log showed `phase=1532 err=32 nudge=-4` **twice in a row, bit-identical** (samples 301 and 601). That is
+only possible when the sampled grid is generated by the chain being nudged: the nudge moves the tick *and*
+the swap return together, so the phase is invariant and the lock saturates its own clamp. Cheap test: log two
+samples 300 frames apart before theorising about the display.
+
+**Tell 2 — a vblank skip has an arithmetic signature; pipeline steps do not.** With `P = 16666` and a 120 Hz
+panel (8333 us vblanks), a genuine one-vblank skip must show `phase ± 8333 mod P` (~9833 in the observed
+band). The measured jumps were `-2710 … -3452` us, i.e. ~0.4 P — cluster width is the giveaway that the cause
+is pipeline latency, not the refresh grid. Write down the aliasing prediction first; if the numbers miss it,
+drop the aliasing hypothesis instead of subdividing it.
+
+**Tell 3 — the exact path has two pacemakers and a stale comment says otherwise.** `videoApplyFpsCap`
+computes `target = hz > 0 ? 0 : (cap > vi ? vi : cap)` (`port/src/video.c:1234`), so with interpolation off
+and `FpsCap <= vi` it calls `gfx_set_target_fps(cap)`, and `port/fast3d/gfx_sdl2.cpp:625` then runs
+`sync_framerate_with_timer()` before every swap (its `previous_time = t` re-anchors late, no back-fill). The
+comment at `gfx_sdl2.cpp:60-65` — "fast3d's internal busy-wait sync is disabled to avoid double-pacing" —
+describes the interpolated case, not the shipped default. When diagnosing pacing, read the **effective**
+value (`gfx_sdl_get_target_fps`) rather than trusting the comment.
+
+**Tell 4 — census the corpus you already have before spending a run.** The question "does the D600 guard
+ever fire when interpolation is on?" was answered from logs already on this box: 297 `run.log` files, 52
+guard-fires, 31 interpolation-on runs, **0** overlap. State the denominator (long ≥2000-frame runs vs short
+probes behave differently: 184/213 vs 58/9 in the lane's own split) or a census number looks like a rate.
+
+**Tell 5 — never read a guard's log line as its diagnosis.** `disabled (swap may not block on vblank)` was
+false on the box that printed it: `VSync 1`, swap interval 1, 3840x2160 @ 120 Hz, swap returning once per
+game frame. A guard's message names the author's hypothesis, not the measured condition.
+
+## D92. A pacing fix that removes a second pacemaker shows up as a collapse in the reported frame time — and a sensor quantized to the refresh period stays blind to a sub-refresh actuator (D1133)
+
+Recorded 2026-10-23 (the `## D1133` D600 fix lane; `port/src/video.c`, `port/src/libultra.c`,
+`port/fast3d/gfx_sdl2.cpp`).
+
+**Tell 1 — a pacing wait inside the swap is billed to "render" time.** With fast3d's
+`sync_framerate_with_timer()` engaged, Dam's `frame N rendered in …` read 14.0-15.5 ms and the perf line
+read `run=12-14 ms`; with it declined (kernel tick as sole pacer) the *same* level reads 0.9-1.6 ms and
+`run=0.3-0.9 ms`. Nothing was rendered faster — the accumulator's sleep was inside the bracketed window.
+Never compare "frame rendered in X" across builds that differ in *who* paces; compare the
+`interval=…ms (… fps)` and the spike histogram instead.
+
+**Tell 2 — predict the sensor's response quantum before blaming a second pacemaker.** A swap-return phase
+sensor on a VSync'd display resolves to the refresh grid (8333 us here), while the D600 actuator is capped
+at ±100 us/frame and the frame chain carries ~8 ms of slack inside each 2-vblank cell. Removing the second
+pacemaker therefore did *not* make the phase respond: 598 accepted samples, all saturated at `+100 us`, total
+phase drift −16 us. A lock whose correction is smaller than its sensor's quantum cannot converge, however
+many pacemakers you remove — the remaining fix is to lock against a measured `k·V`, not to hunt for more
+double-pacing.
+
+**Tell 3 — a phase acceptance window keyed to the sim period quietly loses coverage when the chain becomes
+display-gated.** The same `FpsCap 60 VSync 1` Dam run accepted ~2700 of 2700 swap gaps (±10 % of
+`g_tickIntervalUs`) with two pacemakers and 598 of 2700 with one. Any pacing statistic built on
+"accepted samples" must log the **accept rate** too, or a fix that changes the swap cadence looks like it
+changed the lock's behaviour when it changed the sampling.
+
+**Tell 4 — make a runaway guard measure its own premise, and never let it end a session.** The hardened
+D600 guard accumulates, over a window of ≥300 same-sign saturated samples, the phase movement it *commanded*
+(Σ nudges) and the movement it *observed* (Σ wrapped phase steps), and triggers only when observed ≈ 0 while
+commanded ≥ 3 ms — i.e. it fires on the self-reference, not on saturation alone (a `+100/-100` limit cycle
+resets the window instead of counting). Triggering unlocks for a cooldown and **re-arms once**; only a second
+trigger leaves the pacemaker free-running. Corollary for any two-clock design: the *ownership* decision is
+configuration (VSync on/off, `GE_NOTICKLOCK`, `GE_DETERM`, requested rate vs sim rate), never a guard's
+runtime state — otherwise a guard flip mid-session hands pacing to an accumulator with a stale `previous_time`.
+
+## D93. A hand-rolled libc extern is only correct on the platform whose `size_t` it happens to match — and a region gate will never catch it (D1134)
+
+Recorded 2026-10-23 (the `## D1134` macOS build failure).
+
+**Tell 1 - `unsigned long long` in a hand-rolled libc prototype means "this has only ever been built on
+Windows".** `extern void *malloc(unsigned long long size);` matches MinGW's `size_t` exactly, so the Windows
+build stays silent; AppleClang (and Linux) use `unsigned long`, and clang treats a mismatch against its *builtin*
+declaration as an error. Where a port file must declare libc by hand - because the decomp's N64 stub headers
+shadow the host ones - type it `size_t`, never a concrete width, and do the same for `calloc`'s two size
+arguments.
+
+**Tell 2 - never re-declare a function a system header may define as a macro.** On the macOS SDK `snprintf` is a
+fortify macro, so `extern int snprintf(char *, size_t, ...)` expands to an argument list containing
+`__builtin_object_size` and fails to parse: "expected declaration specifiers". Either include the header and keep
+your hands off, or include neither. The breakage appears only on the platform that fortifies.
+
+**Tell 3 - a `#ifdef PORT` block in a game file is still game code.** Repairing a declaration mismatch there is
+ABI/plumbing, not behavior: keep the edit inside the existing `#ifdef PORT`, change no call site, and say why in
+the comment. `src/game/bgroomtrans.c` was the first file to fail; the identical pattern in `port/` files is
+easier to fix but the same class.
+
+**Tell 4 - the tempting fix can be the bug.** Routing C translation units to the generated `hoststdlib.h` (the
+route `port/shim/stdlib.h` already uses for C++) re-creates the collision the shim exists to prevent: the decomp's
+`include/stdlib.h` `lldiv_t`/`ldiv_t` typedefs clash with the host's once the host stdlib is in the TU first. That
+variant broke the Windows PAL and JPN builds before being reverted. Read why a shim exists before bypassing it.
+
+**Tell 5 - our verification ritual is a region gate, not a platform gate.** Three `REGION_DEFS` builds, per-file
+`gcc -fsyntax-only` and the golden sweep all passed while the macOS arm64 build had been broken at the tip for
+days, and CI configures ntsc only. Anything touching `#ifdef PORT` libc declarations, system headers or
+compiler-specific spelling needs at least one non-GCC build (macOS arm64 on the mac track, or clang in WSL) before
+it counts as verified.
+
+## D94. A Linux artifact built on a newer glibc than its target dies at exec on a versioned symbol — the build box is part of the platform gate (D1135)
+
+Recorded 2026-10-23 (the `## D1135` Deck deploy failure).
+
+**Tell 1 - the failure is at load time, not build time.** The exe links and runs fine on the build
+box; on the target every invocation exits 1 with nothing in the game log. `ldd <exe>` says only
+`/usr/lib/libm.so.6: version 'GLIBC_2.43' not found`; `ldd -r <exe>` names the actual symbol -
+`undefined symbol: sqrtf, version GLIBC_2.43`. Always use `-r` on the target.
+
+**Tell 2 - compare the two ceilings before shipping.** Build side:
+`strings <exe> | grep -oE 'GLIBC_2\.[0-9]+' | sort -V | tail -1`. Target side: `ldd --version`.
+If the build ceiling is above the target's, the artifact cannot run, and a stock `sqrtf` is enough
+to lift the ceiling — glibc version-marks its math symbols, so nothing in our code did this.
+
+**Tell 3 - a distro upgrade silently re-bases your artifact ceiling.** The Deck-routed build had lived in
+WSL Ubuntu for months; that distro is now Ubuntu 26.04 (glibc 2.43, gcc 15.2), while the Deck is
+SteamOS holo (glibc 2.41) and the last artifact that worked there maxed at `GLIBC_2.38`. The gate
+is now: build the Deck/Linux release artifact in **WSL Ubuntu-24.04** (glibc 2.39, gcc 13.3 -> max
+`GLIBC_2.38`), and bundle with `tools_pc/bundle-linux.sh` (it also fixes `RUNPATH=$ORIGIN`, which is
+what makes the bundled `libSDL2-2.0.so.0` resolvable - SteamOS ships no system SDL2).
+
+**Tell 4 - a platform gate has two halves.** D1134's lesson was the *compiler* half (a non-GCC build is
+required for any `#ifdef PORT` libc declaration or system-header change). D1135 adds the *loader* half:
+a Linux artifact must be produced on a toolchain whose glibc is at or below the target's.
+
+## D95. A capture sweep's frame count means nothing without the dump window's expectation, and a reused capture dir actively lies (D1135)
+
+Recorded 2026-10-23 (reading the previous session's partial macOS sweep).
+
+**Tell 1 - `frames=3` is the healthy value for a golden window.** `GE_PCDUMP 900-1500:300` produces
+exactly three frames; `tools_pc/level_sweep.sh` spells the rule out as
+`EXPECT_FRAMES = (end - start) / stride + 1`, and the committed golden sets are 21 levels x 3 stems
+x 3 platforms. A short frame count is only the D117/D134 "renders a few frames then dies" tell when
+it is **below** that expectation.
+
+**Tell 2 - clear the capture dir, or the count is a history accumulator.** A sweep that only
+`mkdir -p`s its per-level capture dir reports last week's frame count for a level that captured
+three frames today (the macOS `dam` run reported 1351 while its window produced 3), and a stale
+`crash.log` left in the dir reads as a crash that never happened. Fresh dir per level, and delete
+any copied crash log before the run.
+
+**Tell 3 - `[NOTE] frame N rendered` is not a completion line.** Those notes print on the harness's
+300-frame stride, so a run that quits correctly at frame 1502 shows `1500` as its last note; using
+`last rendered < quit frame` as a stall test mislabels a complete sweep as stalled. Completion
+evidence is the complete frame set **plus** the orderly `video: quit requested (GE_QUITFRAME)` line.
+
+## D96. A Deck game run is only a Deck game run if the runner launched it — and a job line is a string, not a shell command (D1136)
+
+Recorded 2026-10-23 (the `## D1136` Deck pixel-gate tooling lane; tooling only, nothing measured).
+
+**Tell 1 - a gate that ssh-launches a Deck run is measuring its own harness.** An ssh-started
+game on the Deck runs hidden and throttled by gamescope; that is the entire reason
+`tools_pc/deckrunner.sh` exists (Steam launches the runner, and the runner's children are shown
+and paced). So any Deck gate must **queue jobs through the runner** and wait for the
+`~/lb/<job>.finished` markers. A runner that is not up SKIPS the row with that reason; silently
+falling back to an ssh-launched run produces a wall-clock-paced run whose sim state at a given
+stem drifts, i.e. fabricated REGRESSION rows (same family as §D90 and D966).
+
+**Tell 2 - tilde and parameter expansion do not happen inside a queued job line.** The runner
+does `args=$(head -1 "$job")` then `bash levelbench.sh … $args`; the job text is only
+word-split, so `--dir ~/lb/gate` reaches the tool as a literal `~/lb/gate` and `cd` fails.
+Resolve the remote home once (`ssh <host> 'echo "$HOME"'`) and write absolute paths into the job
+line, or pass paths relative to the game dir the runner cds into.
+
+**Tell 3 - `levelbench.sh` changes the input-script clock, and a pixel-parity job has to undo
+it.** `levelbench` always exports `GE_INPUTSCRIPT_MS=1` (wall-clock ms slots — what its
+`fight`/`turn` scripts want), while `verify.sh`'s golden recipe lets script slots step **sim
+frames**. Extra `ENV=VAL` arguments land last in levelbench's `env … "$@"`, so a pixel job line
+carries `GE_INPUTSCRIPT_MS=0` to reproduce the gate's timing. Same shape as §D95: a harness's
+convenience default is not the gate's recipe.
+
+**Tell 4 - a guard function that ends with `echo "<reason>"` returns 0 and silently permits the
+thing it refused.** `capture_p7.sh`'s `baseline_guard` printed the refusal and then handed back
+`echo`'s status, so `reason=$(baseline_guard x) || refuse` never refused. A guard must end with an
+explicit `return 1`, and extractable guard logic should be exercised directly (source the
+function, point its root at a scratch tree, test both arms) rather than assumed — that is how this
+one was caught.
+
+## D97. A runner sweep needs one work dir per job, and a zero-frame capture is a platform failure with a name (D1137)
+
+Recorded 2026-10-23 (the first real Deck pixel sweep, run by the lead through `deckrunner`).
+
+**Tell 1 — a clean exit rewrites the harness's pinned ini.** The game writes its own full default
+`data/ge007.ini` on exit. Point 21 runner jobs at one shared work dir and only the *first* job
+runs with your `640x480 / FpsCap = 60 / DeckPresetApplied = 1` pin; jobs 2..21 run with the
+game's rewritten ini and nobody prints a warning. `verify.sh` is immune because it stages a fresh
+temp dir per level; a serial runner has no such step, so the gate must stage a seed dir and copy it
+per level (`gate_deck_pixel`, `<wd>/_seed/data` → `<wd>/<name>/data`).
+
+**Tell 2 — a killed run keeps writing frames that the next job adopts.** With a shared `ppm/`, a
+run the watchdog kills can still be writing `frame_*.ppm` when the next job starts, and the harness
+`mv`s whatever is in `ppm/` into that job's output. Measured tell: a 3-frame window that held 5
+frames (its own 1000/1200/1400 plus 900/1500 from a dead default-window run).
+
+**Tell 3 — zero frames has two Deck signatures, and neither is the level's fault.** (a)
+`[WARN ] dump_bound_fbo: glReadPixels err 0x506 (640x480)` — the readback of the default
+framebuffer is refused in some states, frames run but nothing is written (`port/fast3d/gfx_opengl.cpp`
+binds `GL_READ_FRAMEBUFFER 0` + `glReadBuffer(GL_BACK)`). (b) no warning at all: the run stalls
+after `D974 focus change: present pacing re-measured` and never reaches the dump window before the
+watchdog. Both look identical from the summary (`frames=0`), so the gate must compare the frame
+count against the window's expectation — that is what turns them into FAIL rows instead of passes.

@@ -4,7 +4,9 @@
 `tools_pc/verify.sh`, one folder per solo level (all 21, `cuba` = the ending)
 and per platform (`win`, and `linux` — 21 levels x 3 frames on each, captured
 2026-10-05 at the same stems; `deck` = the Steam Deck set, captured with
-`capture_p7.sh -p deck`, per-level pixel limits = the linux ones for now).
+`capture_p7.sh -p deck`, per-level pixel limits = the linux ones for now; region
+variants `win-pal` / `win-jpn` hold that region's frames — see **Region sets**
+below, and only `dam/win-pal` and `dam/win-jpn` exist so far).
 
 **Recipe** (2026-10-02 re-base; `verify.sh` applies all of it):
 - `data/ge007.ini` pinned to ONLY `[Window] Width = 640, Height = 480` (every
@@ -46,9 +48,36 @@ and per platform (`win`, and `linux` — 21 levels x 3 frames on each, captured
   Measured 2026-10-05 with a busy GPU (an LLM resident at ~100%): Surface 1's
   frame 900 failed at `-j 2` and `-j 3` and passed at `-j 1`.
 - Windows set: from Git Bash, `bash tools_pc/capture_p7.sh -b build-pc -p win -j 3 <level>:<num> ...`
-  (no DISPLAY on Windows; `-j 1` if the GPU is loaded).
+  (no DISPLAY on Windows; `-j 1` if the GPU is loaded). A region artifact passes its exe
+  explicitly: `-b build-pc-pal -e build-pc-pal/ge007.pal.x86_64.exe -p win-pal`. The exe
+  needs `/mingw64/bin` **first** on PATH for its runtime DLLs, and that mingw python has no
+  Pillow — point the PNG writer at another interpreter with `CAP_PYTHON=<python-with-Pillow>`
+  rather than reordering PATH (D1129).
 - Deck set: on the device (Desktop Mode, `DISPLAY=:0`, prebuilt binary at
   `<build>/ge007.x86_64`): `bash tools_pc/capture_p7.sh -b <build> -p deck <level>:<num> ...`.
+  The gate can also run this recipe **on** the Deck without a compiler:
+  `tools_pc/verify.sh --platform deck --exe <bundled-linux-artifact> <level>` (D1136), and
+  `release_gate.sh`'s deck pixel row queues the same recipe through `deckrunner` (§D96).
+
+**The `deck-gamemode` set (D1136, NOT captured — no such set exists in the tree).**
+`tools_pc/capture_p7.sh -p deck-gamemode` (or `--deck-preset`) captures the **D283 Steam Deck
+preset configuration** on any box: `GE_FAKE_DECK=1` (the same switch that lets
+`port/src/video.c:videoDetectSteamDeck` be forced on a non-Deck host) plus an ini pinned the way
+`videoApplySteamDeckPreset` leaves it — `[Window] Width = 1280, Height = 800` and `[Video]
+Fullscreen = 1`, `DeckPresetApplied = 1` (so the preset does not re-apply mid-run),
+`FpsCap = the region's sim rate`. Everything else is this file's recipe verbatim (canonical eep,
+pinned seed, per-level windows/scripts read out of `verify.sh`, `GE_QUITFRAME`). Frames land in
+`scratch/capture-p7/deck-gamemode/<level>/` (`.ppm` + `.png`, fresh dir per level) and are compared
+with `tools_pc/framediff.py`, which needs no Pillow. It writes
+`tools_pc/golden/<level>/deck-gamemode/` only with an explicit `--write-baseline`, and only if
+that directory is **empty** — a set that already has frames is refused with a reason, checked
+before anything is launched. **Creating or replacing any golden set is a maintainer decision, not
+a routine gate run** (§D90). What this set is *not*: it is the preset geometry at an exact
+frame-cap. The **shipped** Deck configuration (`VSync 1`, `FpsCap -1` = Auto on the Deck's 90 Hz
+panel) turns D578 interpolation ON and captures blended presents; a golden set for that path is
+still an open gate question (ROADMAP §4 "Pixel gate vs the Auto frame-cap default"), and the
+committed `deck` set (640x480, last touched `4b710728`, 2026-10-06) is stale on purpose until the
+lead measures the drift.
 
 **Gate** (two tiers): the structural framediff (cell means, coverage,
 phash) catches gross breakage; then a per-pixel `--exact --tol 2` check
@@ -74,6 +103,30 @@ settled on both and measure the real driver delta. `GE_DETERM=1` is for
 Linux-vs-Linux regression runs only (it changes the frame -> sim mapping;
 against the win/ goldens it measures 15.788% at 900, 14.594% at 1200 and
 16.171% at 1500, which is expected and must never be read as a delta).
+
+**Region sets (D1129):** the goldens above are NTSC frames, and the gate tool
+now gates the other regions too — `verify.sh <level> --region pal|jpn` runs that
+region's artifact (`build-pc-pal/ge007.pal.x86_64.exe`, `build-pc-jpn/ge007.jpn.x86_64.exe`)
+against a **region-variant set** `tools_pc/golden/<level>/<platform>-<region>/`
+(`win-pal`, `win-jpn`). Regions are kept in separate sets on purpose: PAL runs the
+sim at 50 Hz, so the same stem is a different game state and a different picture
+(an NTSC capture compared against `dam/win-pal` is 0/3 frames within threshold,
+which is the expected answer, not a regression). Region variants are Windows-only
+until someone captures `<platform>-<region>` sets on those boxes. A region golden
+only falsifies separation where the regions genuinely render differently: the same
+NTSC comparison against `dam/win-jpn` **passes**, because JPN ships the same level
+art at the same 60 Hz timing — a JPN golden is an asset-decode/render gate, and the
+JPN region proof stays in the run log (banner + `romdataInit` + sidecar sizes).
+
+**The frame-cap pin must equal the region's sim rate (D1129).** The pinned gate
+ini used to say `FpsCap = 60` for every region (D966). On a 50 Hz region that asks
+for 60 presents over 50 sim frames, which switches D578 interpolation on and
+captures *blended* frames: on Dam, three staged runs at `FpsCap = 60` spread
+0.04-2.5 % per stem run to run, while the same three runs at `FpsCap = 50` spread
+0.010-0.013 %. Both tools now pin by romid (ntsc/jpn 60, pal 50) and both print a
+warning when the port reports `frame interpolation on`, because a blended capture
+set is not reproducible. Captured 2026-10-23 with the region pin, `dam/win-pal`
+reproduces at 0.035-0.039 % per stem against itself.
 
 Regenerate one level after a deliberate visual change: run
 `tools_pc/verify.sh <level>` twice to confirm the new look is stable, then

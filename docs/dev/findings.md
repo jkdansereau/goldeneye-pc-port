@@ -1011,8 +1011,25 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D634 | **Title-screen attract demo plays 2-3x too fast: a replay feeds each frame's *recorded* tick count (2-3 on the N64) into `updateFrameCounters`, but nothing holds the frame that long on the PC - on the console the drawing time did** - `src/game/frametiming.c` (#ifdef PORT, D155 timing-compensation class), `port/src/libultra.c`; full `## D634` entry at file tail | FIX BUILT 2026-10-10, re-applied onto `main` 2026-10-18 (Rule 2 approved, D155 class); maintainer check vs 1964 owed |
 | D635 | **The HD pack's font art IS keyed by the original glyph fingerprint: all 188 Latin glyphs match the pack's UI/Letters filenames (big-endian RiceCRC32_hq, D616) once each row is hashed at the RDP load width `(width+7)&~7`, not the glyph width** - also reopens the D540/D620 "pack hashes its own art" reading for non-CI textures; full `## D635` entry at file tail | MEASURED 2026-10-10 (offline; local-model probe + correction). No port change: fingerprint keying is a v0.7.0 ROADMAP item |
 | D950 | **XBLA texture importer marked experimental: `xblaInit` does nothing (no `added-content/` folder) unless the ini selects the xbla pack; README section titled experimental. XBLA work parked 2026-10-13.** | FIXED 2026-10-13 (`fix/v070-xbla-experimental`); headless-verified both paths |
-| D1120 | **QoL wave 1 re-recorded: the opt-in "fix the original game's rendering bugs" work, split by fix bucket** - the fast-track plan cited a scout artifact `scratch/out/qol-wave1/EFFORT.md` that **does not exist**; the decomposition is re-derived from ROADMAP §2 + `## D583`. (1) Dam wall grates cut by a sliding portal edge = bucket (b), port-only scissor candidate at `gfx_dp_set_scissor` / `gfx_scissor_raw`, hazard named: the D578 wide-scissor class (widening let no-depth-test rooms overdraw; widening removed, box moved instead). (2) Guard-tower window/doorway outside view = drawn-set decision in `src/game/bg.c` → 2-cycle probe whose best outcome is a Rule-2 request. (3) Dam wall lighting = out of cycle (1.0). Framework = the existing convention (`configRegisterInt` + `kVideoPresets` 0/0 + F10 row + accessor), naming family `Game.QoL*`; no gate/registry (D-10). Full `## D1120` entry at file tail | **OPEN** (recorded 2026-10-24, v0.7.0 fast-track); framework + `Game.QoLGrateClip` in cycle, guard-tower probe-only, wall lighting deferred |
-| D1121 | **`gen_tracker_indexes.py` emitted CRLF CSVs while the committed CSVs are LF, so `--check` reported a false STALE at a clean tree** - byte-compare against `csv.writer`'s default `\r\n` vs `.gitattributes eol=lf`; a content-identical regeneration dirtied `git status` with zero content diff (`gen_findings_index.py` was already LF via `lineterminator="\n"`). Fix: `lineterminator="\n"` in both writers; regeneration now byte-identical, both `--check`s clean, tree stays clean | FIXED 2026-10-24 (tools_pc only; verified byte-identical regeneration + row counts unchanged 187/94) |
+| D1120 | **QoL wave 1 re-recorded: the opt-in "fix the original game's rendering bugs" work, split by fix bucket** - the fast-track plan cited a scout artifact `scratch/out/qol-wave1/EFFORT.md` that **does not exist**; the decomposition is re-derived from ROADMAP §2 + `## D583`. (1) Dam wall grates cut by a sliding portal edge = bucket (b), port-only scissor candidate at `gfx_dp_set_scissor` / `gfx_scissor_raw`, hazard named: the D578 wide-scissor class (widening let no-depth-test rooms overdraw; widening removed, box moved instead). (2) Guard-tower window/doorway outside view = drawn-set decision in `src/game/bg.c` → 2-cycle probe whose best outcome is a Rule-2 request. (3) Dam wall lighting = out of cycle (1.0). Framework = the existing convention (`configRegisterInt` + `kVideoPresets` 0/0 + F10 row + accessor), naming family `Game.QoL*`; no gate/registry (D-10). Full `## D1120` entry at file tail | **OPEN** (recorded 2026-10-23, v0.7.0 fast-track); framework + `Game.QoLGrateClip` in cycle, guard-tower probe-only, wall lighting deferred |
+| D1121 | **`gen_tracker_indexes.py` emitted CRLF CSVs while the committed CSVs are LF, so `--check` reported a false STALE at a clean tree** - byte-compare against `csv.writer`'s default `\r\n` vs `.gitattributes eol=lf`; a content-identical regeneration dirtied `git status` with zero content diff (`gen_findings_index.py` was already LF via `lineterminator="\n"`). Fix: `lineterminator="\n"` in both writers; regeneration now byte-identical, both `--check`s clean, tree stays clean | FIXED 2026-10-23 (tools_pc only; verified byte-identical regeneration + row counts unchanged 187/94) |
+| D1122 | **QoL wave 1 item 1: the framework (the D629/D979 convention, `Game.QoL*`) and `Game.QoLGrateClip` (a decal-mode-gated scissor widening) landed, then the OPTION WAS PULLED the same day on the D1124 census** - the widened classes (`RM_AA_ZB_OPA_DECAL` / `RM_AA_ZB_XLU_DECAL`) are submitted already full-view at Dam, so 25 146 widened batches changed no visible pixel, while the user-facing help string asserted the grates were un-cut. Framework docs and the census probe stay; the widening, the ini key, the F10 row and the user-guide claim are removed. Named lever: the carrier is `RM_AA_ZB_XLU_SURF`, and widening that family re-opens D578 / D583 overdraw | **SUPERSEDED 2026-10-23 (pulled; see `## D1124`)** - framework convention LANDED, grate item back to open |
+| D1123 | **`wsresetprobe: stage dispatch: queue depth 7, want >= 8 (6 GAME + 2 AUDIO watch rows)` is a stale expectation inside the probe, not a regression from adding a `Game.*` row** - the count is `watchSettingsQueueCount()` over `watchsettings.c`'s `keys[WATCH_SETTING_COUNT]`, which contains no `Game.*` key at all; every section still verifies `failures=0` and `GE_OPTIONTREEPROBE: PASS`. Confirm against a `HEAD` baseline before "fixing" it, and fix the threshold text as its own item | RECORDED 2026-10-23 (nothing changed; do not misattribute it) |
+| D1124 | **`Game.QoLGrateClip` T2b census: the widened classes are pixel-null at the Dam gates, and the portal clip that really slides with the camera gates the translucent-surface class `RM_AA_ZB_XLU_SURF` (`om_l` low16 `0x49d8`) plus `RM_ZB_CLD_SURF` (`0x4b50`), which the decal-only gate excludes deliberately** - each key-ON capture is byte-identical to a key-OFF capture of the same run family (`panon` vs `panoff2` = 0 px; cross-family pairs = 2 290 609 px), so the key selects nothing; the gate's own sub-rect predicate has an unsigned `y - height` wrap that makes its vertical arms inert (standalone repro); the census now also names the draw under a clipped rect (`54x54 IA8 translucent quad, tris=2`, under the sliding `(0,0 333x480)` clip). Lead verification + the pull decision recorded at the entry tail | LANDED 2026-10-23 (probe-only, `GE_QOLGRATE=1`); verdict (b) acted on: option pulled |
+| D1125 | **Dam guard-tower window/doorway (QoL wave-1 item 2): the change is the game's own portal-descent admission test, not the port** - the drawn set is `dword_CODE_bss_8007FFA0[]` / `g_BgNumberOfRoomsDrawn`, written by `sub_GAME_7F0B39BC` (`bg.c:453`, `bg.c:504-510`); the tower-side rooms `r124`/`r125` are measured (`GE_D104`, three runs, identical logs) shrinking from 59 game-px of portal box (`D104 f=601 … r124(ld=2 28,10-87,109) r125(ld=2 85,86-87,107)`) to 3-4 px (`D104 f=1171 … r124(ld=2 1,10-4,120) r125(ld=2 1,94-4,118)`) and then leaving the set entirely (6 -> 4 rooms at `D104 f=1201`), while the `GE_QOLGRATE` census shows the portal-clipped `0x49d8` / `0x4b50` classes fall 106 -> 38 -> **absent** in the same window (and `0x2078` 559 -> 400): nothing is left submitted to un-clip. Reject site: the parent-portal empty-box return `bg.c:4436-4438` in `sub_GAME_7F0B7F84` (boxes from `sub_GAME_7F0B5864` `bg.c:1752`, intersected at `bg.c:4432-4433`); the second game-side gate is `bgRenderRoomPrimary`'s `model_bin_loaded` skip under the FP `g_RoomLoadBudget = 3` (`bg.c:3078`, `bg.c:1186`, `bgRoomsTickUnload` `bg.c:3050`). All interp/port-side suspects are inert or negative at `FpsCap = 60`; §A1 checked and not implicated. **No Rule-2 request is filed: §7 item 2 (proof of divergence) is unsatisfiable because the behaviour is faithful (also on 1964/GEPD)**, and an opt-in deviation inside `src/game` is a grant class §7 does not define - decision owed to the maintainer. Harness lesson recorded as porting-notes §D81 | DIAGNOSED 2026-10-23 (v0.7.0 fast-track T3); no fix applied, no probe edit landed |
+| D1126 | **The XBLA HD layer ships off: `Mod.XblaHd` default 1 → 0, both presets 0/0, no overlay row (G1)** - the gate is `cfgXblaHdOn()` and `xblaUnpackArchive` stats the player's archives *before* its cache-current check, so the old default made every start search for a `.7z`; default run logs the early-out, opt-in run logs the dump search; eep byte-identical off/on; no `data/xbla-cache`; faithful net symbols 0; dam PASS 0.40125 (recorded 2026-10-23, v0.7.0 fast-track T5/T6) |
+| D1127 | **Process finding: four parallel lanes stopped by the maintainer; dispatch ceiling AND thinking ceiling are now rules** - one subagent at a time (workflow calls carry globalConcurrencyLimit:1 + maxSubagentSpawnsPerRun:1); child thinking never above medium, low/none by default (the worker family ships at high; enforced by subagents.maxThinking + agentOverrides; proven with subagent models; the thinking tool param is watchdog-only); T4/T7/T8/T10 run serially (recorded 2026-10-23) |
+| D1128 | **Windows "audio was dropping a few times" (maintainer 2026-10-23, "Speakers (Focusrite USB Audio)", driver directsound): both port-side loss paths are measurable, and in the reported session neither fired during play** - corpus of 904 logged runs on this box: 287/828 directsound runs contain `D204: audio queue full`, but 335 are exactly ONE dropped block at level start and all 89 drop storms (final counter 1025-1921 blocks = 33-62 s discarded) are `GE_DETERM=1` or netplay/coop harness runs whose pacing is not wall-clock; the maintainer's own session log has **0** drop lines (`BufferSize = 512`, `QueueLimit = 2880`). Five staged runs (FpsCap 60; `FpsCap = -1` @120 presents; 1600x900 MSAA 8 + 81 captures + scripted gunfire + 179 SLOW draw frames; `SDL_AUDIODRIVER=wasapi`; long soak) all measure per-5 s `inst_rt` 0.994-1.006 in play with `q` 208-1056 frames and `drop` frozen at 4-5, all inside the first 5 s: the only reproducible defect is **level-start, in both directions** - 0.28-0.60 s of device-side silence injected (the D204 mechanism) and/or a 4-5-block queue overflow (~0.14 s of mix discarded). Two observability gaps: `port/src/audio.c:471` logs only drop #1/#129/#257 (a 4-block loss logs once), and an underrun (queue -> 0, silence padding) logs nothing at all unless `GE_D204=1`. Also: the brief's **`## D585` (Windows-only audio dropout) does not exist** - mainline findings has no D585 row; the label is the parked present thread (video) and a macos-branch label renumbered to `## D613`. Full `## D1128` entry at file tail | **DIAGNOSED 2026-10-23** (v0.7.0 fast-track T4; no code changed; candidate fixes described, need lead sign-off) |
+| D1129 | **v0.7.0 breadth gate GREEN 21/21 on the RC tip, and PAL/JPN get their first pixel goldens** - `verify.sh sweep -j 1` at `91e6d6a5` on the faithful exe `a110d2b2` (unchanged since `aff6b9b6`): 21/21 PASS, 0 CRASH/NO-FRAMES/STALLED/REGRESSION, dam 0.40125 and bunker1 1.26625 matching their baselines; first sweep since the 2026-10-06 v0.5.0 one. Tooling: `verify.sh --region ntsc\|pal\|jpn` pairs build dir + exe name + romid + a region-variant golden set `<platform>-<region>` (default ntsc unchanged, so CI is untouched; region/linux-deck and a contradicting `GE_ROMID` both refuse with rc 2; the D981 build-dir guard is region-aware), `capture_p7.sh -e <exe>` + `CAP_PYTHON`, and the gate ini's `FpsCap` pin is now derived from the region. **The pin must equal the region's sim rate:** PAL simulates at 50 Hz, so a 60 cap turns D578 interpolation on and captures blended frames - Dam spread 0.04-2.5 % per stem at cap 60 vs 0.010-0.013 % at cap 50 (3 runs each). Committed `tools_pc/golden/dam/win-pal/` (3 PNGs, cap 50, no interp warning): gate PASS, a second independent capture reproduces at 0.035-0.039 %, and the NTSC exe against those goldens gives 0/3 REGRESSION (the falsification that the sets are genuinely separate). JPN too: `dam/win-jpn` gate PASS `worst_cell=0.0`, reproduces 0.009-0.012 % - but the NTSC run against those goldens **passes** (3/3), because JPN ships the same art at the same 60 Hz timing, so a JPN golden is an asset-decode gate and not a region proof (region proof stays the T11 log side). Porting-notes §D88 | **LANDED 2026-10-23** (tools + two golden sets + docs; no port/game code changed) |
+| D1130 | **The audio drop counter's `% 128` tell is removed: every dropout count this repo ever quoted understated the loss** - `port/src/audio.c` reported queue overflow only on `dropCount++ % 128 == 0` (a 4-block loss printed one `#1`; a 1 921-block storm printed 15 lines). Now the first 8 are logged individually (the D204/F4 oversize-guard idiom) then one per 128, and the printed number is always the true 1-based running count; the `SDL_QueueAudio` path, the queue-limit test and the discard rule are untouched. Proof (`3dc58c6e…` faithful exe, Dam): a storm run gives `#1…#8` then `#129`/`#257` while the health windows report `drop=1126` then `drop=1557`; a wall-clock control gives one `#1` line with `drop=1`, `rt=0.997`; 3-region `-fsyntax-only` clean via the new `tools_pc/syntax_regions.py`; dam gates PASS ntsc 0.02 / pal 1.0225 / jpn 0.0 on the rebuilt artifacts; leakage gate re-run clean. §D89 records the `build-pc.sh <region>` `BUILD_DIR` hazard hit while rebuilding those artifacts. Harness trap found on the way: **`GE_DETERM` is presence-based** (`port/src/libultra.c:429`), so `GE_DETERM=0` is ON and a control arm must `env -u GE_DETERM` (recorded in §D85). Does not fix the level-start loss and does not instrument underruns | **LANDED 2026-10-23** (observability only) |
+| D1131 | **v0.7.0 RC matrix re-certified at the release-candidate tip: 21/21 reproduces on binaries actually built from `91966b71`, and the one sweep REGRESSION reran at baseline (harness class, not code)** - the §7 debt "rebuild the whole matrix at the release commit" is closed for Windows faithful: faithful ntsc `9436f11d…` / pal `1326445d…` / jpn `f035567e…`, each 302/302 with 0 `error:` and each *stamping `91966b71` in its own runtime banner* (configure-time `VERSION_HASH` refreshed because `build-pc.sh` re-runs cmake); leakage gate PASS on all three (0 net/enet strings + 0 `nm` symbols + 0 compile units) with the G1 default-off proof (1 `xbla: experimental importer off` line); `verify.sh sweep -j 1` **21/21 PASS** vs the `91e6d6a5`/`a110d2b2` baseline — 12 bit-identical, 8 improved (cuba 4.055→0.04, train 0.584→0.164), 1 coarse-metric drift (`streets` `worst_cell` 2.25→6.48, still PASS; paired rerun 1.88, gated per-pixel fraction in band every time); region Dam goldens re-gated PASS (ntsc 0.40125 / pal 0.53625 / jpn 0.7875, nothing re-baselined) and both region artifacts PASS the selftest smoke (`rc=0`, option tree, preset probe `bad=0`, six wsresetprobe sections, 0 `[ERROR]`). **Harness finding:** the lane's own sweep row read `dam: REGRESSION … 5.523 %, maxchan=207` two minutes after the same binary passed Dam at 0.40125, and the lead's rerun reproduced 0.40125 — a subagent on the local inference backend generates tokens *while its own game run is in flight*, i.e. the contention the golden gate exists to avoid (D966/§D84 class); and `worst_cell` is `framediff.py`'s coarse diagnostic, not the gated quantity. The lane's runner then died (stale-run reconciliation) and only the incremental-report rule saved it: G1-G3 survived with verdict lines, the lead supplied G4/G5. §D90 | **LANDED 2026-10-23** (gate evidence + docs; no port/game code changed). Owed: online rebuild (D-1: dev/CI line), Linux artifact + parity, Deck 1280×800 golden tooling, macOS `D971`/`D957`, one paired JPN repeat capture |
+| D1132 | **D600's display-lock is dormant on a 120 Hz Windows panel and its runaway guard disables it for the session, naming the wrong cause** - the `D600: display-locked tick not converging; disabled` line that recurs in every clean Windows run was diagnosed (read-only lane + lead verification, no code touched). Census: guard fires in 184 of 213 long exact-path logs (lane) and 52 of 297 `run.log` files (lead), **0 of them with interpolation on** - the interp path never reaches the sensor (single call site `port/src/libultra.c:1678`, game-frame render only). On the box (3840x2160 @ 120 Hz, VSync 1, FpsCap 60) the swap returns **once per game frame** (~16.6 ms = every second vblank), so the lock samples its own actuator: two **identical** consecutive samples (`phase=1532 err=32 nudge=-4` at samples 301 and 601) are impossible for a vblank-anchored phase, which must move by `nudge - 0.667 us`/frame. **Panel aliasing ruled out arithmetically** (a one-vblank skip yields phase ~9832, not 14 803; observed jumps cluster at -2.7...-3.5 ms ~ 0.4 P). **Root cause found:** a second 60 Hz pacemaker - `videoApplyFpsCap` sets `target_fps = cap` on the exact path (`port/src/video.c:1234`), so fast3d's `sync_framerate_with_timer()` runs before every swap (`port/fast3d/gfx_sdl2.cpp:625`) with its own accumulator that re-anchors late and never back-fills; the comment at `gfx_sdl2.cpp:64` ("disabled to avoid double-pacing") is stale. Also: `g_tickLockSame` is sign-blind (a limit cycle counts as divergence) and the guard's 401 saturated samples disable the lock permanently; `g_nextTickUs` re-arms `= now + P` after any >16.6 ms overrun (:400). Verdict: **benign fallback for the player, real defect in the mechanism** - unlocked the tick runs 60.0024 Hz (+40 ppm, 2.4 ms/60 s, full phase sweep in ~6.9 min = D598's 7 min beat) with a measured median 60.0 presents/s over 72 900 frames, i.e. no Windows pathology the lock would have prevented; what the guard costs is up to 40 ms (2.4 frames) of tick slew during stage load. Fixes ranked with measurements M1-M4 in `scratch/out/d600-2026-10-23/D600-DIAG.md`; not applied in the release window (pacing code needs the A/B + by-eye). §D91 | **DIAGNOSED 2026-10-23**, nothing changed; fix timing is a maintainer decision |
+| D1133 | **D600's exact path now runs ONE pacemaker (the kernel tick), and its guard hardened: the fast3d frame limiter is declined where the tick paces, the runaway guard is sign-aware + measures sensor-follows-actuator before any verdict, and a trigger cooldowns/re-arms instead of killing the lock — but the lock still cannot converge on this 120 Hz box because its sensor is quantized to the vblank** - lead-authorised fix lane (fixes 3+2+7 of `## D1132`; fixes 1/6 deliberately NOT done). `port/src/video.c` `videoApplyFpsCap` now computes an ownership decision and exposes it as `portOwnsPresentationCadence()`; `port/fast3d/gfx_sdl2.cpp:gfx_sdl_swap_buffers_begin` runs `sync_framerate_with_timer()` only when `target_fps && !portOwnsPresentationCadence()`, and `target_fps` is set to 0 in the owned case so the effective value stays honest (§D91 Tell 3); the stale "disabled to avoid double-pacing" comment is replaced by the selection rule. **Pacer rule:** tick owns ⇔ VSync on ∧ ¬`GE_NOTICKLOCK` ∧ ¬`GE_DETERM` ∧ requested present rate == sim rate (`FpsCap` 0/Auto≤sim/`≥sim` with a slow display); the limiter stays for VSync off, `GE_NOTICKLOCK`/`GE_DETERM`, and any cap BELOW the sim rate (30..59 — it is the only thing that makes such a cap real, D186). Ownership is configuration-only (never the lock's runtime state) so a guard/cooldown flip cannot swap pacemakers mid-session. Guard (`port/src/libultra.c:portNoteSwapReturn`): `g_tickLockSame` is now same-sign-run-counted (a +100/-100 limit cycle resets), a verdict needs ≥300 consecutive same-sign saturated samples AND measured phase movement ≈ 0 while the nudges commanded ≥3 ms (drift/cmd accumulators), and a trigger drops to unlocked for 240 frames and re-arms once (only a second trigger leaves the tick free-running); the WARNING now prints phase window, sample count, drift vs commanded, and refresh×tick in refresh-periods/frame. Measurements on this box (120 Hz, Dam, no capture, shipped `9436f11d…` vs patched `20cae396…`; the two intermediate patch builds `8c21d4c7…`/`7d4fcc56…` differ from it only in comments/log wording): exact path `FpsCap 60` frame chain 14.0-15.5 ms → 0.9-1.6 ms steady, `run=` 12-14 ms → 0.3-0.9 ms, final interval 16.72/59.8 → 16.67 ms/60.0 fps, presents/s median 60.0 unchanged, mid-run >20 ms frames: 0 of 3 patched exact runs vs 1 of 1 shipped, and the stage-load frame (2-4) is 18-34 ms in every arm (shipped mid-run 32.70 ms @2176, shipped stage load 21.47 ms @2); `GE_NOTICKLOCK` arm unchanged (limiter still paces, `swap/pace` 3.15→2.92 ms); `VSync 0` arm unchanged (limiter paces, 60.0 fps, no D600 lines); `FpsCap 120` interpolation unchanged (120.0 presents/s, ~600 game frames/10 s). Still open: the patched exact path accepts only **598 of 2700** swap gaps into the ±10 % window (was ~1:1) and all 598 samples saturate with total phase drift −16 us — with the second pacemaker gone the sensor is still the chain's own vblank-snapped cadence, so ±100 us nudges cannot move it (D1132 fix 1, reference the measured vblank period, remains the real fix; §D92 Tell 2 records the dead-band). 3-region `-fsyntax-only` clean (ntsc/pal/jpn); no golden/pixel gate run (lead gates); Deck/Linux/macOS not exercised. §D92 | **LANDED 2026-10-23 after the lead gate** (port-layer pacing plumbing only; 21/21 golden sweep PASS at `-j 1` GPU-idle; ntsc+pal+jpn builds clean; macOS exempted via `#ifdef __APPLE__` pending the owed mac re-tests D1119/D1120/D971; measurements in `scratch/out/d600-fix-2026-10-23/`; see the lead gate addendum at the end of `## D1133`) |
+| D1134 | **the macOS arm64 build was broken at the tip by a Windows-only spelling of `size_t` in hand-rolled libc externs, and no gate we were running could see it** - the first macOS build attempted since 2026-10-16 (repo `~/ge007/repo`, tip `87faa093`) failed in `src/game/bgroomtrans.c`: `error: conflicting types for 'malloc'; have 'void *(long long unsigned int)'`, then six more in the same class: `port/src/rompatch.c:33` and `port/src/xblaprops.c:18` (`expected declaration specifiers ... before '__builtin_object_size'` - re-declaring `snprintf` against macOS's fortify macro), `port/src/modarchive.c:229/231` and `port/src/xblaarchive.c:297/304` (`implicit declaration of 'malloc'/'free'` under clang's `-Werror=implicit-function-declaration`, because `port/shim/stdlib.h` routes `<stdlib.h>` to the decomp's N64 stub in C TUs), `port/src/modvalidate.c:19` (conflicting `malloc`), `port/src/rommod.c:2853` (implicit `rmdir`). Cause: `extern void *malloc(unsigned long long size);` is exactly MinGW's `size_t`, so only the Windows build is silent; AppleClang's `size_t` is `unsigned long` and a mismatch against its builtin declaration is a hard error, while `-fpermissive` - what hides it on GNU - is gated to `CMAKE_C_COMPILER_ID STREQUAL "GNU"` in CMakeLists. Fix (declaration level only, no behavior change): the externs retyped with `size_t` in `src/game/bgroomtrans.c` (inside its `#ifdef PORT` block, N64 build untouched), `port/src/rompatch.c`, `port/src/xblaprops.c`, `port/src/modvalidate.c`, `port/src/modarchive.c`, `port/src/xblaarchive.c`, `port/src/rommod.c`; the re-declared `snprintf` dropped where `<stdio.h>` is already included; `#include <unistd.h>` added under non-Windows in `port/src/rommod.c` for `rmdir()`. Negative result recorded because it is the tempting fix: routing these C TUs through the generated `hoststdlib.h` (the C++ route) *re-creates* the collision the shim exists to prevent - host `lldiv_t`/`ldiv_t` then clash with the N64 stub's (`static declaration of 'strtod' follows non-static declaration`, `conflicting types for 'lldiv_t'`), which broke the Windows PAL and JPN builds during this investigation before being reverted. Lead gate on the fixed tree: ntsc + pal + jpn relink clean; 21/21 golden sweep PASS at `-j 1` GPU idle, values identical to the D1133 gate (dam 1.968125, bunker1 1.26625, streets 1.881875) -> the declarations are behavior-neutral. The macOS track had been unbuildable since the XBLA work merged (2026-10-18+). §D93 | **FIXED 2026-10-23** (Windows 3/3 + sweep re-run; macOS re-verification in flight) |
+| D1135 | **the macOS and Deck crash gates re-verify 21/21 at the clean tip, and the two boxes fail differently: the mac needed only a clean checkout, the Deck artifact needed an older-glibc toolchain (`undefined symbol: sqrtf, version GLIBC_2.43` on SteamOS glibc 2.41), the D1133 sole-pacemaker rule gets its first field sighting on the Deck, and the D600 tick lock fails to converge on every box measured — 60 Hz macOS included** - mac repo cleaned to `dde87ea4` (hand patch stashed, verified equivalent to the landed D1134 hunks), rebuilt, 21/21 crash gate OK (`aca02769…`); the previous session's `dam frames=1351` / `facility frames=3` reading was inverted — a golden dump window (`900-1500:300`) yields **exactly 3** frames, the 1351 was an uncleaned per-level capture dir holding 2026-10-08 frames, and every capture dir carried a stale 2026-10-07 `crash.log`; the stall tell is `frames < EXPECT_FRAMES` or no orderly `GE_QUITFRAME` quit, never a small count, and `frame N rendered` notes print on the 300-frame stride so they are not completion evidence. WSL Ubuntu 26.04 (glibc 2.43) produced an exe the Deck could not load; rebuilt in WSL Ubuntu-24.04 (glibc 2.39 → max `GLIBC_2.38`) → 21/21 Deck runs `exit=0`, clean quit, no crash log, tick 16 625-16 675 us. Deck as configured (`VSync 1`, `FpsCap -1`, 90 Hz panel) runs the interp path and so never exercises D1133; with `FpsCap 60` it prints `kernel VI tick is the sole pacer` for the first time off the Windows lab, `GE_NOTICKLOCK` answers `display-locked tick disabled`, and exact-path runs show 0 D583 SLOW frames vs 3-7 interpolated. macOS prints the guard verdict twice per level (`1.00 refresh periods per frame`, phase moved −281/+626 us against 30 000 us commanded) and disables the lock for the session on 21/21 levels — the D952-era "macOS is the certified-converged case" premise behind the `__APPLE__` exemption does not hold at this tip. §D94, §D95 | **LANDED 2026-10-23** (verification evidence; mac 21/21 + Deck 21/21 crash gates at `dde87ea4`. Owed: mac mod run for D971, Deck 1280×800 golden tooling, Deck/mac by-eye) |
+| D1136 | **the Deck pixel gate gets its tooling — `verify.sh --exe PATH`/`--no-build` gates a prebuilt binary on a box with no compiler, `capture_p7.sh -p deck-gamemode` captures the D283 preset (`GE_FAKE_DECK=1`, 1280x800 fullscreen) into `scratch/` unless an explicit `--write-baseline` is given AND that set is empty, and `release_gate.sh`'s deck pixel row is QUEUED through deckrunner rather than ssh-launched, while the mac row absorbs the §D95 hygiene** - `verify.sh`: skips the build-dir check and `cmake --build`, keeps the `--platform`/`--region` validation and the D1129 ROMID guard (no `CMakeCache` -> romid from `GE_ROMID`, a contradiction with `--region` still exits 2), adds a fail-closed artifact guard (Windows `.exe` under `--platform linux|deck` is an error), stages the identical work dir / pinned ini / canonical eep / windows, and stamps `exe=` + `md5=` on the banner, every verdict line and the `--json` object; `--exe /nonexistent` exits 2 before mode dispatch. `capture_p7.sh`: preset-pinned ini (`[Window] 1280x800` + `[Video] Fullscreen = 1`, `DeckPresetApplied = 1`, `FpsCap` = sim rate), default output `scratch/capture-p7/deck-gamemode/<level>/` (fresh dir per level), `--write-baseline` required to touch `tools_pc/golden/<lvl>/deck-gamemode/` and refused (before launching) if it already holds frames; getopts replaced by a while/case loop with the same short flags, so existing modes are byte-identical. `release_gate.sh`: preflights `pgrep -af deckrunner.sh` (no runner -> SKIPPED with that reason, never an ssh-launched fallback), stages a Deck work dir holding the verify.sh-shaped ini + canonical eep + cart/sidecars + the bundled prebuilt exe and its sibling `*.so*` (`RUNPATH=$ORIGIN`, §D94), queues one levelbench job per level spelling the golden recipe (`--dump` window, `--script raw:20:START` / `raw:1:SNONE`, pinned `GE_RSEED`, `GE_FAKE_DECK=0`, `GE_INPUTSCRIPT_MS=0`), waits for every `~/lb/<job>.finished`, pulls `ppm/` back, then judges quit-line + `EXPECT_FRAMES = (end-start)/stride + 1` + framediff structural and `--exact --tol 2 --tol-pct` at the per-level limits; env `GE_DECK_EXE`/`GE_DECK_GAME`/`GE_DECK_GATE_DIR`/`GE_DECK_ROMID`/`GE_DECK_GOLDEN_SET`/`GE_DECK_SKIP_PIXEL`, every unmet precondition a named SKIPPED row, `--dry-run` launches nothing. `gate_mac` now stages a `gatewd/` with the same pinned ini + canonical eep, `rm -rf`s the per-level out dir before each run, checks the window's frame expectation, judges completion from the `quit requested (GE_QUITFRAME)` line, and prints a branch/tip-sha/date header + remote exe md5. Selftest caught a real guard bug: `baseline_guard` ended with `echo` and so returned 0 — the refusal permitted the write it printed (§D96 tell 4). **Nothing measured:** no capture taken, no pixel verdict, the `deck` goldens are still the 2026-10-06 640x480 set, and no `deck-gamemode` set exists. §D96 | **LANDED 2026-10-23** (tooling + docs only; static verification only, no Deck/mac run by this lane. Owed: the lead runs the Deck pixel gate + any `deck-gamemode` capture (baselining is a maintainer decision); blended-path goldens still open) |
+| D1137 | **the Deck pixel gate runs for real for the first time: 20/21 levels capture, every one passes structurally, 17 flag 1.4–4.9 % against the stale 2026-10-06 `deck` goldens, Archives flags 18–23 % in a different class, and a shared gate work dir silently contaminates a runner sweep** - first sweep used one shared `--dir` for 21 jobs: a clean exit rewrites `data/ge007.ini` (258 default lines) so jobs 2+ ran unpinned, and a watchdog-killed run kept writing frames the next job adopted (8/21 zero-frame, one 5-frame set for a 3-frame window); `gate_deck_pixel` now stages `<wd>/_seed/data` and copies it per level (`<wd>/<name>/data`), seed never run, `rm -rf <wd>` after. Clean sweep (jobs 230–250, runner-queued, pinned 640x480 + `DeckPresetApplied = 1` + `FpsCap = 60`, `GE_FAKE_DECK = 0`, Deck exe md5 `e1145b77` from `dde87ea4`, code-identical to tip): 20/21 got the window's 3 frames with `exit=0` + clean quit; framediff structural PASS everywhere; per-pixel at the shipped limits OK `surface2`/`bunker2`/`cuba`(structural-only), 1.42–1.98 % `statue`/`caverns`/`train`/`control`/`facility`/`runway`/`depot`/`egypt`, 2.15–4.89 % `bunker1`/`frigate`/`cradle`/`dam`/`surface1`/`silo`/`streets`/`jungle`, outlier **Archives 21.6 %** (18–23 % across three runs incl. MSAA 0 — animation-phase class, not MSAA, structural PASS). Two zero-frame signatures, both Deck-side: `dump_bound_fbo: glReadPixels err 0x506 (640x480)` (`GL_INVALID_FRAMEBUFFER_OPERATION` on the default FB, `gfx_opengl.cpp:1386`) and a stall after `D974 focus change: present pacing re-measured` that never reaches the dump window (`aztec`, three jobs) §D97 | **LANDED 2026-10-23** (harness fix in `release_gate.sh`; measurement by the lead, no game/port code changed. Open: the Deck golden decision — re-baseline from the Deck or gate structural-only for v0.7.0 — the 0x506 readback state, the focus-change stall, and the Archives drift class) |
+| D1138 | **the arm64 macOS mod path runs clean at the tag-tip-identical binary, and the probe shows our local mod fixtures never touch the writes D971 converted** - mac `<mac>` arm64 macOS 15.6.1, `build-mac/ge007.aarch64` md5 `aca02769955830db9ccba44253f8e7e2` built 2026-10-23 from `dde87ea4` (code-identical to tip); `-level_34` with no mod, `--mod d971cfg` (`modprepare.py --config-only` over `tools_pc/mods-example/modconfig.txt`) and `--mod d971rom` (a `--rom` import of the base cart): all `rc=0`, `quit requested (GE_QUITFRAME)`, clean teardown, no crash; `portAddr: window base=0x100000000000 image=0x10423c000` + all four in-window guards PASS; mod applied on the shifted window (`stamp ok`, `modconfig applied (1 weapon, 1 ammo)`, `mod ROM at 0x110BF70A (+ sidecars 0x0)` = cart-space address in force); GL3.0 refused -> GL4.1core (D952 note); Windows control identical. Coverage gap: every local fixture reports `packed 0 bytes from 0 files … 0 sidecar rows`, so `rommodLoadExtension` (`rommod.c:2079`) writes nothing — the band `memset`/`memcpy` needs `s_texReserve`, the mod-ROM copy needs `s_romSize`, the sidecar copies need rows; a tail-byte patch (`0xBFFFFC`) gave `0 raw rows … 706 unchanged`, so the ROM tail belongs to no tracked file and there is no inert byte to patch | **OPEN 2026-10-23** (macOS gate = crash + mod-load verified only; D971 remains code-verified, not write-verified. Owed: a `tools_pc/` synthetic fixture carrying >= 1 raw row and >= 1 sidecar row, verified on Windows first then on arm64) |
 Phase 2 replaced the Phase-1 demo loop with the real `mainproc()` on real OS
 threads, compiled GE's real `src/sched.c`, and brought in PD's fast3d software
 RSP (`port/fast3d/`). The boot path now runs: ROM map → DRAM reserve → video
@@ -25801,7 +25818,7 @@ Implements D1075 (Rule-2 H7). Branch `feat/coop-r1`. Confidence: medium. Code is
 (`docs/dev/notes/RELEASE-FASTTRACK-PLAN.md` §2b review item **O4**, §5 Phase 1b) cited a QoL
 scout artifact `scratch/out/qol-wave1/EFFORT.md`. **It does not exist** — not in this worktree,
 not in `gh-fullhist-wt-m3`, and `scratch/out/` has no `qol-*` directory at all. The decomposition
-the plan quoted was therefore never recorded in the repo. Re-derived 2026-10-24 from the primary
+the plan quoted was therefore never recorded in the repo. Re-derived 2026-10-23 from the primary
 sources only: the two ROADMAP §2 rows (the Dam artefacts row and the QoL row) and the `## D583`
 entry's "Deck result" paragraph. **No new diagnosis is claimed by this entry** — it repairs the
 record and scopes wave 1.
@@ -25882,7 +25899,7 @@ greppable and a future gate/registry migration has exactly one namespace to move
 by the Dam golden; guard tower = strict 2-cycle diagnosis-only probe whose best outcome is a Rule-2 request;
 wall lighting deferred to 1.0. Nothing in this family may appear in release notes as a fidelity fix.
 
-**Status:** **OPEN** (recorded 2026-10-24, v0.7.0 fast-track, D-9 label range). Plan-mandated first step because the
+**Status:** **OPEN** (recorded 2026-10-23, v0.7.0 fast-track, D-9 label range). Plan-mandated first step because the
 scout artifact it cited does not exist. Follow-on work items: framework + grate clip (agent), guard-tower
 probe (agent, 2 cycles, Rule-2 request at best), wall lighting (ROADMAP row, 1.0).
 
@@ -25906,3 +25923,1503 @@ probe (agent, 2 cycles, Rule-2 request at best), wall lighting (ROADMAP row, 1.0
   policy the VCS stores, or its verdict is about line endings, not content — the same class as "verify the
   evidence, not the verdict" (`docs/dev-process.md` §9). When a gate reports staleness at a clean tree, diff
   bytes before re-running the generator or committing churn.
+
+## D1122: QoL wave 1 item 1 — `Game.QoLGrateClip`: the framework landed, the decal-mode gate is measured correct, the grate verdict is still by-eye (and the Dam golden window turns out to be run-variable)
+
+**Scope.** Framework as recorded in `## D1120` (the D629/D979 convention, naming family `Game.QoL*`) plus the
+first QoL fix, `Game.QoLGrateClip`, port-layer only, default 0, 0 in **both** `kVideoPresets[]` columns.
+Bucket (b) confirmed: the artefact is expressible entirely in `port/fast3d`, no `src/game` edit, so **no Rule-2
+request is raised for this item**.
+
+**What clips the grates (source-read, both lanes).** Each drawn room's primary and secondary pass is wrapped in
+its own `gDPSetScissor` built from `dword_CODE_bss_8007FFA0[j].bbox` (the portal-descent box) clamped to the
+player view: `src/game/bg.c:711` / `:773` → `bgScissorCurrentPlayerViewF` `bg.c:1449` →
+`bgScissorCurrentPlayerView` `bg.c:1475`. The port applies that box per draw batch: `gfx_dp_set_scissor`
+(`port/fast3d/gfx_pc.cpp`) → `gfx_scissor_raw` → apply in `gfx_sp_tri1` right after the depth flags are decoded
+from `rdp.other_mode_l`. As the camera slides the box slides, and decal rects past its edge stop drawing
+(`## D583` "Deck result": faithful behaviour, also on 1964/GEPD).
+
+**Why the D578 hazard does not close this door (measured, not just reasoned).** GE's decal slots in the room
+CCRM LUTs emit `G_RM_AA_ZB_OPA_DECAL2` / `G_RM_AA_ZB_XLU_DECAL2`, which carry `ZMODE_DEC` + `Z_CMP` and **no
+`Z_UPD`** (`include/PR/gbi.h:736-756`): always depth-comparing, never depth-writing. The modes that made D578's
+viewport widening flicker (`G_RM_AA_OPA_SURF2` / `OPA_TERR2`) are the Z-less ones, and the Deck
+"props/shadows through walls" case is `ZMODE_XLU`. The gate is exactly that test. Probe evidence with the key on
+(`GE_QOLGRATE=1`, `D1122QOL … widen om_l=…`): the widened draws sampled were `om_l=0xc8112d58` (low16 `0x2d58`
+= `AA_EN|Z_CMP|IM_RD|CVG_DST_WRAP|ZMODE_DEC|ALPHA_CVG_SEL` = `RM_AA_ZB_OPA_DECAL`) and `0xc8104dd8` (low16
+`0x4dd8` = the same decal blend `+ CLR_ON_CVG|FORCE_BL` = `RM_AA_ZB_XLU_DECAL`) — **no `ZMODE_OPA` room surface and no
+`ZMODE_XLU` shadow widened**. Counters in the Dam window: ~25 portal-clipped scissors per frame, ~8–9 batches
+per frame meeting all three widen conditions (`portal_scissors` 39 564 → 41 964, `widened_batches` 12 688 →
+13 488 across frames 1600 → 1700).
+
+**Landed shape (port-only).**
+- `port/src/video.c`: `static s32 cfgQoLGrateClip` + `int portQoLGrateClip(void)` (the D436 cfg+accessor shape —
+  there is no `src/game` reader), `configRegisterInt("Game.QoLGrateClip", …, 0, 1)`, and a
+  `kVideoPresets[]` row **0 / 0**.
+- `port/src/optionsoverlay.c`: F10 GAME row "Grate clipping", the `kResetDefaults` expectation `0`, and a help
+  string that states outright it is an opt-in change and not a bug fix.
+- `port/fast3d/gfx_pc.cpp`: `gfx_apply_scissor()` extracted out of `gfx_sp_tri1` **and re-applied on a depth-mode
+  change** (a scissor is otherwise applied once per `gDPSetScissor`, so a render-mode-dependent decision made
+  only there silently leaks to every other mode drawn under that scissor); `gfx_qol_decal_mode()` =
+  `(other_mode_l & ZMODE_DEC) == ZMODE_DEC && (… & Z_CMP)`; `gfx_qol_widen()` replaces a **portal-clip** box
+  with `rdp.viewport` for decal-mode draws when the key is on, reusing `gfx_interp_scissor`'s sub-rectangle /
+  whole-view test and 0.5 px tolerance (so full-view HUD/menu scissors and the D579 full-frame fallback are never
+  candidates) and never overriding the D578 "room just entered the drawn set → draw nothing" hide; bails on
+  split-screen and overlay window space (D16). Key off = the code path is the code that was already inline.
+- `docs/user-guide.md`: a new "Opt-in changes to the original game" block (`[Game]`, off by default, the Original
+  N64 preset forces them all off) documenting `QoLGrateClip` alongside `NoKnockback` / `CutContent`.
+
+**Gates run (measurement lane, then re-run by the lead after the probe fixes).** Build `./build-pc.sh
+ntsc-final` clean; stale-binary tell satisfied both times (exe mtime newer than the source edit; `grep -a` hits
+for `QoLGrateClip` ×6, `D1122QOL` ×1, `GE_QOLGRATE` ×1; md5 `518e262dc672ba2321ce19eb80a067a2`, then
+`878b42bbe3409f0f11a6b92ccb3924ee`). Key OFF: `./tools_pc/verify.sh dam --json` → `dam: PASS frames=3
+worst_cell=0.40125` (exact baseline match) and, on the rebuilt exe, `PASS frames=3 worst_cell=0.000625`. Key ON:
+`VERIFY_INI_EXTRA=$'[Game]\nQoLGrateClip = 1' ./tools_pc/verify.sh dam --json` → `PASS` (the lane measured
+`worst_cell=0.40125`, delta 0; the lead's re-run measured `0.338125` — see the determinism result below, that
+number is not attributable to the key). Options wiring: `GE_WSPROBE_RESET=1` → `wsresetprobe: stage: section
+'GAME' verified, failures=0` (all six sections 0) and `GE_OPTIONTREEPROBE: PASS`, so the new `kResetDefaults`
+entry and the GAME-page row-count change are both clean. 3-region `-fsyntax-only` rc 0 / zero errors for
+`gfx_pc.cpp`, `video.c`, `optionsoverlay.c` (a first pass FAILED on a real error — the accessor declared after
+its use site — fixed before landing; see `scratch/out/fasttrack-2026-10-23/syn_{ntsc,pal,jpn}.txt`). A
+pre-existing, unrelated probe warning was left alone: `wsresetprobe: stage dispatch: queue depth 7, want >= 8`
+counts *watch-setting* keys only (`port/src/watchsettings.c` `keys[WATCH_SETTING_COUNT]` holds no `Game.*` key),
+so the threshold text is stale in the probe, not broken by this change.
+
+**The important negative result: the Dam spawn window cannot gate a change this small.** Two **key-OFF** runs of
+the identical recipe (`20:START`, `GE_PCDUMP=1500-1700:100`, pinned seed, `FpsCap = 60`) differ from each other by
+`371/307200 px` (0.121 %, maxchan 83) at frame 1600 and `164` (0.053 %) at 1700 — i.e. the Dam golden window has
+real run-to-run variation. The key-ON vs key-OFF deltas measured at the same stems (`371`, `164`, and `202` at
+1500) are **the same magnitude as that OFF-vs-OFF control spread**, so they are not evidence about the key. A
+later pan window (`GE_INPUTSCRIPT=20:START;3000:SLEFT;4600:SNONE`, `1500-2600:50`) *is* run-stable (OFF-vs-OFF =
+0 px on 23 frames) and there key-ON differs from key-OFF by 10–156 px per frame (maxchan up to 175, bbox spanning
+the wall face) — small, real, and not identifiable as "a grate un-cut" from the crops
+(`scratch/out/fasttrack-2026-10-23/run-panoff/diffcrops/`, `run-statoff/diffcrops/`). **The change is measured
+active and mode-correct; it is not yet measured as fixing the named artefact.**
+
+**Verdict and owed items (named, with the harness).** Off-by-default and safe to land: the default path is
+behaviourally inert (verify.sh PASS on both arms, key-off counters show `widened_batches=0`). The feature's own
+claim stays open until: (1) a maintainer by-eye Dam wall walk along the wall face from spawn toward the
+guard-tower / tunnel end — the artefact's tell is a straight edge that slides with the camera, so a static camera
+cannot show it; repeatable off/on pair via `scratch/out/fasttrack-2026-10-23/probe_run2.sh` (isolated work dir,
+`GE_PCDUMP=1500-2600:50`, scripted or live turn, `GE_SHOTFRAME=n` for a repeatable screenshot + camera line) diffed
+with `tools_pc/framediff.py … --exact --tol 2` and localized with
+`scratch/out/fasttrack-2026-10-23/diff_localize.py`; a scripted run cannot strafe (the stick tokens are turn), so
+the definitive pass is human; (2) a 90/120 Hz blended-path check — every gate here ran at verify.sh's pinned
+`FpsCap = 60` exact path, so `gfx_interp_scissor` / `interpportal.c` never met the new depth-mode re-apply
+(the D578 fourth-pass flicker class); (3) the Z-less-wall overdraw cost (a widened decal can land where a nearer
+wall was drawn without writing depth), best judged against 1964/GEPD at the same camera. `gfx_qol_widen` was **not**
+narrowed to exact passes: no measured flicker demanded it, and narrowing it would make the grate blink between
+passes above 60 Hz without cause.
+
+**Probe-shape fixes landed with the change** (from the gate half, now `docs/porting-notes.md` §D75-§D77; they are
+numbered past §D71-§D74 because the unmerged `feat/coop-chaos` line already uses those labels, so the two lines
+cannot collide when co-op eventually lands): the
+precondition counter is now printed at frame end key-independently (`gfx_end_frame`), the "first N" log cap is
+per **frame** rather than per process, and a degenerate game box (`width < 1 || height < 1`) is rejected by the
+sub-rectangle test instead of being counted and logged (`game_box=(0,0 0x0) -> view=(0,0 0x0)` for the first 500
+"widened" batches, all before frame 21).
+
+**Confidence:** high — default-path inertness, options wiring, and the decal-only mode gate (all measured);
+medium — that widening is visually small at the Dam spawn/pan windows (measured); **low-and-named** — that the
+Dam grate edge the maintainer screenshotted is actually fixed (never observed in this session).
+
+## D1123: `wsresetprobe` "queue depth 7, want >= 8" is a stale expectation in the probe, not a regression from a new `Game.*` row
+
+`GE_WSPROBE_RESET=1` prints `wsresetprobe: stage dispatch: queue depth 7, want >= 8 (6 GAME + 2 AUDIO watch rows)`
+as a `[WARN]` while every section verifies with `failures=0` (`VIDEO`/`AUDIO`/`MOVE`… + `GAME`). The count comes
+from `watchSettingsQueueCount()` over `keys[WATCH_SETTING_COUNT]` (`port/src/watchsettings.c`), which contains
+**no `Game.*` key at all**, so adding a `Game.`-keyed `ROW_TOGGLE` (`Game.QoLGrateClip`, D1122) cannot change it:
+the threshold text describes a queue composition the file no longer has. Recorded so a later session does not
+treat it as caused by its own change — confirm with one baseline run at `HEAD` before "fixing" it, and fix the
+threshold/expected-string as its own item (the probe still PASSes the thing it is for: every registered default
+equals the row's reset value).
+
+## D1124: QoL wave 1 item 1 follow-up (T2b) — the widened classes are pixel-null at the Dam gates; the class the sliding portal rect really gates is `ZMODE_XLU`; and the gate's own sub-rectangle test wraps unsigned on `y - height`
+
+**Sweep identity.** cwd `<repo>`, branch `main`, tip `35362fd3`, exe md5 `94110cf04d375abc46dade30bde17da3`
+(runs `offb2`/`offb3`/`onb2`) then `e2678a47e6d98ddab524bed4237fa230` (runs `offb4`/`onb4`/`panoff`/`panon`/
+`panoff2`), 2026-10-23. Run dirs `scratch/out/fasttrack-2026-10-23/t2b-run-<name>/` (`ppm/` + `run.log` kept),
+staged by `scratch/out/fasttrack-2026-10-23/t2b-probe/probe_run_t2b.sh` (verify.sh recipe in an isolated work dir:
+640x480 defaults-only ini, `Video.FpsCap = 60` + `DeckPresetApplied = 1`, pinned `GE_RSEED=0x0123456789abcdef`,
+`GE_FAKE_DECK=0`, canonical `tools_pc/golden/ge007.eep`, `-level_33` = dam, `GE_QOLGRATE=1` probe gate on in
+**every** run so both arms log). Diff tool `scratch/out/fasttrack-2026-10-23/t2b-probe/pxdiff.py` (exact, row-fast).
+
+**Probe landed (`port/fast3d/gfx_pc.cpp`, all of it `gfx_qol_probe_on()`-gated, key-INDEPENDENT).** Extends the
+D1122 probe from "a portal box was replaced" to "what is actually clipped":
+- `clipped_draws` — scissor applies whose **post-`gfx_interp_scissor`, pre-widen** box is still a strict
+  sub-rectangle of `rdp.viewport`. This is the number that decides whether the artefact can be a clip at all;
+  `portal_scissors` (what the game *submitted*) and `widened_batches` (what the key *offers* to widen) are not it,
+  because D578 has already replaced many portal scissors before a box is applied.
+- `widened_effective` — widens whose box really changed (field compare, not `memcmp`: `XYWidthHeight` carries
+  padding after `int16_t x, y`). Measured equal to `widened_batches` everywhere, so no widen is a numeric no-op —
+  but see the rect column below for what "changed" means visually.
+- `clipmode` histogram — per 100-frame print window, count of clipped draws by low 16 bits of `rdp.other_mode_l`.
+- `clipbox` line — the first clipped draw of each class per window, with the clip rect and view in **window px**
+  and the game's raw box in N64 units, so a screenshot edge can be matched to the rect that cut it.
+- Probe-shape fixes: the pending widen record is now cleared when the per-frame arm cap declines to arm
+  (`s_qol_pending.valid = false`), so a later flush cannot log a **stale** record; and the D1122 widen line's
+  box fields were printed `%.0f` from `int16_t`/`uint32_t` varargs (see `docs/porting-notes.md` §D79) — the
+  "degenerate boxes" the D1122 entry blamed on degenerate draws were partly a format bug.
+
+**Render modes measured at Dam, key off, scripted turn window** (`GE_INPUTSCRIPT=20:START;3000:SLEFT;4600:SNONE`,
+captures `GE_PCDUMP=3050-3400:50`, `GE_QUITFRAME=3402`; decode against `include/PR/gbi.h`):
+
+| low16 `other_mode_l` | render mode | clipped rect (window px) vs view `(-3,0 646x480)` | widened by `Game.QoLGrateClip`? |
+|---|---|---|---|
+| `0x49d8` | `RM_AA_ZB_XLU_SURF` (`AA_EN\|Z_CMP\|IM_RD\|CVG_DST_WRAP\|CLR_ON_CVG\|FORCE_BL\|ZMODE_XLU`) — **translucent surface, no `Z_UPD`**; see the lead correction at the entry tail | **(0,0 333x480) → 337 → 149 → 125** as the camera turns (raw 165 → 167 → 74 → 62 wide) — the only class whose clip edge *slides* | **no** (`ZMODE_XLU`, not `ZMODE_DEC`) |
+| `0x4dd8` | `RM_AA_ZB_XLU_DECAL` (`ZMODE_DEC`) | (0,0 641x480) — already full-view ±5 px | yes |
+| `0x2d58` | `RM_AA_ZB_OPA_DECAL` (`ZMODE_DEC`, from the widen lines) | (0,0 641x480) — already full-view ±5 px | yes |
+| `0x2078` | `AA_EN\|Z_CMP\|IM_RD\|ALPHA_CVG_SEL\|ZMODE_OPA`, **no `Z_UPD`** (the dominant room-surface class) | (0,0 641x480) — already full-view ±5 px | no (correctly) |
+| `0x4b50` | `Z_CMP\|IM_RD\|CLR_ON_CVG\|CVG_DST_SAVE\|ZMODE_XLU\|FORCE_BL` | (0,0 641x480) | no |
+| `0x2048` | `ZMODE_OPA`, no `Z_CMP` | (-3,-22 646x524) — larger than the view (the D579 full-frame fallback) | no (correctly) |
+
+Counters, same window: key off `portal_scissors 71 545 → 76 100`, `clipped_draws 42 941 → 46 280` across frames
+3000 → 3400; key on `widened_batches = widened_effective 23 692 → 25 146`, `widened_tris` 330 014 total.
+
+**Pixel gates (2x2, because §D76 says the control is mandatory).** Two **families** of rendering exist across
+runs of the identical recipe, and they do not track the key:
+- spawn/static window `1500-2600:50`: `offb2` == `offb3` == `onb4` byte-identical (0 px over 23 frames);
+  `offb4` == `onb2` byte-identical; cross-family `offb4` vs `offb3` = 234 269 px (≈3.5 %/frame, maxchan 21-175,
+  bbox `[0,0,491,479]`) — **numerically identical to the `onb4` vs `offb4` "ON-vs-OFF" number**, i.e. that number
+  is family noise, not the key.
+- scripted turn window `3050-3400:50`: `panoff` vs `panoff2` (OFF-vs-OFF control) = 2 290 609 px over 8 frames
+  (83-97 %/frame) and `panon` vs `panoff` = **the same 2 290 609 px**; `panon`/`panoff2` frames hash identical
+  (`frame_003250.ppm` md5 `3a98645828a72243bc5c818fae69a711` for both). So each ON run is **pixel-identical to an
+  OFF run of the same family** in both windows: 25 146 widened batches and 330 014 widened primitives change
+  **nothing visible**.
+- Default path still inert on the touched file: `./tools_pc/verify.sh dam --json` → `dam: PASS frames=3
+  worst_cell=0.338125` on exe `e2678a47e6d98ddab524bed4237fa230` (the same number the D1122 lead re-run measured).
+- 3-region `-fsyntax-only` (`ntsc-final`/`pal-final`/`jpn-final` `REGION_DEFS`) rc 0, 0 errors, for the only
+  touched file `port/fast3d/gfx_pc.cpp` (`scratch/out/fasttrack-2026-10-23/t2b-probe/syn4_{ntsc,pal,jpn}.txt`);
+  `./build-pc.sh ntsc-final` clean (0 `error:` lines) and stale-binary tell satisfied (exe mtime + `grep -a` for
+  `clipbox`).
+
+**Verdict on the T2b question — (b), at render-mode granularity.** The bg draw class that carries the Dam grate
+edge is **not** in the set `Game.QoLGrateClip` widens. In the window where the artefact's straight edge exists, the
+only portal clip that actually bites and *slides with the camera* gates `0x49d8` — a `ZMODE_XLU` translucent blend
+pass — and the decal-mode gate excludes `ZMODE_XLU` deliberately (D1122 named it as the Deck "props/shadows
+through walls" overdraw hazard). The two classes the gate does widen (`0x2d58` OPA_DECAL, `0x4dd8` XLU_DECAL) are
+submitted there with boxes already equal to the view, so widening them is a measured no-op. Widening the decal
+classes cannot fix the edge; and extending the gate to `ZMODE_XLU` re-opens the D578 hazard, which is a product
+decision for the lead, not a sweep finding to act on.
+
+**Defect found in the gate's own predicate (NOT fixed — changing it changes what the shipped option widens).**
+`gfx_qol_portal_clip_raw()` computes the vertical edges as `v.y - v.height` / `r.y - r.height` on
+`XYWidthHeight` (`port/fast3d/gfx_api.h:12` — `int16_t x, y; uint32_t width, height;`): the subtraction converts to
+**unsigned** and wraps to ≈4.29e9, and float32 rounding (256 ulp at 2^32) collapses the two wrapped values to the
+same number, so both the "not a sub-rectangle of the view" rejection and the "already the whole view" rejection are
+decided by the bottom edge alone. Repro (standalone, `scratch/out/fasttrack-2026-10-23/t2b-probe/clipraw_test.cpp`):
+box `(-3,-22 646x524)` against view `(-3,0 646x480)` — 22 px above the view's top — returns "portal clip". In the
+shipped call site the boxes are raw (y >= 0) but a portal box with `y < height` gets the same pass, so the option
+can widen submissions that were never portal clips (which is exactly the population the census found: 20k+
+"widened" draws whose box was already full-view ±5 px). Fix shape when the lead wants it: cast both sides
+explicitly, `(float)r.y - (float)r.height`, and re-gate the option. Recorded in `docs/porting-notes.md` §D78.
+
+**Confidence:** high — the mode census, the `clipped_draws`/`widened_effective` counters, the pixel-identity of
+each ON run with an OFF run of the same family, default-path inertness, 3-region syntax; medium — that `0x49d8`
+is the class whose *cut* is the grate edge (rect + sweep measured; its **texture/asset identity is not** — the
+census logs mode + rect; the tile/texture record exists only for widened draws); low — any claim that the option
+as shipped fixes the artefact (measured: it changes no visible pixel in either gated window).
+
+**Owed, named.** (1) Lead decision: whether `Game.QoLGrateClip` should reach `ZMODE_XLU` at all — that is the
+D578 overdraw hazard, not a sweep call. (2) Extend the census to record tile/texture for the **clipped but not
+widened** class (the widen record already carries fmt/siz/tmem/src/texid; reuse it) so `0x49d8` can be named at
+asset granularity. (3) Fix the unsigned `y - height` wrap in `gfx_qol_portal_clip_raw` with explicit float casts
+and re-gate the option. (4) The 90/120 Hz blended-path pass from D1122 is still unrun: every gate here used the
+pinned `Video.FpsCap = 60` exact path. (5) A maintainer by-eye walk remains the only way to see the edge at all —
+no scripted recipe reproduced it in this session (the scripted tokens are turn, not strafe).
+
+**Lead verification and what was done with the verdict (same day, exe `2220d776c002ede24f13a323fa1515bf`).**
+- **Mode names corrected** (the table's own bit list for `0x49d8` omitted `IM_RD` 0x40 and so did not sum to the
+  value). Decoded against `include/PR/gbi.h`: `0x49d8` = **`RM_AA_ZB_XLU_SURF`** (`AA_EN|Z_CMP|IM_RD|CVG_DST_WRAP|
+  CLR_ON_CVG|FORCE_BL|ZMODE_XLU`, `:735-738`); `0x4b50` = **`RM_ZB_CLD_SURF`** (`Z_CMP|IM_RD|CVG_DST_SAVE|FORCE_BL|
+  ZMODE_XLU`, `:888-890`); `0x2078` = **`RM_AA_ZB_OPA_SURF`** (the dominant room-surface class, `Z_UPD` set — the
+  table's "no `Z_UPD`" note is wrong); `0x2048` = the **Z-less opaque** pass (`AA_EN|IM_RD|ALPHA_CVG_SEL|
+  CVG_DST_CLAMP|ZMODE_OPA`, no `Z_CMP`/`Z_UPD`); `0x2d58` = `RM_AA_ZB_OPA_DECAL`, `0x4dd8` = `RM_AA_ZB_XLU_DECAL`
+  as written. The verdict is unchanged by the renaming and is strengthened: the sliding rect gates the
+  **translucent-surface** family.
+- **The pixel families were re-measured independently** with the partner's `pxdiff.py`: `panon` vs `panoff2` =
+  **0 px over 8 frames (byte-identical)**, while `panon` vs `panoff` and `panoff2` vs `panoff` are both
+  **2 290 609 px (95-97 % per frame, full-frame bbox)**. So Dam scripted-turn runs land in two *reproducible*
+  families and a key-ON run is byte-identical to a key-OFF run of the same family: the key selects nothing. Gate
+  consequence, recorded as `docs/porting-notes.md` §D80: pair a gate **within a family** (check a same-pair hash
+  first), or the number you report is family choice.
+- **The unsigned-wrap defect was reproduced standalone** (`<temp>/wraptest.cpp`): for view `(0,0 … x480)` both
+  `v.y - v.height` and `r.y - r.height` evaluate to `4294966784.0f`, so the sub-rect rejection and the
+  whole-view rejection are decided by the horizontal and bottom edges only. **Open question left deliberately
+  open:** the same expression exists in the *shipped* `gfx_interp_scissor` (`gfx_pc.cpp:5424` region, the D578
+  portal replay) where the boxes are raw N64 units — `gfx_get_ui_screen_rect` shows the port's convention is
+  `y` = the rect's **bottom** edge (`{0, SCREEN_HEIGHT, SCREEN_WIDTH, SCREEN_HEIGHT}`), in which case
+  `y - height >= 0` and nothing wraps. Whether the wrap bites there depends on the space each call site's boxes
+  are actually in; a probe that prints `s_interp_sc_raw` / `s_interp_vp_raw` verbatim would settle it. Not
+  touched in this cycle: it is a frame-interpolation behavior change with Deck-side consequences.
+- **New capability landed with the pull:** the identity record now arms on **clipped** draws (twice per render
+  class per print window — a per-frame or per-process cap is consumed by boot/loading screens, §D75 the hard way)
+  and names what was drawn under a portal rect. In the sliding window the `0xc41049d8` carrier is: `tris=2`,
+  `tile=54x54 fmt=3(IA)`, `src=…+4096`, `texid=65/467`, raw box `(1,230 165x220)` under clip `(0,0 333x480)` — a
+  single **54x54 IA translucent quad**, repeatedly clipped by the sliding rect. That is the asset-level lead the
+  next attempt needs, and it is also the warning: GE shadows are drawn as translucent quads too, so "widen
+  `ZMODE_XLU_SURF`" cannot be narrowed to the grate by render mode alone.
+
+**Decision taken on the verdict: `Game.QoLGrateClip` is PULLED from v0.7.0** (option wiring and the widening
+removed from `port/fast3d/gfx_pc.cpp`, `port/src/video.c`, `port/src/optionsoverlay.c`, `docs/user-guide.md`; the
+census probe stays, `GE_QOLGRATE=1` only, no ini key, no UI row, no docs claim). Reason: it was measured to change
+no visible pixel, while its user-facing help string and user-guide paragraph asserted it un-cuts the Dam grates —
+shipping that text would be a false claim, not an off-by-default extra. The lever is named rather than attempted:
+widening the translucent-surface family re-opens the D578 fourth-pass flicker ("everything flickered while
+walking") and the D583 "props/shadows through walls at range" case, and cannot currently be narrowed to the grate
+by mode alone. Gates on the final tree: 3-region `-fsyntax-only` rc 0 for `gfx_pc.cpp`, `video.c`,
+`optionsoverlay.c`; `./build-pc.sh ntsc-final` clean; `dam: PASS frames=3 worst_cell=0.338125` (and `0.40125`
+exactly on the other family); `GE_OPTIONTREEPROBE: PASS`, `GE_PRESETPROBE: PASS bad=0`, `wsresetprobe` six sections
+`failures=0` after the row and defaults-table entries were removed; `grep -ac QoLGrateClip` on the exe = 0.
+
+## D1125: Dam guard-tower window/doorway (QoL wave-1 item 2, T3 probe) — the change is the game's own portal-descent admission test in `src/game/bg.c`; there is no `port/fast3d` lever, and the Rule-2 request cannot be earned because the behaviour is faithful — RECORDED, nothing applied
+
+**Brief and scope.** Root cause only (`## D1120` item 2, `## D583` "Deck result": "the outside seen
+through a guard tower's window/doorway changes as its rooms leave/re-enter the drawn set", observed at Dam
+with every present exact, and confirmed faithful — also seen by the maintainer on 1964/GEPD). Allowed probe
+surface was `port/fast3d/gfx_pc.cpp`'s existing `GE_QOLGRATE=1` census; **no probe edit was needed and none
+was made** (`gfx_pc.cpp` is byte-unchanged; `git status` clean at `4fedcb64`). No `src/game` edit, no
+behaviour change, no commit.
+
+**Verdict up front.** The lever is **game-side**: `src/game/bg.c`'s portal-descent admission test decides
+whether the tower's outer rooms are in the drawn set at all, and when they are not, their display lists are
+**never submitted to the renderer** — so the port has no batch, rect or cull decision to change. The artefact
+is **not a bucket-(c) divergence**: it agrees with the N64 reference, so `docs/dev-process.md` §7 item 2
+(proof of divergence) cannot be satisfied and **no Rule-2 request is filed** (the request text is written
+below only to show *why* it fails its own test). Confidence: **high** on the mechanism and on "no port-side
+lever"; **medium** on which of the two portal-descent rejects is the one that fires (see Not proven).
+
+**Reproduction (pinned 60 Hz exact path; interpolation OFF, so nothing in the D578/D583 replay path is
+involved).** Recipe `scratch/out/fasttrack-2026-10-23/t3-probe/t3_run.sh` (the `probe_run2.sh` isolated-work-dir
+recipe — 640x480 defaults-only ini, `DeckPresetApplied = 1`, `FpsCap = 60`, pinned `GE_RSEED=0x0123456789abcdef`,
+canonical `tools_pc/golden/ge007.eep`, keeps `ppm/` + `run.log`) with `GE_D104=1` (the in-tree drawn-room census
+probe already living in `src/game/bg.c:609-660`) and `GE_QOLGRATE=1` (the retained D1122QOL census).
+Levels/stems: `-level_33` (Dam). Runs: `scratch/out/fasttrack-2026-10-23/t3-run-{sweep1,pan3,focusA,focusB}/`.
+Camera at frame 2000 (logged by `GE_SHOTFRAME=2000`): `video: screenshot -> screenshots/shot_000.png; stage 33
+room 135 GE_CAMVIEW="20167,60,16893,19479,-9,16171,0,135"` — Bond on the dam wall, room 135, the tower
+structure at the left of frame (`## D490` places its window prop, `PROPDEF_GLASS`/`PROP_WINDOW`, at
+`(16906, 445, 19472)`).
+
+**1. What actually changes (measured, three independent runs).** The drawn set is `dword_CODE_bss_8007FFA0[]`
+/ `g_BgNumberOfRoomsDrawn`, and it is logged per-room with its portal screen box (game 320x220 units, i.e.
+half the 640x480 window pixels):
+
+```
+D104 f=601  curRoom=135 roomsDrawn=6 budget=3 : r135(ld=2 1,10-319,230) r133(ld=2 1,10-204,230) r134(ld=2 135,10-204,203) r132(ld=2 1,10-164,230) r124(ld=2 28,10-87,109)  r125(ld=2 85,86-87,107)
+D104 f=1141 curRoom=135 roomsDrawn=6 budget=3 : r135(…) r133(1,10-133,230) r134(52,10-133,216) r132(1,10-107,230) r124(ld=2 1,10-9,120)   r125(ld=2 6,94-9,118)
+D104 f=1171 curRoom=135 roomsDrawn=6 budget=3 : r135(…) r133(1,10-130,230) r134(47,10-130,217) r132(1,10-104,230) r124(ld=2 1,10-4,120)   r125(ld=2 1,94-4,118)
+D104 f=1201 curRoom=135 roomsDrawn=4 budget=3 : r135(…) r133(1,10-127,230) r134(42,10-127,217) r132(1,10-100,230)                     [r124 and r125 gone]
+```
+
+verbatim and identical in `t3-run-focusA/run.log`, `t3-run-focusB/run.log` and `t3-run-pan3/run.log` (only a
+1-unit wobble in `r134`/`r132`'s x). So: as the view turns, the admitted rect of the tower-side rooms **r124**
+and **r125** shrinks — `r124` from 59 game-px wide (118 window px) to 3-4 game-px — and then the two rooms
+leave the drawn set entirely (6 → 4 rooms). Nothing else in the frame is re-decided at that moment.
+
+**2. The `D1122QOL` census delta (evidence shape (a)): the class that disappears is the translucent-surface
+carrier `RM_AA_ZB_XLU_SURF` (`om_l` low16 `0x49d8`), the same class `## D1124` named at the wall grates.**
+Per 100-frame print window (`t3-run-focusA/run.log`):
+
+```
+D1122QOL f=1000 clip_draws_total=15198 window_hist:  clipmode 0x2048 n=100  0x2078 n=559  0x4dd8 n=300  0x49d8 n=106  0x4b50 n=48
+D1122QOL f=1100 clip_draws_total=16075 window_hist:  clipmode 0x2048 n=100  0x2078 n=439  0x4dd8 n=300  0x49d8 n=38
+D1122QOL f=1200 clip_draws_total=16875 window_hist:  clipmode 0x2048 n=100  0x2078 n=400  0x4dd8 n=300            [0x49d8 and 0x4b50 absent]
+D1122QOL f=1300 clip_draws_total=17675 window_hist:  clipmode 0x2048 n=100  0x2078 n=400  0x4dd8 n=300            [still absent]
+```
+
+i.e. the portal-clipped `0x49d8`/`0x4b50` draws fall to zero and stay gone exactly across the frame where
+`r124`/`r125` leave the set, and the opaque room-surface class `0x2078` (`RM_AA_ZB_OPA_SURF`) loses 39-159
+clipped draws (559 → 439 → 400) — the tower rooms' own geometry. The census can no longer even *see* those
+classes after the drop, which is the point: **there is no clipped draw left to widen.**
+
+**3. The decision site (evidence shape (b)), named to the field.**
+- `bgDetermineVisibleRoomsImpl` (`src/game/bg.c:4996` under `#ifdef PORT`; the NTSC body of
+  `bgDetermineVisibleRooms`) clears `g_BgRoomInfo[i].room_rendered` / `.room_neighbor_to_rendered` /
+  `.room_loaded_mask` every tick (`bg.c:5028-5032`, the flags at `bg.c:5030-5032`), seeds the player's own room
+  through `sub_GAME_7F0B39BC(g_BgCurrentRoom, 0, &g_CurrentPlayer->screensize, 1)` (`bg.c:5082`) and queues
+  every portal incident to it (`bg.c:5084-5092`), then drains the queue (`bgProcessNextQueuedPortal`).
+- `sub_GAME_7F0B7F84` (portal descent, `src/game/bg.c:4318`) is where a room is admitted or refused: depth
+  caps `D_8004489C < depth` (`bg.c:4338`, `D_8004489C = 0xF` at `bg.c:2055`) and `depth >= 16`
+  (`bg.c:4343`); the portal-plane side test on the `PortalMetric` (`bg.c:4382`, `bg.c:4391`); the portal's
+  projected screen box from `sub_GAME_7F0B5864` (`bg.c:4408`, `bg.c:4427`; box builder `bg.c:1752`); the box is
+  then **intersected with the parent portal's box and the player's screensize** (`bgRectIntersect(&screenbox,
+  parentbox); bgRectIntersect(&screenbox, &g_CurrentPlayer->screensize);` `bg.c:4432-4433`); and the
+  **empty-intersection reject** — `if ((screenbox.max.x <= screenbox.min.x) || (screenbox.max.y <=
+  screenbox.min.y)) return;` (`bg.c:4436-4438`) — is the test the measured boxes run into as they shrink to
+  1-4 px. Only if it survives does `sub_GAME_7F0B39BC(otherroom, depth, &screenbox, …)` (`bg.c:4450`) run.
+- `sub_GAME_7F0B39BC` (`src/game/bg.c:453`) is the drawn-set writer: `g_BgRoomInfo[curroom].room_rendered =
+  '\x01'` (`bg.c:458`) and the record append/update in `dword_CODE_bss_8007FFA0[i] {roomid, unk1 (= portal
+  depth, the draw order), bbox, next}` with `g_BgNumberOfRoomsDrawn = i + 1` (`bg.c:504-510`).
+- The drawn list is the *only* thing that produces display lists: `sub_GAME_7F0B3C8C` (`src/game/bg.c:606`)
+  walks it sorted by `unk1` and calls `bgRenderRoomPrimary` / `bgRenderRoomSecondary`; `bgLevelRender` is
+  `bg.c:1393`. A second, independent game-side gate lives in `bgRenderRoomPrimary` (`src/game/bg.c:3078`): a
+  listed room is **skipped wholesale** when `g_BgRoomInfo[room].model_bin_loaded == 0` and no load budget is
+  left — the in-tree comment at `bg.c:3100-3110` states the consequence outright ("room is on the drawn list
+  but not rendered this frame … its scissor region shows whatever was behind it") — with the FP per-tick
+  budget `g_RoomLoadBudget = 3` (`bgRoomVisibilityRelated`, `bg.c:1186`; 200 for cutscene/MP cameras,
+  `bg.c:1194`) and the unload aging `bgRoomsTickUnload` `model_bin_loaded 1→4 → delete_room_data`
+  (`bg.c:3050`; `delete_room_data` `bg.c:2986`, clearing `model_bin_loaded` at `bg.c:3021`) forces a room to
+  re-queue for a load slot after it leaves the set. In these
+  three runs **no `D104 SKIP` line fired**, so in this window the admission test, not the load budget, is what
+  removed the tower rooms.
+
+**4. Port-side suspects checked and named (all negative).**
+- Interpolation-only code is inert on this path (`Video.FpsCap = 60`, D966): `gfx_interp_scissor`
+(`port/fast3d/gfx_pc.cpp:5367`), the portal replay `interpPortalScissor` (`port/src/interpportal.c:1495`), the
+"room just entered the drawn set -> draw nothing" rule (`gfx_pc.cpp:5383-5392`, whose own comment names the Dam
+guard towers), and the
+`D578 ROOMCHANGE` / `D583 ROOMSET` log sites (`gfx_pc.cpp:7695`, `gfx_pc.cpp:7901`) never fire at
+`INTERP_OFF` — so `## D583`'s Deck-fix items 3/4/6 are context, not the cause, exactly as the brief said.
+- `gfx_scissor_raw`'s D579 degenerate-box fallback (`gfx_pc.cpp:5647`) can only rescue a box that was
+  *submitted*; it never materialises a room.
+- `port/fast3d`'s frustum/cull state operates on primitives inside a submitted display list; the census above
+  shows the tower rooms stop producing clipped draws altogether at the transition, i.e. the game never emitted
+  their `gSPDisplayList` (a partial doorway is likewise unexpressible: the whole room is in or out).
+- `Video.DrawDistance` / `LodDistance` / `FovScale` left at defaults; the D466/D468 two-pass visibility code
+  (`bg.c:5178`) is therefore the authored pass only, and the drawn set reproduced identically across runs.
+- §A1 ABI/layout class checked and **not implicated**: every value in the trace (`room_rendered`,
+  `model_bin_loaded`, the portal `bbox` in the game's own 320x220 screen space, `g_BgNumberOfRoomsDrawn`) is a
+  live runtime field read under its own name; no ROM-serialized record is re-read on this path, and the one
+  raw-pointer pun in the descent (`D_800442FC[]`, the per-portal depth byte) already carries the D91 fix
+  (comment `bg.c:4361-4370`, write site `bg.c:4443`).
+
+**5. Rule-2 text, in the §7 shape — and why it is filed as NOT REQUESTABLE.**
+1. *File:line and behavior:* `src/game/bg.c:4436-4438` in `sub_GAME_7F0B7F84` (inputs from
+   `sub_GAME_7F0B5864` `bg.c:1752` and the parent-box intersection `bg.c:4432-4433`); the state it writes is
+   `g_BgRoomInfo[room].room_rendered` / `dword_CODE_bss_8007FFA0[]` / `g_BgNumberOfRoomsDrawn`. The change
+   that would stop the flicker: stop treating a near-empty parent∩portal intersection as "refuse the room"
+   (e.g. keep the parent box when the intersection is under N px), so the tower's outer rooms stay admitted.
+2. *Proof of divergence:* **cannot be produced.** `docs/ROADMAP.md` §2 (Dam row) and `## D583` "Deck result"
+   record the artefact as present in v0.5.0, present with every present exact, and **identical on 1964
+   (GEPD)**. §7 item 2 requires proof that byte-identical decomp code with verified-correct inputs disagrees
+   with real N64 behaviour; here it agrees. Every upstream and port-side suspect was checked (§4) and none was
+   found.
+3. *Why not `port/`:* shown in §2/§4 — there is no submitted draw to un-clip or un-cull; the only port-side way
+   to "fix" it is to draw a neighbour room's geometry where the game chose not to draw that room at all, which
+   is the D578 fourth-pass flicker ("everything flickered while walking") and the D583 "props/shadows through
+   walls at range" case the project already backed out of (see `## D1124`'s pull decision). It is not an
+   ABI/layout (§A1) case either, so that exception does not apply.
+4. *Proposed fix / precedent:* none proposed, none applied; no Perfect Dark precedent exists for changing the
+   portal-descent admission test (PD's port keeps the same walk).
+**Therefore no sign-off is requested and nothing was applied.** What *is* owed to the maintainer is a product
+decision, not a bug fix: whether an opt-in QoL deviation may deliberately deviate from faithful visibility
+culling inside `src/game/bg.c` — a `src/game` behaviour change with no divergence proof available, i.e. a grant
+class `docs/dev-process.md` §7 does not currently define (it authorises only divergence fixes). Naming that gap
+is part of this deliverable; deciding it is not mine.
+
+**6. Not proven / owed.**
+- **A family-controlled capture pair at the window: not achieved.** The scripted turn has to be `MDX<n>`
+  (mouse) — `SLEFT`/`SRIGHT` stick tokens do **not** turn the FP camera in a headless run at all (recorded as
+  new `docs/porting-notes.md` §D81) — and MDX-panned runs are **not byte-reproducible**: `t3-run-focusA` vs
+  `t3-run-focusB` (identical recipe, seed, ini, dump window, quit frame) differ on 41/41 stems by 182-193 k px
+  per frame (~60 %), while their `D104` room sets and portal boxes are **identical at every logged frame** — the
+  pose differs sub-unit, the game state does not. Intra-run temporal diffs in the tower band are ~94 % per 10
+  frames (camera motion dominates), so no pixel number isolates the artefact. Crops for a human eye-check:
+  `scratch/out/fasttrack-2026-10-23/t3-probe/tower-crops-focusA.png` (frames 1140-1240) and
+  `t3-probe/towerpair-focusA.png` (1100/1150/1170/1180/1190/1200, tower band). A next attempt should pin the
+  family per §D80 rule 3 (match a first-frame hash) rather than run another census round.
+- **That r124/r125 are "the guard tower" specifically**: inferred from their portal-derived rects sitting over
+  the tower structure in the captures, from `unk1` (= portal depth) ordering them behind r133/r134, and from the
+  Dam room table in `bg_dam_all_p` (124-136 are a contiguous cluster of small rooms along the wall structure,
+  via `tools_pc/bg_gdl_census.py`); not confirmed against a named asset.
+- **Which reject actually fires** (`bg.c:4436` empty intersection vs the `PortalMetric` side test at
+  `bg.c:4382`/`bg.c:4391`): the boxes are *seen shrinking to 1-4 px and then vanishing*, which is the box path's
+  signature; a probe printing `screenbox`/`metric` at the drop frame would settle it, and that probe would have
+  to live in `src/game` (out of bounds for this brief).
+- Whether the `model_bin_loaded` / 3-per-tick load budget adds further "nothing there" frames at the tower: no
+  `D104 SKIP` line fired in these windows; untested elsewhere in the level.
+
+**Confidence:** **high** — the artefact is the game's own portal-descent admission test shrinking the tower
+outer rooms' portal box to an empty intersection and dropping them from the drawn set (measured identically in
+three runs); **high** — no `port/fast3d` lever exists for it on the exact path (nothing is submitted to clip or
+cull); **high** — the Rule-2 divergence proof cannot be met, because the behaviour is faithful; **medium** —
+that the specific firing reject is `bg.c:4436` rather than the portal-plane side test.
+
+**Named next step (a decision owed, not code).** Close the guard-tower half of the Dam/QoL item as
+**diagnosed: faithful, game-side, no permissible lever in v0.7.0** (the lead edits the ROADMAP row; no new row
+proposed here). If the maintainer still wants the QoL deviation, decide the grant class first — a deliberate
+deviation from faithful game logic in `src/game`, with no divergence proof available, is not what
+`docs/dev-process.md` §7 authorises today — then scope it at `bg.c:4436-4438` behind the QoL key with a
+Deck-side overdraw check.
+
+**Status:** **DIAGNOSED / NO FIX APPLIED** (recorded 2026-10-23, v0.7.0 fast-track T3). Budget note: the brief
+allowed <=2 build->run->inspect cycles / ~45 min; no build was run and 5 headless runs were spent, partly on
+discovering that the scripted stick turn does not move the camera (over budget on both counts). Nothing in the
+tracked tree changed beyond these two doc appends; `port/fast3d/gfx_pc.cpp` is untouched.
+## D1126: the XBLA HD layer ships off — `Mod.XblaHd` default 1 → 0, both presets 0/0, no overlay row (G1)
+
+**Found 2026-10-23 while executing v0.7.0 fast-track gate **G1** (release notes' "Changes you can
+switch on" list, decision G1).** No behavior class here: this is a default-value change plus its
+inertness proofs, recorded so the gate results are not re-derived.
+
+**The change (4 code sites, 3 files).**
+
+| Site | Before | After |
+|---|---|---|
+| `port/src/xbla.c:163` | `static int cfgXblaHd = 1;` | `static int cfgXblaHd = 0;` |
+| `port/src/video.c:906` (`kPresetOptions`) | `{ "Mod.XblaHd", 0, 1 }` — 1 in *Modern* | `{ "Mod.XblaHd", 0, 0 }` — 0 in both presets |
+| `port/src/optionsoverlay.c:275` (rows) | `Mod.XblaHd` + `Mod.XblaChars` ROW_TOGGLE rows (`.restart=1`) | both rows removed, following the `Video.TexturePack` precedent (registered ini key, no row, no help string) |
+| `port/src/optionsoverlay.c:2564/2574` | preset probe asserted *Modern* turns it **on** (`hd != 1.0` → bad) | both presets asserted **off** (`hd != 0.0` → bad) |
+| `port/src/optionsoverlay.c` defaults selftest | `{ "Mod.XblaHd", 1 }` | `{ "Mod.XblaHd", 0 }` |
+
+The `[WATCH_SETTING_*]` defaults selftest list is **not** a registered-defaults list — the ini key is
+still registered in `video.c` with the new default 0 and the ini round-trips, so the option is still a
+first-class key; only the overlay row and the preset assertion changed.
+
+**Why the default flip is the load-bearing part (not cosmetic).** `xblaInit`'s gate
+(`port/src/xbla.c:193-195`, `cfgXblaHdOn()` = `cfgXblaHd || cfgXblaChars || hdPackSelected()`) gates
+everything: `xblaLoadHdLevel` (`:509-523`), `xblaLoadLevelProps` and `xblaInstallHdCharacters` — each
+early-outs with a log line before touching the filesystem. The decisive detail is that
+`xblaUnpackArchive` (`:454-489`) **stats the candidate archives before its cache-current test**
+(`findDump` at `:519`, cache path built at `:476-477` as `data/xbla-cache/<name>`, marker
+`.unpacked`), so under the old default every start of the port — even one where the player never heard
+of the feature — searched the working tree and `data/` for the player's XBLA `.7z` and could unpack it.
+That search is now reachable only after the player opts in.
+
+**`Mod.XblaGuns` deliberately left at 1.** `xblaGunsOn()` (`:191`) returns
+`cfgXblaGuns && cfgXblaHdOn()`; with `cfgXblaHd = 0`, `cfgXblaChars = 0` and no `Video.TexturePack=xbla`
+selection, the guns layer is already inert (D1002's own wording: the HD guns follow the HD setting).
+Flipping it would change what a user *who enabled the HD layer* gets, which is not what G1 asked for.
+Documented in the README instead of flipped.
+
+**Inertness proofs run (all on `build-pc/ge007.x86_64.exe` md5 `a110d2b2df5b383888a65932880704ff`,
+`-ntsc-final`, staged work dirs under `scratch/out/fasttrack-2026-10-23/`).**
+
+1. **The flip is observable in the default run** (`run-g1-default`, ini with no `[Mod]` keys):
+   `xbla: experimental importer off (Video.TexturePack=xbla in the ini turns it on)` — the `:523`
+   early-out line — plus `xbla: HD level + props off (Mod.XblaHd = 0, dump not found)`. Neither line can
+   appear under the old default because the early-out was unreachable.
+2. **The opt-in path still works** (`run-g1-on`, ini `XblaHd = 1`, key greps in the staged ini and no
+   `config: unknown key`): `xbla: no XBLA dump in 'data/added-content' (Mod.XblaDump names one
+   elsewhere)` then `xbla: HD level + props off (Mod.XblaHd = 1, dump not found)` — i.e. the dump search
+   actually ran. The key remains a normal ini key with no UI row.
+3. **No save bytes** (the D442 pattern): `data/ge007.eep` is byte-identical between the key-off and
+   key-on runs — 2048 bytes, md5 `a2ddbb37de9550e1f66bd73b12bf7b03` both (see §D82 for the probe-env
+   trap that makes a naive version of this comparison look like a difference).
+4. **No cache directory created** in either run: `data/xbla-cache` absent in both staged dirs and in the
+   repo `data/`. Partial on this box only: this machine has no XBLA dump (`added-content/` absent), so
+   the sharp form — "no `data/xbla-cache` created even when a dump *is* present" — could not be run
+   here; it needs a box with a dump and is named as owed, not assumed.
+5. **Faithful build net-symbol count 0** (the D1055 gate): `grep -ac netcoop` = 0 and
+   `grep -ac GE_NETCOOP` = 0 in the faithful exe.
+6. **UI selftests clean after the row removal**: `GE_OPTIONTREEPROBE: PASS` (6 roots + hub rows),
+   `GE_PRESETPROBE: PASS` with the new both-off assertion, `wsresetprobe: stage: section '…' verified,
+   failures=0` for all six sections. Row/hint selfchecks in `optionsoverlay.c` pass, so no row survives
+   without a hint and no hint without a row.
+7. **Region syntax**: `gcc -fsyntax-only` rc 0, 0 error lines for all three files under all three
+   `REGION_DEFS` sets. `cfgXblaHd` has no `#ifdef VERSION_*` around it, so the default is
+   region-independent by construction.
+8. **Render path unchanged**: `./tools_pc/verify.sh dam --json` → `dam: PASS frames=3 worst_cell=0.40125`
+   — the committed Dam baseline value, so removing the overlay rows and flipping the default changed no
+   draw decision.
+
+**Not a clue to miss:** a default run still logs `xblachr: header 00000000700c90d8 loaded as a copy of
+00000001401e5c60 (D1003)` three times. Those notes are **not** the HD layer running: the only caller is
+`xblaChrNoteCopy` (`port/src/xblachr.c:683-691`), called from the game's own Bond-2 model loader
+(`src/game/bondview2.c:548/566/670`). Do not read them as evidence that XBLA content was loaded.
+
+**Docs landed with the flip** (G1's wording requirement): new README subsection "The XBLA HD layer
+(experimental, ini-only)" listing the four keys with their defaults and stating that no preset turns the
+layer on, that the loader does not search for a dump while it is off, and that it is a different route
+from `Video.TexturePack`; a matching paragraph in `docs/user-guide.md` §"Settings and files". The Legal
+section was **not** touched — the Legal wording for the loader is a separate draft awaiting maintainer
+approval (decision **D**).
+
+**Owed, not covered here:** the with-a-dump cache-directory proof (4); 3-region *builds* of the flipped
+defaults (T8 runs them at the RC freeze; only syntax was checked here); the Deck side; and by-eye UI
+confirmation that removing the two rows did not shift the Controls→Game navigation (standing caveat:
+keyboard/UI behavior is proven by eye only).
+
+**Status:** **LANDED — G1 gate satisfied on NTSC/Windows** (recorded 2026-10-23, v0.7.0 fast-track
+T5/T6). Confidence: **HIGH** for the default value, the ini route's survival, and the inertness of the
+default path; **MEDIUM** for the Deck side (not run) and for the with-a-dump cache proof (not run
+anywhere).
+
+## D1127: process finding — the lead dispatched four parallel lanes; the maintainer stopped them and set a one-subagent ceiling
+
+**Recorded 2026-10-23 (v0.7.0 fast-track).** Not a code finding. It exists so the next orchestrator session does not
+repeatedly spend agent time on a dispatch shape the maintainer has already rejected.
+
+**What happened.** After landing T3 (D1125) and G1 (D1126), the lead dispatched the remaining fast-track items as one
+async workflow with **four simultaneous children** (`t10-drafts` delegate, `t4-d585` worker, `t8-builds` worker,
+`t7-measure` worker; workflow run `eb781e4f-5f7e-402b-8223-ccb8f742952b`). The maintainer stopped all four mid-flight
+and set the rule: **never more than one subagent plus the lead.** An earlier attempt in the same turn had already been
+rejected by the harness for mixing structured single-child parameters with a workflow call, so the second attempt was
+made as a raw script file (`scratch/out/fasttrack-2026-10-23/t-lanes-2026-10-23.js`) — the launch itself succeeded, which
+is why the shape error was not caught mechanically.
+
+**Root cause (mine, not the harness's).** The fast-track plan lists T4-T10 as "lanes" and I read that as "parallel
+lanes", escalating from the single T3 partner lane without checking whether the escalation was authorised. Nothing in
+the repo stated a concurrency ceiling at the time, and the AGENTS.md orchestrator rules encouraged parallel review and
+file partitioning without bounding the fan-out. Cost: four half-spent child runs against a shared local backend, one
+partial PAL build (`build-pc-pal/` + `scratch/out/fasttrack-2026-10-23/T8-build-pal.log`, both gitignored, no tracked
+change), and the maintainer's attention spent policing the dispatch.
+
+**Fix landed with this entry.**
+- `AGENTS.md` — "Dispatch ceiling" paragraph at the head of the Orchestrator operating rules: one subagent at a time
+  alongside the lead; no multi-lane fan-out, no parallel review panels, no workflow that launches several children and
+  consumes them at a barrier; any workflow call must carry `globalConcurrencyLimit: 1` **and** `maxSubagentSpawnsPerRun: 1`
+  so the ceiling is enforced by the harness rather than by lead restraint; fan-out only when the maintainer asks for it
+  explicitly in the current request.
+- `docs/dev-process.md` §9 — the same rule as the first bullet of the dispatch loop, with the sequence pattern
+  (dispatch one lane → integrate and re-verify → commit → dispatch the next), plus §3 cross-referenced so the
+  file-partitioning rule no longer reads as an invitation to run tracks simultaneously.
+
+**Consequence for the plan.** T4 / T7 / T8 / T10 stay queued but run **serially**, one lane each, in dependency order
+(T8 build matrix → T7 measurement battery → T4 D585 brief → T10 wording drafts). The briefs are already written and
+file-partitioned in `scratch/out/fasttrack-2026-10-23/t-lanes-2026-10-23.js` and are reusable one lane at a time. The
+D585 lane takes **D1128** (this entry took D1127).
+
+**Addendum, same dispatch (2026-10-23): the same launch also ran every child at `high` thinking.** It was invisible
+in the brief and invisible in the tool call — the builtin `worker`/`developer`/`coder`/`implementer`/`develop` family
+ships with `thinking: high`, and `delegate`/`scout` inherited the session default. The maintainer's ceiling: **never
+above `medium`, and `low`/none unless the issue is genuinely hard**; high thinking on a mechanical lane (builds, gate
+runs, greps, doc appends) is pure token and latency waste. The mechanism, in the order that works: (1) **harness config
+is authoritative** — `subagents.maxThinking: "medium"` rejects an over-budget request *before the child starts*, and
+`subagents.agentOverrides` pins the worker family + `delegate`/`scout` to `low` and `reviewer`/`oracle`/`advisor`/
+`evidence-auditor`/`researcher` to `medium`; (2) `subagent({action:"models"})` is the read that proves what a lane will
+actually run at — it lists each agent's resolved thinking level and the override file, and it is how the fix was
+confirmed live rather than assumed; (3) a per-launch override must use the **model suffix** (`model:
+"<provider>/<id>:low"`, `:medium` only for a hard diagnosis) — the `thinking` tool parameter is watchdog-only and
+silently ignored at dispatch, which is why "I set the thinking level" is never evidence. The config change lives in the
+user settings file (with a `.bak-2026-10-23-prethinking` backup beside it) and therefore carries nothing into the
+tracked tree — which is exactly why the rule itself is written into `AGENTS.md` and `docs/dev-process.md` §9.
+
+**Status:** **RULE LANDED** (2026-10-23). Confidence: **HIGH** — the ceiling is now written where both harnesses read it
+at session start, and it is mechanically expressible in the tool call. What is *not* proven: that a future session will
+comply without the harness caps being passed; the next dispatch should show `globalConcurrencyLimit: 1` in its own call
+arguments as the checkable evidence.
+
+## D1128: Windows "all my audio was dropping a few times" (maintainer, 2026-10-23, normal play, Focusrite USB output) — the port's two loss paths are instrumented and both are quiet in play; the only reproducible loss is at level start, in *both* directions — DIAGNOSED 2026-10-23, no code changed
+
+**Report being diagnosed:** mid-play dropouts on Windows, "fixed" by disabling + re-enabling the
+output device; his log line is `audioInit: opened SDL audio device at 22050 Hz (driver directsound)`
+with `audioInit: output device 0: "Speakers (Focusrite USB Audio)"`. A device toggle is not a cause:
+it is equally consistent with re-acquiring the SDL/DirectSound endpoint, with a USB interface
+re-negotiating its format, and with an endpoint that had stalled and simply restarts.
+
+**Briefing correction (do this lookup before re-reading the lane):** the brief pointed at
+"the long-standing `## D585` (Windows-only audio dropout)". **No such finding exists.**
+`grep -n '^## D585' docs/dev/findings.md` → nothing; `docs/dev/findings-index.csv` has D580-D584 and
+D586-D589 and no D585 row. The `D585` label in circulation is (a) the **parked present thread**
+(video, Deck Bunker fight drops; branch `wip/d585-present-thread`, never merged to mainline —
+`docs/ROADMAP.md:169,292-293`) and (b) a macos-branch label renumbered to **`## D613`**
+(`docs/dev/findings.md:19701`). The real audio prior art is D198/D199/D201/D202, **D204**
+(setpoint + `GE_D204` monitor), **D322** (long-session degradation, CLOSED, and the WASAPI-vs-
+DirectSound drain measurement behind `port/src/audio.c:168`), **D470** (master volume, device
+selection, reopen path), **D957 R9a-c**.
+
+### What the code is (all verified in this lane; file:line)
+
+`port/src/audio.c` is the entire output path. 22050 Hz (`src/audi.c:29 OUTPUT_RATE`),
+`AUDIO_S16SYS`, 2 ch, `Audio.BufferSize = 512` frames (`:62,96-100`); `Audio.QueueLimit = 2880`
+frames (`:74`) and the maintainer's ini pins both (`data/ge007.ini:131-133`). Two and only two loss
+paths: the oversize guard (`:352-360`, `LOG_ERROR` one per 8) and the queue-full drop
+(`:466-477`, `LOG_NOTE` **one per 128**: `dropCount++ % 128 == 0` → only #1, #129, #257 are printed).
+Opt-in monitors: `GE_D204` (`:322-345`, one line / 5 s with `rt=`, `q=`, `drop=`, `max=`) and
+`GE_D322` (`:405-424`, pool layers). Regulator: port reports `min(queued − 1024-frame cushion,
+lastBufferBytes)` (`:225-257`) into the game's unmodified law `src/audi.c:534`; production per 30 Hz
+audio tick is bounded to `[720, 784]` frames against a consumption of `22050/30 = 735`.
+Device: `Audio.Device` name or `""` = SDL default, named-open failure falls back with a warning
+(`:95-113`); Windows driver preference `directsound,wasapi` (`:162-168`); hot-plug/reopen via
+atomics serviced only on the producer thread at the top of `audioSetNextBuffer` (`:37,40,143-153,
+262-295,299`); `SDL_AUDIODEVICEREMOVED` pumped at `port/src/video.c:1634-1636`. VI/audio tick is a
+**wall-clock** thread (`port/src/libultra.c:380-404,418-427`), so `Video.FpsCap` never changes the
+audio tick rate (measured: 120.0 presents/s with 601 sim frames per 10 s). `SDL_QueueAudio`'s return
+value is not checked (`:468`). `grep` for `IAudioClient|IMMDevice|waveOutOpen|MMDevice|CLSID_MMCSS`
+over `port/ src/ tools_pc/` → **no matches**: the port cannot change a Windows endpoint format,
+cannot duck, cannot take exclusive mode.
+
+### Corpus first (904 run logs already on this box, no run cost)
+
+`directsound` 828 logs / **287 contain a `D204: audio queue full` line** (35 %); dummy 46/6;
+coreaudio 5/1; pipewire 1/0. Shape matters more than the count:
+* **335 logs = exactly ONE dropped block**, always in the first ~2 s (`first drop line` at log line
+  30-96). That is the ordinary level-start case.
+* **89 logs = drop storms**, final counter 1025-1921 blocks (33-62 s of mix discarded): **8 are
+  `GE_DETERM=1`** (frame-locked `osGetCount`, the sim is unthrottled against the wall clock —
+  `port/src/libultra.c:423-435`) and **70 are netplay/coop** harness logs. Not evidence about play.
+* Maintainer's own sessions: `data/ge007.log` (the 2026-10-23 session, 851 lines, `FpsCap = -1`,
+  120.0 presents/s) → **0 drop lines**; `data/ge007.prev.log` → 1; `data/ge007.play-0700.log` → 1.
+
+### Probes (5 runs, one at a time, staged dirs, exe md5 `a110d2b2…` verified per run)
+
+`inst_rt` = per-window instantaneous production rate derived from the monitor's cumulative `rt=`:
+`(rt2·t2 − rt1·t1)/(t2−t1)`. Print precision 0.005 ⇒ an underrun shorter than ~25 ms per 5 s window
+is below the noise floor. Full blocks with commands and logs:
+`scratch/out/fasttrack-2026-10-23/T4-audio-diagnosis.md` §3 (staged by `T4-audio/t4run.sh`).
+
+| run | condition | loss lines | steady `inst_rt` | `q` frames | pools |
+|---|---|---|---|---|---|
+| `base60` | FpsCap 60, `-level_09`, 30 s, `GE_AUDIODUMP=1` | none (`drop=0`) | 0.994-1.003 | 352-816 | clean |
+| `auto120` | maintainer ini, FpsCap −1 (120 presents), 60 s | 1 line / `drop=4` | 0.994-1.006 | 272-784 | clean |
+| `stress120` | 1600x900 MSAA 8, 81 `GE_PCDUMP` captures, scripted gunfire, 179 SLOW draw frames, 50 s | 1 line / `drop=5` | 0.997-1.003 | 208-720 | clean |
+| `wasapi120` | `SDL_AUDIODRIVER=wasapi` (opens `driver wasapi`), 60 s | 1 line / `drop=5` | ~0.995-1.003 | 224-688 | clean |
+| `soak120` | maintainer ini, 100 s | 1 line / `drop=4` | 0.990-1.012 | 240-1056 | clean |
+
+Dump analysis (`base60`, 2 674 432 B = 30.32 s of produced audio for a 30 s run): the produced stream
+is **continuous** — 2 zero-runs total, longest 4729 frames (0.215 s), both at the very start; 301 of
+303 100 ms windows have RMS ≥ 5. So there is no internal hole in what we hand the device.
+
+**The one reproducible defect is at level start, and it fails in both directions.** In every run the
+first 5 s window carries the whole permanent deficit: `lost` = 0.665 s (`soak120`), 0.60 s (`base60`),
+0.30 s (`stress120`), 0.275 s (`auto120`) of wall time for which less audio than the DAC consumed was
+produced → the device pads that time with silence (the D204 mechanism, unrecoverable by design).
+Simultaneously the queue **overflows** in the same window: 4-5 whole blocks discarded (≈0.14 s),
+q reading 3056/3568/2912 against the 2880 limit — the post-load retrace burst makes the producer
+dump max-size blocks faster than the DAC can eat them, and the regulator cannot see it because its
+report is clamped to `lastBufferBytes` (≤789 frames) no matter how deep the queue really is.
+After that window every run holds real time.
+
+### Hypothesis verdicts
+
+* **A — our own queue starves or overflows during play: PARTIALLY SUPPORTED, and only at level start.**
+  Overflow: real, in 35 % of logged Windows runs and in 4 of 5 staged runs (4-5 blocks). Starvation:
+  real at level start (0.28-0.67 s of silence injected). **Refuted for mid-play** on this box in five
+  configurations including heavy load, capture load and the WASAPI driver: `inst_rt` 0.990-1.012 with
+  no window below 0.99, `q` never 0, `drop` frozen after t=5 s.
+* **B — device-selection churn / hot-plug: REFUTED as the cause, with one live caveat.** No run
+  logged `audio: output device removed`, `device (re)opened`, or a reopen failure; `Audio.Device` was
+  empty (= default) in four runs and named-open is a separate path already verified in D470. The
+  removal handler's `removed == dev` comparison is **correct** for SDL 2.32 (its own header documents
+  `adevice.which` as the `SDL_AudioDeviceID` for the REMOVED event, `SDL_events.h:522`) — but
+  hot-plug events only exist if the backend registers device notifications, and the port pins
+  `directsound` first (`port/src/audio.c:168`). Not reproducible headlessly (needs a real unplug).
+  If SDL's DSound backend emits no `SDL_AUDIODEVICEREMOVED`, then the D470 fallback never fires on
+  this box and **the port has no way to notice or re-acquire a toggled endpoint** — consistent with
+  the maintainer's fix being done by Windows, not by us.
+* **C — SDL driver path: NOT SUPPORTED by anything measured here.** The SDL in use is MSYS2 SDL2
+  2.32.10 (`md5 4e1049d0…`, the same file in `data/`, `build-pc/` and MSYS2's `mingw64/bin`) with both backends built in;
+  `SDL_AUDIODRIVER=wasapi` really switches it (the run logs `driver wasapi`) and its 60 s profile
+  matches DirectSound's. What this lane could **not** test: D322's measured WASAPI shortfall pattern
+  (30-50 s of bad drain every ~317 s) needs a ≥6-minute run; the budget allowed 100 s.
+* **D — endpoint/format-side (Focusrite at 22050 vs its Windows mix format, communications ducking, an
+  exclusive-mode app stealing the endpoint): PLAUSIBLE AND UNFALSIFIED headlessly.** The port only
+  *requests* 22050 (`have.freq 22050` is what SDL echoes, in every log on this box); the Focusrite's
+  Windows shared-mode mix format was not readable from this lane (an `IMMDeviceEnumerator` /
+  `IAudioClient::GetMixFormat` probe was attempted in PowerShell and failed to load — harness notes).
+  The decisive discriminator is already in hand: in the reported session our producer is measurably at
+  real time and our queue never reached the limit, so a dropout heard there is downstream of
+  `SDL_QueueAudio` — SDL / DirectSound / the endpoint / the Windows mixer — or is not a loss of samples
+  at all but a loss of *voices* (D322 class; pools read clean over 100 s, which is not a campaign).
+
+### What this does and does not establish
+
+Establishes (HIGH confidence): the maintainer's own logged session contains **no** port-side block
+loss during play; mid-play production holds real time on this box under real and elevated load
+(including 179 SLOW draw frames and 81 frame captures); level-start loss is real, reproducible, in
+both directions, and had never been written up as its own item.
+Does **not** establish that the reported dropouts are any of these — they may well be device-side,
+and this lane has no ears and no audio capture. Not established: the Focusrite's Windows-side format or
+state; hot-plug behaviour (no device was unplugged); campaign-length degradation (100 s is not a
+campaign); anything about the Deck (not reachable).
+
+### Candidate fixes — DESCRIBED ONLY, none applied (port-layer, no game logic; needs lead sign-off)
+
+1. **Instrument the invisible class** (lowest risk, highest value). `port/src/audio.c` keeps no
+   low-water marker: track the minimum `audioGetSamplesBuffered()` since the last report and log one
+   `LOG_NOTE` when it reads 0 (an underrun event); log the first 8 drops and then one per 128
+   (mirroring the oversize guard at `:355`) instead of one per 128 only; print a one-line audio summary
+   (blocks dropped, min queue depth, min window `rt`) at exit beside the existing video summary.
+   Zero behaviour change, and it is precisely what is missing to close a user report from a log.
+2. **Do not run the DAC against an empty queue at level start.** `SDL_PauseAudioDevice(dev, 0)` fires at
+   `port/src/audio.c:185` before the game has produced anything; deferring the unpause to the first
+   queued block (producer thread, where `audioServiceDeviceRequests()` already runs at `:299`) removes
+   the window in which the device is open and fed nothing. Port-only, changes no sample, fidelity-neutral
+   by inspection; cost is a few ms of start latency, and it does not fix the mid-load deficit itself.
+3. **Stop discarding the newest mix at overflow.** Today the *new* block is dropped
+   (`port/src/audio.c:466-477`); for a post-stall burst the *oldest* queued audio is what should be
+   lost. SDL2's queue API cannot trim the head, so this means the port owning the ring
+   (callback/obtain model instead of `SDL_QueueAudio`) — a real change to the output layer, medium
+   risk, and D322's history says a change of that shape has to be measured against both backends
+   before it lands. **Not recommended this cycle.**
+4. **Expose the driver, not only the device.** `Audio.Driver` (string, default `""` = today's hint) so a
+   user can A/B `wasapi` per output device with one ini line. Low risk, no fidelity surface; the real
+   test is a ≥6-minute soak, not the 60 s A/B this lane could run.
+
+### Human check by ear (Windows, owed)
+
+(a) Play a normal session with `GE_D204=1 GE_D322=1` and keep `ge007.log`: a dropout with the window
+`rt` unchanged and `drop` frozen is **downstream of us**; `q` → 0 or `drop` climbing is **ours**.
+(b) While a dropout happens, watch the Focusrite's meter in the Windows volume mixer (`mmsys.cpl` →
+Levels): if the meter stalls too, it is the endpoint, not our stream. (c) Note what each dropout
+coincides with — level start, level/door transition, alt-tab, save: those are the stall points this
+lane measured. (d) Change the device's Windows default format (44100 vs 48000) and disable
+Communications ducking, then see whether the symptom changes. (e) Unplug/replug the Focusrite mid-play
+and check whether the port logs `audio: output device removed` at all (hypothesis B — if it does not,
+the D470 hot-plug fallback is dead under DirectSound and the D470 checklist item 5 is unverified).
+
+### Deck
+
+Not reachable from this box (no transport configured; not attempted). A Deck operator should run the
+same pair (`GE_D204=1 GE_D322=1`, at `FpsCap = 60` and at the Deck's real cap) and compare the window
+`rt` floor: the corpus contains exactly one Linux audio log, so pipewire/Pulse is essentially unmeasured.
+
+### Harness notes for the lead (no `docs/porting-notes.md` edit made)
+
+* A staged runner that `cd`s into the run dir must pass an **absolute** exe path: with a relative one
+  the launch dies with a one-line `run.log` (`…/build-pc/ge007.x86_64.exe: No such file or directory`)
+  and looks like a run that produced no log. `t7run.sh` has the same trap unless the caller passes
+  `$ROOT/…`.
+* `GE_D204`'s `rt=` is **cumulative**: one early stall looks like a permanent 2 % shortfall forever.
+  Convert to per-window `inst_rt = (rt2·t2 − rt1·t1)/(t2−t1)` before calling a run degraded; its
+  resolution is 0.005, i.e. ~25 ms per 5 s window.
+* `GE_DETERM=1` and the coop/netplay harness runs produce audio drop storms **by construction**
+  (frame-locked `osGetCount` lets the producer outrun the DAC). Never read such a log as an audio bug.
+* `SDL_AUDIODRIVER=wasapi` overrides the port's `directsound,wasapi` hint without a rebuild — a
+  free one-line A/B, and SDL2's own header (`SDL_events.h:522`) is the authority on what
+  `adevice.which` means in the removal handler.
+
+**Status:** **DIAGNOSED, symptom still open.** The port's mid-play output path is exonerated for the
+reported session; the level-start loss (silence injected + burst overflow, both directions) is a real
+newly-named defect with two cheap port-only candidates (items 1-2); the reported symptom itself is not
+root-caused and the next step is the human listening pass with the monitors on (item (a)).
+Confidence: **HIGH** on the measurements and the corpus split; **MEDIUM** on attributing the specific
+reported event to something downstream of `SDL_QueueAudio`; **LOW** on any Windows-side mechanism
+(not observable from this lane).
+
+## D1129: v0.7.0 breadth gate GREEN 21/21 on the RC tip, and PAL/JPN get their first pixel goldens — `verify.sh --region`, and a gate's frame-cap pin must equal the region's sim rate
+
+Recorded 2026-10-23 (v0.7.0 fast-track, next-session queue item 1: the breadth gate + a PAL
+Dam golden to close the "verify.sh is NTSC-only" hole named in its own `D981` comment).
+
+### 1. Breadth gate — 21 levels, honest sequential, on the artifact the release ships
+
+`bash tools_pc/verify.sh sweep -j 1 --json` at `main` = `forgejo/main` = `91e6d6a5`, faithful NTSC
+exe `build-pc/ge007.x86_64.exe` md5 `a110d2b2df5b383888a65932880704ff` (unchanged since `aff6b9b6`:
+`git log --name-only aff6b9b6..HEAD` is docs-only, so the gate binary *is* the tip's binary).
+9.7 min wall clock, one process at a time, per-level golden windows/scripts/seed as usual.
+**21/21 PASS — zero CRASH, zero NO-FRAMES, zero STALLED, zero REGRESSION, no verdict notes at all.**
+
+worst_cell (structural tier; the per-pixel tier passed on every level within its limit):
+dam 0.40125 (the baseline family), facility 0.198, runway 0.351, surface1 0.653, **bunker1 1.26625**
+(the same number the 2026-10-21 co-op integration recorded for Bunker 1), silo 0.216, frigate 0.992,
+surface2 1.026, bunker2 0.011, statue 0.726, archives 0.258, streets 2.249, depot 0.480, train 0.584,
+**jungle 4.713** (under the 3 % pixel limit), control 0.250, caverns 0.184, cradle 0.994, aztec 0.335,
+egypt 0.443, **cuba 4.055** (structural-tier-only level).
+Log: `scratch/out/fasttrack-2026-10-23/breadth-2026-10-23/sweep-win-91e6d6a5-a110d2b2-20261023.log`
+(+ `README.md` naming branch/tip/exe md5/date). GPU state at launch: RTX 5090 at 98 % with this
+session's local model resident — hence `-j 1` and no lane running, per the cadence rule; nothing here
+needed a REGRESSION rerun because there was no REGRESSION row. This is the first full 21-level sweep
+since the 2026-10-06 v0.5.0 one, so it is the breadth evidence for everything merged since (XBLA merge,
+mod loader M1-M4 + live swap, netplay P1-P4/co-op R1-R4, G1, the QoL pull).
+
+Two honest notes on those numbers. **`worst_cell` is a single-run structural reading, not a
+fingerprint**: a later single-level rerun of the *same* tree and binary read dam 0.000625 and jungle
+6.86125 (both PASS) — the per-pixel tier is what gates, and §D80's family rule is why a cell mean moves.
+And the 21/21 sweep ran with the **pre-region** `verify.sh`; the NTSC code path is behaviourally
+identical in the edited tool (same windows, same 60 Hz pin, same goldens) and was re-checked after the
+edit — dam / jungle / cuba all PASS on the edited tool.
+
+### 2. The tooling that makes a region gate possible (tools only; no port/game code touched)
+
+- `tools_pc/verify.sh --region ntsc|pal|jpn` (default ntsc = byte-identical behaviour to before, so
+  CI and every existing invocation are unaffected). A region selects the build dir, the exe name and
+  the romid together (`build-pc-pal` + `ge007.pal.x86_64.exe` + `pal-final`), stages *that* region's
+  ROM + `pccg-`/`pcmodels-` sidecars per run, and compares against the region-variant set
+  `tools_pc/golden/<level>/<platform>-<region>/`. `region` is in the JSON verdict.
+- Rails, all proven to refuse rather than guess: a region with `--platform linux|deck` → `rc=2`
+  (no such build convention exists yet); a `GE_ROMID` that contradicts `--region` → `rc=2`; the
+  D981 build-dir guard is now region-aware (`CMakeCache` `ROMID:STRING` must equal the *selected*
+  region, so a pal-configured dir can no longer be rebuilt behind an NTSC gate name).
+- `tools_pc/capture_p7.sh -e <exe>` captures a build dir whose binary isn't named `ge007.x86_64`,
+  and `CAP_PYTHON=<python-with-Pillow>` picks the PNG writer independently of PATH (Windows needs
+  `/mingw64/bin` first for the exe's DLLs, and that mingw python has no Pillow). Its result line now
+  prints `fpscap=`/`romid=` and a `WARN: capture is on the blended path` when the port reports
+  interpolation.
+- The gate ini's `FpsCap` pin is derived from the region (`REGION_FPS`: ntsc/jpn 60, pal 50) and a
+  run whose log says `frame interpolation on` is annotated on the verdict line. See
+  `docs/porting-notes.md` §D88 for the measurement and the rule.
+
+### 3. The measurement that decided the design
+
+Dam, `-level_33`, pinned seed/save/script/ini, window `1500-1700:100`, framediff tol 2, three staged
+PAL runs per setting:
+
+| pin | rep2 vs rep1 | rep3 vs rep1 |
+|---|---|---|
+| `Video.FpsCap = 60` | 0.042 / 0.094 / 0.060 % | 0.040 / **2.452 / 2.535** % |
+| `Video.FpsCap = 50` | 0.010 / 0.013 / 0.013 % | 0.010 / 0.013 / 0.013 % |
+
+The 60-cap runs are interpolated (`video: frame interpolation on: 60 fps presents, 50 Hz sim`);
+the 50-cap runs are not. Same lesson as §D84 one level deeper: a pin is only a pin if it matches the
+region's sim rate, otherwise the "golden" is a capture of display timing.
+
+### 4. The committed PAL golden, and proof the gate bites
+
+`tools_pc/golden/dam/win-pal/{frame_001500,frame_001600,frame_001700}.png` (md5
+`0db0f9fd5d7fd61651ed89cbb31a4187`, `d5c884f9223ef445cb372297dafeb443`,
+`cd689fd818014fbeee8e6507fdf10519`), captured from `build-pc-pal/ge007.pal.x86_64.exe`
+(`3db6a07d04be6f639d4929d0348fba99`) with `romid=pal-final`, `fpscap=50`, no interpolation warning,
+`rc=0`, 0 `[ERROR]`.
+- Gate: `verify.sh dam --region pal --json` → `PASS frames=3 worst_cell=1.0225`, pixel tier within the
+  1 % limit, no interp note.
+- Reproducibility: a **second independent capture** against the committed set → 0.035 / 0.039 / 0.039 %
+  per stem, structural `cells>thr=0`, `worst dmean=0.5`, `phash=0`.
+- Falsification (the set is really PAL): `verify.sh parity dam --against tools_pc/golden/dam/win-pal`
+  run by the **NTSC** exe → `0/3 frames within threshold -- REGRESSION`. Cross-region comparison
+  fails, which is exactly why the sets are separate.
+- The NTSC gate is unchanged on the same tree: `verify.sh dam --json` → `PASS worst_cell=0.40125`
+  (baseline family, §D80).
+
+### 4b. JPN gets the same treatment — and the falsification there says something different
+
+`tools_pc/golden/dam/win-jpn/` (md5 `bb540b46f4268a96d170df4a0ab8aee7`,
+`d0da44222297d191e3e57e830c74d14c`, `530fcfa624f0cb4b8823e7bc304f823d`), captured from
+`build-pc-jpn/ge007.jpn.x86_64.exe` (`24ca659f4579a0e8d34976fa712b457f`), log-proven paired with
+`starting (jpn-final, …)` + `romdataInit: ge007.jpn-final.z64 (12582912 bytes)`, `fpscap=60` (JPN
+simulates at 60 Hz like NTSC), no interpolation warning, `rc=0`.
+`verify.sh dam --region jpn` → `PASS frames=3 worst_cell=0.0`; a second independent capture
+reproduces at 0.009-0.012 % per stem, structural `cells>thr=0`, `phash=0`.
+
+**The cross-region falsification does NOT separate JPN from NTSC here**: the NTSC run compared against
+`win-jpn` gives **3/3 frames within threshold**. That is the expected answer, not a bug — JPN ships the
+same level art at the same 60 Hz timing, and the region's real differences live in the text banks and
+menu/HUD content, which these Dam stems barely touch (T11 measured 96.6 % byte-identical with the
+difference in the top HUD band, at different stems). So read the JPN golden for what it is: **a JPN
+asset-decode/render regression gate**, not a region proof. Region proof for JPN stays the T11 log side
+(banner, `romdataInit`, sidecar sizes/addresses, and the loud rejection of a wrong-region ROM).
+A region golden only falsifies separation when the regions actually render differently — PAL's 50 Hz
+timing does at every stem, JPN's Dam frames do not.
+
+### 5. Owed (unchanged by this item, now precisely scoped)
+
+PAL/JPN goldens for the other 20 levels (only `dam/win-pal` and `dam/win-jpn` exist); region gates on
+Linux/Deck (`--region` refuses them until `linux-pal`/`deck-pal` sets exist — Deck is still a
+maintainer-box item); the interpolated-path golden set for `FpsCap = Auto/90/120` users (the
+60 Hz goldens do not cover what a high-refresh player sees, D966's open half); and the PAL/JPN *audio*
+and menu/HUD content checks, which no pixel gate reaches — for JPN that is now the *only* region
+coverage the pixel gate does not provide, since its Dam frames match NTSC.
+
+**Status:** **LANDED 2026-10-23** (tools + one golden set + docs; no port or game code changed).
+Confidence **HIGH**: every number above was run on this box at this tip and re-run independently for
+the reproducibility and falsification halves.
+
+## D1130: the audio drop counter's `% 128` tell is removed — every dropout count this repo ever quoted understated the loss
+
+Recorded 2026-10-23 (v0.7.0 small win, D1128 candidate-fix item 1's cheap half; logging only, no behaviour change).
+
+**What the instrument did.** `port/src/audio.c` reported queue overflow only on `else if (dropCount++ % 128 == 0)`:
+one line at the first drop, then one per 128. A 4-block loss printed a single `dropped block #1`; a
+1 921-block storm printed 15 lines. The printed number was the post-increment counter (so it was truthful
+about *which* drop it was) while being silent about everything in between — which is why §D85 could only say
+"one logged `drop=4` can represent hundreds of events", and why D1128's counts were lower bounds.
+
+**Change.** First 8 drops logged individually (the same idiom as the D204/F4 oversize guard a few lines above,
+`oversizeCount++ < 8`), then one per 128 to keep a pathological run from flooding the log; the number printed
+is always the true running count (`dropCount + 1`, 1-based). The `SDL_QueueAudio` call, the queue-limit test
+and the discard rule are untouched — no sample, no device call, no timing change.
+
+**Proof (faithful NTSC exe `3dc58c6e833a829864d081d4836631e2`, built at `15b9d49c`; Dam `-level_33`, `GE_FAKE_DECK=0`, `GE_QUITFRAME=1200`, `GE_D204=1`).**
+- Engineered storm (`GE_DETERM=1 GE_DETERM_TRACE=1`): drop lines `#1 … #8`, then `#129`, `#257`, while the
+  `D204 audio health` windows report `drop=1126` then `drop=1557`. The first-8 rule fires, the tail still reports
+  per 128, and the printed numbers agree with the window totals. Under the old gate the same run printed only
+  `#1`, `#129`, `#257` and never showed that >1 100 blocks were lost.
+- Wall-clock control (`env -u GE_DETERM -u GE_DETERM_TRACE`): exactly one drop line (`#1`) with the window
+  reporting `drop=1`, `rt=0.997`, `q` 496-752/2880 — a real one-block level-start loss, now visible instead of
+  being the only line in a possibly-hundred-block event.
+- **Harness trap found while proving it:** the first "wall-clock" arm was written as `GE_DETERM=0` and produced a
+  full storm, because `g_determEnabled = getenv("GE_DETERM") != NULL` (`port/src/libultra.c:429`) — presence
+  enables it, so `GE_DETERM=0` is *on*. Unset the variable for a real control. Recorded in
+  `docs/porting-notes.md` §D85.
+- Region gates after the change, same tree: `verify.sh dam` ntsc `worst_cell=0.02`, `--region pal` `1.0225`,
+  `--region jpn` `0.0`, all PASS; `port/src/audio.c` `-fsyntax-only` clean under all three `REGION_DEFS` sets
+  (new helper `tools_pc/syntax_regions.py`, which reads the region defs from `CMakeLists.txt` and the real
+  compile flags from `compile_commands.json` instead of a hand-written `-I` list); leakage gate re-run on the
+  rebuilt faithful exe — 0 `netcoop` / `GE_NETCOOP` / `GE_ONLINE` / `enet_` strings, 0 net/enet `nm` symbols.
+
+**Status:** **LANDED 2026-10-23** (observability only). Confidence: **HIGH** — both the storm and the clean
+control were run on this box with the shipped binary, and the golden gate is unchanged.
+
+## D1131: the v0.7.0 RC matrix is re-certified at the release-candidate tip — 21/21 reproduces on binaries actually built from `91966b71`, and the one sweep REGRESSION reran at baseline (harness class, not code)
+
+Recorded 2026-10-23 (Phase 5 prep; closes the ROADMAP §7 debt "the 21/21 sweep ran on the pre-change
+exe `a110d2b2…`: rebuild the whole matrix at the release commit and re-run the sweep there").
+
+**Artifacts, rebuilt at the tip** (`VERSION_HASH` is configure-time, `CMakeLists.txt:201-206`, so
+`build-pc.sh` re-running cmake is what refreshes the stamp — verified in the runtime banner, not just
+the cache):
+
+| artifact | exe | md5 | stamp in its own `--version`/banner | build log |
+|---|---|---|---|---|
+| faithful NTSC (gate artifact) | `build-pc/ge007.x86_64.exe` | `9436f11d1ba286935e6698b798e3fdc4` | `starting (ntsc-final, 91966b71 larkspur)` | `build-ntsc.log`, 302/302, `error:` 0 |
+| faithful PAL | `build-pc-pal/ge007.pal.x86_64.exe` | `1326445db9afde12319242a97ad0fe83` | `starting (pal-final, 91966b71 larkspur)` (log-proven in the smoke run) | `build-pal.log`, 302/302, `error:` 0 |
+| faithful JPN | `build-pc-jpn/ge007.jpn.x86_64.exe` | `f035567e75ede5f49d461c67a999a358` | `starting (jpn-final, 91966b71 larkspur)` (log-proven) | `build-jpn.log`, 302/302, `error:` 0 |
+| online NTSC | `build-pc-online/ge007.x86_64.exe` | `ed9e90f3…` — **not rebuilt**, still `5aba2a28`-era and pre-D1130 | — | decision D-1: v0.7.0 ships no netplay artifact |
+
+Caches matched the region each dir gates (`ntsc-final` / `pal-final` / `jpn-final`, `GE_ONLINE=OFF`), and
+`verify.sh`'s region-aware D981 guard passed on all three gate runs (§D89 rail held this time).
+
+**Leakage gate (D1055) PASS on all three faithful exes**, three independent signals each: 0 `netcoop` /
+`GE_NETCOOP` / `GE_ONLINE` / `enet_` strings; 0 coop/net/enet symbol lines in `nm` (25 392-25 413 total
+symbols); 0 net + 0 enet compile units in each `<dir>/.ninja_log` (607-621 units). G1 default-off proof
+(D1126) also on all three: 0 `QoLGrateClip` strings, exactly 1 `xbla: experimental importer off` string.
+
+**Breadth gate: 21/21 PASS at `-j 1`** on the rebuilt faithful exe
+(`scratch/out/rc-matrix-2026-10-24/sweep-win-91966b71-9436f11d-20261023-lead.log`), 0 CRASH / NO-FRAMES /
+STALLED / REGRESSION. Against the `91e6d6a5` / `a110d2b2` baseline: **12 levels bit-identical** (dam
+0.40125, facility 0.198125, surface1 0.653125, bunker1 1.26625, frigate 0.991875, surface2 1.02625,
+bunker2 0.01125, statue 0.725625, archives 0.258125, caverns 0.18375, cradle 0.994375, egypt 0.443125),
+**8 improved** (cuba 4.055 → 0.04, train 0.584 → 0.164, jungle 4.713 → 4.351, runway 0.351 → 0.243,
+silo 0.216 → 0.136, depot 0.48 → 0.421, aztec 0.335 → 0.306, control 0.25 → 0.232), **1 coarse-metric
+drift** (streets `worst_cell` 2.24875 → 6.47625, still PASS). Only the last needed a paired rerun:
+`verify.sh streets --json` → **PASS `worst_cell=1.881875`**, i.e. the same level spans 1.88 / 2.25 / 6.48
+across runs while its **gated** quantity (frames-with-≥2-channel-deviation pixels, 640×480/307 200 px,
+level limit 1.0 %) stayed under tolerance every time. Lesson kept in `docs/porting-notes.md` §D90:
+`worst_cell` is `framediff.py`'s coarse diagnostic (`cells_over`/`worst_cell`), the verdict comes from the
+per-pixel fraction — quote the gated number.
+
+**Region goldens re-gated on the rebuilt binaries** (`verify.sh dam [--region …] --json`, one process at a
+time, `GE_DETERM` unset): ntsc `PASS 0.40125` (identical to the pre-D1130 reading), pal
+`PASS 0.53625`, jpn `PASS 0.7875` — all inside the 1 % per-pixel limit, none re-baselined (the committed
+goldens are byte-unchanged). The JPN 0.0 → 0.7875 and PAL 1.0225 → 0.53625 moves are candidate-side
+spread on the Dam stems, the documented band for that level (§D80 pairing rule; the same recipe has read
+0.000625 / 0.02 / 0.40125 there). A paired second JPN capture is still owed.
+
+**Region smoke (selftests) PASS on both region artifacts** (`T8-probe.sh` recipe, Dam, 640×480): `rc=0`,
+2 captures each, `GE_OPTIONTREEPROBE: PASS`, `GE_PRESETPROBE: PASS bad=0`, all six `wsresetprobe` sections
+`failures=0`, `xbla: experimental importer off` + `Mod.XblaHd = 0`, 0 `[ERROR]`, clean `GE_QUITFRAME` quit.
+(The `wsresetprobe: queue depth 7, want >= 8` WARN is the stale probe expectation already recorded as
+D1123, not a regression.)
+
+**The harness finding — why the lane's own sweep line was wrong.** The lane's sweep row read
+`dam: REGRESSION frames=3 worst_cell=7.79375 … 16967/307200 px over tol (5.523 %, maxchan=207)` at
+11:51-11:52, two minutes after the **same binary** passed Dam at `0.40125` in its own G3 gate, and the
+lead's single-level rerun reproduced `0.40125` (bit-for-bit the baseline). Per the verification cadence
+the row was re-run before being read, and it is **harness class**: a subagent running on the local
+inference backend generates tokens *while its own game run is in flight*, which is exactly the GPU/CPU
+contention the golden gate exists to avoid (D966 / §D84). Written up as `docs/porting-notes.md` §D90.
+The lane's runner process then died before writing its final report (stale-run reconciliation, the same
+failure as the earlier chaos-round-2 lane); the incremental-report rule paid for itself — `MATRIX.md`
+survived with G1-G3 complete and verdict lines per gate, so the harvest was the missing G4/G5 only.
+
+**Status:** the Windows faithful matrix is **certified at `91966b71`** (gate artifact
+`9436f11d…`), which is what a release cut needs; **still owed**: the online artifact rebuild (dev/CI
+line only), the Linux side (artifact predates D1130; `verify.sh` Linux parity), the Deck side
+(1280×800 golden capture tooling), the macOS side (`D971` mod-loader address check, `D957` re-tests), and
+one paired repeat capture for the JPN golden. Confidence: **HIGH** on the artifact identity/stamp, the
+leakage gate, the 21/21 sweep and the region selftests (all re-run or re-verified by the lead on this
+box); **MEDIUM** on attributing the `streets` coarse-metric drift purely to pacing — it is unactionable
+while the gated per-pixel fraction is in band, and a second `streets` sample is the cheap follow-up.
+
+## D1132: the D600 display-locked tick is dormant on a 120 Hz Windows panel, and its runaway guard disables it for the session naming the wrong cause — DIAGNOSED 2026-10-23, nothing applied
+
+Recorded 2026-10-23 (read-only diagnosis lane `c90c92ae…` + the lead's independent verification; **no code
+changed, no run performed by the lane** per §D90). Deliverable: `scratch/out/d600-2026-10-23/D600-DIAG.md`.
+
+**The symptom.** `WARN D600: display-locked tick not converging; disabled (swap may not block on vblank)`
+recurs in every clean Windows run on this box. Census over the log corpus: the guard fires in **184 of 213**
+long (≥2000-frame) exact-path logs and in **52 of 297** `run.log` files (lead's independent recount);
+**zero** of those are interpolation-on runs — consistent with the sensor having a single call site,
+`portRenderGfxTask()` → `portNoteSwapReturn()` (`port/src/libultra.c:1678`), which the interpolated-present
+path never traverses.
+
+**What the lock is.** `port/src/libultra.c:1632-1668`: on the frame's swap return it computes
+`phase = (g_nextTickUs − t) mod P` with `P = g_tickIntervalUs` (16 666 us NTSC **and JPN**, 20 000 PAL;
+:420-423), targets `D600_TARGET_US 1500`, nudges `−err/8` clamped to `±100` us, and samples only when the
+swap-return gap lies within ±10 % of `P`. The runaway guard (`>400` consecutive saturated nudges) sets
+`g_tickLockMode = −1` — permanently for the session.
+
+**Verified findings.**
+1. **Swap cadence:** one swap per game frame (~16.6 ms, every **second** vblank of the 120 Hz panel), not
+   8.33 ms. Accepted-sample counts track the frame counter 1:1 (`frame 1/300/600/…` lines sit beside every
+   lock line).
+2. **The sensor is slaved to its own actuator.** With a display-anchored `t`, `err` must move by
+   `nudge − 0.667 us` per frame (the panel period is 16 666.67 us vs `P = 16 666`); the NTSC log instead
+   shows **bit-identical** samples 301 and 601 (`phase=1532 err=32 nudge=-4` twice), which only happens if
+   the swap-return grid follows the tick chain. So a nudge moves `t` and `g_nextTickUs` together → the
+   phase is invariant → saturation → guard.
+3. **Aliasing is ruled out** arithmetically: a real one-vblank skip gives `phase ≈ 9832` (±8333 mod P), not
+   the observed 14 803; the discontinuities cluster at **−2.7…−3.5 ms** (`err = −3363, −3310, −3452,
+   −2710, −3116, −3337`), i.e. ~0.4 P pipeline-latency steps.
+4. **Root cause — a second pacemaker.** `videoApplyFpsCap` computes
+   `target = hz > 0 ? 0 : (cap > vi ? vi : cap)` (`port/src/video.c:1234`), so with interpolation off and
+   `FpsCap ≤ vi` it calls `gfx_set_target_fps(cap)`; `gfx_sdl2.cpp:625 if (target_fps) sync_framerate_with_timer();`
+   then runs fast3d's own accumulator before every swap, and `previous_time = t` re-anchors **late** with no
+   back-fill (the `t = next` compensation only applies to the early-wake case). The file comment at
+   `gfx_sdl2.cpp:64` — "fast3d's internal busy-wait sync is disabled to avoid double-pacing" — is **stale**
+   for the exact path. (D600's own pacing lives in the kernel loop: `g_nextTickUs += P + nudge`, with the
+   overrun re-arm `g_nextTickUs = now + P` at :400.)
+5. **Guard quality.** `g_tickLockSame` counts saturated nudges **sign-blind**, so a limit cycle (alternating
+   `+100`/`−100`) reads as divergence; 401 such samples kill the lock for the whole session. Rejected hitch
+   gaps (25-33 ms) update `g_vbLastUs` but neither nudge nor reset the counter.
+6. **Cost of the fallback, measured from existing logs:** unlocked the tick runs 60.0024 Hz (+40 ppm) →
+   2.4 ms per 60 s, 24 ms per 10 min, phase-vs-display sweeps a full period in ~25 000 frames ≈ 6.9 min
+   (D598's 7 min beat). The 72 900-frame soak held a median **60.0 presents/s** (one 33.4/s second in 1204
+   windows). So there is **no measured Windows pathology the lock would have prevented**; what the guard does
+   cost is up to **40 ms (2.4 frames) of tick slew while the lock slews back** during stage load.
+7. **Where the line never appears:** interpolation on (`FpsCap > sim`: 120/Auto, PAL with cap 60), VSync off
+   (Deck/gamescope fresh ini), `GE_DETERM`/`GE_NOTICKLOCK` (different line), and any refresh incommensurate
+   with `P` — PAL at 120 Hz can never lock, since neither 16 667 nor 25 000 falls in the `[18000, 22000]`
+   acceptance window. JPN behaves exactly like NTSC (same 60 Hz arm).
+
+**Verdict:** **benign fallback for the player, real defect in the mechanism** (confidence: medium-high —
+the arithmetic and the census are re-verified by the lead; the "pipeline-latency steps" attribution is the
+weakest link and M3 exists to settle it). The lock is dormant in exactly the configuration modern Windows
+panels use, its guard reports a cause that is false on this box, and the exact path has two pacemakers.
+
+**Candidate fixes, ranked, none applied** (details + the measurement that settles each in the lane report):
+reference the phase to the **measured vblank period** instead of `P`; make the guard sign-aware and require
+N consecutive in-window samples; keep **one** pacemaker on the exact path (either stop setting
+`target_fps` when the kernel tick paces, or make the limiter the master and back-fill); exempt the
+stage-load/capture window; re-arm after a cooldown instead of disabling permanently; special-case
+refresh-multiple-of-sim-rate displays; and make the log line name the actual condition. **Decision owed:** in-cycle (needs the M1 no-capture 60 s Dam run vs the M2 `GE_NOTICKLOCK` A/B, plus a maintainer by-eye pass) or recorded and scheduled after the tag. Pacing code is not touched during the release window without that evidence.
+
+## D1133: D600's exact path now runs ONE pacemaker and its guard is sign-aware, cooldown-based and self-measuring — and the measurement shows the lock still cannot converge on a 120 Hz panel because its sensor is quantized to the vblank — APPLIED + LEAD-GATED 2026-10-23
+
+Applied fix lane (2026-10-23, worker lane, `main` @ `a356c473`, MSYS2, RTX 5090 @ 3840x2160 **120 Hz**),
+implementing the lead's authorised subset of `## D1132`'s ranked fixes — **#3** (single pacemaker on the
+exact path), **#2** (guard hardening) and **#7** (the log line names the measured condition). Deliberately
+**not** done, as instructed: **#1** (re-reference the phase to a measured vblank period) and **#6** (tighten
+the acceptance window for refresh-multiple displays) — both are re-architectures of the lock, not plumbing.
+No `src/game/**` touched; no golden gate, no `verify.sh`, no long soak (the lead runs the pixel gate).
+Artifacts: `scratch/out/d600-fix-2026-10-23/` (`base-*` = shipped exe, `final-*` = patched exe, each dir a
+named `run.log`), `REPORT.md`.
+
+**What changed.**
+
+1. **Single pacemaker (`port/src/video.c` + `port/fast3d/gfx_sdl2.cpp`).** `videoApplyFpsCap` decides
+   cadence ownership and publishes it as `portOwnsPresentationCadence()` (cached, recomputed on each
+   `videoStartFrame`'s config apply so a live VSync/FpsCap edit re-selects); `videoApplyFpsCap` also *sets*
+   `target_fps = 0` when the port owns cadence, so `gfx_sdl_get_target_fps()` reports the effective value
+   (§D91 Tell 3), and `gfx_sdl_swap_buffers_begin` now gates the wait:
+   `if (target_fps && !portOwnsPresentationCadence()) sync_framerate_with_timer();`. The stale comment at
+   `gfx_sdl2.cpp:60-65` ("disabled to avoid double-pacing") is replaced by the actual selection rule.
+   **Selection rule (what picks which pacer):** the kernel VI tick is the sole pacer ⇔ `VSync 1` (the swap
+   blocks on a vblank, so no helper pacer is needed) ∧ the tick is not deliberately unpaced
+   (`¬GE_NOTICKLOCK`, `¬GE_DETERM`, asked via `portTickOwnsPresentationCadence()` in `libultra.c`) ∧ the
+   requested present rate equals the sim rate (`FpsCap = 0`, or Auto/`≥ sim` where interpolation had nothing
+   to gain). fast3d's limiter **stays** when: VSync is off (Deck/gamescope fresh ini, `VSync 0`), or
+   `GE_NOTICKLOCK`/`GE_DETERM`, or a cap **below** the sim rate (30..59 — the limiter is the only thing that
+   makes such a cap real, D186) — i.e. exactly the configs where it is genuinely the only per-frame pacer.
+   Interpolation on is unchanged (it already set `target_fps = 0`).
+   Ownership is **configuration-only on purpose**: it does not read `g_tickLockMode`, so a guard trigger or
+   cooldown can never swap the pacemaker mid-session (fast3d's `previous_time` would resume stale).
+2. **Guard hardening (`port/src/libultra.c:portNoteSwapReturn`).** `g_tickLockSame` counts a run of
+   **same-sign** saturated nudges (a `+100/-100` limit cycle — which is what the corpus actually showed —
+   resets the window instead of counting as divergence). A verdict additionally requires the lock to be
+   *measurably* self-referential: the function now accumulates, per accepted sample, the wrapped phase step
+   (`g_tickLockDriftUs`) and the nudge sum it commanded (`g_tickLockCmdUs`) over the current window, and only
+   triggers when `|drift| ≤ 2000 us` while `|cmd| ≥ 3000 us` after ≥ `D600_VERIFY_SAMPLES` (300) samples.
+   A saturated-but-moving window logs "not self-referential, continuing" and re-opens the window instead of
+   triggering. A trigger no longer disables the lock for the session: mode `-2` = unlocked for
+   `D600_COOLDOWN_FRAMES` (240) then **re-arm once**; only a second trigger (`D600_MAX_TRIGGERS` 2) leaves
+   the tick free-running. The WARNING line prints the measured condition — accepted-sample count, phase
+   window (min..max), measured drift vs commanded, saturation bound, `refresh × tick` expressed in refresh
+   periods per frame, and the live swap interval — instead of asserting "swap may not block on vblank".
+   Added `GE_TICKLOCK=<n>` (per-accepted-sample pacing trace, n-line cap, same shape as `GE_INTERPLOG`) so
+   the sensor/actuator question is answerable from a run log rather than by arithmetic on 300-frame-spaced
+   samples.
+
+**Measurements (Dam `-level_33`, no `GE_PCDUMP`, GPU idle apart from the resident inference backend;
+shipped exe md5 `9436f11d1ba286935e6698b798e3fdc4` → patched `20cae396b6c5a70882e95242d32633ae`; the
+intermediate patch builds `8c21d4c724615fd3f7aa6c2e5e804176` / `7d4fcc56852f8488cb1bb421a0ba5388` differ
+from the final one only in comments and log wording).**
+
+| arm | accepted samples | phase drift vs commanded | guard | presents/s med (min-max) | worst frame interval | steady frame chain |
+|---|---|---|---|---|---|---|
+| `FpsCap 60 VSync 1`, shipped | ~2700 (1:1 with frames) | −1885 us over 2400 samples (≈ −235/sample; samples 301…2101 nearly identical) | fires once, blames vblank | 60.0 (59.6–61.0) | 32.70 ms @2176, 21.47 ms @2 | 14.0–15.5 ms (`run=` 12–14 ms) |
+| `FpsCap 60 VSync 1`, patched | **598 of 2700** (22 %; the gap distribution left the ±10 % window most of the time) | two 300-sample windows: +167 us and −171 us drift vs 30 000 us commanded | fires twice → cooldown → re-arm → permanent, with numbers | 60.0 (59.6–61.5) | **18.67 ms max; no window >20 ms** | **0.9–1.6 ms** (`run=` 0.3–0.9 ms) |
+| `GE_NOTICKLOCK=1`, shipped | — (lock off) | — | — | 60.0 (60.0–60.8) | 33.95 ms @4 | 3–4 ms, `swap/pace` 3.15 ms |
+| `GE_NOTICKLOCK=1`, patched | — | — | — | 60.0 (60.0–60.8) | 32.21 ms @4 | 1.9–3.6 ms, `swap/pace` 2.92 ms |
+| `VSync 0 FpsCap 60`, patched | 0 D600 lines (dormant by design) | — | — | 60.0 (59.9–60.8) | 18.30 ms | limiter paces: `swap/pace` 3.31 ms |
+| `FpsCap 120` (interp), shipped / patched | 0 D600 lines both | — | 0 both | 120.0 both | — | ~600 game frames per 10 s both, vblank 8200–8341 us |
+
+Panel ground truth (M4, both binaries): `vblank period 8200-8341 us`, 120.0 presents/s, 590-602 game frames
+per 10 s window — the panel is nominal 120 Hz; the slips are ours.
+
+**What the patched exact path proves.** Removing the second pacemaker is a real, measurable improvement in
+its own right: the game frame's chain cost collapses from 14-15 ms (which was mostly fast3d's busy-wait,
+counted inside the frame) to 1-1.6 ms, the interval lands on 16.67 ms / 60.0 fps instead of 16.72 / 59.8,
+and this run produced no >20 ms frame window at all. **It does not by itself make the lock converge:** with
+one pacemaker left, all 598 accepted samples still saturate at `+100 us` and the phase moves ~0 us — the
+swap return is quantized to the 8333 us vblank grid while the frame chain has ~8 ms of slack inside each
+2-vblank cell, so a ±100 us actuator cannot change which vblank the swap returns from. The sensor's
+response dead-band is the refresh period, not the tick period; D1132 fix **#1** (lock to a measured `k·V`)
+is the fix that would actually close this loop, and it was out of scope here. Note also that the accepted
+gap rate fell from ~1:1 to 22 % — the ±10 %-of-`P` window is the wrong instrument on a refresh-multiple
+panel (§D92 Tell 3).
+
+**Honest negatives (re-run at the final exe `20cae396b6c5a70882e95242d32633ae`, `final2-*` logs).** The
+stage-load hitch is **not** fixed and is not attributable to either pacemaker: Dam's frames 2-4 measure
+21.47 ms (shipped, exact), 33.95 ms (shipped, `GE_NOTICKLOCK`), 33.58 ms and 18.14 ms (patched, exact, two
+runs) and 28.23/32.21 ms (patched, `GE_NOTICKLOCK`) — run-variable in every arm, so D1132's quoted
+"35 ms → 40 ms → 16.9 ms" slew sequence did **not** reproduce on this instrument and cannot be claimed to
+have shrunk; what did change is the preamble bound (300 saturated samples × 100 us ≈ 30 ms of tick slew
+instead of 401 × 100 = 40 ms, then 240 unlocked frames). The **mid-run** hitch that the shipped exact path
+did show (32.70 ms at frame 2176, immediately after its guard trigger) appeared in 0 of 3 patched exact runs
+— suggestive at n=3, not a proven improvement. The guard still fires on this box (2 triggers/session, ending
+lock-disabled-for-session): it now fires *because the measured condition is true*, which is the honest
+outcome of fixing plumbing only — the lock itself remains unusable at 120 Hz until fix #1 is done.
+
+**Lead gate addendum (2026-10-23, the lead's own runs).**
+
+- **Builds.** `build-pc.sh ntsc-final` / `pal-final` / `jpn-final` all clean; exes
+  `build-pc/ge007.x86_64.exe` `6a3b221f…`, `build-pc-pal/ge007.pal.x86_64.exe` `18 079 036 B`,
+  `build-pc-jpn/ge007.jpn.x86_64.exe` `17 967 040 B`; fresh-binary tell = the three new D1133 strings
+  (`tick lock re-armed`, `kernel VI tick is the sole pacer`, `GE_TICKLOCK`) present in **all three**
+  (md5s differ from the lane's `20cae396…` because of the macOS exemption below).
+- **Lead change to the lane's patch:** `portTickOwnsPresentationCadence()` now returns 0 under
+  `#ifdef __APPLE__`, i.e. **macOS keeps the pre-D1133 shape** (limiter engaged, cap = sim rate) until the
+  single-pacemaker path is verified there. macOS is the one platform where the D600 lock was certified
+  converged, and its swap interval is driven through CGL because SDL3's Cocoa GL vsync is unreliable
+  (D952) - so there the limiter may be load-bearing in ways a Windows box cannot test. Flip it when the owed
+  mac re-tests (D1119, D1120, D971) plus a macOS Dam pacing run say the VI tick can pace alone. Linux with
+  `VSync 1` does take the new path and is unverified here; the Deck's fresh ini is `VSync 0`, so the Deck is
+  unchanged *by design* (limiter stays).
+- **Pixel gate.** 21/21 PASS at `-j 1` with the GPU idle (`scratch/out/d600-gate-2026-10-23/sweep-d1133.json`,
+  exe `6a3b221f…`). **Dam moved reproducibly**: `worst_cell` 0.40125 (the D1131 baseline) to **1.968125** in
+  the sweep *and* in a paired single-level rerun; the gated per-pixel fraction stays in band, and the shift
+  is what single-pacemaker pacing predicts - the `1500-1700:100` window now names slightly different frames
+  (tick 60.0024 Hz vs the old 59.8 Hz chain). bunker1 1.26625 (identical to baseline), streets 1.881875,
+  depot 0.42125, facility 0.3125. **A Dam re-baseline is a maintainer decision and was not taken.**
+- **Batch soak.** 60 s `-level_09` at the gated exe: `exit=0` with the clean
+  `video: quit requested (GE_QUITFRAME)` line; 3 SLOW frames, two of them 2-tick gaps
+  (`dS 33332 us`, one with `blocked by us 10262 us`) at stage load.
+- **Lead-side brief error, recorded because it nearly wasted the lane.** The brief asserted that
+  `portOwnsPresentationCadence()` "already existed" at `gfx_sdl2.cpp:549/:621`. It exists **nowhere in the
+  tree or in history** - the relevant code was only `static int target_fps = 0;` (`:66`) and `target_fps = 0`
+  in the interpolated branch. The lane flagged the false claim and implemented the specified semantics
+  instead of "extending" a hook that was never there. Rule for briefs: quote only what
+  `git show HEAD:<file> | grep -n` printed, never a plausible hook name (§D91-class, but aimed at the lead).
+- **Follow-ups are now measured, not speculative.** Fix **#1** (lock against a measured `k·V`) and fix
+  **#6** (acceptance window `k·V ± 1 %`, which also repairs the 22 % sample coverage and PAL-at-120 Hz
+  dormancy) are the remaining work; `GE_TICKLOCK=<n>` makes the sensor-quantization question answerable in
+  one short run. Until #1, "the D600 lock is dormant on refresh-multiple panels" is the accurate statement.
+
+## D1134: the macOS arm64 build has been broken at the tip since the XBLA-era externs — a `size_t` spelling that is Windows-only, invisible to every gate we were running — FIXED 2026-10-23
+
+Recorded 2026-10-23 while starting the owed macOS verification (D1119, D1120) after `## D1133` landed.
+
+**Symptom.** The first macOS build attempted since 2026-10-16 failed at once:
+
+    src/game/bgroomtrans.c:15:14: error: conflicting types for 'malloc'; have 'void *(long long unsigned int)'
+
+and fixing that file surfaced six more of the same class across `port/`.
+
+**Mechanism (three gaps that compound).**
+
+1. **`unsigned long long` is Windows' `size_t`.** Under `#ifdef PORT`, files declare libc prototypes by hand
+   because the decomp's N64 stub headers shadow the host ones (the `D38` pattern). On Windows the hand-rolled
+   type matches MinGW exactly; on AppleClang `size_t` is `unsigned long` and clang treats a mismatch against its
+   *builtin* declaration as an error. `CMakeLists.txt` gates `-fpermissive` to GNU only, so macOS gets no slack.
+2. **`snprintf` is a macro on the macOS SDK** (fortify), so `extern int snprintf(char *, size_t, ...)` expands
+   into an argument list containing `__builtin_object_size` and fails to parse. Only TUs that include `<stdio.h>`
+   are affected.
+3. **The stdlib shim leaves C TUs undeclared.** `port/shim/stdlib.h` sends C TUs to `include/stdlib.h` (the N64
+   stub: `lldiv_t`/`ldiv_t` and two prototypes). `modarchive.c` and `xblaarchive.c` relied on `<stdlib.h>` for
+   `malloc`/`free` and so had no declaration at all - an error on clang, a warning under our GCC flags.
+
+**Fix applied (declaration level only).** `size_t`-typed externs in `src/game/bgroomtrans.c` (within its
+`#ifdef PORT` block - the N64 build never sees it), `port/src/rompatch.c`, `port/src/xblaprops.c`,
+`port/src/modvalidate.c`, `port/src/modarchive.c`, `port/src/xblaarchive.c`, `port/src/rommod.c`; the redundant
+`snprintf` declarations removed where `<stdio.h>` is present; `#include <unistd.h>` under non-Windows in
+`port/src/rommod.c` for `rmdir()` in the mod staging-tree cleanup.
+
+**Negative result, recorded because it is the obvious fix and it is wrong.** Sending C TUs to the generated
+`hoststdlib.h` (the route the shim already uses for C++ TUs) re-creates the conflict the shim exists to avoid:
+once the host stdlib is in the TU, the decomp stub's `lldiv_t`/`ldiv_t` typedefs collide with it
+(`static declaration of 'strtod' follows non-static declaration`, `conflicting types for 'lldiv_t'`). That variant
+broke the Windows **PAL and JPN** builds here and was reverted; a shim's reason for existing should be read
+before routing around it.
+
+**Gate consequence.** The standing ritual - three `REGION_DEFS` builds, per-file `gcc -fsyntax-only`, the golden
+sweep - is a *region* gate, not a *platform* gate. macOS has been unbuildable at the tip since the XBLA work
+merged, and CI configures ntsc only. §D93 carries the tell and the gate change owed.
+
+**Lead gate on the fixed tree.** ntsc/pal/jpn relink clean; 21/21 sweep PASS at `-j 1`, GPU idle, values identical
+to the `## D1133` gate (dam 1.968125, bunker1 1.26625, streets 1.881875), i.e. behavior-neutral as intended. macOS
+build re-verification was in flight at commit time.
+
+## D1135: the macOS and Deck crash gates both re-verify 21/21 at the clean tip — and the two boxes disagree about *how to be broken*: the mac artifact needed only a checkout, the Deck artifact needed an older-glibc toolchain (`sqrtf@GLIBC_2.43`), the D1133 sole-pacemaker rule gets its first field sighting on the Deck, and the D600 tick lock fails to converge on **every** box measured, 60 Hz mac included — VERIFIED 2026-10-23
+
+**Why this lane existed.** The v0.7.0 tag is on hold until the mac and Deck halves of
+D1119/D1120/D971 are verified. Both were "in flight" at the 2026-10-23 session close; neither
+result was quotable as-is (the mac repo was `87faa093` + a working-tree patch; the Linux exe on
+disk was the stale Oct 5 binary).
+
+**1. The mac sweep's earlier "OK frames=3" was a healthy result, and the "1351 frames" was the bug.**
+The partial log the previous session left (`dam OK frames=1351`, then `facility`/`runway` at
+`frames=3`) read like the D117/D134 "renders a few frames then dies" pattern. It is the inverse:
+
+* `GE_PCDUMP 900-1500:300` produces **exactly three** frames — `tools_pc/level_sweep.sh` computes
+  `EXPECT_FRAMES = (end-start)/stride + 1`, and `tools_pc/verify.sh`'s golden windows are the same
+  spec (the committed golden sets are 21 levels × 3 stems × 3 platforms = 189 PNGs + 6 region
+  variants = 195). A complete run of a golden window therefore reports `frames=3`.
+* `dam`'s 1351 was an **accumulator**: `mac_sweep.sh` did `mkdir -p` on the per-level capture dir but
+  never cleared it, so `cap-dam/ppm` still held frames from 2026-10-08 runs. Same class for the
+  `crash.log` files sitting in every capture dir — all dated 2026-10-07, copied by an earlier sweep,
+  none produced by this one (the script only copies the repo-root `ge007.crash.log`).
+* The real stall tell is `frames < EXPECT_FRAMES`, or a complete frame set with **no** orderly
+  `video: quit requested (GE_QUITFRAME)` line. A per-level "last frame rendered" note is *not* a
+  completion signal: those `[NOTE] frame N rendered` lines are printed on the harness's 300-frame
+  stride, so the last note is 1500 while the run quit at 1502 — a first version of the corrected
+  sweep mislabelled all 21 levels STALLED by reading that note as progress.
+
+**2. macOS crash gate: 21/21 at the clean tip.** `~/ge007/repo` parked the hand patch as a stash
+(`git stash push -- port/src src/game`, verified byte-equivalent to `dde87ea4`'s D1134 hunks),
+fetched `87faa093..dde87ea4` from Forgejo, checked `dde87ea4` clean, rebuilt (`PATH` incl.
+`/opt/homebrew/bin`, `BUILD_DIR=build-mac`, `ROMID=ntsc-final`) → `ge007.aarch64` 3 590 368 B,
+md5 `aca02769955830db9ccba44253f8e7e2`. Sweep log `~/ge007/d1135-mac-sweep.txt` (branch `main`,
+tip `dde87ea4`, md5 and date stamped in the header), per-level golden windows/scripts/pinned seed,
+ini pinned the way `verify.sh` pins it (`640x480`, `[Video] DeckPresetApplied = 1`, `FpsCap 60`),
+fresh capture dir per level. **Re-classified verdict: 21/21 OK** — every level produced its full
+3-frame window, quit through `GE_QUITFRAME`, wrote no crash log. Read-back is real on macOS:
+`cap-dam/ppm/frame_001500.ppm` = 640×480, 305 058 non-clear px (99.30 %), even though each level
+logs one `dump_bound_fbo: glReadPixels err 0x506` line (the same "the dump readback complains but
+the frame is fine" family as D521's llvmpipe case, on a different driver).
+
+**3. The Deck artifact could not run at all, and the reason is the toolchain's glibc, not the code.**
+The first Linux build (WSL Ubuntu **26.04**, glibc **2.43**, gcc 15.2, `Release`, exe
+`2be088b4…`, bundled with `bundle-linux.sh`, `RUNPATH=$ORIGIN`) would not load at all: all 21 queued Deck jobs exited 1 immediately, and `ldd -r` on the Deck named it exactly —
+`undefined symbol: sqrtf, version GLIBC_2.43`. The Deck is **SteamOS holo with glibc 2.41**; the
+artifact that worked there before maxes at `GLIBC_2.38`. Rebuilt in WSL **Ubuntu-24.04** (glibc 2.39,
+gcc 13.3, reconfigured `-DCMAKE_BUILD_TYPE=Release`, exe `7e29042e…`, max requirement
+`GLIBC_2.38`) and bundled (`e1145b77…`) → every level runs. Build-time tell: `strings <exe> |
+grep -oE 'GLIBC_2\.[0-9]+' | sort -V | tail -1`; target-side tell: `ldd -r <exe>` (it names the
+symbol *and* the version, which `ldd` alone hides behind a "version not found" line). §D94.
+
+**4. Deck crash gate: 21/21, plus the first field sighting of the D1133 pacer rule.** Through
+`deckrunner` + `levelbench.sh` (jobs `130…150`, exe `e1145b77…`): 21/21 `exit=0`, 21/21 with the
+orderly `quit requested (GE_QUITFRAME)` line, no crash logs, tick 16 625…16 675 us per level.
+The Deck's ini as found is `VSync 1`, `FpsCap -1`, and its panel reports **90 Hz**, so the shipped
+configuration runs the *interpolation* path (`D578 interp start: target 90 Hz, refresh 90 Hz, swap
+interval 1, timer pacing`) — which never reaches the D600 sensor (D1132's census: the interp path
+has no call site) and therefore does **not** exercise D1133 at all. Setting `FpsCap 60` puts the
+Deck on the exact path and prints, for the first time outside the Windows lab:
+`video: pacing: kernel VI tick is the sole pacer (fast3d frame limiter off; effective cap 60 ==
+60 Hz sim, Video.FpsCap 60, VSync 1)`, with `GE_NOTICKLOCK=1` correctly answering
+`D600: display-locked tick disabled` (limiter stays). Exact-path Deck runs report **0 D583 SLOW
+frames** where the same levels report 3-7 on the interp path (45 s runs, `fight` script). The Deck
+ini was restored to `FpsCap -1` after the evidence runs.
+
+**5. The D600 lock fails to converge everywhere measured, including the box it was certified on.**
+21/21 macOS level logs end the same way: one guard verdict `lock off for 240 frames, then re-armed
+once`, then a second `lock disabled for the session (second trigger)`, each reading
+`refresh 60 Hz x tick 16666 us = 1.00 refresh periods per frame, swap interval 1` with the phase
+moving −281 us / +626 us while the nudges commanded 30 000 us — sensor-follows-actuator at 1:1
+refresh:tick, i.e. the same defect D1132 measured at 120 Hz, and the same shape as the Deck's
+`1.50 refresh periods per frame` (phase −660 us, two triggers, disabled for the session). macOS
+never printed `sole pacer` (0/21) because `portTickOwnsPresentationCadence()` returns 0 under
+`__APPLE__`, so this is the **pre-D1133** shape failing, not the new one. Consequence for the owed
+decision: the stated rationale for exempting macOS ("macOS is the certified-converged case",
+D952-era) is **not reproduced at this tip** — macOS today runs with the tick lock disabled for the
+session on every level, which is the benign fallback, so the flip question is really "can the VI
+tick pace alone on macOS", not "can the lock converge". Fix #1 (lock to a measured `k·V`) remains
+the open piece and now has three boxes' worth of evidence that it is the right one.
+
+**6. What stays owed.** D971 needs an arm64 mac *mod run* (the crash gate does not touch the mod
+loader). Deck pixel parity is still a tooling gap, not a result: the committed `deck` goldens are
+640×480 while Deck Game-Mode dumps are 1280×800 (`release_gate.sh` explicitly SKIPPEDs the deck
+pixel compare). Deck by-eye (D600 feel, DualSense) is the maintainer's. Tooling: `mac_sweep2.sh`
+(fresh capture dirs, expected-frame counts, tip/md5/date header, verify.sh's ini pin) duplicated
+`tools_pc/release_gate.sh`'s `mac HOST` half — the rules belong there, not in a fourth sweep script.
+§D94, §D95.
+
+## D1136: the Deck pixel gate gets its tooling — `verify.sh --exe` for a prebuilt artifact, `capture_p7.sh -p deck-gamemode` for the D283 preset, and `release_gate.sh`'s Deck pixel row queued *through deckrunner* (never ssh-launched) — TOOLING LANDED 2026-10-23, nothing measured yet
+
+**Why this lane existed.** D1135 closed the Deck/mac **crash** gates and left the Deck
+**pixel** gate as a tooling gap: `release_gate.sh` printed
+`row deck "pixel compare" SKIPPED "deck goldens 640x480 vs 1280x800 dumps"`, the committed
+`deck` goldens were last touched at `4b710728` (2026-10-06), and the macOS sweep rules (§D95)
+lived in a fourth sweep script instead of in the gate. This lane builds the tooling only; the
+lead runs every capture and every pixel gate (§D90: a subagent's pixel gate is contaminated by
+its own inference). No game run, no build, no ssh was performed here — static checks only.
+
+**1. `tools_pc/verify.sh --exe PATH` / `--no-build` (prebuilt-binary mode).** Skips the
+build-dir existence check **and** `cmake --build` entirely, so the gate can run on a box with
+no compiler (SteamOS has neither gcc nor cmake). It still validates `--platform`/`--region`; it
+adds a fail-closed artifact guard (a Windows `.exe` handed to `--platform linux|deck`, or an
+extension-less ELF handed to `--platform win`, is an error rather than a guess); the
+D1129 ROMID/region guard is unchanged and with no `CMakeCache.txt` the romid comes from
+`GE_ROMID` (default `ntsc-final`) and a contradiction with `--region` still exits 2. The work
+dir / pinned ini / canonical eep / per-level windows / `GE_QUITFRAME` are untouched, and the
+gated binary is now stamped everywhere: a `prebuilt exe: <path> md5=<md5>` banner, `exe=… md5=…`
+on every verdict line, and `"exe"`/`"exe_md5"` fields in the `--json` object. A bad `--exe` path
+exits 2 before the mode dispatch — there is no fallback to a build or to the default exe path.
+Verified statically: `--platform deck --exe /nonexistent/ge007` → rc 2 with that message; a real
+`.exe` handed to `--platform deck` → rc 2; `GE_ROMID=ntsc-final --region pal` → rc 2 at the D1129
+guard. With neither flag the script behaves exactly as before (the usage header range moved from
+`2,63p` to `2,88p` only because the header grew).
+
+**2. `tools_pc/capture_p7.sh -p deck-gamemode` (or `--deck-preset`).** Captures the **D283 Deck
+preset configuration without Deck hardware**: `GE_FAKE_DECK=1` plus an ini pinned the way
+`videoApplySteamDeckPreset` leaves it — `[Window] 1280x800`, `[Video] Fullscreen = 1`,
+`DeckPresetApplied = 1` (so the preset does not re-apply mid-run), `FpsCap = the region's sim
+rate`. Everything else is the golden recipe, read out of `verify.sh` as before. Output goes to
+`scratch/capture-p7/deck-gamemode/<level>/` (fresh dir per level, `.ppm` + `.png`) by default;
+`tools_pc/golden/<level>/deck-gamemode/` is written **only** with an explicit `--write-baseline`
+**and** only if that set is currently empty — a non-empty set is refused, with the reason
+printed, **before** anything is launched. The option parser was rewritten from `getopts` to a
+while/case loop (long flags needed) with the same short flags and the same option/operand
+permutation, so every existing invocation is unchanged; the normal-mode result line and the
+normal-mode ini are byte-identical.
+
+**3. `tools_pc/release_gate.sh`: the deck pixel row is now real, and it is QUEUED.** The old
+SKIPPED row is replaced by `gate_deck_pixel`, which refuses to ssh-launch a game (an
+ssh-launched Deck run is hidden and throttled by gamescope — the reason `~/deckrunner.sh`
+exists — and a throttled run manufactures REGRESSION rows, §D90/§D96). Instead it: preflights
+`pgrep -af deckrunner.sh` (no runner → **SKIPPED with that reason**, never a fallback); stages a
+Deck work dir holding the pinned gate ini (`640x480` + `DeckPresetApplied = 1` + `FpsCap = sim
+rate`, i.e. the same pin `verify.sh` writes), the canonical eep, the ROM + `pccg-*`/`pcmodels-*`
+copied from the runner's game dir, and the prebuilt bundled binary (+ its sibling `*.so*`, which
+is what `RUNPATH=$ORIGIN` needs — SteamOS ships no system SDL2, §D94); queues one levelbench
+job per level whose line **is** the golden recipe (`--dump` per-level window,
+`--script raw:20:START` / `raw:1:SNONE` for cuba, `GE_RSEED` pinned, `GE_FAKE_DECK=0`,
+`GE_INPUTSCRIPT_MS=0`); waits for every `~/lb/<job>.finished`; pulls `~/lb/<job>/ppm` back; and
+judges each level on `judge_summary` (exit 0 + no crash log + the `quit requested (GE_QUITFRAME)`
+line) **plus** the frame count against `EXPECT_FRAMES = (end-start)/stride + 1` (§D95) **plus**
+`framediff.py` structural and per-pixel `--exact --tol 2 --tol-pct` at the per-level limits.
+Preconditions are named in SKIPPED rows: no host, `GE_DECK_EXE` unset/missing, a Windows `.exe`
+in `GE_DECK_EXE`, no `deck` goldens, `GE_DECK_SKIP_PIXEL=1`, or the runner not up. Env:
+`GE_DECK_EXE`, `GE_DECK_GAME`, `GE_DECK_GATE_DIR`, `GE_DECK_ROMID`, `GE_DECK_GOLDEN_SET` (default
+`deck`), `GE_DECK_SKIP_PIXEL`. `--dry-run all` prints every planned step and a `DRY` row without
+launching anything (verified).
+
+**4. The mac row got the §D95 hygiene instead of a fourth sweep script.** `gate_mac` now stages
+a throwaway `gatewd/` on the mac holding the cart + sidecars + the canonical eep + a
+defaults-only `640x480` ini pinned exactly like `verify.sh` pins it (`DeckPresetApplied = 1`,
+`FpsCap` = the region's sim rate), `rm -rf`s the per-level out dir **before** each run, runs each
+level with the per-level golden `--dump` window, checks the frame count against the window's
+expectation, judges completion from levelbench's quit line (never a `frame N rendered` note), and
+the run opens with a `branch + tip sha + date` header plus the remote artifact's md5. The pixel
+row stays SKIPPED ("no mac goldens exist") because no mac set exists and baselining one is a
+maintainer decision.
+
+**5. Selftest caught a real guard bug while writing it.** `capture_p7.sh`'s `baseline_guard`
+ended with `echo "<reason>"`, so the function returned **echo's status 0** — the refusal printed
+its complaint and then allowed the write. Fixed with an explicit `return 1`, and the guard is now
+exercised directly (source the function, point `$ROOT` at a scratch tree, show refusal on a
+non-empty set and acceptance on an empty one). §D96 tell 4.
+
+**6. What stays unmeasured (the lead's job).** No capture was taken and no pixel verdict exists:
+the `deck` goldens are still the stale 640×480 set from `4b710728`, and no `deck-gamemode` set
+exists. The shipped-Deck-config question (Auto cap on a 90 Hz panel → interpolation) is still the
+open ROADMAP row "Pixel gate vs the Auto frame-cap default"; `deck-gamemode` is the
+preset-configuration set, not the blended-path set. Commands that close the Deck gate are listed
+in the lane report (`scratch/out/d1136-lane/REPORT.md`). Tooling confidence: high on the static
+behaviour (every guard exercised), **unverified against a live Deck run** — a first real run may
+find Deck-side surprises (job-line quoting on the runner, `scp -r` layout, Deck GL readback).
+§D94, §D95, §D96.
+
+## D1137: the Deck pixel gate runs for real for the first time — 20/21 levels capture, 17 flag 1.4–4.9 % against the stale 640x480 `deck` goldens, Archives flags 21–23 % in a different class, and a shared gate work dir silently contaminates a runner sweep — MEASURED 2026-10-23 (lead-run; no game-code change)
+
+**Evidence header.** Deck host `<deck>`, Steam-launched `deckrunner` (gamescope-paced), Deck
+binary `~/ge007-v050/ge007.x86_64` md5 `e1145b77` (built 2026-10-23 from `dde87ea4`; `src/`,
+`port/`, `rsp/` and `CMakeLists.txt` are byte-identical between `dde87ea4` and the main tip
+`db8118b9` — verified with `git diff --stat dde87ea4..HEAD -- src port rsp CMakeLists.txt`, empty).
+Recipe exactly the golden recipe: pinned ini `[Window] 640x480` + `[Video] DeckPresetApplied = 1`
++ `FpsCap = 60` (so the D283 preset does not switch the Deck to 1280x800), `GE_FAKE_DECK = 0`,
+`GE_RSEED = 0x0123456789abcdef`, `GE_INPUTSCRIPT_MS = 0`, per-level `--dump` window and
+`--script raw:20:START` read out of `verify.sh` (`cuba` = `raw:1:SNONE`), jobs queued 230–250,
+compared with `tools_pc/framediff.py` structural + `--exact --tol 2` at the `verify.sh` limits
+(1 %, 3 % jungle/surface2, cuba structural-only). Runner log + per-job `stdout.txt` retained on
+the Deck as `~/lb/23?..250-d1136r-*`.
+
+**1. The first sweep attempt was contaminated and its numbers were garbage — the mechanism is
+general (§D97).** It used one shared work dir for all 21 jobs (`--dir` the same for every job).
+Two independent contaminations follow from that, both silent: (a) a clean exit **rewrites
+`data/ge007.ini`** with the game's own full default set (258 lines), so job 2 onward runs with a
+game-written ini, not the harness pin — the pin survives only for the first job; (b) a run the
+watchdog kills can still be writing `ppm/frame_*.ppm` into the shared `ppm/` when the next job
+starts, and `levelbench.sh` moves *whatever is in `ppm/`* into that job's output — so a job
+inherits a dead run's frames. Measured tell: 8/21 jobs captured zero frames, one captured 5
+frames for a 3-frame window (`surface2` held 900/1000/1200/1400/1500 — its own 1000/1200/1400
+plus two from a killed default-window job), and the six levels that ran *first* (dam…silo) were
+the only ones with an intact pin. `verify.sh` is immune because `stage_workdir` makes a fresh
+temp dir per level; the runner has no such step. **Fix (this finding, `tools_pc/release_gate.sh`
+`gate_deck_pixel`):** stage a seed dir `<wd>/_seed/data` (cart + sidecars + canonical eep + the
+pin), then copy it into one dir per level `<wd>/<name>/data` before queueing that level's job, and
+`rm -rf <wd>` after the gate. The seed dir is never run, so no job can see a rewritten ini.
+
+**2. Clean sweep (one work dir per level, jobs 230–250): the committed `deck` goldens are
+measurably stale.** 20/21 levels produced exactly the window's 3 frames with `exit=0` and the
+clean-quit line. Structural compare (`framediff.py` default: cell means, clear-fraction, phase
+hash) **passed on every level that captured**. The per-pixel gate at the shipped limits flagged
+17 of them:
+
+| band | levels | worst cell / per-frame pixel drift |
+|---|---|---|
+| OK | `surface2`, `bunker2`, `cuba` (structural-only) | under limit |
+| mild | `statue` 1.42 %, `caverns` 1.42 %, `train` 1.58 %, `control` 1.58 %, `facility` 1.68 %, `runway` 1.71 %, `depot` 1.77 %, `egypt` 1.98 % | 1.4–2.0 % over tol 2 |
+| mid | `bunker1` 2.15 %, `frigate` 2.15 %, `cradle` 2.21 %, `dam` 2.43 %, `surface1` 2.22 %, `silo` 2.97 %, `streets` 3.81 %, `jungle` 4.89 % (limit 3 %) | 2.1–4.9 % |
+| outlier | `archives` **21.6 %** (frame 900) | different class, see §4 |
+
+Reading: this is the expected staleness, not a rendering break — the `deck` set was last touched
+at `4b710728` (2026-10-06, v0.5.0 fold-in) and the tip has since taken the D954/D955/D956 Deck
+fixes, the D578 interpolation rework, D583 draw-time decisions and the **D1133 renderer rework**
+(subdraw batching, 32-bit keys), all of which can move a pixel by a few units without moving a
+cell mean. Every level that captured passes *structurally*, which is the signature of wide small
+deltas rather than a changed picture. What the row needs is a decision, not a fix: re-baseline the
+`deck` set from the Deck (blocked by §3 for two levels), or gate the Deck as structural-only for
+v0.7.0 and carry the pixel band as 1.0 debt.
+
+**3. A zero-frame Deck run is a platform failure with two distinct signatures — neither is the
+level's fault.** `aztec` produced no frames in three runner jobs (640x480 pin, then a 60 s pin,
+then MSAA 0). Its `stdout.txt` ends after `frame 600 rendered` with a `D974 focus change: present
+pacing re-measured` line and no `video: quit requested` — the sim never reached the dump window
+before the watchdog killed it (the window is 900–1500). Separately, the first archives rerun
+reached frames 900/1200/1500 and wrote *nothing*, with
+`[WARN ] dump_bound_fbo: glReadPixels err 0x506 (640x480)` (`GL_INVALID_FRAMEBUFFER_OPERATION`)
+in the log — `port/fast3d/gfx_opengl.cpp:1386` binds `GL_READ_FRAMEBUFFER 0` +
+`glReadBuffer(GL_BACK)` and reads the default framebuffer; on the Deck's Mesa stack that is
+refused in some states. The MSAA-0 archives run read back fine (frames written, no 0x506), so the
+MSAA/default-FBO interaction is the current lead but is **not proven** (n = 1). The new gate
+cannot be fooled by either: it compares the frame count against the window's expectation, so both
+appear as FAIL rows, not passes. Owed: a Deck-side look at the focus-change stall and at the
+readback state (which level states leave an unreadable default FB, and whether D1133's FBO
+batching is involved).
+
+**4. Archives is a different-sized problem (21–23 %), reproducible, and not MSAA.** Two clean
+runs at MSAA default and one at MSAA 0 all give 18–23 % of pixels over tol 2 at frames
+900/1200/1500 with `maxchan` 197–203, while the structural compare passes. A picture that is
+structurally the same but has a few hundred intensity units of difference in ~1/5 of the frame is
+the shape of an *animation-phase* difference (Archives is the level with the timed torch/light
+animation) rather than a shading change — i.e. the level at frame 900 is not the same instant as
+the 2026-10-06 golden, even with the seed pinned. Unproven; the next step is a Deck-side A/B of
+the same frame with `GE_RSEED` varied and with `GE_INTERPPORTAL_OFF`/D583 knobs pinned, plus the
+same level captured on Windows at the same frames to see whether the drift is Deck-only. Not a
+v0.7.0 blocker; it is the reason the Deck pixel band is a 1.0 question.
+
+**Status:** MEASURED 2026-10-23 (harness fix landed in `tools_pc/release_gate.sh`; no game or
+port code changed). Open: the Deck golden decision (maintainer), the focus-change stall, the
+0x506 readback state, and the Archives drift class. §D94, §D95, §D96, §D97; `## D1136` is the
+tooling this ran through.
+
+## D1138: the arm64 macOS mod path runs clean at the tag-tip-identical binary — and the probe shows our mod fixtures never exercise the writes D971 fixed — MEASURED 2026-10-23
+
+**Run.** mac `<mac>` (`Darwin arm64`, macOS 15.6.1), `~/ge007/repo/build-mac/ge007.aarch64` md5
+`aca02769955830db9ccba44253f8e7e2` (the same binary the §D1135 mac sweep used), built
+2026-10-23 15:24 from `dde87ea4` — code-identical to the main tip `db8118b9` (same check as
+D1137 §Evidence). Three runs of `-level_34` with `GE_QUITFRAME=600` and the pinned seed, in the
+autotest work dir: no mod, `--mod d971cfg` (a `modprepare.py --config-only` mod: the
+`tools_pc/mods-example/modconfig.txt` grammar), `--mod d971rom` (a `--rom` import of the base
+cart, so the manifest is real but every file matches vanilla). All three: `rc=0`,
+`video: quit requested (GE_QUITFRAME)`, clean teardown (`config: wrote data/ge007.ini`,
+`GL context and window destroyed`), no crash/abort line. The arm64 address-window self-test ran
+and passed in every run: `portAddr: window base=0x100000000000 image=0x10423c000 image_rel=1`,
+`NULL rejected / low guard / DRAM V1 / above window PASS`. The mod path applied: stamp ok
+(`sha1 abe01e4aeb03, ntsc-final, importer v3`), restart-only classification for the config mod,
+`rommod: modconfig applied (1 weapon, 1 ammo override(s))` (Windows same), and
+`rommod: mod ROM at 0x110BF70A (+ sidecars 0x0)` — a *cart-space* address printed on top of the
+16 TiB window, i.e. the D971 cart/host split is in force on arm64. macOS GL note unchanged:
+`could not create GL3.0 context` then `created GL4.1core context` (D952 caveat). Windows control
+with the same two fixtures and the same level: `rc=0`, same rommod lines.
+
+**What this does NOT prove (the coverage gap this finding is actually about).** Every fixture we
+have locally reports `packed 0 bytes from 0 files … 0 sidecar rows`. `rommodLoadExtension()`
+(`port/src/rommod.c:2079`) only writes when a mod carries content: the texture-band
+`memset`/`memcpy` is gated on `s_texReserve` (needs a manifest `textures` section, i.e. a mod that
+re-packs `g_Textures`), the mod-ROM `memcpy` on `s_romSize`, the sidecar copies on sidecar rows,
+and the stored `file_resource_table[].hw_address` on raw rows. A zero-content mod exercises the
+manifest, stamp, classification, data-core and cart-address bookkeeping on the shifted window —
+not one byte of the write paths D971 converted. A tail-byte patch experiment confirmed we cannot
+fake content cheaply: flipping a byte at `0xBFFFFC` produced `0 raw rows … 706 unchanged`, i.e.
+the ROM tail belongs to no tracked file, so there is no "harmless byte" to patch there; carrying
+real rows needs a fixture that changes a tracked file. **Owed (tooling, before the D971 row can be
+called write-verified):** a synthetic mod fixture under `tools_pc/` that produces a manifest with
+at least one raw row and one sidecar row from the user's own base cart (content chosen so it is
+inert gameplay-wise), verified on Windows first — the rommod report must say `packed N bytes`,
+`raw rows >= 1`, `sidecar rows >= 1` — then run on arm64 macOS. Until then D971 is **code-verified
++ arm64 load-verified**, not write-verified, and the release notes must say the macOS gate ran
+crash + mod-load only. §D95, §D97.

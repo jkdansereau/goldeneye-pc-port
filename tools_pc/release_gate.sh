@@ -12,11 +12,33 @@
 #                + settings_cycle.sh: every F10 value row stepped + restored on a
 #                  throwaway copy of the game dir (D963)
 #   deck HOST    queue 21 levelbench jobs through deckrunner (Steam shortcut must
-#                be running on the Deck), crash-free + clean-quit + fps summary.
-#                Pixel compare is SKIPPED (deck goldens 640x480 vs 1280x800 dumps).
-#   mac HOST     over ssh: optional build, 21-level crash-free sweep + fire smoke.
-#                No goldens exist -> crash-free only.
+#                be running on the Deck), crash-free + clean-quit + fps summary,
+#                THEN a second queued batch that runs the golden recipe and
+#                pixel-compares the pulled ppm frames (D1136; see "Deck pixel
+#                gate" below). A SKIPPED row names the missing precondition.
+#   mac HOST     over ssh: optional build, 21-level crash-free sweep + fire smoke,
+#                now with the §D95 capture hygiene (staged work dir whose ini is
+#                pinned the way verify.sh pins it, fresh out dir per level, the
+#                per-level dump window's EXPECT_FRAMES = (end-start)/stride + 1,
+#                and the completion tell is levelbench's `quit requested
+#                (GE_QUITFRAME)` line — never a "frame N rendered" note).
+#                No goldens exist -> crash-free + frame-count only.
 #   all          every platform that is configured (HOSTs from env), else SKIPPED.
+#
+# Deck pixel gate (D1136) — why it is queued, not ssh-run:
+#   an ssh-launched game run on the Deck is HIDDEN and THROTTLED by gamescope
+#   (that is exactly why ~/deckrunner.sh exists: Steam launches it, and it runs
+#   the benches as its own paced children). So the gate (1) stages a work dir on
+#   the Deck holding the pinned gate ini + the canonical eep + the ROM +
+#   pccg/pcmodels + the prebuilt bundled binary, (2) queues one levelbench job
+#   per level carrying the golden recipe (per-level --dump window, --script
+#   raw:20:START / raw:1:SNONE for cuba, GE_RSEED pinned, GE_FAKE_DECK=0,
+#   GE_INPUTSCRIPT_MS=0 so the script steps SIM frames like verify.sh does),
+#   (3) waits for ~/lb/<job>.finished for every job, (4) pulls ~/lb/<job>/ppm
+#   back and runs tools_pc/framediff.py against tools_pc/golden/<level>/<set>/.
+#   If the runner is not up the row is SKIPPED with that reason: the gate never
+#   falls back to an ssh-launched run (a throttled run produces false REGRESSION
+#   rows, §D90/§D96 class).
 #
 # Environment (no defaults are machine-specific):
 #   GE_WIN_DIR     game dir for the Windows runs (default: <repo>/build-pc, has data/)
@@ -25,6 +47,17 @@
 #   GE_MAC_EXE     remote binary name inside GE_MAC_DIR (default: ge007)
 #   GE_MAC_BUILD_CMD  optional command run in GE_MAC_DIR before the sweep
 #   GE_GATE_SSH_OPTS  extra ssh/scp options
+#   GE_DECK_EXE       LOCAL path (repo-relative or absolute) to the prebuilt
+#                     bundled Linux artifact to stage on the Deck (built in the
+#                     older-glibc WSL + tools_pc/bundle-linux.sh; §D94). Required
+#                     for the deck pixel row, else SKIPPED.
+#   GE_DECK_GAME      Deck game dir that supplies ge007.<romid>.z64 + pccg-*/
+#                     pcmodels-* (default: <deck-home>/ge007; the live runner dir
+#                     is <deck-home>/ge007-v050 — set this to match)
+#   GE_DECK_GATE_DIR  Deck staging work dir (default: <deck-home>/lb/gate)
+#   GE_DECK_ROMID     romid of the cart staged for the Deck runs (default ntsc-final)
+#   GE_DECK_GOLDEN_SET golden set to compare against (default: deck)
+#   GE_DECK_SKIP_PIXEL  set to 1 to skip the deck pixel row (e.g. crash-only run)
 # Every run ends through GE_QUITFRAME (levelbench sets it); nothing is hard-killed.
 # Remote temp/result files are removed after results are pulled.
 set -u
@@ -35,7 +68,7 @@ while [ $# -gt 0 ]; do
         --dry-run) DRY=1; shift;;
         --secs) SECS=$2; shift 2;;
         --out) OUT=$2; shift 2;;
-        -h|--help) sed -n 2,26p "$0"; exit 0;;
+        -h|--help) awk 'NR>1 && /^#/{print; next} NR>1{exit}' "$0"; exit 0;;
         win|all) MODE=$1; shift;;
         deck|mac) MODE=$1; HOST=${2:-}; shift; [ $# -gt 0 ] && shift;;
         *) echo "unknown argument: $1" >&2; exit 2;;
@@ -54,6 +87,38 @@ ROWS=(); FAILS=0
 row() { [ $DRY = 1 ] && [ "$3" = PASS ] && set -- "$1" "$2" DRY "$4"; ROWS+=("$1|$2|$3|$4"); [ "$3" = FAIL ] && FAILS=$((FAILS + 1)); }
 run() { if [ $DRY = 1 ]; then echo "+ $*"; return 0; fi; "$@"; }
 if [ $DRY = 1 ]; then OUT=$(mktemp -d); trap 'rm -rf "$OUT"' EXIT; else mkdir -p "$OUT"; fi
+
+# §D95 header: every gate log is named by branch + tip sha + exe md5 + date, so a
+# result can never be read without knowing what produced it.
+md5_of() {
+    if command -v md5sum >/dev/null 2>&1; then md5sum "$1" | cut -d' ' -f1
+    elif command -v md5 >/dev/null 2>&1; then md5 -q "$1"
+    elif command -v shasum >/dev/null 2>&1; then shasum "$1" | cut -d' ' -f1
+    else echo ""; fi
+}
+GATE_BRANCH=$(git -C "$ROOT" rev-parse --abbrev-ref HEAD 2>/dev/null || echo '?')
+GATE_SHA=$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo '?')
+echo "== gate run: branch=$GATE_BRANCH tip=$GATE_SHA date=$(date -u +%Y-%m-%dT%H:%M:%SZ) dry=$DRY"
+
+# expect_frames DUMP -> (end - start) / stride + 1 (the dump window's contract,
+# §D95 tell 1; the same spec tools_pc/level_sweep.sh and verify.sh use).
+expect_frames() {
+    local s e st; IFS='-:' read -r s e st <<< "$1"
+    [[ "$st" =~ ^[0-9]+$ && "$st" -gt 0 ]] || st=1
+    echo $(( (e - s) / st + 1 ))
+}
+# The golden recipe lives in verify.sh; read it out of there rather than copying
+# it (the same trick capture_p7.sh uses, so the gate and the capture tool cannot
+# drift apart).
+load_golden_recipe() {
+    eval "$(grep -m1 '^GOLDEN_DUMP=' "$ROOT/tools_pc/verify.sh")"
+    eval "$(grep -m1 '^golden_dump_for()'  "$ROOT/tools_pc/verify.sh")"
+    eval "$(grep -m1 '^golden_script_for()' "$ROOT/tools_pc/verify.sh")"
+    eval "$(grep -m1 '^golden_tolpct_for()' "$ROOT/tools_pc/verify.sh")"
+    eval "$(grep -m1 '^GOLDEN_SEED=' "$ROOT/tools_pc/verify.sh")"
+}
+# name:num pairs (verify.sh's LEVELS in the same order) for the pixel gates
+LEVEL_PAIRS="dam:33 facility:34 runway:35 surface1:36 bunker1:09 silo:20 frigate:26 surface2:43 bunker2:27 statue:22 archives:24 streets:29 depot:30 train:25 jungle:37 control:23 caverns:39 cradle:41 aztec:28 egypt:32 cuba:54"
 
 # judge_summary FILE -> "PASS" or "FAIL:<why>" from a levelbench summary.txt
 judge_summary() {
@@ -95,33 +160,186 @@ gate_win() {
     else row win "settings cycle (apply/restore/no rebuild/no slow frame)" FAIL "rc $rc, see win-settings.txt"; fi
 }
 
+name_for_num() {   # verify.sh's level numbers -> golden directory names
+    local p; for p in $LEVEL_PAIRS; do [ "${p##*:}" = "$1" ] && { echo "${p%%:*}"; return; }; done
+    echo "level_$1"
+}
+
 gate_mac() {
-    local h=${HOST:-${GE_MAC_HOST:-}} dir=${GE_MAC_DIR:-} exe=${GE_MAC_EXE:-ge007} l v bad=0 badl=
+    local h=${HOST:-${GE_MAC_HOST:-}} dir=${GE_MAC_DIR:-} exe=${GE_MAC_EXE:-ge007} l name v bad=0 badl=
+    local macwd=gatewd romid=${GE_MAC_ROMID:-ntsc-final} fps absdir dump exp got
     if [ -z "$h" ] || [ -z "$dir" ]; then
         row mac "all checks" SKIPPED "no host (arg/GE_MAC_HOST) or GE_MAC_DIR"; return
+    fi
+    load_golden_recipe
+    case "$romid" in pal-final) fps=50 ;; *) fps=60 ;; esac
+    if [ $DRY = 1 ]; then absdir=$dir; echo "+ ssh $h cd '$dir' && pwd (absdir)"
+    else
+        absdir=$(ssh $SSHO "$h" "cd '$dir' && pwd" 2>/dev/null); [ -n "$absdir" ] || absdir=$dir
+        echo "mac artifact: $absdir/$exe md5=$(ssh $SSHO "$h" "md5 -q '$absdir/$exe' 2>/dev/null || md5sum '$absdir/$exe' | cut -d' ' -f1") romid=$romid"
     fi
     # shellcheck disable=SC2086  # SSHO is an option list
     run scp $SSHO "$ROOT/tools_pc/levelbench.sh" "$h:$dir/levelbench.sh"
     # shellcheck disable=SC2086
     [ -n "${GE_MAC_BUILD_CMD:-}" ] && run ssh $SSHO "$h" "cd '$dir' && $GE_MAC_BUILD_CMD"
+    # Stage a throwaway work dir pinned the way verify.sh's stage_workdir pins it
+    # (D529/D966/D1129): the cart + sidecars, the CANONICAL eep, a defaults-only
+    # 640x480 ini whose FpsCap equals the region's sim rate. A personal ini or a
+    # local playtest save is never the gate's input (§D95 hygiene).
+    run ssh $SSHO "$h" "cd '$dir' && rm -rf $macwd && mkdir -p $macwd/data && cp -r data/ge007.$romid.z64 data/pccg-$romid data/pcmodels-$romid $macwd/data/"
+    run scp $SSHO "$ROOT/tools_pc/golden/ge007.eep" "$h:$dir/$macwd/data/ge007.eep"
+    run ssh $SSHO "$h" "printf '[Window]\nWidth = 640\nHeight = 480\n[Video]\nDeckPresetApplied = 1\nFpsCap = $fps\n' > '$dir/$macwd/data/ge007.ini'"
     for l in $LEVELS; do
+        name=$(name_for_num "$l"); dump=$(golden_dump_for "$name")
+        # `rm -rf gate-$l` BEFORE the run: a reused capture dir is an accumulator
+        # that reports last week's frame count (§D95 tell 2), and a stale crash log
+        # in it reads as a crash that never happened.
         # shellcheck disable=SC2086
-        run ssh $SSHO "$h" "cd '$dir' && bash levelbench.sh --dir . --exe './$exe' --secs $SECS --script 'raw:$FIRE' --out gate-$l $l >/dev/null 2>&1; cat gate-$l/summary.txt; rm -rf gate-$l" \
+        run ssh $SSHO "$h" "cd '$dir' && rm -rf gate-$l && bash levelbench.sh --dir $macwd --exe '$absdir/$exe' --secs $SECS --script 'raw:$FIRE' --dump '$dump' --out gate-$l $l >/dev/null 2>&1; cat gate-$l/summary.txt; echo \"frames=\$(ls gate-$l/ppm/*.ppm 2>/dev/null | wc -l)\"; rm -rf gate-$l" \
             > "$OUT/mac-$l.txt" 2>&1
         [ $DRY = 1 ] && continue
         v=$(judge_summary "$OUT/mac-$l.txt")
+        # Completion tell: judge_summary tests levelbench's `quit requested
+        # (GE_QUITFRAME)` line (via its 'no clean quit line' marker), NOT a
+        # 'frame N rendered' note (those print on the stride, §D95 tell 3). The
+        # frame count is checked against the dump window's expectation.
+        exp=$(expect_frames "$dump"); got=$(sed -n 's/^frames=//p' "$OUT/mac-$l.txt" | tail -1)
+        [ "$v" = PASS ] && [ "$got" != "$exp" ] && v="FAIL:frames=$got expected=$exp (window $dump, §D95)"
         [ "$v" = PASS ] || { bad=$((bad + 1)); badl="$badl $l(${v#FAIL:})"; }
     done
     # shellcheck disable=SC2086
-    run ssh $SSHO "$h" "cd '$dir' && rm -rf levelbench.sh gate-* ppm ge007.crash.log"
-    if [ $bad = 0 ]; then row mac "21-level crash-free + fire smoke" PASS ""
-    else row mac "21-level crash-free + fire smoke" FAIL "$bad bad:$badl"; fi
-    row mac "pixel compare" SKIPPED "no mac goldens exist"
+    run ssh $SSHO "$h" "cd '$dir' && rm -rf levelbench.sh gate-* $macwd ppm ge007.crash.log"
+    if [ $bad = 0 ]; then row mac "21-level crash-free + fire smoke + expected frame count" PASS "fresh dirs, verify.sh-pinned ini, quit-line tell (§D95)"
+    else row mac "21-level crash-free + fire smoke + expected frame count" FAIL "$bad bad:$badl"; fi
+    row mac "pixel compare" SKIPPED "no mac goldens exist (capturing a set is a maintainer decision)"
 }
+
+# --- Deck pixel gate (D1136) ----------------------------------------------
+# Queued through deckrunner, NEVER ssh-launched: a game run started over ssh on
+# the Deck is hidden + throttled by gamescope, which is the whole reason
+# ~/deckrunner.sh exists (Steam launches it, so its children are shown and
+# paced). A throttled run moves the sim state at a given stem and manufactures
+# REGRESSION rows (§D90), so a missing runner SKIPS this row.
+gate_deck_pixel() {
+    local h=$1 exe=${GE_DECK_EXE:-} gset=${GE_DECK_GOLDEN_SET:-deck}
+    local l name p job dump script lo hi step last qf secs exp got v tolpct fd frc
+    local n=0 bad=0 badl= have=0 missing="" stalled=0 jobs_done=0 t=0 total=0 romid fps home wd game exe_local pre
+    local chk="pixel compare vs $gset goldens (deckrunner queue + framediff)"
+    if [ "${GE_DECK_SKIP_PIXEL:-0}" = 1 ]; then row deck "$chk" SKIPPED "GE_DECK_SKIP_PIXEL=1"; return; fi
+    if [ -z "$h" ]; then row deck "$chk" SKIPPED "no host (arg/GE_DECK_HOST)"; return; fi
+    if [ -z "$exe" ]; then
+        row deck "$chk" SKIPPED "GE_DECK_EXE unset: no prebuilt Linux artifact to stage (build in the older-glibc WSL + bundle-linux.sh; §D94)"; return
+    fi
+    if [ -f "$exe" ]; then exe_local=$exe
+    elif [ -f "$ROOT/$exe" ]; then exe_local="$ROOT/$exe"
+    else row deck "$chk" SKIPPED "GE_DECK_EXE '$exe' not found locally (repo-relative or absolute)"; return; fi
+    case "$exe_local" in
+        *.exe) row deck "$chk" SKIPPED "GE_DECK_EXE '$exe_local' is a Windows .exe; the Deck gate needs the Linux bundle"; return ;;
+    esac
+    for p in $LEVEL_PAIRS; do name=${p%%:*}
+        if ls "$ROOT/tools_pc/golden/$name/$gset"/*.png >/dev/null 2>&1; then have=$((have + 1)); else missing="$missing $name"; fi
+    done
+    if [ $have = 0 ]; then
+        row deck "$chk" SKIPPED "no '$gset' goldens under tools_pc/golden/<lvl>/$gset (creating a set is a maintainer decision)"; return
+    fi
+    load_golden_recipe
+    if [ $DRY = 1 ]; then echo "+ ssh $h pgrep -af deckrunner.sh (pre-flight: no runner -> this row is SKIPPED)"
+    else
+        ssh $SSHO "$h" 'pgrep -af deckrunner.sh' >/dev/null 2>&1 || {
+            row deck "$chk" SKIPPED "deckrunner.sh is not running on the Deck (start the Steam shortcut); the gate never ssh-launches a game run (hidden + throttled)"; return; }
+    fi
+    romid=${GE_DECK_ROMID:-ntsc-final}
+    case "$romid" in pal-final) fps=50 ;; *) fps=60 ;; esac
+    if [ $DRY = 1 ]; then home='<deck-home>'
+    else home=$(ssh $SSHO "$h" 'echo "$HOME"' 2>/dev/null); [ -n "$home" ] || home=""; fi
+    wd=${GE_DECK_GATE_DIR:-$home/lb/gate}
+    game=${GE_DECK_GAME:-$home/ge007}
+    echo "deck artifact: $exe_local md5=$(md5_of "$exe_local") romid=$romid golden_set=$gset staged=$wd (cart from $game)"
+    run scp $SSHO "$ROOT/tools_pc/levelbench.sh" "$h:levelbench.sh"
+    # One work dir PER LEVEL (D1137). A single shared dir contaminates the sweep:
+    # a clean exit rewrites data/ge007.ini with the game's own defaults, so job 2+
+    # would run with the rewritten ini instead of the pin below; and a run the
+    # watchdog kills can still be writing ppm frames into the shared ppm/ when the
+    # next job starts, so the next job moves a dead run's frames into its own set
+    # (measured 2026-10-23 with a shared dir: 8/21 jobs captured zero frames, one
+    # captured 5 instead of 3). verify.sh gets this by making a fresh temp dir per
+    # level; the runner has no such step, so the gate stages 21 dirs up front.
+    run ssh $SSHO "$h" "mkdir -p '$wd/_seed/data' && rm -rf '$wd'/*/"
+    run scp $SSHO "$exe_local" "$h:$wd/ge007"
+    for so in "$(dirname "$exe_local")"/*.so*; do [ -e "$so" ] && run scp $SSHO "$so" "$h:$wd/"; done
+    run ssh $SSHO "$h" "chmod +x '$wd/ge007'"
+    run scp $SSHO "$ROOT/tools_pc/golden/ge007.eep" "$h:$wd/data/ge007.eep"
+    run ssh $SSHO "$h" "cp -r '$game/data/ge007.$romid.z64' '$game/data/pccg-$romid' '$game/data/pcmodels-$romid' '$wd/_seed/data/'"
+    # The pinned gate ini, identical to verify.sh's stage_workdir: 640x480
+    # defaults-only + DeckPresetApplied = 1 (without it the D283 preset switches
+    # the Deck to 1280x800 fullscreen and nothing compares) + FpsCap = sim rate.
+    # FpsCap = sim rate. Written into the seed only, then copied per level: the
+    # seed dir is never run, so every job sees the pin, not a rewritten ini.
+    run ssh $SSHO "$h" "printf '[Window]\nWidth = 640\nHeight = 480\n[Video]\nDeckPresetApplied = 1\nFpsCap = $fps\n' > '$wd/_seed/data/ge007.ini'"
+    local -a JOB JNAME JEXP JDUMP
+    pre="gpx$(date +%H%M%S)"
+    for p in $LEVEL_PAIRS; do
+        name=${p%%:*}; l=${p##*:}; n=$((n + 1))
+        job=$(printf '%s-%03d-%s' "$pre" "$n" "$l")
+        dump=$(golden_dump_for "$name"); script=$(golden_script_for "$name")
+        IFS='-:' read -r lo hi step <<< "$dump"
+        last=$(( lo + step * ((hi - lo) / step) )); qf=$(( last + 2 )); secs=$(( (qf + 59) / 60 ))
+        total=$(( total + secs + 90 ))
+        JOB[$n]=$job; JNAME[$n]=$name; JEXP[$n]=$(expect_frames "$dump"); JDUMP[$n]=$dump
+        # The job line is the golden recipe, spelled for levelbench: per-level
+        # --dump window, --script raw:<golden script>, pinned seed, GE_FAKE_DECK=0
+        # (the shipped Deck path, not a faked one), GE_INPUTSCRIPT_MS=0 so the
+        # script slots step SIM frames exactly like verify.sh's direct run does.
+        run ssh $SSHO "$h" "mkdir -p ~/lb/queue '$wd/$name' && cp -r '$wd/_seed/data' '$wd/$name/data' && rm -f '$wd/$name'/ppm/frame_*.ppm && echo '--dir $wd/$name --exe $wd/ge007 --secs $secs --script raw:$script --dump $dump GE_RSEED=$GOLDEN_SEED GE_FAKE_DECK=0 GE_INPUTSCRIPT_MS=0 $l' > ~/lb/queue/$job.job"
+    done
+    max=$(( total + 600 ))
+    if [ $DRY = 1 ]; then
+        echo "+ poll: ssh $h ls ~/lb/$pre-*.finished until $n (timeout ${max}s)"
+        for p in $LEVEL_PAIRS; do name=${p%%:*}
+            echo "+ scp -r $h:$home/lb/<job-$name>/ppm -> $OUT/deck-pixel/$name/ppm; framediff.py vs tools_pc/golden/$name/$gset"; done
+        row deck "$chk" PASS "$have/21 levels have $gset goldens (dry-run: nothing launched)"
+        return
+    fi
+    while :; do
+        jobs_done=$(ssh $SSHO "$h" "ls ~/lb/$pre-*.finished 2>/dev/null | wc -l" 2>/dev/null)
+        [ "${jobs_done:-0}" -ge "$n" ] && break
+        sleep 20; t=$((t + 20))
+        [ $t -ge $max ] && { stalled=1; echo "deck pixel gate: $jobs_done/$n jobs finished after ${max}s (deckrunner stalled?)" >&2; break; }
+    done
+    for i in $(seq 1 $n); do
+        name=${JNAME[$i]}; job=${JOB[$i]}; exp=${JEXP[$i]}; dump=${JDUMP[$i]}
+        run ssh $SSHO "$h" "cat ~/lb/$job/summary.txt" > "$OUT/deck-$name.txt" 2>&1
+        scp $SSHO -r "$h:$home/lb/$job/ppm" "$OUT/deck-pixel/$name/" >/dev/null 2>&1
+        v=$(judge_summary "$OUT/deck-$name.txt")
+        got=$(ls "$OUT/deck-pixel/$name/ppm"/*.ppm 2>/dev/null | wc -l)
+        [ "$v" = PASS ] && [ "$got" != "$exp" ] && v="FAIL:frames=$got expected=$exp (window $dump, §D95)"
+        if [ "$v" = PASS ]; then
+            fd=$(python3 "$ROOT/tools_pc/framediff.py" "$OUT/deck-pixel/$name/ppm" --golden "$ROOT/tools_pc/golden/$name/$gset" 2>&1); frc=$?
+            if [ $frc = 3 ]; then v="FAIL:capture size != golden size (never compared)"
+            elif [ $frc = 1 ]; then v="FAIL:framediff structural vs $gset"
+            elif [ $frc = 2 ]; then v="FAIL:framediff found no matching stems (window $dump)"
+            else
+                tolpct=$(golden_tolpct_for "$name")
+                if [ -n "$tolpct" ]; then
+                    python3 "$ROOT/tools_pc/framediff.py" "$OUT/deck-pixel/$name/ppm" --golden "$ROOT/tools_pc/golden/$name/$gset" --exact --tol 2 --tol-pct "$tolpct" > "$OUT/deck-$name-exact.txt" 2>&1 ||
+                        v="FAIL:per-pixel over tol 2 (limit ${tolpct}%)"
+                fi
+            fi
+        fi
+        [ "$v" = PASS ] || { bad=$((bad + 1)); badl="$badl $name(${v#FAIL:})"; }
+    done
+    run ssh $SSHO "$h" "rm -rf ~/lb/$pre-* ~/lb/done/$pre-* '$wd'"
+    local note="$have/21 levels carry $gset goldens; exe md5 $(md5_of "$exe_local")"
+    [ -n "$missing" ] && note="$note; ungated (no golden):$missing"
+    if [ $stalled = 1 ]; then row deck "$chk" FAIL "$jobs_done/$n jobs finished in ${max}s (deckrunner stalled?)"
+    elif [ $bad = 0 ]; then row deck "$chk" PASS "$note; frame counts = window expectation (§D95)"
+    else row deck "$chk" FAIL "$bad bad:$badl ($note)"; fi
+}
+
 
 gate_deck() {
     local h=${HOST:-${GE_DECK_HOST:-}} l n=0 v bad=0 badl= name t pre last max
-    if [ -z "$h" ]; then row deck "all checks" SKIPPED "no host (arg/GE_DECK_HOST)"; return; fi
+    if [ -z "$h" ]; then row deck "all checks" SKIPPED "no host (arg/GE_DECK_HOST)"; gate_deck_pixel ""; return; fi
     echo "== deck: checking for duplicate deckrunner instances"
     if [ $DRY = 1 ]; then echo "+ ssh $h pgrep -af deckrunner.sh"; else
         # shellcheck disable=SC2086
@@ -159,7 +377,7 @@ gate_deck() {
     if [ $bad = 0 ]; then row deck "21-level crash-free + clean quit" PASS ""
     else row deck "21-level crash-free + clean quit" FAIL "$bad bad:$badl"; fi
     row deck "levelbench fps summary" INFO "D578 cadence / D583 SLOW lines in deck-<lvl>.txt"
-    row deck "pixel compare" SKIPPED "deck goldens 640x480 vs 1280x800 dumps (known v0.7.0 item)"
+    gate_deck_pixel "$h"
 }
 
 case $MODE in

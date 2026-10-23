@@ -106,6 +106,9 @@ sed -e "s|@VERSION@|${VERSION}|g" \
 cp NOTICE  "$OUT/licenses/NOTICE"
 cp LICENSE "$OUT/licenses/LICENSE-port-MIT.txt"
 [ -f port/fast3d/LICENSE.txt ] && cp port/fast3d/LICENSE.txt "$OUT/licenses/LICENSE-fast3d.txt"
+# L2 (v0.7.0 legal review): the Dab-derived port code (XBLA HD draw passes,
+# ROM patch decoder, archive import) travels with its upstream MIT text.
+[ -f port/src/LICENSE.dab.txt ] && cp port/src/LICENSE.dab.txt "$OUT/licenses/LICENSE-dab-MIT.txt"
 # D957 R18: the MSYS2 package names are libwinpthread / winpthreads and
 # mingw-w64-libraries / mingw-w64-crt (the bare `mingw-w64` never existed).
 for l in SDL2 zlib gcc-libs libwinpthread winpthreads mingw-w64 mingw-w64-libraries mingw-w64-crt; do

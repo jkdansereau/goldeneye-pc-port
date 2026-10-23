@@ -42,12 +42,48 @@
 #                          capture window for every level and both modes)
 #   --script "..."         GE_INPUTSCRIPT (default "20:START": skip the intro
 #                          flyby so frame 900+ is settled gameplay)
+#   --region ntsc|pal|jpn  Which REGION's artifact is gated (default ntsc, i.e.
+#                          today's behaviour unchanged). pal/jpn gate the RC
+#                          region artifacts: build dir build-pc-pal / build-pc-jpn,
+#                          exe ge007.pal.x86_64.exe / ge007.jpn.x86_64.exe, that
+#                          region's ROM + sidecars staged in each run's work dir,
+#                          and the region-variant golden set <platform>-<region>
+#                          (tools_pc/golden/<level>/win-pal/). A region golden is
+#                          NEVER compared against an NTSC golden: PAL runs the sim
+#                          at 50 Hz, so the same stem is a different game state
+#                          (D1129). Windows only for now — a non-ntsc region with
+#                          --platform linux|deck is refused, not guessed at.
+#   --exe PATH             PREBUILT-BINARY MODE (D1136): gate an existing binary
+#                          instead of building one, for a box with no compiler
+#                          (the Steam Deck runs a bundled artifact built in an
+#                          older-glibc WSL — §D94). PATH may be absolute or
+#                          repo-relative. It (a) skips the build-dir check AND
+#                          cmake --build entirely, (b) still validates
+#                          --platform/--region (and refuses a Windows .exe under
+#                          --platform linux|deck, or an extension-less binary
+#                          under --platform win — the gate never guesses which
+#                          artifact it was handed), (c) still fails CLOSED on the
+#                          D1129 ROMID/region guard: with no CMakeCache the romid
+#                          comes from GE_ROMID (default ntsc-final) and a value
+#                          that contradicts --region is an error, never a guess,
+#                          (d) stages the identical work dir / pinned ini /
+#                          canonical eep / per-level windows, and (e) stamps the
+#                          exe path + its md5 into the run banner, every verdict
+#                          line and the --json object (fields "exe", "exe_md5").
+#                          A missing/non-executable PATH exits 2 — there is no
+#                          fallback to a build or to the default exe path.
+#   --no-build             same as --exe but uses the platform's conventional exe
+#                          path (build-pc/…exe, build-linux/ge007.x86_64): for a
+#                          stripped copy that already has the artifact on disk.
+#                          Still validates the exe exists, still fails closed.
+#                          Nothing else changes; without either flag this tool
+#                          behaves exactly as before.
 #
 # Golden recipe (2026-10-02 re-base): 640x480 defaults-only ini, GE_RSEED pinned
 # (GOLDEN_SEED below), GE_INPUTSCRIPT "20:START", GE_PCDUMP 900-1500:300,
 # goldens in tools_pc/golden/<level>/<platform>/. See tools_pc/golden/README.md.
 #   --json                 also emit one JSON object (or array, for sweep) to
-#                          stdout: {level, platform, status, frames,
+#                          stdout: {level, platform, region, status, frames,
 #                          worst_cell, crash_sym}
 #   --against DIR          parity mode only: the other platform's capture dir
 
@@ -90,7 +126,8 @@ cd "$(dirname "$0")/.."
 ROOT="$(pwd)"
 
 # --- arg parsing -------------------------------------------------------------
-MODE=""; LEVEL_ARG=""; PLATFORM=""; DUMP=""; SCRIPT="20:START"; JSON=0; AGAINST=""; JOBS=1
+MODE=""; LEVEL_ARG=""; PLATFORM=""; DUMP=""; SCRIPT="20:START"; JSON=0; AGAINST=""; JOBS=1; REGION=ntsc
+NO_BUILD=0; PREBUILT_EXE=""; PREBUILT_EXE_ABS=""; EXE_MD5=""
 GOLDEN_DUMP="900-1500:300"
 USER_DUMP=0; USER_SCRIPT=0
 # Per-level golden recipe overrides: Cuba is the ending cutscene + credits (it
@@ -126,28 +163,49 @@ POSARGS=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --platform) PLATFORM="$2"; shift 2 ;;
+    --region)   REGION="$2"; shift 2 ;;
     -j)         JOBS="$2"; shift 2 ;;
     -j[0-9]*)   JOBS="${1#-j}"; shift ;;
     --dump)     DUMP="$2"; USER_DUMP=1; shift 2 ;;
     --script)   SCRIPT="$2"; USER_SCRIPT=1; shift 2 ;;
     --against)  AGAINST="$2"; shift 2 ;;
+    --exe)      NO_BUILD=1; PREBUILT_EXE="$2"; shift 2 ;;
+    --no-build) NO_BUILD=1; shift ;;
     --json)     JSON=1; shift ;;
-    -h|--help)  sed -n '2,49p' "$0"; exit 0 ;;
+    -h|--help)  sed -n '2,88p' "$0"; exit 0 ;;
     *)          POSARGS+=("$1"); shift ;;
   esac
 done
 set -- "${POSARGS[@]:-}"
 case "$JOBS" in ''|*[!0-9]*|0) echo "error: -j needs a positive integer (got '$JOBS')" >&2; exit 2 ;; esac
 
+# --- prebuilt-binary mode: resolve + validate --exe up front (D1136) -----
+# Validated BEFORE the mode dispatch so a bad artifact path is the error you
+# see, and so no mode can ever reach the build step with a bogus artifact.
+if [ -n "$PREBUILT_EXE" ]; then
+  if [ -f "$PREBUILT_EXE" ]; then PREBUILT_EXE_ABS="$PREBUILT_EXE"
+  elif [ -f "$ROOT/$PREBUILT_EXE" ]; then PREBUILT_EXE_ABS="$ROOT/$PREBUILT_EXE"
+  else
+    echo "error: --exe '$PREBUILT_EXE' is not an existing file (absolute or repo-relative)" >&2
+    echo "  prebuilt mode NEVER falls back to a build or to the default exe path (D1136)" >&2
+    exit 2
+  fi
+  if [ ! -x "$PREBUILT_EXE_ABS" ]; then
+    echo "error: --exe '$PREBUILT_EXE_ABS' is not executable (chmod +x the artifact;" >&2
+    echo "  a non-executable binary is a gate FAIL, never a reason to build one)" >&2
+    exit 2
+  fi
+fi
+
 case "${1:-}" in
   sweep)  MODE=sweep; shift; SWEEP_SUBSET="${*:-}" ;;
   parity) MODE=parity; LEVEL_ARG="${2:-}"; shift 2 2>/dev/null || true ;;
-  -h)     sed -n '2,49p' "$0"; exit 0 ;;
+  -h)     sed -n '2,88p' "$0"; exit 0 ;;
   "")
     # D529 never-do 4: a no-arg run must NEVER look like a green verdict. It
     # prints the usage and exits NON-zero (2026-10-05: a no-arg pair was
     # cited as a "double-green" 21/21 because it exited 0).
-    sed -n '2,49p' "$0"
+    sed -n '2,88p' "$0"
     echo "error: no mode given -- a sweep is 'verify.sh sweep', one level is 'verify.sh <level>' (never cite a no-arg run as a gate result; D529)" >&2
     exit 1 ;;
   *)      MODE=single; LEVEL_ARG="$1" ;;
@@ -161,14 +219,51 @@ if [ -z "$PLATFORM" ]; then
 fi
 
 case "$PLATFORM" in win|linux|deck) ;; *) echo "error: --platform must be win, linux or deck (got '$PLATFORM')" >&2; exit 2 ;; esac
+case "$REGION" in ntsc|pal|jpn) ;; *) echo "error: --region must be ntsc, pal or jpn (got '$REGION')" >&2; exit 2 ;; esac
+# Region artifacts of the v0.7.0 RC build matrix (D1129): each region has its own
+# build dir, exe name and romid, so the gate names all three instead of assuming
+# the NTSC line.
+case "$REGION" in
+  ntsc) REGION_ROMID=ntsc-final; REGION_FPS=60; WIN_BUILD=build-pc;     WIN_EXE=ge007.x86_64.exe ;;
+  pal)  REGION_ROMID=pal-final;  REGION_FPS=50; WIN_BUILD=build-pc-pal; WIN_EXE=ge007.pal.x86_64.exe ;;
+  jpn)  REGION_ROMID=jpn-final;  REGION_FPS=60; WIN_BUILD=build-pc-jpn; WIN_EXE=ge007.jpn.x86_64.exe ;;
+esac
 if [ "$PLATFORM" = win ]; then
-  BUILD_DIR=build-pc
-  EXE="$ROOT/build-pc/ge007.x86_64.exe"
+  BUILD_DIR=$WIN_BUILD
+  EXE="$ROOT/$BUILD_DIR/$WIN_EXE"
   export PATH="/c/msys64/mingw64/bin:$PATH"   # addr2line + runtime DLLs
 else
+  if [ "$REGION" != ntsc ]; then
+    echo "error: --region $REGION is Windows-only today (no build-$REGION convention for" >&2
+    echo "  $PLATFORM); gate the $REGION artifact on Windows, or capture a $PLATFORM-$REGION golden set" >&2
+    echo "  on that box first (tools_pc/capture_p7.sh -p $PLATFORM-$REGION -e <exe>)." >&2
+    exit 2
+  fi
   BUILD_DIR=build-linux
   EXE="$ROOT/build-linux/ge007.x86_64"
 fi
+if [ "$NO_BUILD" = 1 ] && [ -n "$PREBUILT_EXE" ]; then EXE="$PREBUILT_EXE_ABS"; fi
+# Fail-closed artifact/platform guard (D1136): in prebuilt mode the gate is
+# handed a binary by path and must not guess what it is. A Windows .exe handed
+# to --platform linux|deck (or an extension-less ELF handed to --platform win)
+# would gate the wrong artifact against the wrong goldens. The conventional
+# paths above already satisfy this, so a normal run is unaffected.
+case "$PLATFORM" in
+  win) case "$EXE" in
+         *.exe) ;;
+         *) echo "error: --platform win with a non-.exe artifact ('$EXE'): the gate will not" >&2
+            echo "  guess whether this is a Windows build (D1136 prebuilt mode)" >&2; exit 2 ;;
+       esac ;;
+  linux|deck) case "$EXE" in
+         *.exe) echo "error: --platform $PLATFORM with a Windows .exe artifact ('$EXE'): a" >&2
+            echo "  Deck/Linux gate needs the Linux build (bundle-linux.sh output; D1136)" >&2; exit 2 ;;
+        esac ;;
+esac
+# Golden set name: the NTSC sets keep their existing names (win/ linux/ deck/);
+# a region variant lives in <platform>-<region> (win-pal, win-jpn). Keeping the
+# regions in separate sets is what stops a 50 Hz frame being scored against a
+# 60 Hz golden.
+if [ "$REGION" = ntsc ]; then GOLDEN_SET="$PLATFORM"; else GOLDEN_SET="$PLATFORM-$REGION"; fi
 
 # D521 (P7): the llvmpipe/WSLg black read-back limitation (N6 / M-48) is a
 # property of the GL *driver*, not of the linux platform. Probe the renderer
@@ -221,19 +316,46 @@ name_for_num() {
   echo "level_$num"
 }
 
-# --- build-if-stale ------------------------------------------------------
+# --- md5 of a binary (portable: md5sum / md5 / shasum fallback) ----------
+md5_of() {
+  if command -v md5sum >/dev/null 2>&1; then md5sum "$1" | cut -d' ' -f1
+  elif command -v md5 >/dev/null 2>&1; then md5 -q "$1"
+  elif command -v shasum >/dev/null 2>&1; then shasum "$1" | cut -d' ' -f1
+  else echo ""; fi
+}
+
+# --- build-if-stale (SKIPPED in prebuilt-binary mode, D1136) -------------
+if [ "$NO_BUILD" = 1 ]; then
+  # No cmake configure, no `cmake --build`, no build-dir existence requirement:
+  # this mode exists for a box with no compiler (Steam Deck Desktop Mode; the
+  # artifact was built in an older-glibc WSL, §D94). Everything downstream —
+  # the ROMID/region guard, the staged work dir, the pinned ini + canonical
+  # eep, the per-level windows, GE_QUITFRAME — is the same golden recipe.
+  if [ ! -f "$EXE" ]; then
+    echo "error: --no-build: no binary at $EXE (pass --exe PATH for an explicit artifact)" >&2
+    exit 2
+  fi
+  if [ ! -x "$EXE" ]; then
+    echo "error: --no-build: $EXE is not executable (fail closed; no build is attempted)" >&2
+    exit 2
+  fi
+  EXE_MD5=$(md5_of "$EXE")
+  EXE_NOTE="exe=$EXE md5=${EXE_MD5:-UNKNOWN}"
+  echo "prebuilt exe: $EXE md5=${EXE_MD5:-UNKNOWN} (no build attempted: --exe/--no-build mode, D1136)"
+else
 if [ ! -d "$BUILD_DIR" ]; then
   echo "error: $BUILD_DIR missing — configure it first (./build-pc.sh for win;" >&2
   echo "  cmake -S . -B build-linux -G Ninja -DROMID=ntsc-final for linux)" >&2
   exit 2
 fi
-# D981: the goldens are NTSC frames and $EXE is the ntsc-final output name.
-# A build dir last configured for pal/jpn would rebuild THAT region here and
-# leave $EXE stale, and the gate would then pass on an old binary.
+# D981 (region-aware since D1129): $EXE is a named region's output and the
+# goldens are that region's frames. A build dir last configured for another
+# region would rebuild THAT region here and leave $EXE stale, and the gate would
+# then pass on an old binary — so the cached ROMID must match the selected region.
 cached_romid=$(sed -n 's/^ROMID:STRING=//p' "$BUILD_DIR/CMakeCache.txt" 2>/dev/null)
-if [ -n "$cached_romid" ] && [ "$cached_romid" != "ntsc-final" ]; then
-  echo "error: $BUILD_DIR is configured for $cached_romid; the gate needs ntsc-final" >&2
-  echo "  (run ./build-pc.sh ntsc-final first)" >&2
+if [ -n "$cached_romid" ] && [ "$cached_romid" != "$REGION_ROMID" ]; then
+  echo "error: $BUILD_DIR is configured for $cached_romid; the gate needs $REGION_ROMID" >&2
+  echo "  (run ./build-pc.sh $REGION_ROMID first, or pass the matching --region)" >&2
   exit 2
 fi
 BUILD_LOG=$(mktemp)
@@ -248,12 +370,13 @@ if [ ! -x "$EXE" ] && [ ! -f "$EXE" ]; then
   echo "error: build produced no $EXE" >&2
   exit 2
 fi
+fi
 
-# --- golden lookup: tools_pc/golden/<level>/<platform>/, else the flat
-#     level_09 set (today's only golden — Step 3 fills the rest in) ----------
+# --- golden lookup: tools_pc/golden/<level>/<GOLDEN_SET>/ where GOLDEN_SET is
+#     <platform> for ntsc and <platform>-<region> for a region variant ----------
 golden_dir_for() {
   local name="$1"
-  local per="$ROOT/tools_pc/golden/$name/$PLATFORM"
+  local per="$ROOT/tools_pc/golden/$name/$GOLDEN_SET"
   if [ -d "$per" ] && ls "$per"/*.png >/dev/null 2>&1; then echo "$per"; return; fi
   echo ""
 }
@@ -272,6 +395,15 @@ CANON_EEP="$ROOT/tools_pc/golden/ge007.eep"
 [ -f "$CANON_EEP" ] || { echo "error: canonical golden save missing: $CANON_EEP (D529)" >&2; exit 2; }
 ROMID="${GE_ROMID:-$(sed -n 's/^ROMID:[A-Za-z]*=//p' "$BUILD_DIR/CMakeCache.txt" 2>/dev/null | head -n1)}"
 ROMID="${ROMID:-ntsc-final}"
+# Fail closed (D1129): the ROM + sidecars staged per run must be the gated
+# region's. A stripped copy with no CMakeCache and a GE_ROMID that contradicts
+# --region stages the wrong cart and every frame mismatch then reads as a
+# regression.
+if [ "$ROMID" != "$REGION_ROMID" ]; then
+  echo "error: --region $REGION needs romid $REGION_ROMID but would stage $ROMID" >&2
+  echo "  (check data/ge007.$REGION_ROMID.z64 + pccg-$REGION_ROMID + pcmodels-$REGION_ROMID, or drop GE_ROMID)" >&2
+  exit 2
+fi
 for need in "ge007.$ROMID.z64" "pccg-$ROMID" "pcmodels-$ROMID"; do
   [ -e "$ROOT/data/$need" ] || { echo "error: $ROOT/data/$need missing (needed to build the per-run work dir; set GE_ROMID to pick another region)" >&2; exit 2; }
 done
@@ -284,14 +416,19 @@ stage_workdir() {
   cp "$CANON_EEP" "$d/data/ge007.eep" &&
   # Video.DeckPresetApplied: the D283 Steam Deck preset would otherwise switch
   # a fresh ini to fullscreen 1280x800 on a Deck, and no frame would compare.
-  # Video.FpsCap = 60 (D966): the goldens are 60 Hz frame stems. With the shipped
-  # default (Auto) on a >60 Hz panel, D578 interpolation runs presents at the
-  # display rate and the sim state at a given stem drifts run to run -- measured
+  # Video.FpsCap (D966; region-aware per D1129): the goldens are exact-frame
+  # stems, so the pin must EQUAL the region's sim rate. With the shipped default
+  # (Auto) on a >60 Hz panel, D578 interpolation runs presents at the display
+  # rate and the sim state at a given stem drifts run to run -- measured
   # 2026-10-17 on a 120 Hz display: dam 2.74%/4.13% vs 0.01% pinned, frigate
-  # 1.26%/1.94% vs 0.09% (pinned runs byte-identical to each other). Pin it so the
-  # gate is reproducible on any panel; the interpolated path needs its own golden
-  # set (ROADMAP: "golden re-capture on the blended path").
-  printf '[Window]\nWidth = 640\nHeight = 480\n[Video]\nDeckPresetApplied = 1\nFpsCap = 60\n' > "$d/data/ge007.ini" &&
+  # 1.26%/1.94% vs 0.09% (pinned runs byte-identical to each other).
+  # PAL's sim runs at 50 Hz (REFRESH_PAL), so its pin is 50, not 60: a 60 cap
+  # there asks for 60 presents over 50 sim frames, which switches interpolation
+  # ON and captures blended frames. Measured on Dam, 3 staged runs per setting
+  # (same seed/ini/script): cap 60 spreads 0.04-2.5 % per stem run to run; cap
+  # 50 spreads 0.010-0.013 %. A gate pinned below the sim rate would measure
+  # display timing instead of rendering.
+  printf '[Window]\nWidth = 640\nHeight = 480\n[Video]\nDeckPresetApplied = 1\nFpsCap = %s\n' "$REGION_FPS" > "$d/data/ge007.ini" &&
   # VERIFY_INI_EXTRA: extra ini lines for an option-specific gate (D578:
   # '[Video]\nFpsCap = 120\nVSync = 0'); the goldens are captured without it.
   { [ -z "${VERIFY_INI_EXTRA:-}" ] || printf '%b\n' "$VERIFY_INI_EXTRA" >> "$d/data/ge007.ini"; }
@@ -312,7 +449,7 @@ run_one() {
   [ "$USER_DUMP" = 1 ] || dump=$(golden_dump_for "$name")
   local script="$SCRIPT"
   [ "$USER_SCRIPT" = 1 ] || script=$(golden_script_for "$name")
-  R_STATUS=""; R_FRAMES=0; R_SYM=""; R_BRIEF=""
+  R_STATUS=""; R_FRAMES=0; R_SYM=""; R_BRIEF=""; R_INTERP=""
 
   # Quit right after the last requested GE_PCDUMP frame via GE_QUITFRAME (an
   # orderly D344 quit), instead of idling out the watchdog; the watchdog stays
@@ -350,6 +487,12 @@ run_one() {
 
   R_FRAMES=$(ls "$capdir/ppm"/*.ppm 2>/dev/null | wc -l)
 
+  # D1129: the port says so out loud when it is presenting faster than the
+  # region's sim rate. That means the captured frame is a blended in-between
+  # frame, so flag it on the verdict line instead of letting it read as render
+  # drift.
+  grep -q 'frame interpolation on' "$capdir/run.log" 2>/dev/null && R_INTERP=on
+
   if [ -f "$capdir/ge007.crash.log" ]; then
     R_STATUS=CRASH
     cp "$capdir/ge007.crash.log" "$capdir/crash.log"
@@ -382,15 +525,21 @@ except Exception:
 # --- verdict emission --------------------------------------------------------
 emit_verdict() {
   local name="$1" status="$2" frames="$3" worst="$4" sym="$5" note="${6:-}"
+  # Prebuilt mode stamps which binary was gated on every verdict line (D1136);
+  # unset in normal mode, so a default run prints exactly what it printed before.
+  if [ -n "${EXE_NOTE:-}" ]; then note="${note:+$note; }$EXE_NOTE"; fi
   echo "$name: $status  frames=$frames${worst:+ worst_cell=$worst}${sym:+ crash_sym=\"$sym\"}${note:+  ($note)}"
   if [ "$JSON" = 1 ]; then
-    python3 - "$name" "$PLATFORM" "$status" "$frames" "$worst" "$sym" "$note" <<'EOF'
+    python3 - "$name" "$PLATFORM" "$REGION" "$status" "$frames" "$worst" "$sym" "$note" "$NO_BUILD" "$EXE" "$EXE_MD5" <<'EOF'
 import json, sys
-name, plat, status, frames, worst, sym, note = sys.argv[1:8]
-obj = {"level": name, "platform": plat, "status": status, "frames": int(frames)}
+name, plat, region, status, frames, worst, sym, note, no_build, exe, exe_md5 = sys.argv[1:12]
+obj = {"level": name, "platform": plat, "region": region, "status": status, "frames": int(frames)}
 if worst: obj["worst_cell"] = float(worst)
 if sym:   obj["crash_sym"] = sym
 if note:  obj["note"] = note
+if no_build == "1":
+    obj["exe"] = exe
+    obj["exe_md5"] = exe_md5
 print(json.dumps(obj))
 EOF
   fi
@@ -450,7 +599,7 @@ except Exception:
             fi
           fi
         else
-          note="no golden for $name/$PLATFORM yet (Step 3)"
+          note="no golden for $name/$GOLDEN_SET yet (capture with capture_p7.sh -p $GOLDEN_SET -e <exe>)"
         fi
       fi
     fi
@@ -467,6 +616,7 @@ except Exception:
     echo "  -- $name run.log tail (NO-FRAMES, no crash -- likely startup/init failure) --" >&2
     tail -n 30 "$CAPDIR/run.log" | sed 's/^/  | /' >&2
   fi
+  [ "${R_INTERP:-}" = on ] && note="${note:+$note; }interp capture: presents above the $REGION_FPS Hz sim (blended frames; check the FpsCap pin)"
   rm -rf "$CAPDIR"
   emit_verdict "$name" "$status" "$frames" "$worst" "$sym" "$note"
   if [ "$status" = CRASH ] && [ -n "$brief" ]; then

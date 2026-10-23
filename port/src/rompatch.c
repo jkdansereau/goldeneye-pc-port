@@ -25,12 +25,16 @@
 #include "rompatch.h"
 
 /* D38: <stdlib.h> resolves to the decomp's N64 stub via the include path
- * (port/shim/stdlib.h), which declares nothing beyond a few K&R libc
- * prototypes; declare the host functions this file uses. */
-extern void *malloc(unsigned long long size);
+ * (port/shim/stdlib.h); declare the host functions this file uses, typed with size_t rather
+ * than the `unsigned long long` spelling that matched Windows' size_t only (D1134: AppleClang
+ * treats the mismatch as a hard error, and -fpermissive -- which hides it on GNU -- is gated
+ * to GNU here). snprintf is no longer declared: <stdio.h> above provides it, and re-declaring
+ * it collides with macOS's fortify macro. hoststdlib.h is deliberately NOT used in these C
+ * TUs -- this file also includes <stdlib.h> (the N64 stub), and taking the host stdlib first
+ * makes the stub's lldiv_t collide with MinGW's. */
+extern void *malloc(size_t size);
 extern void  free(void *ptr);
-extern void *calloc(unsigned long long n, unsigned long long size);
-extern int   snprintf(char *str, size_t maxsize, const char *format, ...);
+extern void *calloc(size_t n, size_t size);
 
 static u32 rd24be(const u8 *p) { return ((u32)p[0] << 16) | ((u32)p[1] << 8) | p[2]; }
 static u32 rd16be(const u8 *p) { return ((u32)p[0] << 8) | p[1]; }

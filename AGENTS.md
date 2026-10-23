@@ -73,8 +73,9 @@ mostly agent-authored.
    bulk ROM-derived captures: capture output dirs are gitignored
    (`tools_pc/sweep-captures/cap-*/`, `tools_pc/sweep-captures/**/*.ppm`); the
    only bulk imagery in the tree is `tools_pc/golden/**/*.png`
-   (63 frames × 3 platforms, 189 total, nested per level at
-   `tools_pc/golden/<level>/{win,linux,deck}/`; the `deck` set added
+   (195 PNGs as of 2026-10-23: the 63-frame `win`/`linux`/`deck` sets nested per level at
+   `tools_pc/golden/<level>/{win,linux,deck}/` plus the region-variant golden sets
+   `tools_pc/golden/dam/{win-pal,win-jpn}/` added with D1129; the `deck` set added
    2026-10-05 with maintainer approval), which exists because `verify.sh`
    consumes it. Downloads ship no game content at all.
 5. **Batch, don't spam.** Accumulate approved doc/tree fixes across a session
@@ -169,6 +170,26 @@ claim success while the exe was not rebuilt.
 Run `/linkcheck` for this sweep. Record new findings in `docs/dev/findings.md` §F/§H style (next `Dxx` label after the last used) and add the label to the §F index.
 
 ## Orchestrator operating rules (all harnesses)
+
+**Dispatch ceiling (maintainer rule, 2026-10-23): one subagent at a time, alongside
+the lead.** Never run more than one subagent plus yourself — no multi-lane fan-out,
+no parallel review panels, no workflow that launches several children and consumes
+them at a barrier. Sequence the plan: dispatch one lane → integrate and re-verify →
+commit → dispatch the next. Any harness workflow call must carry
+`globalConcurrencyLimit: 1` and `maxSubagentSpawnsPerRun: 1`. Parallel fan-out only
+when the maintainer asks for it explicitly in the current request. Details in
+`docs/dev-process.md` §9; the breach this rule came from is `## D1127`.
+
+**Thinking ceiling for children (maintainer rule, 2026-10-23): never above
+`medium`, and default to `low`/none unless the issue is genuinely hard.** High
+thinking burns tokens and time for no gain on build/run/grep/doc lanes. Enforced
+in harness config (`subagents.maxThinking: "medium"`, `agentOverrides` pinning
+worker/developer/coder/implementer/develop/delegate/scout to `low`, reviewer/oracle/
+advisor/evidence-auditor/researcher to `medium`), so an over-budget request fails
+before the child starts. Do not trust agent defaults — the builtin `worker` family
+shipped at `high`. Check with `subagent({action:"models"})` and pass an explicit
+suffix on the launch (`model: "<provider>/<id>:low"`, `:medium` only for a hard
+diagnosis); the `thinking` tool parameter is watchdog-only and ignored at dispatch.
 
 Applies to every orchestrator session — the local LLM driving via pi and
 Claude alike. The lead owns judgment, planning, and the verification gate.

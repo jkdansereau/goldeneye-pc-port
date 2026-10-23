@@ -23,10 +23,18 @@ Third-party code vendored into the port layer keeps its own license:
     texture packs), adapted from the Perfect Dark PC port's pngread.c
     (same lineage; zlib is already a build dependency).
   * port/fast3d/glad/ - generated OpenGL loader (glad), public domain / MIT.
-  * port/src/xblamat.c, port/src/xblaleaf.c, port/src/xblatexfix.c - XBLA
-    material passes, leaf display lists and picture fixes, ported from
-    perfect-dark-dabs-mod (Dab), MIT: port/src/gebeanstage.c and
-    port/src/gebean.c (each function names its source line).
+  * port/src/xbla*.c, port/include/xbla*.h - the XBLA HD layer. Its draw
+    passes are ports of perfect-dark-dabs-mod (Dab), MIT, Copyright (c) 2022
+    Ryan Dwyer: the stage/build, backdrop, fog, doors, character, sky, rooms,
+    props, pics, arena, leaf, material, mesh and picture-fix passes, adapted
+    from Dab's port/src/gebeanstage.c, port/src/gebean.c and
+    port/src/gebeansky.c onto GoldenEye's draw entry points. 31 of the 33
+    files in the family carry a header naming the upstream file and line range
+    they were ported from (18 of 19 .c, 13 of 14 .h); this port's own are
+    port/src/xblacaff.c (CAFF container reading) and port/include/xbla.h. The
+    archive halves are itemized separately below. The upstream MIT license text
+    ships in-tree as port/src/LICENSE.dab.txt and travels in each download's
+    licenses/ folder.
   * port/src/external/lzma/ - the LZMA SDK 9.20 (Igor Pavlov, public domain;
     the 7z reader and the LZMA / LZMA2 decoders, cut down to reading an
     archive and kept as it came, from perfect-dark-dabs-mod's copy), used by
@@ -79,7 +87,9 @@ into the PC port; it belongs to the N64 decompilation build):
     are build tooling only: they are never linked into the port, and they are
     not part of any download package.
 
-Format knowledge (no code copied; the ported passes are listed above) used by tools_pc/xbla/ and port/src/xbla.c
+Format knowledge (learned by reading the format; the code that *is* ported is
+the families listed above, and nothing here ships as game content) used by
+tools_pc/xbla/ and port/src/xbla.c
 (the XBLA texture importer, a C port of our own Python tools; the user supplies their own dump, nothing from it ships):
 
   * perfect-dark-dabs-mod (Dab), MIT: CAFF bundle layout, rendergraph material
@@ -118,5 +128,10 @@ the build extracts the required assets from that ROM on your own machine.
 
 GoldenEye 007 is a trademark of its respective rights holders. This project
 is a non-commercial, fan-made preservation and porting effort, and is not
-affiliated with or endorsed by Nintendo, Rare, MGM, EON Productions, Danjaq,
-or any other rights holder.
+affiliated with or endorsed by Nintendo, Rare, MGM, Danjaq, EON Productions,
+or any other rights holder in GoldenEye or James Bond.
+
+The optional XBLA HD layer (off by default in the shipped presets) reads an
+XBLA-era GoldenEye build the user legally owns. Its HD overlay assets are that
+build's content and are not distributed here or in any download; only the
+format-reading and draw-pass code is ours-to-Dab under the MIT terms above.

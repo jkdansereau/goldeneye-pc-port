@@ -154,13 +154,13 @@ styles, rebinding and split-screen.
 
 Bots, online play and PAL/JP ROMs are on the
 [Roadmap](#roadmap). Mod support is in progress: the v0.7.0 development line
-already loads drop-in mod ROMs (experimental, not in the v0.6.0 download; see
+already loads drop-in mod ROMs (experimental, not in the published v0.5.0 download; see
 [Modding](#modding)).
 
 HD texture packs are available in the v0.7.0 development line as an opt-in:
 point `Video.TexturePack` at a folder of `<texnum>.png` files and the renderer
 substitutes them at texture import. The *Original N64* preset turns packs off.
-They are not in the v0.6.0 download. How to use them: [Modding](#modding).
+They are not in the published v0.5.0 download. How to use them: [Modding](#modding).
 
 The [user guide](docs/user-guide.md#feature-list) has the full feature list.
 
@@ -197,6 +197,27 @@ pack art itself is not included, so you download it yourself:
    where `<pack folder>` is the unpacked folder holding `UI/`. This writes
    `mods/gehd/textures/` beside the game's `data/`.
 3. Set `Video.TexturePack=gehd` in `ge007.ini`.
+
+### The XBLA HD layer (experimental, ini-only)
+
+If you own the GoldenEye 007 HD (Xbox 360) release, the port can read level and
+object data from your own copy of it. As of v0.7.0 this is **off by default** and
+has **no options-overlay row** — the keys are ini-only, and the loader short-circuits
+before it even searches for a dump unless you turn one of them on:
+
+```ini
+[Mod]
+XblaHd = 1        ; HD level + props (default 0 since v0.7.0)
+XblaChars = 0     ; HD characters (needs XblaHd)
+XblaGuns = 1      ; HD first-person guns; follows the HD layer, so it is inert while XblaHd is 0
+XblaDump =        ; your dump folder; empty = added-content/ beside the game
+```
+
+This is an **actively developed experimental route**: expect gaps and expect it to
+change between versions, and reports are welcome. It is not the texture-pack route
+above — `Video.TexturePack` selects a mod / texture pack, while the HD layer reads
+level and object data. Neither route ships any content: this repository includes no
+XBLA assets, and the HD release's own files have their own rights holders.
 
 ### Starting a mod
 
@@ -335,7 +356,7 @@ LAN play and bots are on the [roadmap](#roadmap) as
 opt-in extras.
 
 **Can I use HD textures?**
-Not in the v0.6.0 download. The v0.7.0 development line has an opt-in texture-pack
+Not in the published v0.5.0 download. The v0.7.0 development line has an opt-in texture-pack
 loader (`Video.TexturePack`, off by default); the community-pack matching work
 is still open.
 
@@ -362,8 +383,10 @@ with `ge007.crash.log`, your OS and GPU. Never attach the ROM.
 
 ## Status
 
-**v0.6.0 is the current release.** The whole campaign, the end credits and
-split-screen multiplayer are playable on Windows, Linux, Steam Deck and macOS.
+**v0.5.0 is the latest published release.** The whole campaign, the end credits
+and split-screen multiplayer are playable on Windows, Linux, Steam Deck and
+macOS. v0.6.0 was built and gated (2026-10-13/14) but never published, and
+`main` is the v0.7.0 development line.
 The project is pre-1.0, so expect new features and the occasional change
 between versions. Known issues and workarounds are in the
 [known-issues table](docs/ROADMAP.md#known-issues);
@@ -464,6 +487,17 @@ This port is a thin layer on a large amount of other people's work.
   (Emill / decompals), [`qemu-irix`](https://github.com/n64decomp/qemu-irix) and
   `rabbitizer` (n64decomp).
 - [SDL2](https://libsdl.org) and [zlib](https://zlib.net).
+- **Dab** ([perfect-dark-dabs-mod](https://github.com/DabDavis/perfect-dark-dabs-mod),
+  Ryan Dwyer, MIT): the XBLA HD draw passes (`port/src/xbla*`), the ROM patch
+  decoder (`port/src/rompatch.c`) and the archive-import reference
+  (`port/src/xblaarchive.c`). Each ported function names its upstream file and
+  line; the upstream license text ships as `port/src/LICENSE.dab.txt`. Named in
+  `NOTICE`.
+- [ENet v1.3.17](https://github.com/lsalzman/enet) (Lee Salzman), vendored
+  unmodified for the co-op netplay layer (`port/external/enet/`; not built into
+  the shipped faithful binary).
+- [LZMA SDK 9.20](https://7-zip.org/sdk.html) (Igor Pavlov, public domain), the
+  7z/LZMA2 reader behind the XBLA release import (`port/src/external/lzma/`).
 
 **Methodology**
 
@@ -492,10 +526,18 @@ The models and tools used to develop the port are listed in
 This is a non-commercial fan preservation/research project, in the same
 category as the many other N64 decompilation and native-port repositories on
 GitHub. It is **not affiliated with, endorsed by, or sponsored by** Nintendo,
-Rare, Microsoft, Valve, Apple, MGM, Danjaq, EON Productions, or any rights holder in
-GoldenEye or James Bond. "GoldenEye 007", "007", "James Bond" and related
-marks belong to their respective owners; they are used here only to say which
-game this port runs. No official logos, box art, or marketing assets are used.
+Rare, MGM, Danjaq, EON Productions, or any rights holder in GoldenEye or James
+Bond. "GoldenEye 007", "007", "James Bond" and related marks belong to their
+respective owners; they are used here only to say which game this port runs.
+No official logos, box art, or marketing assets are used. Platform vendors are
+named in this README only to say where the port runs; no endorsement by them is
+claimed or implied.
+
+The optional **XBLA HD layer** (off in the shipped presets) is a
+re-implementation of the asset format used by the Xbox 360-era GoldenEye
+release, learned by reading that format. It reads an XBLA GoldenEye build **you
+legally own**; this repository and the downloads carry no Xbox 360 content, no
+HD textures and no Microsoft assets.
 
 ### What the download contains
 
@@ -544,4 +586,4 @@ is covered by [`NOTICE`](NOTICE), not by that license.
 
 ---
 
-*v0.6.0 · 2026-10-14 · <a href="https://github.com/jkdansereau/goldeneye-pc-port/releases">Releases</a>*
+*Latest published release: v0.5.0 · 2026-10-07 · <a href="https://github.com/jkdansereau/goldeneye-pc-port/releases">Releases</a>*

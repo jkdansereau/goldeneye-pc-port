@@ -204,6 +204,25 @@ degrees). On Atom/Celeron-class GPUs the first launch writes lighter values
 for draw distance, LOD distance and `MSAA`. Edit the file with the game
 closed: it is rewritten on a clean exit, and comments are dropped.
 
+**Opt-in changes to the original game** live under `[Game]` and are **off by
+default** (the *Original N64* preset turns every one of them off). The options
+overlay (F10) shows them as rows; the ini is the same setting, and some of them
+have no row at all:
+
+```ini
+[Game]
+NoKnockback = 0
+CutContent = 0
+```
+
+
+**Experimental, ini-only (no overlay row):** the XBLA HD layer
+(`[Mod] XblaHd`, `XblaChars`, `XblaGuns`, `XblaDump`) is a registered ini key with no
+options-overlay row and **off by default** since v0.7.0 — no preset turns it on, and
+the loader does not even search for a dump while it is off. It is actively developed,
+needs your own copy of the HD release, and is a different route from `Video.TexturePack`
+(which selects a mod / texture pack). See the README's "The XBLA HD layer" section.
+
 **Launch options:** `-fresh` wipes the save and settings before starting (a
 clean-slate run). `--version` prints the build id.
 

@@ -119,6 +119,10 @@ brief.
 Lewis ran multiple git worktrees and found the real cost was
 *synchronisation*. For parallel investigation agents the same rule applies:
 
+- **At most one agent lane at a time** (see §9: the maintainer dispatch ceiling).
+  Partitioning still applies to that one lane, and it is what makes the *next*
+  lane safe to start: consolidate the lane's result into a clean tree before
+  dispatching its successor.
 - **Partition tracks by the files they will touch**, so patches never collide.
   A task that can't be cleanly file-partitioned shouldn't be parallelised.
 - Each agent reverts its own temporary probes before reporting, leaving only
@@ -348,6 +352,42 @@ should be able to resume without re-running anything.
 
 From the 2026-10-20 session (mod-setup-fuzz + netplay P0 lanes, both on the
 same local 27B backend):
+
+- **Dispatch ceiling: one subagent at a time, alongside the lead (maintainer
+  rule, 2026-10-23).** Never run more than one subagent plus yourself. No
+  multi-lane fan-out, no parallel review panels, no "launch four lanes and
+  consume at a barrier" workflow — a 4-lane dispatch on 2026-10-23 was stopped
+  by the maintainer mid-flight and the maintainer had to police it (`## D1127`).
+  Sequence the plan instead: dispatch one lane → integrate and re-verify its
+  result → commit → dispatch the next. If a harness workflow call is used at
+  all, it must carry `globalConcurrencyLimit: 1` **and**
+  `maxSubagentSpawnsPerRun: 1` so the ceiling is enforced by the harness and not
+  by my restraint. Parallel fan-out is allowed only when the maintainer asks for
+  it explicitly in the current request, and only for that request.
+- **Thinking ceiling for children: `medium` maximum, `low`/none by default
+  (maintainer rule, 2026-10-23).** High thinking on a lane costs tokens and
+  wall-clock time for no gain on mechanical work (builds, gate runs, greps, doc
+  appends). **Agent defaults are not safe**: the builtin
+  `worker`/`developer`/`coder`/`implementer`/`develop` family shipped with
+  `thinking: high`, so the same dispatch that broke the concurrency rule also ran
+  four high-thinking children silently. Harness config now enforces the ceiling
+  (`subagents.maxThinking: "medium"` rejects an over-budget request *before the
+  child starts*; `subagents.agentOverrides` pins the worker family +
+  `delegate`/`scout` to `low`, and `reviewer`/`oracle`/`advisor`/
+  `evidence-auditor`/`researcher` to `medium`). `subagent({action:"models"})` is
+  the authoritative read of what a lane will actually run at — check it before a
+  dispatch that matters. Escalate to `medium` only for a genuinely hard diagnosis,
+  and say why in the brief. A per-launch override must use the **model suffix**
+  (`model: "<provider>/<id>:low"`, `:medium` when earned); the `thinking` tool
+  parameter is watchdog-only and silently ignored at dispatch, so "I set thinking"
+- **Lanes must not sit in a long `sleep` holding one bash call open, and must write their report as they go**
+  (maintainer efficiency rule, 2026-10-23). A 300-second `sleep` to wait out a soak produced repeated
+  "tool 'bash' open for 240s" attention signals that cost the maintainer's attention and bought nothing. The
+  correct shape is a detached run plus **bounded polls (<= 120 s each)** that also read the progress log and the
+  memory CSV, so every wait is also a measurement. Write the report incrementally — append each test's block as
+  it finishes: the T7 lane was cut mid-flight with its report unwritten and the lead had to rebuild the whole
+  result from raw logs. The data survived; the lane's judgement did not. Corollary: every gate block a lane runs
+  should print its own verdict line into its own log, so a stopped lane is still harvestable.
 
 - **A lane's throughput is bounded by the shared backend, not by its budget.**
   N lanes plus the orchestrator session all serialize on one inference
