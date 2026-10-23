@@ -2695,3 +2695,49 @@ variant broke the Windows PAL and JPN builds before being reverted. Read why a s
 days, and CI configures ntsc only. Anything touching `#ifdef PORT` libc declarations, system headers or
 compiler-specific spelling needs at least one non-GCC build (macOS arm64 on the mac track, or clang in WSL) before
 it counts as verified.
+
+## D94. A Linux artifact built on a newer glibc than its target dies at exec on a versioned symbol — the build box is part of the platform gate (D1135)
+
+Recorded 2026-10-23 (the `## D1135` Deck deploy failure).
+
+**Tell 1 - the failure is at load time, not build time.** The exe links and runs fine on the build
+box; on the target every invocation exits 1 with nothing in the game log. `ldd <exe>` says only
+`/usr/lib/libm.so.6: version 'GLIBC_2.43' not found`; `ldd -r <exe>` names the actual symbol -
+`undefined symbol: sqrtf, version GLIBC_2.43`. Always use `-r` on the target.
+
+**Tell 2 - compare the two ceilings before shipping.** Build side:
+`strings <exe> | grep -oE 'GLIBC_2\.[0-9]+' | sort -V | tail -1`. Target side: `ldd --version`.
+If the build ceiling is above the target's, the artifact cannot run, and a stock `sqrtf` is enough
+to lift the ceiling — glibc version-marks its math symbols, so nothing in our code did this.
+
+**Tell 3 - a distro upgrade silently re-bases your artifact ceiling.** The Deck-routed build had lived in
+WSL Ubuntu for months; that distro is now Ubuntu 26.04 (glibc 2.43, gcc 15.2), while the Deck is
+SteamOS holo (glibc 2.41) and the last artifact that worked there maxed at `GLIBC_2.38`. The gate
+is now: build the Deck/Linux release artifact in **WSL Ubuntu-24.04** (glibc 2.39, gcc 13.3 -> max
+`GLIBC_2.38`), and bundle with `tools_pc/bundle-linux.sh` (it also fixes `RUNPATH=$ORIGIN`, which is
+what makes the bundled `libSDL2-2.0.so.0` resolvable - SteamOS ships no system SDL2).
+
+**Tell 4 - a platform gate has two halves.** D1134's lesson was the *compiler* half (a non-GCC build is
+required for any `#ifdef PORT` libc declaration or system-header change). D1135 adds the *loader* half:
+a Linux artifact must be produced on a toolchain whose glibc is at or below the target's.
+
+## D95. A capture sweep's frame count means nothing without the dump window's expectation, and a reused capture dir actively lies (D1135)
+
+Recorded 2026-10-23 (reading the previous session's partial macOS sweep).
+
+**Tell 1 - `frames=3` is the healthy value for a golden window.** `GE_PCDUMP 900-1500:300` produces
+exactly three frames; `tools_pc/level_sweep.sh` spells the rule out as
+`EXPECT_FRAMES = (end - start) / stride + 1`, and the committed golden sets are 21 levels x 3 stems
+x 3 platforms. A short frame count is only the D117/D134 "renders a few frames then dies" tell when
+it is **below** that expectation.
+
+**Tell 2 - clear the capture dir, or the count is a history accumulator.** A sweep that only
+`mkdir -p`s its per-level capture dir reports last week's frame count for a level that captured
+three frames today (the macOS `dam` run reported 1351 while its window produced 3), and a stale
+`crash.log` left in the dir reads as a crash that never happened. Fresh dir per level, and delete
+any copied crash log before the run.
+
+**Tell 3 - `[NOTE] frame N rendered` is not a completion line.** Those notes print on the harness's
+300-frame stride, so a run that quits correctly at frame 1502 shows `1500` as its last note; using
+`last rendered < quit frame` as a stall test mislabels a complete sweep as stalled. Completion
+evidence is the complete frame set **plus** the orderly `video: quit requested (GE_QUITFRAME)` line.

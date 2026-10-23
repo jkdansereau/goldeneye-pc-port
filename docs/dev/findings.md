@@ -1026,6 +1026,7 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D1132 | **D600's display-lock is dormant on a 120 Hz Windows panel and its runaway guard disables it for the session, naming the wrong cause** - the `D600: display-locked tick not converging; disabled` line that recurs in every clean Windows run was diagnosed (read-only lane + lead verification, no code touched). Census: guard fires in 184 of 213 long exact-path logs (lane) and 52 of 297 `run.log` files (lead), **0 of them with interpolation on** - the interp path never reaches the sensor (single call site `port/src/libultra.c:1678`, game-frame render only). On the box (3840x2160 @ 120 Hz, VSync 1, FpsCap 60) the swap returns **once per game frame** (~16.6 ms = every second vblank), so the lock samples its own actuator: two **identical** consecutive samples (`phase=1532 err=32 nudge=-4` at samples 301 and 601) are impossible for a vblank-anchored phase, which must move by `nudge - 0.667 us`/frame. **Panel aliasing ruled out arithmetically** (a one-vblank skip yields phase ~9832, not 14 803; observed jumps cluster at -2.7...-3.5 ms ~ 0.4 P). **Root cause found:** a second 60 Hz pacemaker - `videoApplyFpsCap` sets `target_fps = cap` on the exact path (`port/src/video.c:1234`), so fast3d's `sync_framerate_with_timer()` runs before every swap (`port/fast3d/gfx_sdl2.cpp:625`) with its own accumulator that re-anchors late and never back-fills; the comment at `gfx_sdl2.cpp:64` ("disabled to avoid double-pacing") is stale. Also: `g_tickLockSame` is sign-blind (a limit cycle counts as divergence) and the guard's 401 saturated samples disable the lock permanently; `g_nextTickUs` re-arms `= now + P` after any >16.6 ms overrun (:400). Verdict: **benign fallback for the player, real defect in the mechanism** - unlocked the tick runs 60.0024 Hz (+40 ppm, 2.4 ms/60 s, full phase sweep in ~6.9 min = D598's 7 min beat) with a measured median 60.0 presents/s over 72 900 frames, i.e. no Windows pathology the lock would have prevented; what the guard costs is up to 40 ms (2.4 frames) of tick slew during stage load. Fixes ranked with measurements M1-M4 in `scratch/out/d600-2026-10-23/D600-DIAG.md`; not applied in the release window (pacing code needs the A/B + by-eye). §D91 | **DIAGNOSED 2026-10-23**, nothing changed; fix timing is a maintainer decision |
 | D1133 | **D600's exact path now runs ONE pacemaker (the kernel tick), and its guard hardened: the fast3d frame limiter is declined where the tick paces, the runaway guard is sign-aware + measures sensor-follows-actuator before any verdict, and a trigger cooldowns/re-arms instead of killing the lock — but the lock still cannot converge on this 120 Hz box because its sensor is quantized to the vblank** - lead-authorised fix lane (fixes 3+2+7 of `## D1132`; fixes 1/6 deliberately NOT done). `port/src/video.c` `videoApplyFpsCap` now computes an ownership decision and exposes it as `portOwnsPresentationCadence()`; `port/fast3d/gfx_sdl2.cpp:gfx_sdl_swap_buffers_begin` runs `sync_framerate_with_timer()` only when `target_fps && !portOwnsPresentationCadence()`, and `target_fps` is set to 0 in the owned case so the effective value stays honest (§D91 Tell 3); the stale "disabled to avoid double-pacing" comment is replaced by the selection rule. **Pacer rule:** tick owns ⇔ VSync on ∧ ¬`GE_NOTICKLOCK` ∧ ¬`GE_DETERM` ∧ requested present rate == sim rate (`FpsCap` 0/Auto≤sim/`≥sim` with a slow display); the limiter stays for VSync off, `GE_NOTICKLOCK`/`GE_DETERM`, and any cap BELOW the sim rate (30..59 — it is the only thing that makes such a cap real, D186). Ownership is configuration-only (never the lock's runtime state) so a guard/cooldown flip cannot swap pacemakers mid-session. Guard (`port/src/libultra.c:portNoteSwapReturn`): `g_tickLockSame` is now same-sign-run-counted (a +100/-100 limit cycle resets), a verdict needs ≥300 consecutive same-sign saturated samples AND measured phase movement ≈ 0 while the nudges commanded ≥3 ms (drift/cmd accumulators), and a trigger drops to unlocked for 240 frames and re-arms once (only a second trigger leaves the tick free-running); the WARNING now prints phase window, sample count, drift vs commanded, and refresh×tick in refresh-periods/frame. Measurements on this box (120 Hz, Dam, no capture, shipped `9436f11d…` vs patched `20cae396…`; the two intermediate patch builds `8c21d4c7…`/`7d4fcc56…` differ from it only in comments/log wording): exact path `FpsCap 60` frame chain 14.0-15.5 ms → 0.9-1.6 ms steady, `run=` 12-14 ms → 0.3-0.9 ms, final interval 16.72/59.8 → 16.67 ms/60.0 fps, presents/s median 60.0 unchanged, mid-run >20 ms frames: 0 of 3 patched exact runs vs 1 of 1 shipped, and the stage-load frame (2-4) is 18-34 ms in every arm (shipped mid-run 32.70 ms @2176, shipped stage load 21.47 ms @2); `GE_NOTICKLOCK` arm unchanged (limiter still paces, `swap/pace` 3.15→2.92 ms); `VSync 0` arm unchanged (limiter paces, 60.0 fps, no D600 lines); `FpsCap 120` interpolation unchanged (120.0 presents/s, ~600 game frames/10 s). Still open: the patched exact path accepts only **598 of 2700** swap gaps into the ±10 % window (was ~1:1) and all 598 samples saturate with total phase drift −16 us — with the second pacemaker gone the sensor is still the chain's own vblank-snapped cadence, so ±100 us nudges cannot move it (D1132 fix 1, reference the measured vblank period, remains the real fix; §D92 Tell 2 records the dead-band). 3-region `-fsyntax-only` clean (ntsc/pal/jpn); no golden/pixel gate run (lead gates); Deck/Linux/macOS not exercised. §D92 | **LANDED 2026-10-23 after the lead gate** (port-layer pacing plumbing only; 21/21 golden sweep PASS at `-j 1` GPU-idle; ntsc+pal+jpn builds clean; macOS exempted via `#ifdef __APPLE__` pending the owed mac re-tests D1119/D1120/D971; measurements in `scratch/out/d600-fix-2026-10-23/`; see the lead gate addendum at the end of `## D1133`) |
 | D1134 | **the macOS arm64 build was broken at the tip by a Windows-only spelling of `size_t` in hand-rolled libc externs, and no gate we were running could see it** - the first macOS build attempted since 2026-10-16 (repo `~/ge007/repo`, tip `87faa093`) failed in `src/game/bgroomtrans.c`: `error: conflicting types for 'malloc'; have 'void *(long long unsigned int)'`, then six more in the same class: `port/src/rompatch.c:33` and `port/src/xblaprops.c:18` (`expected declaration specifiers ... before '__builtin_object_size'` - re-declaring `snprintf` against macOS's fortify macro), `port/src/modarchive.c:229/231` and `port/src/xblaarchive.c:297/304` (`implicit declaration of 'malloc'/'free'` under clang's `-Werror=implicit-function-declaration`, because `port/shim/stdlib.h` routes `<stdlib.h>` to the decomp's N64 stub in C TUs), `port/src/modvalidate.c:19` (conflicting `malloc`), `port/src/rommod.c:2853` (implicit `rmdir`). Cause: `extern void *malloc(unsigned long long size);` is exactly MinGW's `size_t`, so only the Windows build is silent; AppleClang's `size_t` is `unsigned long` and a mismatch against its builtin declaration is a hard error, while `-fpermissive` - what hides it on GNU - is gated to `CMAKE_C_COMPILER_ID STREQUAL "GNU"` in CMakeLists. Fix (declaration level only, no behavior change): the externs retyped with `size_t` in `src/game/bgroomtrans.c` (inside its `#ifdef PORT` block, N64 build untouched), `port/src/rompatch.c`, `port/src/xblaprops.c`, `port/src/modvalidate.c`, `port/src/modarchive.c`, `port/src/xblaarchive.c`, `port/src/rommod.c`; the re-declared `snprintf` dropped where `<stdio.h>` is already included; `#include <unistd.h>` added under non-Windows in `port/src/rommod.c` for `rmdir()`. Negative result recorded because it is the tempting fix: routing these C TUs through the generated `hoststdlib.h` (the C++ route) *re-creates* the collision the shim exists to prevent - host `lldiv_t`/`ldiv_t` then clash with the N64 stub's (`static declaration of 'strtod' follows non-static declaration`, `conflicting types for 'lldiv_t'`), which broke the Windows PAL and JPN builds during this investigation before being reverted. Lead gate on the fixed tree: ntsc + pal + jpn relink clean; 21/21 golden sweep PASS at `-j 1` GPU idle, values identical to the D1133 gate (dam 1.968125, bunker1 1.26625, streets 1.881875) -> the declarations are behavior-neutral. The macOS track had been unbuildable since the XBLA work merged (2026-10-18+). §D93 | **FIXED 2026-10-23** (Windows 3/3 + sweep re-run; macOS re-verification in flight) |
+| D1135 | **the macOS and Deck crash gates re-verify 21/21 at the clean tip, and the two boxes fail differently: the mac needed only a clean checkout, the Deck artifact needed an older-glibc toolchain (`undefined symbol: sqrtf, version GLIBC_2.43` on SteamOS glibc 2.41), the D1133 sole-pacemaker rule gets its first field sighting on the Deck, and the D600 tick lock fails to converge on every box measured — 60 Hz macOS included** - mac repo cleaned to `dde87ea4` (hand patch stashed, verified equivalent to the landed D1134 hunks), rebuilt, 21/21 crash gate OK (`aca02769…`); the previous session's `dam frames=1351` / `facility frames=3` reading was inverted — a golden dump window (`900-1500:300`) yields **exactly 3** frames, the 1351 was an uncleaned per-level capture dir holding 2026-10-08 frames, and every capture dir carried a stale 2026-10-07 `crash.log`; the stall tell is `frames < EXPECT_FRAMES` or no orderly `GE_QUITFRAME` quit, never a small count, and `frame N rendered` notes print on the 300-frame stride so they are not completion evidence. WSL Ubuntu 26.04 (glibc 2.43) produced an exe the Deck could not load; rebuilt in WSL Ubuntu-24.04 (glibc 2.39 → max `GLIBC_2.38`) → 21/21 Deck runs `exit=0`, clean quit, no crash log, tick 16 625-16 675 us. Deck as configured (`VSync 1`, `FpsCap -1`, 90 Hz panel) runs the interp path and so never exercises D1133; with `FpsCap 60` it prints `kernel VI tick is the sole pacer` for the first time off the Windows lab, `GE_NOTICKLOCK` answers `display-locked tick disabled`, and exact-path runs show 0 D583 SLOW frames vs 3-7 interpolated. macOS prints the guard verdict twice per level (`1.00 refresh periods per frame`, phase moved −281/+626 us against 30 000 us commanded) and disables the lock for the session on 21/21 levels — the D952-era "macOS is the certified-converged case" premise behind the `__APPLE__` exemption does not hold at this tip. §D94, §D95 | **LANDED 2026-10-23** (verification evidence; mac 21/21 + Deck 21/21 crash gates at `dde87ea4`. Owed: mac mod run for D971, Deck 1280×800 golden tooling, Deck/mac by-eye) |
 Phase 2 replaced the Phase-1 demo loop with the real `mainproc()` on real OS
 threads, compiled GE's real `src/sched.c`, and brought in PD's fast3d software
 RSP (`port/fast3d/`). The boot path now runs: ROM map → DRAM reserve → video
@@ -27126,3 +27127,88 @@ merged, and CI configures ntsc only. §D93 carries the tell and the gate change 
 **Lead gate on the fixed tree.** ntsc/pal/jpn relink clean; 21/21 sweep PASS at `-j 1`, GPU idle, values identical
 to the `## D1133` gate (dam 1.968125, bunker1 1.26625, streets 1.881875), i.e. behavior-neutral as intended. macOS
 build re-verification was in flight at commit time.
+
+## D1135: the macOS and Deck crash gates both re-verify 21/21 at the clean tip — and the two boxes disagree about *how to be broken*: the mac artifact needed only a checkout, the Deck artifact needed an older-glibc toolchain (`sqrtf@GLIBC_2.43`), the D1133 sole-pacemaker rule gets its first field sighting on the Deck, and the D600 tick lock fails to converge on **every** box measured, 60 Hz mac included — VERIFIED 2026-10-23
+
+**Why this lane existed.** The v0.7.0 tag is on hold until the mac and Deck halves of
+D1119/D1120/D971 are verified. Both were "in flight" at the 2026-10-23 session close; neither
+result was quotable as-is (the mac repo was `87faa093` + a working-tree patch; the Linux exe on
+disk was the stale Oct 5 binary).
+
+**1. The mac sweep's earlier "OK frames=3" was a healthy result, and the "1351 frames" was the bug.**
+The partial log the previous session left (`dam OK frames=1351`, then `facility`/`runway` at
+`frames=3`) read like the D117/D134 "renders a few frames then dies" pattern. It is the inverse:
+
+* `GE_PCDUMP 900-1500:300` produces **exactly three** frames — `tools_pc/level_sweep.sh` computes
+  `EXPECT_FRAMES = (end-start)/stride + 1`, and `tools_pc/verify.sh`'s golden windows are the same
+  spec (the committed golden sets are 21 levels × 3 stems × 3 platforms = 189 PNGs + 6 region
+  variants = 195). A complete run of a golden window therefore reports `frames=3`.
+* `dam`'s 1351 was an **accumulator**: `mac_sweep.sh` did `mkdir -p` on the per-level capture dir but
+  never cleared it, so `cap-dam/ppm` still held frames from 2026-10-08 runs. Same class for the
+  `crash.log` files sitting in every capture dir — all dated 2026-10-07, copied by an earlier sweep,
+  none produced by this one (the script only copies the repo-root `ge007.crash.log`).
+* The real stall tell is `frames < EXPECT_FRAMES`, or a complete frame set with **no** orderly
+  `video: quit requested (GE_QUITFRAME)` line. A per-level "last frame rendered" note is *not* a
+  completion signal: those `[NOTE] frame N rendered` lines are printed on the harness's 300-frame
+  stride, so the last note is 1500 while the run quit at 1502 — a first version of the corrected
+  sweep mislabelled all 21 levels STALLED by reading that note as progress.
+
+**2. macOS crash gate: 21/21 at the clean tip.** `~/ge007/repo` parked the hand patch as a stash
+(`git stash push -- port/src src/game`, verified byte-equivalent to `dde87ea4`'s D1134 hunks),
+fetched `87faa093..dde87ea4` from Forgejo, checked `dde87ea4` clean, rebuilt (`PATH` incl.
+`/opt/homebrew/bin`, `BUILD_DIR=build-mac`, `ROMID=ntsc-final`) → `ge007.aarch64` 3 590 368 B,
+md5 `aca02769955830db9ccba44253f8e7e2`. Sweep log `~/ge007/d1135-mac-sweep.txt` (branch `main`,
+tip `dde87ea4`, md5 and date stamped in the header), per-level golden windows/scripts/pinned seed,
+ini pinned the way `verify.sh` pins it (`640x480`, `[Video] DeckPresetApplied = 1`, `FpsCap 60`),
+fresh capture dir per level. **Re-classified verdict: 21/21 OK** — every level produced its full
+3-frame window, quit through `GE_QUITFRAME`, wrote no crash log. Read-back is real on macOS:
+`cap-dam/ppm/frame_001500.ppm` = 640×480, 305 058 non-clear px (99.30 %), even though each level
+logs one `dump_bound_fbo: glReadPixels err 0x506` line (the same "the dump readback complains but
+the frame is fine" family as D521's llvmpipe case, on a different driver).
+
+**3. The Deck artifact could not run at all, and the reason is the toolchain's glibc, not the code.**
+The first Linux build (WSL Ubuntu **26.04**, glibc **2.43**, gcc 15.2, `Release`, exe
+`2be088b4…`, bundled with `bundle-linux.sh`, `RUNPATH=$ORIGIN`) would not load at all: all 21 queued Deck jobs exited 1 immediately, and `ldd -r` on the Deck named it exactly —
+`undefined symbol: sqrtf, version GLIBC_2.43`. The Deck is **SteamOS holo with glibc 2.41**; the
+artifact that worked there before maxes at `GLIBC_2.38`. Rebuilt in WSL **Ubuntu-24.04** (glibc 2.39,
+gcc 13.3, reconfigured `-DCMAKE_BUILD_TYPE=Release`, exe `7e29042e…`, max requirement
+`GLIBC_2.38`) and bundled (`e1145b77…`) → every level runs. Build-time tell: `strings <exe> |
+grep -oE 'GLIBC_2\.[0-9]+' | sort -V | tail -1`; target-side tell: `ldd -r <exe>` (it names the
+symbol *and* the version, which `ldd` alone hides behind a "version not found" line). §D94.
+
+**4. Deck crash gate: 21/21, plus the first field sighting of the D1133 pacer rule.** Through
+`deckrunner` + `levelbench.sh` (jobs `130…150`, exe `e1145b77…`): 21/21 `exit=0`, 21/21 with the
+orderly `quit requested (GE_QUITFRAME)` line, no crash logs, tick 16 625…16 675 us per level.
+The Deck's ini as found is `VSync 1`, `FpsCap -1`, and its panel reports **90 Hz**, so the shipped
+configuration runs the *interpolation* path (`D578 interp start: target 90 Hz, refresh 90 Hz, swap
+interval 1, timer pacing`) — which never reaches the D600 sensor (D1132's census: the interp path
+has no call site) and therefore does **not** exercise D1133 at all. Setting `FpsCap 60` puts the
+Deck on the exact path and prints, for the first time outside the Windows lab:
+`video: pacing: kernel VI tick is the sole pacer (fast3d frame limiter off; effective cap 60 ==
+60 Hz sim, Video.FpsCap 60, VSync 1)`, with `GE_NOTICKLOCK=1` correctly answering
+`D600: display-locked tick disabled` (limiter stays). Exact-path Deck runs report **0 D583 SLOW
+frames** where the same levels report 3-7 on the interp path (45 s runs, `fight` script). The Deck
+ini was restored to `FpsCap -1` after the evidence runs.
+
+**5. The D600 lock fails to converge everywhere measured, including the box it was certified on.**
+21/21 macOS level logs end the same way: one guard verdict `lock off for 240 frames, then re-armed
+once`, then a second `lock disabled for the session (second trigger)`, each reading
+`refresh 60 Hz x tick 16666 us = 1.00 refresh periods per frame, swap interval 1` with the phase
+moving −281 us / +626 us while the nudges commanded 30 000 us — sensor-follows-actuator at 1:1
+refresh:tick, i.e. the same defect D1132 measured at 120 Hz, and the same shape as the Deck's
+`1.50 refresh periods per frame` (phase −660 us, two triggers, disabled for the session). macOS
+never printed `sole pacer` (0/21) because `portTickOwnsPresentationCadence()` returns 0 under
+`__APPLE__`, so this is the **pre-D1133** shape failing, not the new one. Consequence for the owed
+decision: the stated rationale for exempting macOS ("macOS is the certified-converged case",
+D952-era) is **not reproduced at this tip** — macOS today runs with the tick lock disabled for the
+session on every level, which is the benign fallback, so the flip question is really "can the VI
+tick pace alone on macOS", not "can the lock converge". Fix #1 (lock to a measured `k·V`) remains
+the open piece and now has three boxes' worth of evidence that it is the right one.
+
+**6. What stays owed.** D971 needs an arm64 mac *mod run* (the crash gate does not touch the mod
+loader). Deck pixel parity is still a tooling gap, not a result: the committed `deck` goldens are
+640×480 while Deck Game-Mode dumps are 1280×800 (`release_gate.sh` explicitly SKIPPEDs the deck
+pixel compare). Deck by-eye (D600 feel, DualSense) is the maintainer's. Tooling: `mac_sweep2.sh`
+(fresh capture dirs, expected-frame counts, tip/md5/date header, verify.sh's ini pin) duplicated
+`tools_pc/release_gate.sh`'s `mac HOST` half — the rules belong there, not in a fourth sweep script.
+§D94, §D95.
