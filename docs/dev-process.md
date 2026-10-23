@@ -119,6 +119,10 @@ brief.
 Lewis ran multiple git worktrees and found the real cost was
 *synchronisation*. For parallel investigation agents the same rule applies:
 
+- **At most one agent lane at a time** (see §9: the maintainer dispatch ceiling).
+  Partitioning still applies to that one lane, and it is what makes the *next*
+  lane safe to start: consolidate the lane's result into a clean tree before
+  dispatching its successor.
 - **Partition tracks by the files they will touch**, so patches never collide.
   A task that can't be cleanly file-partitioned shouldn't be parallelised.
 - Each agent reverts its own temporary probes before reporting, leaving only
@@ -348,6 +352,18 @@ should be able to resume without re-running anything.
 
 From the 2026-10-20 session (mod-setup-fuzz + netplay P0 lanes, both on the
 same local 27B backend):
+
+- **Dispatch ceiling: one subagent at a time, alongside the lead (maintainer
+  rule, 2026-10-23).** Never run more than one subagent plus yourself. No
+  multi-lane fan-out, no parallel review panels, no "launch four lanes and
+  consume at a barrier" workflow — a 4-lane dispatch on 2026-10-23 was stopped
+  by the maintainer mid-flight and the maintainer had to police it (`## D1127`).
+  Sequence the plan instead: dispatch one lane → integrate and re-verify its
+  result → commit → dispatch the next. If a harness workflow call is used at
+  all, it must carry `globalConcurrencyLimit: 1` **and**
+  `maxSubagentSpawnsPerRun: 1` so the ceiling is enforced by the harness and not
+  by my restraint. Parallel fan-out is allowed only when the maintainer asks for
+  it explicitly in the current request, and only for that request.
 
 - **A lane's throughput is bounded by the shared backend, not by its budget.**
   N lanes plus the orchestrator session all serialize on one inference

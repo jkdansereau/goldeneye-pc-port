@@ -1018,6 +1018,7 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D1124 | **`Game.QoLGrateClip` T2b census: the widened classes are pixel-null at the Dam gates, and the portal clip that really slides with the camera gates the translucent-surface class `RM_AA_ZB_XLU_SURF` (`om_l` low16 `0x49d8`) plus `RM_ZB_CLD_SURF` (`0x4b50`), which the decal-only gate excludes deliberately** - each key-ON capture is byte-identical to a key-OFF capture of the same run family (`panon` vs `panoff2` = 0 px; cross-family pairs = 2 290 609 px), so the key selects nothing; the gate's own sub-rect predicate has an unsigned `y - height` wrap that makes its vertical arms inert (standalone repro); the census now also names the draw under a clipped rect (`54x54 IA8 translucent quad, tris=2`, under the sliding `(0,0 333x480)` clip). Lead verification + the pull decision recorded at the entry tail | LANDED 2026-10-23 (probe-only, `GE_QOLGRATE=1`); verdict (b) acted on: option pulled |
 | D1125 | **Dam guard-tower window/doorway (QoL wave-1 item 2): the change is the game's own portal-descent admission test, not the port** - the drawn set is `dword_CODE_bss_8007FFA0[]` / `g_BgNumberOfRoomsDrawn`, written by `sub_GAME_7F0B39BC` (`bg.c:453`, `bg.c:504-510`); the tower-side rooms `r124`/`r125` are measured (`GE_D104`, three runs, identical logs) shrinking from 59 game-px of portal box (`D104 f=601 … r124(ld=2 28,10-87,109) r125(ld=2 85,86-87,107)`) to 3-4 px (`D104 f=1171 … r124(ld=2 1,10-4,120) r125(ld=2 1,94-4,118)`) and then leaving the set entirely (6 -> 4 rooms at `D104 f=1201`), while the `GE_QOLGRATE` census shows the portal-clipped `0x49d8` / `0x4b50` classes fall 106 -> 38 -> **absent** in the same window (and `0x2078` 559 -> 400): nothing is left submitted to un-clip. Reject site: the parent-portal empty-box return `bg.c:4436-4438` in `sub_GAME_7F0B7F84` (boxes from `sub_GAME_7F0B5864` `bg.c:1752`, intersected at `bg.c:4432-4433`); the second game-side gate is `bgRenderRoomPrimary`'s `model_bin_loaded` skip under the FP `g_RoomLoadBudget = 3` (`bg.c:3078`, `bg.c:1186`, `bgRoomsTickUnload` `bg.c:3050`). All interp/port-side suspects are inert or negative at `FpsCap = 60`; §A1 checked and not implicated. **No Rule-2 request is filed: §7 item 2 (proof of divergence) is unsatisfiable because the behaviour is faithful (also on 1964/GEPD)**, and an opt-in deviation inside `src/game` is a grant class §7 does not define - decision owed to the maintainer. Harness lesson recorded as porting-notes §D81 | DIAGNOSED 2026-10-23 (v0.7.0 fast-track T3); no fix applied, no probe edit landed |
 | D1126 | **The XBLA HD layer ships off: `Mod.XblaHd` default 1 → 0, both presets 0/0, no overlay row (G1)** - the gate is `cfgXblaHdOn()` and `xblaUnpackArchive` stats the player's archives *before* its cache-current check, so the old default made every start search for a `.7z`; default run logs the early-out, opt-in run logs the dump search; eep byte-identical off/on; no `data/xbla-cache`; faithful net symbols 0; dam PASS 0.40125 (recorded 2026-10-23, v0.7.0 fast-track T5/T6) |
+| D1127 | **Process finding: the lead dispatched four parallel lanes and the maintainer stopped them; the one-subagent ceiling is now a rule** - never more than one subagent plus the lead, workflow calls must carry globalConcurrencyLimit:1 + maxSubagentSpawnsPerRun:1, T4/T7/T8/T10 run serially (recorded 2026-10-23) |
 Phase 2 replaced the Phase-1 demo loop with the real `mainproc()` on real OS
 threads, compiled GE's real `src/sched.c`, and brought in PD's fast3d software
 RSP (`port/fast3d/`). The boot path now runs: ROM map → DRAM reserve → video
@@ -26422,3 +26423,43 @@ keyboard/UI behavior is proven by eye only).
 T5/T6). Confidence: **HIGH** for the default value, the ini route's survival, and the inertness of the
 default path; **MEDIUM** for the Deck side (not run) and for the with-a-dump cache proof (not run
 anywhere).
+
+## D1127: process finding — the lead dispatched four parallel lanes; the maintainer stopped them and set a one-subagent ceiling
+
+**Recorded 2026-10-23 (v0.7.0 fast-track).** Not a code finding. It exists so the next orchestrator session does not
+repeatedly spend agent time on a dispatch shape the maintainer has already rejected.
+
+**What happened.** After landing T3 (D1125) and G1 (D1126), the lead dispatched the remaining fast-track items as one
+async workflow with **four simultaneous children** (`t10-drafts` delegate, `t4-d585` worker, `t8-builds` worker,
+`t7-measure` worker; workflow run `eb781e4f-5f7e-402b-8223-ccb8f742952b`). The maintainer stopped all four mid-flight
+and set the rule: **never more than one subagent plus the lead.** An earlier attempt in the same turn had already been
+rejected by the harness for mixing structured single-child parameters with a workflow call, so the second attempt was
+made as a raw script file (`scratch/out/fasttrack-2026-10-23/t-lanes-2026-10-23.js`) — the launch itself succeeded, which
+is why the shape error was not caught mechanically.
+
+**Root cause (mine, not the harness's).** The fast-track plan lists T4-T10 as "lanes" and I read that as "parallel
+lanes", escalating from the single T3 partner lane without checking whether the escalation was authorised. Nothing in
+the repo stated a concurrency ceiling at the time, and the AGENTS.md orchestrator rules encouraged parallel review and
+file partitioning without bounding the fan-out. Cost: four half-spent child runs against a shared local backend, one
+partial PAL build (`build-pc-pal/` + `scratch/out/fasttrack-2026-10-23/T8-build-pal.log`, both gitignored, no tracked
+change), and the maintainer's attention spent policing the dispatch.
+
+**Fix landed with this entry.**
+- `AGENTS.md` — "Dispatch ceiling" paragraph at the head of the Orchestrator operating rules: one subagent at a time
+  alongside the lead; no multi-lane fan-out, no parallel review panels, no workflow that launches several children and
+  consumes them at a barrier; any workflow call must carry `globalConcurrencyLimit: 1` **and** `maxSubagentSpawnsPerRun: 1`
+  so the ceiling is enforced by the harness rather than by lead restraint; fan-out only when the maintainer asks for it
+  explicitly in the current request.
+- `docs/dev-process.md` §9 — the same rule as the first bullet of the dispatch loop, with the sequence pattern
+  (dispatch one lane → integrate and re-verify → commit → dispatch the next), plus §3 cross-referenced so the
+  file-partitioning rule no longer reads as an invitation to run tracks simultaneously.
+
+**Consequence for the plan.** T4 / T7 / T8 / T10 stay queued but run **serially**, one lane each, in dependency order
+(T8 build matrix → T7 measurement battery → T4 D585 brief → T10 wording drafts). The briefs are already written and
+file-partitioned in `scratch/out/fasttrack-2026-10-23/t-lanes-2026-10-23.js` and are reusable one lane at a time. The
+D585 lane takes **D1128** (this entry took D1127).
+
+**Status:** **RULE LANDED** (2026-10-23). Confidence: **HIGH** — the ceiling is now written where both harnesses read it
+at session start, and it is mechanically expressible in the tool call. What is *not* proven: that a future session will
+comply without the harness caps being passed; the next dispatch should show `globalConcurrencyLimit: 1` in its own call
+arguments as the checkable evidence.

@@ -170,6 +170,15 @@ Run `/linkcheck` for this sweep. Record new findings in `docs/dev/findings.md` �
 
 ## Orchestrator operating rules (all harnesses)
 
+**Dispatch ceiling (maintainer rule, 2026-10-23): one subagent at a time, alongside
+the lead.** Never run more than one subagent plus yourself — no multi-lane fan-out,
+no parallel review panels, no workflow that launches several children and consumes
+them at a barrier. Sequence the plan: dispatch one lane → integrate and re-verify →
+commit → dispatch the next. Any harness workflow call must carry
+`globalConcurrencyLimit: 1` and `maxSubagentSpawnsPerRun: 1`. Parallel fan-out only
+when the maintainer asks for it explicitly in the current request. Details in
+`docs/dev-process.md` §9; the breach this rule came from is `## D1127`.
+
 Applies to every orchestrator session — the local LLM driving via pi and
 Claude alike. The lead owns judgment, planning, and the verification gate.
 

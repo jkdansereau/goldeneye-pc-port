@@ -615,6 +615,7 @@ D1123,?,wsresetprobe: stage dispatch:,RECORDED 2026-10-23 (nothing changed; do n
 D1124,PARTIAL,Game.QoLGrateClip T2b census:,"LANDED 2026-10-23 (probe-only, GE_QOLGRATE=1); verdict (b) acted on:"
 D1125,PARTIAL,Dam guard-tower window/doorway (QoL wave-1 item 2):,"DIAGNOSED 2026-10-23 (v0.7.0 fast-track T3); no fix applied, no probe edit landed"
 D1126,?,The XBLA HD layer ships off:,
+D1127,?,Process finding: the lead dispatched four parallel lanes and the maintainer stopped them; the one-subagent ceiling is now a rule - never more than one subagent…,
 D607,OPEN,Address model unified into one header:,DONE 2026-10-07 (macos branch; Windows identity gate:
 D608,FIXED,D34 ANIM_DATA_x re-basing guard in assets/animationtable_data.h was __x86_64__-only:,"FIXED 2026-10-07 (macos branch; mechanical guard widening, arm64 link clean)"
 D609,FIXED,macOS arm64 SIGKILL at exec:,"FIXED 2026-10-07 (macos branch; probe-confirmed; arm64 keeps the 4 GiB pagezero, floor 11.0)"
