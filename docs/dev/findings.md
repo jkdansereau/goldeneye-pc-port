@@ -1016,6 +1016,7 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D1122 | **QoL wave 1 item 1: the framework (the D629/D979 convention, `Game.QoL*`) and `Game.QoLGrateClip` (a decal-mode-gated scissor widening) landed, then the OPTION WAS PULLED the same day on the D1124 census** - the widened classes (`RM_AA_ZB_OPA_DECAL` / `RM_AA_ZB_XLU_DECAL`) are submitted already full-view at Dam, so 25 146 widened batches changed no visible pixel, while the user-facing help string asserted the grates were un-cut. Framework docs and the census probe stay; the widening, the ini key, the F10 row and the user-guide claim are removed. Named lever: the carrier is `RM_AA_ZB_XLU_SURF`, and widening that family re-opens D578 / D583 overdraw | **SUPERSEDED 2026-10-23 (pulled; see `## D1124`)** - framework convention LANDED, grate item back to open |
 | D1123 | **`wsresetprobe: stage dispatch: queue depth 7, want >= 8 (6 GAME + 2 AUDIO watch rows)` is a stale expectation inside the probe, not a regression from adding a `Game.*` row** - the count is `watchSettingsQueueCount()` over `watchsettings.c`'s `keys[WATCH_SETTING_COUNT]`, which contains no `Game.*` key at all; every section still verifies `failures=0` and `GE_OPTIONTREEPROBE: PASS`. Confirm against a `HEAD` baseline before "fixing" it, and fix the threshold text as its own item | RECORDED 2026-10-23 (nothing changed; do not misattribute it) |
 | D1124 | **`Game.QoLGrateClip` T2b census: the widened classes are pixel-null at the Dam gates, and the portal clip that really slides with the camera gates the translucent-surface class `RM_AA_ZB_XLU_SURF` (`om_l` low16 `0x49d8`) plus `RM_ZB_CLD_SURF` (`0x4b50`), which the decal-only gate excludes deliberately** - each key-ON capture is byte-identical to a key-OFF capture of the same run family (`panon` vs `panoff2` = 0 px; cross-family pairs = 2 290 609 px), so the key selects nothing; the gate's own sub-rect predicate has an unsigned `y - height` wrap that makes its vertical arms inert (standalone repro); the census now also names the draw under a clipped rect (`54x54 IA8 translucent quad, tris=2`, under the sliding `(0,0 333x480)` clip). Lead verification + the pull decision recorded at the entry tail | LANDED 2026-10-23 (probe-only, `GE_QOLGRATE=1`); verdict (b) acted on: option pulled |
+| D1125 | **Dam guard-tower window/doorway (QoL wave-1 item 2): the change is the game's own portal-descent admission test, not the port** - the drawn set is `dword_CODE_bss_8007FFA0[]` / `g_BgNumberOfRoomsDrawn`, written by `sub_GAME_7F0B39BC` (`bg.c:453`, `bg.c:504-510`); the tower-side rooms `r124`/`r125` are measured (`GE_D104`, three runs, identical logs) shrinking from 59 game-px of portal box (`D104 f=601 … r124(ld=2 28,10-87,109) r125(ld=2 85,86-87,107)`) to 3-4 px (`D104 f=1171 … r124(ld=2 1,10-4,120) r125(ld=2 1,94-4,118)`) and then leaving the set entirely (6 -> 4 rooms at `D104 f=1201`), while the `GE_QOLGRATE` census shows the portal-clipped `0x49d8` / `0x4b50` classes fall 106 -> 38 -> **absent** in the same window (and `0x2078` 559 -> 400): nothing is left submitted to un-clip. Reject site: the parent-portal empty-box return `bg.c:4436-4438` in `sub_GAME_7F0B7F84` (boxes from `sub_GAME_7F0B5864` `bg.c:1752`, intersected at `bg.c:4432-4433`); the second game-side gate is `bgRenderRoomPrimary`'s `model_bin_loaded` skip under the FP `g_RoomLoadBudget = 3` (`bg.c:3078`, `bg.c:1186`, `bgRoomsTickUnload` `bg.c:3050`). All interp/port-side suspects are inert or negative at `FpsCap = 60`; §A1 checked and not implicated. **No Rule-2 request is filed: §7 item 2 (proof of divergence) is unsatisfiable because the behaviour is faithful (also on 1964/GEPD)**, and an opt-in deviation inside `src/game` is a grant class §7 does not define - decision owed to the maintainer. Harness lesson recorded as porting-notes §D81 | DIAGNOSED 2026-10-23 (v0.7.0 fast-track T3); no fix applied, no probe edit landed |
 Phase 2 replaced the Phase-1 demo loop with the real `mainproc()` on real OS
 threads, compiled GE's real `src/sched.c`, and brought in PD's fast3d software
 RSP (`port/fast3d/`). The boot path now runs: ROM map → DRAM reserve → video
@@ -26157,3 +26158,178 @@ by mode alone. Gates on the final tree: 3-region `-fsyntax-only` rc 0 for `gfx_p
 `optionsoverlay.c`; `./build-pc.sh ntsc-final` clean; `dam: PASS frames=3 worst_cell=0.338125` (and `0.40125`
 exactly on the other family); `GE_OPTIONTREEPROBE: PASS`, `GE_PRESETPROBE: PASS bad=0`, `wsresetprobe` six sections
 `failures=0` after the row and defaults-table entries were removed; `grep -ac QoLGrateClip` on the exe = 0.
+
+## D1125: Dam guard-tower window/doorway (QoL wave-1 item 2, T3 probe) — the change is the game's own portal-descent admission test in `src/game/bg.c`; there is no `port/fast3d` lever, and the Rule-2 request cannot be earned because the behaviour is faithful — RECORDED, nothing applied
+
+**Brief and scope.** Root cause only (`## D1120` item 2, `## D583` "Deck result": "the outside seen
+through a guard tower's window/doorway changes as its rooms leave/re-enter the drawn set", observed at Dam
+with every present exact, and confirmed faithful — also seen by the maintainer on 1964/GEPD). Allowed probe
+surface was `port/fast3d/gfx_pc.cpp`'s existing `GE_QOLGRATE=1` census; **no probe edit was needed and none
+was made** (`gfx_pc.cpp` is byte-unchanged; `git status` clean at `4fedcb64`). No `src/game` edit, no
+behaviour change, no commit.
+
+**Verdict up front.** The lever is **game-side**: `src/game/bg.c`'s portal-descent admission test decides
+whether the tower's outer rooms are in the drawn set at all, and when they are not, their display lists are
+**never submitted to the renderer** — so the port has no batch, rect or cull decision to change. The artefact
+is **not a bucket-(c) divergence**: it agrees with the N64 reference, so `docs/dev-process.md` §7 item 2
+(proof of divergence) cannot be satisfied and **no Rule-2 request is filed** (the request text is written
+below only to show *why* it fails its own test). Confidence: **high** on the mechanism and on "no port-side
+lever"; **medium** on which of the two portal-descent rejects is the one that fires (see Not proven).
+
+**Reproduction (pinned 60 Hz exact path; interpolation OFF, so nothing in the D578/D583 replay path is
+involved).** Recipe `scratch/out/fasttrack-2026-10-23/t3-probe/t3_run.sh` (the `probe_run2.sh` isolated-work-dir
+recipe — 640x480 defaults-only ini, `DeckPresetApplied = 1`, `FpsCap = 60`, pinned `GE_RSEED=0x0123456789abcdef`,
+canonical `tools_pc/golden/ge007.eep`, keeps `ppm/` + `run.log`) with `GE_D104=1` (the in-tree drawn-room census
+probe already living in `src/game/bg.c:609-660`) and `GE_QOLGRATE=1` (the retained D1122QOL census).
+Levels/stems: `-level_33` (Dam). Runs: `scratch/out/fasttrack-2026-10-23/t3-run-{sweep1,pan3,focusA,focusB}/`.
+Camera at frame 2000 (logged by `GE_SHOTFRAME=2000`): `video: screenshot -> screenshots/shot_000.png; stage 33
+room 135 GE_CAMVIEW="20167,60,16893,19479,-9,16171,0,135"` — Bond on the dam wall, room 135, the tower
+structure at the left of frame (`## D490` places its window prop, `PROPDEF_GLASS`/`PROP_WINDOW`, at
+`(16906, 445, 19472)`).
+
+**1. What actually changes (measured, three independent runs).** The drawn set is `dword_CODE_bss_8007FFA0[]`
+/ `g_BgNumberOfRoomsDrawn`, and it is logged per-room with its portal screen box (game 320x220 units, i.e.
+half the 640x480 window pixels):
+
+```
+D104 f=601  curRoom=135 roomsDrawn=6 budget=3 : r135(ld=2 1,10-319,230) r133(ld=2 1,10-204,230) r134(ld=2 135,10-204,203) r132(ld=2 1,10-164,230) r124(ld=2 28,10-87,109)  r125(ld=2 85,86-87,107)
+D104 f=1141 curRoom=135 roomsDrawn=6 budget=3 : r135(…) r133(1,10-133,230) r134(52,10-133,216) r132(1,10-107,230) r124(ld=2 1,10-9,120)   r125(ld=2 6,94-9,118)
+D104 f=1171 curRoom=135 roomsDrawn=6 budget=3 : r135(…) r133(1,10-130,230) r134(47,10-130,217) r132(1,10-104,230) r124(ld=2 1,10-4,120)   r125(ld=2 1,94-4,118)
+D104 f=1201 curRoom=135 roomsDrawn=4 budget=3 : r135(…) r133(1,10-127,230) r134(42,10-127,217) r132(1,10-100,230)                     [r124 and r125 gone]
+```
+
+verbatim and identical in `t3-run-focusA/run.log`, `t3-run-focusB/run.log` and `t3-run-pan3/run.log` (only a
+1-unit wobble in `r134`/`r132`'s x). So: as the view turns, the admitted rect of the tower-side rooms **r124**
+and **r125** shrinks — `r124` from 59 game-px wide (118 window px) to 3-4 game-px — and then the two rooms
+leave the drawn set entirely (6 → 4 rooms). Nothing else in the frame is re-decided at that moment.
+
+**2. The `D1122QOL` census delta (evidence shape (a)): the class that disappears is the translucent-surface
+carrier `RM_AA_ZB_XLU_SURF` (`om_l` low16 `0x49d8`), the same class `## D1124` named at the wall grates.**
+Per 100-frame print window (`t3-run-focusA/run.log`):
+
+```
+D1122QOL f=1000 clip_draws_total=15198 window_hist:  clipmode 0x2048 n=100  0x2078 n=559  0x4dd8 n=300  0x49d8 n=106  0x4b50 n=48
+D1122QOL f=1100 clip_draws_total=16075 window_hist:  clipmode 0x2048 n=100  0x2078 n=439  0x4dd8 n=300  0x49d8 n=38
+D1122QOL f=1200 clip_draws_total=16875 window_hist:  clipmode 0x2048 n=100  0x2078 n=400  0x4dd8 n=300            [0x49d8 and 0x4b50 absent]
+D1122QOL f=1300 clip_draws_total=17675 window_hist:  clipmode 0x2048 n=100  0x2078 n=400  0x4dd8 n=300            [still absent]
+```
+
+i.e. the portal-clipped `0x49d8`/`0x4b50` draws fall to zero and stay gone exactly across the frame where
+`r124`/`r125` leave the set, and the opaque room-surface class `0x2078` (`RM_AA_ZB_OPA_SURF`) loses 39-159
+clipped draws (559 → 439 → 400) — the tower rooms' own geometry. The census can no longer even *see* those
+classes after the drop, which is the point: **there is no clipped draw left to widen.**
+
+**3. The decision site (evidence shape (b)), named to the field.**
+- `bgDetermineVisibleRoomsImpl` (`src/game/bg.c:4996` under `#ifdef PORT`; the NTSC body of
+  `bgDetermineVisibleRooms`) clears `g_BgRoomInfo[i].room_rendered` / `.room_neighbor_to_rendered` /
+  `.room_loaded_mask` every tick (`bg.c:5028-5032`, the flags at `bg.c:5030-5032`), seeds the player's own room
+  through `sub_GAME_7F0B39BC(g_BgCurrentRoom, 0, &g_CurrentPlayer->screensize, 1)` (`bg.c:5082`) and queues
+  every portal incident to it (`bg.c:5084-5092`), then drains the queue (`bgProcessNextQueuedPortal`).
+- `sub_GAME_7F0B7F84` (portal descent, `src/game/bg.c:4318`) is where a room is admitted or refused: depth
+  caps `D_8004489C < depth` (`bg.c:4338`, `D_8004489C = 0xF` at `bg.c:2055`) and `depth >= 16`
+  (`bg.c:4343`); the portal-plane side test on the `PortalMetric` (`bg.c:4382`, `bg.c:4391`); the portal's
+  projected screen box from `sub_GAME_7F0B5864` (`bg.c:4408`, `bg.c:4427`; box builder `bg.c:1752`); the box is
+  then **intersected with the parent portal's box and the player's screensize** (`bgRectIntersect(&screenbox,
+  parentbox); bgRectIntersect(&screenbox, &g_CurrentPlayer->screensize);` `bg.c:4432-4433`); and the
+  **empty-intersection reject** — `if ((screenbox.max.x <= screenbox.min.x) || (screenbox.max.y <=
+  screenbox.min.y)) return;` (`bg.c:4436-4438`) — is the test the measured boxes run into as they shrink to
+  1-4 px. Only if it survives does `sub_GAME_7F0B39BC(otherroom, depth, &screenbox, …)` (`bg.c:4450`) run.
+- `sub_GAME_7F0B39BC` (`src/game/bg.c:453`) is the drawn-set writer: `g_BgRoomInfo[curroom].room_rendered =
+  '\x01'` (`bg.c:458`) and the record append/update in `dword_CODE_bss_8007FFA0[i] {roomid, unk1 (= portal
+  depth, the draw order), bbox, next}` with `g_BgNumberOfRoomsDrawn = i + 1` (`bg.c:504-510`).
+- The drawn list is the *only* thing that produces display lists: `sub_GAME_7F0B3C8C` (`src/game/bg.c:606`)
+  walks it sorted by `unk1` and calls `bgRenderRoomPrimary` / `bgRenderRoomSecondary`; `bgLevelRender` is
+  `bg.c:1393`. A second, independent game-side gate lives in `bgRenderRoomPrimary` (`src/game/bg.c:3078`): a
+  listed room is **skipped wholesale** when `g_BgRoomInfo[room].model_bin_loaded == 0` and no load budget is
+  left — the in-tree comment at `bg.c:3100-3110` states the consequence outright ("room is on the drawn list
+  but not rendered this frame … its scissor region shows whatever was behind it") — with the FP per-tick
+  budget `g_RoomLoadBudget = 3` (`bgRoomVisibilityRelated`, `bg.c:1186`; 200 for cutscene/MP cameras,
+  `bg.c:1194`) and the unload aging `bgRoomsTickUnload` `model_bin_loaded 1→4 → delete_room_data`
+  (`bg.c:3050`; `delete_room_data` `bg.c:2986`, clearing `model_bin_loaded` at `bg.c:3021`) forces a room to
+  re-queue for a load slot after it leaves the set. In these
+  three runs **no `D104 SKIP` line fired**, so in this window the admission test, not the load budget, is what
+  removed the tower rooms.
+
+**4. Port-side suspects checked and named (all negative).**
+- Interpolation-only code is inert on this path (`Video.FpsCap = 60`, D966): `gfx_interp_scissor`
+(`port/fast3d/gfx_pc.cpp:5367`), the portal replay `interpPortalScissor` (`port/src/interpportal.c:1495`), the
+"room just entered the drawn set -> draw nothing" rule (`gfx_pc.cpp:5383-5392`, whose own comment names the Dam
+guard towers), and the
+`D578 ROOMCHANGE` / `D583 ROOMSET` log sites (`gfx_pc.cpp:7695`, `gfx_pc.cpp:7901`) never fire at
+`INTERP_OFF` — so `## D583`'s Deck-fix items 3/4/6 are context, not the cause, exactly as the brief said.
+- `gfx_scissor_raw`'s D579 degenerate-box fallback (`gfx_pc.cpp:5647`) can only rescue a box that was
+  *submitted*; it never materialises a room.
+- `port/fast3d`'s frustum/cull state operates on primitives inside a submitted display list; the census above
+  shows the tower rooms stop producing clipped draws altogether at the transition, i.e. the game never emitted
+  their `gSPDisplayList` (a partial doorway is likewise unexpressible: the whole room is in or out).
+- `Video.DrawDistance` / `LodDistance` / `FovScale` left at defaults; the D466/D468 two-pass visibility code
+  (`bg.c:5178`) is therefore the authored pass only, and the drawn set reproduced identically across runs.
+- §A1 ABI/layout class checked and **not implicated**: every value in the trace (`room_rendered`,
+  `model_bin_loaded`, the portal `bbox` in the game's own 320x220 screen space, `g_BgNumberOfRoomsDrawn`) is a
+  live runtime field read under its own name; no ROM-serialized record is re-read on this path, and the one
+  raw-pointer pun in the descent (`D_800442FC[]`, the per-portal depth byte) already carries the D91 fix
+  (comment `bg.c:4361-4370`, write site `bg.c:4443`).
+
+**5. Rule-2 text, in the §7 shape — and why it is filed as NOT REQUESTABLE.**
+1. *File:line and behavior:* `src/game/bg.c:4436-4438` in `sub_GAME_7F0B7F84` (inputs from
+   `sub_GAME_7F0B5864` `bg.c:1752` and the parent-box intersection `bg.c:4432-4433`); the state it writes is
+   `g_BgRoomInfo[room].room_rendered` / `dword_CODE_bss_8007FFA0[]` / `g_BgNumberOfRoomsDrawn`. The change
+   that would stop the flicker: stop treating a near-empty parent∩portal intersection as "refuse the room"
+   (e.g. keep the parent box when the intersection is under N px), so the tower's outer rooms stay admitted.
+2. *Proof of divergence:* **cannot be produced.** `docs/ROADMAP.md` §2 (Dam row) and `## D583` "Deck result"
+   record the artefact as present in v0.5.0, present with every present exact, and **identical on 1964
+   (GEPD)**. §7 item 2 requires proof that byte-identical decomp code with verified-correct inputs disagrees
+   with real N64 behaviour; here it agrees. Every upstream and port-side suspect was checked (§4) and none was
+   found.
+3. *Why not `port/`:* shown in §2/§4 — there is no submitted draw to un-clip or un-cull; the only port-side way
+   to "fix" it is to draw a neighbour room's geometry where the game chose not to draw that room at all, which
+   is the D578 fourth-pass flicker ("everything flickered while walking") and the D583 "props/shadows through
+   walls at range" case the project already backed out of (see `## D1124`'s pull decision). It is not an
+   ABI/layout (§A1) case either, so that exception does not apply.
+4. *Proposed fix / precedent:* none proposed, none applied; no Perfect Dark precedent exists for changing the
+   portal-descent admission test (PD's port keeps the same walk).
+**Therefore no sign-off is requested and nothing was applied.** What *is* owed to the maintainer is a product
+decision, not a bug fix: whether an opt-in QoL deviation may deliberately deviate from faithful visibility
+culling inside `src/game/bg.c` — a `src/game` behaviour change with no divergence proof available, i.e. a grant
+class `docs/dev-process.md` §7 does not currently define (it authorises only divergence fixes). Naming that gap
+is part of this deliverable; deciding it is not mine.
+
+**6. Not proven / owed.**
+- **A family-controlled capture pair at the window: not achieved.** The scripted turn has to be `MDX<n>`
+  (mouse) — `SLEFT`/`SRIGHT` stick tokens do **not** turn the FP camera in a headless run at all (recorded as
+  new `docs/porting-notes.md` §D81) — and MDX-panned runs are **not byte-reproducible**: `t3-run-focusA` vs
+  `t3-run-focusB` (identical recipe, seed, ini, dump window, quit frame) differ on 41/41 stems by 182-193 k px
+  per frame (~60 %), while their `D104` room sets and portal boxes are **identical at every logged frame** — the
+  pose differs sub-unit, the game state does not. Intra-run temporal diffs in the tower band are ~94 % per 10
+  frames (camera motion dominates), so no pixel number isolates the artefact. Crops for a human eye-check:
+  `scratch/out/fasttrack-2026-10-23/t3-probe/tower-crops-focusA.png` (frames 1140-1240) and
+  `t3-probe/towerpair-focusA.png` (1100/1150/1170/1180/1190/1200, tower band). A next attempt should pin the
+  family per §D80 rule 3 (match a first-frame hash) rather than run another census round.
+- **That r124/r125 are "the guard tower" specifically**: inferred from their portal-derived rects sitting over
+  the tower structure in the captures, from `unk1` (= portal depth) ordering them behind r133/r134, and from the
+  Dam room table in `bg_dam_all_p` (124-136 are a contiguous cluster of small rooms along the wall structure,
+  via `tools_pc/bg_gdl_census.py`); not confirmed against a named asset.
+- **Which reject actually fires** (`bg.c:4436` empty intersection vs the `PortalMetric` side test at
+  `bg.c:4382`/`bg.c:4391`): the boxes are *seen shrinking to 1-4 px and then vanishing*, which is the box path's
+  signature; a probe printing `screenbox`/`metric` at the drop frame would settle it, and that probe would have
+  to live in `src/game` (out of bounds for this brief).
+- Whether the `model_bin_loaded` / 3-per-tick load budget adds further "nothing there" frames at the tower: no
+  `D104 SKIP` line fired in these windows; untested elsewhere in the level.
+
+**Confidence:** **high** — the artefact is the game's own portal-descent admission test shrinking the tower
+outer rooms' portal box to an empty intersection and dropping them from the drawn set (measured identically in
+three runs); **high** — no `port/fast3d` lever exists for it on the exact path (nothing is submitted to clip or
+cull); **high** — the Rule-2 divergence proof cannot be met, because the behaviour is faithful; **medium** —
+that the specific firing reject is `bg.c:4436` rather than the portal-plane side test.
+
+**Named next step (a decision owed, not code).** Close the guard-tower half of the Dam/QoL item as
+**diagnosed: faithful, game-side, no permissible lever in v0.7.0** (the lead edits the ROADMAP row; no new row
+proposed here). If the maintainer still wants the QoL deviation, decide the grant class first — a deliberate
+deviation from faithful game logic in `src/game`, with no divergence proof available, is not what
+`docs/dev-process.md` §7 authorises today — then scope it at `bg.c:4436-4438` behind the QoL key with a
+Deck-side overdraw check.
+
+**Status:** **DIAGNOSED / NO FIX APPLIED** (recorded 2026-10-23, v0.7.0 fast-track T3). Budget note: the brief
+allowed <=2 build->run->inspect cycles / ~45 min; no build was run and 5 headless runs were spent, partly on
+discovering that the scripted stick turn does not move the camera (over budget on both counts). Nothing in the
+tracked tree changed beyond these two doc appends; `port/fast3d/gfx_pc.cpp` is untouched.

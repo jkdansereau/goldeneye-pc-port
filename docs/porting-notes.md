@@ -2334,3 +2334,33 @@ choice, not the key; (3) a capture set that must gate a small visual change shou
 matching a first-frame hash against the committed golden family rather than accepting whatever the run landed in.
 Diagnostic tell: two identical recipes give you either 0 px or ~95 % per frame, never a small middle number — the
 distribution is bimodal, and any "small percentage" result means you averaged or paired across families.
+
+## D81. Headless camera turns need the mouse token, not the stick token — and a panned run is not byte-reproducible even when its game-state trace is (D1125)
+
+Two harness traps hit while diagnosing the Dam guard-tower artefact (`## D1125`), both about *how you prove a
+drawn-set change headlessly*:
+
+- **`GE_INPUTSCRIPT` stick-X tokens do not turn the first-person camera.** The recipe the grate work used
+  (`20:START;3000:SLEFT;4600:SNONE`, `FpsCap = 60`) was believed to be a camera pan; it is not. The tell was
+  cheap and unambiguous once looked for: the `GE_D104` per-room portal screen boxes in `src/game/bg.c` stayed
+  byte-identical every logged frame from `f=661` to `f=2401`, and the two runs that used it agreed byte-exactly
+  at shared stems. The tokens that *do* turn the view in a headless run are the scripted mouse deltas
+  `MDX<n>` / `MDY<n>` (`port/src/input.c`, the D337 sustained-scripted-mouse path that sets `mouseGrabbed`),
+  because the port's in-level aim is the D194 mouse-aim model. Before spending a run on "pan across the wall",
+  prove the turn happened (camera line via `GE_SHOTFRAME=n`, or any per-frame integer state that must move).
+- **A `MDX`-panned run is not byte-reproducible.** Two runs of a *fully identical* recipe (`-level_33`, pinned
+  `GE_RSEED`, same ini, same `GE_PCDUMP=1100-1300:5`, same `GE_QUITFRAME`) differed on **41/41** dumped stems by
+  182-193 k px per frame (~60 % of the frame, full-frame bbox) — yet their `D104` drawn-room lists and portal
+  boxes were **identical at every logged frame** (`f=1171 … r124(ld=2 1,10-4,120) r125(ld=2 1,94-4,118)`,
+  `f=1201 … 4 rooms`) and their census class histograms matched too. So the aim drifts at sub-unit precision
+  while the integer game state does not: the pose is the variable, not the simulation. Consequences: (1) any
+  pixel gate on a scripted turn window must establish an in-family control pair *first* (§D80 rule 1) or it is
+  measuring pose, not the thing under test; (2) for a visibility/culling question, prefer the **game-state
+  trace** (drawn-room list + per-room portal boxes via `GE_D104`, `GE_QOLGRATE` class histograms), which is
+  reproducible across runs and costs no captures; (3) an intra-run temporal diff on a turning camera is ~94 %
+  of pixels per 10 frames and cannot isolate a local change — compare a fixed crop against a static-camera
+  baseline, or hold the camera still and change the state some other way.
+
+Diagnostic tell: stick-token "pan" recipes give identical portal boxes; `MDX` runs give identical *logs* and
+unreproducible *pixels*. If a diagnosis needs both, split them: one run for the state trace, one pair for the
+pictures, and pin the picture pair's family by first-frame hash (§D80 rule 3).
