@@ -16,6 +16,7 @@
 extern "C" void videoRequestQuit(const char *why);   // port/src/video.c (D344)
 extern "C" void inputRequestRescan(void);   // port/src/input.c (D450)
 extern "C" void portPresentFocusChanged(int gained);   // port/src/libultra.c (D974)
+extern "C" int portOwnsPresentationCadence(void);   // port/src/video.c (D1133)
 
 static SDL_Window* wnd;
 static SDL_GLContext ctx;
@@ -59,10 +60,20 @@ static bool maximized_state;
 static bool is_running = true;
 static void (*on_fullscreen_changed_callback)(bool is_now_fullscreen);
 
-// GE port: frame pacing is owned by the cooperative thread kernel's vsync
-// tick (libultra.c posts one VI retrace per frame at the console rate), so
-// fast3d's internal busy-wait sync is disabled to avoid double-pacing. The
-// GL swap still honors display vsync (vsync_enabled below).
+// GE port: exactly one clock may pace a presented frame. Until ## D1132 this
+// comment claimed the kernel's vsync tick always owns pacing and fast3d's
+// busy-wait sync was therefore "disabled"; that was only true for the
+// interpolated path (videoApplyFpsCap sets target_fps = 0 there). On the exact
+// (FpsCap <= sim rate) path target_fps was the sim rate and BOTH accumulators
+// ran, free-running 1.5 us apart, with sync_framerate_with_timer()'s late
+// re-anchor (previous_time = t, no back-fill) feeding the D600 tick lock's own
+// nudges back into its sensor (docs/porting-notes.md §D91 Tell 3).
+// The selection is now explicit: portOwnsPresentationCadence() (port/src/video.c)
+// is true when the kernel tick is the sole pacer -- VSync on (the swap blocks on
+// a vblank) and the retrace tick is paced (not GE_NOTICKLOCK / GE_DETERM) and no
+// present rate below the sim rate was asked for. Where it is false the swap does
+// not block or the tick is deliberately unpaced, so this limiter is the only
+// per-frame pacer there is and it stays engaged.
 static int target_fps = 0;
 static uint64_t previous_time;
 static uint64_t qpc_freq;
@@ -622,7 +633,10 @@ static inline void sync_framerate_with_timer(void) {
 extern "C" void (*gfx_pre_swap_hook)(void) = NULL;
 
 static void gfx_sdl_swap_buffers_begin(void) {
-    if (target_fps) {
+    /* D1133: declined while the kernel tick paces (see the target_fps comment
+     * above); target_fps is also 0 in that case, so the effective value stays
+     * honest for diagnostics (§D91 Tell 3: read the effective value). */
+    if (target_fps && !portOwnsPresentationCadence()) {
         sync_framerate_with_timer();
     }
     if (gfx_pre_swap_hook) {

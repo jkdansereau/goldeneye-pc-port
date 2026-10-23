@@ -65,7 +65,7 @@ S4,Doors and guards flicker at 90 fps (not at 60),FIXED,fixed 2026-10-13 (D954);
 S4,"Objects move at 60 Hz steps at 90 fps (props, doors, guards)",FIXED,"fixed 2026-10-13 (D955 + sky pass); maintainer Deck-confirmed (guards, doors); first-person weapon not blended yet",D955
 S4,Crash at Surface 1 -> Bunker 1 at 90+ fps,FIXED,fixed 2026-10-14 (D956); maintainer Deck-confirmed,D956
 S4,Windows display scaling: the game is not DPI-aware on scaled displays,FIXED,fixed 2026-10-10 (D626); maintainer by-eye on a scaled display owed,D626
-S4,Windows 120 Hz: the D600 display-lock is dormant and its guard misnames the cause,OTHER,**diagnosed 2026-10-23; deliberately NOT fixed in the v0.7.0 window (D1132)**,"D600, D598, D578, D974, P17, §D91"
+S4,Windows 120 Hz: the D600 display-lock is dormant on refresh-multiple panels,OTHER,**partially fixed 2026-10-23 (D1133 landed): single pacemaker + guard hardening; the lock still cannot converge at 120 Hz - fix #1 (lock to a measured `k·V`) owed; macOS exempted pending verification**,"D600, D598, D578, D974, D952, P17, §D91, §D92"
 S5,Log file (next release),OTHER,done (v0.6.0),maintainer 2026-10-06; D576
 S5,F10 / PC Options menu: PD-style dialog refactor + watch-consolidation review,VERIFY,verify,"D504-D512, `MENU-PD-ALIGNMENT-PLAN.md` (maintainer's local notes)"
 S5,Defaults/presets consolidation: one `Display mode` switch,VERIFY,verify,"D504, D440, `MENU-PD-ALIGNMENT-PLAN.md` §5 (local notes)"

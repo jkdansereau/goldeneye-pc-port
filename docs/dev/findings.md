@@ -1024,6 +1024,7 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D1130 | **The audio drop counter's `% 128` tell is removed: every dropout count this repo ever quoted understated the loss** - `port/src/audio.c` reported queue overflow only on `dropCount++ % 128 == 0` (a 4-block loss printed one `#1`; a 1 921-block storm printed 15 lines). Now the first 8 are logged individually (the D204/F4 oversize-guard idiom) then one per 128, and the printed number is always the true 1-based running count; the `SDL_QueueAudio` path, the queue-limit test and the discard rule are untouched. Proof (`3dc58c6e…` faithful exe, Dam): a storm run gives `#1…#8` then `#129`/`#257` while the health windows report `drop=1126` then `drop=1557`; a wall-clock control gives one `#1` line with `drop=1`, `rt=0.997`; 3-region `-fsyntax-only` clean via the new `tools_pc/syntax_regions.py`; dam gates PASS ntsc 0.02 / pal 1.0225 / jpn 0.0 on the rebuilt artifacts; leakage gate re-run clean. §D89 records the `build-pc.sh <region>` `BUILD_DIR` hazard hit while rebuilding those artifacts. Harness trap found on the way: **`GE_DETERM` is presence-based** (`port/src/libultra.c:429`), so `GE_DETERM=0` is ON and a control arm must `env -u GE_DETERM` (recorded in §D85). Does not fix the level-start loss and does not instrument underruns | **LANDED 2026-10-23** (observability only) |
 | D1131 | **v0.7.0 RC matrix re-certified at the release-candidate tip: 21/21 reproduces on binaries actually built from `91966b71`, and the one sweep REGRESSION reran at baseline (harness class, not code)** - the §7 debt "rebuild the whole matrix at the release commit" is closed for Windows faithful: faithful ntsc `9436f11d…` / pal `1326445d…` / jpn `f035567e…`, each 302/302 with 0 `error:` and each *stamping `91966b71` in its own runtime banner* (configure-time `VERSION_HASH` refreshed because `build-pc.sh` re-runs cmake); leakage gate PASS on all three (0 net/enet strings + 0 `nm` symbols + 0 compile units) with the G1 default-off proof (1 `xbla: experimental importer off` line); `verify.sh sweep -j 1` **21/21 PASS** vs the `91e6d6a5`/`a110d2b2` baseline — 12 bit-identical, 8 improved (cuba 4.055→0.04, train 0.584→0.164), 1 coarse-metric drift (`streets` `worst_cell` 2.25→6.48, still PASS; paired rerun 1.88, gated per-pixel fraction in band every time); region Dam goldens re-gated PASS (ntsc 0.40125 / pal 0.53625 / jpn 0.7875, nothing re-baselined) and both region artifacts PASS the selftest smoke (`rc=0`, option tree, preset probe `bad=0`, six wsresetprobe sections, 0 `[ERROR]`). **Harness finding:** the lane's own sweep row read `dam: REGRESSION … 5.523 %, maxchan=207` two minutes after the same binary passed Dam at 0.40125, and the lead's rerun reproduced 0.40125 — a subagent on the local inference backend generates tokens *while its own game run is in flight*, i.e. the contention the golden gate exists to avoid (D966/§D84 class); and `worst_cell` is `framediff.py`'s coarse diagnostic, not the gated quantity. The lane's runner then died (stale-run reconciliation) and only the incremental-report rule saved it: G1-G3 survived with verdict lines, the lead supplied G4/G5. §D90 | **LANDED 2026-10-23** (gate evidence + docs; no port/game code changed). Owed: online rebuild (D-1: dev/CI line), Linux artifact + parity, Deck 1280×800 golden tooling, macOS `D971`/`D957`, one paired JPN repeat capture |
 | D1132 | **D600's display-lock is dormant on a 120 Hz Windows panel and its runaway guard disables it for the session, naming the wrong cause** - the `D600: display-locked tick not converging; disabled` line that recurs in every clean Windows run was diagnosed (read-only lane + lead verification, no code touched). Census: guard fires in 184 of 213 long exact-path logs (lane) and 52 of 297 `run.log` files (lead), **0 of them with interpolation on** - the interp path never reaches the sensor (single call site `port/src/libultra.c:1678`, game-frame render only). On the box (3840x2160 @ 120 Hz, VSync 1, FpsCap 60) the swap returns **once per game frame** (~16.6 ms = every second vblank), so the lock samples its own actuator: two **identical** consecutive samples (`phase=1532 err=32 nudge=-4` at samples 301 and 601) are impossible for a vblank-anchored phase, which must move by `nudge - 0.667 us`/frame. **Panel aliasing ruled out arithmetically** (a one-vblank skip yields phase ~9832, not 14 803; observed jumps cluster at -2.7...-3.5 ms ~ 0.4 P). **Root cause found:** a second 60 Hz pacemaker - `videoApplyFpsCap` sets `target_fps = cap` on the exact path (`port/src/video.c:1234`), so fast3d's `sync_framerate_with_timer()` runs before every swap (`port/fast3d/gfx_sdl2.cpp:625`) with its own accumulator that re-anchors late and never back-fills; the comment at `gfx_sdl2.cpp:64` ("disabled to avoid double-pacing") is stale. Also: `g_tickLockSame` is sign-blind (a limit cycle counts as divergence) and the guard's 401 saturated samples disable the lock permanently; `g_nextTickUs` re-arms `= now + P` after any >16.6 ms overrun (:400). Verdict: **benign fallback for the player, real defect in the mechanism** - unlocked the tick runs 60.0024 Hz (+40 ppm, 2.4 ms/60 s, full phase sweep in ~6.9 min = D598's 7 min beat) with a measured median 60.0 presents/s over 72 900 frames, i.e. no Windows pathology the lock would have prevented; what the guard costs is up to 40 ms (2.4 frames) of tick slew during stage load. Fixes ranked with measurements M1-M4 in `scratch/out/d600-2026-10-23/D600-DIAG.md`; not applied in the release window (pacing code needs the A/B + by-eye). §D91 | **DIAGNOSED 2026-10-23**, nothing changed; fix timing is a maintainer decision |
+| D1133 | **D600's exact path now runs ONE pacemaker (the kernel tick), and its guard hardened: the fast3d frame limiter is declined where the tick paces, the runaway guard is sign-aware + measures sensor-follows-actuator before any verdict, and a trigger cooldowns/re-arms instead of killing the lock — but the lock still cannot converge on this 120 Hz box because its sensor is quantized to the vblank** - lead-authorised fix lane (fixes 3+2+7 of `## D1132`; fixes 1/6 deliberately NOT done). `port/src/video.c` `videoApplyFpsCap` now computes an ownership decision and exposes it as `portOwnsPresentationCadence()`; `port/fast3d/gfx_sdl2.cpp:gfx_sdl_swap_buffers_begin` runs `sync_framerate_with_timer()` only when `target_fps && !portOwnsPresentationCadence()`, and `target_fps` is set to 0 in the owned case so the effective value stays honest (§D91 Tell 3); the stale "disabled to avoid double-pacing" comment is replaced by the selection rule. **Pacer rule:** tick owns ⇔ VSync on ∧ ¬`GE_NOTICKLOCK` ∧ ¬`GE_DETERM` ∧ requested present rate == sim rate (`FpsCap` 0/Auto≤sim/`≥sim` with a slow display); the limiter stays for VSync off, `GE_NOTICKLOCK`/`GE_DETERM`, and any cap BELOW the sim rate (30..59 — it is the only thing that makes such a cap real, D186). Ownership is configuration-only (never the lock's runtime state) so a guard/cooldown flip cannot swap pacemakers mid-session. Guard (`port/src/libultra.c:portNoteSwapReturn`): `g_tickLockSame` is now same-sign-run-counted (a +100/-100 limit cycle resets), a verdict needs ≥300 consecutive same-sign saturated samples AND measured phase movement ≈ 0 while the nudges commanded ≥3 ms (drift/cmd accumulators), and a trigger drops to unlocked for 240 frames and re-arms once (only a second trigger leaves the tick free-running); the WARNING now prints phase window, sample count, drift vs commanded, and refresh×tick in refresh-periods/frame. Measurements on this box (120 Hz, Dam, no capture, shipped `9436f11d…` vs patched `20cae396…`; the two intermediate patch builds `8c21d4c7…`/`7d4fcc56…` differ from it only in comments/log wording): exact path `FpsCap 60` frame chain 14.0-15.5 ms → 0.9-1.6 ms steady, `run=` 12-14 ms → 0.3-0.9 ms, final interval 16.72/59.8 → 16.67 ms/60.0 fps, presents/s median 60.0 unchanged, mid-run >20 ms frames: 0 of 3 patched exact runs vs 1 of 1 shipped, and the stage-load frame (2-4) is 18-34 ms in every arm (shipped mid-run 32.70 ms @2176, shipped stage load 21.47 ms @2); `GE_NOTICKLOCK` arm unchanged (limiter still paces, `swap/pace` 3.15→2.92 ms); `VSync 0` arm unchanged (limiter paces, 60.0 fps, no D600 lines); `FpsCap 120` interpolation unchanged (120.0 presents/s, ~600 game frames/10 s). Still open: the patched exact path accepts only **598 of 2700** swap gaps into the ±10 % window (was ~1:1) and all 598 samples saturate with total phase drift −16 us — with the second pacemaker gone the sensor is still the chain's own vblank-snapped cadence, so ±100 us nudges cannot move it (D1132 fix 1, reference the measured vblank period, remains the real fix; §D92 Tell 2 records the dead-band). 3-region `-fsyntax-only` clean (ntsc/pal/jpn); no golden/pixel gate run (lead gates); Deck/Linux/macOS not exercised. §D92 | **LANDED 2026-10-23 after the lead gate** (port-layer pacing plumbing only; 21/21 golden sweep PASS at `-j 1` GPU-idle; ntsc+pal+jpn builds clean; macOS exempted via `#ifdef __APPLE__` pending the owed mac re-tests D1119/D1120/D971; measurements in `scratch/out/d600-fix-2026-10-23/`; see the lead gate addendum at the end of `## D1133`) |
 Phase 2 replaced the Phase-1 demo loop with the real `mainproc()` on real OS
 threads, compiled GE's real `src/sched.c`, and brought in PD's fast3d software
 RSP (`port/fast3d/`). The boot path now runs: ROM map → DRAM reserve → video
@@ -26958,3 +26959,125 @@ N consecutive in-window samples; keep **one** pacemaker on the exact path (eithe
 `target_fps` when the kernel tick paces, or make the limiter the master and back-fill); exempt the
 stage-load/capture window; re-arm after a cooldown instead of disabling permanently; special-case
 refresh-multiple-of-sim-rate displays; and make the log line name the actual condition. **Decision owed:** in-cycle (needs the M1 no-capture 60 s Dam run vs the M2 `GE_NOTICKLOCK` A/B, plus a maintainer by-eye pass) or recorded and scheduled after the tag. Pacing code is not touched during the release window without that evidence.
+
+## D1133: D600's exact path now runs ONE pacemaker and its guard is sign-aware, cooldown-based and self-measuring — and the measurement shows the lock still cannot converge on a 120 Hz panel because its sensor is quantized to the vblank — APPLIED + LEAD-GATED 2026-10-23
+
+Applied fix lane (2026-10-23, worker lane, `main` @ `a356c473`, MSYS2, RTX 5090 @ 3840x2160 **120 Hz**),
+implementing the lead's authorised subset of `## D1132`'s ranked fixes — **#3** (single pacemaker on the
+exact path), **#2** (guard hardening) and **#7** (the log line names the measured condition). Deliberately
+**not** done, as instructed: **#1** (re-reference the phase to a measured vblank period) and **#6** (tighten
+the acceptance window for refresh-multiple displays) — both are re-architectures of the lock, not plumbing.
+No `src/game/**` touched; no golden gate, no `verify.sh`, no long soak (the lead runs the pixel gate).
+Artifacts: `scratch/out/d600-fix-2026-10-23/` (`base-*` = shipped exe, `final-*` = patched exe, each dir a
+named `run.log`), `REPORT.md`.
+
+**What changed.**
+
+1. **Single pacemaker (`port/src/video.c` + `port/fast3d/gfx_sdl2.cpp`).** `videoApplyFpsCap` decides
+   cadence ownership and publishes it as `portOwnsPresentationCadence()` (cached, recomputed on each
+   `videoStartFrame`'s config apply so a live VSync/FpsCap edit re-selects); `videoApplyFpsCap` also *sets*
+   `target_fps = 0` when the port owns cadence, so `gfx_sdl_get_target_fps()` reports the effective value
+   (§D91 Tell 3), and `gfx_sdl_swap_buffers_begin` now gates the wait:
+   `if (target_fps && !portOwnsPresentationCadence()) sync_framerate_with_timer();`. The stale comment at
+   `gfx_sdl2.cpp:60-65` ("disabled to avoid double-pacing") is replaced by the actual selection rule.
+   **Selection rule (what picks which pacer):** the kernel VI tick is the sole pacer ⇔ `VSync 1` (the swap
+   blocks on a vblank, so no helper pacer is needed) ∧ the tick is not deliberately unpaced
+   (`¬GE_NOTICKLOCK`, `¬GE_DETERM`, asked via `portTickOwnsPresentationCadence()` in `libultra.c`) ∧ the
+   requested present rate equals the sim rate (`FpsCap = 0`, or Auto/`≥ sim` where interpolation had nothing
+   to gain). fast3d's limiter **stays** when: VSync is off (Deck/gamescope fresh ini, `VSync 0`), or
+   `GE_NOTICKLOCK`/`GE_DETERM`, or a cap **below** the sim rate (30..59 — the limiter is the only thing that
+   makes such a cap real, D186) — i.e. exactly the configs where it is genuinely the only per-frame pacer.
+   Interpolation on is unchanged (it already set `target_fps = 0`).
+   Ownership is **configuration-only on purpose**: it does not read `g_tickLockMode`, so a guard trigger or
+   cooldown can never swap the pacemaker mid-session (fast3d's `previous_time` would resume stale).
+2. **Guard hardening (`port/src/libultra.c:portNoteSwapReturn`).** `g_tickLockSame` counts a run of
+   **same-sign** saturated nudges (a `+100/-100` limit cycle — which is what the corpus actually showed —
+   resets the window instead of counting as divergence). A verdict additionally requires the lock to be
+   *measurably* self-referential: the function now accumulates, per accepted sample, the wrapped phase step
+   (`g_tickLockDriftUs`) and the nudge sum it commanded (`g_tickLockCmdUs`) over the current window, and only
+   triggers when `|drift| ≤ 2000 us` while `|cmd| ≥ 3000 us` after ≥ `D600_VERIFY_SAMPLES` (300) samples.
+   A saturated-but-moving window logs "not self-referential, continuing" and re-opens the window instead of
+   triggering. A trigger no longer disables the lock for the session: mode `-2` = unlocked for
+   `D600_COOLDOWN_FRAMES` (240) then **re-arm once**; only a second trigger (`D600_MAX_TRIGGERS` 2) leaves
+   the tick free-running. The WARNING line prints the measured condition — accepted-sample count, phase
+   window (min..max), measured drift vs commanded, saturation bound, `refresh × tick` expressed in refresh
+   periods per frame, and the live swap interval — instead of asserting "swap may not block on vblank".
+   Added `GE_TICKLOCK=<n>` (per-accepted-sample pacing trace, n-line cap, same shape as `GE_INTERPLOG`) so
+   the sensor/actuator question is answerable from a run log rather than by arithmetic on 300-frame-spaced
+   samples.
+
+**Measurements (Dam `-level_33`, no `GE_PCDUMP`, GPU idle apart from the resident inference backend;
+shipped exe md5 `9436f11d1ba286935e6698b798e3fdc4` → patched `20cae396b6c5a70882e95242d32633ae`; the
+intermediate patch builds `8c21d4c724615fd3f7aa6c2e5e804176` / `7d4fcc56852f8488cb1bb421a0ba5388` differ
+from the final one only in comments and log wording).**
+
+| arm | accepted samples | phase drift vs commanded | guard | presents/s med (min-max) | worst frame interval | steady frame chain |
+|---|---|---|---|---|---|---|
+| `FpsCap 60 VSync 1`, shipped | ~2700 (1:1 with frames) | −1885 us over 2400 samples (≈ −235/sample; samples 301…2101 nearly identical) | fires once, blames vblank | 60.0 (59.6–61.0) | 32.70 ms @2176, 21.47 ms @2 | 14.0–15.5 ms (`run=` 12–14 ms) |
+| `FpsCap 60 VSync 1`, patched | **598 of 2700** (22 %; the gap distribution left the ±10 % window most of the time) | two 300-sample windows: +167 us and −171 us drift vs 30 000 us commanded | fires twice → cooldown → re-arm → permanent, with numbers | 60.0 (59.6–61.5) | **18.67 ms max; no window >20 ms** | **0.9–1.6 ms** (`run=` 0.3–0.9 ms) |
+| `GE_NOTICKLOCK=1`, shipped | — (lock off) | — | — | 60.0 (60.0–60.8) | 33.95 ms @4 | 3–4 ms, `swap/pace` 3.15 ms |
+| `GE_NOTICKLOCK=1`, patched | — | — | — | 60.0 (60.0–60.8) | 32.21 ms @4 | 1.9–3.6 ms, `swap/pace` 2.92 ms |
+| `VSync 0 FpsCap 60`, patched | 0 D600 lines (dormant by design) | — | — | 60.0 (59.9–60.8) | 18.30 ms | limiter paces: `swap/pace` 3.31 ms |
+| `FpsCap 120` (interp), shipped / patched | 0 D600 lines both | — | 0 both | 120.0 both | — | ~600 game frames per 10 s both, vblank 8200–8341 us |
+
+Panel ground truth (M4, both binaries): `vblank period 8200-8341 us`, 120.0 presents/s, 590-602 game frames
+per 10 s window — the panel is nominal 120 Hz; the slips are ours.
+
+**What the patched exact path proves.** Removing the second pacemaker is a real, measurable improvement in
+its own right: the game frame's chain cost collapses from 14-15 ms (which was mostly fast3d's busy-wait,
+counted inside the frame) to 1-1.6 ms, the interval lands on 16.67 ms / 60.0 fps instead of 16.72 / 59.8,
+and this run produced no >20 ms frame window at all. **It does not by itself make the lock converge:** with
+one pacemaker left, all 598 accepted samples still saturate at `+100 us` and the phase moves ~0 us — the
+swap return is quantized to the 8333 us vblank grid while the frame chain has ~8 ms of slack inside each
+2-vblank cell, so a ±100 us actuator cannot change which vblank the swap returns from. The sensor's
+response dead-band is the refresh period, not the tick period; D1132 fix **#1** (lock to a measured `k·V`)
+is the fix that would actually close this loop, and it was out of scope here. Note also that the accepted
+gap rate fell from ~1:1 to 22 % — the ±10 %-of-`P` window is the wrong instrument on a refresh-multiple
+panel (§D92 Tell 3).
+
+**Honest negatives (re-run at the final exe `20cae396b6c5a70882e95242d32633ae`, `final2-*` logs).** The
+stage-load hitch is **not** fixed and is not attributable to either pacemaker: Dam's frames 2-4 measure
+21.47 ms (shipped, exact), 33.95 ms (shipped, `GE_NOTICKLOCK`), 33.58 ms and 18.14 ms (patched, exact, two
+runs) and 28.23/32.21 ms (patched, `GE_NOTICKLOCK`) — run-variable in every arm, so D1132's quoted
+"35 ms → 40 ms → 16.9 ms" slew sequence did **not** reproduce on this instrument and cannot be claimed to
+have shrunk; what did change is the preamble bound (300 saturated samples × 100 us ≈ 30 ms of tick slew
+instead of 401 × 100 = 40 ms, then 240 unlocked frames). The **mid-run** hitch that the shipped exact path
+did show (32.70 ms at frame 2176, immediately after its guard trigger) appeared in 0 of 3 patched exact runs
+— suggestive at n=3, not a proven improvement. The guard still fires on this box (2 triggers/session, ending
+lock-disabled-for-session): it now fires *because the measured condition is true*, which is the honest
+outcome of fixing plumbing only — the lock itself remains unusable at 120 Hz until fix #1 is done.
+
+**Lead gate addendum (2026-10-23, the lead's own runs).**
+
+- **Builds.** `build-pc.sh ntsc-final` / `pal-final` / `jpn-final` all clean; exes
+  `build-pc/ge007.x86_64.exe` `6a3b221f…`, `build-pc-pal/ge007.pal.x86_64.exe` `18 079 036 B`,
+  `build-pc-jpn/ge007.jpn.x86_64.exe` `17 967 040 B`; fresh-binary tell = the three new D1133 strings
+  (`tick lock re-armed`, `kernel VI tick is the sole pacer`, `GE_TICKLOCK`) present in **all three**
+  (md5s differ from the lane's `20cae396…` because of the macOS exemption below).
+- **Lead change to the lane's patch:** `portTickOwnsPresentationCadence()` now returns 0 under
+  `#ifdef __APPLE__`, i.e. **macOS keeps the pre-D1133 shape** (limiter engaged, cap = sim rate) until the
+  single-pacemaker path is verified there. macOS is the one platform where the D600 lock was certified
+  converged, and its swap interval is driven through CGL because SDL3's Cocoa GL vsync is unreliable
+  (D952) - so there the limiter may be load-bearing in ways a Windows box cannot test. Flip it when the owed
+  mac re-tests (D1119, D1120, D971) plus a macOS Dam pacing run say the VI tick can pace alone. Linux with
+  `VSync 1` does take the new path and is unverified here; the Deck's fresh ini is `VSync 0`, so the Deck is
+  unchanged *by design* (limiter stays).
+- **Pixel gate.** 21/21 PASS at `-j 1` with the GPU idle (`scratch/out/d600-gate-2026-10-23/sweep-d1133.json`,
+  exe `6a3b221f…`). **Dam moved reproducibly**: `worst_cell` 0.40125 (the D1131 baseline) to **1.968125** in
+  the sweep *and* in a paired single-level rerun; the gated per-pixel fraction stays in band, and the shift
+  is what single-pacemaker pacing predicts - the `1500-1700:100` window now names slightly different frames
+  (tick 60.0024 Hz vs the old 59.8 Hz chain). bunker1 1.26625 (identical to baseline), streets 1.881875,
+  depot 0.42125, facility 0.3125. **A Dam re-baseline is a maintainer decision and was not taken.**
+- **Batch soak.** 60 s `-level_09` at the gated exe: `exit=0` with the clean
+  `video: quit requested (GE_QUITFRAME)` line; 3 SLOW frames, two of them 2-tick gaps
+  (`dS 33332 us`, one with `blocked by us 10262 us`) at stage load.
+- **Lead-side brief error, recorded because it nearly wasted the lane.** The brief asserted that
+  `portOwnsPresentationCadence()` "already existed" at `gfx_sdl2.cpp:549/:621`. It exists **nowhere in the
+  tree or in history** - the relevant code was only `static int target_fps = 0;` (`:66`) and `target_fps = 0`
+  in the interpolated branch. The lane flagged the false claim and implemented the specified semantics
+  instead of "extending" a hook that was never there. Rule for briefs: quote only what
+  `git show HEAD:<file> | grep -n` printed, never a plausible hook name (§D91-class, but aimed at the lead).
+- **Follow-ups are now measured, not speculative.** Fix **#1** (lock against a measured `k·V`) and fix
+  **#6** (acceptance window `k·V ± 1 %`, which also repairs the 22 % sample coverage and PAL-at-120 Hz
+  dormancy) are the remaining work; `GE_TICKLOCK=<n>` makes the sensor-quantization question answerable in
+  one short run. Until #1, "the D600 lock is dormant on refresh-multiple panels" is the accurate statement.

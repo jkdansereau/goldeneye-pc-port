@@ -264,11 +264,55 @@ static uint32_t g_tickIntervalUs = 1000000 / 60; /* NTSC frame rate */
  * pacemaker free-runs exactly as before. GE_NOTICKLOCK=1 disables it (A/B). */
 #define D600_TARGET_US    1500
 #define D600_MAX_NUDGE_US 100
+/* D1133 guard rules (## D1132): a verdict needs a long window of same-sign
+ * saturated samples AND the measured phase must have failed to move while the
+ * nudges commanded movement (sensor-follows-actuator); and a lock is never
+ * killed for the session on the first trigger -- it unlocks for a cooldown and
+ * re-arms once. */
+#define D600_VERIFY_SAMPLES 300   /* accepted samples before any verdict */
+#define D600_STUCK_TOL_US   2000  /* phase movement below this = invariant */
+#define D600_MIN_CMD_US     3000  /* the window must have commanded real movement */
+#define D600_COOLDOWN_FRAMES 240  /* unlocked frames after a trigger */
+#define D600_MAX_TRIGGERS   2     /* trigger once -> cooldown+re-arm; again -> off */
 static int64_t  g_tickNudgeUs = 0;        /* written by the render side, consumed by the pacemaker */
 static uint64_t g_vbLastUs = 0;
-static int      g_tickLockMode = 0;       /* 0 undecided, 1 on, -1 off (env / runaway guard) */
-static int      g_tickLockSame = 0;       /* consecutive saturated nudges, runaway guard */
+static int      g_tickLockMode = 0;       /* 0 undecided, 1 on, -1 off (env / guard), -2 cooldown */
+static int      g_tickLockSame = 0;       /* consecutive same-sign saturated nudges (D1133: sign-aware) */
+static int      g_tickLockSign = 0;       /* sign of that run: +1 / -1 / 0 */
+static int64_t  g_tickLockPrevPhase = 0;  /* previous accepted sample's phase (window-independent) */
+static int64_t  g_tickLockDriftUs = 0;    /* window: measured phase movement */
+static int64_t  g_tickLockCmdUs = 0;      /* window: phase movement the nudges commanded */
+static int64_t  g_tickLockPhaseMin = 0;   /* window: phase window, for the log line */
+static int64_t  g_tickLockPhaseMax = 0;
+static uint64_t g_tickLockCool = 0;       /* cooldown frames remaining (mode -2) */
+static int      g_tickLockTriggers = 0;
 static int      g_tickLockLogN = 0;
+
+/* D1133: asked by videoApplyFpsCap (port/src/video.c) when it decides whether
+ * fast3d's frame limiter may be turned off. Deliberately configuration-only --
+ * VSync on (the swap blocks on a vblank, so the swap cadence needs no helper)
+ * and the tick paced by the kernel (GE_NOTICKLOCK / GE_DETERM leave the tick
+ * deliberately unpaced, and then the limiter is the only per-frame pacer).
+ * It does NOT read g_tickLockMode: a runaway-guard or cooldown state change
+ * must not swap the pacemaker mid-session. */
+int portTickOwnsPresentationCadence(void)
+{
+#ifdef __APPLE__
+    /* D1133 lead gate (2026-10-23): macOS deliberately keeps the pre-D1133 shape
+     * (fast3d's limiter engaged, cap = sim rate) until the single-pacemaker path
+     * is verified on that platform. macOS is the one platform where the D600 lock
+     * was certified converged, and its swap interval is driven through CGL rather
+     * than SDL because SDL3's Cocoa GL vsync is unreliable (D952) -- so there the
+     * limiter may be load-bearing in ways this Windows box cannot test. Flip this
+     * to the shared rule when a macOS Dam pacing run plus the owed mac re-tests
+     * (D1119, D1120, D971) show the VI tick can be the sole pacer there. */
+    return 0;
+#else
+    static int notick = -1;   /* §D49: videoStartFrame asks this every frame -> cache the env probe */
+    if (notick < 0) notick = (getenv("GE_NOTICKLOCK") != NULL) ? 1 : 0;
+    return videoVSyncOn() && !g_determEnabled && !notick;
+#endif
+}
 
 static PortThread *portFind(OSThread *t)
 {
@@ -1628,9 +1672,40 @@ s32 osMotorStop(OSPfs *pfs)
 void osSpTaskLoad(OSTask *t) { (void)t; /* nothing to load on the host */ }
 
 /* D600: called by the render side right after videoEndFrame() returns, i.e.
- * just after the blocking swap returned at a vblank. */
+ * just after the blocking swap returned at a vblank.
+ * D1133 (## D1132): the verdict rules were rebuilt after the diagnosis showed
+ * this loop's sensor reading its own actuator on Windows (the fast3d limiter
+ * has since been turned off on that path -- single pacemaker). What the guard
+ * may now conclude, and only from a >=300-accepted-sample window of same-sign
+ * saturated nudges:
+ *   - the phase demonstrably failed to move while the nudges commanded real
+ *     movement -> the sampled swap-return grid is the render chain's own cadence
+ *     (self-referential loop), so unlock for D600_COOLDOWN_FRAMES and re-arm;
+ *   - the phase moved as commanded (or anywhere else) -> the loop is closing on
+ *     an external grid, or hunting; keep it and re-open the observation window.
+ * A trigger never disables the lock for the session on the first occurrence: it
+ * cooldowns once, and only a second trigger leaves the tick free-running. */
+static void portTickLockRunReset(void)
+{
+    g_tickLockSame = 0;
+    g_tickLockSign = 0;
+    g_tickLockDriftUs = 0;
+    g_tickLockCmdUs = 0;
+    g_tickLockPrevPhase = 0;   /* 0 = no previous sample in the new window */
+    g_tickLockPhaseMin = g_tickLockPhaseMax = 0;
+}
+
 static void portNoteSwapReturn(void)
 {
+    /* Cooldown after a trigger: the tick free-runs (no nudge), then re-arms. */
+    if (g_tickLockMode == -2) {
+        if (--g_tickLockCool == 0) {
+            g_tickLockMode = 1;
+            portTickLockRunReset();
+            sysLogPrintf(LOG_NOTE, "D600: tick lock re-armed after %d-frame cooldown", D600_COOLDOWN_FRAMES);
+        }
+        return;
+    }
     if (g_tickLockMode == 0) {
         g_tickLockMode = (g_determEnabled || getenv("GE_NOTICKLOCK") != NULL) ? -1 : 1;
         if (g_tickLockMode < 0) sysLogPrintf(LOG_NOTE, "D600: display-locked tick disabled");
@@ -1648,24 +1723,93 @@ static void portNoteSwapReturn(void)
     if (phase < 0) phase += P;
     int64_t err = phase - D600_TARGET_US;               /* >0: tick is later than target */
     if (err >= P / 2) err -= P; else if (err < -P / 2) err += P;
+
+    /* Sensor-follows-actuator measurement (the §D91 Tell 1 test, now measured
+     * instead of inferred): the phase step between two accepted samples is what
+     * the previous sample's nudge did to the tick, plus whatever the sampled
+     * grid does on its own. A grid anchored to the display moves the phase by
+     * about the commanded nudge; a grid generated by our own render chain moves
+     * it by ~0 (the nudge pushes the tick and the swap return together, which
+     * is exactly what ## D1132 found: samples 301 and 601 bit-identical). The
+     * step is only attributed to a window while that window is open. */
+    if (g_tickLockSign != 0) {
+        int64_t step = phase - g_tickLockPrevPhase;
+        if (step >= P / 2) step -= P; else if (step < -P / 2) step += P;
+        g_tickLockDriftUs += step;
+        if (phase < g_tickLockPhaseMin) g_tickLockPhaseMin = phase;
+        else if (phase > g_tickLockPhaseMax) g_tickLockPhaseMax = phase;
+    }
+    g_tickLockPrevPhase = phase;
+
     int64_t nudge = -err / 8;
     if (nudge > D600_MAX_NUDGE_US) nudge = D600_MAX_NUDGE_US;
     if (nudge < -D600_MAX_NUDGE_US) nudge = -D600_MAX_NUDGE_US;
-    /* Runaway guard (a driver that ignores vsync makes the swap return track
-     * the render, and the loop would chase it): a lock that stays saturated
-     * far longer than a full-period slew needs is not converging. */
-    if (nudge == D600_MAX_NUDGE_US || nudge == -D600_MAX_NUDGE_US) {
-        if (++g_tickLockSame > 400) {
-            g_tickLockMode = -1;
-            sysLogPrintf(LOG_WARNING, "D600: display-locked tick not converging; disabled (swap may not block on vblank)");
+
+    /* Runaway guard, sign-aware (D1133): the old rule counted every sample with
+     * |nudge| == max, so a limit cycle alternating +100/-100 -- the lock hunting
+     * across its target, which is what the logs actually showed -- read as
+     * divergence and killed the lock for the session after 401 samples. Only a
+     * run of same-sign saturated samples can reach a verdict. */
+    const int sat = (nudge == D600_MAX_NUDGE_US || nudge == -D600_MAX_NUDGE_US);
+    const int sign = (nudge > 0) - (nudge < 0);
+    if (sat) {
+        if (sign == g_tickLockSign) {
+            g_tickLockSame++;
+        } else {            /* new window: this sample's phase starts it */
+            portTickLockRunReset();
+            g_tickLockSame = 1;
+            g_tickLockSign = sign;
+            g_tickLockPrevPhase = phase;
+            g_tickLockPhaseMin = g_tickLockPhaseMax = phase;
+        }
+        g_tickLockCmdUs += nudge;   /* window bookkeeping: off by at most one sample */
+    } else if (g_tickLockSign != 0) {
+        portTickLockRunReset();      /* an unsaturated sample = the loop is breathing */
+    }
+
+    if (g_tickLockSame >= D600_VERIFY_SAMPLES) {
+        const int64_t adrift = g_tickLockDriftUs < 0 ? -g_tickLockDriftUs : g_tickLockDriftUs;
+        const int64_t acmd = g_tickLockCmdUs < 0 ? -g_tickLockCmdUs : g_tickLockCmdUs;
+        const int invariant = adrift <= D600_STUCK_TOL_US;
+        const int commanded = acmd >= D600_MIN_CMD_US;
+        int refresh = 0, swapIv = 0;
+        videoInterpInfo(&refresh, &swapIv);
+        const double k = (double)refresh * (double)P / 1e6;
+        if (invariant && commanded) {
+            g_tickLockTriggers++;
+            const int permanent = g_tickLockTriggers >= D600_MAX_TRIGGERS;
+            g_tickLockMode = permanent ? -1 : -2;
+            if (!permanent) g_tickLockCool = D600_COOLDOWN_FRAMES;
+            sysLogPrintf(LOG_WARNING,
+                         "D600: tick lock not converging: %d consecutive same-sign saturated samples "
+                         "(phase window %lld..%lld us, phase moved %lld us while nudges commanded %lld us, "
+                         "saturated at +/-%d us); the sampled swap-return grid tracks the render chain, not "
+                         "the display (refresh %d Hz x tick %d us = %.2f refresh periods per frame, swap interval %d); %s",
+                         g_tickLockSame, (long long)g_tickLockPhaseMin, (long long)g_tickLockPhaseMax,
+                         (long long)g_tickLockDriftUs, (long long)g_tickLockCmdUs, D600_MAX_NUDGE_US,
+                         refresh, (int)P, k, swapIv,
+                         permanent ? "lock disabled for the session (second trigger)"
+                                   : "lock off for 240 frames, then re-armed once");
+            portTickLockRunReset();
             return;
         }
-    } else {
-        g_tickLockSame = 0;
+        /* Saturated but the phase is moving: an external grid, or a hunt across
+         * the target. Re-open the observation window rather than re-verdict. */
+        sysLogPrintf(LOG_NOTE,
+                     "D600: tick lock saturated %d samples, phase moved %lld us vs %lld us commanded "
+                     "(refresh %d Hz, tick %d us): not self-referential, continuing",
+                     g_tickLockSame, (long long)g_tickLockDriftUs, (long long)g_tickLockCmdUs,
+                     refresh, (int)P);
+        portTickLockRunReset();
     }
+
     __atomic_store_n(&g_tickNudgeUs, nudge, __ATOMIC_RELAXED);
-    if ((++g_tickLockLogN % 300) == 1)
-        sysLogPrintf(LOG_NOTE, "D600: tick lock phase=%lld us err=%lld us nudge=%lld us", (long long)phase, (long long)err, (long long)nudge);
+    {
+        static int s_trace = -1;   /* GE_TICKLOCK=<n>: per-sample pacing trace (n lines) */
+        if (s_trace < 0) { const char *e = getenv("GE_TICKLOCK"); s_trace = e ? (atoi(e) > 1 ? atoi(e) : 4000) : 0; }
+        if ((++g_tickLockLogN % 300) == 1 || (s_trace > 0 && s_trace-- > 0))
+            sysLogPrintf(LOG_NOTE, "D600: tick lock phase=%lld us err=%lld us nudge=%lld us", (long long)phase, (long long)err, (long long)nudge);
+    }
 }
 
 static void portRenderGfxTask(Gfx *dl)

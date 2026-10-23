@@ -2628,3 +2628,38 @@ probes behave differently: 184/213 vs 58/9 in the lane's own split) or a census 
 **Tell 5 — never read a guard's log line as its diagnosis.** `disabled (swap may not block on vblank)` was
 false on the box that printed it: `VSync 1`, swap interval 1, 3840x2160 @ 120 Hz, swap returning once per
 game frame. A guard's message names the author's hypothesis, not the measured condition.
+
+## D92. A pacing fix that removes a second pacemaker shows up as a collapse in the reported frame time — and a sensor quantized to the refresh period stays blind to a sub-refresh actuator (D1133)
+
+Recorded 2026-10-23 (the `## D1133` D600 fix lane; `port/src/video.c`, `port/src/libultra.c`,
+`port/fast3d/gfx_sdl2.cpp`).
+
+**Tell 1 — a pacing wait inside the swap is billed to "render" time.** With fast3d's
+`sync_framerate_with_timer()` engaged, Dam's `frame N rendered in …` read 14.0-15.5 ms and the perf line
+read `run=12-14 ms`; with it declined (kernel tick as sole pacer) the *same* level reads 0.9-1.6 ms and
+`run=0.3-0.9 ms`. Nothing was rendered faster — the accumulator's sleep was inside the bracketed window.
+Never compare "frame rendered in X" across builds that differ in *who* paces; compare the
+`interval=…ms (… fps)` and the spike histogram instead.
+
+**Tell 2 — predict the sensor's response quantum before blaming a second pacemaker.** A swap-return phase
+sensor on a VSync'd display resolves to the refresh grid (8333 us here), while the D600 actuator is capped
+at ±100 us/frame and the frame chain carries ~8 ms of slack inside each 2-vblank cell. Removing the second
+pacemaker therefore did *not* make the phase respond: 598 accepted samples, all saturated at `+100 us`, total
+phase drift −16 us. A lock whose correction is smaller than its sensor's quantum cannot converge, however
+many pacemakers you remove — the remaining fix is to lock against a measured `k·V`, not to hunt for more
+double-pacing.
+
+**Tell 3 — a phase acceptance window keyed to the sim period quietly loses coverage when the chain becomes
+display-gated.** The same `FpsCap 60 VSync 1` Dam run accepted ~2700 of 2700 swap gaps (±10 % of
+`g_tickIntervalUs`) with two pacemakers and 598 of 2700 with one. Any pacing statistic built on
+"accepted samples" must log the **accept rate** too, or a fix that changes the swap cadence looks like it
+changed the lock's behaviour when it changed the sampling.
+
+**Tell 4 — make a runaway guard measure its own premise, and never let it end a session.** The hardened
+D600 guard accumulates, over a window of ≥300 same-sign saturated samples, the phase movement it *commanded*
+(Σ nudges) and the movement it *observed* (Σ wrapped phase steps), and triggers only when observed ≈ 0 while
+commanded ≥ 3 ms — i.e. it fires on the self-reference, not on saturation alone (a `+100/-100` limit cycle
+resets the window instead of counting). Triggering unlocks for a cooldown and **re-arms once**; only a second
+trigger leaves the pacemaker free-running. Corollary for any two-clock design: the *ownership* decision is
+configuration (VSync on/off, `GE_NOTICKLOCK`, `GE_DETERM`, requested rate vs sim rate), never a guard's
+runtime state — otherwise a guard flip mid-session hands pacing to an accumulator with a stale `previous_time`.

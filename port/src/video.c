@@ -1178,7 +1178,12 @@ static float vidAvgFPS = 0.f;
  * faster than the VI rate (a 60 Hz panel). s_dumpBias: the worker presents a game frame after
  * videoEndFrame counted it, so captures name it one lower. */
 extern u32 osTvType;   /* port/src/libultra.c */
+/* D1133: does the kernel's VI retrace tick pace presentation on this config?
+ * (VSync on and the tick not deliberately unpaced) -- asked of libultra.c, which
+ * owns the tick and the D600 lock's enable state. */
+extern int portTickOwnsPresentationCadence(void);   /* port/src/libultra.c */
 static SDL_atomic_t s_interpHzAtomic;
+static int s_ownCadence = 0;   /* D1133: cached single-pacemaker decision */
 static int s_dumpBias = 0;
 static int s_dumpSlot = -1;   /* D578: GE_PCDUMP_PRESENTS names each present */
 
@@ -1231,11 +1236,47 @@ static void videoApplyFpsCap(void)
     SDL_AtomicSet(&s_interpHzAtomic, hz);
     /* Interpolation paces its own presents; otherwise the old cap (a cap
      * above the VI rate without interpolation can only mean the VI rate). */
-    const int target = hz > 0 ? 0 : (cap > vi ? vi : cap);
+    const int capTarget = hz > 0 ? 0 : (cap > vi ? vi : cap);
+
+    /* D1133: single-pacemaker rule (## D1132, §D91 Tell 3). Exactly one clock
+     * may pace a presented frame:
+     *  - interpolation on  -> this layer's present grid paces (target 0);
+     *  - exact path, requested present rate == the sim rate, VSync on, and the
+     *    kernel's VI retrace tick is paced -> the tick is the sole pacer, so
+     *    fast3d's sync_framerate_with_timer() accumulator must stay off (it is
+     *    a second free-running 60 Hz clock whose late re-anchor feeds the D600
+     *    tick lock's nudges back into its own sensor);
+     *  - VSync off, GE_NOTICKLOCK/GE_DETERM, or a requested present rate BELOW
+     *    the sim rate (FpsCap 30..59: the limiter is the only thing that makes
+     *    such a cap real, D186) -> the limiter stays engaged and target keeps
+     *    the requested rate.
+     * Ownership is decided from configuration only, never from the lock's
+     * runtime state: a guard/cooldown flip must not swap the pacemaker
+     * mid-session (the limiter would resume against a stale previous_time). */
+    const int owns = (capTarget == 0) ||
+                     (capTarget == vi && portTickOwnsPresentationCadence());
+    const int target = owns ? 0 : capTarget;
+    if (owns != s_ownCadence) {
+        s_ownCadence = owns;
+        if (owns && capTarget != 0) {
+            sysLogPrintf(LOG_NOTE,
+                         "video: pacing: kernel VI tick is the sole pacer (fast3d frame limiter off; "
+                         "effective cap %d == %d Hz sim, Video.FpsCap %d, VSync %d)", cap, vi, cfgFpsCap, cfgVSync);
+        }
+    }
     if (target != lastTarget) {
         lastTarget = target;
         gfx_set_target_fps(target);
     }
+}
+
+/* D1133: read by the fast3d swap path (port/fast3d/gfx_sdl2.cpp) so the pacer
+ * choice is visible where the pacing wait would have run. Recomputed by
+ * videoApplyFpsCap every frame (cheap: the env probe is cached in libultra.c),
+ * so a live VSync/FpsCap edit re-selects the pacer. */
+int portOwnsPresentationCadence(void)
+{
+    return s_ownCadence;
 }
 
 int videoInterpHz(void)
