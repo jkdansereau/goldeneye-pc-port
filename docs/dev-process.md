@@ -364,6 +364,23 @@ same local 27B backend):
   `maxSubagentSpawnsPerRun: 1` so the ceiling is enforced by the harness and not
   by my restraint. Parallel fan-out is allowed only when the maintainer asks for
   it explicitly in the current request, and only for that request.
+- **Thinking ceiling for children: `medium` maximum, `low`/none by default
+  (maintainer rule, 2026-10-23).** High thinking on a lane costs tokens and
+  wall-clock time for no gain on mechanical work (builds, gate runs, greps, doc
+  appends). **Agent defaults are not safe**: the builtin
+  `worker`/`developer`/`coder`/`implementer`/`develop` family shipped with
+  `thinking: high`, so the same dispatch that broke the concurrency rule also ran
+  four high-thinking children silently. Harness config now enforces the ceiling
+  (`subagents.maxThinking: "medium"` rejects an over-budget request *before the
+  child starts*; `subagents.agentOverrides` pins the worker family +
+  `delegate`/`scout` to `low`, and `reviewer`/`oracle`/`advisor`/
+  `evidence-auditor`/`researcher` to `medium`). `subagent({action:"models"})` is
+  the authoritative read of what a lane will actually run at — check it before a
+  dispatch that matters. Escalate to `medium` only for a genuinely hard diagnosis,
+  and say why in the brief. A per-launch override must use the **model suffix**
+  (`model: "<provider>/<id>:low"`, `:medium` when earned); the `thinking` tool
+  parameter is watchdog-only and silently ignored at dispatch, so "I set thinking"
+  is never evidence.
 
 - **A lane's throughput is bounded by the shared backend, not by its budget.**
   N lanes plus the orchestrator session all serialize on one inference
