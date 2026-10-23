@@ -1011,6 +1011,8 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D634 | **Title-screen attract demo plays 2-3x too fast: a replay feeds each frame's *recorded* tick count (2-3 on the N64) into `updateFrameCounters`, but nothing holds the frame that long on the PC - on the console the drawing time did** - `src/game/frametiming.c` (#ifdef PORT, D155 timing-compensation class), `port/src/libultra.c`; full `## D634` entry at file tail | FIX BUILT 2026-10-10, re-applied onto `main` 2026-10-18 (Rule 2 approved, D155 class); maintainer check vs 1964 owed |
 | D635 | **The HD pack's font art IS keyed by the original glyph fingerprint: all 188 Latin glyphs match the pack's UI/Letters filenames (big-endian RiceCRC32_hq, D616) once each row is hashed at the RDP load width `(width+7)&~7`, not the glyph width** - also reopens the D540/D620 "pack hashes its own art" reading for non-CI textures; full `## D635` entry at file tail | MEASURED 2026-10-10 (offline; local-model probe + correction). No port change: fingerprint keying is a v0.7.0 ROADMAP item |
 | D950 | **XBLA texture importer marked experimental: `xblaInit` does nothing (no `added-content/` folder) unless the ini selects the xbla pack; README section titled experimental. XBLA work parked 2026-10-13.** | FIXED 2026-10-13 (`fix/v070-xbla-experimental`); headless-verified both paths |
+| D1120 | **QoL wave 1 re-recorded: the opt-in "fix the original game's rendering bugs" work, split by fix bucket** - the fast-track plan cited a scout artifact `scratch/out/qol-wave1/EFFORT.md` that **does not exist**; the decomposition is re-derived from ROADMAP §2 + `## D583`. (1) Dam wall grates cut by a sliding portal edge = bucket (b), port-only scissor candidate at `gfx_dp_set_scissor` / `gfx_scissor_raw`, hazard named: the D578 wide-scissor class (widening let no-depth-test rooms overdraw; widening removed, box moved instead). (2) Guard-tower window/doorway outside view = drawn-set decision in `src/game/bg.c` → 2-cycle probe whose best outcome is a Rule-2 request. (3) Dam wall lighting = out of cycle (1.0). Framework = the existing convention (`configRegisterInt` + `kVideoPresets` 0/0 + F10 row + accessor), naming family `Game.QoL*`; no gate/registry (D-10). Full `## D1120` entry at file tail | **OPEN** (recorded 2026-10-24, v0.7.0 fast-track); framework + `Game.QoLGrateClip` in cycle, guard-tower probe-only, wall lighting deferred |
+| D1121 | **`gen_tracker_indexes.py` emitted CRLF CSVs while the committed CSVs are LF, so `--check` reported a false STALE at a clean tree** - byte-compare against `csv.writer`'s default `\r\n` vs `.gitattributes eol=lf`; a content-identical regeneration dirtied `git status` with zero content diff (`gen_findings_index.py` was already LF via `lineterminator="\n"`). Fix: `lineterminator="\n"` in both writers; regeneration now byte-identical, both `--check`s clean, tree stays clean | FIXED 2026-10-24 (tools_pc only; verified byte-identical regeneration + row counts unchanged 187/94) |
 Phase 2 replaced the Phase-1 demo loop with the real `mainproc()` on real OS
 threads, compiled GE's real `src/sched.c`, and brought in PD's fast3d software
 RSP (`port/fast3d/`). The boot path now runs: ROM map → DRAM reserve → video
@@ -25792,3 +25794,115 @@ Implements D1075 (Rule-2 H7). Branch `feat/coop-r1`. Confidence: medium. Code is
 - **Known follow-on (plan section 11, risk E):** a gadget/weapon picked in the partner's watch changes only the partner's local inventory selection. The host's sim of the partner's seat does not see it yet.
 - **Verification as run:** online build links; netplay.c 3-region syntax OK. By-eye owed: partner opens and closes the watch, the host's view and controls are unaffected.
 
+
+## D1120: QoL wave 1 — the opt-in "fix the original game's rendering bugs" work re-recorded and split by fix bucket (framework + Dam grates in cycle; guard tower probe-only; wall lighting out of cycle)
+
+**Why this entry exists (provenance).** The v0.7.0 fast-track plan
+(`docs/dev/notes/RELEASE-FASTTRACK-PLAN.md` §2b review item **O4**, §5 Phase 1b) cited a QoL
+scout artifact `scratch/out/qol-wave1/EFFORT.md`. **It does not exist** — not in this worktree,
+not in `gh-fullhist-wt-m3`, and `scratch/out/` has no `qol-*` directory at all. The decomposition
+the plan quoted was therefore never recorded in the repo. Re-derived 2026-10-24 from the primary
+sources only: the two ROADMAP §2 rows (the Dam artefacts row and the QoL row) and the `## D583`
+entry's "Deck result" paragraph. **No new diagnosis is claimed by this entry** — it repairs the
+record and scopes wave 1.
+
+**Ground truth being worked from** (`docs/ROADMAP.md` §2 Dam row + the QoL row; `## D583`,
+"Deck result"): "the outside seen through a guard tower's window/doorway changes as its rooms
+leave/re-enter the drawn set", and "on the Dam wall the grate decals vanish behind a sliding edge
+and the wall lighting shifts with view". All three are **faithful**: present in v0.5.0, present with
+every present exact (so not an interpolation artifact), and the maintainer saw the same behaviour on
+1964/GEPD. They are original-game portal/culling artefacts, not port bugs. Consequence for the whole
+QoL family, and the framing every later QoL item inherits: **a QoL fix is an opt-in deviation from
+faithful behaviour, never a fidelity fix** — off by default, forced off by the Original N64 preset,
+and never described as "correcting" the game.
+
+**Wave-1 decomposition (three named candidates, bucketed per `docs/dev-process.md` (a)/(b)/(c)):**
+
+1. **Dam wall grates cut by a sliding portal edge — bucket (b) port-layer; IN CYCLE, size M.**
+   The mechanism is already mapped by the D578/D583 work. The game builds a per-room 2D box by
+   descending the portal chain (`sub_GAME_7F0B7F84` → each portal's screen box from
+   `sub_GAME_7F0B5864` / `sub_GAME_7F0B5528`, intersected with `parentbox`, stored per drawn room in
+   `dword_CODE_bss_8007FFA0[i].bbox` by `sub_GAME_7F0B39BC`, clamped by `bgScissorCurrentPlayerViewF`)
+   and the port applies that box as the RDP scissor: `gfx_dp_set_scissor` (`port/fast3d/gfx_pc.cpp:5694`,
+   box built by `gfx_scissor_raw` `:5645`). As the camera slides, the box slides, and the grate decal
+   rects that stick past it stop drawing. Fix shape: with a QoL key on, re-box/widen that scissor for
+   the affected draws — entirely in `port/fast3d/`, no `src/game` touch.
+   **Named hazard (why this is M, not S): the D578 wide-scissor class.** An earlier D578 pass widened
+   in-between-pass scissors to the viewport; that let rooms GE draws *without* a depth test
+   (`G_RM_AA_OPA_SURF2` / `OPA_TERR2`, which rely on the portal clip plus draw order) paint over nearer
+   geometry in every blended pass — "everything flickered while walking" — so **widening was removed**
+   and the portal rectangle is instead *moved* (`gfx_interp_scissor`, `gfx_pc.cpp:5365`, via
+   `interpPortalScissor`, `port/src/interpportal.c:1495`). The related depth-clip widening of the same
+   family produced clip-through at long range (Frigate terminal shadow through a wall, Statue Valentin
+   through his crate) and is now default OFF (`interp_clip_off`, `GE_INTERPCLIP_ON` opts back in;
+   ROADMAP §2 Deck-pass item (3)). A QoL grate widening must therefore (i) be proven on the
+   **exact/alpha = 1 path**, not only in blended passes, (ii) not reintroduce the no-depth-test overdraw
+   class, and (iii) not leak one room's content into a neighbour's box. Note the interpolation replay
+   already *hides* a room that entered the drawn set this frame (`gfx_pc.cpp:5386`, the fix for the Dam
+   guard-tower flicker) — that behaviour and a QoL widening are opposite levers and must not be mixed in
+   one change. Gate: `tools_pc/verify.sh dam --json` byte-identical to the committed goldens with the key
+   **off** (the default), plus grates visibly unclipped only with it on. **Key: `Game.QoLGrateClip`,
+   default 0, 0 in both presets.**
+2. **Guard-tower window/doorway outside view — 2-cycle probe only; lands only as a Rule-2 request.**
+   The symptom is *which rooms are in the drawn set* (`## D583`: `ROOMCHANGE` brought the guard-tower
+   flicker back, "entering rooms drawn with the …"), i.e. the game's own room-visibility / portal-descent
+   decision in `src/game/bg.c`. A fix that changes the drawn set is a behavior change, so the expected
+   landing is **bucket (c) → a `docs/dev-process.md` §7 Rule-2 sign-off request, applied by nobody without
+   the maintainer's explicit in-thread grant**. The 2-cycle budget exists to *earn that request properly*
+   or to kill it: the request is only valid once (a) the §A1 ABI/layout class has been checked and ruled
+   out with the ruling-out cited, and (b) each port-side suspect is checked and named — the room-set-change
+   exact fallback, the portal-scissor replay, the D579 degenerate/near-plane scissor fallback
+   (`gfx_scissor_raw`), and the cull/LOD/fog planes derived from `Video.DrawDistance` / `LodDistance` /
+   `FovScale`. In this port most "faithful-looking wrongness" turns out to be (a) or (b) in disguise;
+   stopping at the `src/game` file boundary is not a diagnosis.
+3. **Dam wall lighting shifts with view — OUT OF CYCLE (1.0 floor).** Already named out of scope in the
+   plan (`RELEASE-FASTTRACK-PLAN.md` §7, "wall-lighting QoL"). Same class as (2) with a wider blast
+   radius: level light setup and per-room light lists are game data with no neutral port knob. No probe
+   budget spent in v0.7.0; it stays a ROADMAP row.
+
+**The framework (size S) is the convention already in the tree, not a new subsystem.** Per decision D-10
+there is no gate module, no unlock UX, and no feature registry this cycle (`port/src/features.c` registry +
+unlock UX is its own 1.0 ROADMAP row). A QoL key is exactly the shape of `Game.NoKnockback` (D629) and
+`Game.CutContent` (D979):
+
+- an `s32 portQoL*` global in `port/src/video.c` + `configRegisterInt("Game.QoL…", …, 0, 1)` in
+  `videoConfigInit` (the D629/D979 block, `port/src/video.c:624`/`:630`);
+- a `kVideoPresets[]` row with **0 in both** columns, so the Original N64 preset forces it off
+  (`port/src/video.c:877`, rows `:893` / `:899`);
+- an F10 row in `port/src/optionsoverlay.c` (rows table `:447` / `:452`, defaults selftest `:2411` /
+  `:2416`, help strings `:4196` / `:4201`) — **QoL rows do belong in the shipped UI** (they fix something
+  the player can see), unlike the D-10 experimental-content keys (`Mod.Xbla*`), which have none;
+- an accessor consumed by `port/` (`portQoLGrateClip()`), never a `src/game` read of the ini;
+- a `docs/user-guide.md` entry.
+
+Naming convention recorded for the family: `Game.QoL<Thing>` for rendering-artefact fixes, so the family is
+greppable and a future gate/registry migration has exactly one namespace to move.
+
+**Wave-1 verdict as recorded:** framework (S) + `Game.QoLGrateClip` (M) in cycle, agent-executable and gated
+by the Dam golden; guard tower = strict 2-cycle diagnosis-only probe whose best outcome is a Rule-2 request;
+wall lighting deferred to 1.0. Nothing in this family may appear in release notes as a fidelity fix.
+
+**Status:** **OPEN** (recorded 2026-10-24, v0.7.0 fast-track, D-9 label range). Plan-mandated first step because the
+scout artifact it cited does not exist. Follow-on work items: framework + grate clip (agent), guard-tower
+probe (agent, 2 cycles, Rule-2 request at best), wall lighting (ROADMAP row, 1.0).
+
+## D1121: `gen_tracker_indexes.py` wrote CRLF CSVs while the committed CSVs are LF — `--check` reported a false STALE after a clean regeneration
+
+- **Symptom (T0 of the v0.7.0 fast-track session):** `python3 tools_pc/gen_tracker_indexes.py --check`
+  reported `STALE: porting-notes-index.csv` at a clean tree whose committed index was in fact current; running
+  the generator then left `docs/dev/roadmap-index.csv` and `docs/dev/porting-notes-index.csv` showing as
+  modified in `git status` with **zero content diff** (`git diff` printed only the CRLF warning).
+- **Cause:** both CSV writers in `tools_pc/gen_tracker_indexes.py` used `csv.writer`'s default line terminator
+  `\r\n`, while `.gitattributes` (`* text=auto eol=lf`) makes the checked-out files LF. `--check` compares
+  `out.read_bytes() != want` (byte compare), so a *content-identical* regeneration reads as stale, and a
+  routine regenerate dirties the tree. `tools_pc/gen_findings_index.py` already passed `lineterminator="\n"`
+  (`:136`), which is why only the findings index ever checked clean.
+- **Fix:** `lineterminator="\n"` in `gen_roadmap_index` and `gen_portnotes_index` (matching the sibling
+  generator and the repo's `eol=lf`), with a comment naming the trap.
+- **Verified:** regeneration is byte-identical to the committed CSVs (both `--check`s clean before and after the
+  fix); after the fix `git status` stays clean across a regenerate+check cycle; roadmap/porting-notes row counts
+  unchanged (187 / 94 lines).
+- **Generalisable:** a `--check` gate that byte-compares generated output must generate with the same newline
+  policy the VCS stores, or its verdict is about line endings, not content — the same class as "verify the
+  evidence, not the verdict" (`docs/dev-process.md` §9). When a gate reports staleness at a clean tree, diff
+  bytes before re-running the generator or committing churn.
