@@ -380,7 +380,14 @@ same local 27B backend):
   and say why in the brief. A per-launch override must use the **model suffix**
   (`model: "<provider>/<id>:low"`, `:medium` when earned); the `thinking` tool
   parameter is watchdog-only and silently ignored at dispatch, so "I set thinking"
-  is never evidence.
+- **Lanes must not sit in a long `sleep` holding one bash call open, and must write their report as they go**
+  (maintainer efficiency rule, 2026-10-23). A 300-second `sleep` to wait out a soak produced repeated
+  "tool 'bash' open for 240s" attention signals that cost the maintainer's attention and bought nothing. The
+  correct shape is a detached run plus **bounded polls (<= 120 s each)** that also read the progress log and the
+  memory CSV, so every wait is also a measurement. Write the report incrementally — append each test's block as
+  it finishes: the T7 lane was cut mid-flight with its report unwritten and the lead had to rebuild the whole
+  result from raw logs. The data survived; the lane's judgement did not. Corollary: every gate block a lane runs
+  should print its own verdict line into its own log, so a stopped lane is still harvestable.
 
 - **A lane's throughput is bounded by the shared backend, not by its budget.**
   N lanes plus the orchestrator session all serialize on one inference

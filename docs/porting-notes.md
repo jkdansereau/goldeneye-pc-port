@@ -2407,6 +2407,13 @@ in the faithful-vs-online packaging gates:
    provenance *hint*, and prove currency with exe mtime vs. source mtimes plus a behaviour probe (the D1126 log lines),
    not with the embedded stamp.
 
+## D84. A staged run is not the certified run — check what the staged ini did *not* inherit
+
+Recorded 2026-10-23 (v0.7.0 T7 battery, `scratch/out/fasttrack-2026-10-23/T7-measurement.md`). Two gates in this repo certify a *condition*, and a hand-built staged run silently certifies a different one:
+
+1. **`verify.sh` pins `Video.FpsCap = 60`; a staged run does not.** A hand-run PAL Dam soak reported `PERFSTAT presents=120.0/s` — the >60 Hz interpolation path (D578/D583 territory), not the condition the golden gate certifies. Before comparing two runs, read the `presents=` rate out of both logs: if they differ you are comparing frame schedules, not builds.
+2. **Every scripted run rewrites its own ini** (the log line `config: wrote data/ge007.ini`), so a staged run is never a clean byte-state baseline for an ini/eep comparison, and a "defaults unchanged" claim needs a matched control (§D82).
+
 **Also:** the scripted-run knob is `GE_INPUTSCRIPT` — `GE_LEVELSTART` (used in a few older briefs, including one written
 this week) is not a real knob; a script that "ran" without visibly moving the camera may simply have been ignored. And a
 piped `./exe | head` masks a missing-DLL startup failure as rc 0 — check the log file exists before believing the exit
