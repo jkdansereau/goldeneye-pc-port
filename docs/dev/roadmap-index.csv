@@ -54,6 +54,7 @@ S4,Pixel gate vs the Auto frame-cap default (v0.7.0),OTHER,"pinned (v0.6.x), ble
 S4,macOS (Apple Silicon) / ARM64 Linux,OTHER,shipped experimental in v0.6.0 (Apple Silicon only); Intel macOS out of scope (#154),"PRs #88, #95; #101"
 S4,macOS: mod loader writes through a cart address used as a host pointer,VERIFY,verify (D971 fixed in code; **macOS 21/21 crash gate re-verified 2026-10-23 at `dde87ea4` (D1135)**; arm64 macOS + mod run owed),"D971, D1135"
 S4,Platform parity gate (Linux co-equal with Windows),OPEN,"open (v0.7.0, maintainer 2026-10-10)",—
+S4,Deck capture hazard: zero-frame runs and the Archives drift class (D1137),OPEN,open (1.0; blocks any Deck re-baseline),"D1137, §D97, `port/fast3d/gfx_opengl.cpp`, `port/src/video.c`"
 S4,Low-end GPUs (~30 fps on Celeron/HD 400),FIXED,"fixed, verify on N3060 class","D339, D481, D482, #92"
 S4,"Statue/Cradle hitching (maintainer, 2026-09-30)",PARKED,"parked (not player-visible, 2026-10-02)",`GE_PERFSTAT` spike counters
 S4,Steam Deck preset skipped when first launched from Desktop Mode,VERIFY,verify,D283

@@ -1028,6 +1028,8 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D1134 | **the macOS arm64 build was broken at the tip by a Windows-only spelling of `size_t` in hand-rolled libc externs, and no gate we were running could see it** - the first macOS build attempted since 2026-10-16 (repo `~/ge007/repo`, tip `87faa093`) failed in `src/game/bgroomtrans.c`: `error: conflicting types for 'malloc'; have 'void *(long long unsigned int)'`, then six more in the same class: `port/src/rompatch.c:33` and `port/src/xblaprops.c:18` (`expected declaration specifiers ... before '__builtin_object_size'` - re-declaring `snprintf` against macOS's fortify macro), `port/src/modarchive.c:229/231` and `port/src/xblaarchive.c:297/304` (`implicit declaration of 'malloc'/'free'` under clang's `-Werror=implicit-function-declaration`, because `port/shim/stdlib.h` routes `<stdlib.h>` to the decomp's N64 stub in C TUs), `port/src/modvalidate.c:19` (conflicting `malloc`), `port/src/rommod.c:2853` (implicit `rmdir`). Cause: `extern void *malloc(unsigned long long size);` is exactly MinGW's `size_t`, so only the Windows build is silent; AppleClang's `size_t` is `unsigned long` and a mismatch against its builtin declaration is a hard error, while `-fpermissive` - what hides it on GNU - is gated to `CMAKE_C_COMPILER_ID STREQUAL "GNU"` in CMakeLists. Fix (declaration level only, no behavior change): the externs retyped with `size_t` in `src/game/bgroomtrans.c` (inside its `#ifdef PORT` block, N64 build untouched), `port/src/rompatch.c`, `port/src/xblaprops.c`, `port/src/modvalidate.c`, `port/src/modarchive.c`, `port/src/xblaarchive.c`, `port/src/rommod.c`; the re-declared `snprintf` dropped where `<stdio.h>` is already included; `#include <unistd.h>` added under non-Windows in `port/src/rommod.c` for `rmdir()`. Negative result recorded because it is the tempting fix: routing these C TUs through the generated `hoststdlib.h` (the C++ route) *re-creates* the collision the shim exists to prevent - host `lldiv_t`/`ldiv_t` then clash with the N64 stub's (`static declaration of 'strtod' follows non-static declaration`, `conflicting types for 'lldiv_t'`), which broke the Windows PAL and JPN builds during this investigation before being reverted. Lead gate on the fixed tree: ntsc + pal + jpn relink clean; 21/21 golden sweep PASS at `-j 1` GPU idle, values identical to the D1133 gate (dam 1.968125, bunker1 1.26625, streets 1.881875) -> the declarations are behavior-neutral. The macOS track had been unbuildable since the XBLA work merged (2026-10-18+). §D93 | **FIXED 2026-10-23** (Windows 3/3 + sweep re-run; macOS re-verification in flight) |
 | D1135 | **the macOS and Deck crash gates re-verify 21/21 at the clean tip, and the two boxes fail differently: the mac needed only a clean checkout, the Deck artifact needed an older-glibc toolchain (`undefined symbol: sqrtf, version GLIBC_2.43` on SteamOS glibc 2.41), the D1133 sole-pacemaker rule gets its first field sighting on the Deck, and the D600 tick lock fails to converge on every box measured — 60 Hz macOS included** - mac repo cleaned to `dde87ea4` (hand patch stashed, verified equivalent to the landed D1134 hunks), rebuilt, 21/21 crash gate OK (`aca02769…`); the previous session's `dam frames=1351` / `facility frames=3` reading was inverted — a golden dump window (`900-1500:300`) yields **exactly 3** frames, the 1351 was an uncleaned per-level capture dir holding 2026-10-08 frames, and every capture dir carried a stale 2026-10-07 `crash.log`; the stall tell is `frames < EXPECT_FRAMES` or no orderly `GE_QUITFRAME` quit, never a small count, and `frame N rendered` notes print on the 300-frame stride so they are not completion evidence. WSL Ubuntu 26.04 (glibc 2.43) produced an exe the Deck could not load; rebuilt in WSL Ubuntu-24.04 (glibc 2.39 → max `GLIBC_2.38`) → 21/21 Deck runs `exit=0`, clean quit, no crash log, tick 16 625-16 675 us. Deck as configured (`VSync 1`, `FpsCap -1`, 90 Hz panel) runs the interp path and so never exercises D1133; with `FpsCap 60` it prints `kernel VI tick is the sole pacer` for the first time off the Windows lab, `GE_NOTICKLOCK` answers `display-locked tick disabled`, and exact-path runs show 0 D583 SLOW frames vs 3-7 interpolated. macOS prints the guard verdict twice per level (`1.00 refresh periods per frame`, phase moved −281/+626 us against 30 000 us commanded) and disables the lock for the session on 21/21 levels — the D952-era "macOS is the certified-converged case" premise behind the `__APPLE__` exemption does not hold at this tip. §D94, §D95 | **LANDED 2026-10-23** (verification evidence; mac 21/21 + Deck 21/21 crash gates at `dde87ea4`. Owed: mac mod run for D971, Deck 1280×800 golden tooling, Deck/mac by-eye) |
 | D1136 | **the Deck pixel gate gets its tooling — `verify.sh --exe PATH`/`--no-build` gates a prebuilt binary on a box with no compiler, `capture_p7.sh -p deck-gamemode` captures the D283 preset (`GE_FAKE_DECK=1`, 1280x800 fullscreen) into `scratch/` unless an explicit `--write-baseline` is given AND that set is empty, and `release_gate.sh`'s deck pixel row is QUEUED through deckrunner rather than ssh-launched, while the mac row absorbs the §D95 hygiene** - `verify.sh`: skips the build-dir check and `cmake --build`, keeps the `--platform`/`--region` validation and the D1129 ROMID guard (no `CMakeCache` -> romid from `GE_ROMID`, a contradiction with `--region` still exits 2), adds a fail-closed artifact guard (Windows `.exe` under `--platform linux|deck` is an error), stages the identical work dir / pinned ini / canonical eep / windows, and stamps `exe=` + `md5=` on the banner, every verdict line and the `--json` object; `--exe /nonexistent` exits 2 before mode dispatch. `capture_p7.sh`: preset-pinned ini (`[Window] 1280x800` + `[Video] Fullscreen = 1`, `DeckPresetApplied = 1`, `FpsCap` = sim rate), default output `scratch/capture-p7/deck-gamemode/<level>/` (fresh dir per level), `--write-baseline` required to touch `tools_pc/golden/<lvl>/deck-gamemode/` and refused (before launching) if it already holds frames; getopts replaced by a while/case loop with the same short flags, so existing modes are byte-identical. `release_gate.sh`: preflights `pgrep -af deckrunner.sh` (no runner -> SKIPPED with that reason, never an ssh-launched fallback), stages a Deck work dir holding the verify.sh-shaped ini + canonical eep + cart/sidecars + the bundled prebuilt exe and its sibling `*.so*` (`RUNPATH=$ORIGIN`, §D94), queues one levelbench job per level spelling the golden recipe (`--dump` window, `--script raw:20:START` / `raw:1:SNONE`, pinned `GE_RSEED`, `GE_FAKE_DECK=0`, `GE_INPUTSCRIPT_MS=0`), waits for every `~/lb/<job>.finished`, pulls `ppm/` back, then judges quit-line + `EXPECT_FRAMES = (end-start)/stride + 1` + framediff structural and `--exact --tol 2 --tol-pct` at the per-level limits; env `GE_DECK_EXE`/`GE_DECK_GAME`/`GE_DECK_GATE_DIR`/`GE_DECK_ROMID`/`GE_DECK_GOLDEN_SET`/`GE_DECK_SKIP_PIXEL`, every unmet precondition a named SKIPPED row, `--dry-run` launches nothing. `gate_mac` now stages a `gatewd/` with the same pinned ini + canonical eep, `rm -rf`s the per-level out dir before each run, checks the window's frame expectation, judges completion from the `quit requested (GE_QUITFRAME)` line, and prints a branch/tip-sha/date header + remote exe md5. Selftest caught a real guard bug: `baseline_guard` ended with `echo` and so returned 0 — the refusal permitted the write it printed (§D96 tell 4). **Nothing measured:** no capture taken, no pixel verdict, the `deck` goldens are still the 2026-10-06 640x480 set, and no `deck-gamemode` set exists. §D96 | **LANDED 2026-10-23** (tooling + docs only; static verification only, no Deck/mac run by this lane. Owed: the lead runs the Deck pixel gate + any `deck-gamemode` capture (baselining is a maintainer decision); blended-path goldens still open) |
+| D1137 | **the Deck pixel gate runs for real for the first time: 20/21 levels capture, every one passes structurally, 17 flag 1.4–4.9 % against the stale 2026-10-06 `deck` goldens, Archives flags 18–23 % in a different class, and a shared gate work dir silently contaminates a runner sweep** - first sweep used one shared `--dir` for 21 jobs: a clean exit rewrites `data/ge007.ini` (258 default lines) so jobs 2+ ran unpinned, and a watchdog-killed run kept writing frames the next job adopted (8/21 zero-frame, one 5-frame set for a 3-frame window); `gate_deck_pixel` now stages `<wd>/_seed/data` and copies it per level (`<wd>/<name>/data`), seed never run, `rm -rf <wd>` after. Clean sweep (jobs 230–250, runner-queued, pinned 640x480 + `DeckPresetApplied = 1` + `FpsCap = 60`, `GE_FAKE_DECK = 0`, Deck exe md5 `e1145b77` from `dde87ea4`, code-identical to tip): 20/21 got the window's 3 frames with `exit=0` + clean quit; framediff structural PASS everywhere; per-pixel at the shipped limits OK `surface2`/`bunker2`/`cuba`(structural-only), 1.42–1.98 % `statue`/`caverns`/`train`/`control`/`facility`/`runway`/`depot`/`egypt`, 2.15–4.89 % `bunker1`/`frigate`/`cradle`/`dam`/`surface1`/`silo`/`streets`/`jungle`, outlier **Archives 21.6 %** (18–23 % across three runs incl. MSAA 0 — animation-phase class, not MSAA, structural PASS). Two zero-frame signatures, both Deck-side: `dump_bound_fbo: glReadPixels err 0x506 (640x480)` (`GL_INVALID_FRAMEBUFFER_OPERATION` on the default FB, `gfx_opengl.cpp:1386`) and a stall after `D974 focus change: present pacing re-measured` that never reaches the dump window (`aztec`, three jobs) §D97 | **LANDED 2026-10-23** (harness fix in `release_gate.sh`; measurement by the lead, no game/port code changed. Open: the Deck golden decision — re-baseline from the Deck or gate structural-only for v0.7.0 — the 0x506 readback state, the focus-change stall, and the Archives drift class) |
+| D1138 | **the arm64 macOS mod path runs clean at the tag-tip-identical binary, and the probe shows our local mod fixtures never touch the writes D971 converted** - mac `<mac>` arm64 macOS 15.6.1, `build-mac/ge007.aarch64` md5 `aca02769955830db9ccba44253f8e7e2` built 2026-10-23 from `dde87ea4` (code-identical to tip); `-level_34` with no mod, `--mod d971cfg` (`modprepare.py --config-only` over `tools_pc/mods-example/modconfig.txt`) and `--mod d971rom` (a `--rom` import of the base cart): all `rc=0`, `quit requested (GE_QUITFRAME)`, clean teardown, no crash; `portAddr: window base=0x100000000000 image=0x10423c000` + all four in-window guards PASS; mod applied on the shifted window (`stamp ok`, `modconfig applied (1 weapon, 1 ammo)`, `mod ROM at 0x110BF70A (+ sidecars 0x0)` = cart-space address in force); GL3.0 refused -> GL4.1core (D952 note); Windows control identical. Coverage gap: every local fixture reports `packed 0 bytes from 0 files … 0 sidecar rows`, so `rommodLoadExtension` (`rommod.c:2079`) writes nothing — the band `memset`/`memcpy` needs `s_texReserve`, the mod-ROM copy needs `s_romSize`, the sidecar copies need rows; a tail-byte patch (`0xBFFFFC`) gave `0 raw rows … 706 unchanged`, so the ROM tail belongs to no tracked file and there is no inert byte to patch | **OPEN 2026-10-23** (macOS gate = crash + mod-load verified only; D971 remains code-verified, not write-verified. Owed: a `tools_pc/` synthetic fixture carrying >= 1 raw row and >= 1 sidecar row, verified on Windows first then on arm64) |
 Phase 2 replaced the Phase-1 demo loop with the real `mainproc()` on real OS
 threads, compiled GE's real `src/sched.c`, and brought in PD's fast3d software
 RSP (`port/fast3d/`). The boot path now runs: ROM map → DRAM reserve → video
@@ -27299,3 +27301,125 @@ in the lane report (`scratch/out/d1136-lane/REPORT.md`). Tooling confidence: hig
 behaviour (every guard exercised), **unverified against a live Deck run** — a first real run may
 find Deck-side surprises (job-line quoting on the runner, `scp -r` layout, Deck GL readback).
 §D94, §D95, §D96.
+
+## D1137: the Deck pixel gate runs for real for the first time — 20/21 levels capture, 17 flag 1.4–4.9 % against the stale 640x480 `deck` goldens, Archives flags 21–23 % in a different class, and a shared gate work dir silently contaminates a runner sweep — MEASURED 2026-10-23 (lead-run; no game-code change)
+
+**Evidence header.** Deck host `<deck>`, Steam-launched `deckrunner` (gamescope-paced), Deck
+binary `~/ge007-v050/ge007.x86_64` md5 `e1145b77` (built 2026-10-23 from `dde87ea4`; `src/`,
+`port/`, `rsp/` and `CMakeLists.txt` are byte-identical between `dde87ea4` and the main tip
+`db8118b9` — verified with `git diff --stat dde87ea4..HEAD -- src port rsp CMakeLists.txt`, empty).
+Recipe exactly the golden recipe: pinned ini `[Window] 640x480` + `[Video] DeckPresetApplied = 1`
++ `FpsCap = 60` (so the D283 preset does not switch the Deck to 1280x800), `GE_FAKE_DECK = 0`,
+`GE_RSEED = 0x0123456789abcdef`, `GE_INPUTSCRIPT_MS = 0`, per-level `--dump` window and
+`--script raw:20:START` read out of `verify.sh` (`cuba` = `raw:1:SNONE`), jobs queued 230–250,
+compared with `tools_pc/framediff.py` structural + `--exact --tol 2` at the `verify.sh` limits
+(1 %, 3 % jungle/surface2, cuba structural-only). Runner log + per-job `stdout.txt` retained on
+the Deck as `~/lb/23?..250-d1136r-*`.
+
+**1. The first sweep attempt was contaminated and its numbers were garbage — the mechanism is
+general (§D97).** It used one shared work dir for all 21 jobs (`--dir` the same for every job).
+Two independent contaminations follow from that, both silent: (a) a clean exit **rewrites
+`data/ge007.ini`** with the game's own full default set (258 lines), so job 2 onward runs with a
+game-written ini, not the harness pin — the pin survives only for the first job; (b) a run the
+watchdog kills can still be writing `ppm/frame_*.ppm` into the shared `ppm/` when the next job
+starts, and `levelbench.sh` moves *whatever is in `ppm/`* into that job's output — so a job
+inherits a dead run's frames. Measured tell: 8/21 jobs captured zero frames, one captured 5
+frames for a 3-frame window (`surface2` held 900/1000/1200/1400/1500 — its own 1000/1200/1400
+plus two from a killed default-window job), and the six levels that ran *first* (dam…silo) were
+the only ones with an intact pin. `verify.sh` is immune because `stage_workdir` makes a fresh
+temp dir per level; the runner has no such step. **Fix (this finding, `tools_pc/release_gate.sh`
+`gate_deck_pixel`):** stage a seed dir `<wd>/_seed/data` (cart + sidecars + canonical eep + the
+pin), then copy it into one dir per level `<wd>/<name>/data` before queueing that level's job, and
+`rm -rf <wd>` after the gate. The seed dir is never run, so no job can see a rewritten ini.
+
+**2. Clean sweep (one work dir per level, jobs 230–250): the committed `deck` goldens are
+measurably stale.** 20/21 levels produced exactly the window's 3 frames with `exit=0` and the
+clean-quit line. Structural compare (`framediff.py` default: cell means, clear-fraction, phase
+hash) **passed on every level that captured**. The per-pixel gate at the shipped limits flagged
+17 of them:
+
+| band | levels | worst cell / per-frame pixel drift |
+|---|---|---|
+| OK | `surface2`, `bunker2`, `cuba` (structural-only) | under limit |
+| mild | `statue` 1.42 %, `caverns` 1.42 %, `train` 1.58 %, `control` 1.58 %, `facility` 1.68 %, `runway` 1.71 %, `depot` 1.77 %, `egypt` 1.98 % | 1.4–2.0 % over tol 2 |
+| mid | `bunker1` 2.15 %, `frigate` 2.15 %, `cradle` 2.21 %, `dam` 2.43 %, `surface1` 2.22 %, `silo` 2.97 %, `streets` 3.81 %, `jungle` 4.89 % (limit 3 %) | 2.1–4.9 % |
+| outlier | `archives` **21.6 %** (frame 900) | different class, see §4 |
+
+Reading: this is the expected staleness, not a rendering break — the `deck` set was last touched
+at `4b710728` (2026-10-06, v0.5.0 fold-in) and the tip has since taken the D954/D955/D956 Deck
+fixes, the D578 interpolation rework, D583 draw-time decisions and the **D1133 renderer rework**
+(subdraw batching, 32-bit keys), all of which can move a pixel by a few units without moving a
+cell mean. Every level that captured passes *structurally*, which is the signature of wide small
+deltas rather than a changed picture. What the row needs is a decision, not a fix: re-baseline the
+`deck` set from the Deck (blocked by §3 for two levels), or gate the Deck as structural-only for
+v0.7.0 and carry the pixel band as 1.0 debt.
+
+**3. A zero-frame Deck run is a platform failure with two distinct signatures — neither is the
+level's fault.** `aztec` produced no frames in three runner jobs (640x480 pin, then a 60 s pin,
+then MSAA 0). Its `stdout.txt` ends after `frame 600 rendered` with a `D974 focus change: present
+pacing re-measured` line and no `video: quit requested` — the sim never reached the dump window
+before the watchdog killed it (the window is 900–1500). Separately, the first archives rerun
+reached frames 900/1200/1500 and wrote *nothing*, with
+`[WARN ] dump_bound_fbo: glReadPixels err 0x506 (640x480)` (`GL_INVALID_FRAMEBUFFER_OPERATION`)
+in the log — `port/fast3d/gfx_opengl.cpp:1386` binds `GL_READ_FRAMEBUFFER 0` +
+`glReadBuffer(GL_BACK)` and reads the default framebuffer; on the Deck's Mesa stack that is
+refused in some states. The MSAA-0 archives run read back fine (frames written, no 0x506), so the
+MSAA/default-FBO interaction is the current lead but is **not proven** (n = 1). The new gate
+cannot be fooled by either: it compares the frame count against the window's expectation, so both
+appear as FAIL rows, not passes. Owed: a Deck-side look at the focus-change stall and at the
+readback state (which level states leave an unreadable default FB, and whether D1133's FBO
+batching is involved).
+
+**4. Archives is a different-sized problem (21–23 %), reproducible, and not MSAA.** Two clean
+runs at MSAA default and one at MSAA 0 all give 18–23 % of pixels over tol 2 at frames
+900/1200/1500 with `maxchan` 197–203, while the structural compare passes. A picture that is
+structurally the same but has a few hundred intensity units of difference in ~1/5 of the frame is
+the shape of an *animation-phase* difference (Archives is the level with the timed torch/light
+animation) rather than a shading change — i.e. the level at frame 900 is not the same instant as
+the 2026-10-06 golden, even with the seed pinned. Unproven; the next step is a Deck-side A/B of
+the same frame with `GE_RSEED` varied and with `GE_INTERPPORTAL_OFF`/D583 knobs pinned, plus the
+same level captured on Windows at the same frames to see whether the drift is Deck-only. Not a
+v0.7.0 blocker; it is the reason the Deck pixel band is a 1.0 question.
+
+**Status:** MEASURED 2026-10-23 (harness fix landed in `tools_pc/release_gate.sh`; no game or
+port code changed). Open: the Deck golden decision (maintainer), the focus-change stall, the
+0x506 readback state, and the Archives drift class. §D94, §D95, §D96, §D97; `## D1136` is the
+tooling this ran through.
+
+## D1138: the arm64 macOS mod path runs clean at the tag-tip-identical binary — and the probe shows our mod fixtures never exercise the writes D971 fixed — MEASURED 2026-10-23
+
+**Run.** mac `<mac>` (`Darwin arm64`, macOS 15.6.1), `~/ge007/repo/build-mac/ge007.aarch64` md5
+`aca02769955830db9ccba44253f8e7e2` (the same binary the §D1135 mac sweep used), built
+2026-10-23 15:24 from `dde87ea4` — code-identical to the main tip `db8118b9` (same check as
+D1137 §Evidence). Three runs of `-level_34` with `GE_QUITFRAME=600` and the pinned seed, in the
+autotest work dir: no mod, `--mod d971cfg` (a `modprepare.py --config-only` mod: the
+`tools_pc/mods-example/modconfig.txt` grammar), `--mod d971rom` (a `--rom` import of the base
+cart, so the manifest is real but every file matches vanilla). All three: `rc=0`,
+`video: quit requested (GE_QUITFRAME)`, clean teardown (`config: wrote data/ge007.ini`,
+`GL context and window destroyed`), no crash/abort line. The arm64 address-window self-test ran
+and passed in every run: `portAddr: window base=0x100000000000 image=0x10423c000 image_rel=1`,
+`NULL rejected / low guard / DRAM V1 / above window PASS`. The mod path applied: stamp ok
+(`sha1 abe01e4aeb03, ntsc-final, importer v3`), restart-only classification for the config mod,
+`rommod: modconfig applied (1 weapon, 1 ammo override(s))` (Windows same), and
+`rommod: mod ROM at 0x110BF70A (+ sidecars 0x0)` — a *cart-space* address printed on top of the
+16 TiB window, i.e. the D971 cart/host split is in force on arm64. macOS GL note unchanged:
+`could not create GL3.0 context` then `created GL4.1core context` (D952 caveat). Windows control
+with the same two fixtures and the same level: `rc=0`, same rommod lines.
+
+**What this does NOT prove (the coverage gap this finding is actually about).** Every fixture we
+have locally reports `packed 0 bytes from 0 files … 0 sidecar rows`. `rommodLoadExtension()`
+(`port/src/rommod.c:2079`) only writes when a mod carries content: the texture-band
+`memset`/`memcpy` is gated on `s_texReserve` (needs a manifest `textures` section, i.e. a mod that
+re-packs `g_Textures`), the mod-ROM `memcpy` on `s_romSize`, the sidecar copies on sidecar rows,
+and the stored `file_resource_table[].hw_address` on raw rows. A zero-content mod exercises the
+manifest, stamp, classification, data-core and cart-address bookkeeping on the shifted window —
+not one byte of the write paths D971 converted. A tail-byte patch experiment confirmed we cannot
+fake content cheaply: flipping a byte at `0xBFFFFC` produced `0 raw rows … 706 unchanged`, i.e.
+the ROM tail belongs to no tracked file, so there is no "harmless byte" to patch there; carrying
+real rows needs a fixture that changes a tracked file. **Owed (tooling, before the D971 row can be
+called write-verified):** a synthetic mod fixture under `tools_pc/` that produces a manifest with
+at least one raw row and one sidecar row from the user's own base cart (content chosen so it is
+inert gameplay-wise), verified on Windows first — the rommod report must say `packed N bytes`,
+`raw rows >= 1`, `sidecar rows >= 1` — then run on arm64 macOS. Until then D971 is **code-verified
++ arm64 load-verified**, not write-verified, and the release notes must say the macOS gate ran
+crash + mod-load only. §D95, §D97.

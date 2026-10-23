@@ -2773,3 +2773,27 @@ thing it refused.** `capture_p7.sh`'s `baseline_guard` printed the refusal and t
 explicit `return 1`, and extractable guard logic should be exercised directly (source the
 function, point its root at a scratch tree, test both arms) rather than assumed — that is how this
 one was caught.
+
+## D97. A runner sweep needs one work dir per job, and a zero-frame capture is a platform failure with a name (D1137)
+
+Recorded 2026-10-23 (the first real Deck pixel sweep, run by the lead through `deckrunner`).
+
+**Tell 1 — a clean exit rewrites the harness's pinned ini.** The game writes its own full default
+`data/ge007.ini` on exit. Point 21 runner jobs at one shared work dir and only the *first* job
+runs with your `640x480 / FpsCap = 60 / DeckPresetApplied = 1` pin; jobs 2..21 run with the
+game's rewritten ini and nobody prints a warning. `verify.sh` is immune because it stages a fresh
+temp dir per level; a serial runner has no such step, so the gate must stage a seed dir and copy it
+per level (`gate_deck_pixel`, `<wd>/_seed/data` → `<wd>/<name>/data`).
+
+**Tell 2 — a killed run keeps writing frames that the next job adopts.** With a shared `ppm/`, a
+run the watchdog kills can still be writing `frame_*.ppm` when the next job starts, and the harness
+`mv`s whatever is in `ppm/` into that job's output. Measured tell: a 3-frame window that held 5
+frames (its own 1000/1200/1400 plus 900/1500 from a dead default-window run).
+
+**Tell 3 — zero frames has two Deck signatures, and neither is the level's fault.** (a)
+`[WARN ] dump_bound_fbo: glReadPixels err 0x506 (640x480)` — the readback of the default
+framebuffer is refused in some states, frames run but nothing is written (`port/fast3d/gfx_opengl.cpp`
+binds `GL_READ_FRAMEBUFFER 0` + `glReadBuffer(GL_BACK)`). (b) no warning at all: the run stalls
+after `D974 focus change: present pacing re-measured` and never reaches the dump window before the
+watchdog. Both look identical from the summary (`frames=0`), so the gate must compare the frame
+count against the window's expectation — that is what turns them into FAIL rows instead of passes.
