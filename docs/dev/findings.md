@@ -1023,6 +1023,7 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D1129 | **v0.7.0 breadth gate GREEN 21/21 on the RC tip, and PAL/JPN get their first pixel goldens** - `verify.sh sweep -j 1` at `91e6d6a5` on the faithful exe `a110d2b2` (unchanged since `aff6b9b6`): 21/21 PASS, 0 CRASH/NO-FRAMES/STALLED/REGRESSION, dam 0.40125 and bunker1 1.26625 matching their baselines; first sweep since the 2026-10-06 v0.5.0 one. Tooling: `verify.sh --region ntsc\|pal\|jpn` pairs build dir + exe name + romid + a region-variant golden set `<platform>-<region>` (default ntsc unchanged, so CI is untouched; region/linux-deck and a contradicting `GE_ROMID` both refuse with rc 2; the D981 build-dir guard is region-aware), `capture_p7.sh -e <exe>` + `CAP_PYTHON`, and the gate ini's `FpsCap` pin is now derived from the region. **The pin must equal the region's sim rate:** PAL simulates at 50 Hz, so a 60 cap turns D578 interpolation on and captures blended frames - Dam spread 0.04-2.5 % per stem at cap 60 vs 0.010-0.013 % at cap 50 (3 runs each). Committed `tools_pc/golden/dam/win-pal/` (3 PNGs, cap 50, no interp warning): gate PASS, a second independent capture reproduces at 0.035-0.039 %, and the NTSC exe against those goldens gives 0/3 REGRESSION (the falsification that the sets are genuinely separate). JPN too: `dam/win-jpn` gate PASS `worst_cell=0.0`, reproduces 0.009-0.012 % - but the NTSC run against those goldens **passes** (3/3), because JPN ships the same art at the same 60 Hz timing, so a JPN golden is an asset-decode gate and not a region proof (region proof stays the T11 log side). Porting-notes §D88 | **LANDED 2026-10-23** (tools + two golden sets + docs; no port/game code changed) |
 | D1130 | **The audio drop counter's `% 128` tell is removed: every dropout count this repo ever quoted understated the loss** - `port/src/audio.c` reported queue overflow only on `dropCount++ % 128 == 0` (a 4-block loss printed one `#1`; a 1 921-block storm printed 15 lines). Now the first 8 are logged individually (the D204/F4 oversize-guard idiom) then one per 128, and the printed number is always the true 1-based running count; the `SDL_QueueAudio` path, the queue-limit test and the discard rule are untouched. Proof (`3dc58c6e…` faithful exe, Dam): a storm run gives `#1…#8` then `#129`/`#257` while the health windows report `drop=1126` then `drop=1557`; a wall-clock control gives one `#1` line with `drop=1`, `rt=0.997`; 3-region `-fsyntax-only` clean via the new `tools_pc/syntax_regions.py`; dam gates PASS ntsc 0.02 / pal 1.0225 / jpn 0.0 on the rebuilt artifacts; leakage gate re-run clean. §D89 records the `build-pc.sh <region>` `BUILD_DIR` hazard hit while rebuilding those artifacts. Harness trap found on the way: **`GE_DETERM` is presence-based** (`port/src/libultra.c:429`), so `GE_DETERM=0` is ON and a control arm must `env -u GE_DETERM` (recorded in §D85). Does not fix the level-start loss and does not instrument underruns | **LANDED 2026-10-23** (observability only) |
 | D1131 | **v0.7.0 RC matrix re-certified at the release-candidate tip: 21/21 reproduces on binaries actually built from `91966b71`, and the one sweep REGRESSION reran at baseline (harness class, not code)** - the §7 debt "rebuild the whole matrix at the release commit" is closed for Windows faithful: faithful ntsc `9436f11d…` / pal `1326445d…` / jpn `f035567e…`, each 302/302 with 0 `error:` and each *stamping `91966b71` in its own runtime banner* (configure-time `VERSION_HASH` refreshed because `build-pc.sh` re-runs cmake); leakage gate PASS on all three (0 net/enet strings + 0 `nm` symbols + 0 compile units) with the G1 default-off proof (1 `xbla: experimental importer off` line); `verify.sh sweep -j 1` **21/21 PASS** vs the `91e6d6a5`/`a110d2b2` baseline — 12 bit-identical, 8 improved (cuba 4.055→0.04, train 0.584→0.164), 1 coarse-metric drift (`streets` `worst_cell` 2.25→6.48, still PASS; paired rerun 1.88, gated per-pixel fraction in band every time); region Dam goldens re-gated PASS (ntsc 0.40125 / pal 0.53625 / jpn 0.7875, nothing re-baselined) and both region artifacts PASS the selftest smoke (`rc=0`, option tree, preset probe `bad=0`, six wsresetprobe sections, 0 `[ERROR]`). **Harness finding:** the lane's own sweep row read `dam: REGRESSION … 5.523 %, maxchan=207` two minutes after the same binary passed Dam at 0.40125, and the lead's rerun reproduced 0.40125 — a subagent on the local inference backend generates tokens *while its own game run is in flight*, i.e. the contention the golden gate exists to avoid (D966/§D84 class); and `worst_cell` is `framediff.py`'s coarse diagnostic, not the gated quantity. The lane's runner then died (stale-run reconciliation) and only the incremental-report rule saved it: G1-G3 survived with verdict lines, the lead supplied G4/G5. §D90 | **LANDED 2026-10-23** (gate evidence + docs; no port/game code changed). Owed: online rebuild (D-1: dev/CI line), Linux artifact + parity, Deck 1280×800 golden tooling, macOS `D971`/`D957`, one paired JPN repeat capture |
+| D1132 | **D600's display-lock is dormant on a 120 Hz Windows panel and its runaway guard disables it for the session, naming the wrong cause** - the `D600: display-locked tick not converging; disabled` line that recurs in every clean Windows run was diagnosed (read-only lane + lead verification, no code touched). Census: guard fires in 184 of 213 long exact-path logs (lane) and 52 of 297 `run.log` files (lead), **0 of them with interpolation on** - the interp path never reaches the sensor (single call site `port/src/libultra.c:1678`, game-frame render only). On the box (3840x2160 @ 120 Hz, VSync 1, FpsCap 60) the swap returns **once per game frame** (~16.6 ms = every second vblank), so the lock samples its own actuator: two **identical** consecutive samples (`phase=1532 err=32 nudge=-4` at samples 301 and 601) are impossible for a vblank-anchored phase, which must move by `nudge - 0.667 us`/frame. **Panel aliasing ruled out arithmetically** (a one-vblank skip yields phase ~9832, not 14 803; observed jumps cluster at -2.7...-3.5 ms ~ 0.4 P). **Root cause found:** a second 60 Hz pacemaker - `videoApplyFpsCap` sets `target_fps = cap` on the exact path (`port/src/video.c:1234`), so fast3d's `sync_framerate_with_timer()` runs before every swap (`port/fast3d/gfx_sdl2.cpp:625`) with its own accumulator that re-anchors late and never back-fills; the comment at `gfx_sdl2.cpp:64` ("disabled to avoid double-pacing") is stale. Also: `g_tickLockSame` is sign-blind (a limit cycle counts as divergence) and the guard's 401 saturated samples disable the lock permanently; `g_nextTickUs` re-arms `= now + P` after any >16.6 ms overrun (:400). Verdict: **benign fallback for the player, real defect in the mechanism** - unlocked the tick runs 60.0024 Hz (+40 ppm, 2.4 ms/60 s, full phase sweep in ~6.9 min = D598's 7 min beat) with a measured median 60.0 presents/s over 72 900 frames, i.e. no Windows pathology the lock would have prevented; what the guard costs is up to 40 ms (2.4 frames) of tick slew during stage load. Fixes ranked with measurements M1-M4 in `scratch/out/d600-2026-10-23/D600-DIAG.md`; not applied in the release window (pacing code needs the A/B + by-eye). §D91 | **DIAGNOSED 2026-10-23**, nothing changed; fix timing is a maintainer decision |
 Phase 2 replaced the Phase-1 demo loop with the real `mainproc()` on real OS
 threads, compiled GE's real `src/sched.c`, and brought in PD's fast3d software
 RSP (`port/fast3d/`). The boot path now runs: ROM map → DRAM reserve → video
@@ -26894,3 +26895,66 @@ one paired repeat capture for the JPN golden. Confidence: **HIGH** on the artifa
 leakage gate, the 21/21 sweep and the region selftests (all re-run or re-verified by the lead on this
 box); **MEDIUM** on attributing the `streets` coarse-metric drift purely to pacing — it is unactionable
 while the gated per-pixel fraction is in band, and a second `streets` sample is the cheap follow-up.
+
+## D1132: the D600 display-locked tick is dormant on a 120 Hz Windows panel, and its runaway guard disables it for the session naming the wrong cause — DIAGNOSED 2026-10-23, nothing applied
+
+Recorded 2026-10-23 (read-only diagnosis lane `c90c92ae…` + the lead's independent verification; **no code
+changed, no run performed by the lane** per §D90). Deliverable: `scratch/out/d600-2026-10-23/D600-DIAG.md`.
+
+**The symptom.** `WARN D600: display-locked tick not converging; disabled (swap may not block on vblank)`
+recurs in every clean Windows run on this box. Census over the log corpus: the guard fires in **184 of 213**
+long (≥2000-frame) exact-path logs and in **52 of 297** `run.log` files (lead's independent recount);
+**zero** of those are interpolation-on runs — consistent with the sensor having a single call site,
+`portRenderGfxTask()` → `portNoteSwapReturn()` (`port/src/libultra.c:1678`), which the interpolated-present
+path never traverses.
+
+**What the lock is.** `port/src/libultra.c:1632-1668`: on the frame's swap return it computes
+`phase = (g_nextTickUs − t) mod P` with `P = g_tickIntervalUs` (16 666 us NTSC **and JPN**, 20 000 PAL;
+:420-423), targets `D600_TARGET_US 1500`, nudges `−err/8` clamped to `±100` us, and samples only when the
+swap-return gap lies within ±10 % of `P`. The runaway guard (`>400` consecutive saturated nudges) sets
+`g_tickLockMode = −1` — permanently for the session.
+
+**Verified findings.**
+1. **Swap cadence:** one swap per game frame (~16.6 ms, every **second** vblank of the 120 Hz panel), not
+   8.33 ms. Accepted-sample counts track the frame counter 1:1 (`frame 1/300/600/…` lines sit beside every
+   lock line).
+2. **The sensor is slaved to its own actuator.** With a display-anchored `t`, `err` must move by
+   `nudge − 0.667 us` per frame (the panel period is 16 666.67 us vs `P = 16 666`); the NTSC log instead
+   shows **bit-identical** samples 301 and 601 (`phase=1532 err=32 nudge=-4` twice), which only happens if
+   the swap-return grid follows the tick chain. So a nudge moves `t` and `g_nextTickUs` together → the
+   phase is invariant → saturation → guard.
+3. **Aliasing is ruled out** arithmetically: a real one-vblank skip gives `phase ≈ 9832` (±8333 mod P), not
+   the observed 14 803; the discontinuities cluster at **−2.7…−3.5 ms** (`err = −3363, −3310, −3452,
+   −2710, −3116, −3337`), i.e. ~0.4 P pipeline-latency steps.
+4. **Root cause — a second pacemaker.** `videoApplyFpsCap` computes
+   `target = hz > 0 ? 0 : (cap > vi ? vi : cap)` (`port/src/video.c:1234`), so with interpolation off and
+   `FpsCap ≤ vi` it calls `gfx_set_target_fps(cap)`; `gfx_sdl2.cpp:625 if (target_fps) sync_framerate_with_timer();`
+   then runs fast3d's own accumulator before every swap, and `previous_time = t` re-anchors **late** with no
+   back-fill (the `t = next` compensation only applies to the early-wake case). The file comment at
+   `gfx_sdl2.cpp:64` — "fast3d's internal busy-wait sync is disabled to avoid double-pacing" — is **stale**
+   for the exact path. (D600's own pacing lives in the kernel loop: `g_nextTickUs += P + nudge`, with the
+   overrun re-arm `g_nextTickUs = now + P` at :400.)
+5. **Guard quality.** `g_tickLockSame` counts saturated nudges **sign-blind**, so a limit cycle (alternating
+   `+100`/`−100`) reads as divergence; 401 such samples kill the lock for the whole session. Rejected hitch
+   gaps (25-33 ms) update `g_vbLastUs` but neither nudge nor reset the counter.
+6. **Cost of the fallback, measured from existing logs:** unlocked the tick runs 60.0024 Hz (+40 ppm) →
+   2.4 ms per 60 s, 24 ms per 10 min, phase-vs-display sweeps a full period in ~25 000 frames ≈ 6.9 min
+   (D598's 7 min beat). The 72 900-frame soak held a median **60.0 presents/s** (one 33.4/s second in 1204
+   windows). So there is **no measured Windows pathology the lock would have prevented**; what the guard does
+   cost is up to **40 ms (2.4 frames) of tick slew while the lock slews back** during stage load.
+7. **Where the line never appears:** interpolation on (`FpsCap > sim`: 120/Auto, PAL with cap 60), VSync off
+   (Deck/gamescope fresh ini), `GE_DETERM`/`GE_NOTICKLOCK` (different line), and any refresh incommensurate
+   with `P` — PAL at 120 Hz can never lock, since neither 16 667 nor 25 000 falls in the `[18000, 22000]`
+   acceptance window. JPN behaves exactly like NTSC (same 60 Hz arm).
+
+**Verdict:** **benign fallback for the player, real defect in the mechanism** (confidence: medium-high —
+the arithmetic and the census are re-verified by the lead; the "pipeline-latency steps" attribution is the
+weakest link and M3 exists to settle it). The lock is dormant in exactly the configuration modern Windows
+panels use, its guard reports a cause that is false on this box, and the exact path has two pacemakers.
+
+**Candidate fixes, ranked, none applied** (details + the measurement that settles each in the lane report):
+reference the phase to the **measured vblank period** instead of `P`; make the guard sign-aware and require
+N consecutive in-window samples; keep **one** pacemaker on the exact path (either stop setting
+`target_fps` when the kernel tick paces, or make the limiter the master and back-fill); exempt the
+stage-load/capture window; re-arm after a cooldown instead of disabling permanently; special-case
+refresh-multiple-of-sim-rate displays; and make the log line name the actual condition. **Decision owed:** in-cycle (needs the M1 no-capture 60 s Dam run vs the M2 `GE_NOTICKLOCK` A/B, plus a maintainer by-eye pass) or recorded and scheduled after the tag. Pacing code is not touched during the release window without that evidence.

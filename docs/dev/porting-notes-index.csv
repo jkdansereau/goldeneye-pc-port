@@ -108,3 +108,4 @@ D86,"D86. A cross-region probe stages its ROM by ROMID, not by exe — read the 
 D88,D88. A frame-cap pin is only an exact-path pin when it equals the *region's* sim rate,"Recorded 2026-10-23 (v0.7.0 breadth gate + the first PAL pixel golden, `## D1129`)."
 D89,D89. `./build-pc.sh <region>` without `BUILD_DIR=` reconfigures the faithful gate dir,Recorded 2026-10-23 (while rebuilding the region artifacts for the `## D1130` audio change).
 D90,"D90. A subagent's pixel gate is contaminated by its own inference — run golden gates in the lead's foreground, and never read an unreproduced sweep REGRESSION as code (D1131)","Recorded 2026-10-23 (R1 RC-matrix lane, `## D1131`)."
+D91,D91. A feedback lock whose sensor reads its own actuator shows it in the phase log: identical consecutive samples are the tell — and the exact frame-cap path runs two pacemakers (D1132),"Recorded 2026-10-23 (the `## D1132` D600 diagnosis, no code changed)."
