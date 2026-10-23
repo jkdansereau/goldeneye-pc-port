@@ -2407,6 +2407,25 @@ in the faithful-vs-online packaging gates:
    provenance *hint*, and prove currency with exe mtime vs. source mtimes plus a behaviour probe (the D1126 log lines),
    not with the embedded stamp.
 
+## D85. Our own audio corpus contains engineered drop storms — read the instrument before the bug
+
+Recorded 2026-10-23 (T4 audio diagnosis, `scratch/out/fasttrack-2026-10-23/T4-audio-diagnosis.md`, `## D1128`). Four
+traps that will make any future audio diagnosis wrong:
+
+1. **`GE_DETERM=1` and the co-op harness logs produce drop storms by construction** — 89 existing logs in this tree show
+   1 025-1 921 dropped blocks each. Those are the determinism harness forcing the audio path, not audio bugs. Exclude them
+   before counting anything.
+2. **The loss counter only reports every 128th event**: `port/src/audio.c:470` is `else if (dropCount++ % 128 == 0)`. One
+   logged `drop=4` line can represent hundreds of real loss events. Never treat a logged count as the true count until
+   that modulo is removed.
+3. **`GE_D204`'s `rt=` is cumulative**, so a single reading tells you nothing about when the drift happened — convert to a
+   per-window instantaneous ratio (`inst_rt`) before concluding "audio ran in real time".
+4. **Staged runners must pass an ABSOLUTE exe path.** A relative path yields a one-line `run.log` and rc 0, which looks
+   like a clean run that produced nothing (this bit both the T4 lane and `t7run.sh`).
+
+Also worth remembering: `presents=` cadence lines are only emitted by the diagnostic builds, so a plain play log may have
+no frame-rate line at all — read the `D578 interp:` line instead when present.
+
 ## D84. A staged run is not the certified run — check what the staged ini did *not* inherit
 
 Recorded 2026-10-23 (v0.7.0 T7 battery, `scratch/out/fasttrack-2026-10-23/T7-measurement.md`). Two gates in this repo certify a *condition*, and a hand-built staged run silently certifies a different one:

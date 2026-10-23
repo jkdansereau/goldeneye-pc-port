@@ -1019,6 +1019,7 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D1125 | **Dam guard-tower window/doorway (QoL wave-1 item 2): the change is the game's own portal-descent admission test, not the port** - the drawn set is `dword_CODE_bss_8007FFA0[]` / `g_BgNumberOfRoomsDrawn`, written by `sub_GAME_7F0B39BC` (`bg.c:453`, `bg.c:504-510`); the tower-side rooms `r124`/`r125` are measured (`GE_D104`, three runs, identical logs) shrinking from 59 game-px of portal box (`D104 f=601 … r124(ld=2 28,10-87,109) r125(ld=2 85,86-87,107)`) to 3-4 px (`D104 f=1171 … r124(ld=2 1,10-4,120) r125(ld=2 1,94-4,118)`) and then leaving the set entirely (6 -> 4 rooms at `D104 f=1201`), while the `GE_QOLGRATE` census shows the portal-clipped `0x49d8` / `0x4b50` classes fall 106 -> 38 -> **absent** in the same window (and `0x2078` 559 -> 400): nothing is left submitted to un-clip. Reject site: the parent-portal empty-box return `bg.c:4436-4438` in `sub_GAME_7F0B7F84` (boxes from `sub_GAME_7F0B5864` `bg.c:1752`, intersected at `bg.c:4432-4433`); the second game-side gate is `bgRenderRoomPrimary`'s `model_bin_loaded` skip under the FP `g_RoomLoadBudget = 3` (`bg.c:3078`, `bg.c:1186`, `bgRoomsTickUnload` `bg.c:3050`). All interp/port-side suspects are inert or negative at `FpsCap = 60`; §A1 checked and not implicated. **No Rule-2 request is filed: §7 item 2 (proof of divergence) is unsatisfiable because the behaviour is faithful (also on 1964/GEPD)**, and an opt-in deviation inside `src/game` is a grant class §7 does not define - decision owed to the maintainer. Harness lesson recorded as porting-notes §D81 | DIAGNOSED 2026-10-23 (v0.7.0 fast-track T3); no fix applied, no probe edit landed |
 | D1126 | **The XBLA HD layer ships off: `Mod.XblaHd` default 1 → 0, both presets 0/0, no overlay row (G1)** - the gate is `cfgXblaHdOn()` and `xblaUnpackArchive` stats the player's archives *before* its cache-current check, so the old default made every start search for a `.7z`; default run logs the early-out, opt-in run logs the dump search; eep byte-identical off/on; no `data/xbla-cache`; faithful net symbols 0; dam PASS 0.40125 (recorded 2026-10-23, v0.7.0 fast-track T5/T6) |
 | D1127 | **Process finding: four parallel lanes stopped by the maintainer; dispatch ceiling AND thinking ceiling are now rules** - one subagent at a time (workflow calls carry globalConcurrencyLimit:1 + maxSubagentSpawnsPerRun:1); child thinking never above medium, low/none by default (the worker family ships at high; enforced by subagents.maxThinking + agentOverrides; proven with subagent models; the thinking tool param is watchdog-only); T4/T7/T8/T10 run serially (recorded 2026-10-23) |
+| D1128 | **Windows "audio was dropping a few times" (maintainer 2026-10-23, "Speakers (Focusrite USB Audio)", driver directsound): both port-side loss paths are measurable, and in the reported session neither fired during play** - corpus of 904 logged runs on this box: 287/828 directsound runs contain `D204: audio queue full`, but 335 are exactly ONE dropped block at level start and all 89 drop storms (final counter 1025-1921 blocks = 33-62 s discarded) are `GE_DETERM=1` or netplay/coop harness runs whose pacing is not wall-clock; the maintainer's own session log has **0** drop lines (`BufferSize = 512`, `QueueLimit = 2880`). Five staged runs (FpsCap 60; `FpsCap = -1` @120 presents; 1600x900 MSAA 8 + 81 captures + scripted gunfire + 179 SLOW draw frames; `SDL_AUDIODRIVER=wasapi`; long soak) all measure per-5 s `inst_rt` 0.994-1.006 in play with `q` 208-1056 frames and `drop` frozen at 4-5, all inside the first 5 s: the only reproducible defect is **level-start, in both directions** - 0.28-0.60 s of device-side silence injected (the D204 mechanism) and/or a 4-5-block queue overflow (~0.14 s of mix discarded). Two observability gaps: `port/src/audio.c:471` logs only drop #1/#129/#257 (a 4-block loss logs once), and an underrun (queue -> 0, silence padding) logs nothing at all unless `GE_D204=1`. Also: the brief's **`## D585` (Windows-only audio dropout) does not exist** - mainline findings has no D585 row; the label is the parked present thread (video) and a macos-branch label renumbered to `## D613`. Full `## D1128` entry at file tail | **DIAGNOSED 2026-10-23** (v0.7.0 fast-track T4; no code changed; candidate fixes described, need lead sign-off) |
 Phase 2 replaced the Phase-1 demo loop with the real `mainproc()` on real OS
 threads, compiled GE's real `src/sched.c`, and brought in PD's fast3d software
 RSP (`port/fast3d/`). The boot path now runs: ROM map → DRAM reserve → video
@@ -26478,3 +26479,191 @@ tracked tree — which is exactly why the rule itself is written into `AGENTS.md
 at session start, and it is mechanically expressible in the tool call. What is *not* proven: that a future session will
 comply without the harness caps being passed; the next dispatch should show `globalConcurrencyLimit: 1` in its own call
 arguments as the checkable evidence.
+
+## D1128: Windows "all my audio was dropping a few times" (maintainer, 2026-10-23, normal play, Focusrite USB output) — the port's two loss paths are instrumented and both are quiet in play; the only reproducible loss is at level start, in *both* directions — DIAGNOSED 2026-10-23, no code changed
+
+**Report being diagnosed:** mid-play dropouts on Windows, "fixed" by disabling + re-enabling the
+output device; his log line is `audioInit: opened SDL audio device at 22050 Hz (driver directsound)`
+with `audioInit: output device 0: "Speakers (Focusrite USB Audio)"`. A device toggle is not a cause:
+it is equally consistent with re-acquiring the SDL/DirectSound endpoint, with a USB interface
+re-negotiating its format, and with an endpoint that had stalled and simply restarts.
+
+**Briefing correction (do this lookup before re-reading the lane):** the brief pointed at
+"the long-standing `## D585` (Windows-only audio dropout)". **No such finding exists.**
+`grep -n '^## D585' docs/dev/findings.md` → nothing; `docs/dev/findings-index.csv` has D580-D584 and
+D586-D589 and no D585 row. The `D585` label in circulation is (a) the **parked present thread**
+(video, Deck Bunker fight drops; branch `wip/d585-present-thread`, never merged to mainline —
+`docs/ROADMAP.md:169,292-293`) and (b) a macos-branch label renumbered to **`## D613`**
+(`docs/dev/findings.md:19701`). The real audio prior art is D198/D199/D201/D202, **D204**
+(setpoint + `GE_D204` monitor), **D322** (long-session degradation, CLOSED, and the WASAPI-vs-
+DirectSound drain measurement behind `port/src/audio.c:168`), **D470** (master volume, device
+selection, reopen path), **D957 R9a-c**.
+
+### What the code is (all verified in this lane; file:line)
+
+`port/src/audio.c` is the entire output path. 22050 Hz (`src/audi.c:29 OUTPUT_RATE`),
+`AUDIO_S16SYS`, 2 ch, `Audio.BufferSize = 512` frames (`:62,96-100`); `Audio.QueueLimit = 2880`
+frames (`:74`) and the maintainer's ini pins both (`data/ge007.ini:131-133`). Two and only two loss
+paths: the oversize guard (`:352-360`, `LOG_ERROR` one per 8) and the queue-full drop
+(`:466-477`, `LOG_NOTE` **one per 128**: `dropCount++ % 128 == 0` → only #1, #129, #257 are printed).
+Opt-in monitors: `GE_D204` (`:322-345`, one line / 5 s with `rt=`, `q=`, `drop=`, `max=`) and
+`GE_D322` (`:405-424`, pool layers). Regulator: port reports `min(queued − 1024-frame cushion,
+lastBufferBytes)` (`:225-257`) into the game's unmodified law `src/audi.c:534`; production per 30 Hz
+audio tick is bounded to `[720, 784]` frames against a consumption of `22050/30 = 735`.
+Device: `Audio.Device` name or `""` = SDL default, named-open failure falls back with a warning
+(`:95-113`); Windows driver preference `directsound,wasapi` (`:162-168`); hot-plug/reopen via
+atomics serviced only on the producer thread at the top of `audioSetNextBuffer` (`:37,40,143-153,
+262-295,299`); `SDL_AUDIODEVICEREMOVED` pumped at `port/src/video.c:1634-1636`. VI/audio tick is a
+**wall-clock** thread (`port/src/libultra.c:380-404,418-427`), so `Video.FpsCap` never changes the
+audio tick rate (measured: 120.0 presents/s with 601 sim frames per 10 s). `SDL_QueueAudio`'s return
+value is not checked (`:468`). `grep` for `IAudioClient|IMMDevice|waveOutOpen|MMDevice|CLSID_MMCSS`
+over `port/ src/ tools_pc/` → **no matches**: the port cannot change a Windows endpoint format,
+cannot duck, cannot take exclusive mode.
+
+### Corpus first (904 run logs already on this box, no run cost)
+
+`directsound` 828 logs / **287 contain a `D204: audio queue full` line** (35 %); dummy 46/6;
+coreaudio 5/1; pipewire 1/0. Shape matters more than the count:
+* **335 logs = exactly ONE dropped block**, always in the first ~2 s (`first drop line` at log line
+  30-96). That is the ordinary level-start case.
+* **89 logs = drop storms**, final counter 1025-1921 blocks (33-62 s of mix discarded): **8 are
+  `GE_DETERM=1`** (frame-locked `osGetCount`, the sim is unthrottled against the wall clock —
+  `port/src/libultra.c:423-435`) and **70 are netplay/coop** harness logs. Not evidence about play.
+* Maintainer's own sessions: `data/ge007.log` (the 2026-10-23 session, 851 lines, `FpsCap = -1`,
+  120.0 presents/s) → **0 drop lines**; `data/ge007.prev.log` → 1; `data/ge007.play-0700.log` → 1.
+
+### Probes (5 runs, one at a time, staged dirs, exe md5 `a110d2b2…` verified per run)
+
+`inst_rt` = per-window instantaneous production rate derived from the monitor's cumulative `rt=`:
+`(rt2·t2 − rt1·t1)/(t2−t1)`. Print precision 0.005 ⇒ an underrun shorter than ~25 ms per 5 s window
+is below the noise floor. Full blocks with commands and logs:
+`scratch/out/fasttrack-2026-10-23/T4-audio-diagnosis.md` §3 (staged by `T4-audio/t4run.sh`).
+
+| run | condition | loss lines | steady `inst_rt` | `q` frames | pools |
+|---|---|---|---|---|---|
+| `base60` | FpsCap 60, `-level_09`, 30 s, `GE_AUDIODUMP=1` | none (`drop=0`) | 0.994-1.003 | 352-816 | clean |
+| `auto120` | maintainer ini, FpsCap −1 (120 presents), 60 s | 1 line / `drop=4` | 0.994-1.006 | 272-784 | clean |
+| `stress120` | 1600x900 MSAA 8, 81 `GE_PCDUMP` captures, scripted gunfire, 179 SLOW draw frames, 50 s | 1 line / `drop=5` | 0.997-1.003 | 208-720 | clean |
+| `wasapi120` | `SDL_AUDIODRIVER=wasapi` (opens `driver wasapi`), 60 s | 1 line / `drop=5` | ~0.995-1.003 | 224-688 | clean |
+| `soak120` | maintainer ini, 100 s | 1 line / `drop=4` | 0.990-1.012 | 240-1056 | clean |
+
+Dump analysis (`base60`, 2 674 432 B = 30.32 s of produced audio for a 30 s run): the produced stream
+is **continuous** — 2 zero-runs total, longest 4729 frames (0.215 s), both at the very start; 301 of
+303 100 ms windows have RMS ≥ 5. So there is no internal hole in what we hand the device.
+
+**The one reproducible defect is at level start, and it fails in both directions.** In every run the
+first 5 s window carries the whole permanent deficit: `lost` = 0.665 s (`soak120`), 0.60 s (`base60`),
+0.30 s (`stress120`), 0.275 s (`auto120`) of wall time for which less audio than the DAC consumed was
+produced → the device pads that time with silence (the D204 mechanism, unrecoverable by design).
+Simultaneously the queue **overflows** in the same window: 4-5 whole blocks discarded (≈0.14 s),
+q reading 3056/3568/2912 against the 2880 limit — the post-load retrace burst makes the producer
+dump max-size blocks faster than the DAC can eat them, and the regulator cannot see it because its
+report is clamped to `lastBufferBytes` (≤789 frames) no matter how deep the queue really is.
+After that window every run holds real time.
+
+### Hypothesis verdicts
+
+* **A — our own queue starves or overflows during play: PARTIALLY SUPPORTED, and only at level start.**
+  Overflow: real, in 35 % of logged Windows runs and in 4 of 5 staged runs (4-5 blocks). Starvation:
+  real at level start (0.28-0.67 s of silence injected). **Refuted for mid-play** on this box in five
+  configurations including heavy load, capture load and the WASAPI driver: `inst_rt` 0.990-1.012 with
+  no window below 0.99, `q` never 0, `drop` frozen after t=5 s.
+* **B — device-selection churn / hot-plug: REFUTED as the cause, with one live caveat.** No run
+  logged `audio: output device removed`, `device (re)opened`, or a reopen failure; `Audio.Device` was
+  empty (= default) in four runs and named-open is a separate path already verified in D470. The
+  removal handler's `removed == dev` comparison is **correct** for SDL 2.32 (its own header documents
+  `adevice.which` as the `SDL_AudioDeviceID` for the REMOVED event, `SDL_events.h:522`) — but
+  hot-plug events only exist if the backend registers device notifications, and the port pins
+  `directsound` first (`port/src/audio.c:168`). Not reproducible headlessly (needs a real unplug).
+  If SDL's DSound backend emits no `SDL_AUDIODEVICEREMOVED`, then the D470 fallback never fires on
+  this box and **the port has no way to notice or re-acquire a toggled endpoint** — consistent with
+  the maintainer's fix being done by Windows, not by us.
+* **C — SDL driver path: NOT SUPPORTED by anything measured here.** The SDL in use is MSYS2 SDL2
+  2.32.10 (`md5 4e1049d0…`, the same file in `data/`, `build-pc/` and MSYS2's `mingw64/bin`) with both backends built in;
+  `SDL_AUDIODRIVER=wasapi` really switches it (the run logs `driver wasapi`) and its 60 s profile
+  matches DirectSound's. What this lane could **not** test: D322's measured WASAPI shortfall pattern
+  (30-50 s of bad drain every ~317 s) needs a ≥6-minute run; the budget allowed 100 s.
+* **D — endpoint/format-side (Focusrite at 22050 vs its Windows mix format, communications ducking, an
+  exclusive-mode app stealing the endpoint): PLAUSIBLE AND UNFALSIFIED headlessly.** The port only
+  *requests* 22050 (`have.freq 22050` is what SDL echoes, in every log on this box); the Focusrite's
+  Windows shared-mode mix format was not readable from this lane (an `IMMDeviceEnumerator` /
+  `IAudioClient::GetMixFormat` probe was attempted in PowerShell and failed to load — harness notes).
+  The decisive discriminator is already in hand: in the reported session our producer is measurably at
+  real time and our queue never reached the limit, so a dropout heard there is downstream of
+  `SDL_QueueAudio` — SDL / DirectSound / the endpoint / the Windows mixer — or is not a loss of samples
+  at all but a loss of *voices* (D322 class; pools read clean over 100 s, which is not a campaign).
+
+### What this does and does not establish
+
+Establishes (HIGH confidence): the maintainer's own logged session contains **no** port-side block
+loss during play; mid-play production holds real time on this box under real and elevated load
+(including 179 SLOW draw frames and 81 frame captures); level-start loss is real, reproducible, in
+both directions, and had never been written up as its own item.
+Does **not** establish that the reported dropouts are any of these — they may well be device-side,
+and this lane has no ears and no audio capture. Not established: the Focusrite's Windows-side format or
+state; hot-plug behaviour (no device was unplugged); campaign-length degradation (100 s is not a
+campaign); anything about the Deck (not reachable).
+
+### Candidate fixes — DESCRIBED ONLY, none applied (port-layer, no game logic; needs lead sign-off)
+
+1. **Instrument the invisible class** (lowest risk, highest value). `port/src/audio.c` keeps no
+   low-water marker: track the minimum `audioGetSamplesBuffered()` since the last report and log one
+   `LOG_NOTE` when it reads 0 (an underrun event); log the first 8 drops and then one per 128
+   (mirroring the oversize guard at `:355`) instead of one per 128 only; print a one-line audio summary
+   (blocks dropped, min queue depth, min window `rt`) at exit beside the existing video summary.
+   Zero behaviour change, and it is precisely what is missing to close a user report from a log.
+2. **Do not run the DAC against an empty queue at level start.** `SDL_PauseAudioDevice(dev, 0)` fires at
+   `port/src/audio.c:185` before the game has produced anything; deferring the unpause to the first
+   queued block (producer thread, where `audioServiceDeviceRequests()` already runs at `:299`) removes
+   the window in which the device is open and fed nothing. Port-only, changes no sample, fidelity-neutral
+   by inspection; cost is a few ms of start latency, and it does not fix the mid-load deficit itself.
+3. **Stop discarding the newest mix at overflow.** Today the *new* block is dropped
+   (`port/src/audio.c:466-477`); for a post-stall burst the *oldest* queued audio is what should be
+   lost. SDL2's queue API cannot trim the head, so this means the port owning the ring
+   (callback/obtain model instead of `SDL_QueueAudio`) — a real change to the output layer, medium
+   risk, and D322's history says a change of that shape has to be measured against both backends
+   before it lands. **Not recommended this cycle.**
+4. **Expose the driver, not only the device.** `Audio.Driver` (string, default `""` = today's hint) so a
+   user can A/B `wasapi` per output device with one ini line. Low risk, no fidelity surface; the real
+   test is a ≥6-minute soak, not the 60 s A/B this lane could run.
+
+### Human check by ear (Windows, owed)
+
+(a) Play a normal session with `GE_D204=1 GE_D322=1` and keep `ge007.log`: a dropout with the window
+`rt` unchanged and `drop` frozen is **downstream of us**; `q` → 0 or `drop` climbing is **ours**.
+(b) While a dropout happens, watch the Focusrite's meter in the Windows volume mixer (`mmsys.cpl` →
+Levels): if the meter stalls too, it is the endpoint, not our stream. (c) Note what each dropout
+coincides with — level start, level/door transition, alt-tab, save: those are the stall points this
+lane measured. (d) Change the device's Windows default format (44100 vs 48000) and disable
+Communications ducking, then see whether the symptom changes. (e) Unplug/replug the Focusrite mid-play
+and check whether the port logs `audio: output device removed` at all (hypothesis B — if it does not,
+the D470 hot-plug fallback is dead under DirectSound and the D470 checklist item 5 is unverified).
+
+### Deck
+
+Not reachable from this box (no transport configured; not attempted). A Deck operator should run the
+same pair (`GE_D204=1 GE_D322=1`, at `FpsCap = 60` and at the Deck's real cap) and compare the window
+`rt` floor: the corpus contains exactly one Linux audio log, so pipewire/Pulse is essentially unmeasured.
+
+### Harness notes for the lead (no `docs/porting-notes.md` edit made)
+
+* A staged runner that `cd`s into the run dir must pass an **absolute** exe path: with a relative one
+  the launch dies with a one-line `run.log` (`…/build-pc/ge007.x86_64.exe: No such file or directory`)
+  and looks like a run that produced no log. `t7run.sh` has the same trap unless the caller passes
+  `$ROOT/…`.
+* `GE_D204`'s `rt=` is **cumulative**: one early stall looks like a permanent 2 % shortfall forever.
+  Convert to per-window `inst_rt = (rt2·t2 − rt1·t1)/(t2−t1)` before calling a run degraded; its
+  resolution is 0.005, i.e. ~25 ms per 5 s window.
+* `GE_DETERM=1` and the coop/netplay harness runs produce audio drop storms **by construction**
+  (frame-locked `osGetCount` lets the producer outrun the DAC). Never read such a log as an audio bug.
+* `SDL_AUDIODRIVER=wasapi` overrides the port's `directsound,wasapi` hint without a rebuild — a
+  free one-line A/B, and SDL2's own header (`SDL_events.h:522`) is the authority on what
+  `adevice.which` means in the removal handler.
+
+**Status:** **DIAGNOSED, symptom still open.** The port's mid-play output path is exonerated for the
+reported session; the level-start loss (silence injected + burst overflow, both directions) is a real
+newly-named defect with two cheap port-only candidates (items 1-2); the reported symptom itself is not
+root-caused and the next step is the human listening pass with the monitors on (item (a)).
+Confidence: **HIGH** on the measurements and the corpus split; **MEDIUM** on attributing the specific
+reported event to something downstream of `SDL_QueueAudio`; **LOW** on any Windows-side mechanism
+(not observable from this lane).
