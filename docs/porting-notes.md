@@ -2741,3 +2741,35 @@ any copied crash log before the run.
 300-frame stride, so a run that quits correctly at frame 1502 shows `1500` as its last note; using
 `last rendered < quit frame` as a stall test mislabels a complete sweep as stalled. Completion
 evidence is the complete frame set **plus** the orderly `video: quit requested (GE_QUITFRAME)` line.
+
+## D96. A Deck game run is only a Deck game run if the runner launched it — and a job line is a string, not a shell command (D1136)
+
+Recorded 2026-10-23 (the `## D1136` Deck pixel-gate tooling lane; tooling only, nothing measured).
+
+**Tell 1 - a gate that ssh-launches a Deck run is measuring its own harness.** An ssh-started
+game on the Deck runs hidden and throttled by gamescope; that is the entire reason
+`tools_pc/deckrunner.sh` exists (Steam launches the runner, and the runner's children are shown
+and paced). So any Deck gate must **queue jobs through the runner** and wait for the
+`~/lb/<job>.finished` markers. A runner that is not up SKIPS the row with that reason; silently
+falling back to an ssh-launched run produces a wall-clock-paced run whose sim state at a given
+stem drifts, i.e. fabricated REGRESSION rows (same family as §D90 and D966).
+
+**Tell 2 - tilde and parameter expansion do not happen inside a queued job line.** The runner
+does `args=$(head -1 "$job")` then `bash levelbench.sh … $args`; the job text is only
+word-split, so `--dir ~/lb/gate` reaches the tool as a literal `~/lb/gate` and `cd` fails.
+Resolve the remote home once (`ssh <host> 'echo "$HOME"'`) and write absolute paths into the job
+line, or pass paths relative to the game dir the runner cds into.
+
+**Tell 3 - `levelbench.sh` changes the input-script clock, and a pixel-parity job has to undo
+it.** `levelbench` always exports `GE_INPUTSCRIPT_MS=1` (wall-clock ms slots — what its
+`fight`/`turn` scripts want), while `verify.sh`'s golden recipe lets script slots step **sim
+frames**. Extra `ENV=VAL` arguments land last in levelbench's `env … "$@"`, so a pixel job line
+carries `GE_INPUTSCRIPT_MS=0` to reproduce the gate's timing. Same shape as §D95: a harness's
+convenience default is not the gate's recipe.
+
+**Tell 4 - a guard function that ends with `echo "<reason>"` returns 0 and silently permits the
+thing it refused.** `capture_p7.sh`'s `baseline_guard` printed the refusal and then handed back
+`echo`'s status, so `reason=$(baseline_guard x) || refuse` never refused. A guard must end with an
+explicit `return 1`, and extractable guard logic should be exercised directly (source the
+function, point its root at a scratch tree, test both arms) rather than assumed — that is how this
+one was caught.

@@ -53,6 +53,31 @@
 #                          at 50 Hz, so the same stem is a different game state
 #                          (D1129). Windows only for now — a non-ntsc region with
 #                          --platform linux|deck is refused, not guessed at.
+#   --exe PATH             PREBUILT-BINARY MODE (D1136): gate an existing binary
+#                          instead of building one, for a box with no compiler
+#                          (the Steam Deck runs a bundled artifact built in an
+#                          older-glibc WSL — §D94). PATH may be absolute or
+#                          repo-relative. It (a) skips the build-dir check AND
+#                          cmake --build entirely, (b) still validates
+#                          --platform/--region (and refuses a Windows .exe under
+#                          --platform linux|deck, or an extension-less binary
+#                          under --platform win — the gate never guesses which
+#                          artifact it was handed), (c) still fails CLOSED on the
+#                          D1129 ROMID/region guard: with no CMakeCache the romid
+#                          comes from GE_ROMID (default ntsc-final) and a value
+#                          that contradicts --region is an error, never a guess,
+#                          (d) stages the identical work dir / pinned ini /
+#                          canonical eep / per-level windows, and (e) stamps the
+#                          exe path + its md5 into the run banner, every verdict
+#                          line and the --json object (fields "exe", "exe_md5").
+#                          A missing/non-executable PATH exits 2 — there is no
+#                          fallback to a build or to the default exe path.
+#   --no-build             same as --exe but uses the platform's conventional exe
+#                          path (build-pc/…exe, build-linux/ge007.x86_64): for a
+#                          stripped copy that already has the artifact on disk.
+#                          Still validates the exe exists, still fails closed.
+#                          Nothing else changes; without either flag this tool
+#                          behaves exactly as before.
 #
 # Golden recipe (2026-10-02 re-base): 640x480 defaults-only ini, GE_RSEED pinned
 # (GOLDEN_SEED below), GE_INPUTSCRIPT "20:START", GE_PCDUMP 900-1500:300,
@@ -102,6 +127,7 @@ ROOT="$(pwd)"
 
 # --- arg parsing -------------------------------------------------------------
 MODE=""; LEVEL_ARG=""; PLATFORM=""; DUMP=""; SCRIPT="20:START"; JSON=0; AGAINST=""; JOBS=1; REGION=ntsc
+NO_BUILD=0; PREBUILT_EXE=""; PREBUILT_EXE_ABS=""; EXE_MD5=""
 GOLDEN_DUMP="900-1500:300"
 USER_DUMP=0; USER_SCRIPT=0
 # Per-level golden recipe overrides: Cuba is the ending cutscene + credits (it
@@ -143,23 +169,43 @@ while [ $# -gt 0 ]; do
     --dump)     DUMP="$2"; USER_DUMP=1; shift 2 ;;
     --script)   SCRIPT="$2"; USER_SCRIPT=1; shift 2 ;;
     --against)  AGAINST="$2"; shift 2 ;;
+    --exe)      NO_BUILD=1; PREBUILT_EXE="$2"; shift 2 ;;
+    --no-build) NO_BUILD=1; shift ;;
     --json)     JSON=1; shift ;;
-    -h|--help)  sed -n '2,63p' "$0"; exit 0 ;;
+    -h|--help)  sed -n '2,88p' "$0"; exit 0 ;;
     *)          POSARGS+=("$1"); shift ;;
   esac
 done
 set -- "${POSARGS[@]:-}"
 case "$JOBS" in ''|*[!0-9]*|0) echo "error: -j needs a positive integer (got '$JOBS')" >&2; exit 2 ;; esac
 
+# --- prebuilt-binary mode: resolve + validate --exe up front (D1136) -----
+# Validated BEFORE the mode dispatch so a bad artifact path is the error you
+# see, and so no mode can ever reach the build step with a bogus artifact.
+if [ -n "$PREBUILT_EXE" ]; then
+  if [ -f "$PREBUILT_EXE" ]; then PREBUILT_EXE_ABS="$PREBUILT_EXE"
+  elif [ -f "$ROOT/$PREBUILT_EXE" ]; then PREBUILT_EXE_ABS="$ROOT/$PREBUILT_EXE"
+  else
+    echo "error: --exe '$PREBUILT_EXE' is not an existing file (absolute or repo-relative)" >&2
+    echo "  prebuilt mode NEVER falls back to a build or to the default exe path (D1136)" >&2
+    exit 2
+  fi
+  if [ ! -x "$PREBUILT_EXE_ABS" ]; then
+    echo "error: --exe '$PREBUILT_EXE_ABS' is not executable (chmod +x the artifact;" >&2
+    echo "  a non-executable binary is a gate FAIL, never a reason to build one)" >&2
+    exit 2
+  fi
+fi
+
 case "${1:-}" in
   sweep)  MODE=sweep; shift; SWEEP_SUBSET="${*:-}" ;;
   parity) MODE=parity; LEVEL_ARG="${2:-}"; shift 2 2>/dev/null || true ;;
-  -h)     sed -n '2,63p' "$0"; exit 0 ;;
+  -h)     sed -n '2,88p' "$0"; exit 0 ;;
   "")
     # D529 never-do 4: a no-arg run must NEVER look like a green verdict. It
     # prints the usage and exits NON-zero (2026-10-05: a no-arg pair was
     # cited as a "double-green" 21/21 because it exited 0).
-    sed -n '2,63p' "$0"
+    sed -n '2,88p' "$0"
     echo "error: no mode given -- a sweep is 'verify.sh sweep', one level is 'verify.sh <level>' (never cite a no-arg run as a gate result; D529)" >&2
     exit 1 ;;
   *)      MODE=single; LEVEL_ARG="$1" ;;
@@ -196,6 +242,23 @@ else
   BUILD_DIR=build-linux
   EXE="$ROOT/build-linux/ge007.x86_64"
 fi
+if [ "$NO_BUILD" = 1 ] && [ -n "$PREBUILT_EXE" ]; then EXE="$PREBUILT_EXE_ABS"; fi
+# Fail-closed artifact/platform guard (D1136): in prebuilt mode the gate is
+# handed a binary by path and must not guess what it is. A Windows .exe handed
+# to --platform linux|deck (or an extension-less ELF handed to --platform win)
+# would gate the wrong artifact against the wrong goldens. The conventional
+# paths above already satisfy this, so a normal run is unaffected.
+case "$PLATFORM" in
+  win) case "$EXE" in
+         *.exe) ;;
+         *) echo "error: --platform win with a non-.exe artifact ('$EXE'): the gate will not" >&2
+            echo "  guess whether this is a Windows build (D1136 prebuilt mode)" >&2; exit 2 ;;
+       esac ;;
+  linux|deck) case "$EXE" in
+         *.exe) echo "error: --platform $PLATFORM with a Windows .exe artifact ('$EXE'): a" >&2
+            echo "  Deck/Linux gate needs the Linux build (bundle-linux.sh output; D1136)" >&2; exit 2 ;;
+        esac ;;
+esac
 # Golden set name: the NTSC sets keep their existing names (win/ linux/ deck/);
 # a region variant lives in <platform>-<region> (win-pal, win-jpn). Keeping the
 # regions in separate sets is what stops a 50 Hz frame being scored against a
@@ -253,7 +316,33 @@ name_for_num() {
   echo "level_$num"
 }
 
-# --- build-if-stale ------------------------------------------------------
+# --- md5 of a binary (portable: md5sum / md5 / shasum fallback) ----------
+md5_of() {
+  if command -v md5sum >/dev/null 2>&1; then md5sum "$1" | cut -d' ' -f1
+  elif command -v md5 >/dev/null 2>&1; then md5 -q "$1"
+  elif command -v shasum >/dev/null 2>&1; then shasum "$1" | cut -d' ' -f1
+  else echo ""; fi
+}
+
+# --- build-if-stale (SKIPPED in prebuilt-binary mode, D1136) -------------
+if [ "$NO_BUILD" = 1 ]; then
+  # No cmake configure, no `cmake --build`, no build-dir existence requirement:
+  # this mode exists for a box with no compiler (Steam Deck Desktop Mode; the
+  # artifact was built in an older-glibc WSL, §D94). Everything downstream —
+  # the ROMID/region guard, the staged work dir, the pinned ini + canonical
+  # eep, the per-level windows, GE_QUITFRAME — is the same golden recipe.
+  if [ ! -f "$EXE" ]; then
+    echo "error: --no-build: no binary at $EXE (pass --exe PATH for an explicit artifact)" >&2
+    exit 2
+  fi
+  if [ ! -x "$EXE" ]; then
+    echo "error: --no-build: $EXE is not executable (fail closed; no build is attempted)" >&2
+    exit 2
+  fi
+  EXE_MD5=$(md5_of "$EXE")
+  EXE_NOTE="exe=$EXE md5=${EXE_MD5:-UNKNOWN}"
+  echo "prebuilt exe: $EXE md5=${EXE_MD5:-UNKNOWN} (no build attempted: --exe/--no-build mode, D1136)"
+else
 if [ ! -d "$BUILD_DIR" ]; then
   echo "error: $BUILD_DIR missing — configure it first (./build-pc.sh for win;" >&2
   echo "  cmake -S . -B build-linux -G Ninja -DROMID=ntsc-final for linux)" >&2
@@ -280,6 +369,7 @@ rm -f "$BUILD_LOG"
 if [ ! -x "$EXE" ] && [ ! -f "$EXE" ]; then
   echo "error: build produced no $EXE" >&2
   exit 2
+fi
 fi
 
 # --- golden lookup: tools_pc/golden/<level>/<GOLDEN_SET>/ where GOLDEN_SET is
@@ -435,15 +525,21 @@ except Exception:
 # --- verdict emission --------------------------------------------------------
 emit_verdict() {
   local name="$1" status="$2" frames="$3" worst="$4" sym="$5" note="${6:-}"
+  # Prebuilt mode stamps which binary was gated on every verdict line (D1136);
+  # unset in normal mode, so a default run prints exactly what it printed before.
+  if [ -n "${EXE_NOTE:-}" ]; then note="${note:+$note; }$EXE_NOTE"; fi
   echo "$name: $status  frames=$frames${worst:+ worst_cell=$worst}${sym:+ crash_sym=\"$sym\"}${note:+  ($note)}"
   if [ "$JSON" = 1 ]; then
-    python3 - "$name" "$PLATFORM" "$REGION" "$status" "$frames" "$worst" "$sym" "$note" <<'EOF'
+    python3 - "$name" "$PLATFORM" "$REGION" "$status" "$frames" "$worst" "$sym" "$note" "$NO_BUILD" "$EXE" "$EXE_MD5" <<'EOF'
 import json, sys
-name, plat, region, status, frames, worst, sym, note = sys.argv[1:9]
+name, plat, region, status, frames, worst, sym, note, no_build, exe, exe_md5 = sys.argv[1:12]
 obj = {"level": name, "platform": plat, "region": region, "status": status, "frames": int(frames)}
 if worst: obj["worst_cell"] = float(worst)
 if sym:   obj["crash_sym"] = sym
 if note:  obj["note"] = note
+if no_build == "1":
+    obj["exe"] = exe
+    obj["exe_md5"] = exe_md5
 print(json.dumps(obj))
 EOF
   fi

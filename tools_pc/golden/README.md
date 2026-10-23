@@ -55,6 +55,29 @@ below, and only `dam/win-pal` and `dam/win-jpn` exist so far).
   rather than reordering PATH (D1129).
 - Deck set: on the device (Desktop Mode, `DISPLAY=:0`, prebuilt binary at
   `<build>/ge007.x86_64`): `bash tools_pc/capture_p7.sh -b <build> -p deck <level>:<num> ...`.
+  The gate can also run this recipe **on** the Deck without a compiler:
+  `tools_pc/verify.sh --platform deck --exe <bundled-linux-artifact> <level>` (D1136), and
+  `release_gate.sh`'s deck pixel row queues the same recipe through `deckrunner` (§D96).
+
+**The `deck-gamemode` set (D1136, NOT captured — no such set exists in the tree).**
+`tools_pc/capture_p7.sh -p deck-gamemode` (or `--deck-preset`) captures the **D283 Steam Deck
+preset configuration** on any box: `GE_FAKE_DECK=1` (the same switch that lets
+`port/src/video.c:videoDetectSteamDeck` be forced on a non-Deck host) plus an ini pinned the way
+`videoApplySteamDeckPreset` leaves it — `[Window] Width = 1280, Height = 800` and `[Video]
+Fullscreen = 1`, `DeckPresetApplied = 1` (so the preset does not re-apply mid-run),
+`FpsCap = the region's sim rate`. Everything else is this file's recipe verbatim (canonical eep,
+pinned seed, per-level windows/scripts read out of `verify.sh`, `GE_QUITFRAME`). Frames land in
+`scratch/capture-p7/deck-gamemode/<level>/` (`.ppm` + `.png`, fresh dir per level) and are compared
+with `tools_pc/framediff.py`, which needs no Pillow. It writes
+`tools_pc/golden/<level>/deck-gamemode/` only with an explicit `--write-baseline`, and only if
+that directory is **empty** — a set that already has frames is refused with a reason, checked
+before anything is launched. **Creating or replacing any golden set is a maintainer decision, not
+a routine gate run** (§D90). What this set is *not*: it is the preset geometry at an exact
+frame-cap. The **shipped** Deck configuration (`VSync 1`, `FpsCap -1` = Auto on the Deck's 90 Hz
+panel) turns D578 interpolation ON and captures blended presents; a golden set for that path is
+still an open gate question (ROADMAP §4 "Pixel gate vs the Auto frame-cap default"), and the
+committed `deck` set (640x480, last touched `4b710728`, 2026-10-06) is stale on purpose until the
+lead measures the drift.
 
 **Gate** (two tiers): the structural framediff (cell means, coverage,
 phash) catches gross breakage; then a per-pixel `--exact --tol 2` check

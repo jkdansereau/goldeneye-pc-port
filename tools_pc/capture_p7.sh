@@ -44,8 +44,31 @@
 #   DISPLAY must be inherited from the caller -- the capture needs a real GL
 #   context, and there is deliberately no default display/XAUTHORITY here.
 #
+# Deck-preset / Game-Mode capture mode (D1136): `-p deck-gamemode` (or the
+#   `--deck-preset` switch, which sets that same golden-set name).
+#   What it captures: the D283 Steam Deck PRESET configuration without Deck
+#   hardware -- GE_FAKE_DECK=1 (port/src/video.c:videoDetectSteamDeck) plus an
+#   ini pinned the way the preset leaves it: [Window] 1280x800 +
+#   [Video] Fullscreen = 1, DeckPresetApplied = 1 (so nothing re-applies the
+#   preset mid-run), FpsCap = the region's sim rate. Everything else is the
+#   golden recipe unchanged (canonical eep, pinned seed, per-level windows/
+#   scripts from verify.sh, GE_QUITFRAME). The frame-cap pin stays = the sim
+#   rate on purpose: the SHIPPED Deck config (VSync 1 / FpsCap -1 Auto on a
+#   90 Hz panel -> interpolation) is a different, blended gate question and is
+#   NOT what this mode captures (see docs/ROADMAP.md "Pixel gate vs the Auto
+#   frame-cap default" and tools_pc/golden/README.md).
+#   Where it writes: scratch/capture-p7/deck-gamemode/<level>/ by DEFAULT
+#   (.ppm + .png; scratch/ is gitignored). It writes into
+#   tools_pc/golden/<level>/deck-gamemode/ ONLY with an explicit
+#   `--write-baseline` AND only if that directory is currently EMPTY; a
+#   non-empty set is refused with a reason (creating or replacing a baseline is
+#   a maintainer decision, not a routine capture -- §D90). The refusal runs
+#   BEFORE anything is launched.
+#
 # GE_FAKE_DECK=0 on every run: on a Steam Deck the D283 preset would force
 # 1280x800 fullscreen over the pinned 640x480 ini (harmless elsewhere).
+# The deck-gamemode mode is the deliberate exception: GE_FAKE_DECK=1 + a
+# 1280x800 fullscreen ini (see the mode block above).
 #
 # Recipe: the per-level windows/scripts/seed are READ OUT OF tools_pc/verify.sh
 # (golden_dump_for / golden_script_for / GOLDEN_SEED) so this tool and the gate
@@ -61,18 +84,58 @@
 # 2026-10-04 ran with a cleared eep; that set was re-captured 2026-10-05, D525.)
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BUILD_DIR=build-linux; PLATFORM=linux; JOBS=1; EXE_ARG=""
-while getopts "b:p:j:e:" opt; do
-  case "$opt" in
-    b) BUILD_DIR="$OPTARG" ;;
-    p) PLATFORM="$OPTARG" ;;
-    j) JOBS="$OPTARG" ;;
-    e) EXE_ARG="$OPTARG" ;;
-    *) echo "usage: capture_p7.sh [-b BUILD_DIR] [-p PLATFORM] [-j N] [-e EXE] <level_name>:<num> ..."; exit 2 ;;
+DECK_GAMEMODE=0; WRITE_BASELINE=0
+usage() {
+  echo "usage: capture_p7.sh [-b BUILD_DIR] [-p PLATFORM] [-j N] [-e EXE] [--deck-preset] [--write-baseline] <level_name>:<num> ..."
+  echo "  --deck-preset        capture the D283 Deck-preset config (sets -p deck-gamemode,"
+  echo "                         GE_FAKE_DECK=1, 1280x800 fullscreen); output goes to"
+  echo "                         scratch/capture-p7/deck-gamemode/<level>/ unless --write-baseline"
+  echo "  --write-baseline      deck-gamemode only: write tools_pc/golden/<level>/deck-gamemode/,"
+  echo "                         and ONLY if that set is currently empty (a baseline is a"
+  echo "                         maintainer decision; a non-empty set is refused, D1136)"
+}
+# Options may appear before or after the level specs (getopts permutation kept).
+LEVEL_ARGS=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -b|-p|-j|-e)
+      [ $# -ge 2 ] || { echo "error: $1 needs an argument"; exit 2; }
+      case "$1" in
+        -b) BUILD_DIR="$2" ;; -p) PLATFORM="$2" ;; -j) JOBS="$2" ;; -e) EXE_ARG="$2" ;;
+      esac
+      shift 2 ;;
+    --deck-preset)   DECK_GAMEMODE=1; PLATFORM=deck-gamemode; shift ;;
+    --write-baseline) WRITE_BASELINE=1; shift ;;
+    -h|--help) usage; exit 0 ;;
+    *) LEVEL_ARGS+=("$1"); shift ;;
   esac
 done
-shift $((OPTIND - 1))
+if [ "${#LEVEL_ARGS[@]}" -gt 0 ]; then set -- "${LEVEL_ARGS[@]}"; else set --; fi
 case "$JOBS" in ''|*[!0-9]*|0) echo "error: -j needs a positive integer (got '$JOBS')"; exit 2 ;; esac
 case "$PLATFORM" in ''|*[!A-Za-z0-9_-]*) echo "error: bad PLATFORM '$PLATFORM'"; exit 2 ;; esac
+case "$PLATFORM" in deck-gamemode) DECK_GAMEMODE=1 ;; esac
+if [ "$DECK_GAMEMODE" = 0 ] && [ "$WRITE_BASELINE" = 1 ]; then
+  echo "error: --write-baseline is only meaningful for the deck-gamemode set"; exit 2
+fi
+# Baseline hygiene (D1136): a deck-gamemode capture lands in scratch/ unless the
+# operator explicitly asks for a baseline, and even then only where no baseline
+# exists yet. Checked for EVERY requested level BEFORE anything is launched.
+baseline_guard() {   # LEVEL -> exit 0 writable (no output); exit 1 + reason on stdout
+  local d="$ROOT/tools_pc/golden/$1/$PLATFORM" n
+  [ -d "$d" ] || return 0
+  n=$(ls "$d"/*.png 2>/dev/null | grep -c .)
+  [ "${n:-0}" = 0 ] && return 0
+  echo "tools_pc/golden/$1/$PLATFORM already holds $n baseline frame(s)"
+  return 1
+}
+if [ "$DECK_GAMEMODE" = 1 ] && [ "$WRITE_BASELINE" = 1 ]; then
+  for spec in "$@"; do
+    reason=$(baseline_guard "${spec%%:*}") || { echo "error: refusing --write-baseline: $reason";
+      echo "  (creating or replacing a golden baseline is a maintainer decision, not a routine";
+      echo "   capture run -- §D90; delete the set deliberately first, or drop --write-baseline";
+      echo "   and capture to scratch/capture-p7/deck-gamemode/ instead)"; exit 2; }
+  done
+fi
 [ "$#" -gt 0 ] || { echo "error: no <level_name>:<num> specs given"; exit 2; }
 if [ -n "$EXE_ARG" ]; then EXE="$ROOT/$EXE_ARG"; else EXE="$ROOT/$BUILD_DIR/ge007.x86_64"; fi
 [ -x "$EXE" ] || { echo "error: no executable at $EXE (pass -b BUILD_DIR, or -e EXE for a region artifact)"; exit 2; }
@@ -117,6 +180,8 @@ eval "$(grep -m1 '^golden_script_for()' "$VSH")"
 eval "$(grep -m1 '^GOLDEN_SEED=' "$VSH")"
 
 TMPROOT=$(mktemp -d)
+SCRATCH="$ROOT/scratch/capture-p7/deck-gamemode"   # deck-gamemode output dir (scratch/, gitignored)
+FAKE_DECK=0; [ "$DECK_GAMEMODE" = 1 ] && FAKE_DECK=1
 trap 'kill $(jobs -rp) 2>/dev/null; rm -rf "$TMPROOT"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
@@ -131,7 +196,11 @@ capture_one() {
   qf=$(( last + 2 ))
   w="$TMPROOT/$name"; rm -rf "$w"; mkdir -p "$w/data"
   # D531/D529: every level gets the CANONICAL save (the frame depends on its
-  # content) and the pinned defaults-only 640x480 ini -- in its OWN data/.
+  # content) and the pinned defaults-only ini -- in its OWN data/. Normal modes
+  # pin 640x480 exactly as verify.sh's gate ini does; the deck-gamemode mode pins
+  # the ini the way the D283 Deck preset LEAVES it (borderless fullscreen
+  # 1280x800 = the Deck panel, DeckPresetApplied = 1 so the preset does not
+  # re-apply mid-run) and pairs it with GE_FAKE_DECK=1 (D1136).
   cp "$ROOT/data/ge007.$ROMID.z64" "$w/data/" &&
   cp -r "$ROOT/data/pccg-$ROMID" "$ROOT/data/pcmodels-$ROMID" "$w/data/" &&
   cp "$CANON_EEP" "$w/data/ge007.eep" &&
@@ -139,20 +208,41 @@ capture_one() {
   # verify.sh's pinned gate ini, so a re-capture produces the same frame stems
   # the goldens have (60 on ntsc/jpn, 50 on pal — a cap above the sim rate turns
   # interpolation on and captures blended frames).
-  printf '[Window]\nWidth = 640\nHeight = 480\n[Video]\nFpsCap = %s\n' "$REGION_FPS" > "$w/data/ge007.ini" ||
-    { echo "== $name rc=setup-failed frames=0 secs=0 window=$dump"; return; }
+  if [ "$DECK_GAMEMODE" = 1 ]; then
+    printf '[Window]\nWidth = 1280\nHeight = 800\n[Video]\nFullscreen = 1\nDeckPresetApplied = 1\nFpsCap = %s\n' "$REGION_FPS" > "$w/data/ge007.ini" ||
+      { echo "== $name rc=setup-failed frames=0 secs=0 window=$dump"; return; }
+  else
+    printf '[Window]\nWidth = 640\nHeight = 480\n[Video]\nFpsCap = %s\n' "$REGION_FPS" > "$w/data/ge007.ini" ||
+      { echo "== $name rc=setup-failed frames=0 secs=0 window=$dump"; return; }
+  fi
   t0=$(date +%s)
   ( cd "$w" && export GE_PCDUMP="$dump" GE_QUITFRAME="$qf" GE_INPUTSCRIPT="$script" \
-      GE_RSEED="$GOLDEN_SEED" GE_FAKE_DECK=0; timeout 300 "$EXE" -level_"$num" ) > "$ROOT/cap_$name.log" 2>&1
+      GE_RSEED="$GOLDEN_SEED" GE_FAKE_DECK="$FAKE_DECK"; timeout 300 "$EXE" -level_"$num" ) > "$ROOT/cap_$name.log" 2>&1
   rc=$?
   n=0
+  # Where the frames go (D1136): deck-gamemode captures to scratch/ by default
+  # -- a fresh dir per level (§D95 tell 2: a reused capture dir is an
+  # accumulator that reports last week's frames) -- and only into the golden
+  # tree with the guarded --write-baseline. Normal modes are unchanged.
+  local dst
+  if [ "$DECK_GAMEMODE" = 1 ] && [ "$WRITE_BASELINE" = 1 ]; then
+    reason=$(baseline_guard "$name") ||
+      { echo "== $name rc=refused frames=0 secs=0 window=$dump reason=$reason"; rm -rf "$w"; return; }
+    dst="$ROOT/tools_pc/golden/$name/$PLATFORM"
+  elif [ "$DECK_GAMEMODE" = 1 ]; then
+    dst="$SCRATCH/$name"
+  else
+    dst="$ROOT/tools_pc/golden/$name/$PLATFORM"
+  fi
+  if [ "$DECK_GAMEMODE" = 1 ]; then rm -rf "$dst"; mkdir -p "$dst/ppm"; fi
   if [ -d "$w/ppm" ]; then
-    mkdir -p "$ROOT/tools_pc/golden/$name/$PLATFORM"
+    mkdir -p "$dst"
     for f in "$w"/ppm/*.ppm; do
       [ -f "$f" ] || continue
       stem=$(basename "$f" .ppm)
       "$PY" -c "import sys; from PIL import Image; Image.open(sys.argv[1]).save(sys.argv[2])" \
-        "$f" "$ROOT/tools_pc/golden/$name/$PLATFORM/$stem.png"
+        "$f" "$dst/$stem.png"
+      [ "$DECK_GAMEMODE" = 1 ] && cp "$f" "$dst/ppm/"
       n=$((n+1))
     done
   fi
@@ -162,7 +252,11 @@ capture_one() {
   # blended frame and will not be reproducible — say so on the result line.
   interp=""
   grep -q 'frame interpolation on' "$ROOT/cap_$name.log" 2>/dev/null && interp=" WARN: capture is on the blended path (check the FpsCap pin)"
-  echo "== $name rc=$rc frames=$n secs=$((t1-t0)) window=$dump fpscap=$REGION_FPS romid=$ROMID$interp"
+  if [ "$DECK_GAMEMODE" = 1 ]; then
+    echo "== $name rc=$rc frames=$n secs=$((t1-t0)) window=$dump fpscap=$REGION_FPS romid=$ROMID fake_deck=$FAKE_DECK out=$dst$interp"
+  else
+    echo "== $name rc=$rc frames=$n secs=$((t1-t0)) window=$dump fpscap=$REGION_FPS romid=$ROMID$interp"
+  fi
 }
 
 # validate every spec up front, then run up to JOBS at once; results are
