@@ -1022,6 +1022,7 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D1128 | **Windows "audio was dropping a few times" (maintainer 2026-10-23, "Speakers (Focusrite USB Audio)", driver directsound): both port-side loss paths are measurable, and in the reported session neither fired during play** - corpus of 904 logged runs on this box: 287/828 directsound runs contain `D204: audio queue full`, but 335 are exactly ONE dropped block at level start and all 89 drop storms (final counter 1025-1921 blocks = 33-62 s discarded) are `GE_DETERM=1` or netplay/coop harness runs whose pacing is not wall-clock; the maintainer's own session log has **0** drop lines (`BufferSize = 512`, `QueueLimit = 2880`). Five staged runs (FpsCap 60; `FpsCap = -1` @120 presents; 1600x900 MSAA 8 + 81 captures + scripted gunfire + 179 SLOW draw frames; `SDL_AUDIODRIVER=wasapi`; long soak) all measure per-5 s `inst_rt` 0.994-1.006 in play with `q` 208-1056 frames and `drop` frozen at 4-5, all inside the first 5 s: the only reproducible defect is **level-start, in both directions** - 0.28-0.60 s of device-side silence injected (the D204 mechanism) and/or a 4-5-block queue overflow (~0.14 s of mix discarded). Two observability gaps: `port/src/audio.c:471` logs only drop #1/#129/#257 (a 4-block loss logs once), and an underrun (queue -> 0, silence padding) logs nothing at all unless `GE_D204=1`. Also: the brief's **`## D585` (Windows-only audio dropout) does not exist** - mainline findings has no D585 row; the label is the parked present thread (video) and a macos-branch label renumbered to `## D613`. Full `## D1128` entry at file tail | **DIAGNOSED 2026-10-23** (v0.7.0 fast-track T4; no code changed; candidate fixes described, need lead sign-off) |
 | D1129 | **v0.7.0 breadth gate GREEN 21/21 on the RC tip, and PAL/JPN get their first pixel goldens** - `verify.sh sweep -j 1` at `91e6d6a5` on the faithful exe `a110d2b2` (unchanged since `aff6b9b6`): 21/21 PASS, 0 CRASH/NO-FRAMES/STALLED/REGRESSION, dam 0.40125 and bunker1 1.26625 matching their baselines; first sweep since the 2026-10-06 v0.5.0 one. Tooling: `verify.sh --region ntsc\|pal\|jpn` pairs build dir + exe name + romid + a region-variant golden set `<platform>-<region>` (default ntsc unchanged, so CI is untouched; region/linux-deck and a contradicting `GE_ROMID` both refuse with rc 2; the D981 build-dir guard is region-aware), `capture_p7.sh -e <exe>` + `CAP_PYTHON`, and the gate ini's `FpsCap` pin is now derived from the region. **The pin must equal the region's sim rate:** PAL simulates at 50 Hz, so a 60 cap turns D578 interpolation on and captures blended frames - Dam spread 0.04-2.5 % per stem at cap 60 vs 0.010-0.013 % at cap 50 (3 runs each). Committed `tools_pc/golden/dam/win-pal/` (3 PNGs, cap 50, no interp warning): gate PASS, a second independent capture reproduces at 0.035-0.039 %, and the NTSC exe against those goldens gives 0/3 REGRESSION (the falsification that the sets are genuinely separate). JPN too: `dam/win-jpn` gate PASS `worst_cell=0.0`, reproduces 0.009-0.012 % - but the NTSC run against those goldens **passes** (3/3), because JPN ships the same art at the same 60 Hz timing, so a JPN golden is an asset-decode gate and not a region proof (region proof stays the T11 log side). Porting-notes §D88 | **LANDED 2026-10-23** (tools + two golden sets + docs; no port/game code changed) |
 | D1130 | **The audio drop counter's `% 128` tell is removed: every dropout count this repo ever quoted understated the loss** - `port/src/audio.c` reported queue overflow only on `dropCount++ % 128 == 0` (a 4-block loss printed one `#1`; a 1 921-block storm printed 15 lines). Now the first 8 are logged individually (the D204/F4 oversize-guard idiom) then one per 128, and the printed number is always the true 1-based running count; the `SDL_QueueAudio` path, the queue-limit test and the discard rule are untouched. Proof (`3dc58c6e…` faithful exe, Dam): a storm run gives `#1…#8` then `#129`/`#257` while the health windows report `drop=1126` then `drop=1557`; a wall-clock control gives one `#1` line with `drop=1`, `rt=0.997`; 3-region `-fsyntax-only` clean via the new `tools_pc/syntax_regions.py`; dam gates PASS ntsc 0.02 / pal 1.0225 / jpn 0.0 on the rebuilt artifacts; leakage gate re-run clean. §D89 records the `build-pc.sh <region>` `BUILD_DIR` hazard hit while rebuilding those artifacts. Harness trap found on the way: **`GE_DETERM` is presence-based** (`port/src/libultra.c:429`), so `GE_DETERM=0` is ON and a control arm must `env -u GE_DETERM` (recorded in §D85). Does not fix the level-start loss and does not instrument underruns | **LANDED 2026-10-23** (observability only) |
+| D1131 | **v0.7.0 RC matrix re-certified at the release-candidate tip: 21/21 reproduces on binaries actually built from `91966b71`, and the one sweep REGRESSION reran at baseline (harness class, not code)** - the §7 debt "rebuild the whole matrix at the release commit" is closed for Windows faithful: faithful ntsc `9436f11d…` / pal `1326445d…` / jpn `f035567e…`, each 302/302 with 0 `error:` and each *stamping `91966b71` in its own runtime banner* (configure-time `VERSION_HASH` refreshed because `build-pc.sh` re-runs cmake); leakage gate PASS on all three (0 net/enet strings + 0 `nm` symbols + 0 compile units) with the G1 default-off proof (1 `xbla: experimental importer off` line); `verify.sh sweep -j 1` **21/21 PASS** vs the `91e6d6a5`/`a110d2b2` baseline — 12 bit-identical, 8 improved (cuba 4.055→0.04, train 0.584→0.164), 1 coarse-metric drift (`streets` `worst_cell` 2.25→6.48, still PASS; paired rerun 1.88, gated per-pixel fraction in band every time); region Dam goldens re-gated PASS (ntsc 0.40125 / pal 0.53625 / jpn 0.7875, nothing re-baselined) and both region artifacts PASS the selftest smoke (`rc=0`, option tree, preset probe `bad=0`, six wsresetprobe sections, 0 `[ERROR]`). **Harness finding:** the lane's own sweep row read `dam: REGRESSION … 5.523 %, maxchan=207` two minutes after the same binary passed Dam at 0.40125, and the lead's rerun reproduced 0.40125 — a subagent on the local inference backend generates tokens *while its own game run is in flight*, i.e. the contention the golden gate exists to avoid (D966/§D84 class); and `worst_cell` is `framediff.py`'s coarse diagnostic, not the gated quantity. The lane's runner then died (stale-run reconciliation) and only the incremental-report rule saved it: G1-G3 survived with verdict lines, the lead supplied G4/G5. §D90 | **LANDED 2026-10-23** (gate evidence + docs; no port/game code changed). Owed: online rebuild (D-1: dev/CI line), Linux artifact + parity, Deck 1280×800 golden tooling, macOS `D971`/`D957`, one paired JPN repeat capture |
 Phase 2 replaced the Phase-1 demo loop with the real `mainproc()` on real OS
 threads, compiled GE's real `src/sched.c`, and brought in PD's fast3d software
 RSP (`port/fast3d/`). The boot path now runs: ROM map → DRAM reserve → video
@@ -26822,3 +26823,74 @@ and the discard rule are untouched — no sample, no device call, no timing chan
 
 **Status:** **LANDED 2026-10-23** (observability only). Confidence: **HIGH** — both the storm and the clean
 control were run on this box with the shipped binary, and the golden gate is unchanged.
+
+## D1131: the v0.7.0 RC matrix is re-certified at the release-candidate tip — 21/21 reproduces on binaries actually built from `91966b71`, and the one sweep REGRESSION reran at baseline (harness class, not code)
+
+Recorded 2026-10-23 (Phase 5 prep; closes the ROADMAP §7 debt "the 21/21 sweep ran on the pre-change
+exe `a110d2b2…`: rebuild the whole matrix at the release commit and re-run the sweep there").
+
+**Artifacts, rebuilt at the tip** (`VERSION_HASH` is configure-time, `CMakeLists.txt:201-206`, so
+`build-pc.sh` re-running cmake is what refreshes the stamp — verified in the runtime banner, not just
+the cache):
+
+| artifact | exe | md5 | stamp in its own `--version`/banner | build log |
+|---|---|---|---|---|
+| faithful NTSC (gate artifact) | `build-pc/ge007.x86_64.exe` | `9436f11d1ba286935e6698b798e3fdc4` | `starting (ntsc-final, 91966b71 larkspur)` | `build-ntsc.log`, 302/302, `error:` 0 |
+| faithful PAL | `build-pc-pal/ge007.pal.x86_64.exe` | `1326445db9afde12319242a97ad0fe83` | `starting (pal-final, 91966b71 larkspur)` (log-proven in the smoke run) | `build-pal.log`, 302/302, `error:` 0 |
+| faithful JPN | `build-pc-jpn/ge007.jpn.x86_64.exe` | `f035567e75ede5f49d461c67a999a358` | `starting (jpn-final, 91966b71 larkspur)` (log-proven) | `build-jpn.log`, 302/302, `error:` 0 |
+| online NTSC | `build-pc-online/ge007.x86_64.exe` | `ed9e90f3…` — **not rebuilt**, still `5aba2a28`-era and pre-D1130 | — | decision D-1: v0.7.0 ships no netplay artifact |
+
+Caches matched the region each dir gates (`ntsc-final` / `pal-final` / `jpn-final`, `GE_ONLINE=OFF`), and
+`verify.sh`'s region-aware D981 guard passed on all three gate runs (§D89 rail held this time).
+
+**Leakage gate (D1055) PASS on all three faithful exes**, three independent signals each: 0 `netcoop` /
+`GE_NETCOOP` / `GE_ONLINE` / `enet_` strings; 0 coop/net/enet symbol lines in `nm` (25 392-25 413 total
+symbols); 0 net + 0 enet compile units in each `<dir>/.ninja_log` (607-621 units). G1 default-off proof
+(D1126) also on all three: 0 `QoLGrateClip` strings, exactly 1 `xbla: experimental importer off` string.
+
+**Breadth gate: 21/21 PASS at `-j 1`** on the rebuilt faithful exe
+(`scratch/out/rc-matrix-2026-10-24/sweep-win-91966b71-9436f11d-20261023-lead.log`), 0 CRASH / NO-FRAMES /
+STALLED / REGRESSION. Against the `91e6d6a5` / `a110d2b2` baseline: **12 levels bit-identical** (dam
+0.40125, facility 0.198125, surface1 0.653125, bunker1 1.26625, frigate 0.991875, surface2 1.02625,
+bunker2 0.01125, statue 0.725625, archives 0.258125, caverns 0.18375, cradle 0.994375, egypt 0.443125),
+**8 improved** (cuba 4.055 → 0.04, train 0.584 → 0.164, jungle 4.713 → 4.351, runway 0.351 → 0.243,
+silo 0.216 → 0.136, depot 0.48 → 0.421, aztec 0.335 → 0.306, control 0.25 → 0.232), **1 coarse-metric
+drift** (streets `worst_cell` 2.24875 → 6.47625, still PASS). Only the last needed a paired rerun:
+`verify.sh streets --json` → **PASS `worst_cell=1.881875`**, i.e. the same level spans 1.88 / 2.25 / 6.48
+across runs while its **gated** quantity (frames-with-≥2-channel-deviation pixels, 640×480/307 200 px,
+level limit 1.0 %) stayed under tolerance every time. Lesson kept in `docs/porting-notes.md` §D90:
+`worst_cell` is `framediff.py`'s coarse diagnostic (`cells_over`/`worst_cell`), the verdict comes from the
+per-pixel fraction — quote the gated number.
+
+**Region goldens re-gated on the rebuilt binaries** (`verify.sh dam [--region …] --json`, one process at a
+time, `GE_DETERM` unset): ntsc `PASS 0.40125` (identical to the pre-D1130 reading), pal
+`PASS 0.53625`, jpn `PASS 0.7875` — all inside the 1 % per-pixel limit, none re-baselined (the committed
+goldens are byte-unchanged). The JPN 0.0 → 0.7875 and PAL 1.0225 → 0.53625 moves are candidate-side
+spread on the Dam stems, the documented band for that level (§D80 pairing rule; the same recipe has read
+0.000625 / 0.02 / 0.40125 there). A paired second JPN capture is still owed.
+
+**Region smoke (selftests) PASS on both region artifacts** (`T8-probe.sh` recipe, Dam, 640×480): `rc=0`,
+2 captures each, `GE_OPTIONTREEPROBE: PASS`, `GE_PRESETPROBE: PASS bad=0`, all six `wsresetprobe` sections
+`failures=0`, `xbla: experimental importer off` + `Mod.XblaHd = 0`, 0 `[ERROR]`, clean `GE_QUITFRAME` quit.
+(The `wsresetprobe: queue depth 7, want >= 8` WARN is the stale probe expectation already recorded as
+D1123, not a regression.)
+
+**The harness finding — why the lane's own sweep line was wrong.** The lane's sweep row read
+`dam: REGRESSION frames=3 worst_cell=7.79375 … 16967/307200 px over tol (5.523 %, maxchan=207)` at
+11:51-11:52, two minutes after the **same binary** passed Dam at `0.40125` in its own G3 gate, and the
+lead's single-level rerun reproduced `0.40125` (bit-for-bit the baseline). Per the verification cadence
+the row was re-run before being read, and it is **harness class**: a subagent running on the local
+inference backend generates tokens *while its own game run is in flight*, which is exactly the GPU/CPU
+contention the golden gate exists to avoid (D966 / §D84). Written up as `docs/porting-notes.md` §D90.
+The lane's runner process then died before writing its final report (stale-run reconciliation, the same
+failure as the earlier chaos-round-2 lane); the incremental-report rule paid for itself — `MATRIX.md`
+survived with G1-G3 complete and verdict lines per gate, so the harvest was the missing G4/G5 only.
+
+**Status:** the Windows faithful matrix is **certified at `91966b71`** (gate artifact
+`9436f11d…`), which is what a release cut needs; **still owed**: the online artifact rebuild (dev/CI
+line only), the Linux side (artifact predates D1130; `verify.sh` Linux parity), the Deck side
+(1280×800 golden capture tooling), the macOS side (`D971` mod-loader address check, `D957` re-tests), and
+one paired repeat capture for the JPN golden. Confidence: **HIGH** on the artifact identity/stamp, the
+leakage gate, the 21/21 sweep and the region selftests (all re-run or re-verified by the lead on this
+box); **MEDIUM** on attributing the `streets` coarse-metric drift purely to pacing — it is unactionable
+while the gated per-pixel fraction is in band, and a second `streets` sample is the cheap follow-up.

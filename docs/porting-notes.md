@@ -2552,3 +2552,43 @@ Tells and rails:
   another region (§D83's "the build dirs lie", one level deeper).
 - A region rebuild is not incremental in practice: switching romid recompiles ~300 targets
   (region-conditional `#ifdef VERSION_*` arms), budget 90-120 s per region, not "one file".
+
+## D90. A subagent's pixel gate is contaminated by its own inference — run golden gates in the lead's foreground, and never read an unreproduced sweep REGRESSION as code (D1131)
+
+Recorded 2026-10-23 (R1 RC-matrix lane, `## D1131`).
+
+The same faithful NTSC binary, built once at `91966b71`, produced two opposite Dam verdicts minutes
+apart:
+
+- `11:49` — `verify.sh dam --json` → **PASS `worst_cell=0.40125`** (bit-for-bit the long-standing
+  baseline).
+- `11:51` — inside the lane's `verify.sh sweep -j 1` → **`dam: REGRESSION frames=3 worst_cell=7.79375`
+  … `16967/307200 px over tol (5.523 %, maxchan=207)`** — a content-magnitude difference, not a colour
+  drift.
+- `12:5x` — the lead's single-level rerun → **PASS `0.40125`** again. The row never reproduced.
+
+**Mechanism.** The gate ran inside an *async subagent* hosted on the same local inference backend and the
+same GPU. While the game run is in flight, the child is generating tokens for its next poll/turn —
+exactly the load the golden gate's "GPU idle, `-j 1`" rule exists to exclude (D966 class, §D84's
+"staged run ≠ certified run"). Frame pacing shifts, the `GE_PCDUMP` stride lands on different sim
+frames, and a scripted-camera level reports a large per-pixel diff. Nothing in the tree changed: the only
+code delta since the baseline was `port/src/audio.c`'s log counter.
+
+**Rails.**
+1. **Pixel gates belong to the lead's foreground** (or a detached run polled at long bounded intervals
+   with no reasoning work in between). A lane may *build* artifacts and run selftests; the 21-level sweep
+   and any golden verdict should be re-run by the lead before they enter a report. This is the D966 rule
+   restated for the subagent case: the contention source is now the agent, not a second game process.
+2. **A REGRESSION row is a hypothesis until it is re-run single-level** (`verify.sh <level> --json`).
+   AGENTS' cadence already says this; the new part is *why* it pays: an async lane can generate a
+   REGRESSION it cannot reproduce, and the honest read is the rerun.
+3. **`worst_cell` is not the gated quantity.** `framediff.py` reports `cells_over` / `worst_cell` as a
+   coarse grid diagnostic; the verdict comes from the per-pixel fraction of ≥2-channel-deviation pixels
+   against the per-level limit (`verify.sh` `golden_tolpct_for`: 1.0 %, 3.0 % for jungle/surface2, unset
+   for cuba). Same sweep: `streets` `worst_cell` read 6.47625 (PASS) and its paired rerun read 1.881875,
+   while its gated fraction stayed under 1 % both times — the coarse number is run-variable on
+   moving-camera levels (§D81: a panned run is not byte-reproducible). Quote the gated number, keep
+   `worst_cell` as a trend signal, and re-run a level whose `worst_cell` moves a lot even when it passes.
+4. **Write lane reports incrementally** (already a rule, and it paid): the R1 runner process died before
+   its final report, and `MATRIX.md` survived with G1-G3 complete plus a verdict line per gate, so the
+   harvest was two missing gate blocks rather than the whole lane.
