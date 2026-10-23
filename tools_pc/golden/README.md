@@ -6,7 +6,7 @@ and per platform (`win`, and `linux` — 21 levels x 3 frames on each, captured
 2026-10-05 at the same stems; `deck` = the Steam Deck set, captured with
 `capture_p7.sh -p deck`, per-level pixel limits = the linux ones for now; region
 variants `win-pal` / `win-jpn` hold that region's frames — see **Region sets**
-below, and only `dam/win-pal` exists so far).
+below, and only `dam/win-pal` and `dam/win-jpn` exist so far).
 
 **Recipe** (2026-10-02 re-base; `verify.sh` applies all of it):
 - `data/ge007.ini` pinned to ONLY `[Window] Width = 640, Height = 480` (every
@@ -89,7 +89,11 @@ against a **region-variant set** `tools_pc/golden/<level>/<platform>-<region>/`
 sim at 50 Hz, so the same stem is a different game state and a different picture
 (an NTSC capture compared against `dam/win-pal` is 0/3 frames within threshold,
 which is the expected answer, not a regression). Region variants are Windows-only
-until someone captures `<platform>-<region>` sets on those boxes.
+until someone captures `<platform>-<region>` sets on those boxes. A region golden
+only falsifies separation where the regions genuinely render differently: the same
+NTSC comparison against `dam/win-jpn` **passes**, because JPN ships the same level
+art at the same 60 Hz timing — a JPN golden is an asset-decode/render gate, and the
+JPN region proof stays in the run log (banner + `romdataInit` + sidecar sizes).
 
 **The frame-cap pin must equal the region's sim rate (D1129).** The pinned gate
 ini used to say `FpsCap = 60` for every region (D966). On a 50 Hz region that asks

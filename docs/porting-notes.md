@@ -2514,6 +2514,13 @@ Recorded 2026-10-23 (v0.7.0 breadth gate + the first PAL pixel golden, `## D1129
    0/3 frames within threshold. That mismatch is the *expected* answer to a cross-region
    comparison and the falsification proof that the sets are genuinely different — never read it
    as a regression, and never point a region gate at another region's goldens.
+   **But a cross-region match is not automatically a wiring error either:** the same NTSC run
+   compared against `dam/win-jpn` *passes* (3/3), because JPN ships the same level art at the same
+   60 Hz timing and its real differences live in the text banks and menu/HUD content. Ask which
+   region property the level actually exercises before calling either result suspicious: a golden
+   only falsifies separation where the regions genuinely render differently (PAL's 50 Hz timing does
+   at every stem; JPN's Dam frames do not), so the JPN golden is an asset-decode gate and its region
+   proof stays in the log (banner + `romdataInit` + sidecar sizes + wrong-region rejection).
 5. **Windows capture rails that bite:** the game exe needs `/mingw64/bin` **first** on PATH for
    its runtime DLLs, and that mingw python has no Pillow, so `capture_p7.sh` now takes
    `CAP_PYTHON=<python-with-Pillow>` rather than assuming PATH order is free. And a rail's `rc`
