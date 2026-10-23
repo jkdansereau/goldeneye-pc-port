@@ -2407,6 +2407,27 @@ in the faithful-vs-online packaging gates:
    provenance *hint*, and prove currency with exe mtime vs. source mtimes plus a behaviour probe (the D1126 log lines),
    not with the embedded stamp.
 
+## D87. Region gates need a staged ROM — and the ROMs hide in gitignored `scratch/` trees
+
+Recorded 2026-10-23 (v0.7.0 T8 build matrix + T11 JPN gate). Four facts that cost us a day of wrong conclusions:
+
+1. **This repo needs `.z64`, which is big-endian**, for every region (`docs/building.md`). A `.n64` copy is the
+   byte-pair-swapped layout and will not work: the headers differ visibly — `.z64` starts `80 37 12 40 00 00 00 0f`,
+   `.n64` starts `37 80 40 12 00 00 0f 00`. Swapping adjacent byte pairs converts `.n64` → `.z64`. Endianness is a
+   container property here, not a region property: JPN needs exactly what NTSC and PAL need.
+2. **Region ROMs live in gitignored places.** A valid big-endian `ge007.jpn-final.z64` has been sitting under a probe's
+   staged data dir in `scratch/` since 2026-10-02, and a bounded search of `data/` plus the repos root therefore reported
+   "no JPN ROM on this box" — which produced a whole day of "JPN is build-only" reasoning. **Search `scratch/*/data/`
+   too** before concluding a ROM or an extracted sidecar set does not exist.
+3. **A mismatched ROM fails loudly, so treat it as a real gate.** `port/src/romdata.c` checks the cartridge ID and the
+   country byte at `0x3E`: a JPN executable given the NTSC ROM exits `rc 1` with "the ROM on disk is NTSC; this
+   executable is JPN. Run ge007.x86_64.exe instead.", and NTSC bytes renamed to the JPN filename are rejected with
+   "country byte at 0x3E is E, expected J". Nothing renders, nothing is partially mapped. Read the region banner
+   (`starting (<region>, …)`) before believing any cross-region measurement (§D86).
+4. **Extracted sidecars are trusted, not proven.** `data/pccg-<romid>` / `data/pcmodels-<romid>` manifests record no
+   source hash of the ROM they came from, so a sidecar set can silently belong to an older or different ROM. Record the
+   source ROM's md5 when you extract, and when a region gate's evidence depends on sidecars, name which set was loaded
+   (the log prints sizes and the mapped address, which is enough to tell JPN from NTSC).
 ## D85. Our own audio corpus contains engineered drop storms — read the instrument before the bug
 
 Recorded 2026-10-23 (T4 audio diagnosis, `scratch/out/fasttrack-2026-10-23/T4-audio-diagnosis.md`, `## D1128`). Four
