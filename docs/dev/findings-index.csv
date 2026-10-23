@@ -622,6 +622,7 @@ D1130,PARTIAL,The audio drop counter's % 128 tell is removed:,LANDED 2026-10-23 
 D1131,PARTIAL,v0.7.0 RC matrix re-certified at the release-candidate tip:,LANDED 2026-10-23 (gate evidence + docs; no port/game code changed).
 D1132,?,"D600's display-lock is dormant on a 120 Hz Windows panel and its runaway guard disables it for the session, naming the wrong cause - the D600:","DIAGNOSED 2026-10-23, nothing changed; fix timing is a maintainer decision"
 D1133,PARTIAL,"D600's exact path now runs ONE pacemaker (the kernel tick), and its guard hardened:",LANDED 2026-10-23 after the lead gate (port-layer pacing plumbing only; 21/21 golden sweep PASS at -j 1 GPU-idle; ntsc+pal+jpn builds clean; macOS exempted via #ifdef __APPLE__ pending the owed mac r…
+D1134,FIXED,"the macOS arm64 build was broken at the tip by a Windows-only spelling of size_t in hand-rolled libc externs, and no gate we were running could see it - the fi…",FIXED 2026-10-23 (Windows 3/3 + sweep re-run; macOS re-verification in flight)
 D607,OPEN,Address model unified into one header:,DONE 2026-10-07 (macos branch; Windows identity gate:
 D608,FIXED,D34 ANIM_DATA_x re-basing guard in assets/animationtable_data.h was __x86_64__-only:,"FIXED 2026-10-07 (macos branch; mechanical guard widening, arm64 link clean)"
 D609,FIXED,macOS arm64 SIGKILL at exec:,"FIXED 2026-10-07 (macos branch; probe-confirmed; arm64 keeps the 4 GiB pagezero, floor 11.0)"

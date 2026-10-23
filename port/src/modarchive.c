@@ -15,6 +15,12 @@
  */
 #include <stdint.h>
 #include <stdlib.h>
+/* D1134: <stdlib.h> above resolves to the decomp's N64 stub, which declares no allocator; the
+ * host ones are declared here with size_t (the `unsigned long long` spelling matched Windows'
+ * size_t only, and AppleClang errors on the mismatch). */
+extern void *malloc(size_t size);
+extern void  free(void *ptr);
+extern void *calloc(size_t n, size_t size);
 #include <stdio.h>
 #include <stdarg.h>
 #include <string.h>

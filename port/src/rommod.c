@@ -8,11 +8,14 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* D38: <stdlib.h>/<string.h> resolve to the decomp's N64 stubs via the
- * include path; declare the host functions this file uses. */
-extern void *malloc(unsigned long long size);
+/* D38/D1134: <stdlib.h> above resolves to the decomp's N64 stub, so the host allocator is
+ * declared here -- with size_t instead of the `unsigned long long` spelling that matched
+ * Windows' size_t only (AppleClang's size_t is `unsigned long`, so the mismatch is a
+ * conflicting-types error there, and -fpermissive is gated to GNU). snprintf/remove stay
+ * declared here because this TU pulls in no <stdio.h>. */
+extern void *malloc(size_t size);
 extern void  free(void *ptr);
-extern void *calloc(unsigned long long n, unsigned long long size);
+extern void *calloc(size_t n, size_t size);
 extern int   snprintf(char *str, size_t maxsize, const char *format, ...);
 extern int   remove(const char *path);   /* M2 step B: delete the temp mod ROM */
 
@@ -30,6 +33,9 @@ extern int   remove(const char *path);   /* M2 step B: delete the temp mod ROM *
 #include "config.h"
 #include "video.h"  /* M4 Rule-2 (D992): videoPresetIsActive (Original N64 preset) */
 #include <dirent.h>
+#ifndef _WIN32
+#include <unistd.h>   /* D1134: rmdir() for the mod staging-tree cleanup (Windows gets it from platform.h) */
+#endif
 #include <strings.h>   /* M2: strcasecmp (host header, not shadowed) */
 #include <sys/stat.h>  /* D1049: stat()/S_ISDIR/S_ISREG for the archive staging tree copy/remove */
 

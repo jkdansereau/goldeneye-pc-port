@@ -2663,3 +2663,35 @@ resets the window instead of counting). Triggering unlocks for a cooldown and **
 trigger leaves the pacemaker free-running. Corollary for any two-clock design: the *ownership* decision is
 configuration (VSync on/off, `GE_NOTICKLOCK`, `GE_DETERM`, requested rate vs sim rate), never a guard's
 runtime state — otherwise a guard flip mid-session hands pacing to an accumulator with a stale `previous_time`.
+
+## D93. A hand-rolled libc extern is only correct on the platform whose `size_t` it happens to match — and a region gate will never catch it (D1134)
+
+Recorded 2026-10-23 (the `## D1134` macOS build failure).
+
+**Tell 1 - `unsigned long long` in a hand-rolled libc prototype means "this has only ever been built on
+Windows".** `extern void *malloc(unsigned long long size);` matches MinGW's `size_t` exactly, so the Windows
+build stays silent; AppleClang (and Linux) use `unsigned long`, and clang treats a mismatch against its *builtin*
+declaration as an error. Where a port file must declare libc by hand - because the decomp's N64 stub headers
+shadow the host ones - type it `size_t`, never a concrete width, and do the same for `calloc`'s two size
+arguments.
+
+**Tell 2 - never re-declare a function a system header may define as a macro.** On the macOS SDK `snprintf` is a
+fortify macro, so `extern int snprintf(char *, size_t, ...)` expands to an argument list containing
+`__builtin_object_size` and fails to parse: "expected declaration specifiers". Either include the header and keep
+your hands off, or include neither. The breakage appears only on the platform that fortifies.
+
+**Tell 3 - a `#ifdef PORT` block in a game file is still game code.** Repairing a declaration mismatch there is
+ABI/plumbing, not behavior: keep the edit inside the existing `#ifdef PORT`, change no call site, and say why in
+the comment. `src/game/bgroomtrans.c` was the first file to fail; the identical pattern in `port/` files is
+easier to fix but the same class.
+
+**Tell 4 - the tempting fix can be the bug.** Routing C translation units to the generated `hoststdlib.h` (the
+route `port/shim/stdlib.h` already uses for C++) re-creates the collision the shim exists to prevent: the decomp's
+`include/stdlib.h` `lldiv_t`/`ldiv_t` typedefs clash with the host's once the host stdlib is in the TU first. That
+variant broke the Windows PAL and JPN builds before being reverted. Read why a shim exists before bypassing it.
+
+**Tell 5 - our verification ritual is a region gate, not a platform gate.** Three `REGION_DEFS` builds, per-file
+`gcc -fsyntax-only` and the golden sweep all passed while the macOS arm64 build had been broken at the tip for
+days, and CI configures ntsc only. Anything touching `#ifdef PORT` libc declarations, system headers or
+compiler-specific spelling needs at least one non-GCC build (macOS arm64 on the mac track, or clang in WSL) before
+it counts as verified.

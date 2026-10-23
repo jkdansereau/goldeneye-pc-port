@@ -11,11 +11,13 @@
 #include "xblaprops.h"
 #include "system.h"
 
-/* The N64 include/stdlib.h shadows the host one here (see pngread.c). */
+/* D1134: the N64 include/stdlib.h shadows the host one here (see pngread.c), so the allocator
+ * is declared by hand -- with size_t, not the `unsigned long long` spelling that matched
+ * Windows' size_t only (AppleClang errors on the mismatch; -fpermissive is GNU-only). snprintf
+ * is left to <stdio.h> above: re-declaring it collides with macOS's fortify macro. */
 extern void *malloc(size_t size);
 extern void *calloc(size_t n, size_t size);
 extern void free(void *ptr);
-extern int snprintf(char *str, size_t size, const char *format, ...);
 extern double log2(double);
 extern double floor(double);
 extern float fabsf(float);

@@ -14,9 +14,12 @@
 #include "modvalidate.h"
 #include "system.h"
 
-/* D38: <stdlib.h> resolves to the decomp's N64 stubs via the include path;
- * declare the host functions this file uses (rommod.c's own pattern). */
-extern void *malloc(unsigned long long size);
+/* D38/D1134: <stdlib.h> resolves to the decomp's N64 stubs via the include path, so the host
+ * functions are declared here (rommod.c's pattern) -- but with size_t, not the
+ * `unsigned long long` spelling that matched Windows' size_t only (AppleClang errors on the
+ * mismatch, and -fpermissive is gated to GNU). snprintf stays declared: this TU includes no
+ * <stdio.h>. */
+extern void *malloc(size_t size);
 extern void  free(void *ptr);
 extern int   snprintf(char *str, size_t maxsize, const char *format, ...);
 

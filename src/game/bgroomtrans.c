@@ -10,14 +10,21 @@ file bgroomtrans.c
 
 #ifdef PORT
 #include <string.h>
+/* D1134: the host libc declarations below used to be spelled with `unsigned long long`,
+ * which is Windows' size_t only. AppleClang (the macOS arm64 track) treats a mismatch
+ * against its builtin malloc as a hard error, and -fpermissive -- which silences it on
+ * GNU -- is gated to GNU in CMakeLists. size_t arrives via <string.h> (port/shim routes
+ * that to the host header). Deliberately NOT hoststdlib.h here: this TU also includes
+ * <stdlib.h>, which resolves to the decomp's N64 stub, and pulling the host stdlib in
+ * first makes the stub's lldiv_t collide with MinGW's. No behavior change. */
 #include "xblarooms.h"
 extern float fabsf(float);
-extern void *malloc(unsigned long long size);
+extern void *malloc(size_t size);
+extern void  free(void *ptr);
 /* D909-2P probe (GE_XRMDEBUG) diagnostics. */
 extern void osSyncPrintf(const char *fmt, ...);
 extern char *getenv(const char *name);
 extern int  atexit(void (*func)(void));
-extern void free(void *ptr);
 #endif
 
 #ifdef VERSION_EU
