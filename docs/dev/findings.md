@@ -1017,6 +1017,7 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D1123 | **`wsresetprobe: stage dispatch: queue depth 7, want >= 8 (6 GAME + 2 AUDIO watch rows)` is a stale expectation inside the probe, not a regression from adding a `Game.*` row** - the count is `watchSettingsQueueCount()` over `watchsettings.c`'s `keys[WATCH_SETTING_COUNT]`, which contains no `Game.*` key at all; every section still verifies `failures=0` and `GE_OPTIONTREEPROBE: PASS`. Confirm against a `HEAD` baseline before "fixing" it, and fix the threshold text as its own item | RECORDED 2026-10-23 (nothing changed; do not misattribute it) |
 | D1124 | **`Game.QoLGrateClip` T2b census: the widened classes are pixel-null at the Dam gates, and the portal clip that really slides with the camera gates the translucent-surface class `RM_AA_ZB_XLU_SURF` (`om_l` low16 `0x49d8`) plus `RM_ZB_CLD_SURF` (`0x4b50`), which the decal-only gate excludes deliberately** - each key-ON capture is byte-identical to a key-OFF capture of the same run family (`panon` vs `panoff2` = 0 px; cross-family pairs = 2 290 609 px), so the key selects nothing; the gate's own sub-rect predicate has an unsigned `y - height` wrap that makes its vertical arms inert (standalone repro); the census now also names the draw under a clipped rect (`54x54 IA8 translucent quad, tris=2`, under the sliding `(0,0 333x480)` clip). Lead verification + the pull decision recorded at the entry tail | LANDED 2026-10-23 (probe-only, `GE_QOLGRATE=1`); verdict (b) acted on: option pulled |
 | D1125 | **Dam guard-tower window/doorway (QoL wave-1 item 2): the change is the game's own portal-descent admission test, not the port** - the drawn set is `dword_CODE_bss_8007FFA0[]` / `g_BgNumberOfRoomsDrawn`, written by `sub_GAME_7F0B39BC` (`bg.c:453`, `bg.c:504-510`); the tower-side rooms `r124`/`r125` are measured (`GE_D104`, three runs, identical logs) shrinking from 59 game-px of portal box (`D104 f=601 … r124(ld=2 28,10-87,109) r125(ld=2 85,86-87,107)`) to 3-4 px (`D104 f=1171 … r124(ld=2 1,10-4,120) r125(ld=2 1,94-4,118)`) and then leaving the set entirely (6 -> 4 rooms at `D104 f=1201`), while the `GE_QOLGRATE` census shows the portal-clipped `0x49d8` / `0x4b50` classes fall 106 -> 38 -> **absent** in the same window (and `0x2078` 559 -> 400): nothing is left submitted to un-clip. Reject site: the parent-portal empty-box return `bg.c:4436-4438` in `sub_GAME_7F0B7F84` (boxes from `sub_GAME_7F0B5864` `bg.c:1752`, intersected at `bg.c:4432-4433`); the second game-side gate is `bgRenderRoomPrimary`'s `model_bin_loaded` skip under the FP `g_RoomLoadBudget = 3` (`bg.c:3078`, `bg.c:1186`, `bgRoomsTickUnload` `bg.c:3050`). All interp/port-side suspects are inert or negative at `FpsCap = 60`; §A1 checked and not implicated. **No Rule-2 request is filed: §7 item 2 (proof of divergence) is unsatisfiable because the behaviour is faithful (also on 1964/GEPD)**, and an opt-in deviation inside `src/game` is a grant class §7 does not define - decision owed to the maintainer. Harness lesson recorded as porting-notes §D81 | DIAGNOSED 2026-10-23 (v0.7.0 fast-track T3); no fix applied, no probe edit landed |
+| D1126 | **The XBLA HD layer ships off: `Mod.XblaHd` default 1 → 0, both presets 0/0, no overlay row (G1)** - the gate is `cfgXblaHdOn()` and `xblaUnpackArchive` stats the player's archives *before* its cache-current check, so the old default made every start search for a `.7z`; default run logs the early-out, opt-in run logs the dump search; eep byte-identical off/on; no `data/xbla-cache`; faithful net symbols 0; dam PASS 0.40125 (recorded 2026-10-23, v0.7.0 fast-track T5/T6) |
 Phase 2 replaced the Phase-1 demo loop with the real `mainproc()` on real OS
 threads, compiled GE's real `src/sched.c`, and brought in PD's fast3d software
 RSP (`port/fast3d/`). The boot path now runs: ROM map → DRAM reserve → video
@@ -26333,3 +26334,91 @@ Deck-side overdraw check.
 allowed <=2 build->run->inspect cycles / ~45 min; no build was run and 5 headless runs were spent, partly on
 discovering that the scripted stick turn does not move the camera (over budget on both counts). Nothing in the
 tracked tree changed beyond these two doc appends; `port/fast3d/gfx_pc.cpp` is untouched.
+## D1126: the XBLA HD layer ships off — `Mod.XblaHd` default 1 → 0, both presets 0/0, no overlay row (G1)
+
+**Found 2026-10-23 while executing v0.7.0 fast-track gate **G1** (release notes' "Changes you can
+switch on" list, decision G1).** No behavior class here: this is a default-value change plus its
+inertness proofs, recorded so the gate results are not re-derived.
+
+**The change (4 code sites, 3 files).**
+
+| Site | Before | After |
+|---|---|---|
+| `port/src/xbla.c:163` | `static int cfgXblaHd = 1;` | `static int cfgXblaHd = 0;` |
+| `port/src/video.c:906` (`kPresetOptions`) | `{ "Mod.XblaHd", 0, 1 }` — 1 in *Modern* | `{ "Mod.XblaHd", 0, 0 }` — 0 in both presets |
+| `port/src/optionsoverlay.c:275` (rows) | `Mod.XblaHd` + `Mod.XblaChars` ROW_TOGGLE rows (`.restart=1`) | both rows removed, following the `Video.TexturePack` precedent (registered ini key, no row, no help string) |
+| `port/src/optionsoverlay.c:2564/2574` | preset probe asserted *Modern* turns it **on** (`hd != 1.0` → bad) | both presets asserted **off** (`hd != 0.0` → bad) |
+| `port/src/optionsoverlay.c` defaults selftest | `{ "Mod.XblaHd", 1 }` | `{ "Mod.XblaHd", 0 }` |
+
+The `[WATCH_SETTING_*]` defaults selftest list is **not** a registered-defaults list — the ini key is
+still registered in `video.c` with the new default 0 and the ini round-trips, so the option is still a
+first-class key; only the overlay row and the preset assertion changed.
+
+**Why the default flip is the load-bearing part (not cosmetic).** `xblaInit`'s gate
+(`port/src/xbla.c:193-195`, `cfgXblaHdOn()` = `cfgXblaHd || cfgXblaChars || hdPackSelected()`) gates
+everything: `xblaLoadHdLevel` (`:509-523`), `xblaLoadLevelProps` and `xblaInstallHdCharacters` — each
+early-outs with a log line before touching the filesystem. The decisive detail is that
+`xblaUnpackArchive` (`:454-489`) **stats the candidate archives before its cache-current test**
+(`findDump` at `:519`, cache path built at `:476-477` as `data/xbla-cache/<name>`, marker
+`.unpacked`), so under the old default every start of the port — even one where the player never heard
+of the feature — searched the working tree and `data/` for the player's XBLA `.7z` and could unpack it.
+That search is now reachable only after the player opts in.
+
+**`Mod.XblaGuns` deliberately left at 1.** `xblaGunsOn()` (`:191`) returns
+`cfgXblaGuns && cfgXblaHdOn()`; with `cfgXblaHd = 0`, `cfgXblaChars = 0` and no `Video.TexturePack=xbla`
+selection, the guns layer is already inert (D1002's own wording: the HD guns follow the HD setting).
+Flipping it would change what a user *who enabled the HD layer* gets, which is not what G1 asked for.
+Documented in the README instead of flipped.
+
+**Inertness proofs run (all on `build-pc/ge007.x86_64.exe` md5 `a110d2b2df5b383888a65932880704ff`,
+`-ntsc-final`, staged work dirs under `scratch/out/fasttrack-2026-10-23/`).**
+
+1. **The flip is observable in the default run** (`run-g1-default`, ini with no `[Mod]` keys):
+   `xbla: experimental importer off (Video.TexturePack=xbla in the ini turns it on)` — the `:523`
+   early-out line — plus `xbla: HD level + props off (Mod.XblaHd = 0, dump not found)`. Neither line can
+   appear under the old default because the early-out was unreachable.
+2. **The opt-in path still works** (`run-g1-on`, ini `XblaHd = 1`, key greps in the staged ini and no
+   `config: unknown key`): `xbla: no XBLA dump in 'data/added-content' (Mod.XblaDump names one
+   elsewhere)` then `xbla: HD level + props off (Mod.XblaHd = 1, dump not found)` — i.e. the dump search
+   actually ran. The key remains a normal ini key with no UI row.
+3. **No save bytes** (the D442 pattern): `data/ge007.eep` is byte-identical between the key-off and
+   key-on runs — 2048 bytes, md5 `a2ddbb37de9550e1f66bd73b12bf7b03` both (see §D82 for the probe-env
+   trap that makes a naive version of this comparison look like a difference).
+4. **No cache directory created** in either run: `data/xbla-cache` absent in both staged dirs and in the
+   repo `data/`. Partial on this box only: this machine has no XBLA dump (`added-content/` absent), so
+   the sharp form — "no `data/xbla-cache` created even when a dump *is* present" — could not be run
+   here; it needs a box with a dump and is named as owed, not assumed.
+5. **Faithful build net-symbol count 0** (the D1055 gate): `grep -ac netcoop` = 0 and
+   `grep -ac GE_NETCOOP` = 0 in the faithful exe.
+6. **UI selftests clean after the row removal**: `GE_OPTIONTREEPROBE: PASS` (6 roots + hub rows),
+   `GE_PRESETPROBE: PASS` with the new both-off assertion, `wsresetprobe: stage: section '…' verified,
+   failures=0` for all six sections. Row/hint selfchecks in `optionsoverlay.c` pass, so no row survives
+   without a hint and no hint without a row.
+7. **Region syntax**: `gcc -fsyntax-only` rc 0, 0 error lines for all three files under all three
+   `REGION_DEFS` sets. `cfgXblaHd` has no `#ifdef VERSION_*` around it, so the default is
+   region-independent by construction.
+8. **Render path unchanged**: `./tools_pc/verify.sh dam --json` → `dam: PASS frames=3 worst_cell=0.40125`
+   — the committed Dam baseline value, so removing the overlay rows and flipping the default changed no
+   draw decision.
+
+**Not a clue to miss:** a default run still logs `xblachr: header 00000000700c90d8 loaded as a copy of
+00000001401e5c60 (D1003)` three times. Those notes are **not** the HD layer running: the only caller is
+`xblaChrNoteCopy` (`port/src/xblachr.c:683-691`), called from the game's own Bond-2 model loader
+(`src/game/bondview2.c:548/566/670`). Do not read them as evidence that XBLA content was loaded.
+
+**Docs landed with the flip** (G1's wording requirement): new README subsection "The XBLA HD layer
+(experimental, ini-only)" listing the four keys with their defaults and stating that no preset turns the
+layer on, that the loader does not search for a dump while it is off, and that it is a different route
+from `Video.TexturePack`; a matching paragraph in `docs/user-guide.md` §"Settings and files". The Legal
+section was **not** touched — the Legal wording for the loader is a separate draft awaiting maintainer
+approval (decision **D**).
+
+**Owed, not covered here:** the with-a-dump cache-directory proof (4); 3-region *builds* of the flipped
+defaults (T8 runs them at the RC freeze; only syntax was checked here); the Deck side; and by-eye UI
+confirmation that removing the two rows did not shift the Controls→Game navigation (standing caveat:
+keyboard/UI behavior is proven by eye only).
+
+**Status:** **LANDED — G1 gate satisfied on NTSC/Windows** (recorded 2026-10-23, v0.7.0 fast-track
+T5/T6). Confidence: **HIGH** for the default value, the ini route's survival, and the inertness of the
+default path; **MEDIUM** for the Deck side (not run) and for the with-a-dump cache proof (not run
+anywhere).

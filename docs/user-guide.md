@@ -216,6 +216,13 @@ CutContent = 0
 ```
 
 
+**Experimental, ini-only (no overlay row):** the XBLA HD layer
+(`[Mod] XblaHd`, `XblaChars`, `XblaGuns`, `XblaDump`) is a registered ini key with no
+options-overlay row and **off by default** since v0.7.0 — no preset turns it on, and
+the loader does not even search for a dump while it is off. It is actively developed,
+needs your own copy of the HD release, and is a different route from `Video.TexturePack`
+(which selects a mod / texture pack). See the README's "The XBLA HD layer" section.
+
 **Launch options:** `-fresh` wipes the save and settings before starting (a
 clean-slate run). `--version` prints the build id.
 

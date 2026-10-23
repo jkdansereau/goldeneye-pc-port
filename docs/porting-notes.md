@@ -2364,3 +2364,17 @@ drawn-set change headlessly*:
 Diagnostic tell: stick-token "pan" recipes give identical portal boxes; `MDX` runs give identical *logs* and
 unreproducible *pixels*. If a diagnosis needs both, split them: one run for the state trace, one pair for the
 pictures, and pin the picture pair's family by first-frame hash (§D80 rule 3).
+
+## D82. A probe env var that *writes* options invalidates a `ge007.eep` byte comparison
+
+`GE_WSPROBE_RESET=1` performs a real "reset to defaults" action, so it rewrites the saved options and
+`ge007.eep` comes out different from a run without it — 2048 bytes either way, different bytes. A "this
+feature writes no save bytes" gate (the D442 pattern: byte-identical `ge007.eep` before/after) is only valid
+when **both sides ran the same probe env set**. Pair it like: `run-off` = staged canonical eep, no probe env,
+default ini; `run-on` = same staged eep, same probe env, only the feature key added. Anything else measures
+the probe, not the feature. (`run-g1-default` vs `run-eep-off`/`run-eep-on` in
+`scratch/out/fasttrack-2026-10-23/`: the first pair differed by the reset selftest; the clean pair is md5
+`a2ddbb37de9550e1f66bd73b12bf7b03` on both sides.)
+
+**Diagnostic tell:** an eep comparison "fails" while both runs played the same script, and the differing bytes
+sit in the options block rather than the progress block.

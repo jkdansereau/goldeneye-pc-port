@@ -198,6 +198,27 @@ pack art itself is not included, so you download it yourself:
    `mods/gehd/textures/` beside the game's `data/`.
 3. Set `Video.TexturePack=gehd` in `ge007.ini`.
 
+### The XBLA HD layer (experimental, ini-only)
+
+If you own the GoldenEye 007 HD (Xbox 360) release, the port can read level and
+object data from your own copy of it. As of v0.7.0 this is **off by default** and
+has **no options-overlay row** — the keys are ini-only, and the loader short-circuits
+before it even searches for a dump unless you turn one of them on:
+
+```ini
+[Mod]
+XblaHd = 1        ; HD level + props (default 0 since v0.7.0)
+XblaChars = 0     ; HD characters (needs XblaHd)
+XblaGuns = 1      ; HD first-person guns; follows the HD layer, so it is inert while XblaHd is 0
+XblaDump =        ; your dump folder; empty = added-content/ beside the game
+```
+
+This is an **actively developed experimental route**: expect gaps and expect it to
+change between versions, and reports are welcome. It is not the texture-pack route
+above — `Video.TexturePack` selects a mod / texture pack, while the HD layer reads
+level and object data. Neither route ships any content: this repository includes no
+XBLA assets, and the HD release's own files have their own rights holders.
+
 ### Starting a mod
 
 ```

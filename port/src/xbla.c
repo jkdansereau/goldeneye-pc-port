@@ -160,7 +160,11 @@ static char g_added[300];   /* chosen added-content dir */
 static char g_files[700];   /* <dump>/files */
 
 static int  g_initRan;              /* xblaInit() has searched for the dump */
-static int  cfgXblaHd = 1;          /* Mod.XblaHd: HD level + props when a dump is found */
+static int  cfgXblaHd = 0;          /* Mod.XblaHd (D914): HD level + props when a dump is found.
+                                 * G1 / D1126: default OFF as of v0.7.0 -- both presets now leave it 0,
+                                 * and the loader early-outs before it even searches for a dump (see
+                                 * xblaInit). Set Mod.XblaHd = 1 in ge007.ini to opt in; the route is
+                                 * ini-only, with no options-overlay row (Video.TexturePack precedent). */
 static int  cfgXblaChars = 0;       /* Mod.XblaChars: HD characters (D944-D949), off until seen by eye */
 static int  cfgXblaGuns = 1;        /* Mod.XblaGuns: HD first-person guns (D1002), with the HD setting */
 static char cfgXblaDump[512];       /* Mod.XblaDump: dump folder; empty = added-content/ */
