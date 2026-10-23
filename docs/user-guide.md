@@ -211,16 +211,10 @@ have no row at all:
 
 ```ini
 [Game]
-QoLGrateClip = 0
 NoKnockback = 0
 CutContent = 0
 ```
 
-`QoLGrateClip` 1 keeps wall decals such as the Dam's grates drawn in full,
-instead of cut off at the edge of the opening they are seen through. The
-original game clips them the same way on every platform — this is a cosmetic
-change you can opt into, not a bug fix, and it can occasionally let a decal
-show over a wall it should be behind.
 
 **Launch options:** `-fresh` wipes the save and settings before starting (a
 clean-slate run). `--version` prints the build id.

@@ -2287,3 +2287,50 @@ value and section** (and for `unknown key`) before trusting the verdict. Related
 dir, so when a gate has to *name* a change rather than only verdict it, stage the run in your own work dir
 (`scratch/.../probe_run2.sh` copies verify.sh's recipe — 640x480 defaults-only ini, pinned `GE_RSEED`, canonical
 `tools_pc/golden/ge007.eep`, `Video.FpsCap = 60`, `DeckPresetApplied = 1`) and keep `ppm/` + `run.log`.
+
+## D78. A geometry test that mixes `int16_t` x/y with `uint32_t` width/height wraps unsigned on `y - height`, and float32 rounding hides the wrap (D1124)
+
+`port/fast3d/gfx_api.h` `XYWidthHeight` is `int16_t x, y; uint32_t width, height;`. In
+`gfx_qol_portal_clip_raw` (`port/fast3d/gfx_pc.cpp`) the vertical edges are computed as `v.y - v.height` and
+`r.y - r.height`: the `int` is converted to **unsigned** first, so any box whose height exceeds its y wraps to
+~4.29e9, and assigning that to a `float` (24-bit mantissa, 256 ulp near 2^32) rounds *both* wrapped values to the
+same number. Both vertical comparisons in the predicate then compare equal, so the "not a sub-rectangle of the
+view" rejection and the "already the whole view" rejection are decided by the bottom edge alone. Tell: a box that
+plainly sticks out of the view is accepted as a clip -- `(-3,-22 646x524)` vs view `(-3,0 646x480)` classifies as
+a portal clip (standalone repro `scratch/out/fasttrack-2026-10-23/t2b-probe/clipraw_test.cpp`). Diagnostic rule:
+in any rect helper over this struct, cast both operands before subtracting -- `(float)r.y - (float)r.height` --
+and when a rect test "passes" on a box that obviously fails, check the operand types before the geometry. Same
+family as §A1 (a typed-width misread, not a logic bug): here it is signed/unsigned width inside a port-layer
+struct rather than a 32->64-bit layout change.
+
+## D79. A probe line that prints every field as `%.0f` can be lying: `XYWidthHeight` holds `int16_t`/`uint32_t`, and a "pending record" armed by one event and logged by a later flush must be cleared when it is not armed (D1124)
+
+Two ways the D1122 widen line mis-reported its own data, both fixed with the D1124 census: (1) its rect fields were
+printed `%.0f` while the struct fields are `int16_t x, y` and `uint32_t width, height` -- varargs promote them to
+`int`/`unsigned`, `printf` reads a `double`, and the output is garbage that *looks* degenerate (`(0,0 0x0)`), so
+"the game submitted a zero box" was partly a format artefact rather than a real boot-time box. Print rect fields
+with `%d`/`%u` plus explicit casts, and when a probe reports suspiciously degenerate values, check the format
+against the field types before believing the game. (2) The record armed at widen time and logged at the batch's
+flush was left holding the previous event whenever the per-frame log cap declined to arm it, so a logged line
+could describe an earlier draw's texture/box; the non-armed branch must invalidate the pending record too
+(`s_qol_pending.valid = false`). Generalise: any "record now, print later" probe needs an explicit invalidate on
+every path that does not arm it, and a flush-time tri count is only trustworthy if the record is committed by the
+scissor/state change that actually started the batch (D1124 commits it in `gfx_apply_scissor`, after the widen
+decision, and counts `buf_vbo_num_tris` at the flush that ends it).
+
+## D80. Dam scripted runs land in two reproducible families — pair a pixel gate *within* a family before reporting a delta (D1124)
+
+Repeated `-level_33` runs on the same pinned `GE_RSEED`, same ini, `Video.FpsCap = 60`, same input script are **not
+noisy**: they fall into two deterministic families. Within a family two runs are **byte-identical** (0 px over the
+whole capture, e.g. `panon` vs `panoff2` = 0 px over 8 frames); across families they differ on **95-97 % of pixels
+per frame** with a full-frame bbox (2 290 609 px in the `3050-3400:50` window). That is what makes an option gate
+look "noisy" and then look "effective": an ON run and an OFF run drawn from different families produce a huge
+number that has nothing to do with the option, and the same pair repeated inside a family produces exactly 0. Rules
+that follow: (1) before comparing an ON arm to an OFF arm, hash a few frames of each and only compare arms of the
+same family, or run the **OFF-vs-OFF control pair first** and require it to be 0 px (D76) — if the control is
+non-zero you are cross-family and the ON number is meaningless; (2) a cross-family number is not "the artefact"
+even when it is enormous — the earlier D1122 read of 10-156 px/frame and this read of 2.29 M px are both family
+choice, not the key; (3) a capture set that must gate a small visual change should pin the family, e.g. by
+matching a first-frame hash against the committed golden family rather than accepting whatever the run landed in.
+Diagnostic tell: two identical recipes give you either 0 px or ~95 % per frame, never a small middle number — the
+distribution is bimodal, and any "small percentage" result means you averaged or paired across families.

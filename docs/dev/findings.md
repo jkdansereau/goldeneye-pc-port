@@ -1013,8 +1013,9 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D950 | **XBLA texture importer marked experimental: `xblaInit` does nothing (no `added-content/` folder) unless the ini selects the xbla pack; README section titled experimental. XBLA work parked 2026-10-13.** | FIXED 2026-10-13 (`fix/v070-xbla-experimental`); headless-verified both paths |
 | D1120 | **QoL wave 1 re-recorded: the opt-in "fix the original game's rendering bugs" work, split by fix bucket** - the fast-track plan cited a scout artifact `scratch/out/qol-wave1/EFFORT.md` that **does not exist**; the decomposition is re-derived from ROADMAP §2 + `## D583`. (1) Dam wall grates cut by a sliding portal edge = bucket (b), port-only scissor candidate at `gfx_dp_set_scissor` / `gfx_scissor_raw`, hazard named: the D578 wide-scissor class (widening let no-depth-test rooms overdraw; widening removed, box moved instead). (2) Guard-tower window/doorway outside view = drawn-set decision in `src/game/bg.c` → 2-cycle probe whose best outcome is a Rule-2 request. (3) Dam wall lighting = out of cycle (1.0). Framework = the existing convention (`configRegisterInt` + `kVideoPresets` 0/0 + F10 row + accessor), naming family `Game.QoL*`; no gate/registry (D-10). Full `## D1120` entry at file tail | **OPEN** (recorded 2026-10-23, v0.7.0 fast-track); framework + `Game.QoLGrateClip` in cycle, guard-tower probe-only, wall lighting deferred |
 | D1121 | **`gen_tracker_indexes.py` emitted CRLF CSVs while the committed CSVs are LF, so `--check` reported a false STALE at a clean tree** - byte-compare against `csv.writer`'s default `\r\n` vs `.gitattributes eol=lf`; a content-identical regeneration dirtied `git status` with zero content diff (`gen_findings_index.py` was already LF via `lineterminator="\n"`). Fix: `lineterminator="\n"` in both writers; regeneration now byte-identical, both `--check`s clean, tree stays clean | FIXED 2026-10-23 (tools_pc only; verified byte-identical regeneration + row counts unchanged 187/94) |
-| D1122 | **QoL wave 1 item 1 landed: `Game.QoLGrateClip` — the framework (the D629/D979 convention, `Game.QoL*`) plus a decal-mode-gated scissor widening in `port/fast3d/gfx_pc.cpp`** - widen a portal-clip box to the 3D view only when the draw is `ZMODE_DEC + Z_CMP` (never `Z_UPD`), never a full-view/HUD scissor, never the D579 fallback, never split-screen; re-apply the scissor on a depth-mode change. Registered key default 0, `kVideoPresets` 0/0, F10 row + help string, `docs/user-guide.md` block. Measured: default path inert (`dam: PASS`, key-off `widened_batches=0`), and everything widened is `RM_AA_ZB_OPA_DECAL` / `RM_AA_ZB_XLU_DECAL` — no `ZMODE_OPA` room surface, no `ZMODE_XLU` shadow, so the D578 fourth-pass overdraw class is not reintroduced. **Not measured: that the named Dam grate edge is fixed** (the Dam spawn window varies run to run, 202-371 px between two identical key-off runs; in a camera-moving window the on/off delta is real but only 10-156 px and not identifiable as a grate un-cut). Owed: maintainer by-eye wall walk, >60 Hz blended-path pass, Z-less-wall overdraw cost. Full `## D1122` entry at file tail | LANDED 2026-10-23 (off by default, safe to ship); the grate verdict OWED (maintainer by-eye) |
+| D1122 | **QoL wave 1 item 1: the framework (the D629/D979 convention, `Game.QoL*`) and `Game.QoLGrateClip` (a decal-mode-gated scissor widening) landed, then the OPTION WAS PULLED the same day on the D1124 census** - the widened classes (`RM_AA_ZB_OPA_DECAL` / `RM_AA_ZB_XLU_DECAL`) are submitted already full-view at Dam, so 25 146 widened batches changed no visible pixel, while the user-facing help string asserted the grates were un-cut. Framework docs and the census probe stay; the widening, the ini key, the F10 row and the user-guide claim are removed. Named lever: the carrier is `RM_AA_ZB_XLU_SURF`, and widening that family re-opens D578 / D583 overdraw | **SUPERSEDED 2026-10-23 (pulled; see `## D1124`)** - framework convention LANDED, grate item back to open |
 | D1123 | **`wsresetprobe: stage dispatch: queue depth 7, want >= 8 (6 GAME + 2 AUDIO watch rows)` is a stale expectation inside the probe, not a regression from adding a `Game.*` row** - the count is `watchSettingsQueueCount()` over `watchsettings.c`'s `keys[WATCH_SETTING_COUNT]`, which contains no `Game.*` key at all; every section still verifies `failures=0` and `GE_OPTIONTREEPROBE: PASS`. Confirm against a `HEAD` baseline before "fixing" it, and fix the threshold text as its own item | RECORDED 2026-10-23 (nothing changed; do not misattribute it) |
+| D1124 | **`Game.QoLGrateClip` T2b census: the widened classes are pixel-null at the Dam gates, and the portal clip that really slides with the camera gates the translucent-surface class `RM_AA_ZB_XLU_SURF` (`om_l` low16 `0x49d8`) plus `RM_ZB_CLD_SURF` (`0x4b50`), which the decal-only gate excludes deliberately** - each key-ON capture is byte-identical to a key-OFF capture of the same run family (`panon` vs `panoff2` = 0 px; cross-family pairs = 2 290 609 px), so the key selects nothing; the gate's own sub-rect predicate has an unsigned `y - height` wrap that makes its vertical arms inert (standalone repro); the census now also names the draw under a clipped rect (`54x54 IA8 translucent quad, tris=2`, under the sliding `(0,0 333x480)` clip). Lead verification + the pull decision recorded at the entry tail | LANDED 2026-10-23 (probe-only, `GE_QOLGRATE=1`); verdict (b) acted on: option pulled |
 Phase 2 replaced the Phase-1 demo loop with the real `mainproc()` on real OS
 threads, compiled GE's real `src/sched.c`, and brought in PD's fast3d software
 RSP (`port/fast3d/`). The boot path now runs: ROM map → DRAM reserve → video
@@ -26017,3 +26018,142 @@ the threshold text describes a queue composition the file no longer has. Recorde
 treat it as caused by its own change — confirm with one baseline run at `HEAD` before "fixing" it, and fix the
 threshold/expected-string as its own item (the probe still PASSes the thing it is for: every registered default
 equals the row's reset value).
+
+## D1124: QoL wave 1 item 1 follow-up (T2b) — the widened classes are pixel-null at the Dam gates; the class the sliding portal rect really gates is `ZMODE_XLU`; and the gate's own sub-rectangle test wraps unsigned on `y - height`
+
+**Sweep identity.** cwd `<repo>`, branch `main`, tip `35362fd3`, exe md5 `94110cf04d375abc46dade30bde17da3`
+(runs `offb2`/`offb3`/`onb2`) then `e2678a47e6d98ddab524bed4237fa230` (runs `offb4`/`onb4`/`panoff`/`panon`/
+`panoff2`), 2026-10-23. Run dirs `scratch/out/fasttrack-2026-10-23/t2b-run-<name>/` (`ppm/` + `run.log` kept),
+staged by `scratch/out/fasttrack-2026-10-23/t2b-probe/probe_run_t2b.sh` (verify.sh recipe in an isolated work dir:
+640x480 defaults-only ini, `Video.FpsCap = 60` + `DeckPresetApplied = 1`, pinned `GE_RSEED=0x0123456789abcdef`,
+`GE_FAKE_DECK=0`, canonical `tools_pc/golden/ge007.eep`, `-level_33` = dam, `GE_QOLGRATE=1` probe gate on in
+**every** run so both arms log). Diff tool `scratch/out/fasttrack-2026-10-23/t2b-probe/pxdiff.py` (exact, row-fast).
+
+**Probe landed (`port/fast3d/gfx_pc.cpp`, all of it `gfx_qol_probe_on()`-gated, key-INDEPENDENT).** Extends the
+D1122 probe from "a portal box was replaced" to "what is actually clipped":
+- `clipped_draws` — scissor applies whose **post-`gfx_interp_scissor`, pre-widen** box is still a strict
+  sub-rectangle of `rdp.viewport`. This is the number that decides whether the artefact can be a clip at all;
+  `portal_scissors` (what the game *submitted*) and `widened_batches` (what the key *offers* to widen) are not it,
+  because D578 has already replaced many portal scissors before a box is applied.
+- `widened_effective` — widens whose box really changed (field compare, not `memcmp`: `XYWidthHeight` carries
+  padding after `int16_t x, y`). Measured equal to `widened_batches` everywhere, so no widen is a numeric no-op —
+  but see the rect column below for what "changed" means visually.
+- `clipmode` histogram — per 100-frame print window, count of clipped draws by low 16 bits of `rdp.other_mode_l`.
+- `clipbox` line — the first clipped draw of each class per window, with the clip rect and view in **window px**
+  and the game's raw box in N64 units, so a screenshot edge can be matched to the rect that cut it.
+- Probe-shape fixes: the pending widen record is now cleared when the per-frame arm cap declines to arm
+  (`s_qol_pending.valid = false`), so a later flush cannot log a **stale** record; and the D1122 widen line's
+  box fields were printed `%.0f` from `int16_t`/`uint32_t` varargs (see `docs/porting-notes.md` §D79) — the
+  "degenerate boxes" the D1122 entry blamed on degenerate draws were partly a format bug.
+
+**Render modes measured at Dam, key off, scripted turn window** (`GE_INPUTSCRIPT=20:START;3000:SLEFT;4600:SNONE`,
+captures `GE_PCDUMP=3050-3400:50`, `GE_QUITFRAME=3402`; decode against `include/PR/gbi.h`):
+
+| low16 `other_mode_l` | render mode | clipped rect (window px) vs view `(-3,0 646x480)` | widened by `Game.QoLGrateClip`? |
+|---|---|---|---|
+| `0x49d8` | `RM_AA_ZB_XLU_SURF` (`AA_EN\|Z_CMP\|IM_RD\|CVG_DST_WRAP\|CLR_ON_CVG\|FORCE_BL\|ZMODE_XLU`) — **translucent surface, no `Z_UPD`**; see the lead correction at the entry tail | **(0,0 333x480) → 337 → 149 → 125** as the camera turns (raw 165 → 167 → 74 → 62 wide) — the only class whose clip edge *slides* | **no** (`ZMODE_XLU`, not `ZMODE_DEC`) |
+| `0x4dd8` | `RM_AA_ZB_XLU_DECAL` (`ZMODE_DEC`) | (0,0 641x480) — already full-view ±5 px | yes |
+| `0x2d58` | `RM_AA_ZB_OPA_DECAL` (`ZMODE_DEC`, from the widen lines) | (0,0 641x480) — already full-view ±5 px | yes |
+| `0x2078` | `AA_EN\|Z_CMP\|IM_RD\|ALPHA_CVG_SEL\|ZMODE_OPA`, **no `Z_UPD`** (the dominant room-surface class) | (0,0 641x480) — already full-view ±5 px | no (correctly) |
+| `0x4b50` | `Z_CMP\|IM_RD\|CLR_ON_CVG\|CVG_DST_SAVE\|ZMODE_XLU\|FORCE_BL` | (0,0 641x480) | no |
+| `0x2048` | `ZMODE_OPA`, no `Z_CMP` | (-3,-22 646x524) — larger than the view (the D579 full-frame fallback) | no (correctly) |
+
+Counters, same window: key off `portal_scissors 71 545 → 76 100`, `clipped_draws 42 941 → 46 280` across frames
+3000 → 3400; key on `widened_batches = widened_effective 23 692 → 25 146`, `widened_tris` 330 014 total.
+
+**Pixel gates (2x2, because §D76 says the control is mandatory).** Two **families** of rendering exist across
+runs of the identical recipe, and they do not track the key:
+- spawn/static window `1500-2600:50`: `offb2` == `offb3` == `onb4` byte-identical (0 px over 23 frames);
+  `offb4` == `onb2` byte-identical; cross-family `offb4` vs `offb3` = 234 269 px (≈3.5 %/frame, maxchan 21-175,
+  bbox `[0,0,491,479]`) — **numerically identical to the `onb4` vs `offb4` "ON-vs-OFF" number**, i.e. that number
+  is family noise, not the key.
+- scripted turn window `3050-3400:50`: `panoff` vs `panoff2` (OFF-vs-OFF control) = 2 290 609 px over 8 frames
+  (83-97 %/frame) and `panon` vs `panoff` = **the same 2 290 609 px**; `panon`/`panoff2` frames hash identical
+  (`frame_003250.ppm` md5 `3a98645828a72243bc5c818fae69a711` for both). So each ON run is **pixel-identical to an
+  OFF run of the same family** in both windows: 25 146 widened batches and 330 014 widened primitives change
+  **nothing visible**.
+- Default path still inert on the touched file: `./tools_pc/verify.sh dam --json` → `dam: PASS frames=3
+  worst_cell=0.338125` on exe `e2678a47e6d98ddab524bed4237fa230` (the same number the D1122 lead re-run measured).
+- 3-region `-fsyntax-only` (`ntsc-final`/`pal-final`/`jpn-final` `REGION_DEFS`) rc 0, 0 errors, for the only
+  touched file `port/fast3d/gfx_pc.cpp` (`scratch/out/fasttrack-2026-10-23/t2b-probe/syn4_{ntsc,pal,jpn}.txt`);
+  `./build-pc.sh ntsc-final` clean (0 `error:` lines) and stale-binary tell satisfied (exe mtime + `grep -a` for
+  `clipbox`).
+
+**Verdict on the T2b question — (b), at render-mode granularity.** The bg draw class that carries the Dam grate
+edge is **not** in the set `Game.QoLGrateClip` widens. In the window where the artefact's straight edge exists, the
+only portal clip that actually bites and *slides with the camera* gates `0x49d8` — a `ZMODE_XLU` translucent blend
+pass — and the decal-mode gate excludes `ZMODE_XLU` deliberately (D1122 named it as the Deck "props/shadows
+through walls" overdraw hazard). The two classes the gate does widen (`0x2d58` OPA_DECAL, `0x4dd8` XLU_DECAL) are
+submitted there with boxes already equal to the view, so widening them is a measured no-op. Widening the decal
+classes cannot fix the edge; and extending the gate to `ZMODE_XLU` re-opens the D578 hazard, which is a product
+decision for the lead, not a sweep finding to act on.
+
+**Defect found in the gate's own predicate (NOT fixed — changing it changes what the shipped option widens).**
+`gfx_qol_portal_clip_raw()` computes the vertical edges as `v.y - v.height` / `r.y - r.height` on
+`XYWidthHeight` (`port/fast3d/gfx_api.h:12` — `int16_t x, y; uint32_t width, height;`): the subtraction converts to
+**unsigned** and wraps to ≈4.29e9, and float32 rounding (256 ulp at 2^32) collapses the two wrapped values to the
+same number, so both the "not a sub-rectangle of the view" rejection and the "already the whole view" rejection are
+decided by the bottom edge alone. Repro (standalone, `scratch/out/fasttrack-2026-10-23/t2b-probe/clipraw_test.cpp`):
+box `(-3,-22 646x524)` against view `(-3,0 646x480)` — 22 px above the view's top — returns "portal clip". In the
+shipped call site the boxes are raw (y >= 0) but a portal box with `y < height` gets the same pass, so the option
+can widen submissions that were never portal clips (which is exactly the population the census found: 20k+
+"widened" draws whose box was already full-view ±5 px). Fix shape when the lead wants it: cast both sides
+explicitly, `(float)r.y - (float)r.height`, and re-gate the option. Recorded in `docs/porting-notes.md` §D78.
+
+**Confidence:** high — the mode census, the `clipped_draws`/`widened_effective` counters, the pixel-identity of
+each ON run with an OFF run of the same family, default-path inertness, 3-region syntax; medium — that `0x49d8`
+is the class whose *cut* is the grate edge (rect + sweep measured; its **texture/asset identity is not** — the
+census logs mode + rect; the tile/texture record exists only for widened draws); low — any claim that the option
+as shipped fixes the artefact (measured: it changes no visible pixel in either gated window).
+
+**Owed, named.** (1) Lead decision: whether `Game.QoLGrateClip` should reach `ZMODE_XLU` at all — that is the
+D578 overdraw hazard, not a sweep call. (2) Extend the census to record tile/texture for the **clipped but not
+widened** class (the widen record already carries fmt/siz/tmem/src/texid; reuse it) so `0x49d8` can be named at
+asset granularity. (3) Fix the unsigned `y - height` wrap in `gfx_qol_portal_clip_raw` with explicit float casts
+and re-gate the option. (4) The 90/120 Hz blended-path pass from D1122 is still unrun: every gate here used the
+pinned `Video.FpsCap = 60` exact path. (5) A maintainer by-eye walk remains the only way to see the edge at all —
+no scripted recipe reproduced it in this session (the scripted tokens are turn, not strafe).
+
+**Lead verification and what was done with the verdict (same day, exe `2220d776c002ede24f13a323fa1515bf`).**
+- **Mode names corrected** (the table's own bit list for `0x49d8` omitted `IM_RD` 0x40 and so did not sum to the
+  value). Decoded against `include/PR/gbi.h`: `0x49d8` = **`RM_AA_ZB_XLU_SURF`** (`AA_EN|Z_CMP|IM_RD|CVG_DST_WRAP|
+  CLR_ON_CVG|FORCE_BL|ZMODE_XLU`, `:735-738`); `0x4b50` = **`RM_ZB_CLD_SURF`** (`Z_CMP|IM_RD|CVG_DST_SAVE|FORCE_BL|
+  ZMODE_XLU`, `:888-890`); `0x2078` = **`RM_AA_ZB_OPA_SURF`** (the dominant room-surface class, `Z_UPD` set — the
+  table's "no `Z_UPD`" note is wrong); `0x2048` = the **Z-less opaque** pass (`AA_EN|IM_RD|ALPHA_CVG_SEL|
+  CVG_DST_CLAMP|ZMODE_OPA`, no `Z_CMP`/`Z_UPD`); `0x2d58` = `RM_AA_ZB_OPA_DECAL`, `0x4dd8` = `RM_AA_ZB_XLU_DECAL`
+  as written. The verdict is unchanged by the renaming and is strengthened: the sliding rect gates the
+  **translucent-surface** family.
+- **The pixel families were re-measured independently** with the partner's `pxdiff.py`: `panon` vs `panoff2` =
+  **0 px over 8 frames (byte-identical)**, while `panon` vs `panoff` and `panoff2` vs `panoff` are both
+  **2 290 609 px (95-97 % per frame, full-frame bbox)**. So Dam scripted-turn runs land in two *reproducible*
+  families and a key-ON run is byte-identical to a key-OFF run of the same family: the key selects nothing. Gate
+  consequence, recorded as `docs/porting-notes.md` §D80: pair a gate **within a family** (check a same-pair hash
+  first), or the number you report is family choice.
+- **The unsigned-wrap defect was reproduced standalone** (`<temp>/wraptest.cpp`): for view `(0,0 … x480)` both
+  `v.y - v.height` and `r.y - r.height` evaluate to `4294966784.0f`, so the sub-rect rejection and the
+  whole-view rejection are decided by the horizontal and bottom edges only. **Open question left deliberately
+  open:** the same expression exists in the *shipped* `gfx_interp_scissor` (`gfx_pc.cpp:5424` region, the D578
+  portal replay) where the boxes are raw N64 units — `gfx_get_ui_screen_rect` shows the port's convention is
+  `y` = the rect's **bottom** edge (`{0, SCREEN_HEIGHT, SCREEN_WIDTH, SCREEN_HEIGHT}`), in which case
+  `y - height >= 0` and nothing wraps. Whether the wrap bites there depends on the space each call site's boxes
+  are actually in; a probe that prints `s_interp_sc_raw` / `s_interp_vp_raw` verbatim would settle it. Not
+  touched in this cycle: it is a frame-interpolation behavior change with Deck-side consequences.
+- **New capability landed with the pull:** the identity record now arms on **clipped** draws (twice per render
+  class per print window — a per-frame or per-process cap is consumed by boot/loading screens, §D75 the hard way)
+  and names what was drawn under a portal rect. In the sliding window the `0xc41049d8` carrier is: `tris=2`,
+  `tile=54x54 fmt=3(IA)`, `src=…+4096`, `texid=65/467`, raw box `(1,230 165x220)` under clip `(0,0 333x480)` — a
+  single **54x54 IA translucent quad**, repeatedly clipped by the sliding rect. That is the asset-level lead the
+  next attempt needs, and it is also the warning: GE shadows are drawn as translucent quads too, so "widen
+  `ZMODE_XLU_SURF`" cannot be narrowed to the grate by render mode alone.
+
+**Decision taken on the verdict: `Game.QoLGrateClip` is PULLED from v0.7.0** (option wiring and the widening
+removed from `port/fast3d/gfx_pc.cpp`, `port/src/video.c`, `port/src/optionsoverlay.c`, `docs/user-guide.md`; the
+census probe stays, `GE_QOLGRATE=1` only, no ini key, no UI row, no docs claim). Reason: it was measured to change
+no visible pixel, while its user-facing help string and user-guide paragraph asserted it un-cuts the Dam grates —
+shipping that text would be a false claim, not an off-by-default extra. The lever is named rather than attempted:
+widening the translucent-surface family re-opens the D578 fourth-pass flicker ("everything flickered while
+walking") and the D583 "props/shadows through walls at range" case, and cannot currently be narrowed to the grate
+by mode alone. Gates on the final tree: 3-region `-fsyntax-only` rc 0 for `gfx_pc.cpp`, `video.c`,
+`optionsoverlay.c`; `./build-pc.sh ntsc-final` clean; `dam: PASS frames=3 worst_cell=0.338125` (and `0.40125`
+exactly on the other family); `GE_OPTIONTREEPROBE: PASS`, `GE_PRESETPROBE: PASS bad=0`, `wsresetprobe` six sections
+`failures=0` after the row and defaults-table entries were removed; `grep -ac QoLGrateClip` on the exe = 0.

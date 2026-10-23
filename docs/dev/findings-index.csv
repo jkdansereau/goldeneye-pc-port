@@ -610,8 +610,9 @@ D635,?,The HD pack's font art IS keyed by the original glyph fingerprint:,MEASUR
 D950,FIXED,XBLA texture importer marked experimental:,FIXED 2026-10-13 (fix/v070-xbla-experimental); headless-verified both paths
 D1120,OPEN,QoL wave 1 re-recorded:,"OPEN (recorded 2026-10-23, v0.7.0 fast-track); framework + Game.QoLGrateClip in cycle, guard-tower probe-only, wall lighting deferred"
 D1121,FIXED,"gen_tracker_indexes.py emitted CRLF CSVs while the committed CSVs are LF, so --check reported a false STALE at a clean tree - byte-compare against csv.writer's…",FIXED 2026-10-23 (tools_pc only; verified byte-identical regeneration + row counts unchanged 187/94)
-D1122,PARTIAL,QoL wave 1 item 1 landed:,"LANDED 2026-10-23 (off by default, safe to ship); the grate verdict OWED (maintainer by-eye)"
+D1122,CLOSED,"QoL wave 1 item 1: the framework (the D629/D979 convention, Game.QoL*) and Game.QoLGrateClip (a decal-mode-gated scissor widening) landed, then the OPTION WAS…","SUPERSEDED 2026-10-23 (pulled; see ## D1124) - framework convention LANDED, grate item back to open"
 D1123,?,wsresetprobe: stage dispatch:,RECORDED 2026-10-23 (nothing changed; do not misattribute it)
+D1124,PARTIAL,Game.QoLGrateClip T2b census:,"LANDED 2026-10-23 (probe-only, GE_QOLGRATE=1); verdict (b) acted on:"
 D607,OPEN,Address model unified into one header:,DONE 2026-10-07 (macos branch; Windows identity gate:
 D608,FIXED,D34 ANIM_DATA_x re-basing guard in assets/animationtable_data.h was __x86_64__-only:,"FIXED 2026-10-07 (macos branch; mechanical guard widening, arm64 link clean)"
 D609,FIXED,macOS arm64 SIGKILL at exec:,"FIXED 2026-10-07 (macos branch; probe-confirmed; arm64 keeps the 4 GiB pagezero, floor 11.0)"

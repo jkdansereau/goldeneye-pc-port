@@ -156,21 +156,6 @@ s32 portExtendedMpRoster = 0;
  * folds the extended MP roster on (port/src/main.c). */
 s32 portCutContent = 0;
 
-/* D1122 (QoL wave 1, recorded in D1120): Game.QoLGrateClip -- opt-in fix for an
- * original-game rendering artefact, port layer only, no src/game reader.
- * bg.c clips each drawn room to the portal-chain box it computed for this
- * frame's camera (bgScissorCurrentPlayerViewF over dword_CODE_bss_8007FFA0[i].bbox,
- * bg.c:711/:773 -> :1449 -> :1475), so a wall decal that reaches past that box
- * stops drawing at its edge: the Dam wall grates vanish behind a sliding edge
- * (D583 "Deck result"; faithful behaviour, also seen on 1964/GEPD). With this
- * on, port/fast3d draws decal-mode geometry (ZMODE_DEC + Z_CMP, never
- * Z_UPD -- include/PR/gbi.h:736-756) to the whole 3D view instead of the room
- * box, while room surfaces keep the game's clip. The renderer reads it through
- * portQoLGrateClip() -- the D436 cfg+accessor shape, not the D629 src/game-hook
- * shape. A deliberate deviation from faithful behaviour: 0 by default and 0 in
- * both presets, so the Original N64 preset forces it off. No save bytes. */
-static s32 cfgQoLGrateClip = 0;
-int portQoLGrateClip(void) { return cfgQoLGrateClip; }
 
 /* v0.4.0 M2 (D373/D379): in-game crosshair on/off + tint
  * (gunfire.c gunDrawSight, #ifdef PORT). Default keeps the original
@@ -644,7 +629,6 @@ PD_CONSTRUCTOR static void videoConfigInit(void)
     configRegisterInt("Game.BodiesStay", &portBodiesStay, 0, 1);          /* D629 */
     configRegisterInt("Game.ExtendedMpRoster", &portExtendedMpRoster, 0, 1); /* D629 */
     configRegisterInt("Game.CutContent", &portCutContent, 0, 1);            /* D979 */
-    configRegisterInt("Game.QoLGrateClip", &cfgQoLGrateClip, 0, 1);         /* D1122 */
     configRegisterInt("Game.AIWideView", &cfgAIWideView, 0, 1);   /* D468 */
     configRegisterInt("Video.CrosshairHide",  &portCrosshairHide, 0, 1);  /* v0.4.0 M2 (D373) */
     configRegisterInt("Video.CrosshairPersistent", &cfgCrosshairPersistent, 0, 1);   /* D436 */
@@ -914,7 +898,6 @@ static const struct { const char *key; double n64, port; } kVideoPresets[] = {
     { "Game.BodiesStay",             0,   0 },   /* D629 */
     { "Game.ExtendedMpRoster",       0,   0 },   /* D629 */
     { "Game.CutContent",             0,   0 },   /* D979: forced off by the Original N64 preset */
-    { "Game.QoLGrateClip",           0,   0 },   /* D1122: QoL deviation, off in both presets */
     { "Video.CrosshairHide",         0,   0 },   /* D373 */
     { "Video.CrosshairPersistent",   0,   0 },   /* D436: aim mode only, as the N64 */
     { "Input.AimMode",               0,   0 },   /* N64 aim (D337) */

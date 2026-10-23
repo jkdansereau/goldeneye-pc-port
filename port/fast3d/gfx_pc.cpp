@@ -404,8 +404,15 @@ struct TickTexTimer {   /* D583 SLOW line: time inside import_texture (all exits
     }
 };
 
+/* D1124 (T2b grate-verdict probe, recorded in findings D1124): forward declaration
+ * so gfx_flush can report the primitive count of a batch that was drawn under a
+ * D1122 widened (whole-view) decal scissor. Definition lives with the D1122 probe.
+ * Inert unless a widened scissor is currently applied. */
+static void gfx_qol_note_flush(void);
+
 static void gfx_flush(void) {
     if (buf_vbo_len > 0) {
+        gfx_qol_note_flush();
         s_perf_batches++;
         s_perf_tris += buf_vbo_num_tris;
         s_tick_batches++;
@@ -4403,7 +4410,6 @@ static inline int gfx_lod_tile_offset(const int i) {
 static void gfx_interp_scissor(XYWidthHeight* sc);   /* D578, defined after gfx_adjust_viewport_or_scissor */
 static XYWidthHeight gfx_scissor_raw(uint32_t ulx, uint32_t uly, uint32_t lrx, uint32_t lry);   /* D578 */
 static void gfx_apply_scissor(void);   /* D578 + D1122, defined with gfx_dp_set_scissor */
-extern "C" int portQoLGrateClip(void);   /* D1122, port/src/video.c (same convention as videoIsPal / portNativeAspect) */
 
 static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bool is_rect) {
     /* D75D: only real model triangles (all indices < MAX_VERTICES); the
@@ -4533,13 +4539,6 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
         gfx_flush();
         gfx_rapi->set_depth_mode(depth_test, depth_update, depth_compare, depth_source_prim, zmode, rdp.depth_bias);
         rendering_state.depth_mode = depth_mode;
-        /* D1122: the QoL grate widening is render-mode dependent, and a scissor is
-         * otherwise applied once per gDPSetScissor -- a mode decision made only in the
-         * scissor block would silently leak to the other modes drawn under that same
-         * scissor. Re-apply when the mode changes. Key off: nothing happens here. */
-        if (portQoLGrateClip()) {
-            gfx_apply_scissor();
-        }
     }
 
     if (rdp.viewport_or_scissor_changed) {
@@ -5694,34 +5693,28 @@ static XYWidthHeight gfx_scissor_raw(uint32_t ulx, uint32_t uly, uint32_t lrx, u
     return out;
 }
 
-/* D1122 (QoL wave 1, recorded in D1120): Game.QoLGrateClip.
- * bg.c clips each drawn room to the box its portal descent computed for the
- * current camera (bg.c:711/:773 -> bgScissorCurrentPlayerViewF :1449 ->
- * bgScissorCurrentPlayerView :1475, gDPSetScissor over
- * dword_CODE_bss_8007FFA0[i].bbox), so a decal stuck to a wall that reaches past
- * that box stops drawing at its edge -- the Dam wall grates vanish behind a
- * sliding edge (D583 "Deck result"; faithful behaviour, also on 1964/GEPD).
- * Opt-in deviation: a draw in a DECAL blend is drawn to the whole 3D view instead
- * of the room box, so the decal lands wherever its depth test passes.
- * Why decal modes only: they always compare depth and never write it
- * (ZMODE_DEC + Z_CMP, no Z_UPD -- RM_AA_ZB_OPA_DECAL / RM_AA_ZB_XLU_DECAL /
- * RM_RA_ZB_OPA_DECAL, include/PR/gbi.h:736-756), so a widened decal cannot
- * repaint nearer geometry the way the no-depth-test OPA modes did when D578
- * widened portal scissors to the viewport (findings D578, fourth pass: "everything
- * flickered while walking"). Room surfaces (G_RM_AA_OPA_SURF2 / OPA_TERR2, ZB or
- * Z-less) and shadows (ZMODE_XLU, the Deck "props/shadows through walls" case) keep
- * the game's box exactly. Key off = no behaviour change: gfx_qol_widen() returns
- * before touching anything, and gfx_apply_scissor() is the code that was inline in
- * gfx_sp_tri1. Known cost, owed a by-eye Dam wall walk: a widened decal can still
- * land where a nearer wall was drawn WITHOUT writing depth (the Z-less modes), i.e.
- * a decal can show over a wall it should be behind. QoL deviation, not a fidelity fix. */
+/* D1122 / D1124: `Game.QoLGrateClip` was landed at 35362fd3 and PULLED for v0.7.0
+ * (findings ## D1122, ## D1124). What was measured: the widening only ever reached
+ * `RM_AA_ZB_OPA_DECAL` / `RM_AA_ZB_XLU_DECAL` draws, and at the Dam those classes are
+ * submitted with boxes already equal to the 3D view, so 25 146 widened batches /
+ * 330 014 widened primitives changed no visible pixel (each key-ON capture was
+ * byte-identical to a key-OFF capture of the same run family). The class that really
+ * carries the sliding portal cut at the grate is `RM_AA_ZB_XLU_SURF` (0x49d8,
+ * translucent, no Z_UPD) plus `RM_ZB_CLD_SURF` (0x4b50) - and widening the non-depth-
+ * tested / translucent family is exactly what D578 (fourth pass: "everything flickered
+ * while walking") and the D583 union rule exist to prevent ("props/shadows through
+ * walls at range"). Widening it also cannot be narrowed to the grate by render mode
+ * alone: GE shadows land in the same family. The census below stays (probe-only,
+ * `GE_QOLGRATE=1`, no ini key, no UI row) because it is what named the carrier class,
+ * and it now names the draw's texture too - the asset identity of the clipped class is
+ * the prerequisite for any future grate lever. Nothing here changes the render path. */
 static bool gfx_qol_probe_on(void) {   /* GE_QOLGRATE=1: name the draws, capped log */
     static bool inited = false;
     static bool on = false;
     if (!inited) { inited = true; on = !!GE_ENVFLAG("GE_QOLGRATE"); }
     return on;
 }
-static uint32_t s_qol_portal_scissors, s_qol_widen_batches, s_qol_widen_logged;
+static uint32_t s_qol_portal_scissors, s_qol_clip_logged, s_qol_clip_tris;
 
 /* Same sub-rectangle / whole-view test and 0.5 px tolerance as gfx_interp_scissor
  * (:5424): a portal clip is a strict sub-rectangle of the 3D view, so full-view HUD
@@ -5750,63 +5743,159 @@ static bool gfx_qol_portal_clip_raw(const XYWidthHeight& r, const XYWidthHeight&
     return true;
 }
 
-static bool gfx_qol_decal_mode(void) {
-    const uint32_t om = rdp.other_mode_l;
-    return (om & ZMODE_DEC) == ZMODE_DEC && (om & Z_CMP) == Z_CMP;
+/* D1124: name the CLIPPED draw - the census says which render class a portal rect
+ * gated; this names what was drawn under it (texture, tiles, primitive count), which is
+ * the missing half for naming the Dam grate asset. Armed when the census sees a clipped draw,
+ * logged at the flush that ends the batch (box/texture state is read when the batch's tiles
+ * are already set and before any mid-batch rebind). */
+static struct QolClipRec {
+    bool valid;              /* a widened batch is armed for logging */
+    uint32_t frame, om_l;
+    uint32_t fi, maxlod;     /* G_SETTILE slots used by the batch */
+    uint32_t tmem0, tmem1;   /* TMEM address of each sampled tile (0-511 words) */
+    uint32_t fmt, siz, tile_w, tile_h;
+    const void* src_addr;    /* loaded_texture[tmem0].addr: the source asset pointer */
+    uint32_t src_bytes;      /* and its loaded extent */
+    uint32_t texid;          /* GL texture id currently in the render state (0 = unbound) */
+    XYWidthHeight game_raw, game_px, view_px;
+} s_qol_pending, s_qol_rec;
+
+static void gfx_qol_note_flush(void) {
+    if (!gfx_qol_probe_on()) {
+        return;
+    }
+    if (s_qol_rec.valid) {
+        s_qol_rec.valid = false;
+        const uint32_t tris = (uint32_t)buf_vbo_num_tris;   /* the batch this box drew */
+        s_qol_clip_logged++;
+        s_qol_clip_tris += tris;
+        const QolClipRec& q = s_qol_rec;
+        sysLogPrintf(LOG_INFO,
+                     "D1122QOL f=%u clipdraw om_l=0x%08x tris=%u tiles=%u..%u tmem=(0x%03x,0x%03x) fmt=%u siz=%u "
+                     "tile=%ux%u src=%p+%u texid=%u game_raw=(%d,%d %ux%u) game_px=(%d,%d %ux%u) "
+                     "view_px=(%d,%d %ux%u)",
+                     q.frame, q.om_l, tris, q.fi, q.maxlod, q.tmem0, q.tmem1, q.fmt, q.siz, q.tile_w, q.tile_h,
+                     q.src_addr, q.src_bytes, q.texid,
+                     (int)q.game_raw.x, (int)q.game_raw.y, (unsigned)q.game_raw.width, (unsigned)q.game_raw.height,
+                     (int)q.game_px.x, (int)q.game_px.y, (unsigned)q.game_px.width, (unsigned)q.game_px.height,
+                     (int)q.view_px.x, (int)q.view_px.y, (unsigned)q.view_px.width, (unsigned)q.view_px.height);
+    }
 }
 
-/* Replace *sc with the 3D view when the key is on, this draw is a decal blend, and
- * the box the game just set is a portal clip. rdp.viewport is used because the
- * viewport and the scissor go through the same gfx_adjust_viewport_or_scissor
- * mapping, so both are already in window space here. */
-static bool gfx_qol_widen(XYWidthHeight* sc) {
-    if (!portQoLGrateClip() || !gfx_qol_decal_mode()) {
-        return false;
-    }
-    if (g_split_screen || g_overlay_window_space) {
-        return false;   /* per-player views (D16) / the overlay's window space */
-    }
-    const XYWidthHeight r = s_interp_sc_raw, v = s_interp_vp_raw;
-    if (!gfx_qol_portal_clip_raw(r, v)) {
-        return false;
-    }
-    *sc = rdp.viewport;
-    s_qol_widen_batches++;
-    if (gfx_qol_probe_on()) {
-        /* Capped per FRAME, not per process: the first N events of a run are boot and
-         * loading screens, so a process-wide cap never describes a gameplay widen. */
-        static uint32_t s_qol_log_frame = 0xFFFFFFFFu;
-        static uint32_t s_qol_log_in_frame = 0;
-        const uint32_t f = (uint32_t)videoGetFrameCount();
-        if (s_qol_log_frame != f) {
-            s_qol_log_frame = f;
-            s_qol_log_in_frame = 0;
-        }
-        if (s_qol_log_in_frame < 3 && s_qol_widen_logged < 600) {
-            s_qol_log_in_frame++;
-            s_qol_widen_logged++;
-            sysLogPrintf(LOG_INFO, "D1122QOL f=%u widen om_l=0x%08x game_box=(%.0f,%.0f %.0fx%.0f) -> view=(%.0f,%.0f %.0fx%.0f)",
-                         (unsigned)videoGetFrameCount(), rdp.other_mode_l, r.x, r.y, r.width, r.height,
-                         sc->x, sc->y, sc->width, sc->height);
-        }
-        if ((s_qol_widen_batches % 500u) == 0u) {
-            sysLogPrintf(LOG_NOTE, "D1122QOL totals f=%u portal_scissors=%u widened_batches=%u",
-                         (unsigned)videoGetFrameCount(), s_qol_portal_scissors, s_qol_widen_batches);
-        }
-    }
-    return true;
+/* Fill the pending record for one portal-clipped draw (probe-only reads; no render state touched). */
+static void gfx_qol_record(XYWidthHeight game_raw, const XYWidthHeight& game_px, const XYWidthHeight& view_px) {
+    const uint32_t fi = rdp.first_tile_index;
+    const uint32_t tmem0 = rdp.texture_tile[fi].tmem;
+    const uint32_t tmem1 = (fi + 1 < 8) ? rdp.texture_tile[fi + 1].tmem : tmem0;
+    s_qol_pending.valid = true;
+    s_qol_pending.frame = (uint32_t)videoGetFrameCount();
+    s_qol_pending.om_l = rdp.other_mode_l;
+    s_qol_pending.fi = fi;
+    s_qol_pending.maxlod = rdp.tex_max_lod;
+    s_qol_pending.tmem0 = tmem0;
+    s_qol_pending.tmem1 = tmem1;
+    s_qol_pending.fmt = rdp.texture_tile[fi].fmt;
+    s_qol_pending.siz = rdp.texture_tile[fi].siz;
+    s_qol_pending.tile_w = rdp.texture_tile[fi].width;
+    s_qol_pending.tile_h = rdp.texture_tile[fi].height;
+    s_qol_pending.src_addr = (tmem0 < 512u) ? (const void*)rdp.loaded_texture[tmem0].addr : nullptr;
+    s_qol_pending.src_bytes = (tmem0 < 512u) ? rdp.loaded_texture[tmem0].size_bytes : 0u;
+    s_qol_pending.texid = rendering_state.textures[0] ? rendering_state.textures[0]->second.texture_id : 0u;
+    s_qol_pending.game_raw = game_raw;
+    s_qol_pending.game_px = game_px;
+    s_qol_pending.view_px = view_px;
 }
+
+/* D1124: which render classes a portal clip actually gates. The D578 interp pass has
+ * already replaced many portal scissors with the room camera snapshot before a box is
+ * ever applied, so what decides a verdict is how much survives to be ACTUALLY clipped
+ * in window space: the census measures the post-interp box the renderer applies. Key-
+ * INDEPENDENT histogram of the low 16 bits of other_mode_l (the G_SETOTHERMODE_L render
+ * mode of the clipped draw; decode against include/PR/gbi.h render-mode macros) over the
+ * window since the last print. Costs one sub-rectangle test + a 12-slot linear probe per
+ * scissor apply. */
+static uint32_t s_qol_clipdraws;
+static uint32_t s_qol_clipbox_logged;
+static struct { uint32_t om, n, rec; } s_qol_clipmode[12];
+static void gfx_qol_note_clip(const XYWidthHeight& applied) {
+    if (!gfx_qol_probe_on()) {
+        return;
+    }
+    if (!gfx_qol_portal_clip_raw(applied, rdp.viewport)) {
+        s_qol_pending.valid = false;   /* never log a record that was armed for an earlier box */
+        return;
+    }
+    s_qol_clipdraws++;
+    /* Arm the draw-identity record for the batch this box is about to draw, at most twice
+     * per render class per print window. A per-frame or per-process cap is not enough:
+     * boot and loading screens consume 400 events before frame 200 and the gameplay
+     * window then logs nothing (the §D75 lesson, re-learned the hard way). The class
+     * budget lives with the histogram, so every print window gets its own lines. */
+    s_qol_pending.valid = false;   /* a record is only ever armed for THIS box */
+    const uint32_t om_now = rdp.other_mode_l & 0xFFFFu;
+    for (unsigned i = 0; i < 12; i++) {
+        if (s_qol_clipmode[i].n && s_qol_clipmode[i].om == om_now) {
+            if (s_qol_clipmode[i].rec < 2u) {
+                s_qol_clipmode[i].rec++;
+                gfx_qol_record(s_interp_sc_raw, applied, rdp.viewport);
+            } else {
+                s_qol_pending.valid = false;
+            }
+            break;
+        }
+    }
+    const uint32_t om = rdp.other_mode_l & 0xFFFFu;
+    for (unsigned i = 0; i < 12; i++) {
+        if (s_qol_clipmode[i].n == 0) {
+            s_qol_clipmode[i].om = om;
+            s_qol_clipmode[i].n = 1;
+            /* One box per class per print window: the first draw of this class that was
+             * really clipped by a sub-view rect. Lets a screenshot edge be matched to
+             * the rect that cut it (clip/view in window px, raw in N64 units). */
+            if (s_qol_clipbox_logged < 240u) {
+                s_qol_clipbox_logged++;
+                const XYWidthHeight& v = rdp.viewport;
+                sysLogPrintf(LOG_NOTE,
+                             "D1122QOL f=%u clipbox om_l=0x%08x clip=(%d,%d %ux%u) view=(%d,%d %ux%u) raw=(%d,%d %ux%u)",
+                             (unsigned)videoGetFrameCount(), rdp.other_mode_l,
+                             (int)applied.x, (int)applied.y, (unsigned)applied.width, (unsigned)applied.height,
+                             (int)v.x, (int)v.y, (unsigned)v.width, (unsigned)v.height,
+                             (int)s_interp_sc_raw.x, (int)s_interp_sc_raw.y,
+                             (unsigned)s_interp_sc_raw.width, (unsigned)s_interp_sc_raw.height);
+            }
+            return;
+        }
+        if (s_qol_clipmode[i].om == om) {
+            s_qol_clipmode[i].n++;
+            return;
+        }
+    }
+}
+static void gfx_qol_print_clipmodes(uint32_t frame) {
+    sysLogPrintf(LOG_NOTE, "D1122QOL f=%u clip_draws_total=%u window_hist:", frame, s_qol_clipdraws);
+    for (unsigned i = 0; i < 12 && s_qol_clipmode[i].n; i++) {
+        sysLogPrintf(LOG_NOTE, "D1122QOL f=%u clipmode 0x%04x n=%u", frame, s_qol_clipmode[i].om,
+                     s_qol_clipmode[i].n);
+        s_qol_clipmode[i].n = 0;
+        s_qol_clipmode[i].rec = 0;
+    }
+}
+
 
 static void gfx_apply_scissor(void) {
     XYWidthHeight sc = rdp.scissor;
     gfx_interp_scissor(&sc);   /* D578: in-between passes move portal scissors */
-    if (sc.width > 0.0f && sc.height > 0.0f) {
-        gfx_qol_widen(&sc);    /* D1122: never overrides the replay's "draw nothing" */
-    }
+    gfx_qol_note_clip(sc);   /* D1124: census the render class this box really clipped */
     if (memcmp(&sc, &rendering_state.scissor, sizeof(sc)) != 0) {
-        gfx_flush();
+        gfx_flush();         /* ends the batch drawn under the PREVIOUS box, logged against its own record */
         gfx_rapi->set_scissor(sc.x, sc.y, sc.width, sc.height);
         rendering_state.scissor = sc;
+    }
+    if (s_qol_pending.valid) {
+        s_qol_rec = s_qol_pending;     /* arm the identity log for the batch this box will draw */
+        s_qol_pending.valid = false;
+    } else {
+        s_qol_rec.valid = false;
     }
 }
 
@@ -7357,8 +7446,10 @@ extern "C" void gfx_end_frame(void) {
      * set this frame) is printed at frame end, key-INDEPENDENTLY -- printing it only
      * from the enabled-effect branch makes the key-OFF arm of an option gate mute. */
     if (gfx_qol_probe_on() && ((uint32_t)videoGetFrameCount() % 100u) == 0u) {
-        sysLogPrintf(LOG_NOTE, "D1122QOL f=%u key=%d portal_scissors=%u widened_batches=%u",
-                     (unsigned)videoGetFrameCount(), portQoLGrateClip(), s_qol_portal_scissors, s_qol_widen_batches);
+        sysLogPrintf(LOG_NOTE, "D1122QOL f=%u portal_scissors=%u clipped_draws=%u clipdraw_lines=%u clipped_tris=%u",
+                     (unsigned)videoGetFrameCount(), s_qol_portal_scissors, s_qol_clipdraws,
+                     s_qol_clip_logged, s_qol_clip_tris);
+        gfx_qol_print_clipmodes((uint32_t)videoGetFrameCount());
     }
     if (g_n64_lod) {
         static uint32_t s_n64lod_frames = 0;
