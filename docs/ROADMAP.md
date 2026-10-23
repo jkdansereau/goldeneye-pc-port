@@ -477,8 +477,14 @@ Also decided 2026-10-18 (maintainer: "proceed with the better architecture"): M1
    into gitignored `docs/dev/notes/` (2026-10-23 lane); both need your approval before they touch `README.md` or
    `NOTICE`. The Legal draft names rights holders and states what a download archive must not contain — it is a licensing
    claim, so it is yours to sign, not mine to land.
-3. **v0.7.0 packaging + bundled-license decisions (opened 2026-10-23 by the T8 build matrix).** Three packaging calls
-   are yours, not mine, because each changes what a download contains:
+3. **Packaging + bundled-license decisions (opened 2026-10-23 by the T8 build matrix; corrected the same day against
+   plan decision D-1).** Three packaging calls are yours, not mine, because each changes what a download contains.
+   **D-1 correction first: v0.7.0 ships no netplay artifact at all** (`build-pc-online` stays a dev/CI line), so the
+   ENet item below is a *future netplay-preview* question, not a v0.7.0 gate. What v0.7.0's faithful artifact actually
+   links besides SDL2/zlib/MinGW is the **LZMA SDK 9.20** — 36 `port/src/external/lzma/*.c` compile units in
+   `build-pc/.ninja_log` — which is public domain and already declared in `NOTICE`. Recommendation: record that as
+   "nothing to ship" rather than inventing a `licenses/` entry, and keep the naming/glob items below because they apply
+   to every artifact we do ship:
    - **Name the online exe.** `build-pc-online/ge007.x86_64.exe` has the *same file name* as the faithful
      `build-pc/ge007.x86_64.exe` (`BIN_NAME` adds `.pal`/`.jpn` for other regions but nothing for online), so a user
      unpacking both archives into one folder silently overwrites the faithful build with the netplay build. Not renamed
@@ -487,11 +493,11 @@ Also decided 2026-10-18 (maintainer: "proceed with the better architecture"): M1
    - **Package by exact path + md5, never by glob.** `build-pc/` holds ten stale `ge007*.exe` leftovers (Oct-20
      `.pal`/`.jpn` that predate D1126, plus older `.v060rel`/`.htl`/`.abpad`/`.d489`/`.latest` probes); a
      `build-pc/ge007*` glob would ship them.
-   - **Ship ENet's license with the online archive and add it to NOTICE.** ENet v1.3.17 is statically linked into the
+   - **When netplay ever ships: ship ENet's license and add it to NOTICE.** ENet v1.3.17 is statically linked into the
      online exe only; `NOTICE` declares the vendored source (line 48-51) but its "Runtime libraries bundled in the
      downloads" list (line 54-64: SDL2, zlib, MinGW/GCC runtimes) does not list it, and `port/external/LICENSE.enet`
-     exists to ship. The LZMA SDK (`port/src/external/lzma`, public domain) is linked into all four exes and needs the
-     same treatment if the policy is "every linked license ships".
+     exists to ship. Deferred with D-1 to the first release that ships a netplay artifact; the decision line to write now
+     is "every linked third-party runtime's license text ships in that archive", so the question never has to be re-litigated.
 
 ## Not planned
 
