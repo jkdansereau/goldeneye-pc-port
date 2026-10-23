@@ -204,6 +204,24 @@ degrees). On Atom/Celeron-class GPUs the first launch writes lighter values
 for draw distance, LOD distance and `MSAA`. Edit the file with the game
 closed: it is rewritten on a clean exit, and comments are dropped.
 
+**Opt-in changes to the original game** live under `[Game]` and are **off by
+default** (the *Original N64* preset turns every one of them off). The options
+overlay (F10) shows them as rows; the ini is the same setting, and some of them
+have no row at all:
+
+```ini
+[Game]
+QoLGrateClip = 0
+NoKnockback = 0
+CutContent = 0
+```
+
+`QoLGrateClip` 1 keeps wall decals such as the Dam's grates drawn in full,
+instead of cut off at the edge of the opening they are seen through. The
+original game clips them the same way on every platform — this is a cosmetic
+change you can opt into, not a bug fix, and it can occasionally let a decal
+show over a wall it should be behind.
+
 **Launch options:** `-fresh` wipes the save and settings before starting (a
 clean-slate run). `--version` prints the build id.
 

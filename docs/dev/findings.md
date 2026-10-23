@@ -1011,8 +1011,10 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D634 | **Title-screen attract demo plays 2-3x too fast: a replay feeds each frame's *recorded* tick count (2-3 on the N64) into `updateFrameCounters`, but nothing holds the frame that long on the PC - on the console the drawing time did** - `src/game/frametiming.c` (#ifdef PORT, D155 timing-compensation class), `port/src/libultra.c`; full `## D634` entry at file tail | FIX BUILT 2026-10-10, re-applied onto `main` 2026-10-18 (Rule 2 approved, D155 class); maintainer check vs 1964 owed |
 | D635 | **The HD pack's font art IS keyed by the original glyph fingerprint: all 188 Latin glyphs match the pack's UI/Letters filenames (big-endian RiceCRC32_hq, D616) once each row is hashed at the RDP load width `(width+7)&~7`, not the glyph width** - also reopens the D540/D620 "pack hashes its own art" reading for non-CI textures; full `## D635` entry at file tail | MEASURED 2026-10-10 (offline; local-model probe + correction). No port change: fingerprint keying is a v0.7.0 ROADMAP item |
 | D950 | **XBLA texture importer marked experimental: `xblaInit` does nothing (no `added-content/` folder) unless the ini selects the xbla pack; README section titled experimental. XBLA work parked 2026-10-13.** | FIXED 2026-10-13 (`fix/v070-xbla-experimental`); headless-verified both paths |
-| D1120 | **QoL wave 1 re-recorded: the opt-in "fix the original game's rendering bugs" work, split by fix bucket** - the fast-track plan cited a scout artifact `scratch/out/qol-wave1/EFFORT.md` that **does not exist**; the decomposition is re-derived from ROADMAP §2 + `## D583`. (1) Dam wall grates cut by a sliding portal edge = bucket (b), port-only scissor candidate at `gfx_dp_set_scissor` / `gfx_scissor_raw`, hazard named: the D578 wide-scissor class (widening let no-depth-test rooms overdraw; widening removed, box moved instead). (2) Guard-tower window/doorway outside view = drawn-set decision in `src/game/bg.c` → 2-cycle probe whose best outcome is a Rule-2 request. (3) Dam wall lighting = out of cycle (1.0). Framework = the existing convention (`configRegisterInt` + `kVideoPresets` 0/0 + F10 row + accessor), naming family `Game.QoL*`; no gate/registry (D-10). Full `## D1120` entry at file tail | **OPEN** (recorded 2026-10-24, v0.7.0 fast-track); framework + `Game.QoLGrateClip` in cycle, guard-tower probe-only, wall lighting deferred |
-| D1121 | **`gen_tracker_indexes.py` emitted CRLF CSVs while the committed CSVs are LF, so `--check` reported a false STALE at a clean tree** - byte-compare against `csv.writer`'s default `\r\n` vs `.gitattributes eol=lf`; a content-identical regeneration dirtied `git status` with zero content diff (`gen_findings_index.py` was already LF via `lineterminator="\n"`). Fix: `lineterminator="\n"` in both writers; regeneration now byte-identical, both `--check`s clean, tree stays clean | FIXED 2026-10-24 (tools_pc only; verified byte-identical regeneration + row counts unchanged 187/94) |
+| D1120 | **QoL wave 1 re-recorded: the opt-in "fix the original game's rendering bugs" work, split by fix bucket** - the fast-track plan cited a scout artifact `scratch/out/qol-wave1/EFFORT.md` that **does not exist**; the decomposition is re-derived from ROADMAP §2 + `## D583`. (1) Dam wall grates cut by a sliding portal edge = bucket (b), port-only scissor candidate at `gfx_dp_set_scissor` / `gfx_scissor_raw`, hazard named: the D578 wide-scissor class (widening let no-depth-test rooms overdraw; widening removed, box moved instead). (2) Guard-tower window/doorway outside view = drawn-set decision in `src/game/bg.c` → 2-cycle probe whose best outcome is a Rule-2 request. (3) Dam wall lighting = out of cycle (1.0). Framework = the existing convention (`configRegisterInt` + `kVideoPresets` 0/0 + F10 row + accessor), naming family `Game.QoL*`; no gate/registry (D-10). Full `## D1120` entry at file tail | **OPEN** (recorded 2026-10-23, v0.7.0 fast-track); framework + `Game.QoLGrateClip` in cycle, guard-tower probe-only, wall lighting deferred |
+| D1121 | **`gen_tracker_indexes.py` emitted CRLF CSVs while the committed CSVs are LF, so `--check` reported a false STALE at a clean tree** - byte-compare against `csv.writer`'s default `\r\n` vs `.gitattributes eol=lf`; a content-identical regeneration dirtied `git status` with zero content diff (`gen_findings_index.py` was already LF via `lineterminator="\n"`). Fix: `lineterminator="\n"` in both writers; regeneration now byte-identical, both `--check`s clean, tree stays clean | FIXED 2026-10-23 (tools_pc only; verified byte-identical regeneration + row counts unchanged 187/94) |
+| D1122 | **QoL wave 1 item 1 landed: `Game.QoLGrateClip` — the framework (the D629/D979 convention, `Game.QoL*`) plus a decal-mode-gated scissor widening in `port/fast3d/gfx_pc.cpp`** - widen a portal-clip box to the 3D view only when the draw is `ZMODE_DEC + Z_CMP` (never `Z_UPD`), never a full-view/HUD scissor, never the D579 fallback, never split-screen; re-apply the scissor on a depth-mode change. Registered key default 0, `kVideoPresets` 0/0, F10 row + help string, `docs/user-guide.md` block. Measured: default path inert (`dam: PASS`, key-off `widened_batches=0`), and everything widened is `RM_AA_ZB_OPA_DECAL` / `RM_AA_ZB_XLU_DECAL` — no `ZMODE_OPA` room surface, no `ZMODE_XLU` shadow, so the D578 fourth-pass overdraw class is not reintroduced. **Not measured: that the named Dam grate edge is fixed** (the Dam spawn window varies run to run, 202-371 px between two identical key-off runs; in a camera-moving window the on/off delta is real but only 10-156 px and not identifiable as a grate un-cut). Owed: maintainer by-eye wall walk, >60 Hz blended-path pass, Z-less-wall overdraw cost. Full `## D1122` entry at file tail | LANDED 2026-10-23 (off by default, safe to ship); the grate verdict OWED (maintainer by-eye) |
+| D1123 | **`wsresetprobe: stage dispatch: queue depth 7, want >= 8 (6 GAME + 2 AUDIO watch rows)` is a stale expectation inside the probe, not a regression from adding a `Game.*` row** - the count is `watchSettingsQueueCount()` over `watchsettings.c`'s `keys[WATCH_SETTING_COUNT]`, which contains no `Game.*` key at all; every section still verifies `failures=0` and `GE_OPTIONTREEPROBE: PASS`. Confirm against a `HEAD` baseline before "fixing" it, and fix the threshold text as its own item | RECORDED 2026-10-23 (nothing changed; do not misattribute it) |
 Phase 2 replaced the Phase-1 demo loop with the real `mainproc()` on real OS
 threads, compiled GE's real `src/sched.c`, and brought in PD's fast3d software
 RSP (`port/fast3d/`). The boot path now runs: ROM map → DRAM reserve → video
@@ -25801,7 +25803,7 @@ Implements D1075 (Rule-2 H7). Branch `feat/coop-r1`. Confidence: medium. Code is
 (`docs/dev/notes/RELEASE-FASTTRACK-PLAN.md` §2b review item **O4**, §5 Phase 1b) cited a QoL
 scout artifact `scratch/out/qol-wave1/EFFORT.md`. **It does not exist** — not in this worktree,
 not in `gh-fullhist-wt-m3`, and `scratch/out/` has no `qol-*` directory at all. The decomposition
-the plan quoted was therefore never recorded in the repo. Re-derived 2026-10-24 from the primary
+the plan quoted was therefore never recorded in the repo. Re-derived 2026-10-23 from the primary
 sources only: the two ROADMAP §2 rows (the Dam artefacts row and the QoL row) and the `## D583`
 entry's "Deck result" paragraph. **No new diagnosis is claimed by this entry** — it repairs the
 record and scopes wave 1.
@@ -25882,7 +25884,7 @@ greppable and a future gate/registry migration has exactly one namespace to move
 by the Dam golden; guard tower = strict 2-cycle diagnosis-only probe whose best outcome is a Rule-2 request;
 wall lighting deferred to 1.0. Nothing in this family may appear in release notes as a fidelity fix.
 
-**Status:** **OPEN** (recorded 2026-10-24, v0.7.0 fast-track, D-9 label range). Plan-mandated first step because the
+**Status:** **OPEN** (recorded 2026-10-23, v0.7.0 fast-track, D-9 label range). Plan-mandated first step because the
 scout artifact it cited does not exist. Follow-on work items: framework + grate clip (agent), guard-tower
 probe (agent, 2 cycles, Rule-2 request at best), wall lighting (ROADMAP row, 1.0).
 
@@ -25906,3 +25908,112 @@ probe (agent, 2 cycles, Rule-2 request at best), wall lighting (ROADMAP row, 1.0
   policy the VCS stores, or its verdict is about line endings, not content — the same class as "verify the
   evidence, not the verdict" (`docs/dev-process.md` §9). When a gate reports staleness at a clean tree, diff
   bytes before re-running the generator or committing churn.
+
+## D1122: QoL wave 1 item 1 — `Game.QoLGrateClip`: the framework landed, the decal-mode gate is measured correct, the grate verdict is still by-eye (and the Dam golden window turns out to be run-variable)
+
+**Scope.** Framework as recorded in `## D1120` (the D629/D979 convention, naming family `Game.QoL*`) plus the
+first QoL fix, `Game.QoLGrateClip`, port-layer only, default 0, 0 in **both** `kVideoPresets[]` columns.
+Bucket (b) confirmed: the artefact is expressible entirely in `port/fast3d`, no `src/game` edit, so **no Rule-2
+request is raised for this item**.
+
+**What clips the grates (source-read, both lanes).** Each drawn room's primary and secondary pass is wrapped in
+its own `gDPSetScissor` built from `dword_CODE_bss_8007FFA0[j].bbox` (the portal-descent box) clamped to the
+player view: `src/game/bg.c:711` / `:773` → `bgScissorCurrentPlayerViewF` `bg.c:1449` →
+`bgScissorCurrentPlayerView` `bg.c:1475`. The port applies that box per draw batch: `gfx_dp_set_scissor`
+(`port/fast3d/gfx_pc.cpp`) → `gfx_scissor_raw` → apply in `gfx_sp_tri1` right after the depth flags are decoded
+from `rdp.other_mode_l`. As the camera slides the box slides, and decal rects past its edge stop drawing
+(`## D583` "Deck result": faithful behaviour, also on 1964/GEPD).
+
+**Why the D578 hazard does not close this door (measured, not just reasoned).** GE's decal slots in the room
+CCRM LUTs emit `G_RM_AA_ZB_OPA_DECAL2` / `G_RM_AA_ZB_XLU_DECAL2`, which carry `ZMODE_DEC` + `Z_CMP` and **no
+`Z_UPD`** (`include/PR/gbi.h:736-756`): always depth-comparing, never depth-writing. The modes that made D578's
+viewport widening flicker (`G_RM_AA_OPA_SURF2` / `OPA_TERR2`) are the Z-less ones, and the Deck
+"props/shadows through walls" case is `ZMODE_XLU`. The gate is exactly that test. Probe evidence with the key on
+(`GE_QOLGRATE=1`, `D1122QOL … widen om_l=…`): the widened draws sampled were `om_l=0xc8112d58` (low16 `0x2d58`
+= `AA_EN|Z_CMP|IM_RD|CVG_DST_WRAP|ZMODE_DEC|ALPHA_CVG_SEL` = `RM_AA_ZB_OPA_DECAL`) and `0xc8104dd8` (low16
+`0x4dd8` = the same decal blend `+ CLR_ON_CVG|FORCE_BL` = `RM_AA_ZB_XLU_DECAL`) — **no `ZMODE_OPA` room surface and no
+`ZMODE_XLU` shadow widened**. Counters in the Dam window: ~25 portal-clipped scissors per frame, ~8–9 batches
+per frame meeting all three widen conditions (`portal_scissors` 39 564 → 41 964, `widened_batches` 12 688 →
+13 488 across frames 1600 → 1700).
+
+**Landed shape (port-only).**
+- `port/src/video.c`: `static s32 cfgQoLGrateClip` + `int portQoLGrateClip(void)` (the D436 cfg+accessor shape —
+  there is no `src/game` reader), `configRegisterInt("Game.QoLGrateClip", …, 0, 1)`, and a
+  `kVideoPresets[]` row **0 / 0**.
+- `port/src/optionsoverlay.c`: F10 GAME row "Grate clipping", the `kResetDefaults` expectation `0`, and a help
+  string that states outright it is an opt-in change and not a bug fix.
+- `port/fast3d/gfx_pc.cpp`: `gfx_apply_scissor()` extracted out of `gfx_sp_tri1` **and re-applied on a depth-mode
+  change** (a scissor is otherwise applied once per `gDPSetScissor`, so a render-mode-dependent decision made
+  only there silently leaks to every other mode drawn under that scissor); `gfx_qol_decal_mode()` =
+  `(other_mode_l & ZMODE_DEC) == ZMODE_DEC && (… & Z_CMP)`; `gfx_qol_widen()` replaces a **portal-clip** box
+  with `rdp.viewport` for decal-mode draws when the key is on, reusing `gfx_interp_scissor`'s sub-rectangle /
+  whole-view test and 0.5 px tolerance (so full-view HUD/menu scissors and the D579 full-frame fallback are never
+  candidates) and never overriding the D578 "room just entered the drawn set → draw nothing" hide; bails on
+  split-screen and overlay window space (D16). Key off = the code path is the code that was already inline.
+- `docs/user-guide.md`: a new "Opt-in changes to the original game" block (`[Game]`, off by default, the Original
+  N64 preset forces them all off) documenting `QoLGrateClip` alongside `NoKnockback` / `CutContent`.
+
+**Gates run (measurement lane, then re-run by the lead after the probe fixes).** Build `./build-pc.sh
+ntsc-final` clean; stale-binary tell satisfied both times (exe mtime newer than the source edit; `grep -a` hits
+for `QoLGrateClip` ×6, `D1122QOL` ×1, `GE_QOLGRATE` ×1; md5 `518e262dc672ba2321ce19eb80a067a2`, then
+`878b42bbe3409f0f11a6b92ccb3924ee`). Key OFF: `./tools_pc/verify.sh dam --json` → `dam: PASS frames=3
+worst_cell=0.40125` (exact baseline match) and, on the rebuilt exe, `PASS frames=3 worst_cell=0.000625`. Key ON:
+`VERIFY_INI_EXTRA=$'[Game]\nQoLGrateClip = 1' ./tools_pc/verify.sh dam --json` → `PASS` (the lane measured
+`worst_cell=0.40125`, delta 0; the lead's re-run measured `0.338125` — see the determinism result below, that
+number is not attributable to the key). Options wiring: `GE_WSPROBE_RESET=1` → `wsresetprobe: stage: section
+'GAME' verified, failures=0` (all six sections 0) and `GE_OPTIONTREEPROBE: PASS`, so the new `kResetDefaults`
+entry and the GAME-page row-count change are both clean. 3-region `-fsyntax-only` rc 0 / zero errors for
+`gfx_pc.cpp`, `video.c`, `optionsoverlay.c` (a first pass FAILED on a real error — the accessor declared after
+its use site — fixed before landing; see `scratch/out/fasttrack-2026-10-23/syn_{ntsc,pal,jpn}.txt`). A
+pre-existing, unrelated probe warning was left alone: `wsresetprobe: stage dispatch: queue depth 7, want >= 8`
+counts *watch-setting* keys only (`port/src/watchsettings.c` `keys[WATCH_SETTING_COUNT]` holds no `Game.*` key),
+so the threshold text is stale in the probe, not broken by this change.
+
+**The important negative result: the Dam spawn window cannot gate a change this small.** Two **key-OFF** runs of
+the identical recipe (`20:START`, `GE_PCDUMP=1500-1700:100`, pinned seed, `FpsCap = 60`) differ from each other by
+`371/307200 px` (0.121 %, maxchan 83) at frame 1600 and `164` (0.053 %) at 1700 — i.e. the Dam golden window has
+real run-to-run variation. The key-ON vs key-OFF deltas measured at the same stems (`371`, `164`, and `202` at
+1500) are **the same magnitude as that OFF-vs-OFF control spread**, so they are not evidence about the key. A
+later pan window (`GE_INPUTSCRIPT=20:START;3000:SLEFT;4600:SNONE`, `1500-2600:50`) *is* run-stable (OFF-vs-OFF =
+0 px on 23 frames) and there key-ON differs from key-OFF by 10–156 px per frame (maxchan up to 175, bbox spanning
+the wall face) — small, real, and not identifiable as "a grate un-cut" from the crops
+(`scratch/out/fasttrack-2026-10-23/run-panoff/diffcrops/`, `run-statoff/diffcrops/`). **The change is measured
+active and mode-correct; it is not yet measured as fixing the named artefact.**
+
+**Verdict and owed items (named, with the harness).** Off-by-default and safe to land: the default path is
+behaviourally inert (verify.sh PASS on both arms, key-off counters show `widened_batches=0`). The feature's own
+claim stays open until: (1) a maintainer by-eye Dam wall walk along the wall face from spawn toward the
+guard-tower / tunnel end — the artefact's tell is a straight edge that slides with the camera, so a static camera
+cannot show it; repeatable off/on pair via `scratch/out/fasttrack-2026-10-23/probe_run2.sh` (isolated work dir,
+`GE_PCDUMP=1500-2600:50`, scripted or live turn, `GE_SHOTFRAME=n` for a repeatable screenshot + camera line) diffed
+with `tools_pc/framediff.py … --exact --tol 2` and localized with
+`scratch/out/fasttrack-2026-10-23/diff_localize.py`; a scripted run cannot strafe (the stick tokens are turn), so
+the definitive pass is human; (2) a 90/120 Hz blended-path check — every gate here ran at verify.sh's pinned
+`FpsCap = 60` exact path, so `gfx_interp_scissor` / `interpportal.c` never met the new depth-mode re-apply
+(the D578 fourth-pass flicker class); (3) the Z-less-wall overdraw cost (a widened decal can land where a nearer
+wall was drawn without writing depth), best judged against 1964/GEPD at the same camera. `gfx_qol_widen` was **not**
+narrowed to exact passes: no measured flicker demanded it, and narrowing it would make the grate blink between
+passes above 60 Hz without cause.
+
+**Probe-shape fixes landed with the change** (from the gate half, now `docs/porting-notes.md` §D75-§D77; they are
+numbered past §D71-§D74 because the unmerged `feat/coop-chaos` line already uses those labels, so the two lines
+cannot collide when co-op eventually lands): the
+precondition counter is now printed at frame end key-independently (`gfx_end_frame`), the "first N" log cap is
+per **frame** rather than per process, and a degenerate game box (`width < 1 || height < 1`) is rejected by the
+sub-rectangle test instead of being counted and logged (`game_box=(0,0 0x0) -> view=(0,0 0x0)` for the first 500
+"widened" batches, all before frame 21).
+
+**Confidence:** high — default-path inertness, options wiring, and the decal-only mode gate (all measured);
+medium — that widening is visually small at the Dam spawn/pan windows (measured); **low-and-named** — that the
+Dam grate edge the maintainer screenshotted is actually fixed (never observed in this session).
+
+## D1123: `wsresetprobe` "queue depth 7, want >= 8" is a stale expectation in the probe, not a regression from a new `Game.*` row
+
+`GE_WSPROBE_RESET=1` prints `wsresetprobe: stage dispatch: queue depth 7, want >= 8 (6 GAME + 2 AUDIO watch rows)`
+as a `[WARN]` while every section verifies with `failures=0` (`VIDEO`/`AUDIO`/`MOVE`… + `GAME`). The count comes
+from `watchSettingsQueueCount()` over `keys[WATCH_SETTING_COUNT]` (`port/src/watchsettings.c`), which contains
+**no `Game.*` key at all**, so adding a `Game.`-keyed `ROW_TOGGLE` (`Game.QoLGrateClip`, D1122) cannot change it:
+the threshold text describes a queue composition the file no longer has. Recorded so a later session does not
+treat it as caused by its own change — confirm with one baseline run at `HEAD` before "fixing" it, and fix the
+threshold/expected-string as its own item (the probe still PASSes the thing it is for: every registered default
+equals the row's reset value).

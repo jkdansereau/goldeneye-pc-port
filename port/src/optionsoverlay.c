@@ -450,6 +450,7 @@ static struct Row rows[] = {
     { .key="Game.EndlessDeathCam", .label="Endless death camera", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },
     { .key="Game.ExtendedMpRoster", .label="Extended MP roster", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },
     { .key="Game.CutContent", .label="Cut content", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },   /* D979 */
+    { .key="Game.QoLGrateClip", .label="Grate clipping", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },   /* D1122 (QoL wave 1, D1120) */
     SEP(G2),
     { .key="Video.CrosshairHide", .label="Show crosshair", .kind=ROW_TOGGLE, .step=1, .names=kOnOffRev },
     { .key="Video.CrosshairPersistent", .label="Crosshair always on", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },   /* D436 */
@@ -2414,6 +2415,7 @@ static const struct { const char *key; double def; } kResetDefaults[] = {
     { "Game.EndlessDeathCam", 0 }, /* = 0 (D629) */
     { "Game.ExtendedMpRoster", 0 }, /* = 0 (D629) */
     { "Game.CutContent", 0 },       /* = 0 (D979) */
+    { "Game.QoLGrateClip", 0 },     /* = 0 (D1122) */
     { "Game.AllUnlocked", 0 },   /* = 0 -- D257's "default ON" note was stale */
     { "Game.HudScale",   100 },  /* = 100 (D226) */
     { "Game.ScreenShakeIntensity", 1 },   /* = portScreenShakeScale (1.0f), D181 */
@@ -4199,6 +4201,7 @@ static const struct { const char *key, *help; } kRowHelp[] = {
     { "Game.EndlessDeathCam", "The death camera holds until you press a button." },
     { "Game.ExtendedMpRoster", "Offers every multiplayer character, not just the unlocked eight." },
     { "Game.CutContent", "Restores the cut multiplayer maps (Statue Park, Cradle) on the stage select screen." },   /* D979 */
+    { "Game.QoLGrateClip", "Keeps wall decals such as the Dam's grates drawn in full, instead of cut off at the edge of the opening they are seen through. The original game clips them; this is an opt-in change, not a bug fix." },   /* D1122 */
     { "Game.HudScale", "Scales ammo, pickup text, dialogue and this menu." },
     { "Game.SkipIntro", "Skips the intro and opens the file select screen." },
     { "Mod.XblaHd", "Experimental: Xbox Live Arcade HD level and objects from your own dump. Applies after a restart." },

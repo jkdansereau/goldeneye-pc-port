@@ -2244,3 +2244,46 @@ The MP setup refuses N players unless `joyGetControllerCount() >= N + 1` (front.
 ## D70. Co-op on a solo stage: verify spawn separation on a short, fine-grained trace before any long run (D1073)
 
 Two bodies on one pad block each other, so every later check (walking, AI, hashes) is wasted. On Bunker 1 the second player landed on pad 0 for two stacked reasons: the synthesized pad was not on reachable floor, and the client's first own-seat snap used a STATE record from before the host placed the seat, after which the host adopted the client's POS. Run `GE_NETTRACE=5` for ~1100 frames and read the wire 0/1 positions of the first 30 frames (host and client) first. Also: a per-viewport hook (`chrTick`, `objTick`) runs once per viewport pass at 2P, so anything that advances state there (timers, `ai()`, animation `tickamount`) double-ticks unless gated on the shuffled-position-0 pass; a hook in a once-per-frame function (`chrpropTick`) cannot use the pass test, because the current player is indeterminate there.
+
+## D75. A key-gated probe must count its precondition key-independently, cap its log per frame, and reject degenerate boxes (D1122)
+
+The Dam grate gate asked for "portal-clipped scissors seen with the key **off**" and got nothing: the probe's only
+log site sat inside the widening function, which returns before touching a counter when the key is off, so the
+key-independent `portal_scissors` counter (incremented in `gfx_dp_set_scissor`) was never printed. Three rules, all
+now in the D1122 probe: (1) a counter that proves a *precondition* (a portal clip happened, a box was
+sub-rectangular, a render mode matched) is incremented where the precondition is observed and **printed at frame
+end**, never from the enabled-effect branch — otherwise the OFF arm of an option gate is mute and you cannot tell
+"inert" from "not measuring"; (2) a capped "first N events" log must be capped **per frame or per level load**:
+the first N events of a process are boot and loading screens, and there all 24 slots went to frames 0-1 with
+degenerate sub-pixel boxes (`game_box=(0,0 0x0) -> view=(0,0 0x0)`, 500 "widened" batches before frame 21), so not
+one gameplay draw was ever described by a log line; (3) a sub-rectangle test that only checks the *view* is
+non-empty accepts a near-zero *game* box — reject `width < 1 || height < 1` unless you mean it, because such a box
+has nothing to un-clip and only pollutes the counts. Diagnostic tell: your probe prints nothing on the OFF arm, or
+prints only frame-0 lines.
+
+## D76. Run the OFF-vs-OFF control before believing an ON-vs-OFF pixel delta — the Dam golden window is not bit-reproducible (D1122)
+
+Two key-**OFF** runs of the identical recipe (`-level_33`, `GE_RSEED` pinned, `GE_INPUTSCRIPT=20:START`,
+`GE_PCDUMP=1500-1700:100`, `Video.FpsCap = 60`, isolated work dir) differ from each other by 202 / 371 / 164 px
+out of 307200 (0.066 % / 0.121 % / 0.053 %, maxchan 83-163) at the three golden stems — while two runs of the same
+level in a *moving-camera* window (`GE_INPUTSCRIPT=20:START;3000:SLEFT;4600:SNONE`, `1500-2600:50`) compare
+`0/307200 px, maxchan 0` on all 23 frames. So: the Dam spawn window has real run-to-run variation, the later pan
+window does not, and an ON-vs-OFF delta the size of the control spread proves nothing. Corollaries: (a) a golden
+gate verdict (`worst_cell` identical, `PASS`) is evidence of *safety* only, never of an option doing its job; (b)
+name the change with a capture pair in a window whose own OFF-vs-OFF control is zero, then localize the changed
+pixels (`scratch/.../diff_localize.py` prints the bbox and writes an off|on|mask crop strip) rather than reading a
+percentage; (c) a camera-static window cannot show an artefact whose defining property is that it *slides with the
+camera* — check what the input script actually moves (the `GE_INPUTSCRIPT` stick tokens turn; they do not strafe)
+before concluding a headless window "covers" the spot.
+
+## D77. `VERIFY_INI_EXTRA` needs real ANSI-C quoting, and an option gate must read back the ini it staged (D1122)
+
+`VERIFY_INI_EXTRA=$'[Game]\nQoLGrateClip = 1' ./tools_pc/verify.sh dam --json` works; quoting the `$'…'` inside
+double quotes writes the literal `$'` and trailing `'` into the staged ini, so the section header never registers
+and the key lands in the wrong section. The port fails closed — `config: unknown key 'Video.QoLGrateClip'
+(ignored)` — and the value stays at its registered default, so an "option ON" run silently measures the OFF path and
+both arms agree. Verify an option gate by grepping the run's own `data/ge007.ini` for the key **with the intended
+value and section** (and for `unknown key`) before trusting the verdict. Related: `verify.sh` deletes its temp work
+dir, so when a gate has to *name* a change rather than only verdict it, stage the run in your own work dir
+(`scratch/.../probe_run2.sh` copies verify.sh's recipe — 640x480 defaults-only ini, pinned `GE_RSEED`, canonical
+`tools_pc/golden/ge007.eep`, `Video.FpsCap = 60`, `DeckPresetApplied = 1`) and keep `ppm/` + `run.log`.
