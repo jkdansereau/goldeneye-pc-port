@@ -6,8 +6,19 @@
 #              (default: build-linux). The repo root is the parent of the
 #              directory this script lives in, so the script can be invoked
 #              from anywhere; no machine-specific path is baked in.
+#   -e EXE     explicit exe path (repo-relative), for a build dir whose binary
+#              is NOT named ge007.x86_64 — e.g. the region artifacts of the RC
+#              build matrix: -b build-pc-pal -e build-pc-pal/ge007.pal.x86_64.exe
+#              -p win-pal (D1129). The romid still comes from the BUILD_DIR cache,
+#              so the staged cart always matches the exe being captured.
+#   env CAP_PYTHON  python to write the PNGs with (default: probe python3/python).
+#              Needed when the PATH that carries the game's runtime DLLs also
+#              shadows a python build that has Pillow (on Windows the exe needs
+#              /mingw64/bin FIRST on PATH, and that mingw python has no Pillow).
+#   env GE_ROMID   romid override (default: from <BUILD_DIR>/CMakeCache.txt).
 #   PLATFORM   golden set to write: tools_pc/golden/<level>/<PLATFORM>/
-#              (default: linux; `deck` = Steam Deck set, same exe/recipe).
+#              (default: linux; `deck` = Steam Deck set, same exe/recipe;
+#              region variants use <platform>-<region>, e.g. `win-pal`).
 #   -j N       run up to N levels concurrently (default 1); result lines
 #              print in the original level order. Each game quits via
 #              GE_QUITFRAME (the only kill is `timeout`'s own-child watchdog).
@@ -49,27 +60,33 @@
 # playtest save is exactly this class of drift. (History: the P7 round of
 # 2026-10-04 ran with a cleared eep; that set was re-captured 2026-10-05, D525.)
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-BUILD_DIR=build-linux; PLATFORM=linux; JOBS=1
-while getopts "b:p:j:" opt; do
+BUILD_DIR=build-linux; PLATFORM=linux; JOBS=1; EXE_ARG=""
+while getopts "b:p:j:e:" opt; do
   case "$opt" in
     b) BUILD_DIR="$OPTARG" ;;
     p) PLATFORM="$OPTARG" ;;
     j) JOBS="$OPTARG" ;;
-    *) echo "usage: capture_p7.sh [-b BUILD_DIR] [-p PLATFORM] [-j N] <level_name>:<num> ..."; exit 2 ;;
+    e) EXE_ARG="$OPTARG" ;;
+    *) echo "usage: capture_p7.sh [-b BUILD_DIR] [-p PLATFORM] [-j N] [-e EXE] <level_name>:<num> ..."; exit 2 ;;
   esac
 done
 shift $((OPTIND - 1))
 case "$JOBS" in ''|*[!0-9]*|0) echo "error: -j needs a positive integer (got '$JOBS')"; exit 2 ;; esac
 case "$PLATFORM" in ''|*[!A-Za-z0-9_-]*) echo "error: bad PLATFORM '$PLATFORM'"; exit 2 ;; esac
 [ "$#" -gt 0 ] || { echo "error: no <level_name>:<num> specs given"; exit 2; }
-EXE="$ROOT/$BUILD_DIR/ge007.x86_64"
-[ -x "$EXE" ] || { echo "error: no executable at $EXE (pass -b BUILD_DIR)"; exit 2; }
+if [ -n "$EXE_ARG" ]; then EXE="$ROOT/$EXE_ARG"; else EXE="$ROOT/$BUILD_DIR/ge007.x86_64"; fi
+[ -x "$EXE" ] || { echo "error: no executable at $EXE (pass -b BUILD_DIR, or -e EXE for a region artifact)"; exit 2; }
 case "$(uname -s)" in
   MINGW*|MSYS*|CYGWIN*) ;;   # Windows (Git Bash / MSYS2): the desktop is the GL context; no DISPLAY
   *) [ -n "${DISPLAY:-}" ] || { echo "error: DISPLAY is unset; the capture needs a real GL context (no default provided)"; exit 2; } ;;
 esac
-PY=""; for c in python3 python; do "$c" -c "import PIL" >/dev/null 2>&1 && { PY=$c; break; }; done
-[ -n "$PY" ] || { echo "error: no python with Pillow (PIL) on PATH (needed to write the PNGs)"; exit 2; }
+PY="${CAP_PYTHON:-}"
+if [ -n "$PY" ]; then
+  "$PY" -c "import PIL" >/dev/null 2>&1 || { echo "error: CAP_PYTHON='$PY' has no Pillow (PIL)"; exit 2; }
+else
+  for c in python3 python; do "$c" -c "import PIL" >/dev/null 2>&1 && { PY=$c; break; }; done
+fi
+[ -n "$PY" ] || { echo "error: no python with Pillow (PIL) on PATH (needed to write the PNGs; set CAP_PYTHON)"; exit 2; }
 VSH="$ROOT/tools_pc/verify.sh"
 [ -f "$VSH" ] || { echo "error: no tools_pc/verify.sh under $ROOT (the recipe lives there)"; exit 2; }
 CANON_EEP="$ROOT/tools_pc/golden/ge007.eep"
@@ -86,6 +103,12 @@ fi
 for need in "ge007.$ROMID.z64" "pccg-$ROMID" "pcmodels-$ROMID"; do
   [ -e "$ROOT/data/$need" ] || { echo "error: $ROOT/data/$need missing (needed for the per-run work dir; set GE_ROMID to pick another region)"; exit 2; }
 done
+# The frame-cap pin must EQUAL the region's sim rate or the capture is of blended
+# presents rather than exact frames (D1129; same rule as verify.sh's REGION_FPS).
+case "$ROMID" in
+  pal-final) REGION_FPS=50 ;;
+  *)         REGION_FPS=60 ;;
+esac
 
 # recipe comes from the tracked gate tool, not from this file
 eval "$(grep -m1 '^GOLDEN_DUMP=' "$VSH")"
@@ -112,9 +135,11 @@ capture_one() {
   cp "$ROOT/data/ge007.$ROMID.z64" "$w/data/" &&
   cp -r "$ROOT/data/pccg-$ROMID" "$ROOT/data/pcmodels-$ROMID" "$w/data/" &&
   cp "$CANON_EEP" "$w/data/ge007.eep" &&
-  # FpsCap = 60 (D966): matches verify.sh's pinned gate ini, so a re-capture on a
-  # >60 Hz panel produces the same frame stems the existing goldens have.
-  printf '[Window]\nWidth = 640\nHeight = 480\n[Video]\nFpsCap = 60\n' > "$w/data/ge007.ini" ||
+  # FpsCap = the region's sim rate (D966, region-aware per D1129): matches
+  # verify.sh's pinned gate ini, so a re-capture produces the same frame stems
+  # the goldens have (60 on ntsc/jpn, 50 on pal — a cap above the sim rate turns
+  # interpolation on and captures blended frames).
+  printf '[Window]\nWidth = 640\nHeight = 480\n[Video]\nFpsCap = %s\n' "$REGION_FPS" > "$w/data/ge007.ini" ||
     { echo "== $name rc=setup-failed frames=0 secs=0 window=$dump"; return; }
   t0=$(date +%s)
   ( cd "$w" && export GE_PCDUMP="$dump" GE_QUITFRAME="$qf" GE_INPUTSCRIPT="$script" \
@@ -133,7 +158,11 @@ capture_one() {
   fi
   rm -rf "$w"
   t1=$(date +%s)
-  echo "== $name rc=$rc frames=$n secs=$((t1-t0)) window=$dump"
+  # Self-check (D1129): if the port turned interpolation on, this capture is a
+  # blended frame and will not be reproducible — say so on the result line.
+  interp=""
+  grep -q 'frame interpolation on' "$ROOT/cap_$name.log" 2>/dev/null && interp=" WARN: capture is on the blended path (check the FpsCap pin)"
+  echo "== $name rc=$rc frames=$n secs=$((t1-t0)) window=$dump fpscap=$REGION_FPS romid=$ROMID$interp"
 }
 
 # validate every spec up front, then run up to JOBS at once; results are

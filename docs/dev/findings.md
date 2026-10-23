@@ -1020,6 +1020,7 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D1126 | **The XBLA HD layer ships off: `Mod.XblaHd` default 1 → 0, both presets 0/0, no overlay row (G1)** - the gate is `cfgXblaHdOn()` and `xblaUnpackArchive` stats the player's archives *before* its cache-current check, so the old default made every start search for a `.7z`; default run logs the early-out, opt-in run logs the dump search; eep byte-identical off/on; no `data/xbla-cache`; faithful net symbols 0; dam PASS 0.40125 (recorded 2026-10-23, v0.7.0 fast-track T5/T6) |
 | D1127 | **Process finding: four parallel lanes stopped by the maintainer; dispatch ceiling AND thinking ceiling are now rules** - one subagent at a time (workflow calls carry globalConcurrencyLimit:1 + maxSubagentSpawnsPerRun:1); child thinking never above medium, low/none by default (the worker family ships at high; enforced by subagents.maxThinking + agentOverrides; proven with subagent models; the thinking tool param is watchdog-only); T4/T7/T8/T10 run serially (recorded 2026-10-23) |
 | D1128 | **Windows "audio was dropping a few times" (maintainer 2026-10-23, "Speakers (Focusrite USB Audio)", driver directsound): both port-side loss paths are measurable, and in the reported session neither fired during play** - corpus of 904 logged runs on this box: 287/828 directsound runs contain `D204: audio queue full`, but 335 are exactly ONE dropped block at level start and all 89 drop storms (final counter 1025-1921 blocks = 33-62 s discarded) are `GE_DETERM=1` or netplay/coop harness runs whose pacing is not wall-clock; the maintainer's own session log has **0** drop lines (`BufferSize = 512`, `QueueLimit = 2880`). Five staged runs (FpsCap 60; `FpsCap = -1` @120 presents; 1600x900 MSAA 8 + 81 captures + scripted gunfire + 179 SLOW draw frames; `SDL_AUDIODRIVER=wasapi`; long soak) all measure per-5 s `inst_rt` 0.994-1.006 in play with `q` 208-1056 frames and `drop` frozen at 4-5, all inside the first 5 s: the only reproducible defect is **level-start, in both directions** - 0.28-0.60 s of device-side silence injected (the D204 mechanism) and/or a 4-5-block queue overflow (~0.14 s of mix discarded). Two observability gaps: `port/src/audio.c:471` logs only drop #1/#129/#257 (a 4-block loss logs once), and an underrun (queue -> 0, silence padding) logs nothing at all unless `GE_D204=1`. Also: the brief's **`## D585` (Windows-only audio dropout) does not exist** - mainline findings has no D585 row; the label is the parked present thread (video) and a macos-branch label renumbered to `## D613`. Full `## D1128` entry at file tail | **DIAGNOSED 2026-10-23** (v0.7.0 fast-track T4; no code changed; candidate fixes described, need lead sign-off) |
+| D1129 | **v0.7.0 breadth gate GREEN 21/21 on the RC tip, and PAL gets its first pixel golden** - `verify.sh sweep -j 1` at `91e6d6a5` on the faithful exe `a110d2b2` (unchanged since `aff6b9b6`): 21/21 PASS, 0 CRASH/NO-FRAMES/STALLED/REGRESSION, dam 0.40125 and bunker1 1.26625 matching their baselines; first sweep since the 2026-10-06 v0.5.0 one. Tooling: `verify.sh --region ntsc\|pal\|jpn` pairs build dir + exe name + romid + a region-variant golden set `<platform>-<region>` (default ntsc unchanged, so CI is untouched; region/linux-deck and a contradicting `GE_ROMID` both refuse with rc 2; the D981 build-dir guard is region-aware), `capture_p7.sh -e <exe>` + `CAP_PYTHON`, and the gate ini's `FpsCap` pin is now derived from the region. **The pin must equal the region's sim rate:** PAL simulates at 50 Hz, so a 60 cap turns D578 interpolation on and captures blended frames - Dam spread 0.04-2.5 % per stem at cap 60 vs 0.010-0.013 % at cap 50 (3 runs each). Committed `tools_pc/golden/dam/win-pal/` (3 PNGs, cap 50, no interp warning): gate PASS, a second independent capture reproduces at 0.035-0.039 %, and the NTSC exe against those goldens gives 0/3 REGRESSION (the falsification that the sets are genuinely separate). Porting-notes §D88 | **LANDED 2026-10-23** (tools + one golden set + docs; no port/game code changed) |
 Phase 2 replaced the Phase-1 demo loop with the real `mainproc()` on real OS
 threads, compiled GE's real `src/sched.c`, and brought in PD's fast3d software
 RSP (`port/fast3d/`). The boot path now runs: ROM map → DRAM reserve → video
@@ -26667,3 +26668,100 @@ root-caused and the next step is the human listening pass with the monitors on (
 Confidence: **HIGH** on the measurements and the corpus split; **MEDIUM** on attributing the specific
 reported event to something downstream of `SDL_QueueAudio`; **LOW** on any Windows-side mechanism
 (not observable from this lane).
+
+## D1129: v0.7.0 breadth gate GREEN 21/21 on the RC tip, and PAL gets its first pixel golden — `verify.sh --region`, and a gate's frame-cap pin must equal the region's sim rate
+
+Recorded 2026-10-23 (v0.7.0 fast-track, next-session queue item 1: the breadth gate + a PAL
+Dam golden to close the "verify.sh is NTSC-only" hole named in its own `D981` comment).
+
+### 1. Breadth gate — 21 levels, honest sequential, on the artifact the release ships
+
+`bash tools_pc/verify.sh sweep -j 1 --json` at `main` = `forgejo/main` = `91e6d6a5`, faithful NTSC
+exe `build-pc/ge007.x86_64.exe` md5 `a110d2b2df5b383888a65932880704ff` (unchanged since `aff6b9b6`:
+`git log --name-only aff6b9b6..HEAD` is docs-only, so the gate binary *is* the tip's binary).
+9.7 min wall clock, one process at a time, per-level golden windows/scripts/seed as usual.
+**21/21 PASS — zero CRASH, zero NO-FRAMES, zero STALLED, zero REGRESSION, no verdict notes at all.**
+
+worst_cell (structural tier; the per-pixel tier passed on every level within its limit):
+dam 0.40125 (the baseline family), facility 0.198, runway 0.351, surface1 0.653, **bunker1 1.26625**
+(the same number the 2026-10-21 co-op integration recorded for Bunker 1), silo 0.216, frigate 0.992,
+surface2 1.026, bunker2 0.011, statue 0.726, archives 0.258, streets 2.249, depot 0.480, train 0.584,
+**jungle 4.713** (under the 3 % pixel limit), control 0.250, caverns 0.184, cradle 0.994, aztec 0.335,
+egypt 0.443, **cuba 4.055** (structural-tier-only level).
+Log: `scratch/out/fasttrack-2026-10-23/breadth-2026-10-23/sweep-win-91e6d6a5-a110d2b2-20261023.log`
+(+ `README.md` naming branch/tip/exe md5/date). GPU state at launch: RTX 5090 at 98 % with this
+session's local model resident — hence `-j 1` and no lane running, per the cadence rule; nothing here
+needed a REGRESSION rerun because there was no REGRESSION row. This is the first full 21-level sweep
+since the 2026-10-06 v0.5.0 one, so it is the breadth evidence for everything merged since (XBLA merge,
+mod loader M1-M4 + live swap, netplay P1-P4/co-op R1-R4, G1, the QoL pull).
+
+Two honest notes on those numbers. **`worst_cell` is a single-run structural reading, not a
+fingerprint**: a later single-level rerun of the *same* tree and binary read dam 0.000625 and jungle
+6.86125 (both PASS) — the per-pixel tier is what gates, and §D80's family rule is why a cell mean moves.
+And the 21/21 sweep ran with the **pre-region** `verify.sh`; the NTSC code path is behaviourally
+identical in the edited tool (same windows, same 60 Hz pin, same goldens) and was re-checked after the
+edit — dam / jungle / cuba all PASS on the edited tool.
+
+### 2. The tooling that makes a region gate possible (tools only; no port/game code touched)
+
+- `tools_pc/verify.sh --region ntsc|pal|jpn` (default ntsc = byte-identical behaviour to before, so
+  CI and every existing invocation are unaffected). A region selects the build dir, the exe name and
+  the romid together (`build-pc-pal` + `ge007.pal.x86_64.exe` + `pal-final`), stages *that* region's
+  ROM + `pccg-`/`pcmodels-` sidecars per run, and compares against the region-variant set
+  `tools_pc/golden/<level>/<platform>-<region>/`. `region` is in the JSON verdict.
+- Rails, all proven to refuse rather than guess: a region with `--platform linux|deck` → `rc=2`
+  (no such build convention exists yet); a `GE_ROMID` that contradicts `--region` → `rc=2`; the
+  D981 build-dir guard is now region-aware (`CMakeCache` `ROMID:STRING` must equal the *selected*
+  region, so a pal-configured dir can no longer be rebuilt behind an NTSC gate name).
+- `tools_pc/capture_p7.sh -e <exe>` captures a build dir whose binary isn't named `ge007.x86_64`,
+  and `CAP_PYTHON=<python-with-Pillow>` picks the PNG writer independently of PATH (Windows needs
+  `/mingw64/bin` first for the exe's DLLs, and that mingw python has no Pillow). Its result line now
+  prints `fpscap=`/`romid=` and a `WARN: capture is on the blended path` when the port reports
+  interpolation.
+- The gate ini's `FpsCap` pin is derived from the region (`REGION_FPS`: ntsc/jpn 60, pal 50) and a
+  run whose log says `frame interpolation on` is annotated on the verdict line. See
+  `docs/porting-notes.md` §D88 for the measurement and the rule.
+
+### 3. The measurement that decided the design
+
+Dam, `-level_33`, pinned seed/save/script/ini, window `1500-1700:100`, framediff tol 2, three staged
+PAL runs per setting:
+
+| pin | rep2 vs rep1 | rep3 vs rep1 |
+|---|---|---|
+| `Video.FpsCap = 60` | 0.042 / 0.094 / 0.060 % | 0.040 / **2.452 / 2.535** % |
+| `Video.FpsCap = 50` | 0.010 / 0.013 / 0.013 % | 0.010 / 0.013 / 0.013 % |
+
+The 60-cap runs are interpolated (`video: frame interpolation on: 60 fps presents, 50 Hz sim`);
+the 50-cap runs are not. Same lesson as §D84 one level deeper: a pin is only a pin if it matches the
+region's sim rate, otherwise the "golden" is a capture of display timing.
+
+### 4. The committed PAL golden, and proof the gate bites
+
+`tools_pc/golden/dam/win-pal/{frame_001500,frame_001600,frame_001700}.png` (md5
+`0db0f9fd5d7fd61651ed89cbb31a4187`, `d5c884f9223ef445cb372297dafeb443`,
+`cd689fd818014fbeee8e6507fdf10519`), captured from `build-pc-pal/ge007.pal.x86_64.exe`
+(`3db6a07d04be6f639d4929d0348fba99`) with `romid=pal-final`, `fpscap=50`, no interpolation warning,
+`rc=0`, 0 `[ERROR]`.
+- Gate: `verify.sh dam --region pal --json` → `PASS frames=3 worst_cell=1.0225`, pixel tier within the
+  1 % limit, no interp note.
+- Reproducibility: a **second independent capture** against the committed set → 0.035 / 0.039 / 0.039 %
+  per stem, structural `cells>thr=0`, `worst dmean=0.5`, `phash=0`.
+- Falsification (the set is really PAL): `verify.sh parity dam --against tools_pc/golden/dam/win-pal`
+  run by the **NTSC** exe → `0/3 frames within threshold -- REGRESSION`. Cross-region comparison
+  fails, which is exactly why the sets are separate.
+- The NTSC gate is unchanged on the same tree: `verify.sh dam --json` → `PASS worst_cell=0.40125`
+  (baseline family, §D80).
+
+### 5. Owed (unchanged by this item, now precisely scoped)
+
+PAL/JPN goldens for the other 20 levels (only `dam/win-pal` exists); region gates on Linux/Deck
+(`--region` refuses them until `linux-pal`/`deck-pal` sets exist — Deck is still a maintainer-box item);
+a JPN pixel golden (`data/ge007.jpn-final.z64` + sidecars are staged and the JPN runtime gate passed,
+so this is now executable); the interpolated-path golden set for `FpsCap = Auto/90/120` users (the
+60 Hz goldens do not cover what a high-refresh player sees, D966's open half); and the PAL/JPN *audio*
+and menu/HUD content checks, which no pixel gate reaches.
+
+**Status:** **LANDED 2026-10-23** (tools + one golden set + docs; no port or game code changed).
+Confidence **HIGH**: every number above was run on this box at this tip and re-run independently for
+the reproducibility and falsification halves.

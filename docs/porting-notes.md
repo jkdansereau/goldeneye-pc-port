@@ -2489,3 +2489,33 @@ window is created (`port/src/romdata.c`: `romHeaderValid()` + `siblingTagFromRom
 the sibling exe the user should run, when that sibling is not next to this binary), and the same
 foreign ROM mislabeled as `ge007.jpn-final.z64` gives `romdataInit: ge007.jpn-final.z64 rejected:
 country byte at 0x3E is E, expected J`. No silent acceptance, no partial map.
+
+## D88. A frame-cap pin is only an exact-path pin when it equals the *region's* sim rate
+
+Recorded 2026-10-23 (v0.7.0 breadth gate + the first PAL pixel golden, `## D1129`).
+
+1. **`FpsCap = 60` in a gate ini does not mean "exact frames".** D578 interpolation runs
+   whenever presents outrun the sim. NTSC/JPN simulate at 60 Hz, so a 60 cap is the exact
+   path; **PAL simulates at 50 Hz** (`REFRESH_PAL`), so the same cap asks for 60 presents
+   over 50 sim frames and every capture becomes a blended in-between frame. The port says
+   so out loud — read it before trusting a capture set:
+   `video: frame interpolation on: 60 fps presents, 50 Hz sim (FpsCap 60, display 120 Hz, VSync 1)`.
+2. **Measured on Dam** (`-level_33`, pinned `GE_RSEED`, canonical eep, `20:START`, window
+   `1500-1700:100`, three staged runs per setting, framediff tol 2): `FpsCap = 60` spreads
+   **0.04-0.09 %** between two runs and **2.45-2.54 %** against the third (the third left the
+   family); `FpsCap = 50` spreads **0.010-0.013 %** on every pair, and a later independent
+   capture reproduces the committed set at **0.035-0.039 %**. A gate pinned below the sim rate
+   measures display timing, not rendering.
+3. **Rule now encoded in the tools:** `verify.sh --region ntsc|pal|jpn` and `capture_p7.sh`
+   pin `FpsCap` from the romid (ntsc/jpn 60, pal 50), and both flag the blended path on the
+   verdict/result line instead of letting it read as render drift.
+4. **Region goldens are separate sets, and the separation is load-bearing.** A PAL frame is a
+   different picture at the same stem; an NTSC capture compared against `dam/win-pal` gives
+   0/3 frames within threshold. That mismatch is the *expected* answer to a cross-region
+   comparison and the falsification proof that the sets are genuinely different — never read it
+   as a regression, and never point a region gate at another region's goldens.
+5. **Windows capture rails that bite:** the game exe needs `/mingw64/bin` **first** on PATH for
+   its runtime DLLs, and that mingw python has no Pillow, so `capture_p7.sh` now takes
+   `CAP_PYTHON=<python-with-Pillow>` rather than assuming PATH order is free. And a rail's `rc`
+   is destroyed by a pipe (`verify.sh … | head -4; echo $?` reports `head`'s 0): gate a
+   must-fail rail by running it into a file and reading `rc` directly.
