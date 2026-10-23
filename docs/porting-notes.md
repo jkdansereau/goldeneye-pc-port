@@ -2437,3 +2437,34 @@ Recorded 2026-10-23 (v0.7.0 T7 battery, `scratch/out/fasttrack-2026-10-23/T7-mea
 this week) is not a real knob; a script that "ran" without visibly moving the camera may simply have been ignored. And a
 piped `./exe | head` masks a missing-DLL startup failure as rc 0 — check the log file exists before believing the exit
 code.
+
+## D86. A cross-region probe stages its ROM by ROMID, not by exe — read the banner before believing a mismatch test
+
+Recorded 2026-10-23 (T11 JPN runtime gate, `scratch/out/fasttrack-2026-10-23/T11-jpn-gate.md`).
+
+1. **The staged pair, not the exe argument, decides the region under test.** `T8-probe.sh` /
+   `t7run.sh`-style runners copy `data/ge007.<ROMID>.z64` + `pccg-<ROMID>` + `pcmodels-<ROMID>` into
+   the run dir and take the exe as a separate argument. Passing the *target* region's ROMID while
+   handing over the exe under test stages a **matched** pair, so a "wrong region" probe silently
+   becomes a passing control: a JPN exe launched with `ROMID=jpn-final` boots, renders and looks
+   exactly like "the port accepted a foreign ROM". A real mismatch probe stages the *foreign*
+   region's ROMID and sidecars with the exe under test.
+2. **Prove the pairing out of the log, not out of the command line.** First line
+   `starting (<region>, <sha> <codename>)` plus `romdataInit: ge007.<id>.z64 (<N> bytes) mapped …`.
+   Where the names look right but the content differs, the byte counts are the tell: JPN sidecars
+   are 1 320 288 B (`pcmodels`) / 3 658 354 B (`pccg`) against NTSC 1 317 104 / 3 658 154, mapped at
+   a different address (`pccg` 0x10D42560 vs 0x10D418F0).
+3. **Fast-fail probes need `rc`, and a detached runner does not give one.** A start/poll/stop runner
+   (which exists to keep bash calls short and one-process-at-a-time) records liveness, not the exit
+   code. Wrap startup-failure probes synchronously — `timeout 90 <absolute exe> -level_33; echo rc=$?`
+   — and gate on `rc`, the `[ERROR]`/`[WARN]` lines, `frames=0` and no `ge007.crash.log`. "Exited at
+   once with no window" is a *rejection*; "ran until the watchdog" is a *silent acceptance*, and the
+   two are only distinguishable if `rc` and the frame count are both read.
+
+**Useful fact found while gating:** the JPN/NTSC mismatch is rejected on both paths, before any
+window is created (`port/src/romdata.c`: `romHeaderValid()` + `siblingTagFromRomOnDisk()` /
+`romdataRegionReexec()`), `rc=1` — a foreign ROM under its own name gives
+`romdataInit: the ROM on disk is NTSC; this executable is JPN. Run ge007.x86_64.exe instead.` (naming
+the sibling exe the user should run, when that sibling is not next to this binary), and the same
+foreign ROM mislabeled as `ge007.jpn-final.z64` gives `romdataInit: ge007.jpn-final.z64 rejected:
+country byte at 0x3E is E, expected J`. No silent acceptance, no partial map.
