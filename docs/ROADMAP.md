@@ -461,7 +461,20 @@ Decided 2026-10-18 (maintainer Q&A, moved into the rows above): M4/gameplay-togg
 
 Also decided 2026-10-18 (maintainer: "proceed with the better architecture"): M1 adopts Dab's per-file overlay as the runtime model, ships apply-on-next-launch first, and adds live swap for files-only mods as a follow-up (§5a mod row (d)).
 
-Nothing else owed right now.
+1. **QoL deviation grant class (D1125, opened 2026-10-23).** The Dam guard-tower window/doorway artefact is now
+   diagnosed as the game's own portal-descent admission test (`src/game/bg.c:4436-4438`, drawn-set writer `:453` /
+   `:504-510`): when the portal intersection empties, the outer rooms are never submitted to the port, so there is no
+   `port/`-side lever — no rect, render class or cull decision can restore the view. The behaviour is **confirmed
+   faithful** (also on 1964/GEPD, present since v0.5.0), so `docs/dev-process.md` §7 grants nothing: its Rule-2 route
+   requires proof the decomp diverges from real N64 hardware, and this is a deliberate deviation we would be *adding*.
+   Decide one of: (a) close the item as "faithful, not fixable under the current rules"; or (b) authorise a new opt-in
+   deviation class — a `Game.QoL*` key permitted to change faithful visibility logic in `src/game`, with conditions you
+   set (probably: opt-in only, Original-preset forces it off, Deck overdraw check, findings entry). Nothing was changed
+   in `src/game` while this is open.
+2. **v0.7.0 wording (decision D).** The release-notes skeleton and the XBLA-loader Legal/NOTICE text are being drafted
+   into gitignored `docs/dev/notes/` (2026-10-23 lane); both need your approval before they touch `README.md` or
+   `NOTICE`. The Legal draft names rights holders and states what a download archive must not contain — it is a licensing
+   claim, so it is yours to sign, not mine to land.
 
 ## Not planned
 
