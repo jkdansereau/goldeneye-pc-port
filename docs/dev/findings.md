@@ -28347,3 +28347,55 @@ run-phase difference into the pixel baseline. The middle group (`dam`, `jungle`,
 and the other 14) is the ordinary staleness-plus-cross-vendor-spread class: new-vs-own 1.6-4.9 %,
 new-vs-Windows slightly larger, old-golden-vs-Windows 0.8-3.0 %. `bunker2` at 0.000 % remains the
 control showing a Deck level can reproduce its golden exactly.
+
+## D1150: the build's provenance stamp degrades to `unknown` silently — a box whose build shell has no `git` produces a *successful* artifact that cannot say what it was built from — FOUND 2026-10-24 (no code change landed; the release artifacts were fixed by environment instead)
+
+**What happened.** Rebuilding the three faithful Windows artifacts at the re-issued line tip through
+the real MSYS2 MINGW64 shell (`msys2_shell.cmd -mingw64 -defterm -no-start -here -c "…build-pc.sh…"`)
+produced three clean builds — `rc=0`, `error:` count 0, 19.5k log lines each — and all three stamped
+`build : unknown (larkspur)`.
+
+**Why.** `CMakeLists.txt` resolves the hash with
+
+```cmake
+execute_process(COMMAND git rev-parse --short HEAD
+  WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+  OUTPUT_VARIABLE VERSION_HASH OUTPUT_STRIP_TRAILING_WHITESPACE
+  ERROR_QUIET)
+if(NOT VERSION_HASH)
+  set(VERSION_HASH "unknown")
+endif()
+```
+
+`ERROR_QUIET` plus the `if(NOT VERSION_HASH)` fallback means a configure **with no `git` on `PATH` at
+all** is indistinguishable from one that has it: configure succeeds, the build succeeds, and the only
+trace is the string that `--version` and the startup banner print. On this box that is a live trap: the
+MSYS2 MINGW64 shell's PATH is `/mingw64/bin:/usr/local/bin:/usr/bin:/bin:…` and it has **no git**
+(`which git` → not found); git here is Git-for-Windows (`C:\Program Files\Git\mingw64\bin\git.exe`,
+visible as `/mingw64/bin/git` from a Git-Bash shell but not from MSYS2's own). Earlier artifacts
+stamped correctly (`cbb0017d (larkspur)`) because they were configured from a shell where git was
+present — so the same source on the same machine yields a stamped or a stamp-less artifact depending
+purely on which shell the agent happened to open.
+
+**Tell.** `./ge007*.exe --version` → `build : unknown (larkspur)`. A release artifact whose build field
+is `unknown` cannot satisfy the provenance-attestation row (ROADMAP §7) and must not be bundled; check
+the stamp of *every* artifact before it is cited in a gate table, not just the one you meant to build.
+
+**Fixed this session by environment, deliberately not by code.** Prepending/appending Git-for-Windows'
+`cmd` dir to the MSYS2 PATH for the build invocation (`export PATH="$PATH:/c/Program Files/Git/cmd"`,
+appended so MSYS2's own toolchain still wins) restored the stamp on all three regions:
+`build : 5add1762 (larkspur)` on ntsc `25f77118877ec92f6a758507535bac9e`,
+pal `91faa06f6b0a7d5956f6adf4e20bc03f`, jpn `be8e38c3db70b4f057ce84ec02702b8a`. The stamp is compiled
+in, so the exe hashes change when the stamp changes — which is a useful cross-check that the stamp is
+really in the binary and not a runtime guess. No `CMakeLists.txt` change was landed, because landing a
+build-layer change now would move the tree underneath the artifact matrix that is already gated.
+
+**Recommended fix (post-cut, own item).** (1) Make the fallback loud: if `git` is unavailable *or*
+`rev-parse` fails, `message(WARNING …)` naming the reason, and require an explicit
+`-DGE_BUILD_HASH=<sha>` (or `GE_BUILD_HASH` env) to accept a stamp-less build — i.e. an
+intentionally unstamped build must be a deliberate act, never a default. (2) `build-pc.sh` should
+preflight `command -v git` and say what the resulting artifact's `--version` will read, before the
+300-target build. (3) Any gate table that records artifact provenance should assert the stamp is a
+sha and not `unknown` — cheap, and it is exactly the check that caught this. Confidence: **high** —
+both halves reproduced directly (stamp-less build restored to a stamped build on the same machine,
+same source, differing only by PATH).
