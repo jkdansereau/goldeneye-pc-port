@@ -2922,6 +2922,15 @@ job whose out dir contains a `run.txt` from an empty-args invocation as void, no
 GE_INPUTSCRIPT_MS=0` (options, level, env), and `deckrunner.sh` now `flock`s `~/lb/runner.lock` — a second
 instance logs and exits instead of draining the same queue. Verified against a stand-in binary: broken
 order `exit=127` with the game never launched; fixed order `level=33`, `-level_33`, seed exported,
-`exit=0`. Diagnostic tell that survives the fix: a Deck job whose `run.txt` shows `level=GE_RSEED=…` means
-something is again emitting a level-last job line (an older script, or a hand-queued job copied from an old
-report).
+`exit=0`; and two concurrent instances of the fixed runner - one stayed, one exited, the lockfile held the
+winner's pid.
+
+**Two tells that survive the fix.** (1) Probe runner liveness as `pgrep -af 'bash .*deckrunner.sh'`:
+`pgrep -a deckrunner` matches **nothing**, because the process is `bash /home/deck/deckrunner.sh`, and Steam's
+`reaper SteamLaunch AppId=… -- /home/deck/deckrunner.sh` lines appear in `-f` output and must not be counted
+as extra runners. (2) `~/deckrunner.sh` on the Deck is the copy Steam launches: a fix to
+`tools_pc/deckrunner.sh` takes effect only after it is copied there **and** the runner is restarted, because
+a live runner keeps the code it booted with. Diagnostic residue to look for: the race prints the same job
+line and the same `done` line twice in `~/lb/runner.log` for one job name, and a `run.txt` showing
+`level=GE_RSEED=…` means something is again emitting a level-last job line (an old script, an old runner, or
+a hand-queued job copied from an old report).

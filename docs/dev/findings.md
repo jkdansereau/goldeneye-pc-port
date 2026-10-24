@@ -27737,9 +27737,15 @@ queue; the gate's own pre-flight now FAILs the row when `pgrep -c -f deckrunner.
 runner. Proof, run against a stand-in binary so no game run was needed: the old line gave
 `level=GE_RSEED=0x0123456789abcdef`, `extra env: … 33`, `exit=127` with the binary never executed; the
 fixed line gave `level=33`, the binary executed as `-level_33` with `GE_RSEED=0x0123456789abcdef
-GE_FAKE_DECK=0 GE_INPUTSCRIPT_MS=0` exported, `exit=0`. Two consequences: **(1)** D1137's Deck numbers are
-untouched by this — they came from the `verify.sh` path and hand-written, correctly ordered job lines — but
-any `release_gate.sh gate_deck_pixel` row produced before this fix ran every queued job at 127 with zero
-frames, so a zero-frame Deck row from that path is a tool tell, not a rendering result; **(2)** both Deck
-runner instances have since idle-exited, so a fresh Deck pixel sweep needs the Steam-side runner started
-before `gate_deck_pixel` can run at all.
+GE_FAKE_DECK=0 GE_INPUTSCRIPT_MS=0` exported, `exit=0`. The runner lock was then proven on the Deck
+itself: two instances of the fixed `deckrunner.sh` started concurrently, exactly one stayed alive and the
+lockfile held its pid, the other exited without touching the queue. Two consequences: **(1)** D1137's Deck
+numbers are untouched by this — they came from the `verify.sh` path and hand-written, correctly ordered job
+lines — but any `release_gate.sh gate_deck_pixel` row produced before this fix ran every queued job at 127
+with zero frames, so a "zero frames" Deck row from that path is a tool tell, not a rendering result (the
+race left its own fingerprint in `~/lb/runner.log`: the same job line and the same `done` line twice for
+`d1142-ab-dam-r3`); **(2)** a Deck runner's liveness must be probed as `pgrep -af 'bash .*deckrunner.sh'` —
+`pgrep -a deckrunner` matches nothing because the process is `bash /home/deck/deckrunner.sh`, and Steam's
+own `reaper SteamLaunch AppId=…` lines show up in `-f` output and must not be counted as runners. A fix to
+`tools_pc/deckrunner.sh` only reaches the Deck after it is copied to `~/deckrunner.sh` **and** the runner is
+restarted: a live runner keeps the code it started with.
