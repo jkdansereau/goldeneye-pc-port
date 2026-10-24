@@ -281,16 +281,24 @@ if [ "$REGION" = ntsc ]; then GOLDEN_SET="$PLATFORM"; else GOLDEN_SET="$PLATFORM
 # unrecognised -> stay conservative (skip), i.e. an unknown box behaves
 # exactly as before.
 LINUX_SOFTWARE_GL=1
+GL_PROBE_STATE="no-probe"
 if [ "$PLATFORM" = linux ] || [ "$PLATFORM" = deck ]; then
   # Fail-closed: only a CLEAN probe may enable the pixel gate. glxinfo absent,
   # a non-zero exit, no "OpenGL renderer string:" line, an unknown sentinel, or
   # a software renderer all leave LINUX_SOFTWARE_GL=1 (today's skip, same NOTE).
+  # GL_PROBE_STATE says WHICH of those it was, so the note never overclaims
+  # (D1144 tell T3: the old note asserted "GE_PCDUMP reads black" even on a host
+  # whose llvmpipe captures carried fully rendered frames).
   GLX_INFO=$(glxinfo -B 2>/dev/null); GLX_RC=$?
   GLX_RENDERER=$(printf '%s\n' "$GLX_INFO" | sed -n 's/.*OpenGL renderer string:[[:space:]]*//p' | head -n1)
   if [ "$GLX_RC" = 0 ] && [ -n "$GLX_RENDERER" ] && \
      ! printf '%s\n' "$GLX_RENDERER" | grep -qiE '^(unknown|n/?a|none|null)$' && \
-     ! printf '%s\n' "$GLX_RENDERER" | grep -qiE 'llvmpipe|softpipe|swrast|dynrecomp'; then
+     printf '%s\n' "$GLX_RENDERER" | grep -qiE 'llvmpipe|softpipe|swrast|dynrecomp'; then
+    GL_PROBE_STATE="software renderer: $GLX_RENDERER"
+  elif [ "$GLX_RC" = 0 ] && [ -n "$GLX_RENDERER" ] && \
+     ! printf '%s\n' "$GLX_RENDERER" | grep -qiE '^(unknown|n/?a|none|null)$'; then
     LINUX_SOFTWARE_GL=0
+    GL_PROBE_STATE="hardware renderer: $GLX_RENDERER"
   fi
 fi
 
@@ -560,7 +568,7 @@ verify_level() {
 
   if [ "$status" = PASS ]; then
     if { [ "$PLATFORM" = linux ] || [ "$PLATFORM" = deck ]; } && [ "$LINUX_SOFTWARE_GL" = 1 ]; then
-      note="GE_PCDUMP reads black on llvmpipe/WSLg — pixcount/framediff skipped, crash-detect only"
+      note="pixcount/framediff skipped, no pixel verdict on this host (${GL_PROBE_STATE}; install mesa-utils for glxinfo or run on hardware GL)"
     else
       local last; last=$(ls "$CAPDIR"/ppm/*.ppm 2>/dev/null | tail -1)
       if [ -n "$last" ] && ! python3 "$ROOT/tools_pc/pixcount.py" "$last" >/dev/null 2>&1; then

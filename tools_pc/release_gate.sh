@@ -249,15 +249,24 @@ gate_deck_pixel() {
         row deck "$chk" SKIPPED "no '$gset' goldens under tools_pc/golden/<lvl>/$gset (creating a set is a maintainer decision)"; return
     fi
     load_golden_recipe
-    if [ $DRY = 1 ]; then echo "+ ssh $h pgrep -af deckrunner.sh (pre-flight: no runner -> this row is SKIPPED)"
+    if [ $DRY = 1 ]; then echo "+ ssh $h pgrep -c -f 'bash [^ ]*deckrunner\.sh' (pre-flight: no runner shell -> this row is SKIPPED)"
     else
         ssh $SSHO "$h" 'pgrep -af deckrunner.sh' >/dev/null 2>&1 || {
             row deck "$chk" SKIPPED "deckrunner.sh is not running on the Deck (start the Steam shortcut); the gate never ssh-launches a game run (hidden + throttled)"; return; }
         # Duplicate runners are a FAIL, not a note (D1142): two instances claim the
         # same job and the loser's `rm -rf ~/lb/<name>` deletes the winner's frames.
-        dups=$(ssh $SSHO "$h" 'pgrep -c -f deckrunner.sh' 2>/dev/null || echo 0)
-        if [ "${dups:-0}" -gt 1 ]; then
-            row deck "$chk" FAIL "$dups deckrunner.sh instances live on the Deck (they steal each other's jobs); stop the extras"; return 0
+        # Count ONLY runner shells (D1144 tell T2): `pgrep -af deckrunner.sh` also
+        # matches Steam's `reaper … -- /home/deck/deckrunner.sh` parent and the ssh
+        # probe line itself, so a healthy single-runner Deck read 3 and this row
+        # failed spuriously. The flock (D1142) makes a real duplicate impossible,
+        # so a count > 1 here means the detector is wrong - but it stays a FAIL,
+        # because two shells claiming jobs is exactly the failure the flock guards.
+        runs=$(ssh $SSHO "$h" 'pgrep -c -f "bash [^ ]*deckrunner\.sh"' 2>/dev/null || echo 0)
+        if [ "${runs:-0}" -lt 1 ]; then
+            row deck "$chk" SKIPPED "no deckrunner.sh shell is running on the Deck (start the Steam shortcut); the gate never ssh-launches a game run (hidden + throttled)"; return
+        fi
+        if [ "$runs" -gt 1 ]; then
+            row deck "$chk" FAIL "$runs deckrunner.sh shells live on the Deck (they steal each other's jobs); stop the extras"; return 0
         fi
     fi
     romid=${GE_DECK_ROMID:-ntsc-final}
