@@ -58,6 +58,11 @@
 #   GE_DECK_ROMID     romid of the cart staged for the Deck runs (default ntsc-final)
 #   GE_DECK_GOLDEN_SET golden set to compare against (default: deck)
 #   GE_DECK_SKIP_PIXEL  set to 1 to skip the deck pixel row (e.g. crash-only run)
+#   GE_DECK_PIXEL_TIER  set to 1 to ALSO run the per-pixel tier on the Deck.
+#     Default OFF (D1143): the Deck's dump counter is not sim-locked against the
+#     Windows run, so a per-pixel row compares two different game states, not two
+#     renderers (Archives: same run, same seed, same exe content, 19-23 %).
+#     The structural tier stays the gate; the pixel tier is diagnosis-only.
 # Every run ends through GE_QUITFRAME (levelbench sets it); nothing is hard-killed.
 # Remote temp/result files are removed after results are pulled.
 set -u
@@ -224,7 +229,8 @@ gate_deck_pixel() {
     local h=$1 exe=${GE_DECK_EXE:-} gset=${GE_DECK_GOLDEN_SET:-deck}
     local l name p job dump script lo hi step last qf secs exp got v tolpct fd frc
     local n=0 bad=0 badl= have=0 missing="" stalled=0 jobs_done=0 t=0 total=0 romid fps home wd game exe_local pre
-    local chk="pixel compare vs $gset goldens (deckrunner queue + framediff)"
+    local chk="structural tier vs $gset goldens (deckrunner queue + framediff; pixel tier opt-in GE_DECK_PIXEL_TIER=1, §D1143)"
+    [ "${GE_DECK_PIXEL_TIER:-0}" = 1 ] && chk="pixel compare vs $gset goldens (deckrunner queue + framediff)"
     if [ "${GE_DECK_SKIP_PIXEL:-0}" = 1 ]; then row deck "$chk" SKIPPED "GE_DECK_SKIP_PIXEL=1"; return; fi
     if [ -z "$h" ]; then row deck "$chk" SKIPPED "no host (arg/GE_DECK_HOST)"; return; fi
     if [ -z "$exe" ]; then
@@ -330,7 +336,11 @@ gate_deck_pixel() {
             elif [ $frc = 1 ]; then v="FAIL:framediff structural vs $gset"
             elif [ $frc = 2 ]; then v="FAIL:framediff found no matching stems (window $dump)"
             else
-                tolpct=$(golden_tolpct_for "$name")
+                # D1143: pixel verdicts are opt-in on the Deck (see header). The
+                # structural tier above is the gate; a pixel row here would be a
+                # state-comparison artifact, not a platform verdict.
+                tolpct=
+                [ "${GE_DECK_PIXEL_TIER:-0}" = 1 ] && tolpct=$(golden_tolpct_for "$name")
                 if [ -n "$tolpct" ]; then
                     python3 "$ROOT/tools_pc/framediff.py" "$OUT/deck-pixel/$name/ppm" --golden "$ROOT/tools_pc/golden/$name/$gset" --exact --tol 2 --tol-pct "$tolpct" > "$OUT/deck-$name-exact.txt" 2>&1 ||
                         v="FAIL:per-pixel over tol 2 (limit ${tolpct}%)"
