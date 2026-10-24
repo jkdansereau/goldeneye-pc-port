@@ -3044,3 +3044,34 @@ leaf job dir, not by watching the upload succeed.
 **Tell 3 - dry-run the row before burning hardware time.** `release_gate.sh --dry-run deck` prints the
 exact ssh/scp/job-line plan; running it first would have shown the bad staging order without spending
 half an hour of Deck battery on 21 doomed jobs.
+
+## D106. A release-bundle dependency check that reads resolved *paths* instead of the *import table* will miss the exact DLL it exists to catch; and two encoding gotchas silently invert such a check (D1147)
+
+Recorded 2026-10-24 (v0.7.0 Windows bundle pass, tip `5e45a166` + `tools_pc/pe_imports.py`).
+
+**Tell 1 - verify closure from the binary's import table, not from a resolver's paths.**
+`bundle-win.sh` copied its DLL allowlist from `$MINGW/bin` and then "checked" with `ldd`, flagging a
+dependency only when `ldd` resolved it under a `mingw64` path. `SDL2.dll` resolves from `build-pc/`
+(next to the exe), so a zip with no `SDL2.dll` at all passed its own guard and printed the gap as an
+informational note. Ground truth is `ge007.x86_64.exe`'s PE import directory: read it
+(`tools_pc/pe_imports.py`, stdlib-only), subtract the Windows-system allowlist, and require the rest to
+be physically in the bundle — fail closed. Symptom to remember: **a Windows zip whose exe exits 127 /
+"DLL not found" on a clean machine is a bundler bug, never a game bug** (the D969 class, recurring).
+
+**Tell 2 - "the package isn't installed" is often "the wrong shell".** The same `bundle-win.sh` run
+inside real MSYS2 MINGW64 finds `/mingw64/bin/SDL2.dll` (SDL2 2.32.10) plus `zlib1.dll`,
+`libwinpthread-1.dll`, `libgcc_s_seh-1.dll`; from Git-Bash, `/mingw64` is Git's own mingw and has none
+of them — and no `objdump`, `strings` or `pacman` either, so the box looks like it is missing packages
+when it is missing the environment. Diagnostic before believing a toolchain gap: `echo $MSYSTEM
+$MINGW_PREFIX; uname -s` (expect `MINGW64`, `/mingw64`, `MINGW64_NT-*`), and `ls /mingw64/bin | grep -i
+sdl`. Build scripts in this repo already require the MSYS2 shell; packaging scripts must say so too.
+
+**Tell 3 - PE data directories live at a fixed offset, not at `SizeOfOptionalHeader`.** 112 (PE32+) /
+96 (PE32) after the optional-header start. Reading imports at `opt + SizeOfOptionalHeader` yields *zero*
+imports with no error — a "closure check" that passes by inspecting nothing.
+
+**Tell 4 - Windows python pipes CRLF.** Names piped out of `python` (Windows build) and compared with
+`[ -f ]` never match, while `grep -E '^…\.dll$'` still matches them because grep treats CR as the line
+end. The result is a check that flags present files as missing and accepts system names correctly, which
+reads like a broken allowlist rather than a line-ending bug. Strip with `tr -d '\015'` (or write LF
+bytes explicitly from python).

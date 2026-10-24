@@ -57,8 +57,12 @@ for sib in build-pc/ge007.pal.x86_64.exe build-pc/ge007.jpn.x86_64.exe; do
 done
 
 # --- runtime DLLs ---------------------------------------------------------
-# Explicit allowlist; the closure check below fails the build if the exe needs
-# a MinGW DLL that is not on this list.
+# Explicit allowlist; the import-closure check below fails the bundle if the exe
+# imports a DLL that is neither on this list nor a Windows system DLL.
+# Search order: the MinGW prefix first (authoritative), then the build directory
+# — a hand-staged runtime DLL next to the engine (SDL2.dll on boxes whose MinGW
+# has the import library but not the binary) is a legitimate source, but it must
+# be *found*, never silently skipped.
 DLLS=(
   SDL2.dll
   zlib1.dll
@@ -67,20 +71,56 @@ DLLS=(
   libgcc_s_seh-1.dll
   libssp-0.dll
 )
+EXEDIR="$(dirname "$EXE")"
 for d in "${DLLS[@]}"; do
-  if [ -f "$MINGW/bin/$d" ]; then
-    cp "$MINGW/bin/$d" "$OUT/"
-    echo "    + $d"
+  src=""
+  for cand in "$MINGW/bin/$d" "$EXEDIR/$d"; do
+    if [ -f "$cand" ]; then src="$cand"; break; fi
+  done
+  if [ -n "$src" ]; then
+    cp "$src" "$OUT/"
+    echo "    + $d  (from $src)"
   else
-    echo "    . $d (not in $MINGW/bin — skipped)"
+    echo "    . $d (not in $MINGW/bin or $EXEDIR — skipped)"
   fi
 done
 
-# --- verify the dependency closure --------------------------------------
+# --- verify the import closure ------------------------------------------
+# Ground truth is the engine's PE import table, not ldd's path resolution: an
+# ldd-only check flags just MinGW-prefix-resolved DLLs and stays silent about a
+# DLL the exe needs that resolved next to the build output (D1147: that is how a
+# win64 bundle passed its own guard while shipping no SDL2.dll at all).
 missing=0
-if command -v ldd >/dev/null 2>&1; then
-  # Every exe in the bundle (main + region siblings) must find its MinGW DLLs
-  # from the ones copied above.
+SYSDLL='^(kernel32|ntdll|user32|gdi32|ole32|oleaut32|advapi32|shell32|shlwapi|comdlg32|imm32|version|winmm|winusb|setupapi|iphlpapi|ws2_32|dbghelp|powrprof|psapi|wtsapi32|crypt32|cfgmgr32|bcrypt|secur32|userenv|uxtheme|hid|synchronization|dwrite|runtimeobject|msvcrt|msvcr[0-9]*|msvcp[0-9]*|vcruntime[0-9]*|api-ms-win[A-Za-z0-9-]*)\.dll$'
+PY=""
+for cand in python3 python; do
+  if command -v "$cand" >/dev/null 2>&1; then PY="$cand"; break; fi
+done
+BUNDLE_EXES=("$OUT/$(basename "$EXE")")
+for sib in ${SIBLING_EXES[@]+"${SIBLING_EXES[@]}"}; do
+  BUNDLE_EXES+=("$OUT/$(basename "$sib")")
+done
+if [ -n "$PY" ] && [ -f tools_pc/pe_imports.py ]; then
+  # Windows-native python prints CRLF; strip CR before any comparison.
+    imports="$("$PY" tools_pc/pe_imports.py "${BUNDLE_EXES[@]}" 2>/dev/null | tr -d '\015')"
+  if [ -n "$imports" ]; then
+    nimp=0
+    while read -r name; do
+      [ -n "$name" ] || continue
+      nimp=$((nimp + 1))
+      if printf '%s\n' "$name" | grep -qiE "$SYSDLL"; then continue; fi
+      if [ ! -f "$OUT/$name" ]; then
+        echo "    MISSING: $name (imported by the engine; not bundled, not a system DLL)" >&2
+        missing=1
+      fi
+    done <<< "$imports"
+    echo "    import closure: $(printf '%s\n' "$imports" | sort -u | wc -l) imported DLLs checked against the bundle"
+  else
+    echo "    (pe_imports.py produced nothing — falling back to ldd)" >&2
+  fi
+fi
+if [ "$missing" -eq 0 ] && command -v ldd >/dev/null 2>&1; then
+  # Secondary check: every MinGW-resolved dependency must be bundled too.
   for ex in "$EXE" ${SIBLING_EXES[@]+"${SIBLING_EXES[@]}"}; do
     while read -r name _ path _; do
       case "$path" in
@@ -89,10 +129,11 @@ if command -v ldd >/dev/null 2>&1; then
       esac
     done < <(ldd "$ex")
   done
-else
-  echo "    (ldd unavailable — skipping closure check)"
+elif [ -z "$PY" ]; then
+  echo "error: neither python nor ldd is available to verify the dependency closure" >&2
+  exit 1
 fi
-[ "$missing" -eq 0 ] || { echo "error: exe needs MinGW DLLs that were not bundled (see above)" >&2; exit 1; }
+[ "$missing" -eq 0 ] || { echo "error: the engine imports DLLs that are not in the bundle (see above)" >&2; exit 1; }
 
 # --- docs + licenses ---------------------------------------------------
 EXE_NAME="$(basename "$EXE")"

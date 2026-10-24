@@ -634,6 +634,8 @@ D1142,OPEN,the Deck pixel gate is structurally sound:,"MEASURED 2026-10-24 (conf
 D1143,OPEN,"the Archives Deck delta is a run-phase / state divergence, not rendering:",MEASURED 2026-10-24 (high on the eliminations and the phase picture; medium on the mechanism of the state divergence —
 D1144,FIXED,the hygiene-rebuilt v0.7.0 line rehearses clean:,"REHEARSED + LEAD-REVERIFIED 2026-10-24 (recipe tools_pc/release_line_rebuild.sh, gates in scratch/out/d1144-rehearsal/GATES.txt; Trap 2 fixed the same day —"
 D1145,FIXED,the Deck gate row has never run end-to-end:,FIXED 2026-10-24 (tooling only —
+D1146,OPEN,both shipped asset-converter freezes were months stale:,"REBUILT 2026-10-24 (provenance scratch/out/d1146-convert/PROVENANCE.txt; high on the freezes/byte-identity/bundle hashes, medium on the deflate-delta attribution; Windows-7 runnability untested - the…"
+D1147,FIXED,the Windows bundle guard was blind to the one DLL it existed to catch:,"FIXED 2026-10-24 (tooling only; high - import tables read directly, gate proven on the real bundle."
 D607,OPEN,Address model unified into one header:,DONE 2026-10-07 (macos branch; Windows identity gate:
 D608,FIXED,D34 ANIM_DATA_x re-basing guard in assets/animationtable_data.h was __x86_64__-only:,"FIXED 2026-10-07 (macos branch; mechanical guard widening, arm64 link clean)"
 D609,FIXED,macOS arm64 SIGKILL at exec:,"FIXED 2026-10-07 (macos branch; probe-confirmed; arm64 keeps the 4 GiB pagezero, floor 11.0)"

@@ -1037,6 +1037,8 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D1143 | **the Archives Deck delta is a run-phase / state divergence, not rendering: VSync, `DeckPresetApplied`, script-timing mode and controller count are all eliminated, the Deck lags Windows by ~+60 frames early, and from frame 940 on no offset recovers the match** – knob ladder on one pair of binaries (win `33ae257c…`, Deck `2a087cc0…`, tip `f13b5ade`, Archives = level 24, `raw:20:START`, pinned seed, canonical eep, one flock-holding runner): `VSync = 1` on the Deck is honoured (`kernel VI tick is the sole pacer … VSync 1`) and yields **byte-identical captures** to `VSync 0` (`maxchan=0`), delta vs Windows unchanged 23.697/19.288/18.844 % (side finding: under `VSync 1` the Deck's D600 pacemaker cannot lock — `1.50 refresh periods per frame`, `lock disabled for the session` — yet the pixels do not care); `DeckPresetApplied = 0` identical; `levelbench.sh`'s forced `GE_INPUTSCRIPT_MS=1` **fixed** (a job's own `GE_INPUTSCRIPT_MS` now wins and `run.txt` records the effective env) and sim-frame runs give the same numbers; `GE_MPVIRT=1` on Windows reproduces the Deck's `mask=0x3, 2 controllers` and is **byte-identical** to plain Windows (19.3 % from the Deck) → pad count inert. Cross-offset sweep over `--dump 860-1100:20` on both sides: `win 860/880/900 ↔ deck 920/940/920` at 2.45–2.51 % (in band!) — the Deck lags by ~+60 frames early — while `win 920 ↔ deck 920` is also 2.51 % and from `win 940` onward every offset floors at 19.2–19.35 %: the states diverge. Caption metric + row profile: 84.4 % of the frame-900 difference sits in **rows 30–129** (the dialogue caption panel; rows 0–29 and 130+ match), per-channel median delta 0 with sd 18 and an affine fit that makes it worse → content, not colour or precision | **MEASURED 2026-10-24** (high on the eliminations and the phase picture; **medium** on the mechanism of the state divergence — best candidate present-rate coupling with the failed D600 lock, unconfirmed). Consequence: the Deck pixel gate is not state-comparable at stems inside a scripted sequence, `archives` may not be re-baselined, and **structural-only for the Deck is the honest v0.7.0 gate shape** unless the dump counter is made sim-locked first. Owed: a dump-side sim-tick instrument; a look at the `archives` stems (they sit mid-dialogue). §D103 |
 | D1144 | **the hygiene-rebuilt v0.7.0 line rehearses clean: six stray-identity commits re-authored with no squash and no clustering, base `v0.6.0` byte-untouched** — new tip `8115213e…`, tree `6c43cf5c…` identical to `af8bb0b9^{tree}`, 663 commits / 49 merges / 194 first-parent preserved, patch-id multiset identical, `84d8ed43` (Julio C. Rocha) kept its sha/author/date/patch, 564 of 663 shas churn because the first stray sits six commits into the range, and the recipe reproduces the same tip from two independent clones — **plus the two `git filter-repo` traps that make a naive full-history rewrite unsafe**: `git fast-export` silently drops `gpgsig`, so a whole-`main` run stripped the signature off a base commit and moved `v0.6.0` from `5b86a9bb` to `cd9de236` (fix: range-limited `--refs '<base-sha>..<ref>'`, and read `.git/filter-repo/first-changed-commits` after any run); and the `.mailmap` `=` form is inert in **both** git's mailmap engine and filter-repo's parser, which is why the file looked maintained while `shortlog` kept listing the strays | **REHEARSED + LEAD-REVERIFIED 2026-10-24** (recipe `tools_pc/release_line_rebuild.sh`, gates in `scratch/out/d1144-rehearsal/GATES.txt`; Trap 2 fixed the same day — `.mailmap` reformatted to `<good name> <good email> <bad email>`, `git check-mailmap` now maps `maintainer@`/`james@` and `git shortlog -sne 5b86a9bb..af8bb0b9` reads 662 canonical + 1 Julio). No mapping added for `dev@rocha.red` (contributor identity stays his). Owed: re-issue the line at the post-mailmap-fix main tip, then re-run the full RC matrix there. §D104 |
 | D1145 | **the Deck gate row has never run end-to-end: `gate_deck_pixel` destroyed the seed dir it had just created (`mkdir -p '$wd/_seed/data' && rm -rf '$wd'/*` — `_seed/` matches `$wd/*/`) and scp'd the golden save into a `$wd/data` that the per-level fan-out never reads** — the first real `release_gate.sh deck` run queued 21 jobs into non-existent work dirs (the runner exits 0 on them), burned 3019 s, and reported the fake `0/21 jobs finished … (deckrunner stalled?)`; fixed by cleaning before staging and putting the eep in the seed. Same sweep: the duplicate-runner detector now counts runner **shells** (live proof: loose `pgrep -c -f deckrunner.sh` = 3 vs precise `… "bash [^ ]*deckrunner\.sh"` = 1 with the flock held by pid 1194530) and `verify.sh` names *why* it skipped the pixel tier instead of asserting black captures (the Linux lane's llvmpipe frames were fully rendered). Also recorded: the Deck from this box is `<deck>`; `<pc2>` (`<pc2>`) is a different Windows host | **FIXED 2026-10-24** (tooling only — no game/port/golden change; `bash -n` + `--dry-run` plan verified). **The corrected Deck row has not run yet**: the Deck went unreachable mid-run and 21 bogus `gpx*` job dirs remain on it. Owed: rerun `release_gate.sh deck` (21-level crash + structural tier), clean those dirs, and settle the Linux bundle's converter freshness (`bundle-linux.sh` hard-requires a pre-frozen `ge007-convert`; the copy used is dated 2026-09-15, predating the D980 Python 3.8 work). §D105 |
+| D1146 | **both shipped asset-converter freezes were months stale**: the Linux (2026-09-15) and Windows (2026-09-13) onefiles predate PAL/JP ROM acceptance (`c02db177`), `--mod-import` (D985), `--mod-source` (D995) and the Python 3.8 recipe itself (D980) - re-frozen from the `release/v0.7.0` tip (PyInstaller 6.22.3; Linux CPython 3.12.3 md5 `cb974700…`, Windows **CPython 3.8.20** md5 `06586168…`, PE32+ subsystem 6.0, i.e. the first Win7-capable freeze ever shipped); both convert the real cart byte-identically to each other and to a native emitter run; bundles re-cut (Linux `7b8438bd…`, Windows `f5408c40…` - superseded, see D1147). Side finding: `data/pcmodels-ntsc-final` is not reproducible by the current converter (487/512 sidecars differ by +3,216 B) while the **decompressed payloads are identical** (`6ebbf5c4…`, 3,983,974 B) - a stale deflate baseline from an unnamed older encoder, harmless at runtime | **REBUILT 2026-10-24** (provenance `scratch/out/d1146-convert/PROVENANCE.txt`; high on the freezes/byte-identity/bundle hashes, medium on the deflate-delta attribution; **Windows-7 runnability untested** - the maintainer's Win7 VM run stays owed, ROADMAP §4) |
+| D1147 | **the Windows bundle guard was blind to the one DLL it existed to catch**: `bundle-win.sh` copied its allowlist from `$MINGW/bin` only and "verified" with `ldd`, flagging a dependency only when resolved under a `mingw64` path - `SDL2.dll` resolves from `build-pc/`, so the re-cut zip shipped with **none** of `SDL2.dll`/`zlib1.dll`/`libwinpthread-1.dll`/`libgcc_s_seh-1.dll` and exited 0 (the D969 class again). Fixed: DLLs resolve from `$MINGW/bin` **or** the build dir (source printed), and the check now reads the engine's **PE import table** (`tools_pc/pe_imports.py`, stdlib-only) and fails closed on any non-system import that is not bundled - proven both directions (counterfactual: `MISSING: SDL2.dll` x3 exes + exit 1; normal: 8 imported DLLs checked, exit 0, `SDL2.dll` 2,412,441 B in `unzip -l`). The "SDL2 is not installed on this box" report was a **wrong-shell** symptom: in real MSYS2 MINGW64 `/mingw64/bin/SDL2.dll` (SDL2 2.32.10, md5 `4e1049d0…`, the v0.6.0 file) and every runtime DLL are present; Git-Bash's own `/mingw64` has none of them (and no `objdump`/`strings`/`pacman`). Re-cut Windows bundle sha256 `3f0b602bd6e0f4f8842f72bb92e844b387f1a95c392b7e36c0a12d3dd0430215`. Tool tells: PE data directories sit at optional-header offset 112/96, not `SizeOfOptionalHeader` (using the latter yields *zero* imports and a vacuously passing check); Windows python pipes **CRLF**, which makes present DLLs look missing while the regex allowlist still matches them (§D106) | **FIXED 2026-10-24** (tooling only; high - import tables read directly, gate proven on the real bundle. Owed: cut the release Windows zip from the guard-verified bundle) |
 Phase 2 replaced the Phase-1 demo loop with the real `mainproc()` on real OS
 threads, compiled GE's real `src/sched.c`, and brought in PD's fast3d software
 RSP (`port/fast3d/`). The boot path now runs: ROM map → DRAM reserve → video
@@ -28025,3 +28027,101 @@ tarball. That date predates the Python 3.8 converter work (D980, 2026-10-18), so
 `prepare-assets/` freshness must be established before the cut. Confidence: high on both gate defects and
 their fixes (log + `bash -n` + `--dry-run` plan), **the corrected Deck row has not run yet** — the Deck
 went unreachable (ssh connect timeout) during the run, and 21 bogus `gpx*` job dirs are still on it.
+
+## D1146: both shipped asset-converter freezes were months stale (T5 follow-up) — REBUILT 2026-10-24 from the `release/v0.7.0` tip; Linux + Windows onefiles re-frozen, both bundles re-cut (untracked artifacts; findings entry left uncommitted)
+
+**What we found.** The converter binaries the bundles copy were the 2026-09-15 Linux freeze
+(`ge007-convert` 7,499,672 B, md5 `302b561f…`) and the 2026-09-13 Windows freeze
+(`ge007-convert.exe` 9,587,609 B, md5 `4916281b…`), while their source
+`tools_pc/dist/prepare-assets/prepare-assets.py` had moved on by three commits — `c02db177`
+(PAL/JP ROMs accepted; the frozen Sept exe still *refused* them outright: "this release only
+supports the NTSC-U (US) ROM"), `d1ece9f2` (D985 `--mod-import/--mod-rom`, the frozen-mode
+in-process helper runner the boot-time importer needs), `f3447e2f` (D995 `--mod-source`).
+`tools_pc/build-convert-py38.sh` — the Python 3.8.20 recipe itself (D980, `b0501cb7`, 2026-10-18)
+— postdates the Windows freeze entirely, so no 3.8/Win7-capable freeze existed yet.
+
+**Rebuilt from the release line.** `git diff --stat release/v0.7.0 HEAD -- tools_pc/dist/prepare-assets
+tools_pc/bundle-{win,linux}.sh tools_pc/build-convert-py38.sh` is empty, so the freezes were built from
+the working tree (`prepare-assets.py` sha256 `cc3461df…`, identical in the `/root/wt-cbb0017d` release
+worktree at `cbb0017d865e4140b8ac032a62da925952df1d65`). Linux: PyInstaller **6.22.3** on CPython 3.12.3
+(WSL Ubuntu-24.04) → 7,503,104 B, md5 `cb974700…`, sha256 `40c33228…`. Windows: the documented
+`tools_pc/build-convert-py38.sh` recipe unchanged (uv 0.11.8, uv-managed **CPython 3.8.20**, PyInstaller
+6.22.3, PE32+ subsystem 6.0) → 5,898,908 B, md5 `06586168…`, sha256 `b81473cb…`.
+
+**Behaviour gate (the part that matters).** Both new onefiles ran the real cart
+(`data/ge007.ntsc-final.z64`, read-only, `--out` a scratch dir) and produced **byte-identical**
+sidecar sets to each other and to a native `python tools_pc/d43_emit.py` run: `pcmodels.bin`
+1,320,288 B md5 `87cf7166…`, `pccg.bin` 3,658,154 B md5 `997ebccf…` (D980's cross-freeze determinism
+claim still holds for the current converter). The tree's `data/pccg-ntsc-final` matches exactly;
+`data/pcmodels-ntsc-final` does **not** (`0d39877a…`, 1,317,104 B) — but the *decompressed payloads are
+identical* (3,983,974 B, sha256 `6ebbf5c4…`): 487/512 sidecars differ only in deflate encoding
+(+3,216 B total). Ruled out as causes: `d43_emit.py` revision (`1bc4928a` 2026-08-31, HEAD, and the
+`6b24fb97` mod-m2 variant all yield `87cf7166…`), zlib version (1.3 vs 1.3.1 both yield it), ROM
+identity, model headers (`headers.csv` identical), filelist/`file_resource_table` (unchanged since
+2026-08-25). So the local NTSC `pcmodels` extraction was produced by a converter whose deflate settings
+we cannot name — harmless at runtime (the port decompresses), but a stale baseline for golden sweeps.
+
+**Bundles re-cut with the new freezes** (`0.7.0-cbb0017d`): Linux tarball 14,786,473 B sha256
+`7b8438bd…` (was `5ba22901…` with the Sept converter), Windows zip 27,900,913 B sha256 `f5408c40…`;
+both pass their no-ROM/120 MB guards. **Two packaging tells the lead owes before the cut:** (1) this
+box's MSYS2 has no SDL2 in `/mingw64/bin`, so `bundle-win.sh` skipped `SDL2.dll` and the produced zip
+would not start on a clean machine — v0.6.0's zip shipped one; (2) its `ldd` closure check missed the
+gap because `ldd` resolves `SDL2.dll` from `build-pc/` (outside the mingw64 path pattern), so the guard
+that is supposed to catch a missing DLL is blind to exactly this case. Also: the `--workpath/--specpath
+build-pyinst/` addition is needed if the Linux freeze is run inside a real worktree (PyInstaller otherwise
+drops `build/` + a `.spec` at the repo root). Full provenance record:
+`scratch/out/d1146-convert/PROVENANCE.txt`. Confidence: **high** on the freeze rebuild, the cross-freeze
+byte-identity, and the bundle hashes; **medium** on the `pcmodels.bin` deflate-delta attribution (payload
+identity proven, the producer of the old encoding is not); Windows-7 runnability of the 3.8 freeze is
+**untested** (ROADMAP §4/S4 stays open).
+
+## D1147: the Windows bundle guard was blind to the one DLL it existed to catch — `bundle-win.sh` now verifies the engine's PE import table, and it turns out the missing `SDL2.dll` was a wrong-shell symptom, not a missing package — FIXED 2026-10-24 (tooling only)
+
+**The report.** D1146's lane produced `goldeneye-pc-port-0.7.0-cbb0017d-win64.zip`
+(sha256 `f5408c40…`) whose log said `. SDL2.dll (not in /mingw64/bin — skipped)` and still exited 0.
+Checking the engine directly (`python -c pefile`, then `tools_pc/pe_imports.py`): `ge007.x86_64.exe`
+imports `KERNEL32, SHELL32, msvcrt, dbghelp, SDL2.dll, zlib1.dll, libgcc_s_seh-1.dll,
+libwinpthread-1.dll`. Four of those are not system DLLs, and that zip carried **none of them**. It
+would not start on a clean machine (the D969 tell again, one release later).
+
+**The guard was structurally blind.** `bundle-win.sh` copies its allowlist from `$MINGW/bin` only and
+then "verifies" with `ldd`, flagging a dependency only when its resolved path matches
+`$MINGW/*|*/mingw64/*`. `SDL2.dll` resolves from `build-pc/` (next to the exe), so the check could
+never flag it, and a skipped copy was a note, not an error. The dependency list was therefore
+unenforceable exactly where it mattered.
+
+**The missing package was a myth — the shell was wrong.** In a real **MSYS2 MINGW64** shell
+(`msys2_shell.cmd -mingw64`, `MINGW_PREFIX=/mingw64`) this box has all five runtime DLLs, including
+`/mingw64/bin/SDL2.dll` (SDL2 **2.32.10**, 2,412,441 B, md5 `4e1049d0…` — the same file v0.6.0's zip
+shipped, and also sitting in `build-pc/`). Reproducing the lane's bundle from **Git-Bash** (whose
+`/mingw64` is Git's own mingw, with no `SDL2.dll`, `zlib1.dll`, `libwinpthread-1.dll` or
+`libgcc_s_seh-1.dll`) reproduces the failure exactly — and also has no `objdump`/`strings`/`pacman`,
+which is the same signature seen while diagnosing this. `build-pc.sh` already demands the MSYS2 shell;
+`bundle-win.sh` never said so, and nothing checked it.
+
+**Fix (both halves).** (1) DLL resolution is now `$MINGW/bin` → the engine's own build directory, with
+the source printed per DLL, so a legitimately hand-staged runtime DLL is accepted and recorded instead
+of a silent skip. (2) The `ldd`-path check is replaced by an **import-table closure check**: new
+`tools_pc/pe_imports.py` (stdlib-only PE parser, no binutils) lists every DLL each bundled exe imports;
+anything that is not on the Windows-system allowlist must be physically present in the bundle, else the
+bundle fails closed. `ldd` remains as a secondary check, and the script errors out if neither python nor
+`ldd` is available to verify at all.
+
+**Deterministic proof of the gate.** Counterfactual in MSYS2 (`build-pc/SDL2.dll` moved away and
+`MINGW_PREFIX=/nonexistent-prefix`): `MISSING: SDL2.dll (imported by the engine; not bundled, not a
+system DLL)` ×3 exes, then `error: the engine imports DLLs that are not in the bundle`, **exit 1**.
+With SDL2 reachable: `+ SDL2.dll (from /mingw64/bin/SDL2.dll)`, `import closure: 8 imported DLLs
+checked against the bundle`, exit 0, and `unzip -l` shows `SDL2.dll` 2,412,441 B inside the zip.
+Re-cut Windows bundle: `goldeneye-pc-port-0.7.0-cbb0017d-win64.zip` 28 MB,
+**sha256 `3f0b602bd6e0f4f8842f72bb92e844b387f1a95c392b7e36c0a12d3dd0430215`** (supersedes `f5408c40…`;
+the D1146 Linux tarball `7b8438bd…` stands — `bundle-linux.sh` bundles `libSDL2-2.0.so.0` from the build
+box and its `RUNPATH=$ORIGIN` closure was already ldd-verified).
+
+**Two tool tells found while building the gate** (also in `docs/porting-notes.md` §D106): the PE *data
+directory* table starts at optional-header offset **112** (PE32+) / **96** (PE32), not at
+`SizeOfOptionalHeader` — using 240-ish there silently yields *zero* imports, i.e. a closure check that
+"passes" by seeing nothing; and Windows-native python writes **CRLF** to a pipe, so names piped from it
+into `[ -f ]`/`grep` comparisons must be CR-stripped (`tr -d '\015'`) or every dependency looks missing
+while the regex allowlist still matches them (grep treats CR as a line break), which inverts the check
+into noise that hides the real signal. Confidence: **high** (import tables read directly, gate proven
+in both directions on the real bundle).
