@@ -27382,6 +27382,30 @@ the same frame with `GE_RSEED` varied and with `GE_INTERPPORTAL_OFF`/D583 knobs 
 same level captured on Windows at the same frames to see whether the drift is Deck-only. Not a
 v0.7.0 blocker; it is the reason the Deck pixel band is a 1.0 question.
 
+**5. Follow-up 2026-10-24 (the "same level on Windows at the same frames" step above, run): the
+Archives delta is mostly Deck-side, not shared staleness.** The tip captured on Windows with the
+golden recipe (`archives`, 640x480 pinned ini, pinned seed, frames 900/1200/1500, exe
+`f25eb93ee36b9ab47bff30ba48b2aad9`) against the two committed sets at the same stems:
+
+| Windows tip capture compared with | per-pixel over tol 2 | structural |
+|---|---|---|
+| `tools_pc/golden/archives/win` (the Windows set) | **0.031 % / 0.010 % / 0.013 %** (maxchan 131/130/75) | 3/3 ok, PASS `worst_cell=0.258125` |
+| `tools_pc/golden/archives/deck` (the 2026-10-06 Deck set) | **2.553 % / 2.488 % / 2.634 %** (maxchan 76/112/112) | 3/3 ok (worst dmean 1.6-1.9) |
+
+Dam, the same way (the §D1139 AB run's captures, stems 1500/1600/1700): against
+`golden/dam/win` it is the baseline family (`PASS worst_cell=0.40125`); against `golden/dam/deck` it is
+**1.831 % / 2.013 % / 2.258 %** (maxchan 117/83/164) — the same size as the Deck's own 2.43 % against
+that set (§2). So Dam's band is the ordinary cross-platform + staleness magnitude, and a Windows
+capture at the same stems reproduces it.
+
+Read against §4 (the Deck's own 2026-10-23 runs were 18–23 % against that same `deck` set): the
+Windows side has **not** drifted from its own 2026-10-06 baseline (0.01–0.03 %), and the cross-platform
+gap Windows-vs-`deck`-goldens is only ~2.5 %. So the Archives class is ~1/8 platform difference and
+~7/8 Deck-side: either the Deck's sim state at the pinned frames differs from the 2026-10-06 Deck run,
+or something Mesa-specific draws Archives differently. Both are Deck-side questions and both stay 1.0
+debt; the useful consequence for the pixel-gate decision is that a `deck` re-baseline cannot be judged
+against Windows captures — it has to be re-captured on the Deck and compared with the Deck.
+
 **Status:** MEASURED 2026-10-23 (harness fix landed in `tools_pc/release_gate.sh`; no game or
 port code changed). Open: the Deck golden decision (maintainer), the focus-change stall, the
 0x506 readback state, and the Archives drift class. §D94, §D95, §D96, §D97; `## D1136` is the
