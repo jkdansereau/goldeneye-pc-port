@@ -43,11 +43,41 @@ loaded target (a level the gate plays):
                        byte-identical to the unmodded run - that byte is in a
                        region those frames never consult, so this profile is a
                        STUB: it proves the row is packed and applied, not that
-                       anything read it. A dereference-grade target needs a change
-                       the loader must consume; the design for that (re-encode a
-                       compressed raw-class file so its decoded bytes match
-                       vanilla while its encoded bytes do not) is written up in
-                       findings.md D1140 and is not implemented here.
+                       anything read it.
+
+DEREFERENCE-GRADE PROFILE -- `--profile deref` (D1141 design):
+
+  Instead of flipping a byte (which the loader can ignore), re-encode a
+  raw-class RZ file so the game MUST consume the mod's copy to work at all:
+
+  LtitleE   compiled index 720, raw class -> a "files" row (the stage/menu text
+            bank; src/game/language.c langInit() loads it with
+            _fileNameLoadToBank(..., FILELOADMETHOD_DEFAULT, ...) on every boot,
+            so a -level_33 run definitely loads AND inflates it). Overridable
+            with --target; the target must be raw class (models, bg/*, stan/*,
+            Tbg*, Usetup*, Ump_setup* are sidecar/setup class and refused).
+
+  The tool re-deflates the file's decompressed bytes with a different zlib
+  setting so the DECODED bytes are byte-identical to vanilla (so gameplay is
+  unchanged and nothing may legitimately differ) while the ENCODED stream is
+  different throughout and strictly SHORTER, and still fits inside the file's
+  original C1 byte range (the raw counter-delta to the next row; a longer
+  stream would read the next file's bytes and is refused). The freed bytes are
+  zero-padded in place so no other file moves, and modtable's RZ-refine then
+  reports the mod's row size as the new, smaller stream length - which is what
+  reaches the manifest and then `resource_lookup_data_array[t].rom_size`.
+
+  Why that is dereference-grade: ob.c load_resource() DMAs `rom_size` bytes
+  from `file_resource_table[t].hw_address` to the end of the caller's buffer
+  and inflates in place. With the row repointed, the game inflates the MOD's
+  stream (a byte sequence that exists nowhere in the base cart) and gets the
+  vanilla bytes back - the only way that can happen is by reading the mod copy
+  through the translated pointer. The competing hypothesis (hw_address left on
+  the vanilla cart bytes while rom_size is the mod's) is provably loud: the
+  tool measures it offline and prints it - inflating vanilla's stream cut to
+  the new size ends EARLY (Z_DATA_ERROR / truncated, never Z_STREAM_END),
+  which is exactly what port/src/rzdecomp.c logs as "a mod file's compressed
+  stream is corrupt or truncated". A clean run therefore shows the read.
 
 Targets are looked up by COMPILED name: the .inc.c table is parsed with its
 region #ifdef guards applied (the same parser modprepare uses), the name's
@@ -67,9 +97,9 @@ code paths. It writes only under --out (required; there is no default so a
 fixture can never land in the user's data/mods by accident).
 
 Usage:
-  python tools_pc/modfixture.py --out <mods-dir> [--profile cutmap|loaded]
+  python tools_pc/modfixture.py --out <mods-dir> [--profile cutmap|loaded|deref]
                                 [--region ntsc-final] [--name d1139fx]
-                                [--base <cart>] [--keep-rom]
+                                [--target NAME] [--base <cart>] [--keep-rom]
 Then run the game with that mods dir on the executable's own directory
 ($E/mods) and look for the rommod report lines:
   "mod '<name>': packed <N> bytes from <n> files" plus the raw/sidecar row
@@ -84,6 +114,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
@@ -95,12 +126,81 @@ import modtable  # noqa: E402  (tools_pc/modtable.py)
 PROFILES = {
     "cutmap": (("bg/bg_cat_all_p.seg", 8), ("LcatE", 1)),
     "loaded": (("bg/bg_dam_all_p.seg", 16), None),
+    # deref: no flip, no sidecar row - one re-encoded raw row (see DEREF_TARGET)
+    "deref": (None, None),
 }
+# The deref profile's default target and the names that are NOT raw class
+# (modprepare serves those as converted sidecars instead - D984).
+DEREF_TARGET = "LtitleE"
+SIDECAR_NAME_PREFIXES = ("bg/", "stan/", "Tbg", "Usetup", "Ump_setup")
 TABLE_INC = os.path.join("assets", "obseg", "file_resource_table.inc.c")
 REGION_COND = {"VERSION_US": "us", "VERSION_EU": "eu", "VERSION_JP": "jp",
                "LANG_US": "us", "LANG_EU": "eu", "LANG_JP": "jp"}
 REGION_REFRESH = {"REFRESH_NTSC": "us", "REFRESH_PAL": "eu"}
 RZ_MAGIC = b"\x11\x72"
+
+
+def is_sidecar_class_name(name):
+    """modprepare's class rule, mirrored: models (C*/G*/P*Z, not *_stanZ) and
+    the pccg/setup families never reach the PC loaders as raw N64 bytes."""
+    if name.startswith(SIDECAR_NAME_PREFIXES):
+        return True
+    return bool(name) and name[0] in "CGP" and name.endswith("Z") \
+        and "_stan" not in name
+
+
+def rz_decode(rom, off, size):
+    """(decompressed bytes, exact stream length) for the RZ file at rom[off],
+    or None when the byte range is not one complete stream. The stream length
+    counts the 2-byte header; anything the inflate left unconsumed is padding
+    that belongs to the row's byte range but not to the file."""
+    if size < 3 or bytes(rom[off:off + 2]) != RZ_MAGIC:
+        return None
+    d = zlib.decompressobj(-15)
+    try:
+        data = d.decompress(bytes(rom[off + 2:off + size]))
+        data += d.flush()
+    except zlib.error:
+        return None
+    if not d.eof:
+        return None
+    return data, size - len(d.unused_data)
+
+
+def rz_reencode_shorter(data, max_stream):
+    """Re-encode `data` as an RZ stream that is (a) byte-identical when
+    inflated, (b) strictly shorter than max_stream, (c) not byte-equal to
+    vanilla's encoding. Returns (description, stream) for the shortest hit,
+    or None if no shorter encoding exists (some vanilla files are already
+    tight at every level - LdamE is one)."""
+    best = None
+    for lvl in range(1, 10):
+        for mem in (8, 9):
+            for strat in (zlib.Z_DEFAULT_STRATEGY, zlib.Z_FILTERED,
+                          zlib.Z_HUFFMAN_ONLY, zlib.Z_RLE, zlib.Z_FIXED):
+                c = zlib.compressobj(lvl, zlib.DEFLATED, -15, mem, strat)
+                stream = RZ_MAGIC + c.compress(data) + c.flush()
+                d = zlib.decompressobj(-15)
+                if d.decompress(stream[2:]) + d.flush() != data:
+                    continue      # cannot happen for real deflate; never ship it
+                if len(stream) < max_stream and \
+                        (best is None or len(stream) < len(best[1])):
+                    best = (f"deflate L{lvl}/memLevel {mem}/strategy {strat}",
+                            stream)
+    return best
+
+
+def rz_truncate_reading(van_stream, new_size):
+    """Offline measurement of the counterfactual the deref run rules out: what
+    the game's inflate would produce if it read the VANILLA bytes at the mod's
+    smaller rom_size. Returns (bytes_produced, eof, error)."""
+    d = zlib.decompressobj(-15)
+    err = ""
+    try:
+        out = d.decompress(van_stream[2:new_size]) + d.flush()
+    except zlib.error as e:
+        out, err = b"", str(e)
+    return len(out), d.eof, err
 
 
 def compiled_names(inc, region):
@@ -154,7 +254,13 @@ def main():
                     help="cutmap: both row classes, unreachable content "
                          "(import + pointer-application coverage). loaded: one "
                          "sidecar row on a level the gate plays, so the "
-                         "repointed hw_address is dereferenced.")
+                         "repointed hw_address is dereferenced. deref: one raw "
+                         "row whose RZ stream is re-encoded - same decoded "
+                         "bytes, different and shorter encoding - so the level "
+                         "load must inflate the mod's copy or fail loudly.")
+    ap.add_argument("--target", help="deref profile: raw-class RZ target name "
+                                     f"(default {DEREF_TARGET}, loaded by "
+                                     "langInit() on every boot)")
     ap.add_argument("--base", help="base cart (default "
                                    "data/ge007.<region>.z64)")
     ap.add_argument("--keep-rom", action="store_true",
@@ -183,6 +289,71 @@ def main():
     print(f"base cart: {os.path.basename(base)} "
           f"sha1={hashlib.sha1(bytes(rom)).hexdigest()[:12]} "
           f"({len(rom):,} B, {meta['rows']} C1 rows, {len(us)} compiled rows)")
+
+    deref = None          # (name, idx, vanilla stream len, new size, decompressed)
+    if a.profile == "deref":
+        target = a.target or DEREF_TARGET
+        if target not in us or us.index(target) <= 0:
+            raise SystemExit(f"fixture: deref target {target!r} is not in the "
+                             f"{a.region} compiled table")
+        idx = us.index(target)
+        if is_sidecar_class_name(target):
+            raise SystemExit(f"fixture: deref target {target!r} is sidecar/setup "
+                             f"class; rommod serves it as a converted sidecar, "
+                             f"never as a raw row (D984)")
+        r = by_ctr.get(idx)
+        if r is None or r.get("size", 0) < 8:
+            raise SystemExit(f"fixture: compiled index {idx} ({target!r}) has "
+                             f"no usable C1 row in the base cart")
+        decoded = rz_decode(rom, r["off"], r["size"])
+        if decoded is None:
+            raise SystemExit(f"fixture: deref target {target!r} (C1 row at "
+                             f"0x{r['off']:X}) is not a complete RZ stream; the "
+                             f"deref profile needs a compressed raw-class file")
+        dec, van_stream = decoded
+        nxt = by_ctr.get(idx + 1)
+        delta = (nxt["off"] - r["off"]) if nxt else len(rom) - r["off"]
+        got = rz_reencode_shorter(dec, van_stream)
+        if got is None:
+            raise SystemExit(f"fixture: {target!r} has no shorter re-encoding "
+                             f"(vanilla is already tight at {van_stream} B); "
+                             f"pick another raw-class RZ target")
+        how, newstream = got
+        van_bytes = bytes(rom[r["off"]:r["off"] + van_stream])
+        # Asserts BEFORE writing anything: identical decode, different encoded
+        # bytes, and the stream fits the file's original C1 byte range so no
+        # later file's bytes are ever read into it.
+        chk = rz_decode(bytearray(newstream) + bytes(delta - len(newstream)),
+                        0, delta)
+        assert chk is not None and chk[0] == dec and chk[1] == len(newstream)
+        assert newstream != van_bytes[:len(newstream)]
+        if len(newstream) >= van_stream or len(newstream) > delta:
+            raise SystemExit(f"fixture: re-encoded {target!r} is "
+                             f"{len(newstream)} B; must be < the vanilla stream "
+                             f"{van_stream} B and fit the C1 range {delta} B")
+        # The dereference half rests on this measurement: reading vanilla's
+        # bytes at the mod's smaller rom_size cannot reproduce the bank.
+        produced, eof, zerr = rz_truncate_reading(van_bytes, len(newstream))
+        if eof and produced == len(dec):
+            print(f"fixture: deref target {target!r} is not dereference-grade "
+                  f"(reading vanilla's bytes at the new {len(newstream)} B "
+                  f"still yields the complete {produced} B decode, so a stale "
+                  f"pointer would go unnoticed); pick a target whose stream "
+                  f"ends inside the new size")
+            return 1
+        rom[r["off"]:r["off"] + delta] = \
+            newstream + bytes(delta - len(newstream))
+        deref = (target, idx, van_stream, len(newstream), len(dec), delta, how)
+        print(f"  deref raw target {target!r} (compiled index {idx}): {how}")
+        print(f"    vanilla stream {van_stream} B -> decoded {len(dec)} B "
+              f"(identical); mod stream {len(newstream)} B "
+              f"({van_stream - len(newstream)} B shorter); C1 byte range "
+              f"{delta} B; encoded bytes differ throughout: yes")
+        print(f"    counterfactual (hw_address left on the vanilla bytes at "
+              f"the new rom_size {len(newstream)}): inflate gives "
+              f"{produced} of {len(dec)} B, stream end: "
+              f"{'reached' if eof else 'NOT reached (truncated)'}"
+              + (f", zlib: {zerr}" if zerr else ""))
 
     side_t, raw_t = PROFILES[a.profile]
     plan = []
@@ -247,6 +418,25 @@ def main():
             print(f"    sidecar counter {x['counter']} table_index "
                   f"{x['table_index']} offset {x['offset']} size {x['size']}"
                   + (f" ns={x['ns']} nt={x['nt']}" if "ns" in x else ""))
+        if a.profile == "deref":
+            tgt, tidx, van, newsize, dsize, delta, how = deref
+            rows = man.get("files", [])
+            row = rows[0] if len(rows) == 1 else None
+            row_name = os.path.basename(str(row.get("file", ""))) if row else ""
+            if row is None or n_side != 0 or row_name != tgt \
+                    or int(row.get("size", -1)) != newsize:
+                print(f"fixture: TARGET NOT MET for profile deref - expected 1 "
+                      f"raw row {tgt!r} of {newsize} B and 0 sidecar rows; got "
+                      f"{len(rows)} raw / {n_side} sidecar")
+                return 1
+            print(f"  deref row produced: counter {row['counter']} table_index "
+                  f"{row['table_index']} file {row['file']} size {row['size']} "
+                  f"(compiled index {tidx}; vanilla {van} B -> mod {newsize} B, "
+                  f"decompressed {dsize} B unchanged)")
+            print(f"fixture: sidecar rows {n_side}, raw rows {n_files} "
+                  f"(profile deref target met)")
+            print(f"  mods dir for the run: {out}  (mod name: {a.name})")
+            return 0
         want_raw = a.profile == "cutmap"
         if n_side < 1 or (want_raw and n_files < 1):
             want = ("both a raw and a sidecar row" if want_raw

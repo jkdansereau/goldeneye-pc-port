@@ -2830,3 +2830,33 @@ one run, on one frame: read both sources and diff them in-process (`GE_PCDUMP_AB
 removed its temp work dir after every level, so every follow-up question about the frames themselves
 (a REGRESSION to inspect, a level that captured zero frames, a source A/B) required a re-run, and a
 re-run is a new run family. `--keep-caps DIR` now retains `ppm/` + `run.log` per level.
+
+## D99. A compressed file's served size is a delta refined by the inflate cursor, not a stored number (D1141)
+
+Recorded 2026-10-24 (the D1141 dereference fixture, lead + lane).
+
+The C1 file table stores no per-file size: `tools_pc/modtable.py` derives it from the next row's
+offset (a counter-order delta) and then *reduces* it by the deflate stream's `unused_data`. Three
+consequences for anything that edits cart bytes:
+
+1. Writing a shorter stream **in place** (padding the rest with zeros) changes the served size with
+   no cart repack — the refinement does it for you. That is how a fixture can shrink a file.
+2. The delta **overstates** a padded file: measured slack on vanilla ntsc is 0-15 B per RZ file, and
+   647 of 727 rows get refined. Padding is never file content; a tool that treats the delta as the
+   true length will read zeros as data.
+3. A raw-class RZ row whose stream is longer than the row's byte range silently reads the **next**
+   file's bytes. Check the stream end, not just the header magic.
+
+Diagnostic tell: an inflate that "succeeds" at exactly the caller's buffer size, or a modded file
+whose decoded bytes match vanilla while its gameplay effect is missing, means the delta was trusted.
+
+## D100. A raw-class text-bank row is boot-resident: it cannot be swapped mid-session (D1141)
+
+Recorded 2026-10-24 (D1141).
+
+`rommodIsBootResident()` deliberately classifies the seven `langInit()` banks as boot-resident, so a
+mod that patches one answers `GE_MODSWAP` with "it replaces a text bank that is loaded once at boot"
+and is applied only when selected at boot (`Game.Mod` in `$S/ge007.ini`, D977). Same restart-only
+rule already applies to model/level sidecar mods. Diagnostic tell: a mod whose compiled table is
+clearly patched (`table patched (N entries ...)`) but whose text never changes mid-session.
+
