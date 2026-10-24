@@ -2993,3 +2993,31 @@ Deck.
 made the D600 lock fail loudly (`1.50 refresh periods per frame`, `lock disabled for the session`) while
 the captured frames stayed byte-identical. A scary log line and a null pixel effect can coexist; the
 verdict has to come from the frames.
+
+## D104. Rewriting this repo's history: `git fast-export` drops signatures, and the `=` form of `.mailmap` is inert (D1144)
+
+Recorded 2026-10-24 (from the v0.7.0 hygiene-rebuild rehearsal, tip `af8bb0b9`).
+
+**Tell 1 - a full-history `git filter-repo` run silently un-signs commits, and that moves public tags.**
+`filter-repo` works through `git fast-export`, which does not carry `gpgsig`. This line has six signed
+commits (`fda76b69`, `56b574cb`, `39d4f8d0`, `8e4c3cfc`, `b2d5551e`, `99bc2a3a`; committer
+`GitHub <noreply@github.com>`, `%G?` = `E`), all *below* the public `v0.6.0` tag. Exporting them stripped
+one signature, that commit became the root cause of a 1084-commit cascade, and `v0.6.0` moved off its
+published sha. The rewrite log looks innocent. Diagnostic to keep: after any filter-repo run read
+`.git/filter-repo/first-changed-commits` (it must list exactly the commits you meant to touch) and run
+`git merge-base --is-ancestor <public tag commit> <newtip>`.
+
+**Tell 2 - range-limit the rewrite, and unaffected commits keep their shas.** `--refs '<base-sha>..<ref>'`
+exports only the in-range commits, so everything at and below the public base is never re-serialized;
+fast-import re-serializes unchanged commits byte-identically (99 in-range commits kept their shas in the
+rehearsal, and `84d8ed43` - the one contributor commit in the range - kept its sha, author, date and
+patch). Only the re-authored commits and their descendants churn: 564 of 663 here, because the first stray
+identity sits six commits into the range.
+
+**Tell 3 - `=` in a mailmap is Mercurial syntax, and it is inert in both tools.** This repo's `.mailmap`
+used `Good <good@> = Bad <bad@>`. `filter-repo`'s `MailmapInfo` regex reads the bad-side *name* as
+`= Bad`, so its `translate()` never matches; git's own mailmap engine ignores those entries too. The file
+looked maintained while `git shortlog -sne` kept listing the stray identities for months. Use git's form,
+bad side email-only - `Good Name <good@e> <bad@e>` - and verify behaviourally with
+`git check-mailmap '<bad> <bad@e>'` plus a `shortlog -sne` over a range known to contain the strays, never
+by reading the file.

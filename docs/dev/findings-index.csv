@@ -632,6 +632,7 @@ D1140,PARTIAL,the content-row mod fixture exists and runs on Windows for the fir
 D1141,PARTIAL,the fixture finally dereferences:,PARTIAL 2026-10-24 (dereference proven *inferentially* - no in-process assertion that hw_address was the mod's arena; a positive proof needs the proposed read-side canary in the rzdecomp served-range…
 D1142,OPEN,the Deck pixel gate is structurally sound:,"MEASURED 2026-10-24 (confidence high on the recipe audit and the Dam numbers, medium on generalising to the other 16 flagged levels, Archives measured in the follow-up lane:"
 D1143,OPEN,"the Archives Deck delta is a run-phase / state divergence, not rendering:",MEASURED 2026-10-24 (high on the eliminations and the phase picture; medium on the mechanism of the state divergence —
+D1144,FIXED,the hygiene-rebuilt v0.7.0 line rehearses clean:,"REHEARSED + LEAD-REVERIFIED 2026-10-24 (recipe tools_pc/release_line_rebuild.sh, gates in scratch/out/d1144-rehearsal/GATES.txt; Trap 2 fixed the same day —"
 D607,OPEN,Address model unified into one header:,DONE 2026-10-07 (macos branch; Windows identity gate:
 D608,FIXED,D34 ANIM_DATA_x re-basing guard in assets/animationtable_data.h was __x86_64__-only:,"FIXED 2026-10-07 (macos branch; mechanical guard widening, arm64 link clean)"
 D609,FIXED,macOS arm64 SIGKILL at exec:,"FIXED 2026-10-07 (macos branch; probe-confirmed; arm64 keeps the 4 GiB pagezero, floor 11.0)"

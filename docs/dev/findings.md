@@ -1035,6 +1035,7 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D1141 | **the fixture finally dereferences: a raw-class row whose RZ stream is re-encoded (decoded bytes identical, encoded bytes different and shorter) makes the boot-time title-text load prove the repointed address was read** - `tools_pc/modfixture.py --profile deref` re-encodes `11 72` + raw-deflate streams and asserts, before writing anything, that the decode is byte-identical, the encoding differs, and the new stream fits the raw C1 counter-delta range (no later file moves; in-place zero pad). Target is chosen from the class rule the lane measured: only 169 raw-class RZ rows exist and **all level content** (`bg/*.seg`, `Tbg*`, `Usetup*`, models) is sidecar class, so the raw class in practice *is* the `L*` text banks - it picked `LtitleE` (compiled index 720), loaded every boot by `src/game/language.c:294` -> `load_resource`, which consumes both repointed fields (`hw_address`, `rom_size`). Measured on Windows at `5d7b9027` (exe md5 `268531df`): vanilla stream 2747 B -> mod 2660 B, decompressed 5024 B unchanged, encoded bytes differ from byte 2; game logs `mod 'd1141x' is restart-only: it replaces a text bank that is loaded once at boot`, `packed 2660 bytes from 1 files`, `table patched (1 entries, 0 model headers, for 'd1141x')`, `rc=0`, clean `GE_QUITFRAME` quit, 0 `[WARN]`/`[ERROR]`, **no `rzdecomp` corrupt/truncated line**. The loudness half is measured counterfactually: vanilla bytes read at the mod's `rom_size` 2660 inflate 4849 of 5024 B without reaching the stream end, i.e. the D1045 corrupt/truncated log fires - so a run that inflates cleanly at 2660 read the mod's copy through `portN64ToHost(s_romBase + r->off)`. Inertness half: a paired unmodded run at the pinned seed gave identical render statistics (372 batches / 4676 tris / 686 texture lookups / 79 misses / 87 shaders / 79 uploads), only wall-clock `D583 SLOW` jitter differs. `LdamE` cannot carry this test (already tight at every zlib setting) | **PARTIAL 2026-10-24** (dereference proven *inferentially* - no in-process assertion that `hw_address` was the mod's arena; a positive proof needs the proposed read-side canary in the `rzdecomp` served-range check. Owed: the same fixture on arm64 mac, which is now the cheap half of D971's write-verification) |
 | D1142 | **the Deck pixel gate is structurally sound: gamescope never scales the capture (every Deck frame is `P6 640 480 255` with the Deck preset pinned), the Deck reads back through the window path with zero fallback attributions, and the Dam band is staleness + cross-vendor spread (2.3–2.4 % vs its own goldens, 3.4–3.9 % vs Windows at the same frames)** – recipe audit + Dam A/B at one tip (1500/1600/1700, 2 repeats per side, `-j 1`, GPU idle): Windows exe `33ae257c` and Deck exe `2a087cc0` (WSL Ubuntu-24.04 build, GLIBC ceiling 2.38 < Deck 2.41, bundled libSDL2, `RUNPATH=$ORIGIN`) both stamping `0d24e429`; Windows noise floor 0.000 %, Deck noise 0.000–0.012 %; Windows-vs-`deck`-goldens reproduces D1137 §5 exactly (1.831/2.013/2.258 %); `GE_PCDUMP_AB=1` shows window read == window→FBO blit == game-FB (0/921 600) on radeon; the v050 binary that logged `glReadPixels err 0x506` produced byte-identical frames, so D1137's Deck numbers are not contaminated by the readback path; the Deck's own save vs the canonical eep = 0 pixels. Two `tools_pc` defects found and **fixed by the lead the same day**: the `gate_deck_pixel` job line put the level after the `ENV=VAL` tail (levelbench took `GE_RSEED=0x…` as the level, `env` tried to run `33`, `exit=127`, zero frames) and two live `deckrunner.sh` instances claimed the same job (loser runs empty-args and its `rm -rf` eats the winner's frames) – now flock-locked and pre-flight-checked (§D101, §D102). **Archives A/B follow-up the same day (2 runner jobs per side, tip `f13b5ade`): the 21–23 % is real and Deck-side** – Deck 21.622/17.219/16.779 % vs its own goldens and **23.697/19.288/18.844 % vs a Windows capture of identical code at the same frames**, while Windows sits 0.031/0.010/0.013 % from its own goldens and 2.553/2.488/2.634 % from the Deck's, so the 2026-10-06 `deck` golden lies on the Windows side of the vendor gap and the Deck is what moved; both boxes self-reproduce at 0.000 % and today's Deck captures are byte-identical to the 2026-10-23 ones (not noise, not the staleness band, not MSAA — worth 1.5–2.1 % – and not the readback path); signature is content-phase, not shading (`maxchan` 197–205, phash 12–19 vs 0 for the vendor-only pair); leading mechanism **pacer ownership** (`portOwnsPresentationCadence()` true on Windows' `VSync 1`, false on the Deck's default `VSync 0`) — **REFUTED the same day by the lead: `VSync = 1` on the Deck produced byte-identical captures and the same percentages, see D1143**; **`archives` may not enter a Deck re-baseline, the 17 Dam-class levels may** | **MEASURED 2026-10-24** (confidence high on the recipe audit and the Dam numbers, medium on generalising to the other 16 flagged levels, **Archives measured in the follow-up lane: Deck-side, outside the band**. Owed: the maintainer's Deck-golden decision – re-baseline the comparable levels at the release tip, or keep the Deck gate structural-only for v0.7.0 – and an Archives A/B before its 21–23 % class is folded into any baseline; the Deck runner must also be live Steam-side for `gate_deck_pixel` to run) |
 | D1143 | **the Archives Deck delta is a run-phase / state divergence, not rendering: VSync, `DeckPresetApplied`, script-timing mode and controller count are all eliminated, the Deck lags Windows by ~+60 frames early, and from frame 940 on no offset recovers the match** – knob ladder on one pair of binaries (win `33ae257c…`, Deck `2a087cc0…`, tip `f13b5ade`, Archives = level 24, `raw:20:START`, pinned seed, canonical eep, one flock-holding runner): `VSync = 1` on the Deck is honoured (`kernel VI tick is the sole pacer … VSync 1`) and yields **byte-identical captures** to `VSync 0` (`maxchan=0`), delta vs Windows unchanged 23.697/19.288/18.844 % (side finding: under `VSync 1` the Deck's D600 pacemaker cannot lock — `1.50 refresh periods per frame`, `lock disabled for the session` — yet the pixels do not care); `DeckPresetApplied = 0` identical; `levelbench.sh`'s forced `GE_INPUTSCRIPT_MS=1` **fixed** (a job's own `GE_INPUTSCRIPT_MS` now wins and `run.txt` records the effective env) and sim-frame runs give the same numbers; `GE_MPVIRT=1` on Windows reproduces the Deck's `mask=0x3, 2 controllers` and is **byte-identical** to plain Windows (19.3 % from the Deck) → pad count inert. Cross-offset sweep over `--dump 860-1100:20` on both sides: `win 860/880/900 ↔ deck 920/940/920` at 2.45–2.51 % (in band!) — the Deck lags by ~+60 frames early — while `win 920 ↔ deck 920` is also 2.51 % and from `win 940` onward every offset floors at 19.2–19.35 %: the states diverge. Caption metric + row profile: 84.4 % of the frame-900 difference sits in **rows 30–129** (the dialogue caption panel; rows 0–29 and 130+ match), per-channel median delta 0 with sd 18 and an affine fit that makes it worse → content, not colour or precision | **MEASURED 2026-10-24** (high on the eliminations and the phase picture; **medium** on the mechanism of the state divergence — best candidate present-rate coupling with the failed D600 lock, unconfirmed). Consequence: the Deck pixel gate is not state-comparable at stems inside a scripted sequence, `archives` may not be re-baselined, and **structural-only for the Deck is the honest v0.7.0 gate shape** unless the dump counter is made sim-locked first. Owed: a dump-side sim-tick instrument; a look at the `archives` stems (they sit mid-dialogue). §D103 |
+| D1144 | **the hygiene-rebuilt v0.7.0 line rehearses clean: six stray-identity commits re-authored with no squash and no clustering, base `v0.6.0` byte-untouched** — new tip `8115213e…`, tree `6c43cf5c…` identical to `af8bb0b9^{tree}`, 663 commits / 49 merges / 194 first-parent preserved, patch-id multiset identical, `84d8ed43` (Julio C. Rocha) kept its sha/author/date/patch, 564 of 663 shas churn because the first stray sits six commits into the range, and the recipe reproduces the same tip from two independent clones — **plus the two `git filter-repo` traps that make a naive full-history rewrite unsafe**: `git fast-export` silently drops `gpgsig`, so a whole-`main` run stripped the signature off a base commit and moved `v0.6.0` from `5b86a9bb` to `cd9de236` (fix: range-limited `--refs '<base-sha>..<ref>'`, and read `.git/filter-repo/first-changed-commits` after any run); and the `.mailmap` `=` form is inert in **both** git's mailmap engine and filter-repo's parser, which is why the file looked maintained while `shortlog` kept listing the strays | **REHEARSED + LEAD-REVERIFIED 2026-10-24** (recipe `tools_pc/release_line_rebuild.sh`, gates in `scratch/out/d1144-rehearsal/GATES.txt`; Trap 2 fixed the same day — `.mailmap` reformatted to `<good name> <good email> <bad email>`, `git check-mailmap` now maps `maintainer@`/`james@` and `git shortlog -sne 5b86a9bb..af8bb0b9` reads 662 canonical + 1 Julio). No mapping added for `dev@rocha.red` (contributor identity stays his). Owed: re-issue the line at the post-mailmap-fix main tip, then re-run the full RC matrix there. §D104 |
 Phase 2 replaced the Phase-1 demo loop with the real `mainproc()` on real OS
 threads, compiled GE's real `src/sched.c`, and brought in PD's fast3d software
 RSP (`port/fast3d/`). The boot path now runs: ROM map → DRAM reserve → video
@@ -27866,3 +27867,111 @@ on the mechanism of the state divergence (unconfirmed). **Owed:** the maintainer
 this evidence; a dump-side tick/frame-counter instrument before any Deck pixel re-baseline; and a look at
 the `archives` stems themselves, which sit inside a dialogue and are therefore the least reproducible
 stems in the set. §D103.
+
+## D1144: the hygiene-rebuilt v0.7.0 line rehearses clean — six stray-identity commits re-authored with no squash and no clustering, base `v0.6.0` byte-untouched; and the two `git filter-repo` traps that make a naive full-history rewrite unsafe — REHEARSED 2026-10-24 (scratch clone only; no push, no source-repo ref, no build)
+
+**Procedure (reusable recipe, `tools_pc/release_line_rebuild.sh`).** Clone the repo
+`--no-local` into a scratch dir, disable the clone's push URL
+(`remote set-url --push origin no-push-local-only`), create the result branch plus its
+`refs/remotes/origin/*` twin at the old tip, and run
+
+```sh
+git filter-repo --mailmap <normalized-mailmap> --partial \
+  --refs <base-sha>..refs/heads/release/v0.7.0 \
+  --prune-empty never --prune-degenerate never \
+  --preserve-commit-hashes --preserve-commit-encoding \
+  --replace-refs delete-no-add
+```
+
+The `--refs '<sha>..<ref>'` **range** form is the load-bearing part: only the 663
+commits in `v0.6.0..af8bb0b9` are exported, so the public base and everything below it
+is never re-serialized and cannot move. Commits that need no change come back out of
+fast-import byte-identically and keep their shas (99 in-range commits and the six
+signed base commits prove it), so the only sha churn is the six re-authored commits and
+their descendants. Input facts confirmed: 663 commits / 49 merges / 194 first-parent;
+census 656 canonical + 4 `maintainer@users.noreply` + 2 `james@users.noreply` +
+1 `Julio C. Rocha <dev@rocha.red>`; base history carries no `maintainer@`/`james@`
+identity, so an in-range-only rewrite is sufficient.
+
+**Result.** New tip `8115213e6fe7422f1e844a127f42ccd85d52bb92` (branch
+`release/v0.7.0` in `scratch/clone-d1144`), 564 of 663 shas changed (single root cause
+`e297d8eb`, 6 commits into the range → cascade). Six mappings: `e297d8eb→48a28c7c`,
+`d3fefd4a→3b1f5f58`, `ebb579a4→c8b8523f`, `e0a2d4b9→df79bb43`,
+`b67ab26e→88448d75`, `850ec9a0→6d63d3e4`; author **and** committer both canonical,
+author/committer dates, messages, trees and parent relationships preserved per commit.
+`84d8ed43` "Implement macOS (Intel) support" carried exactly as-is (decision 3A) — same
+sha, same `Julio C. Rocha <dev@rocha.red>` identity, same `Thu Sep 17 00:35:30 2026
+-0700` date, patch-id `a7571d92…` identical.
+
+**Gates (all seven pass; commands + output in `scratch/out/d1144-rehearsal/GATES.txt`).**
+G1 `af8bb0b9^{tree}` == new tip's tree (`6c43cf5c…`) and `git diff --stat` empty.
+G2 `merge-base --is-ancestor 5b86a9bb <newtip>` OK and `v0.6.0^{commit}` still
+`5b86a9bb…` (tag object `547738ca` untouched). G3 range census = 662 canonical +
+1 Julio (authors), 663 canonical (committers). G4 663/49/194 both sides and the
+patch-id multiset of every non-merge commit in the range is identical old vs new.
+G5 `%ae %ce` over the range yields only the canonical noreply plus `dev@rocha.red`.
+G6 second clone + second run reproduces `8115213e…` exactly (deterministic, idempotent
+per fresh clone). G7 script contains no absolute local paths or identities, the clone
+has no push-capable remote, zero pushes performed, no ref/tag created in the source
+repo. Label check: last used label was `D1143`, so `D1144` was free — no shift.
+`docs/dev/findings-index.csv` was **not** edited (outside this lane's file list);
+regenerate with `tools_pc/gen_findings_index.py`.
+
+**Trap 1 — `git fast-export` silently drops `gpgsig`.** The line contains six signed
+commits (`fda76b69`, `56b574cb`, `39d4f8d0`, `8e4c3cfc`, `b2d5551e`, `99bc2a3a`;
+committer `GitHub <noreply@github.com>`, `%G?` = `E`), **all below `v0.6.0`**. Running
+filter-repo over the whole `main` history stripped `99bc2a3a`'s signature, which made
+that commit the root cause of a 1084-commit rewrite and moved `v0.6.0` from
+`5b86a9bb` to `cd9de236` — a silent violation of "never rewrite the base". The commit
+map looks benign; the only tells are `.git/filter-repo/first-changed-commits` plus a
+byte diff of the commit object. Diagnostic to keep: after any filter-repo run, check
+`first-changed-commits` (should be exactly the commits intended for surgery) and
+`git merge-base --is-ancestor <public tag commit> <newtip>`. Range-limited `--refs` is
+the fix; a full-history run cannot preserve signatures at all.
+
+**Trap 2 — `--use-mailmap` on this repo's `.mailmap` is a silent no-op.** The file uses
+the `=` form. filter-repo's `MailmapInfo` regex makes the bad-side name `= maintainer`,
+so `translate(b'maintainer', b'maintainer@users.noreply.github.com')` returns the input
+unchanged (verified by importing `git_filter_repo.MailmapInfo` directly). Git's own
+mailmap engine on the same machine ignores `=`-form entries too (`git check-mailmap
+--mailmap-file`: `=` form → no mapping; plain two-identity form and email-only form →
+mapped), which is why `git shortlog -sne` still lists `maintainer@`/`james@`/
+`[personal email]` despite the file. So a hygiene rebuild must pass a normalized
+copy of the mailmap (plain `Proper <proper@e> Bad <bad@e>`, generated from the tip blob
+by the script) rather than `--use-mailmap`. Whether to reformat `.mailmap` itself is an
+open lead decision (the file was out of this lane's scope, left untouched).
+
+**Standing caveat.** GitHub ignores `.mailmap` and computes contributor attribution from its own email→account linkage, so `.mailmap` only cleans local reads and Forgejo — the
+identity gate (`git shortlog -sne <range>` plus the `%cn <%ce>` committer census, run
+against the pushed tip) is the **only** protection for the public graph, and it must be
+re-run after promotion, alongside the rule-8 `git shortlog -sne origin/main..HEAD` gate.
+Two consequences this lane did not silently fix: (a) the public base below `v0.6.0`
+still carries `kholdfuzion@gmail.com`, `travisdolen@gmail.com`, `dan@getsona.com` and
+three `[personal email]` commits — unrewritable without moving a published tag;
+(b) several in-range commit *messages* quote the six old shas (`e0a2d4b9` appears three
+times) and are carried verbatim by design (`--preserve-commit-hashes`), so those
+references dangle once the rebuilt line is promoted — a follow-up docs/notes pass, not a
+rewrite. Promotion checklist (backup ref `backup/main-pre-rebuild-2026-10-24`, fetch
+`release/v0.7.0` out of the rehearsal clone, Forgejo-only ref move, GitHub
+`release/`-branch-only, re-run the gates) is in
+`scratch/out/d1144-rehearsal/REPORT.md`. Confidence: high — all seven gates pass twice,
+from independent clones. §A1-adjacent (identity/authorship hygiene, no game code).
+
+**Lead addendum (same day) — re-verified, and Trap 2 fixed.** The lane's script was
+re-run from a third clone by the lead and reproduced the same tip
+`8115213e6fe7422f1e844a127f42ccd85d52bb92` with G1 (tree `6c43cf5c…` identical, diff
+empty), G2 (`v0.6.0^{commit}` still `5b86a9bb`, its tree unchanged), G3 (authors 662
+canonical + `Julio C. Rocha <dev@rocha.red>`; committers 663 canonical), G4 (663 / 49
+merges / 194 first-parent on both sides, patch-id multiset identical), G5 (exactly two
+author/committer email pairs in the range) and G7 (clone has no push-capable remote, no
+absolute local paths in the script text). **Trap 2 is resolved:** `.mailmap` is
+reformatted to git's canonical `<good name> <good email> <bad email>` form with the bad
+side email-only, and `git check-mailmap` now maps `maintainer@`/`james@` — so
+`git shortlog -sne 5b86a9bb..af8bb0b9` on the *unrebuilt* dev line already reads 662
+canonical + 1 Julio with no stray identities and no `[personal email]`. No mapping
+is added for `dev@rocha.red`: a contributor's identity stays theirs (maintainer decision).
+Because the mailmap fix is itself a commit, the release line is **re-issued from the
+post-fix tip** before the cut — the shas above are the rehearsal's, not the cut's.
+Landed with the same decision: `tools_pc/release_gate.sh` now runs the Deck row as the
+**structural** tier by default, `GE_DECK_PIXEL_TIER=1` opts the pixel tier back in for
+diagnosis only (the D1142/D1143 disposition).
