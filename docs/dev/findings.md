@@ -28399,3 +28399,53 @@ preflight `command -v git` and say what the resulting artifact's `--version` wil
 sha and not `unknown` — cheap, and it is exactly the check that caught this. Confidence: **high** —
 both halves reproduced directly (stamp-less build restored to a stamped build on the same machine,
 same source, differing only by PATH).
+
+## D1151: a Windows sweep and a single-level run at the same exe disagree by 20x on `dam` — the sweep's 10 REGRESSION rows are unreconciled, and `verify.sh sweep <subset>` silently accepts a malformed subset — OPEN 2026-10-24 (no verdict; nothing concluded about the 10 levels)
+
+**What was measured, in order.** All at tip `5add1762`, exe `build-pc/ge007.x86_64.exe`
+md5 `25f77118877ec92f6a758507535bac9e`, stamp `5add1762 (larkspur)`, `-j 1` (which is `verify.sh`'s
+default, `JOBS=1`):
+
+1. `verify.sh sweep --platform win` (full 21 levels): **11 PASS / 10 REGRESSION** —
+   `dam` 7.681 % (worst_cell 16.87), `bunker1` 1.154 %, `frigate` 21.000 % @ `frame_001000`,
+   `statue` 4.326 %, `archives` 12.166 %, `streets` 1.687 %, `depot` 6.738 %, `jungle` 4.924 %,
+   `cradle` 11.584 %, `egypt` 1.177 %. Recorded in `scratch/out/rc-reissue-gates/win/win-sweep.txt`.
+2. Standing-rule confirmation reruns, one level at a time, same exe: **`dam` → PASS,
+   worst_cell 0.781**, and `frigate` → REGRESSION but at a **different stem and 20x smaller**
+   (`frame_001400`, 1.057 % vs a 1.0 % limit, worst_cell 2.13).
+3. A subset re-run of the 10 flagged levels: `worst_cell` **134-192 uniformly**, no per-pixel line.
+
+**Reading 3 first: that run is not evidence, it is my own usage error.** `verify.sh sweep [subset]`
+parses the subset with `read -ra entries <<< "$subset"` and then uses each entry exactly like an
+element of `LEVELS`, whose elements are **`name:num`** pairs (`"dam:33" "bunker1:09" …`). I passed
+bare level names. The tool did not reject them — it ran *something* and produced a uniform,
+catastrophic `worst_cell` of ~150 on all ten, which is the signature of comparing captures of one
+scene against the goldens of another. **Tell: a subset sweep where every level fails with a large,
+suspiciously uniform `worst_cell` is a malformed subset, not ten regressions.** Spell subsets as
+`"dam:33 bunker1:09 …"` (or via `SWEEP_LEVELS`), and check the level numbers are present before
+believing the verdict.
+
+**The open discrepancy (1 vs 2).** `dam` fails the sweep at 7.681 % and passes a single-level run at
+0.781 % **with `-j 1` on both**, which rules out the usual D966 parallel-pacing explanation. Candidate
+mechanisms, none yet tested: (a) per-run isolation differences between sweep and single mode (the
+`<repo>/data` ini/eep pin was replaced by per-run isolation; the sweep builds 21 isolated dirs, a
+single run may reuse a different staging path); (b) the save state a level starts from — measured
+today: `build-pc/data/ge007.eep` is md5 `c2428331…` (dated 2026-10-09) while the canonical golden save
+`tools_pc/golden/ge007.eep` is `4b30674d…`, and `levelbench.sh`/`settings_cycle.sh` runs with `--dir
+build-pc` rewrite `build-pc/data/ge007.ini` (mtime moved to today 17:50) — so tool runs and gate runs
+are not starting from the same state, and a level whose golden was captured from a specific unlock/
+settings state will drift if the run starts from another; (c) genuine per-stem sensitivity (the
+D522/D583 class) on the 1000-stem levels, consistent with `frigate` flipping which stem fails between
+two runs. **No claim is made here that any level regressed.** The rows are unreconciled, and by the
+standing rule the sweep is not evidence until a single-level rerun reproduces it — which for `dam` it
+did not.
+
+**Next-session protocol for this, in order.** (1) `verify.sh sweep --platform win` again at `-j 1` on a
+quiet box, named log (`branch`, tip sha, exe md5, date). (2) Reproduce every REGRESSION with a single
+level run, and treat any single-level PASS as "the sweep row is not a verdict". (3) Check what save and
+ini each mode actually starts from, and make them the canonical pair (`tools_pc/golden/ge007.eep` +
+the defaults-only 640×480 ini) in *both* modes before comparing anything to a golden. (4) Only then
+decide whether any of the 10 is a real change. Until (1)-(3) are done, **no v0.7.0 pixel claim may be
+made for Windows**, and the Deck re-baseline must not be justified against these numbers. Confidence:
+**high** on the measurement record and on the malformed-subset explanation; **none** on the cause of
+the sweep/single divergence — it is unreconciled by design.
