@@ -172,7 +172,7 @@ name_for_num() {   # verify.sh's level numbers -> golden directory names
 
 gate_mac() {
     local h=${HOST:-${GE_MAC_HOST:-}} dir=${GE_MAC_DIR:-} exe=${GE_MAC_EXE:-ge007} l name v bad=0 badl=
-    local macwd=gatewd romid=${GE_MAC_ROMID:-ntsc-final} fps absdir dump exp got
+    local macwd=gatewd gw romid=${GE_MAC_ROMID:-ntsc-final} fps absdir dump exp got
     if [ -z "$h" ] || [ -z "$dir" ]; then
         row mac "all checks" SKIPPED "no host (arg/GE_MAC_HOST) or GE_MAC_DIR"; return
     fi
@@ -200,7 +200,19 @@ gate_mac() {
         # that reports last week's frame count (§D95 tell 2), and a stale crash log
         # in it reads as a crash that never happened.
         # shellcheck disable=SC2086
-        run ssh $SSHO "$h" "cd '$dir' && rm -rf gate-$l && bash levelbench.sh --dir $macwd --exe '$absdir/$exe' --secs $SECS --script 'raw:$FIRE' --dump '$dump' --out gate-$l $l >/dev/null 2>&1; cat gate-$l/summary.txt; echo \"frames=\$(ls gate-$l/ppm/*.ppm 2>/dev/null | wc -l)\"; rm -rf gate-$l" \
+        # --out must be ABSOLUTE here: levelbench.sh cds into --dir ($macwd) before it
+        # mkdir -p "$OUT", so a relative --out lands in $dir/$macwd/gate-$l while this
+        # harness reads $dir/gate-$l -> every row judged "no summary" although every run
+        # is healthy (D1148; the D968 family - a relative path consumed by a tool that
+        # changes directory first). Frame count uses find, not an ls glob: the remote
+        # default shell is zsh, which errors on a non-matching glob instead of yielding
+        # an empty list. A missing summary now names itself as a harness bug.
+        gw="$absdir/gate-$l"
+        # The same pinned ini as the staging line above, re-written per level:
+        # configSave rewrites the whole file on every clean exit, so a once-pinned
+        # ini is really only pinned for level 1 (D529/D966 family, §D95).
+        # shellcheck disable=SC2086
+        run ssh $SSHO "$h" "cd '$dir' && rm -rf '$gw' && printf '[Window]\nWidth = 640\nHeight = 480\n[Video]\nDeckPresetApplied = 1\nFpsCap = $fps\n' > '$macwd/data/ge007.ini' && bash levelbench.sh --dir $macwd --exe '$absdir/$exe' --secs $SECS --script 'raw:$FIRE' --dump '$dump' --out '$gw' $l >/dev/null 2>&1; if [ -f '$gw/summary.txt' ]; then cat '$gw/summary.txt'; else echo 'HARNESS ERROR: no summary.txt at $gw (staging path bug, not a game failure)'; fi; echo \"frames=\$(find '$gw/ppm' -name '*.ppm' 2>/dev/null | wc -l)\"; rm -rf '$gw'" \
             > "$OUT/mac-$l.txt" 2>&1
         [ $DRY = 1 ] && continue
         v=$(judge_summary "$OUT/mac-$l.txt")
@@ -213,7 +225,11 @@ gate_mac() {
         [ "$v" = PASS ] || { bad=$((bad + 1)); badl="$badl $l(${v#FAIL:})"; }
     done
     # shellcheck disable=SC2086
-    run ssh $SSHO "$h" "cd '$dir' && rm -rf levelbench.sh gate-* $macwd ppm ge007.crash.log"
+    # zsh aborts the WHOLE command on a non-matching glob ("no matches found"), so a
+    # `rm -rf gate-*` cleanup silently does nothing when no gate-* dir exists - leaving
+    # the previous sweep's capture dirs behind to be mistaken for this run's (D1148).
+    # find-based removal has no glob to fail on.
+    run ssh $SSHO "$h" "cd '$dir' && rm -rf levelbench.sh $macwd ppm ge007.crash.log; find . -maxdepth 1 -name 'gate-*' -exec rm -rf {} +"
     if [ $bad = 0 ]; then row mac "21-level crash-free + fire smoke + expected frame count" PASS "fresh dirs, verify.sh-pinned ini, quit-line tell (§D95)"
     else row mac "21-level crash-free + fire smoke + expected frame count" FAIL "$bad bad:$badl"; fi
     row mac "pixel compare" SKIPPED "no mac goldens exist (capturing a set is a maintainer decision)"

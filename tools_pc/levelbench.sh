@@ -153,6 +153,11 @@ if [ -n "$DUMP" ]; then
 fi
 
 L="$OUT/ge007.log"; [ -f "$L" ] || L="$OUT/stdout.txt"
+# D1148: the game's log FILE can lag its own stdout. On macOS the closing INFO
+# block ("video: quit requested (GE_QUITFRAME)", "video: exiting") is in stdout but
+# absent from data/ge007.log, so judging the quit tell from the log alone reports a
+# clean quit as a hang. Judge and grep the union: the game's own line is the tell.
+EV="$OUT/evidence.txt"; cat "$L" "$OUT/stdout.txt" > "$EV" 2>/dev/null; L="$EV"
 {
     cat "$OUT/run.txt"
     echo "--- exit: $(grep -m1 -E 'quit requested|video: exiting' "$L" || echo 'no clean quit line')"
