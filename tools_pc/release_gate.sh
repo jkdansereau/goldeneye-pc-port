@@ -220,8 +220,17 @@ gate_mac() {
         # (GE_QUITFRAME)` line (via its 'no clean quit line' marker), NOT a
         # 'frame N rendered' note (those print on the stride, §D95 tell 3). The
         # frame count is checked against the dump window's expectation.
-        exp=$(expect_frames "$dump"); got=$(sed -n 's/^frames=//p' "$OUT/mac-$l.txt" | tail -1)
-        [ "$v" = PASS ] && [ "$got" != "$exp" ] && v="FAIL:frames=$got expected=$exp (window $dump, §D95)"
+        # macOS `wc -l` right-pads its count to 8 columns ("       3") while
+        # expect_frames emits "3", so the string compare mismatched every level even
+        # though every level captured exactly the expected 3 frames (D1148). Normalize
+        # the number, and compare numerically when both sides are numbers.
+        exp=$(expect_frames "$dump"); got=$(sed -n 's/^frames=//p' "$OUT/mac-$l.txt" | tail -1 | tr -d '[:space:]')
+        if [ "$v" = PASS ]; then
+            case "$got$exp" in
+                *[!0-9]*) [ "$got" != "$exp" ] && v="FAIL:frames=$got expected=$exp (window $dump, §D95)";;
+                *) [ "$got" -ne "$exp" ] && v="FAIL:frames=$got expected=$exp (window $dump, §D95)";;
+            esac
+        fi
         [ "$v" = PASS ] || { bad=$((bad + 1)); badl="$badl $l(${v#FAIL:})"; }
     done
     # shellcheck disable=SC2086
@@ -362,7 +371,7 @@ gate_deck_pixel() {
         run ssh $SSHO "$h" "cat ~/lb/$job/summary.txt" > "$OUT/deck-$name.txt" 2>&1
         scp $SSHO -r "$h:$home/lb/$job/ppm" "$OUT/deck-pixel/$name/" >/dev/null 2>&1
         v=$(judge_summary "$OUT/deck-$name.txt")
-        got=$(ls "$OUT/deck-pixel/$name/ppm"/*.ppm 2>/dev/null | wc -l)
+        got=$(ls "$OUT/deck-pixel/$name/ppm"/*.ppm 2>/dev/null | wc -l | tr -d '[:space:]')
         [ "$v" = PASS ] && [ "$got" != "$exp" ] && v="FAIL:frames=$got expected=$exp (window $dump, §D95)"
         if [ "$v" = PASS ]; then
             fd=$(python3 "$ROOT/tools_pc/framediff.py" "$OUT/deck-pixel/$name/ppm" --golden "$ROOT/tools_pc/golden/$name/$gset" 2>&1); frc=$?
