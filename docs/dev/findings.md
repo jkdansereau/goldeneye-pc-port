@@ -1030,6 +1030,7 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D1136 | **the Deck pixel gate gets its tooling — `verify.sh --exe PATH`/`--no-build` gates a prebuilt binary on a box with no compiler, `capture_p7.sh -p deck-gamemode` captures the D283 preset (`GE_FAKE_DECK=1`, 1280x800 fullscreen) into `scratch/` unless an explicit `--write-baseline` is given AND that set is empty, and `release_gate.sh`'s deck pixel row is QUEUED through deckrunner rather than ssh-launched, while the mac row absorbs the §D95 hygiene** - `verify.sh`: skips the build-dir check and `cmake --build`, keeps the `--platform`/`--region` validation and the D1129 ROMID guard (no `CMakeCache` -> romid from `GE_ROMID`, a contradiction with `--region` still exits 2), adds a fail-closed artifact guard (Windows `.exe` under `--platform linux|deck` is an error), stages the identical work dir / pinned ini / canonical eep / windows, and stamps `exe=` + `md5=` on the banner, every verdict line and the `--json` object; `--exe /nonexistent` exits 2 before mode dispatch. `capture_p7.sh`: preset-pinned ini (`[Window] 1280x800` + `[Video] Fullscreen = 1`, `DeckPresetApplied = 1`, `FpsCap` = sim rate), default output `scratch/capture-p7/deck-gamemode/<level>/` (fresh dir per level), `--write-baseline` required to touch `tools_pc/golden/<lvl>/deck-gamemode/` and refused (before launching) if it already holds frames; getopts replaced by a while/case loop with the same short flags, so existing modes are byte-identical. `release_gate.sh`: preflights `pgrep -af deckrunner.sh` (no runner -> SKIPPED with that reason, never an ssh-launched fallback), stages a Deck work dir holding the verify.sh-shaped ini + canonical eep + cart/sidecars + the bundled prebuilt exe and its sibling `*.so*` (`RUNPATH=$ORIGIN`, §D94), queues one levelbench job per level spelling the golden recipe (`--dump` window, `--script raw:20:START` / `raw:1:SNONE`, pinned `GE_RSEED`, `GE_FAKE_DECK=0`, `GE_INPUTSCRIPT_MS=0`), waits for every `~/lb/<job>.finished`, pulls `ppm/` back, then judges quit-line + `EXPECT_FRAMES = (end-start)/stride + 1` + framediff structural and `--exact --tol 2 --tol-pct` at the per-level limits; env `GE_DECK_EXE`/`GE_DECK_GAME`/`GE_DECK_GATE_DIR`/`GE_DECK_ROMID`/`GE_DECK_GOLDEN_SET`/`GE_DECK_SKIP_PIXEL`, every unmet precondition a named SKIPPED row, `--dry-run` launches nothing. `gate_mac` now stages a `gatewd/` with the same pinned ini + canonical eep, `rm -rf`s the per-level out dir before each run, checks the window's frame expectation, judges completion from the `quit requested (GE_QUITFRAME)` line, and prints a branch/tip-sha/date header + remote exe md5. Selftest caught a real guard bug: `baseline_guard` ended with `echo` and so returned 0 — the refusal permitted the write it printed (§D96 tell 4). **Nothing measured:** no capture taken, no pixel verdict, the `deck` goldens are still the 2026-10-06 640x480 set, and no `deck-gamemode` set exists. §D96 | **LANDED 2026-10-23** (tooling + docs only; static verification only, no Deck/mac run by this lane. Owed: the lead runs the Deck pixel gate + any `deck-gamemode` capture (baselining is a maintainer decision); blended-path goldens still open) |
 | D1137 | **the Deck pixel gate runs for real for the first time: 20/21 levels capture, every one passes structurally, 17 flag 1.4–4.9 % against the stale 2026-10-06 `deck` goldens, Archives flags 18–23 % in a different class, and a shared gate work dir silently contaminates a runner sweep** - first sweep used one shared `--dir` for 21 jobs: a clean exit rewrites `data/ge007.ini` (258 default lines) so jobs 2+ ran unpinned, and a watchdog-killed run kept writing frames the next job adopted (8/21 zero-frame, one 5-frame set for a 3-frame window); `gate_deck_pixel` now stages `<wd>/_seed/data` and copies it per level (`<wd>/<name>/data`), seed never run, `rm -rf <wd>` after. Clean sweep (jobs 230–250, runner-queued, pinned 640x480 + `DeckPresetApplied = 1` + `FpsCap = 60`, `GE_FAKE_DECK = 0`, Deck exe md5 `e1145b77` from `dde87ea4`, code-identical to tip): 20/21 got the window's 3 frames with `exit=0` + clean quit; framediff structural PASS everywhere; per-pixel at the shipped limits OK `surface2`/`bunker2`/`cuba`(structural-only), 1.42–1.98 % `statue`/`caverns`/`train`/`control`/`facility`/`runway`/`depot`/`egypt`, 2.15–4.89 % `bunker1`/`frigate`/`cradle`/`dam`/`surface1`/`silo`/`streets`/`jungle`, outlier **Archives 21.6 %** (18–23 % across three runs incl. MSAA 0 — animation-phase class, not MSAA, structural PASS). Two zero-frame signatures, both Deck-side: `dump_bound_fbo: glReadPixels err 0x506 (640x480)` (`GL_INVALID_FRAMEBUFFER_OPERATION` on the default FB, `gfx_opengl.cpp:1386`) and a stall after `D974 focus change: present pacing re-measured` that never reaches the dump window (`aztec`, three jobs) §D97 | **LANDED 2026-10-23** (harness fix in `release_gate.sh`; measurement by the lead, no game/port code changed. Open: the Deck golden decision — re-baseline from the Deck or gate structural-only for v0.7.0 — the 0x506 readback state, the focus-change stall, and the Archives drift class) |
 | D1138 | **the arm64 macOS mod path runs clean at the tag-tip-identical binary, and the probe shows our local mod fixtures never touch the writes D971 converted** - mac `<mac>` arm64 macOS 15.6.1, `build-mac/ge007.aarch64` md5 `aca02769955830db9ccba44253f8e7e2` built 2026-10-23 from `dde87ea4` (code-identical to tip); `-level_34` with no mod, `--mod d971cfg` (`modprepare.py --config-only` over `tools_pc/mods-example/modconfig.txt`) and `--mod d971rom` (a `--rom` import of the base cart): all `rc=0`, `quit requested (GE_QUITFRAME)`, clean teardown, no crash; `portAddr: window base=0x100000000000 image=0x10423c000` + all four in-window guards PASS; mod applied on the shifted window (`stamp ok`, `modconfig applied (1 weapon, 1 ammo)`, `mod ROM at 0x110BF70A (+ sidecars 0x0)` = cart-space address in force); GL3.0 refused -> GL4.1core (D952 note); Windows control identical. Coverage gap: every local fixture reports `packed 0 bytes from 0 files … 0 sidecar rows`, so `rommodLoadExtension` (`rommod.c:2079`) writes nothing — the band `memset`/`memcpy` needs `s_texReserve`, the mod-ROM copy needs `s_romSize`, the sidecar copies need rows; a tail-byte patch (`0xBFFFFC`) gave `0 raw rows … 706 unchanged`, so the ROM tail belongs to no tracked file and there is no inert byte to patch | **OPEN 2026-10-23** (macOS gate = crash + mod-load verified only; D971 remains code-verified, not write-verified. Owed: a `tools_pc/` synthetic fixture carrying >= 1 raw row and >= 1 sidecar row, verified on Windows first then on arm64) |
+| D1139 | **the capture readback gets error attribution, a state report and a measured fallback: the window->FBO copy is byte-identical to the window read, a second MSAA resolve is not** - `port/fast3d/gfx_opengl.cpp` dumped the default framebuffer with an undrained error queue, so `dump_bound_fbo: glReadPixels err 0x506` (D1137) could have been reporting somebody else's failure, and named no state; 0x506 is also this file's own code for an incomplete multisample renderbuffer. Now: drain-then-read per attempt, a state line on failure (`glCheckFramebufferStatus` on the read binding, `GL_SAMPLES`, `GL_DOUBLEBUFFER`, viewport vs requested size, the recorded composited source, GL version + `GL_RENDERER`, capped 5/session), source bookkeeping from `resolve_msaa_color_buffer` / `copy_framebuffer` / D578 `interp_show` (`s_comp_fbo/_w/_h/_msaa/_scaled`, unscaled same-size only), fallback order other read buffers -> **window->capture-FBO blit** -> composited game FBO (a multisample FBO cannot be read by `glReadPixels`, so it is re-resolved first), and a failed read now writes no file instead of a garbage frame; `GE_PCDUMP_SRC=back|front|none|windowfbo|gamefb`, `GE_PCDUMP_AB=1` for a same-frame source A/B (a two-run A/B measures §D80 run families, not the mechanism). Measured (ntsc faithful exe `f25eb93ee36b9ab47bff30ba48b2aad9`, Dam 640x480 pinned ini, MSAA 2 = shipped default, frames 1500/1600/1700, 921 600 B each): window `GL_BACK` vs window->capture-FBO copy **identical (0/921 600)** on all three frames; window vs re-resolved game FBO 14 581 / 14 454 / 14 567 bytes differ, maxchan 56/54/56 (1.57 %, all at geometric edges) -> last resort, never gate-grade, and `capture: readback source = ...` names the writer. Gates: dam PASS `worst_cell=0.40125` (baseline family) with the window read as primary AND with `GE_PCDUMP_SRC=windowfbo`; 3-region `-fsyntax-only` rc 0; build 302/302, 0 `error:`; faithful net-symbol count 0; 60 s `-level_09` staged soak `rc=0`, clean `GE_QUITFRAME` quit, 0 `[ERROR]`, no `crash.log`. Tooling: `verify.sh --keep-caps DIR` retains each level's `ppm/` + `run.log` (the gate deleted them, so any question about the frames themselves needed a re-run). Same batch: legal hygiene L5 - `bundle-linux.sh` and `scripts/package-macos.sh` now ship `port/src/LICENSE.dab.txt` as `licenses/LICENSE-dab-MIT.txt`, which `NOTICE:36` already claimed | **LANDED 2026-10-24, measured on Windows** (the Deck's 0x506 is still unnamed: the new `dump_bound_fbo: state ...` line has never run on the Deck (box unreachable); `aztec`'s post-`D974` stall untouched; a Deck golden re-baselined through the window->FBO path stays comparable, one through the game-FB path does not and must say so in `tools_pc/golden/README.md`) |
 Phase 2 replaced the Phase-1 demo loop with the real `mainproc()` on real OS
 threads, compiled GE's real `src/sched.c`, and brought in PD's fast3d software
 RSP (`port/fast3d/`). The boot path now runs: ROM map → DRAM reserve → video
@@ -27423,3 +27424,84 @@ inert gameplay-wise), verified on Windows first — the rommod report must say `
 `raw rows >= 1`, `sidecar rows >= 1` — then run on arm64 macOS. Until then D971 is **code-verified
 + arm64 load-verified**, not write-verified, and the release notes must say the macOS gate ran
 crash + mod-load only. §D95, §D97.
+
+## D1139: the capture readback gets error attribution, a state report and a measured fallback — the window->FBO copy is byte-identical to the window read, a second MSAA resolve is not — LANDED 2026-10-24, MEASURED on Windows (the Deck-side sighting is still owed)
+
+**Why this is a finding at all.** D1137 §3 left two Deck capture failures unnamed, and the log line we
+had could not have named them: `dump_bound_fbo: glReadPixels err 0x506`. `port/fast3d/gfx_opengl.cpp`
+called `glGetError()` **without draining the queue first**, so an error raised by any earlier GL call
+is reported as this `glReadPixels`' failure — a log line that can blame the wrong function. It also
+named no state, so "which framebuffer was unreadable, and why" was unanswerable from any log we have,
+and 0x506 (`GL_INVALID_FRAMEBUFFER_OPERATION`) is already used in this same file for a *different*
+condition (the `GL_MAX_SAMPLES` clamp comment: an incomplete multisample renderbuffer). A gate whose
+failure line is ambiguous is a gate that cannot be closed.
+
+**What landed** (`port/fast3d/gfx_opengl.cpp`, capture path only — `GE_PCDUMP` / the F12 shot; nothing
+here runs in a normal frame):
+1. **Drain-then-read** per attempt (`gfx_opengl_read_attempt`): every read starts with
+   `while (glGetError()) {}`, so a reported error belongs to the call that made it.
+2. **State line on failure** (`dump_bound_fbo: state …`): `glCheckFramebufferStatus(GL_READ_FRAMEBUFFER)`,
+   `GL_SAMPLES`, `GL_DOUBLEBUFFER`, the current viewport vs the requested capture size, the recorded
+   composited source (its GL FBO name, size, sample count, whether it was scaled), GL version and
+   `GL_RENDERER`. Capped at 5 lines per session so a failing sweep cannot flood its own log.
+3. **Source bookkeeping**: `resolve_msaa_color_buffer`, `copy_framebuffer` and the D578
+   `interp_show` present each record what the *window* was last filled from
+   (`s_comp_fbo / s_comp_w / s_comp_h / s_comp_msaa / s_comp_scaled`). Only an unscaled, same-size
+   blit counts as usable — a canvas-sized FBO is not a substitute for a window read.
+4. **Fallback order** after the window read fails: the other read buffers (`GL_BACK` → `GL_FRONT_LEFT`
+   → `GL_NONE`), then **window → private capture FBO blit, read that**, then the **composited game FBO**
+   (a multisample source cannot be read by `glReadPixels` at all, so it is resolved into the capture
+   FBO first). A read that produces nothing now returns false — no file — instead of writing a garbage
+   frame that a gate would count as captured.
+5. **Knobs**: `GE_PCDUMP_SRC=back|front|none|windowfbo|gamefb` forces one source (for a forced-path
+   gate run), and `GE_PCDUMP_AB=1` reads the *other* sources **in the same frame** and prints the
+   byte-level difference. The AB knob exists because of §D80: two runs of a scripted level can fall in
+   different run families, so a two-run A/B measures the family, not the mechanism.
+6. **Attribution in the log**: any capture not produced by the window back buffer prints
+   `capture: readback source = <src> (window back buffer not used)`, so a golden captured through a
+   fallback is identifiable afterwards.
+
+**Measured on Windows** (faithful ntsc build at the tip, `build-pc/ge007.x86_64.exe` md5
+`f25eb93ee36b9ab47bff30ba48b2aad9`, 302/302 targets, 0 `error:`; Dam, 640×480 pinned ini, MSAA 2 =
+the shipped default, `GE_PCDUMP_AB=1`, frames 1500/1600/1700, 921 600 bytes each):
+
+| comparison (same frame) | frame 1500 | frame 1600 | frame 1700 |
+|---|---|---|---|
+| window `GL_BACK` read vs **window→capture-FBO blit** | **identical** (0/921 600) | identical | identical |
+| window `GL_BACK` read vs **game-FB source (re-resolved)** | 14 581 bytes differ, maxchan 56 | 14 454, maxchan 54 | 14 567, maxchan 56 |
+
+Reading: the **window→FBO copy is an exact substitute** for the window read — same pixels, different
+GL entry point, so a driver that refuses `ReadPixels` on the default framebuffer may still allow the
+blit (Mesa restricts the two separately). The **game-FB source is approximate**: a second MSAA resolve
+does not land on the same samples as the composite resolve the port already did — 1.57 % of bytes
+differ, up to 56 in one channel, at the geometric edges MSAA exists to smooth. It is therefore a
+last resort that still yields a *picture*, never a gate-grade substitute, and the log says which one
+wrote the file. Gates on the new binary: Dam `verify.sh` **PASS `worst_cell=0.40125`** (the baseline
+family, §D80 rule 1) with the window read as primary, and the **same value** with
+`GE_PCDUMP_SRC=windowfbo` — the fallback path captures gate-identical frames. 3-region
+`-fsyntax-only` rc 0 for the touched file; faithful exe net-symbol count 0 (`netcoop`/`GE_NETCOOP`).
+60 s `-level_09` staged soak: `rc=0`, `video: quit requested (GE_QUITFRAME)`, clean teardown,
+0 `[ERROR]`, no `crash.log`.
+
+**Tooling landed with it** (`tools_pc/verify.sh`): `--keep-caps DIR` copies each level's `ppm/` +
+`run.log` into `DIR/<level>/` before the gate deletes its temp work dir. The gate has always thrown
+the captures away, which is why every question about *the frames themselves* — a REGRESSION to look
+at, a level that captured nothing, a source A/B — has had to be re-run to get them back.
+
+**What this does NOT settle.** (1) The Deck's 0x506 is still **unnamed**: the new state line has never
+run on the Deck (the box was unreachable this session), so we do not yet know whether the read failed
+because the default framebuffer was incomplete (focus/mode change), because the driver offers no
+`GL_BACK` read buffer, or because the error belonged to an earlier call. The next Deck run of
+`tools_pc/release_gate.sh deck` answers it: look for `dump_bound_fbo: state …` and for whether a
+fallback printed `capture: readback source = …`. (2) `aztec`'s post-`D974 focus change` stall is
+untouched — it is a present-pacing/sim-progress question, not a readback question. (3) The consequence
+for the **Deck golden decision** is now concrete: if the Deck recovers through the window→FBO path, a
+re-baselined Deck set is comparable with the existing ones; if it only recovers through the game-FB
+path, the re-baseline is 1.57 % MSAA-edge-different from a window capture and the golden set must say
+so in `tools_pc/golden/README.md`. §D80, §D97, §D98.
+
+**Same batch (legal hygiene, L5 from the v0.7.0 legal review re-run):** `NOTICE:36` states the vendored
+Dab MIT text `port/src/LICENSE.dab.txt` "travels in each download's licenses/ folder", but only
+`tools_pc/bundle-win.sh` copied it. `tools_pc/bundle-linux.sh` and `scripts/package-macos.sh` now copy
+it as `licenses/LICENSE-dab-MIT.txt`, so the claim is true in every artifact. No license text or claim
+changed; the artifacts were brought in line with the claim already published.

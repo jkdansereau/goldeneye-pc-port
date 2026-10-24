@@ -1383,18 +1383,248 @@ extern "C" bool gfx_opengl_pcdump_enabled(void) {
     return cached != 0;
 }
 
+/* D1139: readback source control for the capture path (dev tool only: GE_PCDUMP
+ * and the F12 shot; nothing here runs in a normal frame).
+ *
+ * Why: the Deck pixel gate (D1137) produced `dump_bound_fbo: glReadPixels err
+ * 0x506` (GL_INVALID_FRAMEBUFFER_OPERATION) with frames rendering and no file
+ * written, and the log line could not distinguish the two candidate causes.
+ * The old code (a) never cleared the error queue, so an error left by an
+ * earlier call was reported as this ReadPixels' failure, and (b) named no
+ * state, so "which framebuffer was unreadable, and why" was unanswerable from
+ * any log we have. 0x506 is also the code this file already documents for an
+ * incomplete multisample renderbuffer (see the GL_MAX_SAMPLES clamp above), so
+ * the code alone does not identify a cause.
+ *
+ * What this adds: drain-then-read so an error is attributed to the call that
+ * made it; a state line on failure (read-FBO status, sample count,
+ * double-buffering, viewport vs the requested size, renderer); an ordered
+ * fallback across the read buffers the driver may actually provide, and
+ * finally the FBO the window was last filled *from* (recorded by the MSAA
+ * resolve, the fb copy and the D578 present slot), which holds the same frame
+ * at the same size whenever the game is rendered at window size. Only an
+ * unscaled same-size blit is recorded as usable. GE_PCDUMP_SRC forces one
+ * source for an A/B:
+ *   back (default) | front | none | windowfbo | gamefb
+ * The fallback is used only at matching geometry, and the source that produced
+ * the file is named in the log so a capture is attributable. */
+static GLuint s_comp_fbo = 0;    /* GL name of the FBO the window was last filled from */
+static uint32_t s_comp_w = 0, s_comp_h = 0;   /* its attachment size */
+static int s_comp_msaa = 0;      /* that attachment is multisampled (unreadable directly) */
+static int s_comp_scaled = 0;    /* the blit scaled it, so its pixels are not 1:1 */
+static int s_readStateLogs = 0;  /* cap the state lines: a failing gate must not flood */
+
+static const char* gfx_opengl_dump_src_choice(void) {
+    static int inited = 0;
+    static const char* v = nullptr;
+    if (!inited) {
+        inited = 1;
+        v = getenv("GE_PCDUMP_SRC");
+        if (v && !*v) v = nullptr;
+    }
+    return v ? v : "back";
+}
+
+static void gfx_opengl_log_readback_state(GLuint readFbo, uint32_t width, uint32_t height) {
+    if (s_readStateLogs >= 5) return;
+    s_readStateLogs++;
+    GLenum st = glCheckFramebufferStatus(GL_READ_FRAMEBUFFER);
+    GLint samples = 0, dbl = 0, vp[4] = { 0, 0, 0, 0 };
+    glGetIntegerv(GL_SAMPLES, &samples);
+    glGetIntegerv(GL_DOUBLEBUFFER, &dbl);
+    glGetIntegerv(GL_VIEWPORT, vp);
+    sysLogPrintf(LOG_WARNING,
+                 "dump_bound_fbo: state readFbo=%u status=0x%x samples=%d double=%d "
+                 "viewport=%dx%d+%d+%d wanted=%ux%u compFbo=%u(%ux%u, %d samples%s) gl=%d.%d \"%s\"",
+                 readFbo, (unsigned)st, (int)samples, (int)dbl, (int)vp[2], (int)vp[3],
+                 (int)vp[0], (int)vp[1], width, height, s_comp_fbo, s_comp_w, s_comp_h,
+                 s_comp_msaa, s_comp_scaled ? ", scaled" : "",
+                 GLVersion.major, GLVersion.minor, gl_renderer_str);
+}
+
+/* One attributed read: no stale error can be blamed on this ReadPixels. */
+static bool gfx_opengl_read_attempt(GLuint readFbo, GLenum buf, const char* tag,
+                                    uint32_t width, uint32_t height, uint8_t* pixels) {
+    while (glGetError()) { /* drain */ }
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, readFbo);
+    glReadBuffer(buf);
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    glReadPixels(0, 0, (GLsizei)width, (GLsizei)height, GL_RGB, GL_UNSIGNED_BYTE, pixels);
+    GLenum e = glGetError();
+    if (e) {
+        sysLogPrintf(LOG_WARNING, "dump_bound_fbo: %s err 0x%x (%ux%u)", tag, (unsigned)e, width, height);
+        gfx_opengl_log_readback_state(readFbo, width, height);
+        return false;
+    }
+    return true;
+}
+
+/* A private single-sample RGB8 FBO at the capture size, shared by the
+ * fallback paths. fast3d caches its texture binding, so save/restore it. */
+static GLuint gfx_opengl_capture_fbo(uint32_t width, uint32_t height) {
+    static GLuint fbo = 0, tex = 0;
+    static uint32_t tw = 0, th = 0;
+    if (!gfx_framebuffers_enabled) return 0;
+    if (tw == width && th == height && fbo) return fbo;
+    if (!fbo) { glGenFramebuffers(1, &fbo); glGenTextures(1, &tex); }
+    GLint prevTex = 0;
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &prevTex);
+    glBindTexture(GL_TEXTURE_2D, tex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB8, (GLsizei)width, (GLsizei)height, 0, GL_RGB, GL_UNSIGNED_BYTE, NULL);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
+    glBindTexture(GL_TEXTURE_2D, (GLuint)prevTex);
+    tw = width; th = height;
+    return fbo;
+}
+
+/* Copy the window's back buffer into the capture FBO and read that. Same
+ * pixels as a direct window read when the window is readable at all for a blit
+ * — the point is that Blit and ReadPixels are separately restricted, so a
+ * driver that refuses one may allow the other. */
+static bool gfx_opengl_dump_window_fbo(uint32_t width, uint32_t height, uint8_t* pixels) {
+    GLuint fbo = gfx_opengl_capture_fbo(width, height);
+    if (!fbo) return false;
+    while (glGetError()) { /* drain */ }
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+    glReadBuffer(GL_BACK);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, fbo);
+    glBlitFramebuffer(0, 0, (GLsizei)width, (GLsizei)height, 0, 0, (GLsizei)width, (GLsizei)height,
+                      GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    {
+        GLenum e = glGetError();
+        if (e) {
+            sysLogPrintf(LOG_WARNING, "dump_bound_fbo: window->capture-FBO blit err 0x%x (%ux%u)",
+                         (unsigned)e, width, height);
+            gfx_opengl_log_readback_state(0, width, height);
+        }
+    }
+    bool ok = gfx_opengl_read_attempt(fbo, GL_COLOR_ATTACHMENT0, "read capture FBO (window copy)",
+                                      width, height, pixels);
+    glBindFramebuffer(GL_FRAMEBUFFER, current_framebuffer == 0 ? 0 : framebuffers[current_framebuffer].fbo);
+    return ok;
+}
+
+/* The game-side FBO the current frame was resolved from, if it matches the
+ * capture geometry (a canvas-sized FBO is not a substitute for a window read).
+ * A multisampled source cannot be read by glReadPixels at all, so that case
+ * resolves into the capture FBO first — and a resolve done here is NOT
+ * guaranteed to resolve the same way the composite resolve into the window
+ * does, so this is the approximate last resort, not a gate-grade substitute
+ * (measured on Windows with MSAA 2: 1.6 % of bytes differ, maxchan 56, all at
+ * geometric edges). */
+static bool gfx_opengl_dump_gamefb(uint32_t width, uint32_t height, uint8_t* pixels) {
+    if (!gfx_framebuffers_enabled || s_comp_fbo == 0 || s_comp_scaled) return false;
+    if (s_comp_w != width || s_comp_h != height) return false;
+    if (s_comp_msaa <= 1)
+        return gfx_opengl_read_attempt(s_comp_fbo, GL_COLOR_ATTACHMENT0, "read composited source", width, height, pixels);
+
+    GLuint fbo = gfx_opengl_capture_fbo(width, height);
+    if (!fbo) return false;
+    while (glGetError()) { /* drain */ }
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, s_comp_fbo);
+    glReadBuffer(GL_COLOR_ATTACHMENT0);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, fbo);
+    glBlitFramebuffer(0, 0, (GLsizei)width, (GLsizei)height, 0, 0, (GLsizei)width, (GLsizei)height,
+                      GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    {   /* An MSAA resolve failing here is itself the answer to "is the picture
+         * reaching the window?": report it, do not let it surface later. */
+        GLenum e = glGetError();
+        if (e) {
+            sysLogPrintf(LOG_WARNING, "dump_bound_fbo: MSAA resolve to the capture FBO err 0x%x (%ux%u, src fbo %u, %d samples)",
+                         (unsigned)e, width, height, s_comp_fbo, s_comp_msaa);
+            gfx_opengl_log_readback_state(s_comp_fbo, width, height);
+            return false;
+        }
+    }
+    bool ok = gfx_opengl_read_attempt(fbo, GL_COLOR_ATTACHMENT0, "read capture-resolve FBO (game MSAA)", width, height, pixels);
+    glBindFramebuffer(GL_FRAMEBUFFER, current_framebuffer == 0 ? 0 : framebuffers[current_framebuffer].fbo);
+    return ok;
+}
+
 extern "C" bool gfx_opengl_dump_bound_fbo(uint32_t width, uint32_t height, const char* path) {
     size_t n = (size_t)width * height * 3;
     uint8_t* pixels = (uint8_t*)malloc(n);
     if (!pixels) return false;
+    glFinish();
+    const char* want = gfx_opengl_dump_src_choice();
+    bool ok = false;
+    const char* src = want;
+    if (!strcmp(want, "gamefb")) {
+        ok = gfx_opengl_dump_gamefb(width, height, pixels);
+        if (!ok)
+            sysLogPrintf(LOG_WARNING, "dump_bound_fbo: GE_PCDUMP_SRC=gamefb unavailable (no matching "
+                                      "composited source); no capture written");
+    } else if (!strcmp(want, "windowfbo")) {
+        ok = gfx_opengl_dump_window_fbo(width, height, pixels);
+    } else {
+        /* Wanted buffer first, then the others this driver may provide. */
+        struct Attempt { GLenum buf; const char* name; const char* src; } order[3];
+        int norder = 0;
+        if (!strcmp(want, "none"))          order[norder++] = { GL_NONE,        "read default GL_NONE",        "none" };
+        else if (!strcmp(want, "front"))    order[norder++] = { GL_FRONT_LEFT,  "read default GL_FRONT_LEFT",  "front" };
+        else                                order[norder++] = { GL_BACK,        "read default GL_BACK",        "back" };
+        order[norder++] = { GL_BACK,       "fallback GL_BACK",       "back" };
+        order[norder++] = { GL_FRONT_LEFT, "fallback GL_FRONT_LEFT", "front" };
+        for (int i = 0; i < norder && !ok; i++) {
+            bool dup = false;
+            for (int k = 0; k < i; k++)
+                if (order[k].buf == order[i].buf) dup = true;
+            if (dup) continue;
+            if ((ok = gfx_opengl_read_attempt(0, order[i].buf, order[i].name, width, height, pixels)))
+                src = order[i].src;
+        }
+        if (!ok && (ok = gfx_opengl_dump_window_fbo(width, height, pixels))) src = "windowfbo";
+        if (!ok && (ok = gfx_opengl_dump_gamefb(width, height, pixels))) src = "gamefb";
+    }
+    /* Leave the bindings the way the pre-D1139 code left them (read side bound
+     * to the window, GL_BACK), so no later GL call inherits a different state. */
     glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
     glReadBuffer(GL_BACK);
-    glPixelStorei(GL_PACK_ALIGNMENT, 1);
-    glFinish();
-    glReadPixels(0, 0, (GLsizei)width, (GLsizei)height, GL_RGB, GL_UNSIGNED_BYTE, pixels);
+    if (!ok) {
+        free(pixels);
+        return false;
+    }
+    if (strcmp(src, "back") != 0)
+        sysLogPrintf(LOG_NOTE, "capture: readback source = %s (window back buffer not used)", src);
+    /* GE_PCDUMP_AB=1: read the OTHER source in the same frame and report the
+     * difference. Two runs of a scripted level can land in different run
+     * families (D1124: Dam scripted runs fall into two reproducible families,
+     * byte-identical within one and 95-97% apart across them), so a two-run A/B
+     * measures the family, not the readback. Only a same-frame comparison answers
+     * "does the fallback hold the same picture?" */
     {
-        GLenum e = glGetError();
-        if (e) sysLogPrintf(LOG_WARNING, "dump_bound_fbo: glReadPixels err 0x%x (%ux%u)", (unsigned)e, width, height);
+        static int ab = -1;
+        if (ab < 0) ab = getenv("GE_PCDUMP_AB") != NULL ? 1 : 0;
+        if (ab) {
+            struct Alt { const char* name; bool (*fn)(uint32_t, uint32_t, uint8_t*); } alts[2] = {
+                { "window->FBO copy", gfx_opengl_dump_window_fbo },
+                { "game-FB source",   gfx_opengl_dump_gamefb },
+            };
+            const char* skip = (strcmp(src, "windowfbo") == 0) ? alts[0].name
+                             : (strcmp(src, "gamefb") == 0) ? alts[1].name : "";
+            uint8_t* alt = (uint8_t*)malloc(n);
+            if (!alt) { sysLogPrintf(LOG_NOTE, "capture AB: out of memory, skipped"); }
+            for (int a = 0; a < 2 && alt; a++) {
+                if (strcmp(skip, alts[a].name) == 0) continue;   /* that IS the primary */
+                if (!alts[a].fn(width, height, alt)) {
+                    sysLogPrintf(LOG_NOTE, "capture AB: %s vs %s -> alternate source unavailable",
+                                 src, alts[a].name);
+                    continue;
+                }
+                size_t diff = 0; unsigned maxd = 0;
+                for (size_t i = 0; i < n; i++) {
+                    unsigned d = pixels[i] > alt[i] ? (unsigned)(pixels[i] - alt[i]) : (unsigned)(alt[i] - pixels[i]);
+                    if (d) diff++;
+                    if (d > maxd) maxd = d;
+                }
+                sysLogPrintf(LOG_NOTE, "capture AB: %s vs %s at %ux%u -> %s (%zu/%zu bytes differ, maxchan=%u)",
+                             src, alts[a].name, width, height, diff ? "DIFFERENT" : "identical", diff, n, maxd);
+            }
+            free(alt);
+        }
     }
     {
         /* D1004: a ".png" path (F12) is written as PNG - zlib, RGB8, rows top
@@ -1551,6 +1781,13 @@ extern "C" void gfx_opengl_interp_show(int slot) {
     const GLint dh = (s_islot_h != 0) ? (GLint)s_islot_h : (GLint)s_islot_th[slot];
     glBlitFramebuffer(0, 0, (GLint)s_islot_tw[slot], (GLint)s_islot_th[slot], 0, 0, dw, dh,
                       GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    /* D1139: the presented frame's source, for the capture fallback. A slot
+     * rescaled to a new window size is not a 1:1 source. */
+    s_comp_fbo = s_islot_fbo[slot];
+    s_comp_w = (uint32_t)s_islot_tw[slot];
+    s_comp_h = (uint32_t)s_islot_th[slot];
+    s_comp_msaa = 1;
+    s_comp_scaled = (s_islot_tw[slot] != dw || s_islot_th[slot] != dh);
     gfx_opengl_interp_restore_binding();
 }
 
@@ -1744,6 +1981,14 @@ void gfx_opengl_resolve_msaa_color_buffer(int fb_id_target, int fb_id_source) {
     glBindFramebuffer(GL_READ_FRAMEBUFFER, fb_src.fbo);
     glBlitFramebuffer(0, 0, fb_src.width, fb_src.height, 0, 0, fb_dst.width, fb_dst.height, GL_COLOR_BUFFER_BIT,
                       GL_NEAREST);
+    /* D1139: remember what the window was filled from, at what size. */
+    if (fb_id_target == 0) {
+        s_comp_fbo = fb_src.fbo;
+        s_comp_w = fb_src.width;
+        s_comp_h = fb_src.height;
+        s_comp_msaa = (int)fb_src.msaa_level;
+        s_comp_scaled = (fb_src.width != fb_dst.width || fb_src.height != fb_dst.height);
+    }
     /* current_framebuffer is an INDEX into framebuffers[], not a GL name; fb 0 is the window's default framebuffer (name 0). */
     glBindFramebuffer(GL_FRAMEBUFFER, current_framebuffer == 0 ? 0 : framebuffers[current_framebuffer].fbo);
     glEnable(GL_SCISSOR_TEST);
@@ -1808,6 +2053,15 @@ void gfx_opengl_copy_framebuffer(int fb_dst, int fb_src, int left, int top, bool
     }
 
     glBlitFramebuffer(srcX0, srcY0, srcX1, srcY1, dstX0, dstY0, dstX1, dstY1, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+
+    /* D1139: same bookkeeping as the MSAA resolve (framebuffers[0].fbo is 0 = the window). */
+    if (dst.fbo == 0) {
+        s_comp_fbo = src.fbo;
+        s_comp_w = src.width;
+        s_comp_h = src.height;
+        s_comp_msaa = (int)src.msaa_level;
+        s_comp_scaled = ((srcX1 - srcX0) != (dstX1 - dstX0) || (srcY1 - srcY0) != (dstY1 - dstY0));
+    }
 
     glBindFramebuffer(GL_FRAMEBUFFER, current_framebuffer == 0 ? 0 : framebuffers[current_framebuffer].fbo);
 

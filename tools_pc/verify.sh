@@ -85,6 +85,13 @@
 #   --json                 also emit one JSON object (or array, for sweep) to
 #                          stdout: {level, platform, region, status, frames,
 #                          worst_cell, crash_sym}
+#   --keep-caps DIR        copy each level's captured ppm/ + run.log into
+#                          DIR/<level>/ before the gate deletes its temp work
+#                          dir. The gate normally throws the captures away, so
+#                          every question that needs the frames themselves
+#                          (a REGRESSION to look at, a readback-source A/B, a
+#                          Deck level that captured nothing) currently has to be
+#                          re-run to get them back (D1139).
 #   --against DIR          parity mode only: the other platform's capture dir
 
 # Update (D521, P7): the linux pixcount/framediff skip is driver-conditional,
@@ -172,7 +179,8 @@ while [ $# -gt 0 ]; do
     --exe)      NO_BUILD=1; PREBUILT_EXE="$2"; shift 2 ;;
     --no-build) NO_BUILD=1; shift ;;
     --json)     JSON=1; shift ;;
-    -h|--help)  sed -n '2,88p' "$0"; exit 0 ;;
+    --keep-caps) KEEP_CAPS="$2"; shift 2 ;;
+    -h|--help)  sed -n '2,95p' "$0"; exit 0 ;;
     *)          POSARGS+=("$1"); shift ;;
   esac
 done
@@ -617,6 +625,11 @@ except Exception:
     tail -n 30 "$CAPDIR/run.log" | sed 's/^/  | /' >&2
   fi
   [ "${R_INTERP:-}" = on ] && note="${note:+$note; }interp capture: presents above the $REGION_FPS Hz sim (blended frames; check the FpsCap pin)"
+  if [ -n "${KEEP_CAPS:-}" ]; then   # D1139: keep the frames + the run log for post-hoc questions
+    mkdir -p "$KEEP_CAPS/$name" &&
+      { cp "$CAPDIR"/ppm/*.ppm "$CAPDIR/run.log" "$KEEP_CAPS/$name/" 2>/dev/null ||
+        echo "warning: --keep-caps: could not copy the $name captures into $KEEP_CAPS/$name" >&2; }
+  fi
   rm -rf "$CAPDIR"
   emit_verdict "$name" "$status" "$frames" "$worst" "$sym" "$note"
   if [ "$status" = CRASH ] && [ -n "$brief" ]; then

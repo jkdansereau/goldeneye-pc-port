@@ -2797,3 +2797,36 @@ binds `GL_READ_FRAMEBUFFER 0` + `glReadBuffer(GL_BACK)`). (b) no warning at all:
 after `D974 focus change: present pacing re-measured` and never reaches the dump window before the
 watchdog. Both look identical from the summary (`frames=0`), so the gate must compare the frame
 count against the window's expectation — that is what turns them into FAIL rows instead of passes.
+
+## D98. A GL error you did not drain is somebody else's error, and a fallback capture source is only proven by a same-frame A/B (D1139)
+
+**Tell 1 — `glGetError()` reports the oldest unpaid error, not your call's.** A capture helper that
+calls `glReadPixels` and then `glGetError()` reports whatever error is sitting in the queue — which
+can come from a blit or a state call hundreds of GL calls earlier. Our Deck line
+`dump_bound_fbo: glReadPixels err 0x506` was therefore evidence about *a* failure, not about the
+readback. Rule: any helper that reports a GL error starts with `while (glGetError()) {}`.
+
+**Tell 2 — the same code number can name two different bugs in the same file.** 0x506
+(`GL_INVALID_FRAMEBUFFER_OPERATION`) already appears in `port/fast3d/gfx_opengl.cpp` as the symptom of
+an incomplete multisample renderbuffer (the `GL_MAX_SAMPLES` clamp). A code is not a diagnosis: log the
+state (`glCheckFramebufferStatus` on the read binding, `GL_SAMPLES`, `GL_DOUBLEBUFFER`, viewport vs the
+requested size, `GL_RENDERER`, GL version) next to it, capped so a failing sweep cannot flood its own
+log.
+
+**Tell 3 — "the same pixels by a different entry point" must be measured, per frame.** A
+window→private-FBO `glBlitFramebuffer` copy is byte-identical to a window `glReadPixels` (0/921 600
+bytes at 640×480, MSAA 2), so it is a faithful substitute when the window read is refused — Blit and
+ReadPixels are separately restricted. A *second* MSAA resolve is **not** identical to the resolve the
+port already did into the window: 1.57 % of bytes differ, maxchan 56, all at geometric edges. So a
+fallback that re-resolves a multisample FBO yields a picture, not a gate-grade frame, and the capture
+must print which source wrote the file.
+
+**Tell 4 — a two-run A/B measures the run family, not the mechanism.** Comparing two runs' captures to
+compare two readback paths silently compares §D80's run families instead (Dam scripted runs are
+byte-identical within a family and 95-97 % apart across families). Prove a source-equivalence claim in
+one run, on one frame: read both sources and diff them in-process (`GE_PCDUMP_AB=1`).
+
+**Tell 5 — a gate that deletes its captures cannot answer questions about frames.** `verify.sh`
+removed its temp work dir after every level, so every follow-up question about the frames themselves
+(a REGRESSION to inspect, a level that captured zero frames, a source A/B) required a re-run, and a
+re-run is a new run family. `--keep-caps DIR` now retains `ppm/` + `run.log` per level.
