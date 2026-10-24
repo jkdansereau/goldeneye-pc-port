@@ -2957,3 +2957,39 @@ ends in `deckrunner: up <time>` — look for the runner's own stop flag rather t
 deleting the lockfile (deleting it fixes nothing and destroys the evidence of who held it). Diagnostic shape:
 several `up` lines in a row, one `another runner holds …; this instance exits`, then silence = the maintainer
 launched repeatedly and the survivors were stopped by a flag or by the lock, not by a crash.
+
+## D103. Before blaming rendering for a cross-platform pixel delta, locate it spatially and run a knob ladder (D1143)
+
+Recorded 2026-10-24 (lead follow-up to the D1142 Archives A/B, tip `f13b5ade`).
+
+**Tell 1 - same-frame comparison assumes same *state*; a cross-offset sweep separates a clock offset from a
+real divergence in one computation.** Capture the same wider window on both sides (`--dump 860-1100:20`)
+and match each frame of A against frames of B at offsets ±60. Three outcomes, each meaning something:
+a low percentage at a constant offset (the Deck lagged Windows by ~+60 frames early); a low percentage at
+offset 0 for some frames and a flat floor at every offset for others (the *states* diverged - this is what
+Archives did from frame 940 on); or uniformly in-band (an ordinary vendor difference). A single
+same-frame number cannot tell these apart, and misreading it is how a harness artifact gets filed as a
+rendering bug.
+
+**Tell 2 - map the difference before theorising about it.** A per-row over-tolerance profile plus a coarse
+heat map put 84.4 % of the Archives frame-900 difference in rows 30-129 with rows 0-29 and 130+ matching:
+a caption panel, i.e. content. Pair it with a colour test: if the per-channel *median* delta is 0 with a
+large sd and a fitted per-channel affine transform makes the mismatch *worse*, it is not a colour, gamma
+or precision issue and no amount of shading investigation will explain it. `maxchan` near 200 with
+`cells>thr=0` in the structural tier is the same tell from the other direction: big local deltas, no
+structural damage.
+
+**Tell 3 - eliminate knobs cheapest-first, and prove the knob actually changed.** The ladder that applied
+in one sitting: `VSync`, `DeckPresetApplied`, script timing mode (`GE_INPUTSCRIPT_MS`), controller count
+(`GE_MPVIRT=1` on the other side), MSAA count, save, seed, readback path. Two disciplines: (i) record the
+*effective* environment in the run record - `levelbench.sh` now prints `input env (effective)` because it
+used to force `GE_INPUTSCRIPT_MS=1` and a job's own `GE_INPUTSCRIPT_MS=0` silently overrode it, so a knob
+you believed you changed may have been changed already, or may not have changed at all; (ii) test the
+hypothesis *forward* on the cooperating side too - `GE_MPVIRT=1` on Windows produced `mask=0x3,
+2 controller(s)` and byte-identical frames, which closed the pad-count hypothesis without touching the
+Deck.
+
+**Tell 4 - a pacemaker that reports failure is not automatically the cause.** On the Deck, `VSync = 1`
+made the D600 lock fail loudly (`1.50 refresh periods per frame`, `lock disabled for the session`) while
+the captured frames stayed byte-identical. A scary log line and a null pixel effect can coexist; the
+verdict has to come from the frames.

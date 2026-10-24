@@ -106,7 +106,19 @@ fi
 } > "$OUT/run.txt"
 
 IENV=(GE_INPUTSCRIPT_MS=1 "GE_INPUTSCRIPT=$INPUT")
+# An explicit GE_INPUTSCRIPT_MS in the caller's ENV=VAL tail wins over this default
+# (D1143). The golden gates (verify.sh) script on SIM frames; silently converting a
+# queued Deck job to wall-clock-ms timing presses the same script at a different
+# moment, which then reads as a cross-platform rendering delta when it is a harness
+# difference. The effective value is recorded in run.txt so a comparison is never
+# ambiguous about which timing mode produced a frame.
+for _kv in "$@"; do
+    case $_kv in
+        GE_INPUTSCRIPT_MS=*) IENV=("GE_INPUTSCRIPT=$INPUT"); break;;
+    esac
+done
 [ "$SCRIPT" = none ] && IENV=("GE_RSEED=${GE_RSEED:-0123456789abcdef}")
+{ echo "input env (effective): ${IENV[*]}"; echo "caller env tail: $*"; } >> "$OUT/run.txt"
 [ -n "$REC" ] && IENV+=("GE_INPUTRECORD=$REC")
 [ -n "$REP" ] && IENV+=("GE_INPUTREPLAY=$REP")
 if [ -n "$REC" ]; then
