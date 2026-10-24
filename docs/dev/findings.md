@@ -27975,3 +27975,14 @@ post-fix tip** before the cut — the shas above are the rehearsal's, not the cu
 Landed with the same decision: `tools_pc/release_gate.sh` now runs the Deck row as the
 **structural** tier by default, `GE_DECK_PIXEL_TIER=1` opts the pixel tier back in for
 diagnosis only (the D1142/D1143 disposition).
+
+**Issued the same day.** At main tip `559247be` the recipe produced **`c4d4dad2…`**
+(665 commits / 49 merges / 196 first-parent; tree `8c853ab3…` identical on both sides,
+empty diff; census 665 canonical + `Julio C. Rocha <dev@rocha.red>`; `v0.6.0` unmoved).
+Fetched into the repo as `release/v0.7.0` and pushed to Forgejo, which already held a
+**stale** `release/v0.7.0` at `a0d8571c` (2026-10-13, 0 ahead / 512 behind `main`, and it
+predates `v0.6.0` entirely) — archived as `archive/2026-10-24/release/v0.7.0-stale`
+(it duplicates the existing `archive/2026-10-18/release/v0.7.0` at the same tip) and
+removed, since every commit it names is reachable from `main`. Forgejo `main` is
+snapshotted as tag `backup/main-pre-rebuild-2026-10-24`. GitHub untouched. **The line is
+re-issued by the recipe as the last step before the cut** if `main` moves again.
