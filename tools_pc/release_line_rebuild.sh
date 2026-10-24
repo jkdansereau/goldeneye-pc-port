@@ -150,18 +150,15 @@ for raw in open(src, encoding='utf-8'):
     line = re.sub(r'#.*', '', raw).strip()
     if not line:
         continue
-    parts = [p.strip() for p in line.split('=')]
-    ids = []
-    for p in parts:
-        m = ident.fullmatch(p)
-        if not m:
-            sys.exit("unparseable .mailmap line: %r" % raw.rstrip())
-        ids.append((m.group(1).strip(), m.group(2).strip()))
+    # Accept both syntaxes: git's canonical `<good name> <good email> <bad ...>`
+    # and the legacy Mercurial '=' form (inert in git and filter-repo, D1144).
+    line = line.replace('=', ' ')
+    ids = [(n.strip(), e.strip()) for n, e in ident.findall(line)]
     if len(ids) < 2:
         continue                      # single-identity entry: nothing to fix
     (pn, pe), bads = ids[0], ids[1:]
     for bn, be in bads:
-        out.append('%s <%s> %s <%s>' % (pn, pe, bn, be))
+        out.append('%s <%s> %s <%s>' % (pn, pe, bn, be) if bn else '%s <%s> <%s>' % (pn, pe, be))
         bad.append(be)
 if not out:
     sys.exit("no two-identity .mailmap entries found")
