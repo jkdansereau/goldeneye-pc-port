@@ -1039,6 +1039,7 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D1145 | **the Deck gate row has never run end-to-end: `gate_deck_pixel` destroyed the seed dir it had just created (`mkdir -p '$wd/_seed/data' && rm -rf '$wd'/*` — `_seed/` matches `$wd/*/`) and scp'd the golden save into a `$wd/data` that the per-level fan-out never reads** — the first real `release_gate.sh deck` run queued 21 jobs into non-existent work dirs (the runner exits 0 on them), burned 3019 s, and reported the fake `0/21 jobs finished … (deckrunner stalled?)`; fixed by cleaning before staging and putting the eep in the seed. Same sweep: the duplicate-runner detector now counts runner **shells** (live proof: loose `pgrep -c -f deckrunner.sh` = 3 vs precise `… "bash [^ ]*deckrunner\.sh"` = 1 with the flock held by pid 1194530) and `verify.sh` names *why* it skipped the pixel tier instead of asserting black captures (the Linux lane's llvmpipe frames were fully rendered). Also recorded: the Deck from this box is `<deck>`; `<pc2>` (`<pc2>`) is a different Windows host | **FIXED 2026-10-24** (tooling only — no game/port/golden change; `bash -n` + `--dry-run` plan verified). **The corrected Deck row has not run yet**: the Deck went unreachable mid-run and 21 bogus `gpx*` job dirs remain on it. Owed: rerun `release_gate.sh deck` (21-level crash + structural tier), clean those dirs, and settle the Linux bundle's converter freshness (`bundle-linux.sh` hard-requires a pre-frozen `ge007-convert`; the copy used is dated 2026-09-15, predating the D980 Python 3.8 work). §D105 |
 | D1146 | **both shipped asset-converter freezes were months stale**: the Linux (2026-09-15) and Windows (2026-09-13) onefiles predate PAL/JP ROM acceptance (`c02db177`), `--mod-import` (D985), `--mod-source` (D995) and the Python 3.8 recipe itself (D980) - re-frozen from the `release/v0.7.0` tip (PyInstaller 6.22.3; Linux CPython 3.12.3 md5 `cb974700…`, Windows **CPython 3.8.20** md5 `06586168…`, PE32+ subsystem 6.0, i.e. the first Win7-capable freeze ever shipped); both convert the real cart byte-identically to each other and to a native emitter run; bundles re-cut (Linux `7b8438bd…`, Windows `f5408c40…` - superseded, see D1147). Side finding: `data/pcmodels-ntsc-final` is not reproducible by the current converter (487/512 sidecars differ by +3,216 B) while the **decompressed payloads are identical** (`6ebbf5c4…`, 3,983,974 B) - a stale deflate baseline from an unnamed older encoder, harmless at runtime | **REBUILT 2026-10-24** (provenance `scratch/out/d1146-convert/PROVENANCE.txt`; high on the freezes/byte-identity/bundle hashes, medium on the deflate-delta attribution; **Windows-7 runnability untested** - the maintainer's Win7 VM run stays owed, ROADMAP §4) |
 | D1147 | **the Windows bundle guard was blind to the one DLL it existed to catch**: `bundle-win.sh` copied its allowlist from `$MINGW/bin` only and "verified" with `ldd`, flagging a dependency only when resolved under a `mingw64` path - `SDL2.dll` resolves from `build-pc/`, so the re-cut zip shipped with **none** of `SDL2.dll`/`zlib1.dll`/`libwinpthread-1.dll`/`libgcc_s_seh-1.dll` and exited 0 (the D969 class again). Fixed: DLLs resolve from `$MINGW/bin` **or** the build dir (source printed), and the check now reads the engine's **PE import table** (`tools_pc/pe_imports.py`, stdlib-only) and fails closed on any non-system import that is not bundled - proven both directions (counterfactual: `MISSING: SDL2.dll` x3 exes + exit 1; normal: 8 imported DLLs checked, exit 0, `SDL2.dll` 2,412,441 B in `unzip -l`). The "SDL2 is not installed on this box" report was a **wrong-shell** symptom: in real MSYS2 MINGW64 `/mingw64/bin/SDL2.dll` (SDL2 2.32.10, md5 `4e1049d0…`, the v0.6.0 file) and every runtime DLL are present; Git-Bash's own `/mingw64` has none of them (and no `objdump`/`strings`/`pacman`). Re-cut Windows bundle sha256 `3f0b602bd6e0f4f8842f72bb92e844b387f1a95c392b7e36c0a12d3dd0430215`. Tool tells: PE data directories sit at optional-header offset 112/96, not `SizeOfOptionalHeader` (using the latter yields *zero* imports and a vacuously passing check); Windows python pipes **CRLF**, which makes present DLLs look missing while the regex allowlist still matches them (§D106) | **FIXED 2026-10-24** (tooling only; high - import tables read directly, gate proven on the real bundle. Owed: cut the release Windows zip from the guard-verified bundle) |
+| D1148 | **the arm64 macOS release row is healthy 21/21 while its gate printed FAIL: `release_gate.sh` mac mode stacked five platform-specific harness traps** - (1) `--out gate-$l` relative while `levelbench.sh` cds into `--dir gatewd` first, so summaries landed in `gatewd/gate-$l/` and every level judged `no summary` (the D968 family, found by the lane); (2) the clean-quit tell grepped only `data/ge007.log`, but on macOS the closing INFO block (`video: quit requested (GE_QUITFRAME)`, `video: exiting`) is in stdout only, so orderly exits read as hangs; (3) the pinned gate ini was staged once while `configSave` rewrites the whole ini on every clean exit, so it is really pinned for level 1 only; (4) `rm -rf gate-*` over ssh is a **silent no-op** because the Mac's login shell is zsh and one non-matching glob aborts the entire command line; (5) macOS `wc -l` right-pads its count (`       3`), which broke gate_mac's *string* frame comparison and made 21 matching levels read `frames=       3 expected=3` - the Linux/Deck path never sees this. Plus the **collision tell**: two `release_gate.sh mac` invocations share one remote `gatewd` + `gate-<l>` with no lock (the Deck got a flock, the mac has nothing), and the second one's `rm -rf gatewd` rebuilds the first one's work dir mid-sweep. Side finding: a **fresh** mac build dir configures the 10.13 (Intel) deployment floor and emits `ld: warning: … built for newer 'macOS' version (11.0/15.0) than being linked (10.13)` because `if(CMAKE_OSX_ARCHITECTURES STREQUAL "")` is false for an undefined variable - the D609 arm64 probe therefore only runs on a *re-configure*; reproduced in an isolated 20-line CMakeLists. | **MEASURED + TOOLING FIXED 2026-10-24** (gate tip `9df1ae30`, sweep at release tip `cbb0017d`, exe md5 `6a6fd149c7b8110bdd919e2cc6bf3f84`, stamp `cbb0017d (larkspur)`): 21/21 levels `exit=0` + quit tell + no `ge007.crash.log` + zero D583 SLOW + `frames=3` == the dump window's expectation on all 21 (mac exact-count rule holds; no solo reruns needed). High on all five tells (each reproduced from the sweep's own logs). Owed: the CMake floor probe order (read-only here) and a mac single-writer lock. §D107 |
 Phase 2 replaced the Phase-1 demo loop with the real `mainproc()` on real OS
 threads, compiled GE's real `src/sched.c`, and brought in PD's fast3d software
 RSP (`port/fast3d/`). The boot path now runs: ROM map → DRAM reserve → video
@@ -28125,3 +28126,186 @@ into `[ -f ]`/`grep` comparisons must be CR-stripped (`tr -d '\015'`) or every d
 while the regex allowlist still matches them (grep treats CR as a line break), which inverts the check
 into noise that hides the real signal. Confidence: **high** (import tables read directly, gate proven
 in both directions on the real bundle).
+
+## D1148: the arm64 macOS release row is healthy 21/21 while its gate printed FAIL — `release_gate.sh` mac mode stacked five platform-specific harness traps, and two concurrent mac gate runs share one work dir with no lock — MEASURED + TOOLING FIXED 2026-10-24 (gate harness only; no `src/`, `port/`, CMake or golden change)
+
+**The result first.** The v0.7.0 release tip `cbb0017d` was gated on the arm64
+macOS box (`<mac>`, macOS 15.6.1 / Darwin 24.6.0, Apple M3) in a dedicated
+`git worktree` at that sha, built with brew cmake 4.4.4 + GCC 16.2.0
+(`BUILD_DIR=build-mac bash build-pc.sh ntsc-final`, rc 0, 0 `error:`, ~3315
+`warning:` — the standing decomp noise), exe md5 `6a6fd149c7b8110bdd919e2cc6bf3f84`,
+runtime stamp `build: cbb0017d (larkspur)` proving the release tip was what ran.
+The cart was hash-matched against the Windows copy before any run was believed
+(`ge007.ntsc-final.z64` md5 `70c525880240c1e838b8b1be35666c3b`,
+sha1 `abe01e4aeb033b6c0836819f549c791b26cfde83`). **21/21 levels are healthy**:
+every per-level summary reads `exit=0`, the orderly quit tell
+`video: quit requested (GE_QUITFRAME)`, no `ge007.crash.log`, zero `D583 SLOW`
+frames, and `frames=3` == `expect_frames` for every level's dump window
+(dam `1500-1700:100`, cuba `300-900:300`, the four `1000-1400:200` levels, the
+rest `900-1500:300`). No level needed a solo rerun: the mac exact-frame-count
+rule holds. The gate nonetheless printed `FAIL 21 bad:` — every failure was the
+harness.
+
+**Trap 1 — a relative `--out` consumed by a tool that cds first (D968 family).**
+`gate_mac` passed `--out gate-$l` while `levelbench.sh` does `cd "$DIR"` (the
+gate's `--dir gatewd`) *before* `mkdir -p "$OUT"`, so each summary was written to
+`gatewd/gate-<l>/summary.txt` while the harness `cat`ed `gate-<l>/summary.txt` at
+the game-dir root. Every level judged `FAIL:no summary` although every run was
+complete; the harvested `gatewd/gate-*/` dirs showed `exit=0`, the quit tell and
+3 frames (dam's stems exactly 1500/1600/1700). Tell: a summary file that does not
+exist at the path the harness printed is a staging bug, not a level defect — read
+the *remote work dir* before believing a `no summary` row. Found by the lane;
+fixed by absolute `--out "$absdir/gate-$l"` + a self-naming
+`HARNESS ERROR: no summary.txt at <path>` marker.
+
+**Trap 2 — the clean-quit tell was read from the wrong stream on macOS.**
+`levelbench.sh` judged `quit requested|video: exiting` out of `data/ge007.log`,
+but on macOS that closing INFO block lands in **stdout** and is absent from the
+log, so an orderly `GE_QUITFRAME` exit read as `no clean quit line`. Fixed by the
+lead (judging the log+stdout union) and confirmed by this sweep, where all 21
+rows now carry the tell.
+
+**Trap 3 — a once-pinned ini is pinned for level 1 only.** The gate staged its
+defaults-only 640×480 / region-FpsCap ini once into the shared work dir;
+`configSave` rewrites the whole `data/ge007.ini` on every clean exit, so levels
+2..21 ran on the game's rewritten ini (§D95/D529/D966 family). Fixed: the pin is
+re-written per level, immediately before each run.
+
+**Trap 4 — `rm -rf gate-*` over ssh to a Mac is a silent no-op.** The Mac's ssh
+login shell is **zsh**, and a single non-matching glob aborts the *whole* command
+line (`zsh:1: no matches found: …/gate-*`) — not just that argument — so a cleanup
+like `rm -rf a b/* && ls` removed nothing and even skipped the rest of the chain.
+Both the harness cleanup and this lane's first manual cleanup were no-ops until
+rewritten. Tell: wrap remote cleanup in `bash -c "…"` or avoid globs; leftover
+`gate-*` dirs on the remote are the fingerprint.
+
+**Trap 5 — macOS `wc -l` pads, and a string comparison turned 21 passes into 21
+FAILs.** The frame count is harvested with `find … | wc -l`, which prints
+`       3` on macOS (right-aligned to 8 columns) while `expect_frames` prints `3`;
+`gate_mac` compared them with `[ "$got" != "$exp" ]`, producing
+`frames=       3 expected=3` — visibly matching, formally unequal. The Deck/Linux
+harvest path never shows this because GNU `wc` does not pad, so the same harness
+passes on Linux and fails on macOS. Fixed by normalising the count
+(`tr -d '[:space:]'`) and comparing numerically. **Class rule: any number a shell
+tool prints for human alignment must be normalised before it enters a comparison
+that was written as a string compare.**
+
+**Collision tell (→ §D107).** Two `release_gate.sh mac` invocations against the
+same `GE_MAC_DIR` share one remote `gatewd` **and** one `gate-<l>` out dir, with
+no lock: the second run's staging line `rm -rf gatewd && mkdir -p gatewd/data &&
+cp -r …` deletes and rebuilds the first run's work dir mid-sweep, and both write
+the same `gatewd/data/ge007.ini`, `gatewd/ppm` and `ge007.log`. Observed effect
+during this lane's first sweep: a truncated summary (no `run.txt` header at all)
+plus a `frames=0` row for a level that had captured frames. That is the §D90 /
+D1142 shape — a shared-dir race read as a level defect. The Deck gate has a flock
+on its runner; the mac mode has no single-writer protection at all.
+
+**Side finding (build side, `CMakeLists.txt` untouched — read-only here).** A
+**fresh** mac build dir configures the Intel floor: banner
+`macOS deployment target floor: 10.13` and three
+`ld: warning: object file … was built for newer 'macOS' version (11.0/15.0) than
+being linked (10.13)`; re-running the same configure in the same dir prints
+`11.0` and those warnings drop (the `emutls_w.a` one is the only floor warning
+that disappears — the three hand-written `.s` objects warn at 11.0 too, they are
+assembled with no `-mmacosx-version-min`). Reproduced in an isolated 20-line
+CMakeLists: `if(CMAKE_OSX_ARCHITECTURES MATCHES "arm64")` is false and
+`elseif(CMAKE_OSX_ARCHITECTURES STREQUAL "")` is **false too when the variable is
+undefined** (CMake treats an undefined `if()` argument as a literal name), so the
+D609 `uname -m` probe arm only executes once `project()` has cached the variable
+as an empty string — i.e. on the *second and later* configures. The comment's
+premise is also stale on cmake 4.4.4: `CMAKE_HOST_SYSTEM_PROCESSOR` reads `arm64`
+there and `/usr/bin/uname` resolves fine, so the probe itself is not the failing
+part — reaching it is. Both exes stamp the same tip and both ran 21/21 healthy;
+the gate row used the 11.0-floor build (`6a6fd149…`; the fresh-configure build was
+`c3a5683de496bae7850ad1b75fb5afc0`).
+
+**Owed / notes for the lead.** (a) the `CMAKE_OSX_ARCHITECTURES` arm should test
+`if(NOT DEFINED CMAKE_OSX_ARCHITECTURES OR CMAKE_OSX_ARCHITECTURES STREQUAL "")`
+(or consult `CMAKE_HOST_SYSTEM_PROCESSOR`, which now works) so a first-time build
+on an arm64 Mac gets the 11.0 floor; (b) mac mode needs a single-writer rule — a
+remote flock or a per-run `gatewd-<pid>` — before two lanes can be trusted to
+gate `<mac>`; (c) no mac golden set exists, so the mac row stays
+crash-free + clean-quit + exact-frame-count only. Confidence: **high** — every
+tell was reproduced from this sweep's own logs, and the 21/21 health verdict
+stands independently of the harness verdict.
+
+## D1149: the Deck pixel tier has never pulled a single capture in its existence — the queued job spelled no `--out`, so `levelbench`'s relative default nested the captures where no harvest looked — and the first real Deck numbers at the release tip put all 21 levels inside the structural threshold while 20 sit outside the per-pixel one — FIXED + MEASURED 2026-10-24 (tooling + measurement; goldens deliberately not moved yet)
+
+**The defect (`d7138a83`).** `gate_deck_pixel` builds a 21-job queue for the Deck
+runner, and each job line spelled `--dir $wd/<name> --exe $wd/ge007 --secs … --script … --dump …`
+but **no `--out`**. `levelbench.sh` then falls back to its default
+`OUT="levelbench/L<LVL>-$(date +%Y%m%d-%H%M%S)"` — a *relative* path, resolved after its own
+`cd "$DIR"` — so the captures landed in `$wd/<name>/levelbench/L33-<stamp>/ppm`, while the tier
+harvested `~/lb/<job>/ppm`, a directory that only ever holds the runner's `summary.txt`. Every
+Deck structural or pixel row ever printed has therefore compared an **empty capture set**, which is
+exactly the `FAIL … frames=0 expected=3` on all 21 levels that this session reported twice. Same
+D968 class as the mac relative-`--out` trap (D1148 trap 1): a relative output path means the tool's
+post-`cd` cwd, never the caller's. Fix: the job line spells `--out $wd/$name` absolutely and the
+harvest reads that path (visible live in `~/lb/queue/gpx165310-021-54.job`), and the harvest target
+is `mkdir -p`'d first.
+
+**The capture pull works now.** Run `run4` (tip `d7138a83`, artifact `036a5ea1ccbeae8d4da75de7a547ba44`,
+built at the release tip `cbb0017d`) delivered **63 captures = 21 levels × 3 frames**, dam's stems
+`frame_001500/001600/001700.ppm` at 921 615 B (`P6 640 480 255`) — the first Deck captures this tier
+has ever produced.
+
+**Second defect found in the same run (harvest-side, unclosed).** At harvest time the captures were
+there but the summaries were not: every `deck-<level>.txt` is
+`cat: /home/deck/lb/gpx165310-001-33/summary.txt: No such file or directory`, and both Deck rows
+printed 21 `FAIL(rc )`. The tier's own cleanup line names `~/lb/done/$pre-*`, so the runner evidently
+moves a finished job out of `~/lb/<job>/` — the summary read is therefore racing the runner's job
+lifecycle rather than the game. `run3`, an hour earlier on the same code, read all 21 summaries fine,
+which is the fingerprint of a race, not of a fixed path change. `deckrunner.sh` is on the Deck and the
+Deck went unreachable (network sleep) before it could be read, so the exact lifecycle is **unconfirmed**:
+the fix (read both `~/lb/<job>/` and `~/lb/done/<job>/`) must wait for that read rather than be guessed.
+Until then a Deck row's `rc ` empty is a harvest tell, and the captures alone are not a health verdict.
+
+**The first real Deck numbers at the release tip** (21 levels, golden windows, pinned recipe
+`GE_RSEED=0x0123456789abcdef`, `GE_FAKE_DECK=0`, `GE_INPUTSCRIPT_MS=0`, golden eep + pinned 640×480 ini):
+
+| level | structural (gate verdict) | worst cell mean | cells>thr | phash Σ | exact per-pixel out-of-tol (tol 2) |
+|---|---|---|---|---|---|
+| dam | PASS | 7.57 | 0 | 2 | 2.426 % |
+| facility | PASS | 11.84 | 0 | 0 | 1.785 % |
+| runway | PASS | 6.30 | 0 | 4 | 2.194 % |
+| surface1 | PASS | 15.01 | 0 | 2 | 2.217 % |
+| bunker1 | PASS | 8.48 | 0 | 5 | 2.151 % |
+| silo | PASS | 34.56 | 0 | 12 | 2.963 % |
+| frigate | PASS | 10.46 | 0 | 1 | 2.149 % |
+| surface2 | PASS | 11.37 | 0 | 2 | 2.474 % |
+| bunker2 | PASS | 0.09 | 0 | 0 | **0.000 %** |
+| statue | PASS | 5.48 | 0 | 0 | 2.325 % |
+| archives | PASS | 31.04 | 0 | 50 | **21.618 %** |
+| streets | PASS | 7.69 | 0 | 7 | 3.044 % |
+| depot | PASS | 4.33 | 0 | 4 | 1.768 % |
+| train | PASS | 12.34 | 0 | 4 | 1.575 % |
+| jungle | PASS | 26.62 | 0 | 25 | 4.893 % |
+| control | PASS | 11.13 | 0 | 2 | 1.579 % |
+| caverns | PASS | 9.46 | 0 | 5 | 2.021 % |
+| cradle | PASS | 12.88 | 0 | 3 | 2.617 % |
+| aztec | PASS | 12.36 | 0 | 1 | 1.642 % |
+| egypt | PASS | 11.69 | 0 | 0 | 1.976 % |
+| cuba | PASS | 0.98 | 0 | 3 | **26.093 %** |
+
+Reading the two columns honestly: **the gate's own structural verdict is 21/21 PASS against the
+existing 2026-10-06 Deck goldens** — the "17 levels flagged 1.4–4.9 %" of D1137/D1142 is the
+*exact per-pixel* metric (`framediff --exact --tol 2`), which the Deck tier only runs when
+`GE_DECK_PIXEL_TIER=1`. So the Deck goldens are not structurally stale; they are per-pixel-stale in
+the ordinary cross-vendor sense, at 1.6–4.9 % on 19 levels, with two outliers that are *not* that
+class: `archives` 21.6 % (the D1143 state-divergence case, phash Σ 50) and **`cuba` 26.1 %**
+(worst cell mean 0.98 — a near-identical cell mean with a huge out-of-tolerance pixel fraction, i.e.
+the dither/pacer signature, on the ending's early window). `bunker2` at 0.000 % is the control that
+shows a Deck level *can* match its golden exactly.
+
+**Re-baseline decision (maintainer 2026-10-24: re-baseline) and its discipline.** The Deck goldens
+will be re-cut from the release-tip captures, with `archives` excluded as decided under D1143, and
+with these gates before anything is written: (1) **reproducibility first** — a second Deck sweep at
+the same tip, and a level's goldens are replaced only if its new captures are byte-identical to
+`run4`'s (a golden that cannot be re-captured is a trap, not a baseline); (2) `cuba` is treated like
+`archives` until its 26 % is explained, because "worst cell mean ≈ 1, 26 % of pixels out of tolerance"
+is the signature of a run-phase difference, not of a rendering change; (3) the pixel tier stays
+opt-in (`GE_DECK_PIXEL_TIER=1`) and the sim-lock caveat stands — the D600 pacemaker reports
+`lock disabled for the session` on the Deck's 90 Hz display, so Deck pixel stems inside a scripted
+sequence are not state-comparable, and a re-baselined golden must not be read as a fidelity claim.
+Confidence: **high** on the defect and on the measurement table (both are direct tool output);
+**low** on the Deck summary lifecycle, which is explicitly unconfirmed pending `deckrunner.sh`.

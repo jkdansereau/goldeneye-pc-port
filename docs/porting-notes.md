@@ -3075,3 +3075,72 @@ imports with no error — a "closure check" that passes by inspecting nothing.
 end. The result is a check that flags present files as missing and accepts system names correctly, which
 reads like a broken allowlist rather than a line-ending bug. Strip with `tr -d '\015'` (or write LF
 bytes explicitly from python).
+
+## D107. A remote gate is only as good as the shell and the shell tools it drives: relative paths, stream choice, ini lifetime, glob semantics and `wc` alignment all turned one healthy arm64 macOS sweep into 21 fake failures (D1148)
+
+Recorded 2026-10-24 (the v0.7.0 macOS gate row, release tip `cbb0017d`).
+
+**Tell 1 - a tool that cds before it creates your output dir makes a relative
+`--out` a different directory.** `levelbench.sh` does `cd "$DIR"` (`--dir`) and
+only then `mkdir -p "$OUT"`, so `--out gate-33` lands in `<dir>/gatewd/gate-33/`
+while the caller reads `<dir>/gate-33/`. Symptom: every row `no summary` on runs
+that each captured their frames. Pass absolute paths to anything that changes
+directory, and when a row says "no summary", list the remote work dir before
+believing it (same family as D968 and §D95 tell 2).
+
+**Tell 2 - on macOS the orderly-exit block is in stdout, not in `data/ge007.log`.**
+`video: quit requested (GE_QUITFRAME)` / `video: exiting` are printed to stdout and
+absent from the log file, so a completion test that greps only the log reads a
+clean quit as a hang. Judge the **union** of the captured log and the captured
+stdout - and prefer a tell that survives both.
+
+**Tell 3 - a gate ini written once is pinned for level 1 only.** The game's
+`configSave` rewrites the whole `data/ge007.ini` on every clean exit, so a shared
+work dir seeded with the pinned defaults runs level 1 pinned and levels 2..N with
+the game's own file. Re-write the pin per level, immediately before that level's
+run (§D95/D529/D966 family).
+
+**Tell 4 - over ssh to macOS the login shell is zsh, and one non-matching glob
+aborts the entire command line.** `rm -rf a b/* && ls` with no match prints
+`zsh:1: no matches found: b/*` and removes nothing *and* does not run `ls`. The
+same glob inside `$(ls dir/*.ppm | wc -l)` yields noise where bash would give 0.
+Wrap remote cleanup and counting in `bash -c "…"`, or avoid globs entirely;
+leftover `gate-*` dirs on the remote are the fingerprint of a cleanup that never
+happened.
+
+**Tell 5 - macOS `wc -l` right-pads its count, which breaks a string comparison.**
+`find … | wc -l` prints `       3` on macOS and `3` on GNU; a harness comparing
+that against a computed `3` with `!=` reports `frames=       3 expected=3` for a
+level that passed. Normalise (`tr -d '[:space:]'`) and compare numerically. Any
+number produced by a tool for human alignment needs normalising before it enters a
+comparison.
+
+**Tell 6 - mac gates need a single-writer rule; they currently have none.** Two
+`release_gate.sh mac` runs against one `GE_MAC_DIR` share the remote `gatewd` and
+the same `gate-<l>` out dir; the second one's staging line `rm -rf gatewd &&
+mkdir -p gatewd/data && cp -r …` rebuilds the first one's work dir mid-sweep.
+Measured symptom: a summary with no `run.txt` header and a `frames=0` row for a
+level that had frames. The Deck gate flocks its runner (§D1142); a mac lane must
+either hold the box exclusively or give each run its own work dir.
+
+## D108. A queued gate job that omits its output path silently re-targets the harvest, and harvest paths must be stable across the runner's job lifecycle (D1149)
+
+**The shape.** A gate queues work for a remote runner, each job line spelling `--dir`, `--exe`,
+`--secs`, `--script`, `--dump` — and forgetting `--out`. The worker falls back to a **relative**
+default output path that it resolves *after its own `cd`*, so the artifacts land nested inside the
+job's work dir, while the gate's harvest looks in the runner's job dir and finds only the summary
+file. Every verdict the tier then prints is a comparison of an empty set, reported as
+`frames=0 expected=3` on every level — indistinguishable, in the printed row, from a platform that
+rendered nothing.
+
+**Tells.** (1) A per-level pixel row where *every* level reports the same zero count is a harvest
+failure, not a 21-level rendering failure — check for the artifacts on disk before believing it.
+(2) Ask what the worker's default output path is, and whether it is relative to the caller or to
+the worker's post-`cd` cwd. (3) Spell `--out` **absolutely** in a queued job line even when the tool
+"defaults sensibly": the default is only sensible for a human invoking it interactively.
+(4) Harvest-side counterpart: a runner may move a finished job's directory (`~/lb/<job>/` →
+`~/lb/done/<job>/`). If the gate reads the summary from one location only, its verdict races the
+runner's bookkeeping — the captures survive and the summaries vanish, producing `FAIL(rc )` with an
+empty reason on every level. Read both locations, or read the location the runner's own cleanup
+line names. (5) Cleanup lines are documentation: the fact that this tier's cleanup already removed
+`~/lb/done/*` was the clue that a `done/` lifecycle exists.
