@@ -2897,6 +2897,21 @@ against a threshold of 40). That sits inside the long-recorded cross-platform sp
 Deck pixel FAIL is a **baseline decision**, not a rendering defect — and a re-baselined Deck set is only
 comparable with Deck captures.
 
+**Tell 5 — a one-sided cross-platform delta is proven by the triangle, not by the percentage.** Four numbers
+answer "staleness or platform?": A-vs-own-golden, B-vs-own-golden, A-vs-B-golden, A-vs-B-at-the-same-frames. If
+the flagged side reproduces its own repeat at 0.000 % while the other side sits 0.01 % from its own golden **and**
+~2.5 % from the flagged side's golden, then that golden lies on the *other* side of the vendor gap and the flagged
+side is the one that moved — that is a real one-sided difference, not the band (Archives: Deck 21.6 % vs its own
+goldens, Deck 23.7 % vs a same-code Windows capture, Windows 0.01 % vs its own, Windows 2.5 % vs the Deck's;
+`## D1142` follow-up lane). Reading only "X % vs the baseline" cannot distinguish the two.
+
+**Tell 6 — `maxchan` and phash separate content-phase from shading at the same cell verdict.** Both classes can
+leave `cells>thr=0` (structural PASS), so look one level down: a vendor/AA difference gives `maxchan` ~75–120 and
+**phash 0** (the picture is perceptually identical), while an animation/sim-phase difference on the same level gives
+`maxchan` ~200 with **phash 12–19 of 256** (something is lit/unlit or drawn/not drawn). When the structural tier
+passes but phash is far from 0, hunt in sim state (pacing/seed/timers), not in the GL state (measured on Archives,
+`## D1142` follow-up lane).
+
 ## D102. A queued runner job is positional, and a second live runner will claim the same job (D1142)
 
 Recorded 2026-10-24 (same lane; both defects hit live Deck jobs and were reported, not fixed).
@@ -2934,3 +2949,11 @@ a live runner keeps the code it booted with. Diagnostic residue to look for: the
 line and the same `done` line twice in `~/lb/runner.log` for one job name, and a `run.txt` showing
 `level=GE_RSEED=…` means something is again emitting a level-last job line (an old script, an old runner, or
 a hand-queued job copied from an old report).
+
+**Tell 3 — a stale `runner.lock` is not a live holder, and a runner stopped by an external flag leaves no `exit` line.**
+After the queue drained, `~/lb/runner.lock` still contained a pid with no `/proc` entry and no `fuser` holder: the
+flock was free and the file was just text. Prove liveness with the pgrep, then — if the pgrep is empty but the log
+ends in `deckrunner: up <time>` — look for the runner's own stop flag rather than assuming a lock problem or
+deleting the lockfile (deleting it fixes nothing and destroys the evidence of who held it). Diagnostic shape:
+several `up` lines in a row, one `another runner holds …; this instance exits`, then silence = the maintainer
+launched repeatedly and the survivors were stopped by a flag or by the lock, not by a crash.
