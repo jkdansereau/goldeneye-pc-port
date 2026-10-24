@@ -349,13 +349,19 @@ gate_deck_pixel() {
         # With the level last, levelbench takes `GE_RSEED=0x...` as the level, the
         # real level number reaches `env` as a command, and the job dies at 127
         # with zero frames while the queue still writes a .finished marker.
-        run ssh $SSHO "$h" "mkdir -p ~/lb/queue '$wd/$name' && cp -r '$wd/_seed/data' '$wd/$name/data' && rm -f '$wd/$name'/ppm/frame_*.ppm && echo '--dir $wd/$name --exe $wd/ge007 --secs $secs --script raw:$script --dump $dump $l GE_RSEED=$GOLDEN_SEED GE_FAKE_DECK=0 GE_INPUTSCRIPT_MS=0' > ~/lb/queue/$job.job"
+        # --out MUST be spelled and absolute (D1148). With no --out, levelbench falls
+        # back to OUT="levelbench/L<LVL>-<timestamp>", a RELATIVE path it resolves
+        # after its own `cd "$DIR"` - so the captures land in
+        # $wd/<name>/levelbench/L33-<stamp>/ppm while this tier harvested
+        # ~/lb/<job>/ppm, a directory that only ever holds the runner's summary.txt.
+        # The Deck pixel tier therefore compared an empty set on every run it ever did.
+        run ssh $SSHO "$h" "mkdir -p ~/lb/queue '$wd/$name' && cp -r '$wd/_seed/data' '$wd/$name/data' && rm -f '$wd/$name'/ppm/frame_*.ppm && echo '--dir $wd/$name --exe $wd/ge007 --secs $secs --script raw:$script --dump $dump --out $wd/$name $l GE_RSEED=$GOLDEN_SEED GE_FAKE_DECK=0 GE_INPUTSCRIPT_MS=0' > ~/lb/queue/$job.job"
     done
     max=$(( total + 600 ))
     if [ $DRY = 1 ]; then
         echo "+ poll: ssh $h ls ~/lb/$pre-*.finished until $n (timeout ${max}s)"
         for p in $LEVEL_PAIRS; do name=${p%%:*}
-            echo "+ scp -r $h:$home/lb/<job-$name>/ppm -> $OUT/deck-pixel/$name/ppm; framediff.py vs tools_pc/golden/$name/$gset"; done
+            echo "+ scp -r $h:$wd/<name>/ppm -> $OUT/deck-pixel/$name/ppm; framediff.py vs tools_pc/golden/$name/$gset"; done
         row deck "$chk" PASS "$have/21 levels have $gset goldens (dry-run: nothing launched)"
         return
     fi
@@ -369,7 +375,8 @@ gate_deck_pixel() {
     for i in $(seq 1 $n); do
         name=${JNAME[$i]}; job=${JOB[$i]}; exp=${JEXP[$i]}; dump=${JDUMP[$i]}
         run ssh $SSHO "$h" "cat ~/lb/$job/summary.txt" > "$OUT/deck-$name.txt" 2>&1
-        scp $SSHO -r "$h:$home/lb/$job/ppm" "$OUT/deck-pixel/$name/" >/dev/null 2>&1
+        mkdir -p "$OUT/deck-pixel/$name"
+        scp $SSHO -r "$h:$wd/$name/ppm" "$OUT/deck-pixel/$name/" >/dev/null 2>&1
         v=$(judge_summary "$OUT/deck-$name.txt")
         got=$(ls "$OUT/deck-pixel/$name/ppm"/*.ppm 2>/dev/null | wc -l | tr -d '[:space:]')
         [ "$v" = PASS ] && [ "$got" != "$exp" ] && v="FAIL:frames=$got expected=$exp (window $dump, §D95)"
