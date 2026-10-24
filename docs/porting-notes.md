@@ -3021,3 +3021,26 @@ looked maintained while `git shortlog -sne` kept listing the stray identities fo
 bad side email-only - `Good Name <good@e> <bad@e>` - and verify behaviourally with
 `git check-mailmap '<bad> <bad@e>'` plus a `shortlog -sne` over a range known to contain the strays, never
 by reading the file.
+
+## D105. A cleanup glob eats the directory you just created, and an upload into a directory your own cleanup removed fails silently in a queue-based gate (D1144)
+
+Recorded 2026-10-24 (the first real `release_gate.sh deck` run, tip `ae6f4e6b`).
+
+**Tell 1 - order the clean before the stage, and never rely on a glob excluding what you just made.**
+`gate_deck_pixel` ran `mkdir -p $wd/_seed/data && rm -rf $wd/*/` - `_seed/` matches `$wd/*/`, so the seed
+directory was deleted in the same command that created it. Every later step then failed on a missing
+directory (the cart copy, the pinned ini, all 21 per-level copies), while the queue kept accepting jobs
+whose `--dir` did not exist. The runner exits 0 for those jobs, so the only visible end state was
+`0/21 jobs finished after 3019s (deckrunner stalled?)` after 50 minutes of Deck time burned on empty
+runs. Diagnostic: a queue-based gate must be read at the *job* level (`~/lb/<job>/summary.txt`, the
+work dir contents), not at the row level - a row that says "stalled" may be a staging failure on our side.
+
+**Tell 2 - in a per-level-copy layout, an asset uploaded outside the seed is invisible.** The same
+function scp'd the golden `ge007.eep` to `$wd/data/`, but each job's data dir is copied from
+`$wd/_seed/data`, so no run ever had a save; and `$wd/data` did not exist anyway. When a gate stages one
+seed and fans it out, every asset must be proven to be *inside* the fan-out source - check by listing the
+leaf job dir, not by watching the upload succeed.
+
+**Tell 3 - dry-run the row before burning hardware time.** `release_gate.sh --dry-run deck` prints the
+exact ssh/scp/job-line plan; running it first would have shown the bad staging order without spending
+half an hour of Deck battery on 21 doomed jobs.

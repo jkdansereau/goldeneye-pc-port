@@ -122,3 +122,4 @@ D101,"D101. A compositor-scaled session does not scale the capture, and a cross-
 D102,"D102. A queued runner job is positional, and a second live runner will claim the same job (D1142)","Recorded 2026-10-24 (same lane; both defects hit live Deck jobs and were reported, not fixed)."
 D103,"D103. Before blaming rendering for a cross-platform pixel delta, locate it spatially and run a knob ladder (D1143)","Recorded 2026-10-24 (lead follow-up to the D1142 Archives A/B, tip `f13b5ade`)."
 D104,"D104. Rewriting this repo's history: `git fast-export` drops signatures, and the `=` form of `.mailmap` is inert (D1144)","Recorded 2026-10-24 (from the v0.7.0 hygiene-rebuild rehearsal, tip `af8bb0b9`)."
+D105,"D105. A cleanup glob eats the directory you just created, and an upload into a directory your own cleanup removed fails silently in a queue-based gate (D1144)","Recorded 2026-10-24 (the first real `release_gate.sh deck` run, tip `ae6f4e6b`)."

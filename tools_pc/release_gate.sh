@@ -285,11 +285,19 @@ gate_deck_pixel() {
     # (measured 2026-10-23 with a shared dir: 8/21 jobs captured zero frames, one
     # captured 5 instead of 3). verify.sh gets this by making a fresh temp dir per
     # level; the runner has no such step, so the gate stages 21 dirs up front.
-    run ssh $SSHO "$h" "mkdir -p '$wd/_seed/data' && rm -rf '$wd'/*/"
+    # CLEAN FIRST, then stage (D1144: the previous order created `$wd/_seed/data`
+    # and immediately deleted it with `rm -rf $wd/*/` — `_seed/` matches `$wd/*/`.
+    # Every downstream step then failed: the cart cp, the pinned ini, and all 21
+    # per-level copies, so the queue filled with 21 jobs whose dirs did not exist
+    # and the row reported "0/21 jobs finished ... (deckrunner stalled?)".)
+    run ssh $SSHO "$h" "rm -rf '$wd'/* && mkdir -p '$wd/_seed/data'"
     run scp $SSHO "$exe_local" "$h:$wd/ge007"
     for so in "$(dirname "$exe_local")"/*.so*; do [ -e "$so" ] && run scp $SSHO "$so" "$h:$wd/"; done
     run ssh $SSHO "$h" "chmod +x '$wd/ge007'"
-    run scp $SSHO "$ROOT/tools_pc/golden/ge007.eep" "$h:$wd/data/ge007.eep"
+    # The eep goes in the SEED, not in a loose `$wd/data` that the per-level copy
+    # never reads (D1144: it scp'd to `$wd/data/`, a dir the cleanup had just
+    # removed, so the upload failed and no job ever had a save).
+    run scp $SSHO "$ROOT/tools_pc/golden/ge007.eep" "$h:$wd/_seed/data/ge007.eep"
     run ssh $SSHO "$h" "cp -r '$game/data/ge007.$romid.z64' '$game/data/pccg-$romid' '$game/data/pcmodels-$romid' '$wd/_seed/data/'"
     # The pinned gate ini, identical to verify.sh's stage_workdir: 640x480
     # defaults-only + DeckPresetApplied = 1 (without it the D283 preset switches
