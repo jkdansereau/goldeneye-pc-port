@@ -630,6 +630,7 @@ D1138,OPEN,"the arm64 macOS mod path runs clean at the tag-tip-identical binary,
 D1139,PARTIAL,"the capture readback gets error attribution, a state report and a measured fallback:","LANDED 2026-10-24, measured on Windows (the Deck's 0x506 is still unnamed:"
 D1140,PARTIAL,the content-row mod fixture exists and runs on Windows for the first time:,"LANDED 2026-10-24 (fixture + Windows run measured at 96cbf332, exe md5 268531df)."
 D1141,PARTIAL,the fixture finally dereferences:,PARTIAL 2026-10-24 (dereference proven *inferentially* - no in-process assertion that hw_address was the mod's arena; a positive proof needs the proposed read-side canary in the rzdecomp served-range…
+D1142,OPEN,the Deck pixel gate is structurally sound:,"MEASURED 2026-10-24 (confidence high on the recipe audit and the Dam numbers, medium on generalising to the other 16 flagged levels, not measured on Archives."
 D607,OPEN,Address model unified into one header:,DONE 2026-10-07 (macos branch; Windows identity gate:
 D608,FIXED,D34 ANIM_DATA_x re-basing guard in assets/animationtable_data.h was __x86_64__-only:,"FIXED 2026-10-07 (macos branch; mechanical guard widening, arm64 link clean)"
 D609,FIXED,macOS arm64 SIGKILL at exec:,"FIXED 2026-10-07 (macos branch; probe-confirmed; arm64 keeps the 4 GiB pagezero, floor 11.0)"
