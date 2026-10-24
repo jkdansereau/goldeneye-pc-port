@@ -13,6 +13,18 @@
 set -u
 Q=~/lb/queue; D=~/lb/done
 mkdir -p "$Q" "$D"
+# One runner at a time (D1142). Two live instances both claim the same job: the
+# loser runs with empty args and its `rm -rf ~/lb/<name>` deletes the winner's
+# output mid-run. flock on a lockfile is the mutual exclusion; a second instance
+# exits immediately instead of joining the queue. The lock is released when the
+# holding shell exits (including a Steam-side kill).
+LOCK=~/lb/runner.lock
+exec 9>"$LOCK"
+if ! flock -n 9; then
+    echo "deckrunner: another runner holds $LOCK; this instance exits ($(date))" >> ~/lb/runner.log
+    exit 0
+fi
+echo $$ > "$LOCK"
 GAME=${GE_GAMEDIR:-$HOME/ge007}
 idle=0
 echo "deckrunner: up $(date)" >> ~/lb/runner.log

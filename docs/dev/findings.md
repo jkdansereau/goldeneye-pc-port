@@ -27641,3 +27641,104 @@ game-logic change. **Owed:** that canary, and the same fixture on the arm64 mac 
 cheap half of D971's write-verification, since a bad cart→host translation would fault or truncate
 loudly instead of doing nothing. §A1 pointer-class catalogue, §F index.
 
+
+## D1142: the Deck pixel gate is structurally sound — gamescope does not scale the capture, the Deck now reads back through the window path, and the Dam band is staleness + cross-vendor spread (2.3–2.7 % vs its own goldens, 3.4–3.9 % vs Windows at the same frames) — MEASURED 2026-10-24 (lane; no game/port/golden change)
+
+**Evidence header.** Both sides ran **tip `0d24e429`**, proven by each run banner:
+`GoldenEye 007 PC port starting (ntsc-final, 0d24e429 larkspur)`. Windows exe `build-pc/ge007.x86_64`
+md5 `33ae257ce6f8aa71843d64c0c613674e` (rebuilt this lane, 302/302). Deck exe
+`~/ge007-v070ab/ge007.x86_64` md5 `2a087cc0a9ac607f3c6bc5ed887127b0`, built in WSL **Ubuntu-24.04**
+(gcc 13.3 / glibc 2.39 → exe ceiling `GLIBC_2.38`; Deck is glibc 2.41 — §D94 recipe) with the bundled
+`libSDL2-2.0.so.0` (`RUNPATH=$ORIGIN`); `ldd -r` on the Deck clean. Deck runs queued **through
+deckrunner** (§D96), one job at a time, each in its own work dir copied from a never-run seed dir (§D97).
+Recipe identical both sides: pinned ini `[Window] 640x480` + `[Video] DeckPresetApplied = 1` +
+`FpsCap = 60`, `GE_RSEED=0x0123456789abcdef`, `--script raw:20:START` with `GE_INPUTSCRIPT_MS=0`,
+`--dump 1500-1700:100`, canonical `tools_pc/golden/ge007.eep` (`4b30674d…`). Control binary for the
+recipe question only: `~/ge007-v050/ge007.x86_64` md5 `e1145b77…` (`dde87ea4`; the only code difference
+from the tip is `port/fast3d/gfx_opengl.cpp` +259/−5, i.e. the D1139 capture path).
+
+**1. The Deck capture is the pre-scale buffer, not the composited frame.** Under the Game-Mode session
+(`gamescope -w 1280 -h 800 --max-scale 2`), the port logs `video: 640x480 window (native 640x480)` and
+every `GE_PCDUMP` file is `P6 640 480 255` = 921 615 B (15-byte header + 640·480·3) — byte-for-byte the
+same shape as the committed 640×480 goldens and as the Windows captures. Windows logs the same window
+line. **The gamescope scale never enters the capture path**, so the ROADMAP row "Deck golden captures are
+1280x800 when interpolation is on" (D578/D283) is *not* what a pinned-640×480 Deck gate produces; the
+1280×800 case is the *preset* configuration (`DeckPresetApplied` absent → the preset rewrites the window),
+which `verify.sh`/`gate_deck_pixel` pin out.
+
+**2. The D1137 `0x506` readback failure is not a source of the Deck numbers.** With the `0d24e429` build
+on the Deck, the primary window `GL_BACK` read *succeeds* at dam 1500/1600/1700 — no `dump_bound_fbo`
+line, no `capture: readback source =` attribution — and `GE_PCDUMP_AB=1` reports
+`back vs window->FBO copy -> identical (0/921600)` **and** `back vs game-FB source -> identical` at all
+three stems (contrast D1139's Windows measurement: ~14 500 bytes differ against the game-FB source, i.e.
+radeon's resolve is reproducible where NVIDIA's re-resolve is not). The **v050 build, which logged
+`dump_bound_fbo: glReadPixels err 0x506 (640x480)` and wrote frames through the pre-D1139 fallback,
+produced byte-identical frames** to the current window-read captures (same md5 per stem:
+`093145da…/d32f024e…/1c6b4fc0…`). So the readback path is not a variable at these states, and a Deck
+re-baseline is not hostage to the fallback chain.
+
+**3. A/B at identical frames, same tip (`framediff --exact --tol 2`, % of 307 200 channel-bytes).**
+
+| comparison | 1500 | 1600 | 1700 | maxchan |
+|---|---|---|---|---|
+| Windows vs `golden/dam/win` (verify.sh: `PASS worst_cell=0.40125`) | 0.012 % | 0.010 % | 0.009 % | 85/83/155 |
+| Windows r1 vs r2 (**Windows noise floor**) | 0.000 % | 0.000 % | 0.000 % | 0 (captures byte-identical) |
+| Deck r2 vs r3 (**Deck noise floor**, canonical eep vs the Deck's own save) | 0.000 % | 0.000 % | 0.000 % | 0 |
+| Deck r1(AB) vs r2 | 0.012 % | 0.007 % | 0.000 % | 60/54/0 |
+| Deck vs `golden/dam/deck` | 2.426 % | 2.363 % | 2.295 % | 240/234/237 |
+| Windows vs `golden/dam/deck` (reproduces D1137 §5 exactly) | 1.831 % | 2.013 % | 2.258 % | 117/83/164 |
+| **Deck vs Windows, same tip + same save (the cross-platform delta)** | **3.865 %** | **3.760 %** | **3.365 %** | 240/235/236 |
+
+Structural tier for Deck-vs-Windows: 3/3 **ok** — `cells>thr=0`, worst cell dmean 8.9/7.5/4.7 (thresh 40),
+non-clear 99.29→99.31 pp, **phash 1/1/0** (of 256). Same picture, differences concentrated at 235–240-unit
+single-channel swings — geometric-edge/shading pixels, not changed content.
+
+**4. Verdict: the comparison is valid and the Dam band is inside the recorded spread.** Every knob
+measures equal — dimensions, seed, ini text, `FpsCap 60 == 60 Hz sim` both sides (no interpolation flag,
+no D578 cadence line on either side), MSAA requested 2 on both sides (Deck post-run ini `MSAA = 2`; the
+renderer line says "(no match); not low-end, defaults kept" on both boxes), save (proven inert: swapping
+the Deck's own save for the canonical eep changed **0 pixels**), stems and stride. The only knob that
+actually differs is **`VSync 1` (Windows) vs `VSync 0` (Deck platform default)** and it had no measurable
+effect on sim frames or captures. Deck-vs-Windows 3.4–3.9 % sits inside the 2026-10-05 recorded
+win-vs-linux cross-platform spread of **0.380–5.120 %**; Deck-vs-own-goldens 2.3–2.7 % is reproducible to
+≤0.012 %, so it is staleness (the `deck` set is from `4b710728`, 2026-10-06, before D954–D956, the D578
+rework and the D1133 renderer rework) plus the vendor gap — **not 17 Deck rendering bugs**. Consequence
+for the gate design: a tol-2 / 1 %-of-pixels Deck pixel gate **cannot** pass against a Windows-derived or
+2026-10-06 Deck baseline at any level whose edges are AA-sensitive; that is a baseline decision, not a bug.
+
+**5. What this does NOT settle.** (a) **Archives** was not A/B'd on the Deck at this tip (lane budget):
+its 21–23 % is ~7× this window and stays the open question; the discriminating test is a Deck run at
+900/1200/1500 (2 repeats) against a Windows run of the same tip, with the D583 knobs pinned and
+`GE_RSEED` varied — a sim-phase/animation divergence is still the leading hypothesis (§4 of D1137).
+(b) Deck-side MSAA *sampling* state was inferred (AB sources identical ⇒ no second resolve), not printed:
+the D1139 state line only fires on failure. (c) `aztec`'s post-`D974 focus change` stall is untouched.
+(d) Two tooling defects surfaced and were **not** fixed (out of partition): `gate_deck_pixel`'s job line
+puts the level after the `ENV=VAL` tail, which levelbench.sh parses as the level (`exit=127`, zero
+frames); and two live `deckrunner.sh` instances both claim the same job — the loser runs with empty args
+and its `rm -rf ~/lb/<name>` can delete the winner's output. §D101, §D102.
+
+**Baseline recommendation from these numbers.** Keep the Deck **structural-only for v0.7.0**; a Deck pixel
+re-baseline is now technically unblocked (window-path capture, ≤0.012 % noise, dimensions proven
+comparable) and must be captured and judged on the Deck — but do **not** re-baseline `archives` until (a)
+is resolved. The maintainer's Deck-golden decision can be made for the 17 Dam-class levels from this
+entry; it cannot be made for the whole set yet.
+
+**Status:** MEASURED 2026-10-24 (lane `d1137-deckab`; no `src/`, `port/`, `tools_pc/` or golden change;
+no commits by the lane). Confidence: **high** on the recipe audit (every knob measured from artifacts) and
+on the Dam numbers (2 repeats per side, noise floors measured, same-tip stamps); **medium** on the
+generalisation to the other 16 flagged levels (Dam only was A/B'd); **not measured** on Archives. Deliverable:
+`scratch/out/d1137-deckab/REPORT.md` (recipe table, A/B table, exact command lines, tooling defects).
+
+**Lead follow-up (2026-10-24, same session): both tooling defects are FIXED, with a deterministic proof.**
+`gate_deck_pixel` now emits the level immediately after the options and before the `ENV=VAL` tail, and
+`deckrunner.sh` takes a `flock` on `~/lb/runner.lock` so a second instance exits instead of joining the
+queue; the gate's own pre-flight now FAILs the row when `pgrep -c -f deckrunner.sh` reports more than one
+runner. Proof, run against a stand-in binary so no game run was needed: the old line gave
+`level=GE_RSEED=0x0123456789abcdef`, `extra env: … 33`, `exit=127` with the binary never executed; the
+fixed line gave `level=33`, the binary executed as `-level_33` with `GE_RSEED=0x0123456789abcdef
+GE_FAKE_DECK=0 GE_INPUTSCRIPT_MS=0` exported, `exit=0`. Two consequences: **(1)** D1137's Deck numbers are
+untouched by this — they came from the `verify.sh` path and hand-written, correctly ordered job lines — but
+any `release_gate.sh gate_deck_pixel` row produced before this fix ran every queued job at 127 with zero
+frames, so a zero-frame Deck row from that path is a tool tell, not a rendering result; **(2)** both Deck
+runner instances have since idle-exited, so a fresh Deck pixel sweep needs the Steam-side runner started
+before `gate_deck_pixel` can run at all.

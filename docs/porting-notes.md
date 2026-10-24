@@ -2860,3 +2860,68 @@ and is applied only when selected at boot (`Game.Mod` in `$S/ge007.ini`, D977). 
 rule already applies to model/level sidecar mods. Diagnostic tell: a mod whose compiled table is
 clearly patched (`table patched (N entries ...)`) but whose text never changes mid-session.
 
+
+## D101. A compositor-scaled session does not scale the capture, and a cross-platform pixel delta is only interpretable after every knob is measured from artifacts (D1142)
+
+Recorded 2026-10-24 (the D1137 follow-up lane: Deck recipe audit + Dam A/B at tip `0d24e429`).
+
+**Tell 1 — read the header, not the log.** Under gamescope `-w 1280 -h 800 --max-scale 2` the Deck
+capture is still the **pre-scale window image**: the port logs `video: 640x480 window (native 640x480)`
+and every `GE_PCDUMP` file is `P6 640 480 255` (921 615 B). `framediff.py` never resizes — a scaled
+capture would exit 3 with `FAIL <stem>: size WxH vs golden WxH`, so a *percentage* anywhere in a
+cross-platform table already proves the dimensions matched. The 1280×800 Deck case is the *preset*
+configuration (no `DeckPresetApplied = 1` in the ini → the D283 preset rewrites the window), not a
+property of running on a Deck.
+
+**Tell 2 — "which readback source wrote this file" must be measured per platform, not inherited.** On
+Windows the game-FB source differs from the window read (~14 500 bytes / 640×480, D1139); on the Deck
+`GE_PCDUMP_AB=1` reports the window read, the window→capture-FBO blit **and** the game-FB source all
+byte-identical (radeon's MSAA resolve reproduces itself where NVIDIA's re-resolve does not). And a build
+that *failed* the window read (`glReadPixels err 0x506`) produced frames **byte-identical** to the current
+window-read captures. So capture-path differences are real but must be A/B'd in-process on the target box
+before being blamed for a pixel band.
+
+**Tell 3 — before believing a cross-platform pixel delta, inventory the knobs from the artifacts.**
+Measured equal on both sides: PPM dimensions, ini text, `GE_RSEED`, per-level `--script`/`--dump`,
+`FpsCap == the region's sim rate` (no interpolation flag on either side), MSAA level in the post-run ini,
+and the tip sha printed in both run banners. The only real difference found was `VSync 1` vs the Deck's
+default `VSync 0`, with no measurable effect. Cheap invariance controls that pay for themselves: (a) swap
+the installed save and re-capture — the Deck's own save vs the canonical `tools_pc/golden/ge007.eep`
+changed **0 pixels** at the Dam stems, so a stray save is not a hidden knob; (b) diff the same build's two
+repeats to get the noise floor before quoting any "delta" (measured: Windows 0.000 %, Deck ≤0.012 %).
+
+**Tell 4 — a tol-2 / 1 %-of-pixels pixel gate is a same-vendor gate.** Same tip, same frames, same save:
+Windows-vs-its-own-goldens 0.009–0.012 %, Deck-vs-its-own 2.3–2.7 %, **Deck-vs-Windows 3.4–3.9 %** with
+`maxchan` 235–240 at geometric edges while the structural tier is clean (phash ≤1, worst cell dmean ≤8.9
+against a threshold of 40). That sits inside the long-recorded cross-platform spread (0.380–5.120 %), so a
+Deck pixel FAIL is a **baseline decision**, not a rendering defect — and a re-baselined Deck set is only
+comparable with Deck captures.
+
+## D102. A queued runner job is positional, and a second live runner will claim the same job (D1142)
+
+Recorded 2026-10-24 (same lane; both defects hit live Deck jobs and were reported, not fixed).
+
+**Tell 1 — the level number must precede the `ENV=VAL` tail.** `levelbench.sh` parses options until the
+first non-option (`*) break`) and takes that token as `<level>`, so a job line ending
+`… GE_RSEED=0x… GE_FAKE_DECK=0 GE_INPUTSCRIPT_MS=0 33` yields `LVL=GE_RSEED=0x…` (the seed is silently
+never exported) and `env` then tries to *run* `33`: measured `exit=127`, zero frames, and
+`run.txt` reading `level=GE_RSEED=0x0123456789abcdef … extra env: … 33`. Correct shape:
+`--dir … --exe … --secs N --script raw:… --dump … 33 GE_RSEED=… GE_INPUTSCRIPT_MS=0` — options, level,
+then env. `tools_pc/release_gate.sh gate_deck_pixel` wrote it in the broken order until 2026-10-24 (§D96 tell 2
+is the same family: a queued job line is a string, and its argument grammar is not the gate's).
+
+**Tell 2 — two `deckrunner.sh` instances both take the same job, and the loser destroys the winner's
+output.** The runner does `ls ~/lb/queue/*.job | head -1`, `mv` it to `done/`, then
+`rm -rf ~/lb/<name>` before running. With two Steam-launched runners alive, both select the same job: one
+reads it after the `mv` and runs levelbench with **empty args** (`usage:` + exit 2), while its `rm -rf` can
+delete the other's out dir mid-run. Observed as duplicated `run.txt` lines and two `done` lines for one
+job name. Gate rule: check `pgrep -af deckrunner.sh` shows exactly one runner before queuing, and treat a
+job whose out dir contains a `run.txt` from an empty-args invocation as void, not as a zero-frame level.
+
+**Both fixed 2026-10-24.** `gate_deck_pixel` emits `--dump … 33 GE_RSEED=… GE_FAKE_DECK=0
+GE_INPUTSCRIPT_MS=0` (options, level, env), and `deckrunner.sh` now `flock`s `~/lb/runner.lock` — a second
+instance logs and exits instead of draining the same queue. Verified against a stand-in binary: broken
+order `exit=127` with the game never launched; fixed order `level=33`, `-level_33`, seed exported,
+`exit=0`. Diagnostic tell that survives the fix: a Deck job whose `run.txt` shows `level=GE_RSEED=…` means
+something is again emitting a level-last job line (an older script, or a hand-queued job copied from an old
+report).

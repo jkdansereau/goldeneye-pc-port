@@ -118,3 +118,5 @@ D97,"D97. A runner sweep needs one work dir per job, and a zero-frame capture is
 D98,"D98. A GL error you did not drain is somebody else's error, and a fallback capture source is only proven by a same-frame A/B (D1139)","**Tell 1 — `glGetError()` reports the oldest unpaid error, not your call's.** A capture helper that"
 D99,"D99. A compressed file's served size is a delta refined by the inflate cursor, not a stored number (D1141)","Recorded 2026-10-24 (the D1141 dereference fixture, lead + lane)."
 D100,D100. A raw-class text-bank row is boot-resident: it cannot be swapped mid-session (D1141),Recorded 2026-10-24 (D1141).
+D101,"D101. A compositor-scaled session does not scale the capture, and a cross-platform pixel delta is only interpretable after every knob is measured from artifacts (D1142)",Recorded 2026-10-24 (the D1137 follow-up lane: Deck recipe audit + Dam A/B at tip `0d24e429`).
+D102,"D102. A queued runner job is positional, and a second live runner will claim the same job (D1142)","Recorded 2026-10-24 (same lane; both defects hit live Deck jobs and were reported, not fixed)."

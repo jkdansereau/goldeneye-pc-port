@@ -247,6 +247,12 @@ gate_deck_pixel() {
     else
         ssh $SSHO "$h" 'pgrep -af deckrunner.sh' >/dev/null 2>&1 || {
             row deck "$chk" SKIPPED "deckrunner.sh is not running on the Deck (start the Steam shortcut); the gate never ssh-launches a game run (hidden + throttled)"; return; }
+        # Duplicate runners are a FAIL, not a note (D1142): two instances claim the
+        # same job and the loser's `rm -rf ~/lb/<name>` deletes the winner's frames.
+        dups=$(ssh $SSHO "$h" 'pgrep -c -f deckrunner.sh' 2>/dev/null || echo 0)
+        if [ "${dups:-0}" -gt 1 ]; then
+            row deck "$chk" FAIL "$dups deckrunner.sh instances live on the Deck (they steal each other's jobs); stop the extras"; return 0
+        fi
     fi
     romid=${GE_DECK_ROMID:-ntsc-final}
     case "$romid" in pal-final) fps=50 ;; *) fps=60 ;; esac
@@ -290,7 +296,12 @@ gate_deck_pixel() {
         # --dump window, --script raw:<golden script>, pinned seed, GE_FAKE_DECK=0
         # (the shipped Deck path, not a faked one), GE_INPUTSCRIPT_MS=0 so the
         # script slots step SIM frames exactly like verify.sh's direct run does.
-        run ssh $SSHO "$h" "mkdir -p ~/lb/queue '$wd/$name' && cp -r '$wd/_seed/data' '$wd/$name/data' && rm -f '$wd/$name'/ppm/frame_*.ppm && echo '--dir $wd/$name --exe $wd/ge007 --secs $secs --script raw:$script --dump $dump GE_RSEED=$GOLDEN_SEED GE_FAKE_DECK=0 GE_INPUTSCRIPT_MS=0 $l' > ~/lb/queue/$job.job"
+        # ORDERING LAW (D1142): levelbench.sh is `[options] <level> [ENV=VAL ...]`,
+        # so the level goes immediately after the options and BEFORE the env args.
+        # With the level last, levelbench takes `GE_RSEED=0x...` as the level, the
+        # real level number reaches `env` as a command, and the job dies at 127
+        # with zero frames while the queue still writes a .finished marker.
+        run ssh $SSHO "$h" "mkdir -p ~/lb/queue '$wd/$name' && cp -r '$wd/_seed/data' '$wd/$name/data' && rm -f '$wd/$name'/ppm/frame_*.ppm && echo '--dir $wd/$name --exe $wd/ge007 --secs $secs --script raw:$script --dump $dump $l GE_RSEED=$GOLDEN_SEED GE_FAKE_DECK=0 GE_INPUTSCRIPT_MS=0' > ~/lb/queue/$job.job"
     done
     max=$(( total + 600 ))
     if [ $DRY = 1 ]; then
