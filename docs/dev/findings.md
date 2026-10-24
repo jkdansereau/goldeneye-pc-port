@@ -28307,5 +28307,43 @@ is the signature of a run-phase difference, not of a rendering change; (3) the p
 opt-in (`GE_DECK_PIXEL_TIER=1`) and the sim-lock caveat stands — the D600 pacemaker reports
 `lock disabled for the session` on the Deck's 90 Hz display, so Deck pixel stems inside a scripted
 sequence are not state-comparable, and a re-baselined golden must not be read as a fidelity claim.
-Confidence: **high** on the defect and on the measurement table (both are direct tool output);
-**low** on the Deck summary lifecycle, which is explicitly unconfirmed pending `deckrunner.sh`.
+Confidence: **high** on the defect and on the measurement table (both are direct tool output).
+The summary lifecycle is now **resolved from the in-tree source** (`tools_pc/deckrunner.sh`): the
+runner supplies `--out ~/lb/<job>` *before* the queued args, `levelbench.sh` takes the **last**
+`--out`, and every artifact (`run.txt`, `stdout.txt`, `ge007.log`, `summary.txt`, `ppm/`) lands under
+whatever `$OUT` ends up being. So `d7138a83`'s `--out $wd/$name` — which fixed the captures — also
+moved the summary out of `~/lb/<job>/`, which is why `run4` had 63 captures and 21 empty summaries.
+Fixed in `dd84d4d5`: read `$wd/$name/summary.txt`, fall back to the runner's location, and emit a
+self-naming `HARNESS ERROR` line instead of an empty file. There is no `done/` lifecycle for job
+*output* at all: only the `.job` file moves to `~/lb/done/`, and the runner `rm -rf ~/lb/<name>`s the
+job dir *before* the run. Both `run3`'s and `run4`'s fake rows are now fully explained by two path
+bugs, with no appeal to a race.
+
+**The carve-out triangle (measured 2026-10-24, `--exact --tol 2`, worst frame).** Three-way
+comparisons of the new Deck captures, the 2026-10-06 Deck goldens, and the Windows goldens separate
+"stale golden" from "Deck-side difference" in a way a two-way number cannot:
+
+| level | new Deck vs `deck` goldens | new Deck vs `win` goldens | old `deck` goldens vs `win` |
+|---|---|---|---|
+| cuba | 26.093 % | **0.575 %** | **26.270 %** |
+| archives | 21.618 % | 23.671 % | 2.646 % |
+| dam | 2.426 % | 3.861 % | 1.947 % |
+| jungle | 4.893 % | 5.318 % | 2.995 % |
+| silo | 2.963 % | 4.828 % | 1.993 % |
+| control | 1.579 % | 2.180 % | 0.766 % |
+| bunker2 | 0.000 % | 0.467 % | 0.468 % |
+
+**`cuba` is reclassified: it is a golden-side error, not a Deck-side one, and my earlier instinct to
+treat it like `archives` was wrong.** Today's Deck capture of the ending sits **0.575 %** from the
+Windows goldens — i.e. the Deck and Windows agree almost exactly — while the *old Deck golden* is
+**26.270 %** away from those same Windows frames. The outlier is the golden. Re-baselining `cuba` is
+the fix, and it is the single clearest illustration of why the re-baseline was worth authorising.
+
+**`archives` stays excluded, now positively confirmed rather than inherited.** The triangle inverts:
+the old Deck golden sits **2.646 %** from Windows, while today's Deck capture is **21.618 %** from its
+own golden *and* **23.671 %** from Windows. The Deck side moved away from both; the golden was on the
+Windows side. That is the D1142/D1143 state-divergence signature, and re-baselining it would bake a
+run-phase difference into the pixel baseline. The middle group (`dam`, `jungle`, `silo`, `control`,
+and the other 14) is the ordinary staleness-plus-cross-vendor-spread class: new-vs-own 1.6-4.9 %,
+new-vs-Windows slightly larger, old-golden-vs-Windows 0.8-3.0 %. `bunker2` at 0.000 % remains the
+control showing a Deck level can reproduce its golden exactly.
