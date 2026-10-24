@@ -374,7 +374,14 @@ gate_deck_pixel() {
     deck_swept=1   # summaries below are from a staged sweep with the release artifact (D1148)
     for i in $(seq 1 $n); do
         name=${JNAME[$i]}; job=${JOB[$i]}; exp=${JEXP[$i]}; dump=${JDUMP[$i]}
-        run ssh $SSHO "$h" "cat ~/lb/$job/summary.txt" > "$OUT/deck-$name.txt" 2>&1
+        # The summary lives where --out says it lives (D1149): levelbench writes
+        # run.txt / stdout.txt / ge007.log / summary.txt / ppm/ all under $OUT. This
+        # tier spells --out $wd/$name in the job line, which OVERRIDES the runner's
+        # own default `--out ~/lb/<job>` (levelbench takes the last --out), so reading
+        # ~/lb/<job>/summary.txt here was reading a directory this tier had emptied.
+        # Fall back to the runner's location so a job queued without --out still judges.
+        run ssh $SSHO "$h" "cat '$wd/$name/summary.txt' 2>/dev/null || cat ~/lb/$job/summary.txt" > "$OUT/deck-$name.txt" 2>&1
+        [ -s "$OUT/deck-$name.txt" ] || echo "HARNESS ERROR: no summary at $wd/$name/summary.txt or ~/lb/$job/summary.txt (staging path, not a game failure)" >> "$OUT/deck-$name.txt"
         mkdir -p "$OUT/deck-pixel/$name"
         scp $SSHO -r "$h:$wd/$name/ppm" "$OUT/deck-pixel/$name/" >/dev/null 2>&1
         v=$(judge_summary "$OUT/deck-$name.txt")
