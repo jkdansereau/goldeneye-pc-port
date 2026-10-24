@@ -628,6 +628,7 @@ D1136,PARTIAL,the Deck pixel gate gets its tooling —,"LANDED 2026-10-23 (tooli
 D1137,PARTIAL,the Deck pixel gate runs for real for the first time:,"LANDED 2026-10-23 (harness fix in release_gate.sh; measurement by the lead, no game/port code changed."
 D1138,OPEN,"the arm64 macOS mod path runs clean at the tag-tip-identical binary, and the probe shows our local mod fixtures never touch the writes D971 converted - mac <ma…","OPEN 2026-10-23 (macOS gate = crash + mod-load verified only; D971 remains code-verified, not write-verified."
 D1139,PARTIAL,"the capture readback gets error attribution, a state report and a measured fallback:","LANDED 2026-10-24, measured on Windows (the Deck's 0x506 is still unnamed:"
+D1140,PARTIAL,the content-row mod fixture exists and runs on Windows for the first time:,"LANDED 2026-10-24 (fixture + Windows run measured at 96cbf332, exe md5 268531df)."
 D607,OPEN,Address model unified into one header:,DONE 2026-10-07 (macos branch; Windows identity gate:
 D608,FIXED,D34 ANIM_DATA_x re-basing guard in assets/animationtable_data.h was __x86_64__-only:,"FIXED 2026-10-07 (macos branch; mechanical guard widening, arm64 link clean)"
 D609,FIXED,macOS arm64 SIGKILL at exec:,"FIXED 2026-10-07 (macos branch; probe-confirmed; arm64 keeps the 4 GiB pagezero, floor 11.0)"
