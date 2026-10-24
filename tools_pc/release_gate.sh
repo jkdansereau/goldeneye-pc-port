@@ -356,6 +356,7 @@ gate_deck_pixel() {
         sleep 20; t=$((t + 20))
         [ $t -ge $max ] && { stalled=1; echo "deck pixel gate: $jobs_done/$n jobs finished after ${max}s (deckrunner stalled?)" >&2; break; }
     done
+    deck_swept=1   # summaries below are from a staged sweep with the release artifact (D1148)
     for i in $(seq 1 $n); do
         name=${JNAME[$i]}; job=${JOB[$i]}; exp=${JEXP[$i]}; dump=${JDUMP[$i]}
         run ssh $SSHO "$h" "cat ~/lb/$job/summary.txt" > "$OUT/deck-$name.txt" 2>&1
@@ -402,36 +403,32 @@ gate_deck() {
     fi
     # shellcheck disable=SC2086
     run scp $SSHO "$ROOT/tools_pc/levelbench.sh" "$h:levelbench.sh"
-    pre="gate$(date +%H%M%S)"
-    for l in $LEVELS; do
-        n=$((n + 1)); name=$(printf '%s-%03d-%s' "$pre" "$n" "$l")
-        # shellcheck disable=SC2086
-        run ssh $SSHO "$h" "mkdir -p ~/lb/queue && echo '--secs $SECS --script fight $l' > ~/lb/queue/$name.job"
-    done
-    # the runner is serial; wait for the last job's .finished marker
-    last=$(printf '%s-%03d-%s' "$pre" 21 54); t=0; max=$((21 * (SECS + 60)))
-    if [ $DRY = 1 ]; then echo "+ poll: ssh $h test -e ~/lb/$last.finished (timeout ${max}s)"; else
-        # shellcheck disable=SC2086
-        until ssh $SSHO "$h" "test -e ~/lb/$last.finished" 2>/dev/null; do
-            sleep 10; t=$((t + 10))
-            [ $t -ge $max ] && { echo "deck: timed out waiting (is the deckrunner shortcut running?)" >&2; break; }
-        done
-    fi
-    n=0
-    for l in $LEVELS; do
-        n=$((n + 1)); name=$(printf '%s-%03d-%s' "$pre" "$n" "$l")
-        # shellcheck disable=SC2086
-        run ssh $SSHO "$h" "cat ~/lb/$name/summary.txt" > "$OUT/deck-$l.txt" 2>&1
-        [ $DRY = 1 ] && continue
-        v=$(judge_summary "$OUT/deck-$l.txt")
-        [ "$v" = PASS ] || { bad=$((bad + 1)); badl="$badl $l(${v#FAIL:})"; }
-    done
-    # shellcheck disable=SC2086
-    run ssh $SSHO "$h" "rm -rf ~/lb/$pre-* ~/lb/done/$pre-* ~/levelbench.sh"
-    if [ $bad = 0 ]; then row deck "21-level crash-free + clean quit" PASS ""
-    else row deck "21-level crash-free + clean quit" FAIL "$bad bad:$badl"; fi
-    row deck "levelbench fps summary" INFO "D578 cadence / D583 SLOW lines in deck-<lvl>.txt"
+    # ONE staged Deck sweep, two rows (D1148). The crash tier used to queue its own
+    # 21 jobs written as `--secs N --script fight <level>` with NO --dir/--exe, so
+    # deckrunner ran them in its default game dir ($GE_GAMEDIR, i.e. ~/ge007) with
+    # the Deck's installed binary: levelbench's `cd "$DIR" || exit 2` died at once,
+    # no summary was ever written, and the row printed 21 `FAIL(rc )` inside 20 s
+    # while the release artifact under test was never executed. Staging the artifact
+    # is gate_deck_pixel's job, and everything the crash tier wants (exit code,
+    # clean-quit tell, crash-log presence) is already in the golden-recipe summaries
+    # that tier pulls. Gating the same sweep twice, badly, was the bug.
     gate_deck_pixel "$h"
+    if [ "${deck_swept:-0}" != 1 ]; then
+        row deck "21-level crash-free + clean quit (staged release artifact)" SKIPPED "no staged Deck sweep ran - see the structural-tier row for the reason"
+    else
+        bad=0; badl=
+        for p in $LEVEL_PAIRS; do
+            name=${p%%:*}
+            v=$(judge_summary "$OUT/deck-$name.txt")
+            [ "$v" = PASS ] || { bad=$((bad + 1)); badl="$badl $name(${v#FAIL:})"; }
+        done
+        if [ $bad = 0 ]; then
+            row deck "21-level crash-free + clean quit (staged release artifact)" PASS "judged from the staged golden-recipe sweep's own summaries (§D95, D1148)"
+        else
+            row deck "21-level crash-free + clean quit (staged release artifact)" FAIL "$bad bad:$badl"
+        fi
+    fi
+    row deck "levelbench fps summary" INFO "D578 cadence / D583 SLOW lines in deck-<lvl>.txt"
 }
 
 case $MODE in
