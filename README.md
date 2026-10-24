@@ -508,9 +508,10 @@ This port is a thin layer on a large amount of other people's work.
 **Contributors**
 
 - **dolent** (#120, #121, #122, #123), **italoarruda** (#106, #107, #108, #109),
-  **danturn** (#95 macOS, #96), **Julio C. Rocha** (#88 macOS Intel groundwork),
-  **f1zz1ec0ke** (#137 frame interpolation), **JosephAHK** (#133), and
-  **MST246** (the #125 investigation), plus everyone who filed issues.
+  **danturn** (#95 macOS, #96 aim-mode reticule, #97 independent confirmation of
+  the third-person body-model sizing bug), **Julio C. Rocha** (#88 macOS Intel
+  groundwork), **f1zz1ec0ke** (#137 frame interpolation), **JosephAHK** (#133),
+  and **MST246** (the #125 investigation), plus everyone who filed issues.
 
 **Consultation**
 
