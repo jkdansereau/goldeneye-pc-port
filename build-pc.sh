@@ -244,6 +244,17 @@ PS1
     rm -rf "${_probe}"
 fi
 
+# D1150: say what the artifact's --version will read BEFORE the 300-target build, so a
+# stamp-less build is never a surprise found afterwards. An explicit GE_BUILD_HASH counts as
+# a deliberate act; silence here is the bug this line exists to remove.
+if command -v git >/dev/null 2>&1 && git -C "$(dirname "$0")" rev-parse --short HEAD >/dev/null 2>&1; then
+  echo "==> Provenance: --version will read $(git -C "$(dirname "$0")" rev-parse --short HEAD) (git)"
+elif [ -n "${GE_BUILD_HASH:-}" ]; then
+  echo "==> Provenance: --version will read $GE_BUILD_HASH (deliberate GE_BUILD_HASH override)"
+else
+  echo "==> Provenance: WARNING - no usable git and GE_BUILD_HASH unset; this artifact will stamp 'unknown' and the release identity gate (D1153) will reject it" >&2
+fi
+
 echo "==> Configuring PC port (ROMID=${ROMID})"
 cmake -S . -B "${BUILD_DIR}" -DROMID="${ROMID}"
 

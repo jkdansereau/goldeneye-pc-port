@@ -191,7 +191,12 @@ if [ ! -d "$OUT/licenses/libwinpthread" ] && [ ! -d "$OUT/licenses/winpthreads" 
   echo "WARNING: no license text for the bundled libwinpthread (checked $MINGW/share/licenses/{libwinpthread,winpthreads}); check the package before release" >&2
 fi
 if ! ls -d "$OUT"/licenses/mingw-w64* >/dev/null 2>&1; then
-  echo "WARNING: no mingw-w64 runtime license text (checked $MINGW/share/licenses/mingw-w64*); check the package before release" >&2
+  # D1158: this line used to read like a lookup failure in this script. It is not one:
+  # this MSYS2 install exposes share/licenses/{gcc-libs,libwinpthread} and ships no
+  # mingw-w64 CRT text at all (no such package directory exists here). The CRT objects
+  # linked into the exe are declared in NOTICE; their license/disclaimer text has to be
+  # vendored in-tree (tools_pc/dist/, next to GPL-3.0.txt) before a download is published.
+  echo "WARNING: no mingw-w64 CRT license text on this box ($MINGW/share/licenses provides gcc-libs + libwinpthread only). The CRT is declared in NOTICE; vendor its text in tools_pc/dist/ before publishing (D1158)." >&2
 fi
 
 # --- save converter (D492): emulator .eep <-> port .eep, stdlib-only -----

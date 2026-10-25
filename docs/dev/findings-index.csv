@@ -638,7 +638,7 @@ D1146,OPEN,both shipped asset-converter freezes were months stale:,"REBUILT 2026
 D1147,FIXED,the Windows bundle guard was blind to the one DLL it existed to catch:,"FIXED 2026-10-24 (tooling only; high - import tables read directly, gate proven on the real bundle."
 D1148,FIXED,the arm64 macOS release row is healthy 21/21 while its gate printed FAIL:,"MEASURED + TOOLING FIXED 2026-10-24 (gate tip 9df1ae30, sweep at release tip cbb0017d, exe md5 6a6fd149c7b8110bdd919e2cc6bf3f84, stamp cbb0017d (larkspur)):"
 D1149,FIXED,the Deck pixel tier has never pulled a single capture in its existence:,FIXED + MEASURED 2026-10-24 (Deck runner --out fix; scratch/out/rc-matrix-2026-10-24-deck/).
-D1150,PARTIAL,the build's provenance stamp degrades to unknown silently:,FOUND 2026-10-24 (no code change landed).
+D1150,FIXED,the build's provenance stamp degrades to unknown silently:,"FOUND 2026-10-24, FIXED (guard landed) 2026-10-25:"
 D1151,OPEN,a Windows sweep and a single-level run at the same exe disagree by 20x on dam:,"OPEN 2026-10-24 -> RECONCILED 2026-10-24 by D1152 (panel-mode change, not a code change; the malformed-subset hole is fixed in verify.sh)."
 D1152,PARTIAL,the Windows exact-frame gate is reproducible only in the display regime its goldens were harvested in:,FOUND + HARNESS FIX LANDED 2026-10-24 (verify.sh prints a pacing:
 D1153,FIXED,"the per-artifact release tiers existed only in gitignored scratch, so every RC matrix was rebuilt from memory:",FOUND + FIXED (tooling) 2026-10-24 (first matrix at 472558f5:
@@ -647,6 +647,7 @@ D1155,FIXED,"the release-gate driver certified a Windows sweep it was not allowe
 D1156,FIXED,the new human playtest record pointed at option rows and files that do not exist in the shipped build:,FOUND + FIXED (docs + a tool comment) 2026-10-25 (checklist reworded to the save/ini names the port actually writes and to the row list settings_cycle.sh enumerates; soak-level comment corrected to m…
 D1157,?,"the Windows pixel gate is a band, not a fingerprint:","MEASURED 2026-10-25 (two release_gate.sh win runs, exes 86b9071a… / 79229af8…, both -j 1 GPU idle with --require-refresh 120 and the panel read 120 Hz beforehand; git diff --stat proves zero src//por…"
 D1158,FIXED,"bundle-win.sh's fallback package name came from unfiltered git describe, so a backup/… provenance tag turned the download name into a path —","FOUND + FIXED (tooling) 2026-10-25 (--match 'v[0-9]*', separators flattened, nested names refused; published names keep coming from the explicit bundle-win.sh 0.7.0-<sha>)."
+D1159,FIXED,release_gate.sh swallowed a mistyped flag as a hostname:,FOUND + FIXED (tooling) 2026-10-25:
 D607,OPEN,Address model unified into one header:,DONE 2026-10-07 (macos branch; Windows identity gate:
 D608,FIXED,D34 ANIM_DATA_x re-basing guard in assets/animationtable_data.h was __x86_64__-only:,"FIXED 2026-10-07 (macos branch; mechanical guard widening, arm64 link clean)"
 D609,FIXED,macOS arm64 SIGKILL at exec:,"FIXED 2026-10-07 (macos branch; probe-confirmed; arm64 keeps the 4 GiB pagezero, floor 11.0)"

@@ -75,12 +75,20 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 DRY=0; SECS=30; OUT=; MODE=; HOST=
 while [ $# -gt 0 ]; do
     case $1 in
-        --dry-run) DRY=1; shift;;
+        --dry-run|--dry) DRY=1; shift;;
         --secs) SECS=$2; shift 2;;
         --out) OUT=$2; shift 2;;
         -h|--help) awk 'NR>1 && /^#/{print; next} NR>1{exit}' "$0"; exit 0;;
         win|all|playtest) MODE=$1; shift;;
-        deck|mac) MODE=$1; HOST=${2:-}; shift; [ $# -gt 0 ] && shift;;
+        deck|mac) MODE=$1; HOST=${2:-}
+            # D1159: the host slot is positional, so a mistyped flag was swallowed as a
+            # hostname — `release_gate.sh deck --dry` talked to a host named `--dry`
+            # (ssh: "hostname contains invalid characters") while DRY stayed 0 and a real
+            # OUT dir was created. An option in the host slot is an error, not a host.
+            case "$HOST" in
+              -*) echo "error: '$HOST' is not a host (dry run is --dry-run / --dry; a host is a hostname or GE_DECK_HOST/GE_MAC_HOST)" >&2; exit 2;;
+            esac
+            shift; [ $# -gt 0 ] && shift;;
         *) echo "unknown argument: $1" >&2; exit 2;;
     esac
 done
