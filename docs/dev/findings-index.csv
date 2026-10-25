@@ -644,6 +644,7 @@ D1152,PARTIAL,the Windows exact-frame gate is reproducible only in the display r
 D1153,FIXED,"the per-artifact release tiers existed only in gitignored scratch, so every RC matrix was rebuilt from memory:",FOUND + FIXED (tooling) 2026-10-24 (first matrix at 472558f5:
 D1154,FIXED,"levelbench.sh could not name the pacing regime its own dispersion depended on, and its --repeat path printed dispersion for runs that never launched:",FOUND + FIXED (tooling) 2026-10-24 (probe rows at 120 Hz on the faithful exe 1fdc8873… at d5f62d08:
 D1155,FIXED,"the release-gate driver certified a Windows sweep it was not allowed to call a verdict, and a clean fire-smoke run read as FAIL rc 0 wall_s:",FOUND + FIXED (tooling) 2026-10-25 (guarded sweep at b9ea3e74:
+D1156,FIXED,the new human playtest record pointed at option rows and files that do not exist in the shipped build:,FOUND + FIXED (docs + a tool comment) 2026-10-25 (checklist reworded to the save/ini names the port actually writes and to the row list settings_cycle.sh enumerates; soak-level comment corrected to m…
 D607,OPEN,Address model unified into one header:,DONE 2026-10-07 (macos branch; Windows identity gate:
 D608,FIXED,D34 ANIM_DATA_x re-basing guard in assets/animationtable_data.h was __x86_64__-only:,"FIXED 2026-10-07 (macos branch; mechanical guard widening, arm64 link clean)"
 D609,FIXED,macOS arm64 SIGKILL at exec:,"FIXED 2026-10-07 (macos branch; probe-confirmed; arm64 keeps the 4 GiB pagezero, floor 11.0)"

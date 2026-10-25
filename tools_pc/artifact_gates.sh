@@ -34,7 +34,7 @@
 #                                documented sibling-exe handoff) -- never a
 #                                silent accept (D981 class)
 #                  soak          --secs N (default 60) crash-free run of --level
-#                                (default 09 = bunker1), ended by TERM -> the
+#                                (default 33 = Dam; pass --level 09 for Bunker 1), ended by TERM -> the
 #                                port's orderly exit path (D534)
 #                default: identity,leak,selftest
 #   --region all  runs every region's conventional artifact (build-pc /

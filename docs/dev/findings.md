@@ -1047,6 +1047,7 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D1153 | **the per-artifact release tiers existed only in gitignored scratch, so every RC matrix was rebuilt from memory**: `tools_pc/artifact_gates.sh` promotes identity / leak / selftest / wrong-region / soak in-tree, and its first runs proved the harness rather than the artifact - `set -e` swallowing a probe return, `[ ]` string equality selecting zero tiers, grepping C function names instead of probe log lines, deleting the staged work dir before reading its log, and a symbol layer that quietly is not there when PATH has no `nm` | **FOUND + FIXED (tooling) 2026-10-24** (first matrix at `472558f5`: 13 PASS / 2 FAIL / 0 SKIP, the 2 FAILs being stale pal+jpn stamps, i.e. the identity tier working as designed; after the owed per-region rebuilds at the landing tip: **15 PASS / 0 FAIL / 0 SKIP**, identity green x3 and the leak tier clean with the real `/c/msys64/mingw64/bin/nm`). Open (small, already diagnosed): the `wsresetprobe` `queue depth 7, want >= 8` WARN is the stale probe expectation recorded in §D1123. `GATES_NM` names the symbol tool. §D1055, §D83, §D534, §D981 |
 | D1154 | **`levelbench.sh` could not name the pacing regime its own dispersion depended on, and its `--repeat` path printed dispersion for runs that never launched**: regime capture rebuilt on the tells the port actually prints (`D578 interp`/`D578 cadence` = `exact`; `video: pacing:` plus the `D600: … (refresh 120 Hz x tick 16666 us = 2.00 refresh periods per frame, swap interval 1)` parenthetical = `inferred`), refusal instead of a silently empty regime field, and six harness defects found while wiring it (harness directories forwarded into the game's arg/env so the binary never launched; a dispersion `awk` block carrying literal newlines -> `unterminated string`; a `bench.json` printf whose format and args were misaligned -> invalid JSON, `script_sha` missing; `set -u` unbound on exactly the non-interpolating arm; `"level":09` making every `bunker1` record unparseable; and baseline order statistics read over unsorted wall times, so min/max inverted and `wall_p90` was the minimum) | **FOUND + FIXED (tooling) 2026-10-24** (probe rows at 120 Hz on the faithful exe `1fdc8873…` at `d5f62d08`: `dam` and `bunker1` x2 at 20 game-seconds, spread 4.7 % each, regime inferred, present ratio 2.00, grid 8333.3 us, ticklock guard-fired, D583 SLOW 0). Owed: `--compare BASELINE` with the D1147 metric ladder, the `bench fast`/`bench full` tiers harvested at gate length (neither `D578` line prints at 20 s here), the 120 Hz complementary arm, the Deck lane. Separately: an uncommitted D1123 `wsresetprobe` queue-delta change sits unbuilt in `port/src/optionsoverlay.c`. §D1147, §D1152, §D1148, §D1123 |
 | D1155 | **the release-gate driver certified a Windows sweep it was not allowed to call a verdict, and a clean fire-smoke run read as `FAIL rc 0 wall_s`**: `release_gate.sh`'s win tier ran `verify.sh sweep` with no D1152 pacing-regime guard (the guard is opt-in, so a 60 Hz panel still prints PASS rows), and its summary judge anchored on `^exit=0$` after D1154 changed the line to `exit=<rc> wall_s=<n>` | **FOUND + FIXED (tooling) 2026-10-25** (guarded sweep at `b9ea3e74`: 21/21 PASS, `-j 1 --require-refresh 120`, worst cells on the default cell gate (cell-thresh 40): jungle 4.350625 / streets 2.24875 / frigate 1.365625; judge re-checked against the saved summary, the pre-D1154 `exit=0` spelling, and a synthetic `exit=1 wall_s=20`). No `src/`, `port/`, CMake or golden change. §D1152, §D1154, §D1148 trap-5, §D1147 |
+| D1156 | **the new human playtest record pointed at option rows and files that do not exist in the shipped build**: the `RELEASE-GATE.md` checklist named `QoLGrateClip` (landed and pulled the same day as pixel-null, D1124) and a `D1120` prop-lighting row that was never landed, told the tester to copy `ge007_0.sav` / `game.ini` and pin a `QuickSave=1` key that does not exist when the port writes `ge007.eep` / `ge007.ini`, and `artifact_gates.sh` documented its soak level as 09 while the code defaults to 33 | **FOUND + FIXED (docs + a tool comment) 2026-10-25** (checklist reworded to the save/ini names the port actually writes and to the row list `settings_cycle.sh` enumerates; soak-level comment corrected to match `LEVEL=33`). No `src/`, `port/`, CMake, golden or behavior change |
 Phase 2 replaced the Phase-1 demo loop with the real `mainproc()` on real OS
 threads, compiled GE's real `src/sched.c`, and brought in PD's fast3d software
 RSP (`port/fast3d/`). The boot path now runs: ROM map → DRAM reserve → video
@@ -28961,3 +28962,49 @@ Confidence: **high** on the tier verification and on the spread measurement (two
 log you intend to cite out of `scratch/` before it is cleared, as this session lost three sweep logs
 to clearing between reading and citing); **none** on the cause of the `streets` spread. §D1152,
 §D1123, §D963, §D1153.
+
+## D1156: the human playtest record sends the tester to rows and files that do not exist — the checklist written for the D1155 playtest tier names a pulled option key, a never-landed option row, a save file and an ini file this port never writes, and a config key that is not in the option table — FOUND + FIXED 2026-10-25 (docs + one tool comment; no behavior change)
+
+Discovered while preparing the maintainer's by-eye block at the v0.7.0 cut point, i.e. in the one gate
+tier that a human fills in. Every item here is checkable against the tree in one command, which is the
+point of the entry: **a gate document has to be diffed against the build it gates, not inherited from
+the release notes that inspired it.**
+
+1. **`Game.QoLGrateClip` is listed as a row to test.** It is not in the build:
+   `grep -n "QoLGrateClip" port/src/optionsoverlay.c` → no match, and `grep -a -c QoLGrateClip
+   build-pc/ge007.x86_64.exe` → `0`. The key landed and was pulled the same day on the D1124 pixel-null
+   census, and `artifact_gates.sh`'s leak tier already asserts that 0 (`QoLGrateClip=0` is a required
+   PASS condition of the leak row). The checklist would have had the maintainer hunt for a toggle, find
+   none, and write `NEW`.
+2. **`D1120` prop lighting is listed as a row to test.** Never landed: the QoL wave-1 decomposition
+   (D1120) deferred wall lighting to 1.0, and no prop-lighting key exists in the option table.
+3. **The save/ini names are wrong for this port.** The checklist said to copy `ge007_0.sav` and
+   `game.ini` and to keep `QuickSave=1`. The port's save is `ge007.eep` (`#define GE_EEP_PATH
+   "$S/ge007.eep"`, `port/src/libultra.c:1525`; resolved again in `port/src/main.c:198`) and its config
+   is `ge007.ini`; neither file name appears in `port/src/`, and `QuickSave` is not a key the overlay
+   knows. A tester following the instruction copies two files that are not there and restores nothing,
+   then a later gate run reads the playtest's leftovers as a selftest WARN (the D1123 class) or a
+   REGRESSION row.
+4. **`artifact_gates.sh` documents a soak default it does not have**: the header says `--level`
+   “default 09 = bunker1” while the script sets `LEVEL=33` (Dam). Behavior is harmless — Dam is a
+   legitimate soak level and the row prints `level=$LEVEL` — but a reader comparing two matrices would
+   believe the soak level changed between runs when it did not. Comment corrected to state the real
+   default and how to ask for Bunker 1.
+
+**Fix landed:** `docs/dev/RELEASE-GATE.md` now names `ge007.eep` / `ge007.ini` and the gate-synthesized
+ini (D1155), points the Dam item at `KNOWN (D1125)` instead of a nonexistent toggle, and states the
+rule for the row list: the rows `settings_cycle.sh` enumerates are the rows the build has, and a label
+missing from that enumeration is a stale checklist item, not a missing feature. `tools_pc/artifact_gates.sh`'s
+level comment matches its code.
+
+**Tell worth keeping:** the checklist is a *gate artifact* — `release_gate.sh` prints it verbatim between
+the `PLAYTEST` markers, so a stale line in it is a false test instruction handed to a human, and the
+automated tiers cannot catch it (no tier asks whether a checklist item exists in the binary). Cross-check
+the checklist against `settings_cycle.sh`'s row enumeration at every cut, the same way the leak tier
+cross-checks the exe for keys that must be absent.
+
+Confidence: **high** — every claim above is a one-command grep against the tip tree and the release
+artifact, and the fix is text-only. Not claimed: that the remaining named labels (`D241`, `D977`,
+`D1067`, `D1064`, `D1106`/`D1111`, `D1057`, `D595`/`D597`) each map to a live row; that cross-check is
+against the `settings_cycle.sh` row list from the cut-tip gate run and is recorded with the gate
+evidence. §D1124, §D1125, §D1123, §D963, §D1155.

@@ -32,10 +32,13 @@ to `<out>/playtest.txt`: a gate table with no playtest record beside it is not a
 1. Record what you are testing: `./ge007.x86_64.exe --version` prints the build stamp. If it prints
    `build : unknown`, the artifact cannot say what it was built from (D1150) — rebuild before
    playtesting. Note the exe md5 beside the checklist.
-2. Copy `ge007_0.sav` and `game.ini` aside first, and restore them before any later gate run. The
-   pixel gates need the canonical ini (region `FpsCap` pin, `QuickSave=1`) and the canonical save
-   state (D1152, D1129), and the reset selftest counts the option tree (D1123): a playtest that
-   leaves a QoL key on reads later as a selftest WARN or a REGRESSION row.
+2. Copy the save and the ini aside first, and restore them before any later gate run. For this port
+   they are **`ge007.eep`** and **`ge007.ini`**, both next to the executable (`$S/ge007.eep`,
+   `port/src/libultra.c`); there is no `ge007_0.sav` and no `game.ini`, and no `QuickSave` key (D1156).
+   The pixel gates need the canonical save state (`tools_pc/golden/ge007.eep`) and the gate-pinned ini
+   (region `FpsCap` pin, `Window 640x480`, `DeckPresetApplied=1` — `verify.sh` writes its own copy per
+   run, D1155) (D1152, D1129), and the reset selftest counts the option tree (D1123): a playtest that
+   leaves a key on reads later as a selftest WARN or a REGRESSION row.
 3. Note the **panel refresh** before playing. The Windows goldens are reproducible at 120 Hz; if the
    panel has moved to 60 Hz, differences against the goldens are expected and are not defects
    (D1152, D1147).
@@ -54,13 +57,19 @@ to `<out>/playtest.txt`: a gate table with no playtest record beside it is not a
       known (D578, D95). Confirm it still recovers fully within a few seconds.
 - [ ] **Dropped frames in dense levels**: `FrameStat=1` for a minute in `jungle` and `surface2`; note
       `SLOW` frames (D583, D1148). Some at 60 Hz is expected; a wall of them is new.
-- [ ] **Dam grate/decal clipping**: at the sliding edge and through the tower window/doorway, with
-      `QoLGrateClip` both off (must look like the N64 original) and on (must look better, no new seam)
-      (D436, D437).
-- [ ] **Every F10 value row does what its label says**: `D321` crosshair, `D241`, `D625` widescreen FOV,
-      `D977`, `D1067`, `D1064`, `D1106`/`D1111` camera speed-up, `D1057` audio ducking, `D595`/`D597`
-      mouse aim, `QoLGrateClip`, `D1120` prop lighting. The gate proves the values apply and restore;
-      only a human can tell whether the change is visible and correct.
+- [ ] **Dam grate/decal clipping**: at the sliding edge and through the tower window/doorway — it must
+      look like the N64 original. There is **no `QoLGrateClip` row in this build**: the key landed and
+      was pulled the same day as pixel-null (D1124), so do not go looking for the toggle. The
+      tower-window/doorway artefact is the game's own portal-descent admission test and is faithful;
+      it is open as a maintainer decision (D1125) — report it `KNOWN (D1125)`, never as a broken
+      setting (D436, D437, D1124).
+- [ ] **Every F10 value row does what its label says**: the rows `settings_cycle.sh` enumerates are the
+      rows the build has — `D321` crosshair colour, `D241`, `D625` widescreen FOV, `D977`, `D1067`,
+      `D1064`, `D1106`/`D1111` camera speed-up, `D1057` audio ducking, `D595`/`D597` mouse aim. The gate
+      proves the values apply and restore; only a human can tell whether the change is visible and
+      correct. A label in this list that is **not** in the cycle's row list is a stale checklist item,
+      not a missing feature (D1156: `QoLGrateClip` was pulled, and the `D1120` wall/prop lighting row was
+      never landed — it is deferred to 1.0).
 - [ ] **Attract/demo pacing** (D634) and **mission-end credits** (D582, D1118, issue #152): the attract
       loop paces like the N64, the credits roll without text glitches.
 - [ ] **Boss and mini-game fights** (D630, D554): play at least one of each.
