@@ -4617,7 +4617,17 @@ void optionsResetProbePrepare(void)
 
 /* In stage (tick 2): arm + confirm every section. The file rows enter the
  * D352 command queue (applied + persisted by the game thread at the next
- * drain); log the queue depth so the dispatch is visible. */
+ * drain); log the queue depth so the dispatch is visible.
+ *
+ * D1123: the depth check used to be a literal `>= 8` with a hard-coded
+ * composition ("6 GAME + 2 AUDIO watch rows"). That count describes one
+ * generation of the watch-settings table; the Game.* rows were removed from
+ * the table (D860/D878), so the probe WARNed forever while every section still
+ * verified with failures=0 — and would keep WARNing for any future table
+ * change that adds or removes a row. What the probe actually depends on is not
+ * a magic number: it is that a section reset dispatched *work*, i.e. that the
+ * command queue grew as a result of this dispatch. Measure the delta instead,
+ * and report the composition instead of asserting it. */
 void optionsResetProbeDispatchStage(void)
 {
     if (probeSectionN == 0) {
@@ -4626,15 +4636,19 @@ void optionsResetProbeDispatchStage(void)
                 probeSectionIdxs[probeSectionN++] = i;
     }
     probeResSelBefore = s_resSel;
+    int q0 = watchSettingsQueueCount();
     for (int s = 0; s < probeSectionN; s++) {
         optionsRowActivateReset(probeSectionIdxs[s]);   /* arm */
         optionsRowActivateReset(probeSectionIdxs[s]);   /* confirm */
     }
     int q = watchSettingsQueueCount();
-    if (q < 8) {
-        sysLogPrintf(LOG_WARNING, "wsresetprobe: stage dispatch: queue depth %d, want >= 8 (6 GAME + 2 AUDIO watch rows)", q);
+    if (q <= q0) {
+        sysLogPrintf(LOG_WARNING, "wsresetprobe: stage dispatch: queue depth %d -> %d over %d section(s): "
+            "no command was queued (D1123: a section reset must enqueue work)",
+            q0, q, probeSectionN);
     } else {
-        sysLogPrintf(LOG_INFO, "wsresetprobe: stage dispatch: %d command(s) queued (game thread drains next tick)", q);
+        sysLogPrintf(LOG_INFO, "wsresetprobe: stage dispatch: %d command(s) queued over %d section(s) "
+            "(was %d; the game thread drains next tick)", q - q0, probeSectionN, q0);
     }
 }
 

@@ -611,7 +611,7 @@ D950,FIXED,XBLA texture importer marked experimental:,FIXED 2026-10-13 (fix/v070
 D1120,OPEN,QoL wave 1 re-recorded:,"OPEN (recorded 2026-10-23, v0.7.0 fast-track); framework + Game.QoLGrateClip in cycle, guard-tower probe-only, wall lighting deferred"
 D1121,FIXED,"gen_tracker_indexes.py emitted CRLF CSVs while the committed CSVs are LF, so --check reported a false STALE at a clean tree - byte-compare against csv.writer's…",FIXED 2026-10-23 (tools_pc only; verified byte-identical regeneration + row counts unchanged 187/94)
 D1122,CLOSED,"QoL wave 1 item 1: the framework (the D629/D979 convention, Game.QoL*) and Game.QoLGrateClip (a decal-mode-gated scissor widening) landed, then the OPTION WAS…","SUPERSEDED 2026-10-23 (pulled; see ## D1124) - framework convention LANDED, grate item back to open"
-D1123,?,wsresetprobe: stage dispatch:,RECORDED 2026-10-23 (nothing changed; do not misattribute it)
+D1123,FIXED,wsresetprobe: stage dispatch:,"RECORDED 2026-10-23 (nothing changed; do not misattribute it) -> FIXED 2026-10-25 (port probe only, verified by the selftest gate tier)"
 D1124,PARTIAL,Game.QoLGrateClip T2b census:,"LANDED 2026-10-23 (probe-only, GE_QOLGRATE=1); verdict (b) acted on:"
 D1125,PARTIAL,Dam guard-tower window/doorway (QoL wave-1 item 2):,"DIAGNOSED 2026-10-23 (v0.7.0 fast-track T3); no fix applied, no probe edit landed"
 D1126,?,The XBLA HD layer ships off:,
