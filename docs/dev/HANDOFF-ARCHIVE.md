@@ -3519,16 +3519,16 @@ build-to-build variance), `-level_09` scripted PPK fire:
 5-minute soak on the shipping binary: `rt=0.999`, `drop=0`, `q` never near 0.
 **Not yet verified by ear** — a human listening pass is still owed.
 
-**New tooling — `.	ools_pcudiodebug.ps1`**, the audio counterpart to
+**New tooling — `.	ools_pc\audiodebug.ps1`**, the audio counterpart to
 `debug.ps1` (that one is for crashes). Drives every audio probe and prints a
 pass/fail verdict (real-time ratio, queue starvation, dropped/oversized blocks,
 soundIndex histogram):
 
 ```
-.	ools_pcudiodebug.ps1 -AB -Fire        # before/after table - how D204 was measured
-.	ools_pcudiodebug.ps1 -Play -Trace     # instrumented interactive playtest (D202)
-.	ools_pcudiodebug.ps1 -Soak            # 5-min stability run
-.	ools_pcudiodebug.ps1 -SyncData ...    # mirror ./data into build-pc/data first
+.	ools_pc\audiodebug.ps1 -AB -Fire        # before/after table - how D204 was measured
+.	ools_pc\audiodebug.ps1 -Play -Trace     # instrumented interactive playtest (D202)
+.	ools_pc\audiodebug.ps1 -Soak            # 5-min stability run
+.	ools_pc\audiodebug.ps1 -SyncData ...    # mirror ./data into build-pc/data first
 ```
 
 Two harness gotchas it encodes, both of which cost a debug cycle and are
