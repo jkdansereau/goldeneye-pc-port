@@ -516,6 +516,21 @@ Also decided 2026-10-18 (maintainer: "proceed with the better architecture"): M1
    deployment-floor probe fix so the set is captured from what a fresh clone actually builds, and the
    mac gate needs a single-writer rule (§D107 tell 6) before a capture sweep can be believed.
 
+5. **Release-range history scrub (opened 2026-10-25 by the pre-cut PII run; decided: note now, scrub later).**
+   The tip tree is clean, but the range `5b86a9bb..main` *adds* content the tree later removed: the Deck's
+   LAN address with its login, the second Windows machine's ssh alias and username, a mac LAN address and a
+   `/Users/<name>` home path, and three local `<repos>/…` paths (23 alias hits, 8 private-IPv4 hits, 3
+   username paths — counts and the exact value classes in the gitignored
+   `docs/dev/notes/PII-SCRUB-REPORT-v070-2026-10-25.md`). They are already public on Forgejo through `main`;
+   they are **not** on GitHub (its `main` is an ancestor of the rebuild base), so publishing
+   `release/v0.7.0` there publishes them there for the first time. **Maintainer 2026-10-25: record the item,
+   do not scrub the range pre-cut.** The decision to take before any GitHub write: accept it (private-LAN
+   addresses, an ssh alias and a home path — not secrets, already public on Forgejo), or extend
+   `tools_pc/release_line_rebuild.sh` with a content scrub under rules 6–7 (explicit consent, a Forgejo
+   `backup/<branch>-pre-rebuild-<date>` of the pushed tip, the byte-identical-tree gate, and a full matrix
+   re-run at the new tip). Local `backup/` tags for the previously issued line tips already exist; a Forgejo
+   backup ref is owed only if a pushed ref is actually rewritten.
+
 ## Not planned
 
 Online matchmaking, leaderboards, anti-cheat, cross-play (client/server

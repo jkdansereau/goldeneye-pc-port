@@ -229,6 +229,18 @@ CV="$REPO_ROOT/tools_pc/dist/prepare-assets/ge007-convert.exe"
 [ -f "$CV" ] || { echo "error: $CV not found — freeze it with PyInstaller first (see above)" >&2; exit 1; }
 cp "$CV" "$PREP/"
 echo "    + prepare-assets/ge007-convert.exe ($(du -h "$CV" | cut -f1))"
+# N1 (v0.7.0 legal review, maintainer-approved 2026-10-25): that onefile carries
+# PyInstaller's bootloader (GPL-2.0-or-later with the Bootloader Exception) and an
+# embedded CPython (PSF license), so their texts travel with the download rather
+# than living only in NOTICE's prose.
+for lt in PyInstaller-COPYING.txt CPython-LICENSE.txt; do
+  if [ -f "tools_pc/dist/$lt" ]; then
+    cp "tools_pc/dist/$lt" "$OUT/licenses/$lt"
+    echo "    + licenses/$lt"
+  else
+    echo "WARNING: tools_pc/dist/$lt missing — the bundle ships PyInstaller's bootloader and an embedded CPython without their license texts" >&2
+  fi
+done
 
 # --- guard: no ROM / game data snuck in --------------------------------
 if find "$OUT" -type f \( -iname '*.z64' -o -iname '*.n64' -o -iname '*.v64' \) | grep -q .; then
