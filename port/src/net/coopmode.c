@@ -771,7 +771,11 @@ static void guardKillTick(void)
 
     if (s_probeFrame % 30 == 0) {
         int live = 0, side = netplayIsHost() ? 'H' : 'C';
-        char nums[160];
+        /* D1165: `nums` was uninitialized, so a census with live == 0 printed the
+         * stack bytes after it (unbounded until a stray NUL) instead of an empty
+         * list — an uninitialized-memory read in the port's own probe log, and it
+         * made netplay_guardrespawn_accept.sh's GUARDST parser choke. */
+        char nums[160] = "";
         int pos = 0;
         for (n = 0; n < g_NumChrSlots && n < 512; n++) {
             const ChrRecord *c = &g_ChrSlots[n];

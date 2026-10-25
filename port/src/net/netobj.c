@@ -198,6 +198,37 @@ static u16 quantiseMaxdamage(f32 md)
     return (u16)(md + 0.5f);
 }
 
+/* D1166 (F2 evidence harness; inert unless GE_NETOBJTESTLEVEL=<0..255> is set,
+ * and it changes nothing unless it is set): report <n> as the destruction level
+ * of every destroyed object this host encodes, so the client's seed-table clamp
+ * (netObjClientApply) can be exercised on the wire at a level the decoder cannot
+ * produce. Same idiom as GE_NETTILEBAD (D1074), which corrupts one packet on
+ * purpose to exercise the receiver's gate. GE_ONLINE-only code: nothing here is
+ * compiled into a shipped artifact. */
+static int objTestLevelOverride(void)
+{
+    static int parsed = 0;
+    static int val = -1;
+    if (!parsed) {
+        const char *e = getenv("GE_NETOBJTESTLEVEL");
+        parsed = 1;
+        if (e != NULL && *e != '\0') {
+            long v = strtol(e, NULL, 10);
+            if (v >= 0 && v <= 255)
+                val = (int)v;
+            else
+                sysLogPrintf(LOG_WARNING,
+                    "NETOBJ: GE_NETOBJTESTLEVEL='%s' ignored (want 0..255)", e);
+        }
+        if (val >= 0)
+            sysLogPrintf(LOG_WARNING,
+                "NETOBJ: GE_NETOBJTESTLEVEL=%d armed — this host reports that "
+                "destruction level for destroyed objects (test-only; the client "
+                "must clamp it before objDeform)", val);
+    }
+    return val;
+}
+
 static void objWriteState(u8 *st, ObjectRecord *o)
 {
     u8  flags = 0;
@@ -210,6 +241,11 @@ static void objWriteState(u8 *st, ObjectRecord *o)
         flags |= OBJF_REMOVE;
     if (level < 0)
         level = 0;
+    if (flags & OBJF_DESTROYED) {
+        int tl = objTestLevelOverride();
+        if (tl >= 0)
+            level = tl;
+    }
     st[OF_FLAGS] = flags;
     st[OF_LEVEL] = (u8)level;      /* (maxdamage>>2)+1 when destroyed; u8 wraps >255 (won't happen) */
     st[OF_MAXD]     = (u8)(maxd >> 8);

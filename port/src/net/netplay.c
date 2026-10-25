@@ -1666,6 +1666,36 @@ void netplayServerEmitRespawnEvent(s32 playerIndex)
         "NET: server emitted RESPAWN_EVT for player %d (pad=%u%s)",
         (int)playerIndex, (unsigned)pad,
         pad == NP_RESPAWN_PAD_NONE ? " (faithful)" : " (campaign, host-decided)");
+
+    /* D1166 (F3 evidence harness; inert unless GE_NETRESPEVT2=<1..3> is set):
+     * re-send the same RESPAWN_EVT <n> times, back to back. The host's own
+     * respawn path is already one-event-per-death, so the only way to produce
+     * the storm the 500 ms client-side debounce exists for is to emit it on
+     * purpose (the reliable channel has no dedupe). Bounded: the knob counts
+     * duplicates for the whole run, not per event. GE_ONLINE-only. */
+    {
+        static int dupParsed = 0;
+        static int dup = 0;
+        if (!dupParsed) {
+            const char *e = getenv("GE_NETRESPEVT2");
+            dupParsed = 1;
+            if (e != NULL && *e != '\0') {
+                long v = strtol(e, NULL, 10);
+                if (v >= 1 && v <= 3)
+                    dup = (int)v;
+                else
+                    sysLogPrintf(LOG_WARNING,
+                        "NET: GE_NETRESPEVT2='%s' ignored (want 1..3)", e);
+            }
+        }
+        while (dup > 0) {
+            dup--;
+            if (netServerSendRaw(NET_CHANNEL_RELIABLE, buf, (u32)m) == 0)
+                sysLogPrintf(LOG_WARNING,
+                    "NETRESPDUP: re-sent RESPAWN_EVT for player %d (test-only; "
+                    "the client must debounce it)", (int)playerIndex);
+        }
+    }
 }
 
 /* Client: the server set player <idx> on a new life; mirror it.
@@ -1907,6 +1937,48 @@ static int npHostSendStageStart(s32 stage)
     return -1;
 }
 
+/* D1166 (F4 evidence harness; inert unless GE_NETSTAGESTORM=<2..64> is set):
+ * announce the CURRENT stage again <n> times with a fresh syncid each time,
+ * ~0.25 s apart. A fresh syncid per packet is exactly the shape the front-end
+ * follow path cannot latch on (the in-stage path latches via s_followPending),
+ * so the client must take at most ONE launch per second and still converge to
+ * the stage afterwards. GE_ONLINE-only. */
+static void npStageStormTick(void)
+{
+    static int parsed = 0;
+    static int left = 0;
+    static u32 wait = 0;
+
+    if (!parsed) {
+        const char *e = getenv("GE_NETSTAGESTORM");
+        parsed = 1;
+        if (e != NULL && *e != '\0') {
+            long v = strtol(e, NULL, 10);
+            if (v >= 2 && v <= 64) {
+                left = (int)v;
+                sysLogPrintf(LOG_WARNING,
+                    "NETSTORM: armed %d extra STAGE_START announces with fresh "
+                    "syncids ~15 frames apart (test-only: the client front end "
+                    "must launch at most once per second)", left);
+            } else {
+                sysLogPrintf(LOG_WARNING, "NETSTORM: GE_NETSTAGESTORM='%s' ignored (want 2..64)", e);
+            }
+        }
+    }
+    if (left <= 0 || !netServerPeerConnected())
+        return;
+    if (++wait < 15)
+        return;
+    wait = 0;
+    left--;
+    s_stageSeq++;
+    if (npHostSendStageStart(g_StageNum) == 0)
+        sysLogPrintf(LOG_WARNING,
+            "NETSTORM: announced stage %d again (syncid %llu) — the client must "
+            "debounce this launch request",
+            (int)g_StageNum, (unsigned long long)s_stageSeq);
+}
+
 /* Host, once per frame while in a stage: the gate-harness time-shorten,
  * the once-per-stage STAGE_START announce, and the end-edge broadcast.
  * The 0->nonzero edge of g_gameOverFlag is the authoritative end --
@@ -1999,6 +2071,10 @@ static void npHostStageSync(void)
         s_beaconFrame = 0;
         (void)npHostSendStageStart(g_StageNum);
     }
+
+    /* D1166 F4 harness (inert unless GE_NETSTAGESTORM is set). */
+    if (s_stageAnnounced && g_gameOverFlag == 0)
+        npStageStormTick();
 
     if (s_stageAnnounced && !s_matchEndSent &&
         g_gameOverFlag != 0 && s_prevGameOver == 0) {
