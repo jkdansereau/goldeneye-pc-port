@@ -28895,3 +28895,43 @@ consumed the same `D1155` label and rewrote the section's measurement block in p
 scratch output dir disappeared in the same window. AGENTS.md says one writer per worktree; when the
 lane needs the tree, it gets a worktree — the pre-flight line "do not edit `docs/dev/findings.md`"
 is not a substitute for isolating the writer.
+
+### Addendum (lead, same window): the driver's own tier verified at `96a1a661`, and the cell numbers are not stable across hours
+
+The three driver fixes plus the new playtest tier were then run for real
+(`tools_pc/release_gate.sh win --out scratch/out/rgate-win-96a1a661`, exe
+`6b426fb19d6e827bb3f68da3c40e06a3` — unchanged from `b9ea3e74`, because the move since is
+`tools_pc/` + `docs/` only): **4 PASS rows** (guarded sweep 21/21 with the note
+`-j 1 --require-refresh 120 (D1152)`, fire smoke, exit path rc 0 + clean quit + no crash log,
+settings cycle) and the `human playtest pass (by eye, 10 items) SKIPPED` row, which is the point
+of the tier — automation prints no PASS for a by-eye check. `release_gate.sh playtest` prints the
+same checklist and writes the `<out>/playtest.txt` record without burning a sweep.
+
+**Tell 4 — a run 8 h later spread, in the same regime, and still PASSed.** Against the `b9ea3e74`
+gate run above: 14 of 21 cells identical to the digit, `dam` 0.40125 -> 0.38625 (-3.7 %),
+`jungle` 4.350625 -> 4.665625 (+7.2 %), `surface1` -24 %, `frigate` -27 %, `train` -58 %, and
+`streets` 2.24875 -> 6.47625 (**+188 %**). Max cell 4.350625 -> 6.47625; every row still inside the
+cell/`--tol-pct` band, so **the verdict is reproducible and the numbers are not**. Two runs minutes
+apart agreeing to the digit (the pair above) is therefore not a general property of the regime.
+
+**Unmeasured variable found while looking for the mechanism:** the sweep runs from the build dir and
+inherits whatever `data/ge007.ini` happens to hold. At `96a1a661` that file carried
+`[Mod] XblaGuns = 1`, `[Game] AllUnlocked = 1`, `SkipIntro = 1` — written by earlier tooling runs
+(the `GE_WSPROBE_RESET=1` selftest in `port/src/optionsoverlay.c` writes and restores `Game.*`
+rows; the D963 settings cycle isolates its own copy, but the pixel sweep does not). verify.sh's
+golden-recipe comment states the ini must be canonical ("no QoL keys set", with the `Crosshair*`
+exceptions) but **nothing in the gate enforces or records it**, unlike the refresh regime, which is
+now both recorded and guardable. Candidates left open for whoever chases the `streets` spread: ini
+drift of this kind, machine state over 8 h, save-file state. Not a game defect claim.
+
+**Owed (added to the RC matrix row):** before a Windows pixel sweep, record the `data/ge007.ini`
+(and save) hash in the gate log and fail closed on non-canonical `[Mod]`/`[Game]` keys — same
+principle as `--require-refresh`: a run whose inputs the gate cannot name is not a verdict. Also
+note for the cut: `ge007.x86_64.exe` is still md5 `6b426fb1…` stamped `b9ea3e74`, so a release cut
+at a later tip must **rebuild** or the D1153 identity tier fails it by design.
+
+Confidence: **high** on the tier verification and on the spread measurement (two gate runs, logs in
+`scratch/out/rgate-win-b9ea3e74/` and `scratch/out/rgate-win-96a1a661/`, both gitignored — copy any
+log you intend to cite out of `scratch/` before it is cleared, as this session lost three sweep logs
+to clearing between reading and citing); **none** on the cause of the `streets` spread. §D1152,
+§D1123, §D963, §D1153.
