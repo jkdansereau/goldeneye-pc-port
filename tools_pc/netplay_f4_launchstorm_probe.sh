@@ -60,7 +60,13 @@ while :; do
     kill -0 "$CP" 2>/dev/null || CD=1
     [ -n "$HD" ] && [ -n "$CD" ] && break
     if [ "$(date +%s)" -ge "$deadline" ]; then
-        echo "TIMEOUT - killing both (report this run)"; break
+        # A hung side must not wedge the harness: break out AND kill, then the
+        # waits below return. (D1166 measured a client that stopped rendering; the
+        # first version of this script broke out of the loop but still waited.)
+        echo "TIMEOUT - killing both (report this run)"
+        kill "$HP" "$CP" 2>/dev/null
+        taskkill //F //IM ge007.x86_64.exe >/dev/null 2>&1
+        break
     fi
     sleep 2
 done

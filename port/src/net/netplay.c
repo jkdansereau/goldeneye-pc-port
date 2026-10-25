@@ -503,6 +503,20 @@ static s32   s_followStage = -1;
 static int   s_followExitIssued = 0;
 static int   s_followSettle = 0;
 static int   s_hostTitleBeacons = 0;        /* consecutive "host is in the front end" beacons */
+
+/* D1169: the front-end launch latch. D1164 landed a rate cap (one launch request
+ * per second) and D1166's storm probe measured what a rate cap does not cover:
+ * a legal second request for a stage this side is already loading runs a second
+ * npStartMpStage over the half-loaded one, and the client stops rendering —
+ * `kernel heartbeat: no frame rendered for 8016 ms (frames=229)` with the follow
+ * path mid-`launching co-op stage 9`. So the gate is idempotence, not rate:
+ * a launch already in flight for this stage, or a stage this side is already in,
+ * is not a launch request. The rate cap stays as the backstop for a host that
+ * legitimately changes stages fast. */
+static u32   s_launchGateLastMs = 0;
+static s32   s_launchGatePendingStage = -1;  /* requested, not yet entered */
+static u32   s_launchGatePendingMs = 0;
+#define NP_LAUNCH_PENDING_MS 20000u          /* longer than the slowest stage load */
 static u32   s_beaconFrame = 0;             /* host: frames since the last beacon */
 static int   s_hostEverAnnounced = 0;
 /* D1079 RNG sync: the host picks a seed when its stage load reaches
@@ -2165,6 +2179,12 @@ void netplayClientOnStageStart(const u8 *payload, u16 payloadLen)
 
     if (!s_active || s_role != NP_ROLE_CLIENT)
         return;
+
+    /* D1169: this side entered the stage the launch latch was holding, so that
+     * launch is no longer in flight and a fresh announce of the same stage is back
+     * to being what it is — a beacon. */
+    if (s_launchGatePendingStage >= 0 && g_StageNum == s_launchGatePendingStage)
+        s_launchGatePendingStage = -1;
     if (payloadLen != NP_STAGE_START_PAYLOAD) {
         sysLogPrintf(LOG_NOTE,
             "NET: STAGE_START with a %u-byte payload (want %d); dropped",
@@ -2251,15 +2271,35 @@ void netplayClientOnStageStart(const u8 *payload, u16 payloadLen)
          * request per second: far slower than any honest host's stage changes, which are
          * separated by a full stage load. */
         {
-            static u32 s_lastLaunchReqMs = 0;
             u32 nowL = (u32)enet_time_get();
-            if (s_lastLaunchReqMs != 0 && (u32)(nowL - s_lastLaunchReqMs) < 1000u) {
+
+            /* D1169 (1): the in-flight case — the measured hang. */
+            if (s_launchGatePendingStage == (s32)stageId &&
+                (u32)(nowL - s_launchGatePendingMs) < NP_LAUNCH_PENDING_MS) {
+                sysLogPrintf(LOG_NOTE,
+                    "netplay: STAGE_START launch request for stage %d while that "
+                    "launch is already in flight here; ignored (a second load over a "
+                    "half-loaded stage is what stops this side rendering)",
+                    (int)stageId);
+                return;
+            }
+            /* D1169 (2): already there — the idempotence test the in-stage follow gate
+             * already applies as `stageId != g_StageNum`. */
+            if (g_StageNum == (s32)stageId) {
+                sysLogPrintf(LOG_NOTE,
+                    "netplay: STAGE_START for stage %d, which this side is already "
+                    "in; treated as a beacon", (int)stageId);
+                return;
+            }
+            if (s_launchGateLastMs != 0 && (u32)(nowL - s_launchGateLastMs) < 1000u) {
                 sysLogPrintf(LOG_NOTE,
                     "netplay: STAGE_START launch request for stage %d within 1 s of the one "
                     "already taken; ignored", (int)stageId);
                 return;
             }
-            s_lastLaunchReqMs = nowL;
+            s_launchGateLastMs = nowL;
+            s_launchGatePendingStage = (s32)stageId;
+            s_launchGatePendingMs = nowL;
         }
         /* D1067: at the front end (the UI-started session): follow the
          * host into its MP stage through the front end's own start path. */
