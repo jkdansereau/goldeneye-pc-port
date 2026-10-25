@@ -113,6 +113,15 @@ cmake -S . -B build-pc -DROMID=ntsc-final
 cmake --build build-pc -j
 ```
 
+**Build stamp (D1150).** `./ge007*.exe --version` prints `build : <git sha> (larkspur)`, and that sha comes
+from `git rev-parse --short HEAD` at configure time. A box with no `git` on PATH — or a tree exported without
+`.git` — used to fall back to `unknown` silently and still produce a loadable artifact that could not say what
+it was built from. It now says so twice: `build-pc.sh` prints `==> Provenance: --version will read <sha> (git)`
+before configuring 300 targets, and CMake warns when it falls back to `unknown`. If you deliberately build a
+release artifact without git, pass the provenance in — `GE_BUILD_HASH=<sha> ./build-pc.sh ntsc-final`, or
+`cmake -S . -B build-pc -DROMID=ntsc-final -DGE_BUILD_HASH=<sha>`. An unstamped artifact is still caught
+downstream: the release artifact gate's identity tier rejects `stamp = unknown` by design (D1153).
+
 **Online co-op build (optional, separate build dir):**
 `GE_ONLINE=1 BUILD_DIR=build-pc-online ./build-pc.sh ntsc-final` -- the
 faithful `build-pc/` exe contains no netplay code. Proof the online exe is
