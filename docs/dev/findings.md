@@ -1046,6 +1046,7 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D1152 | **the Windows exact-frame gate is reproducible only in the display regime its goldens were harvested in**: byte-identical at a 120 Hz panel, discrete level-wide states at 60 Hz (`dam` 0.78 / 7.0 / 12.1 / 14.3 % run to run); `GE_DETERM` does not restore reproduction there, `GE_NOTICKLOCK` reproduces but ~6 % off | **FOUND + HARNESS FIX LANDED 2026-10-24** (`verify.sh` prints a `pacing:` line per verdict, `--require-refresh N` fails the gate closed, `WIN_GOLDEN_REFRESH = 120`). Corroborated live by the D600 guard (`refresh 60 Hz x tick 16666 us = 1.00 refresh periods per frame`). Owed: 120 Hz re-cert at the final tip, a 60 Hz-host policy, and what moved this box 120->60. §D1151, §D600, §D117 |
 | D1153 | **the per-artifact release tiers existed only in gitignored scratch, so every RC matrix was rebuilt from memory**: `tools_pc/artifact_gates.sh` promotes identity / leak / selftest / wrong-region / soak in-tree, and its first runs proved the harness rather than the artifact - `set -e` swallowing a probe return, `[ ]` string equality selecting zero tiers, grepping C function names instead of probe log lines, deleting the staged work dir before reading its log, and a symbol layer that quietly is not there when PATH has no `nm` | **FOUND + FIXED (tooling) 2026-10-24** (first matrix at `472558f5`: 13 PASS / 2 FAIL / 0 SKIP, the 2 FAILs being stale pal+jpn stamps, i.e. the identity tier working as designed; after the owed per-region rebuilds at the landing tip: **15 PASS / 0 FAIL / 0 SKIP**, identity green x3 and the leak tier clean with the real `/c/msys64/mingw64/bin/nm`). Open (small, already diagnosed): the `wsresetprobe` `queue depth 7, want >= 8` WARN is the stale probe expectation recorded in §D1123. `GATES_NM` names the symbol tool. §D1055, §D83, §D534, §D981 |
 | D1154 | **`levelbench.sh` could not name the pacing regime its own dispersion depended on, and its `--repeat` path printed dispersion for runs that never launched**: regime capture rebuilt on the tells the port actually prints (`D578 interp`/`D578 cadence` = `exact`; `video: pacing:` plus the `D600: … (refresh 120 Hz x tick 16666 us = 2.00 refresh periods per frame, swap interval 1)` parenthetical = `inferred`), refusal instead of a silently empty regime field, and six harness defects found while wiring it (harness directories forwarded into the game's arg/env so the binary never launched; a dispersion `awk` block carrying literal newlines -> `unterminated string`; a `bench.json` printf whose format and args were misaligned -> invalid JSON, `script_sha` missing; `set -u` unbound on exactly the non-interpolating arm; `"level":09` making every `bunker1` record unparseable; and baseline order statistics read over unsorted wall times, so min/max inverted and `wall_p90` was the minimum) | **FOUND + FIXED (tooling) 2026-10-24** (probe rows at 120 Hz on the faithful exe `1fdc8873…` at `d5f62d08`: `dam` and `bunker1` x2 at 20 game-seconds, spread 4.7 % each, regime inferred, present ratio 2.00, grid 8333.3 us, ticklock guard-fired, D583 SLOW 0). Owed: `--compare BASELINE` with the D1147 metric ladder, the `bench fast`/`bench full` tiers harvested at gate length (neither `D578` line prints at 20 s here), the 120 Hz complementary arm, the Deck lane. Separately: an uncommitted D1123 `wsresetprobe` queue-delta change sits unbuilt in `port/src/optionsoverlay.c`. §D1147, §D1152, §D1148, §D1123 |
+| D1155 | **the release-gate driver certified a Windows sweep it was not allowed to call a verdict, and a clean fire-smoke run read as `FAIL rc 0 wall_s`**: `release_gate.sh`'s win tier ran `verify.sh sweep` with no D1152 pacing-regime guard (the guard is opt-in, so a 60 Hz panel still prints PASS rows), and its summary judge anchored on `^exit=0$` after D1154 changed the line to `exit=<rc> wall_s=<n>` | **FOUND + FIXED (tooling) 2026-10-25** (guarded sweep at `b9ea3e74`: 21/21 PASS, `-j 1 --require-refresh 120`, worst cells on the default cell gate (cell-thresh 40): jungle 4.350625 / streets 2.24875 / frigate 1.365625; judge re-checked against the saved summary, the pre-D1154 `exit=0` spelling, and a synthetic `exit=1 wall_s=20`). No `src/`, `port/`, CMake or golden change. §D1152, §D1154, §D1148 trap-5, §D1147 |
 Phase 2 replaced the Phase-1 demo loop with the real `mainproc()` on real OS
 threads, compiled GE's real `src/sched.c`, and brought in PD's fast3d software
 RSP (`port/fast3d/`). The boot path now runs: ROM map → DRAM reserve → video
@@ -28781,3 +28782,116 @@ tool's own output, then flipped to a passing record) and on the exact/inferred/r
 (each exercised against the real exe); **medium** on the tick-semantics claim in tell 2 — the 18657 µs
 cadence tick is one loaded run, not a survey; **none** claimed for gate-length `exact` capture on this
 box, which was inferred from existing 45-60 s logs rather than measured in this lane.
+
+---
+
+## D1155: the release-gate driver certified a Windows sweep it was not allowed to call a verdict, and a clean fire-smoke run read as `FAIL rc 0 wall_s` — `release_gate.sh` now runs the sweep inside the D1152 pacing regime, and its summary judge matches the field, not the line — FOUND+FIXED (tooling) 2026-10-25 (gate harness only; no `src/`, `port/`, CMake or golden change)
+
+**Owed from the v0.7.0 RC gate run at `b9ea3e74`.** Running `tools_pc/release_gate.sh win`
+found two defects in the gate driver itself. Neither is a game or artifact defect; both are
+ways the driver could hand back a green table that does not mean what it says.
+
+**Tell 1 — the release sweep ran with no pacing-regime guard.** `gate_win()` ran
+`verify.sh sweep --platform win`: no `-j` (harmless, verify.sh's default is `JOBS=1`, verify.sh:143)
+and no `--require-refresh`. The regime guard added in D1152 is **opt-in**: without it, a Windows
+row whose recorded refresh is neither `unknown` nor `WIN_GOLDEN_REFRESH` gets a *note* only
+(verify.sh:700-701 — `pacing=…, goldens are reproducible on this platform at 120 Hz (D1152):
+re-check this row with the panel back in that mode`) and the row still prints **PASS**. Every
+gate recipe written after D1152 names `-j 1 --require-refresh 120`; the release driver — the
+tool that decides whether a build ships — was the one caller that did not. A panel that had
+silently moved to 60 Hz under the run (D1147's mechanism: `port/fast3d/gfx_sdl2.cpp:122` pins
+the desktop mode on exclusive-fullscreen entry, `:420` switches to the nearest mode for an
+explicit resolution pick) would have produced 21 PASS rows reading as a clean pixel gate while
+the runs were byte-different from the goldens — D1152's measured 60 Hz states (`dam` worst_cell
+0.781 / 1.542 / 7.021 / 12.114 / 14.294 for the same exe, level and seed) being the false-green
+signature.
+
+**Fix** (tooling, in the one place, keeping the no-copied-recipe rule): `load_golden_recipe()`
+now also reads `WIN_GOLDEN_REFRESH` out of `verify.sh` (the same read-it-out-of-there idiom it
+already uses for `GOLDEN_DUMP`, `golden_dump_for()`, `golden_script_for()`, `golden_tolpct_for()`
+and `GOLDEN_SEED`, so the gate and the capture tool cannot drift apart), and `gate_win()` runs
+
+```sh
+tools_pc/verify.sh sweep --platform win -j 1 --require-refresh "$WIN_GOLDEN_REFRESH"
+```
+
+If `verify.sh` declares no golden refresh at all, the row **FAILs closed** with that reason
+instead of running an unguarded sweep, and the PASS row now carries the note
+`-j 1 --require-refresh 120 (D1152)` so a gate record states the regime it was run in.
+`gate_win()` also had to start calling `load_golden_recipe()` — it never had (only the Deck and
+Mac tiers did, release_gate.sh:189/:286), which is why the first dry-run printed the closed-fail
+row: the variable was empty, not missing from `verify.sh`.
+
+**Tell 2 — `FAIL rc 0 wall_s`: the judge anchored on a line the bench lane had changed.**
+`judge_summary()` reads a `levelbench.sh` `summary.txt` and gated on
+`grep -q '^exit=0$'`. Commit `32b2291c` (the D1154 bench-lane landing) changed that record from
+`exit=$RC` to `exit=$RUN_RC wall_s=$RUN_WALL` (levelbench.sh:218) to name the wall cost, and the
+anchor stopped matching — so the win fire smoke printed
+`FAIL | rc 0 wall_s`, i.e. a *clean 30 s run with rc 0 and a clean `GE_QUITFRAME` quit* judged as
+a failure. The FAIL text is the tell: a "failure" whose rc is 0 is a judge problem, not a run
+problem. The same judge gates the Deck and Mac tiers, so a healthy 21-level macOS/Deck line
+would have been read as broken the same way. Fix: match the **field**, not the whole line
+(`grep -qE '^exit=0([[:space:]]|$)'`) and pull the rc with `sed -E 's/^exit=([0-9]+).*/\1/'`, so
+both the old and new spellings judge correctly and a real `exit=1` still fails. Cross-check:
+`grep -rn 'exit=' tools_pc/*.sh tools_pc/*.py` shows `judge_summary` is the only consumer of that
+field in the tree (verify.sh:635's `fexit` is unrelated).
+
+**Trap family:** D1148 trap-5 — metric-definition drift in a harness line being read as a
+defect in the thing under test. Generalisable quirk for gate judges: anchor on a field
+(`^key=value(\s|$)`), never on a whole line, and when a harness changes the format of a summary
+line, grep the consumers in the same commit.
+
+**Measured** (tip `b9ea3e74`, tree clean, exe md5 `6b426fb19d6e827bb3f68da3c40e06a3`, panel
+120 Hz before and after; logs `scratch/out/rgate-win-b9ea3e74/`, gitignored):
+
+- Guarded sweep: `pacing: display refresh=120 Hz … the Windows goldens are reproducible at 120 Hz
+  (D1152)` then **21/21 PASS**. The verdict is framediff's default cell gate (16x12 grayscale cell
+  mean-delta, `--cell-thresh 40`, with the aHash and non-clear signals), and the reported
+  `worst_cell` is that 0-255 cell magnitude — **not** the `--tol-pct` per-pixel percentage, which is
+  the secondary check (`jungle`/`surface2` 3.0 %, everything else 1.0 %, `cuba` none). Highest
+  cells: jungle 4.350625, streets 2.24875, frigate 1.365625, bunker1 1.26625, surface2 1.02625,
+  cradle 0.994375 — an order of magnitude under the cell threshold, the rest ≤0.86.
+- Judge fix exercised three ways against real and synthetic records: the saved win-fire
+  `summary.txt` (new spelling, rc 0) → PASS; a pre-D1154 `exit=0` line → PASS; a synthetic
+  `exit=1 wall_s=20` → `FAIL:rc 1`. `bash -n` clean; `--dry-run win` prints the guarded command
+  line, which is now the citable gate recipe.
+- Same-tip artifact matrix (D1153 tiers, `scratch/out/rc-matrix-b9ea3e74/`): 15/15 PASS,
+  0 FAIL, 0 SKIP across ntsc/pal/jpn — identity `stamp=b9ea3e74 (larkspur)` with md5
+  ntsc `6b426fb1…`, pal `f6d9a6a3…`, jpn `ef3826e7…`; leak clean (netcoop/GE_NETCOOP/GE_ONLINE/
+  enet_/QoLGrateClip all 0 matches, 0 net units in the ninja logs); selftest `wsresetprobe=8`
+  (the D1123 fix from `b9ea3e74`, no queue-depth WARN); wrong-region 2/2 rejected per region;
+  90 s soak crash-free.
+
+Confidence: **high** on both harness defects (each reproduced from the driver's own output, then
+flipped to a correct record) and on the guarded sweep being the release recipe; **none** claimed
+for the Deck and Mac tiers under the new judge — no host was reachable in this lane, so those
+tiers remain SKIPPED here and the judge change is exercised against saved summaries only. No
+golden, no build dir, no game file touched by this entry; the only edits are
+`tools_pc/release_gate.sh` plus these docs. §D1152, §D1154, §D1148, §D1147, §D1153.
+
+### Provenance of the two runs quoted above, and a lane-collision tell
+
+Two guarded Windows sweeps were run at `b9ea3e74` in this window and both are cited here:
+
+1. The **lead's** run (07:4x→08:11), exe `25f77118877ec92f6a758507535bac9e`, output dir
+   `scratch/out/release-gate-2026-10-24/`: **21/21 PASS** under `--require-refresh 120`, and the
+   per-artifact matrix at the *pre-merge* tip `437e7b2b` gave **13 PASS / 2 FAIL** — the two FAILs
+   being exactly the D1153 identity tier catching `pal` and `jpn` stamped at `5add1762` instead of
+   the tip. That output dir no longer exists: `scratch/` is gitignored and the directory was gone
+   when the numbers were needed again, so those logs are unrecoverable and the numbers survive only
+   because they were transcribed here at the time they were read.
+2. The **lane's** re-run (08:15→08:27) at the merged tip with the fixed driver, exe
+   `6b426fb19d6e827bb3f68da3c40e06a3`, logs `scratch/out/rgate-win-b9ea3e74/`: **21/21 PASS** and a
+   15/15 artifact matrix (`scratch/out/rc-matrix-b9ea3e74/`).
+
+The two sweeps agree **row-for-row to the last digit** (jungle 4.350625, streets 2.24875, frigate
+1.365625, bunker1 1.26625, surface2 1.02625, cradle 0.994375, dam 0.40125, cuba 0.04, the rest
+≤0.86), which is the reproducibility claim D1152 exists to buy: same exe family, same save/ini,
+`-j 1`, GPU idle, panel at 120 Hz → identical captures.
+
+**Collision tell (lead-side, worth not repeating):** the Deck/Mac lane was dispatched into **this
+session's own worktree** while the lead was still editing `docs/dev/findings.md` in it. The lane
+consumed the same `D1155` label and rewrote the section's measurement block in place, and the lead's
+scratch output dir disappeared in the same window. AGENTS.md says one writer per worktree; when the
+lane needs the tree, it gets a worktree — the pre-flight line "do not edit `docs/dev/findings.md`"
+is not a substitute for isolating the writer.

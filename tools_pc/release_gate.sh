@@ -3,7 +3,7 @@
 # one PASS/FAIL/SKIPPED table. Reuses verify.sh (pixel gate) and levelbench.sh
 # (scripted run + clean-quit + crash-log detection); invents no new harness.
 #
-#   release_gate.sh [--dry-run] [--secs N] [--out DIR] <win|deck HOST|mac HOST|all>
+#   release_gate.sh [--dry-run] [--secs N] [--out DIR] <win|deck HOST|mac HOST|all|playtest>
 #
 #   win          verify.sh sweep --platform win (pixel gate vs goldens/<lvl>/win)
 #                + scripted-fire smoke on -level_09 (GE_INPUTSCRIPT MLB1/MLB0,
@@ -11,6 +11,10 @@
 #                  GE_QUITFRAME, "quit requested" log line, no ge007.crash.log)
 #                + settings_cycle.sh: every F10 value row stepped + restored on a
 #                  throwaway copy of the game dir (D963)
+#                + the human playtest tier: prints the by-eye checklist from
+#                  docs/dev/RELEASE-GATE.md (PLAYTEST markers) as a SKIPPED row and writes
+#                  <out>/playtest.txt for the maintainer to fill (D1155) - a gate table is
+#                  not a release decision until that record exists
 #   deck HOST    queue 21 levelbench jobs through deckrunner (Steam shortcut must
 #                be running on the Deck), crash-free + clean-quit + fps summary,
 #                THEN a second queued batch that runs the golden recipe and
@@ -24,6 +28,7 @@
 #                (GE_QUITFRAME)` line — never a "frame N rendered" note).
 #                No goldens exist -> crash-free + frame-count only.
 #   all          every platform that is configured (HOSTs from env), else SKIPPED.
+#   playtest     only the by-eye checklist + <out>/playtest.txt record (no game runs).
 #
 # Deck pixel gate (D1136) — why it is queued, not ssh-run:
 #   an ssh-launched game run on the Deck is HIDDEN and THROTTLED by gamescope
@@ -74,7 +79,7 @@ while [ $# -gt 0 ]; do
         --secs) SECS=$2; shift 2;;
         --out) OUT=$2; shift 2;;
         -h|--help) awk 'NR>1 && /^#/{print; next} NR>1{exit}' "$0"; exit 0;;
-        win|all) MODE=$1; shift;;
+        win|all|playtest) MODE=$1; shift;;
         deck|mac) MODE=$1; HOST=${2:-}; shift; [ $# -gt 0 ] && shift;;
         *) echo "unknown argument: $1" >&2; exit 2;;
     esac
@@ -121,6 +126,10 @@ load_golden_recipe() {
     eval "$(grep -m1 '^golden_script_for()' "$ROOT/tools_pc/verify.sh")"
     eval "$(grep -m1 '^golden_tolpct_for()' "$ROOT/tools_pc/verify.sh")"
     eval "$(grep -m1 '^GOLDEN_SEED=' "$ROOT/tools_pc/verify.sh")"
+    # D1152: the Windows goldens are only reproducible in one display regime. Read
+    # the refresh it was harvested at out of verify.sh too, so the release gate
+    # cannot run a sweep at 60 Hz and read the result as a pixel verdict.
+    eval "$(grep -m1 '^WIN_GOLDEN_REFRESH=' "$ROOT/tools_pc/verify.sh")"
 }
 # name:num pairs (verify.sh's LEVELS in the same order) for the pixel gates
 LEVEL_PAIRS="dam:33 facility:34 runway:35 surface1:36 bunker1:09 silo:20 frigate:26 surface2:43 bunker2:27 statue:22 archives:24 streets:29 depot:30 train:25 jungle:37 control:23 caverns:39 cradle:41 aztec:28 egypt:32 cuba:54"
@@ -129,22 +138,33 @@ LEVEL_PAIRS="dam:33 facility:34 runway:35 surface1:36 bunker1:09 silo:20 frigate
 judge_summary() {
     local f=$1
     [ -s "$f" ] || { echo "FAIL:no summary"; return; }
-    grep -q '^exit=0$' "$f" || { echo "FAIL:rc $(grep -m1 '^exit=' "$f" | cut -d= -f2)"; return; }
+    # D1155: levelbench writes `exit=<rc> wall_s=<n>` (the wall-seconds field landed
+    # with D1154). The old anchor `^exit=0$` stopped matching and read a clean 30 s
+    # run as a failure -- the D1148 trap-5 shape, a metric-line format change seen as
+    # a level defect. Match the field, not the whole line.
+    grep -qE '^exit=0([[:space:]]|$)' "$f" || { echo "FAIL:rc $(grep -m1 '^exit=' "$f" | sed -E 's/^exit=([0-9]+).*/\1/')"; return; }
     grep -q 'CRASH LOG PRESENT' "$f" && { echo "FAIL:crash log"; return; }
     grep -q 'no clean quit line' "$f" && { echo "FAIL:no clean quit"; return; }
     echo PASS
 }
 
 gate_win() {
-    local d=${GE_WIN_DIR:-$ROOT/build-pc} v rc
+    local d=${GE_WIN_DIR:-$ROOT/build-pc} v rc regime
+    load_golden_recipe
+    regime=${WIN_GOLDEN_REFRESH:-}
     echo "== win: pixel sweep"
-    if [ $DRY = 1 ]; then
-        echo "+ $ROOT/tools_pc/verify.sh sweep --platform win"; rc=0
+    if [ -z "$regime" ]; then
+        # Fail closed rather than run an unguarded sweep: without the regime guard a
+        # 60 Hz panel prints PASS rows that are not verdicts (D1152).
+        row win "verify.sh sweep (21 lvls vs win goldens)" FAIL "verify.sh declares no WIN_GOLDEN_REFRESH: the D1152 pacing-regime guard cannot be applied"
+    elif [ $DRY = 1 ]; then
+        echo "+ $ROOT/tools_pc/verify.sh sweep --platform win -j 1 --require-refresh $regime"; rc=0
+        row win "verify.sh sweep (21 lvls vs win goldens)" PASS "-j 1 --require-refresh $regime (D1152)"
     else
-        "$ROOT/tools_pc/verify.sh" sweep --platform win | tee "$OUT/win-sweep.txt"; rc=${PIPESTATUS[0]}
+        "$ROOT/tools_pc/verify.sh" sweep --platform win -j 1 --require-refresh "$regime" | tee "$OUT/win-sweep.txt"; rc=${PIPESTATUS[0]}
+        if [ $rc = 0 ]; then row win "verify.sh sweep (21 lvls vs win goldens)" PASS "-j 1 --require-refresh $regime (D1152)"
+        else row win "verify.sh sweep (21 lvls vs win goldens)" FAIL "rc $rc (a level regressed, or the regime guard tripped and closed the gate); see win-sweep.txt"; fi
     fi
-    if [ $rc = 0 ]; then row win "verify.sh sweep (21 lvls vs win goldens)" PASS ""
-    else row win "verify.sh sweep (21 lvls vs win goldens)" FAIL "rc $rc, see win-sweep.txt"; fi
     echo "== win: scripted-fire smoke + exit path (level 09)"
     run "$ROOT/tools_pc/levelbench.sh" --dir "$d" --secs "$SECS" --script "raw:$FIRE" \
         --out "$OUT/win-fire" 09
@@ -163,6 +183,45 @@ gate_win() {
     fi
     if [ $rc = 0 ]; then row win "settings cycle (apply/restore/no rebuild/no slow frame)" PASS ""
     else row win "settings cycle (apply/restore/no rebuild/no slow frame)" FAIL "rc $rc, see win-settings.txt"; fi
+    gate_playtest
+}
+
+# Human playtest tier (D1155). The automatable table certifies build identity, crash-freedom,
+# clean exit, settings round-trip and pixel reproducibility - nothing about feel, and several
+# known issues in this line (Bunker 1/2 softness at 90 fps, Windows alt-tab haze, level-start
+# audio silence) are by-eye by nature. The item list lives in docs/dev/RELEASE-GATE.md between
+# the PLAYTEST markers and is READ OUT OF THERE rather than copied, the same idiom as
+# load_golden_recipe(): the driver and the doc cannot drift apart. The row is SKIPPED on purpose:
+# automation must not be able to print PASS for a check no machine performed.
+PLAYTEST_DUE=0
+gate_playtest() {
+    local d=${GE_WIN_DIR:-$ROOT/build-pc} doc="$ROOT/docs/dev/RELEASE-GATE.md" n
+    PLAYTEST_DUE=1
+    if [ ! -f "$doc" ]; then
+        row win "human playtest pass (by eye)" FAIL "$doc missing: the checklist has no source"
+        return
+    fi
+    n=$(awk '/^<!-- PLAYTEST-BEGIN -->/{f=1;next} /^<!-- PLAYTEST-END -->/{f=0} f && /^- \[ \]/{c++} END{print c+0}' "$doc")
+    if [ "$n" = 0 ]; then
+        row win "human playtest pass (by eye)" FAIL "no '- [ ]' items between the PLAYTEST markers in $doc"
+        return
+    fi
+    if [ $DRY = 0 ]; then
+        {
+            echo "Human playtest record - docs/dev/RELEASE-GATE.md explains the why of each item."
+            echo "game dir        : $d"
+            echo "exe md5         : ______  (from ./ge007*.exe, md5sum)"
+            echo "build stamp     : ______  (./ge007*.exe --version; 'unknown' means rebuild first, D1150)"
+            echo "panel refresh Hz: ______  (the win goldens are 120 Hz, D1152)"
+            echo "save+ini copied aside before playing? [ ]   restored before the next gate run? [ ]  (D1123, D1129, D1152)"
+            echo "maintainer / date: ____________"
+            echo
+            awk '/^<!-- PLAYTEST-BEGIN -->/{f=1;next} /^<!-- PLAYTEST-END -->/{f=0} f' "$doc"
+            echo
+            echo "Report shape per item: PASS | KNOWN (<Dxx>) | NEW (level, exe md5, panel refresh, ini keys set)."
+        } > "$OUT/playtest.txt"
+    fi
+    row win "human playtest pass (by eye, $n items)" SKIPPED "not automatable; checklist written to playtest.txt"
 }
 
 name_for_num() {   # verify.sh's level numbers -> golden directory names
@@ -458,6 +517,9 @@ case $MODE in
     win) gate_win;;
     deck) gate_deck;;
     mac) gate_mac;;
+    # Print/write the by-eye checklist on its own, without burning a sweep: the record exists so
+    # the maintainer can fill it before the gate is run (D1155).
+    playtest) gate_playtest;;
     all) gate_win; gate_deck; gate_mac;;
 esac
 
@@ -469,4 +531,9 @@ for r in "${ROWS[@]}"; do
     printf '%-5s %-52s %-8s %s\n' "$a" "$b" "$c" "$d"
 done
 if [ $FAILS = 0 ]; then echo "OVERALL: no failures"; else echo "OVERALL: $FAILS FAIL"; fi
+if [ $PLAYTEST_DUE = 1 ]; then
+    echo "PLAYTEST DUE: the rows above certify build identity, crash-freedom, clean exit, settings"
+    echo "round-trip and pixel reproducibility only. Fill $OUT/playtest.txt"
+    echo "(items + why: docs/dev/RELEASE-GATE.md, 'Human playtest pass') before calling this a release."
+fi
 [ $FAILS = 0 ]
