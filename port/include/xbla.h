@@ -5,12 +5,18 @@
  * docs/dev/XBLA-TEXTURES.md). Personal use: the user drops their own,
  * unpacked XBLA files into added-content/; nothing of the game is shipped.
  *
- * xblaInit() runs once after configLoad and before texpackInit:
- *   - creates added-content/ (+ WHAT GOES HERE.txt) beside the exe,
- *   - if Video.TexturePack is "xbla" and a dump is found, decodes the mapped
- *     textures into mods/xbla/textures/<texnum>.png (cached; re-done only when
- *     the table or the dump files change), which texpack then serves.
- * Without the dump or without the pack selected it does nothing else. */
+ * xblaInit() runs once after configLoad and before texpackInit. D1160 re-describes it
+ * against the code, because the list below was written before D997's early-out and before
+ * D1126 made the HD keys default-off:
+ *   - unless the ini selects the xbla pack or one of the HD keys is on, xblaInit logs one
+ *     line and returns: no folder, no readme, no dump search;
+ *   - only the importer case (Video.TexturePack = xbla) creates added-content/ beside the
+ *     exe and writes the WHAT GOES HERE.txt note into it; the HD-only case just searches an
+ *     existing added-content/, falling back to data/added-content/;
+ *   - with the pack selected and a dump found it decodes the mapped textures into
+ *     mods/xbla/textures/<texnum>.png (cached; re-done only when the table or the dump
+ *     files change), which texpack then serves.
+ * A .7z dump is read (unpacked once into data/xbla-cache/); .zip and .rar are not. */
 
 #ifdef __cplusplus
 extern "C" {
@@ -18,7 +24,11 @@ extern "C" {
 
 void xblaInit(void);
 
-/* HD level + props (Mod.XblaHd, default on; Original N64 forces it off).
+/* HD level + props (Mod.XblaHd). D1126: OFF by default -- both kVideoPresets rows
+ * write 0 and there is no options-overlay row, so the ini key is the only route;
+ * the key still works and a change applies after a restart. The Original N64 preset
+ * also writes 0, like every other preset.  (The comment here used to say
+ * "default on; Original N64 forces it off", which had not been true since D1126.)
  * Mod.XblaDump names the dump folder; empty = found in added-content/.
  * xblaHdOn() is the boot value (setting on AND a dump found), read once:
  * the memory layout (portBigDram) follows it, so a change applies after a

@@ -3322,9 +3322,14 @@ int inputMenuPointerLive(void)
 {
     /* D345(b): true while the 1:1 menu pointer owns cursor_h/v_pos -- in a
      * menu, the abs pointer is available, and the mouse was used recently.
-     * Port screens that teleport the crosshair (frontoptions.c cursorToItem)
-     * skip their snap when this is set: the cursor is already under the OS
-     * pointer. Keyboard/D-pad users (stale mouse) still get the snap. */
+     * D1160: this helper currently has no caller. The sentence here used to name
+     * "frontoptions.c cursorToItem", a crosshair teleporter that MENU_PC_OPTIONS had,
+     * and that screen was removed by D519 (the F10 overlay replaced it); the function
+     * name no longer exists anywhere in the tree, and the same recency test is inlined at
+     * the mouseRecent read further up this file (input.c:2854). s_menuPointerLive is written
+     * (pad-0 poll and the transition counter path) and read only here. Kept as-is pending a
+     * decision to either rewire a caller onto it or delete it -- not deleted in a release
+     * window. Keyboard/D-pad users (stale mouse) still get the snap. */
     if (!s_menuPointerLive || menuPointerLastAbsWrite == 0) return 0;
     Uint64 now = SDL_GetPerformanceCounter();
     return ((double)(now - menuPointerLastAbsWrite) /

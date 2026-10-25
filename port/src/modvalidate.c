@@ -347,9 +347,17 @@ int modvalidateSelftest(void)
             if (ti <= 0 || ti + 1 >= file_entry_max)
                 continue;
             vraw = file_resource_table[ti].hw_address;
-            vsize = (u32)(file_resource_table[ti + 1].hw_address - vraw);
-            if (!vraw || !vsize)
-                continue;
+            /* D1160: this gap is a pointer difference. If a repointed table ever had the next
+             * slot below this one, the cast to u32 turned a negative gap into a huge length that
+             * the !vsize guard let through, and rzInflateToBuffer below would then walk source
+             * memory for that length. Keep the arithmetic signed and refuse a non-positive gap.
+             * Latent only: D1050's 88/88 vanilla banks pass in all three regions today. */
+            {
+                long long gap = (long long)(file_resource_table[ti + 1].hw_address - vraw);
+                if (!vraw || gap <= 0)
+                    continue;
+                vsize = (u32)gap;
+            }
             checked++;
 
             {

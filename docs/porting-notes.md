@@ -2278,12 +2278,14 @@ before concluding a headless window "covers" the spot.
 
 ## D77. `VERIFY_INI_EXTRA` needs real ANSI-C quoting, and an option gate must read back the ini it staged (D1122)
 
-`VERIFY_INI_EXTRA=$'[Game]\nQoLGrateClip = 1' ./tools_pc/verify.sh dam --json` works; quoting the `$'…'` inside
+`VERIFY_INI_EXTRA=$'[Game]\nMissionTimer = 1' ./tools_pc/verify.sh dam --json` works (`Game.MissionTimer` is a
+registered key; the example originally here named `QoLGrateClip`, which was **pulled** in D1124 and is now refused as
+an unknown key — the quoting lesson stands, the key does not). Quoting the `$'…'` inside
 double quotes writes the literal `$'` and trailing `'` into the staged ini, so the section header never registers
-and the key lands in the wrong section. The port fails closed — `config: unknown key 'Video.QoLGrateClip'
-(ignored)` — and the value stays at its registered default, so an "option ON" run silently measures the OFF path and
-both arms agree. Verify an option gate by grepping the run's own `data/ge007.ini` for the key **with the intended
-value and section** (and for `unknown key`) before trusting the verdict. Related: `verify.sh` deletes its temp work
+and the key lands in the wrong section. The port fails closed — the pulled key printed `config: unknown key
+'Video.QoLGrateClip' (ignored)` — and the value stays at its registered default, so an "option ON" run silently
+measures the OFF path and both arms agree. Verify an option gate by grepping the run's own `data/ge007.ini` for the
+key **with the intended value and section** (and for `unknown key`) before trusting the verdict. Related: `verify.sh` deletes its temp work
 dir, so when a gate has to *name* a change rather than only verdict it, stage the run in your own work dir
 (`scratch/.../probe_run2.sh` copies verify.sh's recipe — 640x480 defaults-only ini, pinned `GE_RSEED`, canonical
 `tools_pc/golden/ge007.eep`, `Video.FpsCap = 60`, `DeckPresetApplied = 1`) and keep `ppm/` + `run.log`.
@@ -2291,7 +2293,8 @@ dir, so when a gate has to *name* a change rather than only verdict it, stage th
 ## D78. A geometry test that mixes `int16_t` x/y with `uint32_t` width/height wraps unsigned on `y - height`, and float32 rounding hides the wrap (D1124)
 
 `port/fast3d/gfx_api.h` `XYWidthHeight` is `int16_t x, y; uint32_t width, height;`. In
-`gfx_qol_portal_clip_raw` (`port/fast3d/gfx_pc.cpp`) the vertical edges are computed as `v.y - v.height` and
+`gfx_qol_portal_clip_raw` (`port/fast3d/gfx_pc.cpp` — **removed** with the pulled `Game.QoLGrateClip` row, D1124;
+the type and the lesson both still exist in the tree) the vertical edges are computed as `v.y - v.height` and
 `r.y - r.height`: the `int` is converted to **unsigned** first, so any box whose height exceeds its y wraps to
 ~4.29e9, and assigning that to a `float` (24-bit mantissa, 256 ulp near 2^32) rounds *both* wrapped values to the
 same number. Both vertical comparisons in the predicate then compare equal, so the "not a sub-rectangle of the
@@ -3144,3 +3147,78 @@ runner's bookkeeping — the captures survive and the summaries vanish, producin
 empty reason on every level. Read both locations, or read the location the runner's own cleanup
 line names. (5) Cleanup lines are documentation: the fact that this tier's cleanup already removed
 `~/lb/done/*` was the clue that a `done/` lifecycle exists.
+
+## D109. A comment typo can delete a validation block, and a comment/doc claim is a checkable fact (D1160 audit of `v0.6.0..main`)
+
+Two related classes surfaced auditing the whole v0.6.0→v0.7.0 range against the tree.
+
+**1. A block comment closed with a lone `*` silently comments out real code.**
+`port/src/texpack.c` carried
+
+```c
+    /* Sanity: … nothing path-y at all. *      <-- one star, no star-slash
+    len = strlen(packName);
+    if (len > 64) { … }            /* the length cap      */
+    … separator refusal …          /* and the ".." refusal */
+```
+
+for fifteen days (`faf23c60`, 2026-10-10 → the D1160 fix): the next real terminator was several lines further down,
+so the whole guard — and its three log strings — was inside the comment. The compiler said nothing, because
+commented-out code produces no diagnostic at all; the function still "looked" validated when read by eye, and
+`Video.TexturePack` reached `opendir`/`fopen` with an unsanitized component.
+
+**Tells.** (1) *Prove a block compiles from the artifact, not from the source*: grep the built exe for a string only
+that block prints, and always with a control string from code you know is live —
+`grep -a -c "pack name too long" build-pc/ge007.x86_64.exe` → 0 while `grep -a -c "no pack selected" …` → 1 is the
+whole proof, in one line. (2) An unterminated comment is *invisible to `bash -n`-class thinking*: a syntax check that
+only asks "does it parse" passes, because it does parse. Ask "is this statement inside a comment?", which means
+counting star-slashes, not compiling. (3) A stray unused-variable warning near a validation block is a smell worth
+following — here `len`/`p` were the only trace.
+
+**2. A claim in a comment, a header, or text the port *writes into the user's folder* is a fact claim, and each of
+three shapes is cheap to check.** The audit found no invented feature, but it found several statements that had
+stopped being true, most of them in the XBLA default flip (D1126): `port/include/xbla.h` still said "default on"
+after `cfgXblaHd = 0`, and `writeReadme` shipped "Archives (.7z, .zip, .rar) are **not read**" to the player in the
+same commit range that made `.7z` the *recommended* dump route (`xblaArchiveIsSupported` + `unpackAndFind`), plus
+"Options > Video > XBLA HD level", a menu row D1126 removed. The three shapes to test, in order of how often they
+rot:
+
+- **"default on/off"** — check the static initializer *and* both `kVideoPresets` columns *and* the overlay's reset
+  table. A 0/0 row means *neither* preset turns it on; writing "the Original N64 preset forces it off" hides half
+  the behaviour.
+- **"Options > …" / "there is a UI row"** — grep the option table for the key; a key appearing only in the reset
+  table and the selftest has **no row**.
+- **"X is not read / not supported"** — grep for the reader. `.7z`, `.rar`, `.zip` each have their own path here,
+  and one entry point naming them in a log line is not evidence about the others.
+
+**Tells.** (1) Every absence claim must come with the command that returned nothing; "I did not find it" is not a
+finding. (2) When a feature is **pulled**, sweep for residue in the same commit: ini keys (D1156 found a playtest
+checklist sending a tester to `Game.QoLGrateClip`), *function names* (`port/src/input.c` still named
+`frontoptions.c cursorToItem`, deleted by D519; the helper `inputMenuPointerLive` now has no caller at all), doc
+recipes (`docs/porting-notes.md` §D77, §D78), and shipped text (the `WHAT GOES HERE.txt` strings). (3) A text file
+the port *generates for the user* is code: its claims are as load-bearing as a log line and no golden gate ever
+looked at it. (4) Text written once is sticky: `writeReadme` bails out if the file exists, so a corrected README
+only reaches new installs — say so rather than implying every player gets the fix.
+
+## D110 — a sweep tool's verdict depends on which shell runs it (D1160)
+
+**Class.** The region sweep (`tools_pc/syntax_regions.py`, AGENTS.md verification ritual step 0) replays each file's
+real flags from `<build>/compile_commands.json`. Under **Windows CPython** (`…\Programs\Python\Python313\python.exe`)
+with `C:\msys64\mingw64\bin` not first on PATH, `gcc.exe` starts and exits **1 with an empty stderr** — its driver
+never reaches `cc1.exe` — so *every* file in the sweep reports `FAIL … rc=1` and the tool's summary reads like a
+code failure across the whole tree. Run from MSYS bash with `/c/msys64/mingw64/bin` on PATH (or under MSYS python)
+the identical set passes.
+
+**Tells.** (1) A sweep where *every* file fails in *every* region is a harness failure, not a finding — real region
+breakage is selective. (2) `rc=1` with **no `error:` line** is the driver-failure signature; the tool's own error
+filter (`" error: " in line`) prints nothing in that case, which is how it hides the cause. (3) `MISSING`/
+`not in the compile set` rows mean the paths were resolved against the wrong cwd — the tool matches
+`compile_commands.json` keys, which are absolute, so run it from the repo root with `--build <builddir>`, not from
+inside the build dir. (4) When the tool is unavailable or misbehaving, the equivalent check is to replay the exact
+per-file command from `compile_commands.json` with the `REGION_DEFS` set substituted (drop the region macros the set
+owns, add that set, `-fsyntax-only`) — that is what the tool does, and it is auditable line by line.
+
+**Consequence.** Do not report "region sweep failed" without the stderr, and do not report "27 PASS" without saying
+which interpreter/build dir produced it. D1160's sweep was re-run both ways in the same session: the tool under
+Windows python reported 27 failures with empty stderr; the same nine files under MSYS bash with the recorded flags
+reported 27 passes.

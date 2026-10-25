@@ -71,13 +71,28 @@ static int archiveNameIsSafe(const char *name)
 
     if (!name[0] || strlen(name) >= ARCHIVE_MAXNAME)
         return 0;
-    if (name[0] == '/' || name[0] == '\\' || (name[1] == ':' && name[2]))
+    if (name[0] == '/' || name[0] == '\\')
         return 0;
+    /* D1160: the old test rejected only a leading '/' or '\', or an "X:" drive prefix -- so a
+     * name that merely STARTS with ':' passed, and nothing caught a component ending in '.' or
+     * ' ' (Win32 strips the tail when it opens a path, which is the traversal the plain ".."
+     * test misses). ':' is refused anywhere now, for the reason port/src/modarchive.c states at
+     * its own stricter twin maNameIsSafe: it writes an NTFS alternate stream or names a drive.
+     * Deliberate difference from that function, so the asymmetry is on the record rather than
+     * accidental: non-ASCII bytes stay allowed here (a player's own Bean archive can hold them --
+     * the 7z reader below decodes UTF-16 names -- and refusing them would break a dump we cannot
+     * inspect), and the Windows device-name table stays on the mod-archive path only. */
     while (*p) {
-        if (p[0] == '.' && p[1] == '.' && (p[2] == '\0' || p[2] == '/' || p[2] == '\\'))
-            return 0;
-        while (*p && *p != '/' && *p != '\\')
+        const char *c = p;
+        while (*p && *p != '/' && *p != '\\') {
+            const unsigned char ch = (unsigned char)*p;
+            if (ch < 0x20 || strchr(":<>\"|?*", ch))
+                return 0;
             p++;
+        }
+        const size_t len = (size_t)(p - c);
+        if (len && (c[len - 1] == '.' || c[len - 1] == ' '))
+            return 0;   /* also ".", "..", ". .", "..." */
         while (*p == '/' || *p == '\\')
             p++;
     }

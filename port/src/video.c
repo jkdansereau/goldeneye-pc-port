@@ -897,7 +897,7 @@ static const struct { const char *key; double n64, port; } kVideoPresets[] = {
     { "Game.EndlessDeathCam",        0,   0 },   /* D629 */
     { "Game.BodiesStay",             0,   0 },   /* D629 */
     { "Game.ExtendedMpRoster",       0,   0 },   /* D629 */
-    { "Game.CutContent",             0,   0 },   /* D979: forced off by the Original N64 preset */
+    { "Game.CutContent",             0,   0 },   /* D979: 0 in BOTH columns (D1126 shape) -- neither preset turns it on */
     { "Video.CrosshairHide",         0,   0 },   /* D373 */
     { "Video.CrosshairPersistent",   0,   0 },   /* D436: aim mode only, as the N64 */
     { "Input.AimMode",               0,   0 },   /* N64 aim (D337) */
