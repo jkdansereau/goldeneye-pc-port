@@ -3237,3 +3237,14 @@ reported 27 passes.
 **The clean way to make the whole problem smaller:** give the opt-in a row that exists **only while the key is non-default** (`.shownWhen` naming the row's own key, `optionsoverlay.c:205-207`). Then hidden ⇔ default ⇔ nothing to lose, so the "should a section reset skip hidden rows?" question dissolves instead of needing an exception list — and a shipped default build still shows nothing, which is what keeps an "experimental, not offered as a setting" decision (D1126) intact while making the opted-in state visible and reversible.
 
 **Traps found on the way.** (a) A self-gated row is wrong for a key whose **default is non-zero** (`Mod.XblaGuns` defaults to 1): gate it on the feature it belongs to instead, or you have re-added the experimental row to the default UI by the back door. (b) A row for a key that decides boot-time layout (`Mod.XblaHd` → `portBigDram`) must be tagged restart and must not claim live application. (c) When a gate asserts the *absence* of a feature from the shipped artifact, check that gate after adding conditional UI: the D1161 selftest run still logs `xbla: experimental importer off`, which is the string `artifact_gates.sh` requires. (d) A dev probe that stays green while behavior changes is worthless — extend the probe in the same commit as the behavior.
+
+**Addendum to §D109 (D1161): a count or absence claim must state its resolution rule.** The D1160
+citation-drift measurement was re-run and its own numbers were wrong (1 588 citations, not 1 593; 8 distinct
+past-EOF citations, not 9). Cause: a bare `name.c:NNN` citation was resolved against whichever file with that
+basename matched first, which put `bondconstants.h:2546` against the 189-line `port/shim/` shim instead of the
+`src/game/` header it actually names — turning good citations into false positives — and the audit entry's own
+quoted list of bad citations was then counted as a defect. Fixes that made the claim honest: resolve a bare name
+against **every** candidate path and call it bad only if **all** of them are too short; separate external
+references and deleted-file references from real staleness instead of lumping them into one number; and put the
+measurement in a tool (`tools_pc/citecheck.py`) so the next session compares against a number rather than
+re-deriving one. Tell: a drift figure that changes when the resolution rule changes was never a measurement.

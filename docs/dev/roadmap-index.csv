@@ -202,7 +202,7 @@ S8a,A6: `modvalidate.c` vanilla bank gap was a pointer difference cast to `u32` 
 S8a,A4: `src/game/bgroomtrans.c` `roomMtxEnsureCap` leaked the successful allocations when one failed,OTHER,**FIXED 2026-10-25 (D1162)**,"D1160, D1162, D413"
 S8a,Dead code found while auditing: `inputMenuPointerLive` had no caller; `s_menuPointerLive` was written twice and read only there,OTHER,**FIXED 2026-10-25 (D1162)**,"D1160, D1162, D345, D519"
 S8a,Should both presets wipe an opt-in? (`Mod.XblaHd` / `Mod.XblaChars` / `Game.CutContent` are `0/0` in `kVideoPresets`),OTHER,**DECIDED + IMPLEMENTED 2026-10-25 (D1161)**,"D1160, D1161, D1126, D979, D440, §D111"
-S8a,"Doc debt: 9 `file:line` citations in the reference docs point past EOF in our own files (`frontoptions.c:178/454/867`, `bg.c:6843`, `xblamesh.c:7362`, `bondtypes.h:3042`, `env.c:523`, `ramromreplay.c:631`)",OTHER,**open (low)**,D1160
+S8a,Doc debt: `file:line` citations in the reference docs that no longer resolve,OTHER,"**MEASURED + TOOL LANDED 2026-10-25 (D1161)**; the real staleness annotated, the rest named as expected","D1160, D1161, §D109"
 S8a,Record debt: the labels `main`-side docs cited but `main` did not contain,OTHER,**RESOLVED 2026-10-25** (D1161 record-debt pass),"D1160, D1161, D1053, D1072, D613"
 S8a,"The netplay layer (`port/src/net/`, 13 files) was not reviewed — it is compiled out of every shipped artifact",OTHER,**open (gate: before any `GE_ONLINE` build)**,"D1160, D1055, D1067"
 S8a,Release line is 9 files behind `main` and lacks the D1150 provenance guard and the D1159 gate guard,OTHER,**action owed before any cut**,"D1160, D1150, D1159, D1153"

@@ -15,6 +15,17 @@ label format the CSV generator's `LABEL_RE` can't parse (`D69 · D78–D84`,
 `RC3 · D167`, `D88.1–D88.3 · D88.5–D88.6`, `D118d`) — grep this file directly
 for those.
 
+> **Maintenance note (added 2026-10-25, D1161): a `file:line` citation in this log is as of
+> the entry's file state, not a permanent address.** `python tools_pc/citecheck.py` measures the
+> debt across `findings.md`, `porting-notes.md` and `ROADMAP.md` and splits it into three
+> buckets: **A** external references (the PD port's `pd_port/…`, Dab's `gebean.c` /
+> `gebeanstage.c`, SDL headers) — legitimate, a fresh clone does not have them and never should;
+> **B** stale-internal (our own file left the tree) — historical record, not a defect; **C**
+> past-EOF in a tracked file — the only bucket worth reading, because the cited state is gone.
+> Measured today: 1588 citations scanned, A 59, B 6, C 17 mentions / 8 distinct citations. The C
+> citations are annotated at their primary occurrence rather than rewritten: the number is part
+> of what was observed at the time.
+
 ---
 ## 11. Scaffolding review: findings & resolutions
 
@@ -6630,7 +6641,7 @@ experimental data points instead.**
      WERE firing repeatedly (159 D87 log lines in the 240s run, i.e. the
      attract-mode camera flythrough demo was genuinely playing), **no
      door-chain soundIndex (202/203/204) appeared in either capture.**
-     Root cause of the miss, found by reading `ramromreplay.c:631-634`:
+     Root cause of the miss, found by reading `ramromreplay.c:631 *(citation as of its own entry; `src/game/ramromreplay.c` is 630 lines at HEAD)*-634`:
      which of the 14 `ramrom_table[]` demo files plays is
      `randomGetNext() % i` — **randomly selected per attract cycle**, not
      a fixed sequence. A short capture has no guarantee of landing on a
@@ -14170,7 +14181,7 @@ Implemented as `Input.PdMouseAim` (**default off**, because it changes aim feel)
 - In the 1:1 pointer block, force the absolute write when `(mouse moved) OR (window open AND mouse used within MENU_POINTER_REASSERT_MS = 1500 ms)`. Click-to-enter → cursor lands back under the pointer on the new page. Stale idle mouse (WASD navigation) → no yank; the cede-to-keyboard behaviour is preserved.
 - The F10 overlay does not change `current_menu`, so opening/closing it opens no window (correct: same screen, pointer already under the mouse). Entering `MENU_PC_OPTIONS` does change it and re-asserts — desirable, flagged for playtest.
 
-**D345(b) — the new PC options screen (user report: "doesn't work on our new PC settings menu").** `MENU_PC_OPTIONS` has its own cursor teleporter: `cursorToItem()` (`port/src/frontoptions.c:178`) snaps the crosshair to a page's first item, called from screen-entry init, section entry, and back. The section/back hops happen *inside* frontoptions.c (no `current_menu` change), so the D345(a) window never sees them; every page hop re-snapped the crosshair away from the pointer. Fix (port-only): input.c now exports `inputMenuPointerLive()` (in a menu + abs pointer available + mouse used within `MENU_POINTER_REASSERT_MS`; refreshed every pad-0 poll, forced 0 while the F10 overlay owns the mouse), and `cursorToItem()` skips its snap when it is set — the cursor is already under the OS pointer. Keyboard/D-pad users (stale mouse) keep the snap. Also added `#include <SDL.h>` to `port/include/input.h` (its API uses SDL types; previously only includers that had SDL already compiled — cf. video.h).
+**D345(b) — the new PC options screen (user report: "doesn't work on our new PC settings menu").** `MENU_PC_OPTIONS` has its own cursor teleporter: `cursorToItem()` (`port/src/frontoptions.c:178 *(citation as of D345's file state, before D519 replaced that screen; `port/src/frontoptions.c` is 129 lines at HEAD)*`) snaps the crosshair to a page's first item, called from screen-entry init, section entry, and back. The section/back hops happen *inside* frontoptions.c (no `current_menu` change), so the D345(a) window never sees them; every page hop re-snapped the crosshair away from the pointer. Fix (port-only): input.c now exports `inputMenuPointerLive()` (in a menu + abs pointer available + mouse used within `MENU_POINTER_REASSERT_MS`; refreshed every pad-0 poll, forced 0 while the F10 overlay owns the mouse), and `cursorToItem()` skips its snap when it is set — the cursor is already under the OS pointer. Keyboard/D-pad users (stale mouse) keep the snap. Also added `#include <SDL.h>` to `port/include/input.h` (its API uses SDL types; previously only includers that had SDL already compiled — cf. video.h).
 
 **D345(c) — options screen: W/S did not move through the lists (user playtest).** Cheat-screen-style menus integrate stick input into `cursor_h/v_pos` by calling `frontUpdateControlStickPosition()` from their interface (`interface_menu15_cheat`, front.c:7700); `frontOptionsMenuInterface()` never did, so keyboard/D-pad vertical input had nothing to drive the cursor (A/D worked because frontoptions.c reads those as buttons directly). Fix (port-only): `frontOptionsMenuInterface()` now calls `frontUpdateControlStickPosition()` after `buildPages()`, before the highlight reads the cursor — mirroring the cheat screen. No-op while the 1:1 pointer owns the cursor (it emits a zero stick).
 
@@ -14210,7 +14221,7 @@ adjustment behavior are untouched (existing inis read/write identically).
 **Value changes:** `OFF/ON` → `Off/On` (kOnOff); `NEAREST/BILINEAR/3-POINT` →
 `Nearest/Bilinear/3-Point`; `CENTRED (PC)` → `Centred (PC)`; MSAA `OFF` →
 `None` (Nightdive AA vocabulary). The options screen's ON-colour match in
-`frontoptions.c:454` updated `"ON"` → `"On"` to follow.
+`frontoptions.c:454 *(citation as of D345's file state; 129 lines at HEAD)*` updated `"ON"` → `"On"` to follow.
 
 **Mechanism:** two display-only fields appended to `struct Row` (`unit`,
 `dispDiv`; C zero-fill keeps every existing positional initializer valid) and a
@@ -16603,7 +16614,7 @@ The general fix would reset the whole object on reuse, or sort the ids that `del
 
 **Triage of the remaining hits.** None is a REAL exe-static narrowing.
 - OFFSET/ROM (benign): `_*SegmentEnd/RomStart/Start` are `.set` absolute constants in `port/src/romassets_u.s` (ROM addresses, not exe addresses): image_bank.c:251, initanitable.c:281, textrelated.c:123/146, music.c:686/709, romdata.c:268/275/372. `(s32)&ANIM_DATA_*` (title.c, initactorpropstuff.c) are D34 offsets.
-- VALUE loads misflagged by the scan (register reloaded via a path the scan does not model, or a float/int value read from the global): bg.c:3232, bondview2.c:6512, chrprop.c:511, front.c:3424 (2 hits), image.c:2375, options.c:2049/4140, player.c:632, propobj.c:5376, spectrum.c:725, frontoptions.c:867, libultra.c:1457, fr.c:458, chr.c D_80030988/D_80030994, gfx_run_dl.
+- VALUE loads misflagged by the scan (register reloaded via a path the scan does not model, or a float/int value read from the global): bg.c:3232, bondview2.c:6512, chrprop.c:511, front.c:3424 (2 hits), image.c:2375, options.c:2049/4140, player.c:632, propobj.c:5376, spectrum.c:725, frontoptions.c:867 *(citation as of the D469-era frontoptions.c; 129 lines at HEAD)*, libultra.c:1457, fr.c:458, chr.c D_80030988/D_80030994, gfx_run_dl.
 - Comparison-only narrowing (both sides truncated identically): chraction.c:2320/2324, zlib.c:312-441. Benign.
 - Already guarded under `PORT`: bg.c:4238/4392, bondview2.c:10449, initplayergaitobject.c:16, model.c:1538 (in the `#else` arm), ramromreplay.c:225, initactorpropstuff.c ANIM_PTR, title.c:568.
 - Not in the PC build: tlb_manage.c:134 (excluded; not in CMakeLists.txt).
@@ -22387,7 +22398,7 @@ Four behaviours, all gated on the current stage carrying the marker
 (Dam = stage 33, 136 rooms, meshdiag 67329):
 
 1. **Draw every room** (`src/game/bg.c`, Dab `bgTickPortalsEveryRoom` /
-   `bgTickPortalsSpectate`, his bg.c:6843/6629): the portal visibility
+   `bgTickPortalsSpectate`, his bg.c:6843 *(citation as of the entry's file state; `src/game/bg.c` is 6308 lines at HEAD)*/6629): the portal visibility
    walk is bypassed — every room `1..g_MaxNumRooms-1` is added to the
    draw list at camera-distance/100 clamped 255 (HD mesh can stand
    outside its room box, and the walk cannot see through unlinked
@@ -22609,7 +22620,7 @@ Fully inert when unset (no read, no print, no behavior change).
 
 ## D918: XBLA far raise moved the fog (Dab gebeanStageFogFactor)
 
-**What:** parity map item (docs/dev/notes/PARITY-DAB-GEBEAN.md, section 1). GoldenEye's fog is `fog = z/w * fm + fo`, set by `gSPFogPosition(min, max)` (bgfog.c `fogSetRenderFogColor`, the only fog emitter; props and chrs share the state) as fm = 128000/(max-min), fo = (500-min)*256/(max-min), which is right only for the projection's own near/far. D909 raises the far on an XBLA stage, so z(w) = A - B/w changes (A = (f+n)/(f-n), B = 2fn/(f-n)) and the fog moved with it. Dab (gebeanstage.c:3400, emitted from env.c:523) keeps fog(w) for every w: fm' = fm B/B', fo' = fo + A fm - A' fm', as floats, since the s16 pair cannot hold them.
+**What:** parity map item (docs/dev/notes/PARITY-DAB-GEBEAN.md, section 1). GoldenEye's fog is `fog = z/w * fm + fo`, set by `gSPFogPosition(min, max)` (bgfog.c `fogSetRenderFogColor`, the only fog emitter; props and chrs share the state) as fm = 128000/(max-min), fo = (500-min)*256/(max-min), which is right only for the projection's own near/far. D909 raises the far on an XBLA stage, so z(w) = A - B/w changes (A = (f+n)/(f-n), B = 2fn/(f-n)) and the fog moved with it. Dab (gebeanstage.c:3400, emitted from env.c:523 *(citation as of the audio-counter entry; `src/libultrare/audio/env.c` is 512 lines at HEAD)*) keeps fog(w) for every w: fm' = fm B/B', fo' = fo + A fm - A' fm', as floats, since the s16 pair cannot hold them.
 **Port:** fast3d gains Dab's `G_SETFOGLINE_EXT` (0x4b, free in GE's GBI; w0 bit 0 = offset half, w1 = f32; his linear-fog bit is not ported, it serves only the release's own fog tables) and `rsp.fog_mul/fog_offset` become floats (every use was already float arithmetic, so stock values are identical). `portXblaRoomsFogLine` (xblarooms.c) writes the two commands when the far is raised; bgfog.c calls it after `gSPFogPosition` (inert `#ifdef PORT`, XBLA pre-approval; returns gdl unchanged off the route).
 **Verified:** build clean. Host check (scratch): over four near/far/raise/fog-position sets, the corrected line reproduces the original fog to 1.8e-12; the uncorrected line was off by up to 5-7/255 near the far end of the fog band (small, but not Dab-equal). Golden: verify.sh dam REGRESSION worst cell 77.8 with this change, and the main repo's untouched v0.6.0 build (8b85e2a8) fails the same run at 79.4 on this box today, so the gate is environmental (D117 wall-clock flyby; `basalt` running), as on 2026-10-12 session 4; re-run on an idle box. By-eye owed: fog on Dam/Facility looks as with XBLA HD off.
 
@@ -24046,7 +24057,7 @@ Leaving the folder unstamped is *correct* — a missing converter is an environm
 **Verified:** build clean; headless Dam with `GE_XBCHARS=1` engages on both guard heads; intro frames show the heads seated, unchanged at near-rest poses. By eye owed: leaning and death animations.
 
 **Second pass, same day (maintainer: "necks still stretch badly ... intro of Train ... when they lean forward the neck elongates").** Two corrections, found on the Train intro (`-level_25`, two guards leaning over crates, frames 60-300). A/B captures were taken with temporary switches, which are now removed.
-1. **The wrong back joint.** The first cut bound the ring to the rig's `SKEL_BACK` (matrix 5). On GoldenEye's bodies that is a base-level joint at the origin, with another joint between it and the neck, so the bind ignored that joint's turn and every lean stretched the ring into a long band from the collar to the head. Dab (`xblaMeshNeckBack`, xblamesh.c:7362-7385) binds to the **neck node's nearest position ancestor** (here matrix 1), offset by the origins from the neck up to it. `neckBack()` now does the same. After this, no stretch shows in the Train frames.
+1. **The wrong back joint.** The first cut bound the ring to the rig's `SKEL_BACK` (matrix 5). On GoldenEye's bodies that is a base-level joint at the origin, with another joint between it and the neck, so the bind ignored that joint's turn and every lean stretched the ring into a long band from the collar to the head. Dab (`xblaMeshNeckBack`, xblamesh.c:7362 *(citation as of the XBLA-mesh entry; `port/src/xblamesh.c` is 985 lines at HEAD)*-7385) binds to the **neck node's nearest position ancestor** (here matrix 1), offset by the origins from the neck up to it. `neckBack()` now does the same. After this, no stretch shows in the Train frames.
 2. **A flap of the body's own neck skin.** It stood out behind the head on the lean, with neckback on or off. Hiding the N64 neck lists did not remove it; it is the Bean body's lower neck ring (back-dominant triangles with corners skinned to the neck, kept by D944's dominant-joint rule). Under a grafted HD head the body now also drops every triangle with any corner on the neck, since the head file brings its own neck into the collar. That removes the flap. **A deviation from Dab,** who keeps a clamped filler of the body's neck under a foreign head (gebeanmats.neckfill, headfit.c, 824 lines). If a throat gap shows from the front, that filler is the follow-up.
 **Verified (second pass):** build clean; Train/Dam/Facility `GE_XBCHARS=1` rc 0, no D146; Train intro frames 60-300 show the head seated through the lean with no stretch and no flap. By eye owed: front views, deaths.
 
@@ -29415,7 +29426,7 @@ Exposure: `Video.TexturePack` is ini-only — no UI path writes it (no `texpackL
 ### State facts the audit established (not defects, but they gate the release)
 
 - `release/v0.7.0 @ 1a6bb520` is **9 files behind `main`** and does **not** contain the D1150 provenance guard (`GE_BUILD_HASH` override + loud `unknown` fallback: 0 occurrences on the line vs 7 on `main`; the `build-pc.sh` preflight: 0 vs 3) nor the D1159 `release_gate.sh` host-flag guard (0 vs 1). D1158 **is** on the line. Publishing the already-pushed line rather than re-issuing at the final `main` tip ships an exe without the guard D1150 exists to provide.
-- Doc-citation drift measured over 1 593 `file:line` citations in the reference docs: 57 name files outside this repo (legitimate external references — Dab's `gebean.c`/`gebeanstage.c`, the PD port's `pd_port/…`, SDL headers), 9 point past EOF in our own files (`frontoptions.c:178/454/867` in a 129-line file, `bg.c:6843` in a 6308-line file, `xblamesh.c:7362` in a 985-line file, `bondtypes.h:3042`, `env.c:523`, `ramromreplay.c:631`): stale line numbers from earlier file states, not invented locations. A line-number refresh pass is owed as its own item.
+- Doc-citation drift measured over the reference docs. **My first pass (this entry, as written) was wrong and is superseded:** it reported 1 593 citations with 57 external and 9 past-EOF, having resolved bare file names against whichever file matched first — which mis-bucketed `bondconstants.h` / `bondtypes.h` (the tiny `port/shim/` shims vs the real `src/game/` headers) and counted my own entry's quoted list as a defect. Re-measured the next day with `tools_pc/citecheck.py` (now in-tree, three buckets, `findings.md` header note): **1 588 citations scanned, A 59 external (PD port's `pd_port/…`, Dab's `gebean.c`/`gebeanstage.c`, SDL headers — legitimate, a fresh clone does not have them), B 6 stale-internal (our files that left the tree — historical record, not to be "fixed"), C 17 mentions / 8 distinct past-EOF citations in tracked files.** The C citations are annotated at their primary occurrence as as-of-entry rather than rewritten (`frontoptions.c:178/454/867` in a 129-line file, written before D519 replaced that screen; `bg.c:6843`; `env.c:523`; `xblamesh.c:7362`; `ramromreplay.c:631` in a 630-line file). Lesson recorded as §D109: an absence or count claim needs the resolution rule stated, not just the command.
 - Findings labels cited from `main` that `main` does not contain: `D1119` (ROADMAP macOS row) and `D1115`–`D1119` generally, which exist only on the unmerged `feat/coop-chaos` (`findings.md:26161-26303` there); `D1053`'s record is `docs/dev/notes/NETPLAY-COOP-ARCHITECTURE-NOTE.md`, and the whole `docs/dev/notes/` tree is untracked. Also `D585` has no section (it became `## D613`), which the v0.7.0 release-notes draft still cites, and that draft's "644 commits" is 692.
 
 ### Verification actually run for this change
