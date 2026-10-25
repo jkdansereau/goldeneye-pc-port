@@ -28761,8 +28761,11 @@ through the inferred tier only; a gate baseline must be harvested at gate length
 **Not done here** (owed, listed in the ROADMAP row): the comparison side of the tool (`--compare
 BASELINE` with the D1147 metric ladder: `D583 SLOW` frames primary, present overruns secondary,
 frame-gap tail tertiary, tick deviation quaternary, `INCONCLUSIVE (regime-mismatch)` rc 2 on a
-regime mismatch); the `bench fast` / `bench full` tiers; the 120 Hz complementary arm that D1147 says
-a Windows bench baseline needs before it is gate-eligible; the Deck lane (still structural-only, no
+regime mismatch); the `bench fast` / `bench full` tiers, harvested at gate length in **one named
+regime** - which is also the whole of what D1147 called "the 120 Hz complementary arm": the Windows
+goldens are 120 Hz goldens (`verify.sh:146 WIN_GOLDEN_REFRESH=120`) on a box that has been at 120 Hz
+throughout (D1152's bit-reproducibility control held at 120 Hz), so there is no second arm to harvest,
+only a baseline that must state its regime; the Deck lane (still structural-only, no
 Deck golden regime recorded). No `port/` file was touched and no new C-side pacing hook was added —
 D1152 already showed neither `GE_DETERM` nor `GE_NOTICKLOCK` restores the golden regime, so a new
 env knob would only create a third regime no golden was harvested in.
@@ -28914,21 +28917,42 @@ gate run above: 14 of 21 cells identical to the digit, `dam` 0.40125 -> 0.38625 
 cell/`--tol-pct` band, so **the verdict is reproducible and the numbers are not**. Two runs minutes
 apart agreeing to the digit (the pair above) is therefore not a general property of the regime.
 
-**Unmeasured variable found while looking for the mechanism:** the sweep runs from the build dir and
-inherits whatever `data/ge007.ini` happens to hold. At `96a1a661` that file carried
-`[Mod] XblaGuns = 1`, `[Game] AllUnlocked = 1`, `SkipIntro = 1` — written by earlier tooling runs
-(the `GE_WSPROBE_RESET=1` selftest in `port/src/optionsoverlay.c` writes and restores `Game.*`
-rows; the D963 settings cycle isolates its own copy, but the pixel sweep does not). verify.sh's
-golden-recipe comment states the ini must be canonical ("no QoL keys set", with the `Crosshair*`
-exceptions) but **nothing in the gate enforces or records it**, unlike the refresh regime, which is
-now both recorded and guardable. Candidates left open for whoever chases the `streets` spread: ini
-drift of this kind, machine state over 8 h, save-file state. Not a game defect claim.
+**Unmeasured variable found while looking for the mechanism — and it was the wrong one.** The claim
+just above ("the sweep runs from the build dir and inherits whatever `data/ge007.ini` happens to hold")
+is **wrong**, and the check is `tools_pc/verify.sh:437 stage_workdir()`: every pixel-gate run stages its
+own temp work dir, copies the gated ROM + sidecars + `tools_pc/golden/ge007.eep`, and **writes a fresh
+ini** - `[Window] 640x480`, `[Video] DeckPresetApplied = 1`, `FpsCap = <region sim rate>` (the D966/D1129
+pin) - plus `VERIFY_INI_EXTRA` only when an operator passes one; the exe then runs with `cd` into that
+dir. No pixel sweep in this repo has ever read a build-dir ini. The `[Mod] XblaGuns = 1` /
+`Game.AllUnlocked = 1` / `SkipIntro = 1` keys found at `build-pc/data/ge007.ini` were written by other
+things - the `GE_WSPROBE_RESET=1` settings selftest and ad-hoc interactive runs from `build-pc/` - and
+root `data/ge007.ini` is the maintainer's playtest ini (it carries `Mod = d1141x`), also never read by
+the gate. So the `streets` spread has no ini explanation: machine state over 8 h and save state remain
+the open candidates.
 
-**Owed (added to the RC matrix row):** before a Windows pixel sweep, record the `data/ge007.ini`
-(and save) hash in the gate log and fail closed on non-canonical `[Mod]`/`[Game]` keys — same
-principle as `--require-refresh`: a run whose inputs the gate cannot name is not a verdict. Also
-note for the cut: `ge007.x86_64.exe` is still md5 `6b426fb1…` stamped `b9ea3e74`, so a release cut
-at a later tip must **rebuild** or the D1153 identity tier fails it by design.
+**Fix landed the same window (tooling only, `tools_pc/verify.sh`):** the gate now **names its inputs** in
+every run banner - `inputs: staged work dir; gate-synthesized ini md5 45f42139ac2e95f269d9d4bd4e5dccbb
+(Window 640x480, DeckPresetApplied=1, FpsCap pinned to 60 for ntsc, no [Mod] section); save ge007.eep
+md5 4b30674d1aafe9092db708539a964f9b; seed 0x0123456789abcdef; VERIFY_INI_EXTRA=unset` - so "which ini did
+this verdict run under?" is answered from the log rather than by reading the tool. The one remaining door
+for a content-mutating setting is `VERIFY_INI_EXTRA`, and it is now refused (`[Mod]` section, `Mod =`,
+`AllUnlocked`, `CutContent`, `Xbla*`, `HDTextures`; `VERIFY_ALLOW_CONTENT=1` to do it deliberately): a
+mod-textured run compared against vanilla goldens is not a vanilla verdict. Verified at `96a1a661` with
+`VERIFY_INI_EXTRA='[Mod]
+XblaGuns = 1' sweep "cuba:54"`: refusal printed, the level came back
+`NO-FRAMES frames=0 (setup failed)`, rc non-zero, **no PASS row** - in sweep mode the refusal happens in
+the per-level subshell, so it surfaces as a failed level, not as an immediate tool exit. Deliberately
+**not** done: failing on any key off `kResetDefaults` (`port/src/optionsoverlay.c:2352`). The golden
+history legitimately runs `FpsCap`, `Fullscreen`, `TextureFilter` and `Anisotropy` away from the C
+defaults, so calling those non-canonical would retroactively invalidate every existing golden comparison;
+the gate keys on *content* identity and records the rest.
+
+**Shell tell:** a multi-line `#` block in bash needs every line commented - one uncommented continuation
+parses as a command, and `bash -n` says nothing (the sentence `The pixel gate does NOT …` parsed as a
+command called `The` and only failed at run time).
+
+**Still owed for the cut:** `ge007.x86_64.exe` is md5 `6b426fb1…` stamped `b9ea3e74`, so a release cut at
+a later tip must **rebuild** or the D1153 identity tier fails it by design.
 
 Confidence: **high** on the tier verification and on the spread measurement (two gate runs, logs in
 `scratch/out/rgate-win-b9ea3e74/` and `scratch/out/rgate-win-96a1a661/`, both gitignored — copy any

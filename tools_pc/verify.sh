@@ -419,6 +419,24 @@ golden_dir_for() {
 #     (tools_pc/golden/ge007.eep, in-tree so a fresh clone or CI can run it).
 CANON_EEP="$ROOT/tools_pc/golden/ge007.eep"
 [ -f "$CANON_EEP" ] || { echo "error: canonical golden save missing: $CANON_EEP (D529)" >&2; exit 2; }
+
+# D1155 addendum: name the input state a verdict was produced from.
+# The pixel gate does NOT read the build dir's ge007.ini - stage_workdir() writes a
+# synthesized one into the staged work dir (template below, Video.FpsCap pinned to the
+# region sim rate) and copies the canonical golden save. That was worth printing: a
+# "which ini did this run under?" question should be answered from the log, not by
+# reading the tool, and a build-dir ini carrying [Mod] keys or Game.AllUnlocked is the
+# drift this records against (the interactive/tooling runs in build-pc/data/ do carry such keys).
+input_state_note() {
+  local ini_md5
+  ini_md5=$(printf '[Window]\nWidth = 640\nHeight = 480\n[Video]\nDeckPresetApplied = 1\nFpsCap = %s\n' "$REGION_FPS" |
+    { if command -v md5sum >/dev/null 2>&1; then md5sum | cut -d' ' -f1
+      elif command -v md5 >/dev/null 2>&1; then md5 -q
+      elif command -v shasum >/dev/null 2>&1; then shasum | cut -d' ' -f1
+      else echo ""; fi; })
+  echo "inputs: staged work dir; gate-synthesized ini md5 ${ini_md5:-unknown} (Window 640x480, DeckPresetApplied=1, FpsCap pinned to $REGION_FPS for $REGION, no [Mod] section); save $(basename "$CANON_EEP") md5 $(md5_of "$CANON_EEP"); seed $GOLDEN_SEED; VERIFY_INI_EXTRA=${VERIFY_INI_EXTRA:+set}${VERIFY_INI_EXTRA:-unset}"
+}
+input_state_note
 ROMID="${GE_ROMID:-$(sed -n 's/^ROMID:[A-Za-z]*=//p' "$BUILD_DIR/CMakeCache.txt" 2>/dev/null | head -n1)}"
 ROMID="${ROMID:-ntsc-final}"
 # Fail closed (D1129): the ROM + sidecars staged per run must be the gated
@@ -457,6 +475,16 @@ stage_workdir() {
   printf '[Window]\nWidth = 640\nHeight = 480\n[Video]\nDeckPresetApplied = 1\nFpsCap = %s\n' "$REGION_FPS" > "$d/data/ge007.ini" &&
   # VERIFY_INI_EXTRA: extra ini lines for an option-specific gate (D578:
   # '[Video]\nFpsCap = 120\nVSync = 0'); the goldens are captured without it.
+  # D1155 addendum: VERIFY_INI_EXTRA is the only path by which a content-mutating key
+  # can enter a pixel gate (a loaded [Mod] section swaps textures, Game.AllUnlocked and
+  # Game.CutContent change which content exists), so a content key there is refused rather
+  # than silently compared against vanilla goldens. Override with VERIFY_ALLOW_CONTENT=1
+  # when the gate is deliberately measuring modded content.
+  if [ -n "${VERIFY_INI_EXTRA:-}" ] && [ "${VERIFY_ALLOW_CONTENT:-0}" != 1 ] &&
+     printf '%b\n' "$VERIFY_INI_EXTRA" | grep -qiE '^\[mod\]|^[[:space:]]*mod[[:space:]]*=|allunlocked|cutcontent|xbla|hdtextures'; then
+    echo "error: VERIFY_INI_EXTRA carries a content-mutating key ([Mod] section, Mod=, AllUnlocked, CutContent, Xbla*): a pixel gate run against vanilla goldens with modded content is not a vanilla verdict (D1155). Set VERIFY_ALLOW_CONTENT=1 to do it deliberately." >&2
+    exit 2
+  fi
   { [ -z "${VERIFY_INI_EXTRA:-}" ] || printf '%b\n' "$VERIFY_INI_EXTRA" >> "$d/data/ge007.ini"; }
 }
 # EXIT only (D534): INT/TERM just exit, which fires EXIT.
