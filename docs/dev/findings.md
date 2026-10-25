@@ -1040,6 +1040,11 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D1146 | **both shipped asset-converter freezes were months stale**: the Linux (2026-09-15) and Windows (2026-09-13) onefiles predate PAL/JP ROM acceptance (`c02db177`), `--mod-import` (D985), `--mod-source` (D995) and the Python 3.8 recipe itself (D980) - re-frozen from the `release/v0.7.0` tip (PyInstaller 6.22.3; Linux CPython 3.12.3 md5 `cb974700…`, Windows **CPython 3.8.20** md5 `06586168…`, PE32+ subsystem 6.0, i.e. the first Win7-capable freeze ever shipped); both convert the real cart byte-identically to each other and to a native emitter run; bundles re-cut (Linux `7b8438bd…`, Windows `f5408c40…` - superseded, see D1147). Side finding: `data/pcmodels-ntsc-final` is not reproducible by the current converter (487/512 sidecars differ by +3,216 B) while the **decompressed payloads are identical** (`6ebbf5c4…`, 3,983,974 B) - a stale deflate baseline from an unnamed older encoder, harmless at runtime | **REBUILT 2026-10-24** (provenance `scratch/out/d1146-convert/PROVENANCE.txt`; high on the freezes/byte-identity/bundle hashes, medium on the deflate-delta attribution; **Windows-7 runnability untested** - the maintainer's Win7 VM run stays owed, ROADMAP §4) |
 | D1147 | **the Windows bundle guard was blind to the one DLL it existed to catch**: `bundle-win.sh` copied its allowlist from `$MINGW/bin` only and "verified" with `ldd`, flagging a dependency only when resolved under a `mingw64` path - `SDL2.dll` resolves from `build-pc/`, so the re-cut zip shipped with **none** of `SDL2.dll`/`zlib1.dll`/`libwinpthread-1.dll`/`libgcc_s_seh-1.dll` and exited 0 (the D969 class again). Fixed: DLLs resolve from `$MINGW/bin` **or** the build dir (source printed), and the check now reads the engine's **PE import table** (`tools_pc/pe_imports.py`, stdlib-only) and fails closed on any non-system import that is not bundled - proven both directions (counterfactual: `MISSING: SDL2.dll` x3 exes + exit 1; normal: 8 imported DLLs checked, exit 0, `SDL2.dll` 2,412,441 B in `unzip -l`). The "SDL2 is not installed on this box" report was a **wrong-shell** symptom: in real MSYS2 MINGW64 `/mingw64/bin/SDL2.dll` (SDL2 2.32.10, md5 `4e1049d0…`, the v0.6.0 file) and every runtime DLL are present; Git-Bash's own `/mingw64` has none of them (and no `objdump`/`strings`/`pacman`). Re-cut Windows bundle sha256 `3f0b602bd6e0f4f8842f72bb92e844b387f1a95c392b7e36c0a12d3dd0430215`. Tool tells: PE data directories sit at optional-header offset 112/96, not `SizeOfOptionalHeader` (using the latter yields *zero* imports and a vacuously passing check); Windows python pipes **CRLF**, which makes present DLLs look missing while the regex allowlist still matches them (§D106) | **FIXED 2026-10-24** (tooling only; high - import tables read directly, gate proven on the real bundle. Owed: cut the release Windows zip from the guard-verified bundle) |
 | D1148 | **the arm64 macOS release row is healthy 21/21 while its gate printed FAIL: `release_gate.sh` mac mode stacked five platform-specific harness traps** - (1) `--out gate-$l` relative while `levelbench.sh` cds into `--dir gatewd` first, so summaries landed in `gatewd/gate-$l/` and every level judged `no summary` (the D968 family, found by the lane); (2) the clean-quit tell grepped only `data/ge007.log`, but on macOS the closing INFO block (`video: quit requested (GE_QUITFRAME)`, `video: exiting`) is in stdout only, so orderly exits read as hangs; (3) the pinned gate ini was staged once while `configSave` rewrites the whole ini on every clean exit, so it is really pinned for level 1 only; (4) `rm -rf gate-*` over ssh is a **silent no-op** because the Mac's login shell is zsh and one non-matching glob aborts the entire command line; (5) macOS `wc -l` right-pads its count (`       3`), which broke gate_mac's *string* frame comparison and made 21 matching levels read `frames=       3 expected=3` - the Linux/Deck path never sees this. Plus the **collision tell**: two `release_gate.sh mac` invocations share one remote `gatewd` + `gate-<l>` with no lock (the Deck got a flock, the mac has nothing), and the second one's `rm -rf gatewd` rebuilds the first one's work dir mid-sweep. Side finding: a **fresh** mac build dir configures the 10.13 (Intel) deployment floor and emits `ld: warning: … built for newer 'macOS' version (11.0/15.0) than being linked (10.13)` because `if(CMAKE_OSX_ARCHITECTURES STREQUAL "")` is false for an undefined variable - the D609 arm64 probe therefore only runs on a *re-configure*; reproduced in an isolated 20-line CMakeLists. | **MEASURED + TOOLING FIXED 2026-10-24** (gate tip `9df1ae30`, sweep at release tip `cbb0017d`, exe md5 `6a6fd149c7b8110bdd919e2cc6bf3f84`, stamp `cbb0017d (larkspur)`): 21/21 levels `exit=0` + quit tell + no `ge007.crash.log` + zero D583 SLOW + `frames=3` == the dump window's expectation on all 21 (mac exact-count rule holds; no solo reruns needed). High on all five tells (each reproduced from the sweep's own logs). Owed: the CMake floor probe order (read-only here) and a mac single-writer lock. §D107 |
+| D1149 | **the Deck pixel tier has never pulled a single capture in its existence: the queued job spelled no `--out`, so `levelbench`'s relative default nested the captures where no harvest looked** - `run4` is the first Deck capture set (63 frames at the release tip); all 21 levels sit inside the structural threshold, 20 sit outside the per-pixel one, so the Deck goldens are deliberately not moved | **FIXED + MEASURED 2026-10-24** (Deck runner `--out` fix; `scratch/out/rc-matrix-2026-10-24-deck/`). Owed: the Deck golden-set decision and the `done/` summary-lifecycle fix (§D108). §D1145, §D108 |
+| D1150 | **the build's provenance stamp degrades to `unknown` silently: a box whose build shell has no `git` produces a *successful* artifact that cannot say what it was built from** - `VERSION_HASH` falls back to `unknown` with no warning; the release artifacts were fixed by environment instead of by code | **FOUND 2026-10-24** (no code change landed). Owed: make the CMake stamp fail loudly or say `unknown` in the banner. §D83 item 4 |
+| D1151 | **a Windows sweep and a single-level run at the same exe disagree by 20x on `dam`: 10 sweep REGRESSION rows unreconciled, and `verify.sh sweep <subset>` silently accepts a malformed subset** - the validator landed; the rows themselves were void | **OPEN 2026-10-24 -> RECONCILED 2026-10-24 by D1152** (panel-mode change, not a code change; the malformed-subset hole is fixed in `verify.sh`). §D1152, §D96 |
+| D1152 | **the Windows exact-frame gate is reproducible only in the display regime its goldens were harvested in**: byte-identical at a 120 Hz panel, discrete level-wide states at 60 Hz (`dam` 0.78 / 7.0 / 12.1 / 14.3 % run to run); `GE_DETERM` does not restore reproduction there, `GE_NOTICKLOCK` reproduces but ~6 % off | **FOUND + HARNESS FIX LANDED 2026-10-24** (`verify.sh` prints a `pacing:` line per verdict, `--require-refresh N` fails the gate closed, `WIN_GOLDEN_REFRESH = 120`). Corroborated live by the D600 guard (`refresh 60 Hz x tick 16666 us = 1.00 refresh periods per frame`). Owed: 120 Hz re-cert at the final tip, a 60 Hz-host policy, and what moved this box 120->60. §D1151, §D600, §D117 |
+| D1153 | **the per-artifact release tiers existed only in gitignored scratch, so every RC matrix was rebuilt from memory**: `tools_pc/artifact_gates.sh` promotes identity / leak / selftest / wrong-region / soak in-tree, and its first runs proved the harness rather than the artifact - `set -e` swallowing a probe return, `[ ]` string equality selecting zero tiers, grepping C function names instead of probe log lines, deleting the staged work dir before reading its log, and a symbol layer that quietly is not there when PATH has no `nm` | **FOUND + FIXED (tooling) 2026-10-24** (first matrix at `472558f5`: 13 PASS / 2 FAIL / 0 SKIP, the 2 FAILs being stale pal+jpn stamps, i.e. the identity tier working as designed; after the owed per-region rebuilds at the landing tip: **15 PASS / 0 FAIL / 0 SKIP**, identity green x3 and the leak tier clean with the real `/c/msys64/mingw64/bin/nm`). Open (small, already diagnosed): the `wsresetprobe` `queue depth 7, want >= 8` WARN is the stale probe expectation recorded in §D1123. `GATES_NM` names the symbol tool. §D1055, §D83, §D534, §D981 |
 Phase 2 replaced the Phase-1 demo loop with the real `mainproc()` on real OS
 threads, compiled GE's real `src/sched.c`, and brought in PD's fast3d software
 RSP (`port/fast3d/`). The boot path now runs: ROM map → DRAM reserve → video
@@ -28400,7 +28405,7 @@ sha and not `unknown` — cheap, and it is exactly the check that caught this. C
 both halves reproduced directly (stamp-less build restored to a stamped build on the same machine,
 same source, differing only by PATH).
 
-## D1151: a Windows sweep and a single-level run at the same exe disagree by 20x on `dam` — the sweep's 10 REGRESSION rows are unreconciled, and `verify.sh sweep <subset>` silently accepts a malformed subset — OPEN 2026-10-24 (no verdict; nothing concluded about the 10 levels)
+## D1151: a Windows sweep and a single-level run at the same exe disagree by 20x on `dam` — the sweep's 10 REGRESSION rows are unreconciled, and `verify.sh sweep <subset>` silently accepts a malformed subset — OPEN 2026-10-24 → **RECONCILED 2026-10-24 by D1152** (the rows are void: a panel-mode change, not a code change; the malformed-subset hole is fixed in `verify.sh`)
 
 **What was measured, in order.** All at tip `5add1762`, exe `build-pc/ge007.x86_64.exe`
 md5 `25f77118877ec92f6a758507535bac9e`, stamp `5add1762 (larkspur)`, `-j 1` (which is `verify.sh`'s
@@ -28449,3 +28454,199 @@ decide whether any of the 10 is a real change. Until (1)-(3) are done, **no v0.7
 made for Windows**, and the Deck re-baseline must not be justified against these numbers. Confidence:
 **high** on the measurement record and on the malformed-subset explanation; **none** on the cause of
 the sweep/single divergence — it is unreconciled by design.
+
+**Update 2026-10-24 (reconciled by D1152).** The sweep-vs-single divergence was a **display pacing-regime
+change on the gate box**, not a code change and not a code regression: every 21/21 Windows sweep on this
+box (2026-10-23 11:52, 2026-10-23 13:02, 2026-10-24 14:48) ran with the panel at **120 Hz**, and both
+flaky sweeps (2026-10-24 17:48 = 11/10, 2026-10-24 21:08 = 15/6) ran at **60 Hz** — a direct panel-mode
+read brackets the boundary. The malformed-subset half of this entry (item 3 of the record) is now a landed
+`verify.sh` validation failure instead of a silent pass. **The 10 levels are not claimed to have
+regressed, and none is claimed to be clean either**: the rows are void, and re-running the sweep in the
+golden regime (`--require-refresh 120`) is the check that replaces them. See [`## D1152`](#d1152) for the
+measurements, the two arms tested, and the harness change.
+
+## D1152: the Windows exact-frame gate is reproducible only in the **display regime** its goldens were harvested in — the same exe/level/seed is byte-identical at a 120 Hz panel and lands on discrete, level-wide states at 60 Hz; `verify.sh` now records the pacing regime and `--require-refresh` fails the gate closed — FOUND+FIXED (harness) 2026-10-24
+
+**The question D1151 left open, answered.** The sweep-vs-single divergence is not a code change and
+not a harness usage error: **the box's panel mode changed between the two sweeps**, and the exact-frame
+Windows goldens are only reproducible in the mode they were captured in. All measurements below are on
+this box, `-j 1`, quiet, canonical save/ini, no game-code change.
+
+**The bit-reproducibility control (120 Hz) — held.** `dam:33 900-1500:300`, exe `9436f11d…`, seed
+424242, two 2026-10-23 runs (`scratch/out/d1137-deckab/caps/win-dam-r1` vs `win-dam-r2`): `framediff`
+**0 px, maxchan 0**, and `scratch/out/d1141-broadcap/caps/win/dam/frame_001259.ppm` is **byte-identical**
+to both. The 2026-10-23 11:52 sweep (`91966b71`/`9436f11d`), the 2026-10-23 13:02 lead re-run, and the
+2026-10-24 14:48 re-issue sweep (`cbb0017d`/`828ee3c3`) are **21/21 PASS** with `worst_cell` identical to
+five decimals on 20 of 21 levels across all three runs (the exception is `egypt`: 0.443125 vs 0.440625).
+So the gate was honest *in that regime*, and the 14:48 row in §D1151 is real.
+
+**The regime boundary.** Every `verify.sh` run log carrying a display-mode line through **14:36 on
+2026-10-24** reports the Windows native mode as `3840x2160 … refresh … 120 Hz`. The **17:48** sweep
+(`scratch/out/rc-reissue-gates/win/win-sweep.txt`: **11 PASS / 10 REGRESSION**, dam 7.681 %) and the
+**21:08** sweep (`scratch/out/d1151-triage/sweep-win-472558f5-e82d65dd-20261024-j1.log`: **15 PASS /
+6 REGRESSION**, same exe `e82d65dd…`, dam 9.176 %) both ran at **60 Hz** (`wmic path win32_videoencoding
+adapter get currenthorizontalresolution,currentverticalresolution,currentrefreshrate` → `3840x2160`, `60`
+when read at 01:30 on 2026-10-24). **Two sweeps of the same exe split 11/10 → 15/6 on the same machine
+within four hours of each other, and every 21/21 row on this box predates the mode change.**
+
+**What 60 Hz does to a fixed-stem capture.** `dam`, exe `e82d65dd…`, seed 424242, `900-1500:300`, four
+runs in a row at 60 Hz: worst_cell **0.781 / 1.542 / 7.021 / 12.114 / 14.294** — the run-to-run spread
+is the 900-stem flyby jitter (D117) *plus* a regime shift, not measurement noise: two of my six capture
+arms produced **byte-identical** frames to each other (`6bbf1725…`, `7037c5ae…`) while sitting **5.7 % and
+10.8 %** away from the golden. At 60 Hz the sim lands on a small number of discrete states per stem, and
+a state can be internally reproducible and still fail the golden wholesale. `frigate` flipped which stem
+fails (sweep `frame_001000` 21.0 % vs single `frame_001400` 1.057 %), which is the same mechanism on a
+level with a 1000-1400 window.
+
+**Arms tested at 60 Hz (both failed to restore the golden regime).**
+- `GE_DETERM=1` (`port/src/libultra.c:473`; env-only, no rebuild): two runs **not byte-identical** (5.5 % of pixels, maxchan
+  172-239) and ~5.7 % off the goldens. Frame-locking to wall clock alone does **not** restore
+  reproduction, so the divergence is not purely wall-clock pacing.
+- `GE_NOTICKLOCK=1` (`port/src/libultra.c:312`, `:1710`, bypasses the D600 tick lock): captures **reproduce to
+  0.007-0.015 %** run to run, but sit **~6.2 %** off the goldens — a stable *different* regime, not a
+  gate substitute. The D600 long-frame guard fires in **both** regimes (184/213 long logs at 120 Hz in
+  the 21/21 sweeps), so the guard is not the discriminator either.
+- FpsCap 120 with interpolation at 60 Hz: 12.5-16.3 % — expected, that is the interpolated path.
+
+**Candidate mechanism (not root-caused).** With VSync on, a 16666 µs tick and a 16.667 ms panel, the
+present loop walks its scheduling phase until it misses a retrace, and a missed retrace costs a whole
+refresh period; wall-clock-reading game state (the D117 family) then lands elsewhere by the 900-1500
+stem window. At 120 Hz there is a spare retrace per simulated frame, so the walk never costs a whole
+period. The gate-side conclusion does not depend on this being the mechanism, and the game can itself
+ask Windows to change the panel mode: `port/fast3d/gfx_sdl2.cpp:122` pins the **desktop** display mode at
+exclusive-fullscreen entry (D639) and `:420` switches to the closest mode for an explicit resolution pick
+(D581). Whether a fullscreen run is what moved this box 120 Hz -> 60 Hz between the 14:48 and 17:48
+sweeps is **open** — re-read the panel mode after any gate sweep (`wmic path win32_videoencoding adapter
+currentverticalrefreshrate`-style probe, or the `pacing:` line `verify.sh` now prints).
+
+**Harness fix landed (`tools_pc/verify.sh`).** (1) A sweep **subset is validated**: unknown level names
+and name/number mismatches now exit 2 instead of running something and printing a uniform bogus
+`worst_cell` (the D1151 open item; a bare name is expanded from `LEVELS` with a note). (2) The **pacing
+regime is recorded on every verdict line** — host probe (Windows: the WMI panel refresh; Deck: the Steam
+in-session display mode; Linux: `xrandr`) plus the **D600 tick-lock state read from that run's own log**,
+which is the in-run proof that distinguishes same-numbered modes, e.g. `pacing: host panel refresh 60 Hz
+(Windows goldens expect 120 Hz); tick lock: active (long-frame guard fired n times)` — and one `pacing:`
+line in the sweep header from the first level that produced it. (3) **`--require-refresh N`** fails the
+gate closed (rc 2, reason `refresh-regime-mismatch`) when a run latches any other mode; `--no-require-refresh`
+opts out. Windows' golden regime is pinned as `WIN_GOLDEN_REFRESH=120` **with the tell documented**; the
+Linux and Deck regimes are deliberately left unrecorded, so no existing Linux/Deck gate behaviour changes
+by default. (4) `--json` and `--no-build` paths carry the same note (proven: a `dam` gate at 60 Hz now names
+the regime in its `note` while still passing on pixels at 0.781 %, and `--require-refresh 120` turns that
+same run into a closed gate with `verdict: INCONCLUSIVE`, `gate_rc: 2`, reason `refresh-regime-mismatch` —
+a regime mismatch no longer has to present itself as a pixel REGRESSION to be caught).
+
+**Probe-hygiene note (a tell of its own).** Two earlier probe arms in this investigation were written
+against `port/src/present.c` and `port/src/game.c`; **neither file exists at this tip**, and the two knobs
+they patched live in `port/src/libultra.c` in main. Every arm measured here ran **env-only against
+`build-pc/ge007.x86_64.exe` `e82d65dd…`**, whose `build-pc/.ninja_log` contains no probe compile units, so
+no result below depends on a probe binary. Tell: **before citing a probe file, confirm it is tracked at the
+tip being measured** (`git ls-files <path>`) — a probe path that survives cleanup silently becomes a
+citation in someone else's finding.
+
+**Corroboration from inside the game**, from the same night's artifact-gate runs (the tiers themselves are
+`tools_pc/artifact_gates.sh`, D1153). The ntsc run's own D600 guard logged: `tick lock not converging: 300
+consecutive same-sign saturated samples (phase window 13010..16389 us, phase moved 671 us while nudges
+commanded 30000 us, saturated at +/-100 us); the sampled swap-return grid tracks the render chain, not the
+display (refresh 60 Hz x tick 16666 us = 1.00 refresh periods per frame, swap interval 1); lock off for 240
+frames, then re-armed once` ... then `lock disabled for the session (second trigger)`. That is this entry's
+regime sentence measured live by the game's own instrument: at **1.00 refresh periods per frame** the tick
+phase sits inside a single retrace window and the +/-100 us nudge authority cannot move it, so the tick walks
+- which is what a 60 Hz panel does to exact-frame capture and a 120 Hz panel does not.
+
+**Consequence for the release gate.** The Windows pixel row may be neither certified nor denied on a box
+whose panel is not in the golden regime: tonight's 11/10 and 15/6 sweeps are **regime artifacts, not code
+verdicts**, and the 10 unreconciled §D1151 rows are explained without any of the 10 levels being
+regressed. Before tagging, re-run `verify.sh sweep --platform win -j 1 --require-refresh 120` on a 120 Hz
+panel; anything that still REGRESSIONs there goes back through the single-level rerun rule (§D96). A
+60 Hz-only box (many laptops, DP 1.2 ceilings, docks) needs its own golden set or must run the pixel tier
+on another host. **No display setting was changed by this session.** Confidence: **high** (byte-identical controls both sides, a direct panel-mode read
+at both ends of the boundary, and the two arms tested); **none** on the precise present-loop mechanism.
+
+**Measured in the closed state the same night (the guard, not a pixel verdict).**
+`verify.sh --platform win sweep dam:33 --require-refresh 120` on this 60 Hz panel prints
+`dam: REGRESSION frames=3 worst_cell=14.58875 … pacing=60Hz/armed but the gate requires 120 Hz:
+run-to-run reproduction is NOT expected in this regime (D1152)` and exits 1 — the regime mismatch is
+named on the row, and the number it prints belongs to the 60 Hz family (14.3 % at the same window), not
+to the golden one. Without `--require-refresh` the same row carries
+`pacing=60Hz/armed, goldens are reproducible on this platform at 120 Hz (D1152)` as a note. The
+complementary arm — the identical command with the panel back at 120 Hz — is **owed to the maintainer**:
+switching the panel is a box decision and this session changed no display setting. The §D1151 entry
+validator has a schema tell worth knowing: sweep entries are `name:num` pairs, so a stray third field
+(`dam:33:250`) is a hard error (exit 2) rather than a wrong-level run.
+
+## D1153: the per-artifact release tiers existed only in gitignored scratch, so every RC matrix was rebuilt from memory — `tools_pc/artifact_gates.sh` promotes them in-tree, and its first runs proved the harness, not the artifact: four defects, each with its own false-verdict signature — FOUND+FIXED (tooling) 2026-10-24
+
+**No `src/`, `port/`, `rsp/`, CMake or golden change.** `tools_pc/artifact_gates.sh` (new), `docs/ROADMAP.md`.
+
+**What was missing.** `tools_pc/release_gate.sh` gates the *game* per platform (pixel sweep, 21-level
+crash-free runs, clean quit). Nothing gated the *artifact*: whether a binary is the tip it claims, whether
+netplay/coop code is absent from it, whether its built-in selftests pass, whether it refuses a cart that is
+not its build region, whether it survives a soak. Those five tiers existed only as one-off runners in
+gitignored scratch (`scratch/out/rc-matrix-2026-10-24-line/m3run.sh`, `m3wrong.sh`, `m6soak.sh` and that
+day's command transcripts), so each RC matrix was re-derived by hand from a log file. `release_line_rebuild.sh`
+already gates *commits* (D1144); this closes the artifact half. It reuses `verify.sh`'s staging conventions
+and invents no new harness.
+
+**Tells (the useful half of this entry).** A gate tool's **first run is a test of the tool**. Every defect
+below produced a *plausible-looking* verdict:
+
+1. **Silent abort mid-tier.** `run_game_probe` assigned `RC=$(…)` as its **last** command under `set -e`; a
+   probe that exited non-zero ended the whole script at the call site, so the return value the tier wanted to
+   branch on was never read. Signature: output stops partway through a tier with no row table and no error.
+   Fix: `local rc=0; { … ; } || rc=$?; RC=$rc;`. Same trap, same night, in `verify.sh`'s sweep arm (D1151).
+2. **A tier selector that selected nothing.** `have_tier() { [ ",$TIERS," = *",$1,"* ]; }` — `=` inside `[ ]`
+   is plain string equality, not pattern matching, so every tier test was FALSE. Signature: `totals: PASS=0
+   FAIL=0 SKIP=0` with zero rows, i.e. a green-looking empty matrix. Fix: `case ",$TIERS," in *",$1,"*) …`.
+3. **Grepping the code instead of the log.** The selftest tier matched the C function names (`optiontree`,
+   `presetProbe`); the probes log `GE_OPTIONTREEPROBE: PASS` and `GE_PRESETPROBE: … bad=0`
+   (`port/src/optionsoverlay.c:1502,2575-2577`). The tier FAILed three healthy artifacts
+   (`optiontree=0 presetProbe_bad0=0/0`). Signature: a probe counter that is zero everywhere while the run
+   log is full of PASS lines.
+4. **Reading a log that no longer exists.** The wrong-region tier staged a foreign cart, ran the artifact
+   (rc=1, correct rejection), then `rm -rf`'d the staged work dir *before* copying `run.log` out — the tell
+   grep read a file that was never written and printed `0/2 rejected … a silent accept is a D981 class bug`
+   for artifacts that rejected both carts. Signature: a rejection-coded exit alongside "no tell".
+5. **A symbol layer that quietly isn't there.** Git-Bash's default PATH has no `nm`/`objdump`/`readelf`/
+   `strip`, so `command -v nm` is false and the leak tier would report PASS having checked no symbols. The
+   tier now resolves `GATES_NM` → `nm` → `x86_64-w64-mingw32-nm` → `llvm-nm` → `objdump`, and when none
+   exists the row reads `symbols=SKIPPED(no symbol tool on PATH)` instead of implying the check ran. (The
+   2026-10-24 RC matrix's symbol rows came from an MSYS2 MINGW64 shell; this box's Git-Bash shell cannot
+   reproduce that layer.)
+
+**Matrix at `472558f5`** (`ntsc` exe md5 `25f77118877ec92f6a758507535bac9e`, build stamp `472558f5
+(larkspur)`; logs `scratch/out/d1152-artifact-gates/`, untracked): **13 PASS / 2 FAIL / 0 SKIP** over
+identity, leak, selftest, wrong-region and soak × ntsc/pal/jpn. leak: `netcoop=0 GE_NETCOOP=0 GE_ONLINE=0
+enet_=0 QoLGrateClip=0 net_units=0/621` (pal/jpn `0/607`) — the netplay/coop work in `port/src/net/` ships
+as `UNVERIFIED.md` documentation only, with no compiled unit and no symbol in any region PE (D1055 leakage
+gate re-confirmed at this tip). selftest: `portAddr … ALL PASS`, option-tree PASS, preset probe PASS
+(0/0), `wsresetprobe` ×8, `ERROR=0`, clean exit. wrong-region: **2/2 rejected in every region** — the
+foreign cart staged under the artifact's own expected filename produces `country byte at 0x3E is P, expected
+E` and then the documented sibling-exe handoff (`port/src/romdata.c:141,817`). soak: 90 s at level 33,
+`max_frame` 5367/4480/5374, `ERROR=0`, crash-free, orderly exit after TERM (`rc=143`, D534). The two FAILs
+are **the artifacts, not the tool**: `build-pc-pal` and `build-pc-jpn` stamp `5add1762 (larkspur)`, the
+pre-merge tip — the identity tier's intended D83 item 4 catch. **Owed:** rebuild pal+jpn at the release
+commit before tagging (ROADMAP §5 RC-matrix row).
+
+**The consistent probe WARN is not new and is not a defect:** all three regions print `wsresetprobe: stage
+dispatch: queue depth 7, want >= 8 (6 GAME + 2 AUDIO watch rows)` while every section verifies (`section
+'GAME' verified, failures=0`). That is the **stale threshold already diagnosed in §D1123** — the count comes
+from `watchSettingsQueueCount()` over `keys[WATCH_SETTING_COUNT]`, which holds no `Game.*` key, so the text
+describes a queue composition `watchsettings.c` no longer has. Reconfirmed here at the landing tip; what is
+owed is the probe's own threshold/expected-string as its own item, not a behavior lane. The probe still PASSes
+the thing it is for (every registered default equals the row's reset value). The tier reports `WARN=n` and
+keeps the WARN lines in the per-run log rather than failing on them.
+
+**Follow-up the same night (the owed rebuild landed).** Each region rebuilt in its own `BUILD_DIR` at the
+landing tip (`303/302/302` units, 0 `error:`): **15 PASS / 0 FAIL / 0 SKIP** over 5 tiers x 3 regions — identity
+green x3, leak clean x3 with the **real** symbol tool (`GATES_NM=/c/msys64/mingw64/bin/nm.exe`: 0 matches in
+25850 / 25836 / 25857 symbols, `net_units=0/622`), which retires tell 5's caveat instead of inheriting the
+previous night's symbol numbers. §D83 item 4 is closed at that tip, and the tier's own rule re-opens it for the
+next commit: identity is sha-exact, so the last build must happen at the release commit.
+
+**Gate hygiene:** the tool writes only into `--out` (under gitignored `scratch/out/`), stages ROM/ini/save
+into `mktemp -d` work dirs, copies the DLLs beside the artifact it tests, and touches no golden, no build
+dir, and no tracked file. It carries no machine-specific default path and no username. Confidence: **high**
+on the harness defects and their fixes (each was reproduced, then flipped to a PASS/real-tell row); **high**
+on the matrix as a record of what this box did at `472558f5`; **none** claimed for the symbol layer on this
+shell (tool absent — see tell 5).
+

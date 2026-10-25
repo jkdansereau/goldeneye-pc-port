@@ -85,6 +85,13 @@
 #   --json                 also emit one JSON object (or array, for sweep) to
 #                          stdout: {level, platform, region, status, frames,
 #                          worst_cell, crash_sym}
+#   --require-refresh N    D1152: fail the gate CLOSED if a run latches a panel
+#                          mode other than N Hz. The exact-frame gate is only
+#                          reproducible in the regime its goldens were harvested
+#                          in (Windows: 120 Hz measured; at 60 Hz the same exe +
+#                          level + seed lands on one of several discrete states,
+#                          so a REGRESSION row there is not evidence). Opt-in: a
+#                          host whose golden regime is unknown gates as before.
 #   --keep-caps DIR        copy each level's captured ppm/ + run.log into
 #                          DIR/<level>/ before the gate deletes its temp work
 #                          dir. The gate normally throws the captures away, so
@@ -135,6 +142,8 @@ ROOT="$(pwd)"
 # --- arg parsing -------------------------------------------------------------
 MODE=""; LEVEL_ARG=""; PLATFORM=""; DUMP=""; SCRIPT="20:START"; JSON=0; AGAINST=""; JOBS=1; REGION=ntsc
 NO_BUILD=0; PREBUILT_EXE=""; PREBUILT_EXE_ABS=""; EXE_MD5=""
+REQUIRE_REFRESH=""          # D1152: fail closed if a run latched another panel mode
+WIN_GOLDEN_REFRESH=120      # measured reproducible regime for the Windows goldens
 GOLDEN_DUMP="900-1500:300"
 USER_DUMP=0; USER_SCRIPT=0
 # Per-level golden recipe overrides: Cuba is the ending cutscene + credits (it
@@ -179,6 +188,7 @@ while [ $# -gt 0 ]; do
     --exe)      NO_BUILD=1; PREBUILT_EXE="$2"; shift 2 ;;
     --no-build) NO_BUILD=1; shift ;;
     --json)     JSON=1; shift ;;
+    --require-refresh) REQUIRE_REFRESH=${2:-}; shift 2 ;;
     --keep-caps) KEEP_CAPS="$2"; shift 2 ;;
     -h|--help)  sed -n '2,95p' "$0"; exit 0 ;;
     *)          POSARGS+=("$1"); shift ;;
@@ -509,6 +519,25 @@ run_one() {
   # drift.
   grep -q 'frame interpolation on' "$capdir/run.log" 2>/dev/null && R_INTERP=on
 
+  # D1152: the exact-frame gate is only reproducible in the PACING REGIME the
+  # goldens were harvested in. Measured on the Windows gate box: two dam runs
+  # 25 s apart at panel 120 Hz gave BYTE-IDENTICAL captures, and the 2026-10-23
+  # and 2026-10-24 full sweeps (different days) agreed to the 5-decimal
+  # worst_cell on all 21 levels; after the panel dropped to 60 Hz the same exe +
+  # level + seed gave three different capture sets (0 px, then 214/117/56 px, then
+  # 1003/5791/10843 px over tol) and 10 of 21 sweep rows flipped to REGRESSION.
+  # The D600 tick-lock tell fires in BOTH regimes (measured at 120 Hz too), and
+  # GE_DETERM does not restore reproduction at 60 Hz, so the panel mode is the
+  # only usable tell -- and it is not in the gate's own run.log at FpsCap 60
+  # (the port only prints "display mode: refresh N Hz" on the interpolation
+  # path), so the harness asks the host for it.
+  R_REFRESH=$(display_refresh_hz)
+  R_TICKLOCK=armed
+  grep -q 'D600: tick lock not converging' "$capdir/run.log" 2>/dev/null && R_TICKLOCK=guard-fired
+  grep -q 'D600: tick lock disabled for the session' "$capdir/run.log" 2>/dev/null && R_TICKLOCK=lock-disabled
+  R_PACING="${R_REFRESH:-?}Hz/$R_TICKLOCK"
+  R_PACE_FAIL=0
+
   if [ -f "$capdir/ge007.crash.log" ]; then
     R_STATUS=CRASH
     cp "$capdir/ge007.crash.log" "$capdir/crash.log"
@@ -536,6 +565,32 @@ except Exception:
     R_STATUS=PASS
   fi
   CAPDIR="$capdir"
+}
+
+# D1152: the display refresh the host is driving, probed once per gate process
+# (the value the pacing-regime note compares against). Probe failure is reported
+# as "unknown" and never fails a gate by itself -- only --require-refresh turns
+# a regime mismatch into a FAIL. No machine-specific paths; the probe just asks
+# the platform's own display tool.
+DISPLAY_REFRESH_CACHE=unset
+display_refresh_hz() {
+  [ "$DISPLAY_REFRESH_CACHE" = unset ] || { printf '%s' "$DISPLAY_REFRESH_CACHE"; return; }
+  local v=""
+  case "$PLATFORM" in
+    win)
+      if command -v powershell >/dev/null 2>&1; then
+        v=$(powershell -NoProfile -Command \
+            'Get-CimInstance Win32_VideoController | ForEach-Object { $_.CurrentRefreshRate }' 2>/dev/null \
+            | tr -d '\r' | grep -E '^[0-9]+$' | sort -n | tail -1)
+      fi ;;
+    *)
+      if command -v xrandr >/dev/null 2>&1; then
+        v=$(xrandr 2>/dev/null | sed -n 's/.* refresh \([0-9][0-9]*\)\.[0-9].*/\1/p' | sort -n | tail -1)
+      fi ;;
+  esac
+  [ -n "$v" ] || v="unknown"
+  DISPLAY_REFRESH_CACHE=$v
+  printf '%s' "$v"
 }
 
 # --- verdict emission --------------------------------------------------------
@@ -633,6 +688,18 @@ except Exception:
     tail -n 30 "$CAPDIR/run.log" | sed 's/^/  | /' >&2
   fi
   [ "${R_INTERP:-}" = on ] && note="${note:+$note; }interp capture: presents above the $REGION_FPS Hz sim (blended frames; check the FpsCap pin)"
+  # D1152: name the pacing regime on the verdict whenever it is not the regime
+  # this platform's goldens were measured to be reproducible in. The Windows
+  # golden regime is 120 Hz (D1152); no regime is recorded for linux/deck, so
+  # those platforms print nothing extra unless --require-refresh is passed.
+  if [ -n "${REQUIRE_REFRESH:-}" ]; then
+    if [ "$R_REFRESH" != "$REQUIRE_REFRESH" ]; then
+      note="${note:+$note; }pacing=$R_PACING but the gate requires $REQUIRE_REFRESH Hz: run-to-run reproduction is NOT expected in this regime (D1152)"
+      R_PACE_FAIL=1
+    fi
+  elif [ "$PLATFORM" = win ] && [ "$R_REFRESH" != "unknown" ] && [ "$R_REFRESH" != "$WIN_GOLDEN_REFRESH" ]; then
+    note="${note:+$note; }pacing=$R_PACING, goldens are reproducible on this platform at $WIN_GOLDEN_REFRESH Hz (D1152): re-check this row with the panel back in that mode"
+  fi
   if [ -n "${KEEP_CAPS:-}" ]; then   # D1139: keep the frames + the run log for post-hoc questions
     mkdir -p "$KEEP_CAPS/$name" &&
       { cp "$CAPDIR"/ppm/*.ppm "$CAPDIR/run.log" "$KEEP_CAPS/$name/" 2>/dev/null ||
@@ -645,7 +712,7 @@ except Exception:
     # human-readable brief -- print only the brief part here.
     echo "$brief" | awk '/^\{/{exit} {print}'
   fi
-  case "$status" in PASS) return 0 ;; *) return 1 ;; esac
+  case "$status" in PASS) [ "${R_PACE_FAIL:-0}" = 1 ] && return 1; return 0 ;; *) return 1 ;; esac
 }
 
 # --- dispatch ----------------------------------------------------------------
@@ -663,8 +730,38 @@ case "$MODE" in
     RC=0
     subset="${SWEEP_LEVELS:-${SWEEP_SUBSET:-}}"
     entries=("${LEVELS[@]}")
-    [ -n "$subset" ] && read -ra entries <<< "$subset"
+    if [ -n "$subset" ]; then
+      # D1151: sweep entries are name:num pairs, and the loop below trusts the
+      # number it is given. A bare name left num == name, so the game ran some
+      # other level while the verdict compared THAT level's goldens -- measured
+      # 2026-10-24 as a uniform worst_cell ~150 on ten levels at once, which
+      # reads exactly like ten regressions. Every entry is now resolved to its
+      # canonical name:num pair, a mismatched pair is an error, and a bare name
+      # is expanded (with a note on stderr) instead of being run wrong.
+      read -ra raw <<< "$subset"
+      entries=()
+      for e in "${raw[@]}"; do
+        [ -n "$e" ] || continue
+        n="${e%%:*}"
+        pair=$(resolve_level "$n")
+        [ -n "$pair" ] || { echo "error: unknown level '$n' in the sweep subset (D1151)" >&2; exit 2; }
+        case $pair in num:*) pair="$(name_for_num "${pair##*:}"):${pair##*:}" ;; esac
+        if [ "$e" != "$n" ]; then
+          num="${e##*:}"
+          if [ "$num" != "${pair##*:}" ]; then
+            echo "error: sweep subset entry '$e' names ${pair%%:*} but asks for -level_$num; canonical is $pair" >&2
+            echo "  a name/number mismatch compares one scene's captures against another level's goldens (the uniform worst_cell ~150 signature, D1151)" >&2
+            exit 2
+          fi
+        else
+          echo "note: sweep subset entry '$n' expanded to $pair (entries are name:num; D1151)" >&2
+        fi
+        entries+=("$pair")
+      done
+      [ "${#entries[@]}" -gt 0 ] || { echo "error: sweep subset '$subset' resolved to no levels (D1151)" >&2; exit 2; }
+    fi
     # -j N: up to N levels at once, each in its own work dir (see above).
+    echo "pacing: display refresh=$(display_refresh_hz) Hz tick-lock recorded per level; the Windows goldens are reproducible at $WIN_GOLDEN_REFRESH Hz (D1152)"
     # Per-level stdout/stderr/rc are buffered in $SWEEP_TMP and replayed in the
     # ORIGINAL level order, so the output is identical to a sequential sweep.
     SWEEP_TMP=$(mktemp -d)
