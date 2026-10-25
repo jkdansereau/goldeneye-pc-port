@@ -244,8 +244,14 @@ int netEntRxDecode(NetEntRx *rx, const u8 *buf, u16 len) {
     u16 count    = (u16)((buf[6] << 8) | buf[7]);
     if (nparts < 1 || nparts > NETENT_MAX_PARTS) return -1;
     if (part >= nparts) return -1;
-    /* Every record is at least 4 bytes (id + mask). */
-    if (len < (u16)(8 + (int)count * 4)) return -1;
+    /* Every record is at least 4 bytes (id + mask).
+     * D1164 (lane #2 F8): this comparison used to be done in u16, so for count >= 16382
+     * the right-hand side wrapped and the pre-check passed on a packet whose declared
+     * record count was arithmetically impossible. Not exploitable as read (the record loop
+     * re-checks every field, caps NETENT_MAX_ENTS and rejects trailing bytes), but a
+     * cheap pre-check that can be defeated by its own arithmetic invites the next reader
+     * to trust it. Compared in int now: max 8 + 65535*4 fits. */
+    if ((int)len < 8 + (int)count * 4) return -1;
 
     /* Stale or duplicate: at or behind the newest committed seq. */
     if (rx->haveLatest && !seqNewer(seq, rx->latestSeq)) return 0;

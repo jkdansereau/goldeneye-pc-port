@@ -658,6 +658,7 @@ D1160,FIXED,audit of the whole v0.6.0..main range against the tree:,FOUND + FIXE
 D1161,PROPOSED,the two preset actions were given different reach:,IMPLEMENTED 2026-10-25 (maintainer-approved design out of the D1160 open question):
 D1162,FIXED,two D1160 items that had been recorded rather than fixed:,"FIXED 2026-10-25: helper + s_menuPointerLive + its two writes deleted (D345(b) record kept); roomMtxEnsureCap releases what it allocated on partial failure, behavior unchanged, arena slabs named as n…"
 D1163,FIXED,the first port/src/net/ review pass:,FOUND + FIXED 2026-10-25:
+D1164,FIXED,netplay review lane #2 integrated:,FOUND + FIXED 2026-10-25 (all in port/src/net/):
 D607,OPEN,Address model unified into one header:,DONE 2026-10-07 (macos branch; Windows identity gate:
 D608,FIXED,D34 ANIM_DATA_x re-basing guard in assets/animationtable_data.h was __x86_64__-only:,"FIXED 2026-10-07 (macos branch; mechanical guard widening, arm64 link clean)"
 D609,FIXED,macOS arm64 SIGKILL at exec:,"FIXED 2026-10-07 (macos branch; probe-confirmed; arm64 keeps the 4 GiB pagezero, floor 11.0)"

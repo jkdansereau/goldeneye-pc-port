@@ -331,6 +331,8 @@ static u32   s_authAge = 0;           /* host: frames since the last accepted PO
 static u32   s_authFramesSince = 0;   /* host: frames since the last POS arrival (speed cap window) */
 static int   s_authHold = 0;          /* host: frames to ignore POS (just respawned the seat) */
 static int   s_authRejectLogged = 0;
+/* D1164 (lane #2 F6): one capped log for a STATE weapon id outside ITEM_IDS. */
+static int   s_weaponRejectLogged = 0;
 static u32   s_authRejects = 0;
 static f32   s_authMaxSpeed = 0.0f;   /* host: max accepted units/frame (tuning evidence) */
 static StandTile *s_authTileHint = NULL; /* D1074: host: the validated tile of the last ACCEPTED client POS */
@@ -1473,7 +1475,7 @@ void netplayClientOnState(const u8 *p, u16 n)
                         st.health = npClampLogF(npF32BEin(q + 22), 0.0f,
                                                 NETPLAY_HP_MAX,
                                                 "STATE: health");
-                        st.weapon = (u16)(((u16)q[26] << 8) | (u16)q[27]) & 0x3f;
+                        st.weapon = (u16)(((u16)q[26] << 8) | (u16)q[27]);   /* D1164 (lane #2 F6): the old & 0x3f aliased ids 64..88 onto 0..24 instead of rejecting them - see the apply-side validation */
                         st.tile = (u16)(((u16)q[28] << 8) | (u16)q[29]);   /* D1074 */
                         e = &s_ring[id][seq & 7];
                         e->seq = seq;
@@ -1702,6 +1704,28 @@ void netplayClientOnRespawnEvent(const u8 *payload, u16 payloadLen)
     }
     if (!npInStage())
         return;
+
+    /* D1164 (lane #2 F3): the server gates its own respawn on a live death ("RESPAWN_REQ
+     * while player %d is not dead; ignored"); this side had no repeat gate at all, so a
+     * host re-sending RESPAWN_EVT for its own wire id (reliable channel, no counter, no
+     * dedupe) ran the mirrored mp_respawn_handler again - each run relocating this side's
+     * own player, then npCoopApplyRespawnPad moving it again to a host-chosen pad. Debounced
+     * rather than liveness-gated, deliberately: health/death reach this side as a ~1 RTT
+     * stale echo of the host's record by design (see the additive-death note in the apply
+     * path), so a bonddead gate here would drop legitimate respawns whenever the host's
+     * decision outran its own mirror - and no two-process run is available to me to prove
+     * which case is which. A rate limit bounds the repeat without that risk. */
+    {
+        static u32 s_lastEvtMs[NET_PLAYER_CAPACITY];
+        u32 nowEvt = (u32)enet_time_get();
+        if (s_lastEvtMs[idx] != 0 && (u32)(nowEvt - s_lastEvtMs[idx]) < 500u) {
+            sysLogPrintf(LOG_NOTE,
+                "NET: RESPAWN_EVT for player %d within 500 ms of the one already applied; "
+                "ignored", (int)idx);
+            return;
+        }
+        s_lastEvtMs[idx] = nowEvt;
+    }
 
     saved = get_cur_playernum();
     set_cur_player(idx);
@@ -2144,6 +2168,23 @@ void netplayClientOnStageStart(const u8 *payload, u16 payloadLen)
             "stage (mode %d); the mode applies from the next stage load",
             (unsigned)payload[9], netCoopRequested() ? 1 : 0);
     if (g_StageNum == LEVELID_TITLE && current_menu != NP_MENU_RUN_STAGE) {
+        /* D1164 (lane #2 F4): a STAGE_START whose syncid this side has not seen is "not a
+         * beacon", so a host (or a peer posing as one) could send a fresh syncid per packet
+         * and each one would drive a front-end stage launch - the only follow path without a
+         * latch (the in-stage follow path uses s_followPending). Debounced at one launch
+         * request per second: far slower than any honest host's stage changes, which are
+         * separated by a full stage load. */
+        {
+            static u32 s_lastLaunchReqMs = 0;
+            u32 nowL = (u32)enet_time_get();
+            if (s_lastLaunchReqMs != 0 && (u32)(nowL - s_lastLaunchReqMs) < 1000u) {
+                sysLogPrintf(LOG_NOTE,
+                    "netplay: STAGE_START launch request for stage %d within 1 s of the one "
+                    "already taken; ignored", (int)stageId);
+                return;
+            }
+            s_lastLaunchReqMs = nowL;
+        }
         /* D1067: at the front end (the UI-started session): follow the
          * host into its MP stage through the front end's own start path. */
         sysLogPrintf(LOG_NOTE,
@@ -3246,7 +3287,20 @@ static void npClientApplyState(void)
             /* The server's live aim/weapon state (the client's local sim
              * never equips for the remote seat). */
             p->insightaimmode = (t.flags & NET_STATE_AIMMODE) != 0;
-            p->hands[GUNRIGHT].weaponnum = (ITEM_IDS)t.weapon;
+            /* D1164 (lane #2 F6): validate instead of aliasing. ITEM_IDS runs to 88
+             * (src/bondconstants.h:4228); the two wire bytes carry 0..65535, and masking
+             * with 0x3f mapped the item end of the enum (GOLDENEYEKEY through TOKEN) onto
+             * valid low ids - an honest host carrying one mirrored the wrong weapon, and a
+             * hostile one got any in-range weapon on this side's mirror body. Out of range
+             * now means this side's mirrored weapon is left alone. */
+            if ((u32)t.weapon <= (u32)ITEM_IDS_MAX)
+                p->hands[GUNRIGHT].weaponnum = (ITEM_IDS)t.weapon;
+            else if (!s_weaponRejectLogged) {
+                s_weaponRejectLogged = 1;
+                sysLogPrintf(LOG_NOTE,
+                    "NET: STATE weapon id %u is outside ITEM_IDS (max %d); this side's "
+                    "mirrored weapon left alone", (unsigned)t.weapon, (int)ITEM_IDS_MAX);
+            }
         }
 
         if (!local) {

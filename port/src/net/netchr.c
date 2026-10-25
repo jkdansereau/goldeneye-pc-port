@@ -20,8 +20,16 @@
  * through the game's own teleport sequence (setsuboffset + the ground
  * callback + chrDetectRooms) when the local anim-driven position drifts, with
  * the stan tile placed from the C2 tile ordinal. Death, fade, hidden/REMOVE
- * come from the state. The FIRE_WEAPON hidden bits are never shipped, so the
- * client can never run the guard fire path (it would damage the local player).
+ * come from the state. The FIRE_WEAPON hidden bits are masked out of the encode
+ * (NC_HIDDEN_MASK), so the damaging half of the guard fire path never runs here; what the
+ * wire's EV_FIRE_R/EV_FIRE_L bits DO drive on this side is chrSetFiring +
+ * sub_GAME_7F02BFE4 (ncApplyEvents), i.e. muzzle visibility, the attack SFX and
+ * CHRHIDDEN_FIRE_TRACER - sub_GAME_7F02BFE4 ends by setting hidden |= 0x80
+ * (src/game/chraction.c:5869-5946), and CHRHIDDEN_FIRE_WEAPON_* is what
+ * chrlvTriggerFireWeapon consumes, so no damage follows. The fence that keeps damage off
+ * the local player is netCoopClientNoChrDamage (D1077 H8), used from src/game/chr.c:3808
+ * and src/game/chraction.c:2588/2646/2673/2850. (D1164: this paragraph used to claim the
+ * client "can never run the guard fire path", which the event handler contradicted.)
  */
 #ifdef GE_ONLINE
 
