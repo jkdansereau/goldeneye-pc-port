@@ -4,7 +4,7 @@ section,item,status,status_raw,refs
 Known issues,PAL and JP ROMs aren't supported in release packages,OTHER,NTSC-U only,"D258, #85, §1"
 Known issues,"Changing Aspect ratio in a level (mostly Fill window to Original or a forced ratio) can briefly glitch the gun / hand model, rarely",OTHER,"Cosmetic, one-off","D509 (frame hold fixed the common case; the rare remainder is logged, not investigated)"
 Known issues,"No Intel macOS or ARM Linux builds (the macOS download is Apple Silicon only, experimental and not notarized)",OTHER,Platform,"#88, #95, #101, #154, §4"
-Known issues,Steam Deck at 90 fps: centre firefights in Bunker 1/2 drop several fps; Jungle feels slightly less smooth than other levels,OTHER,Brief FPS drops,"D583, D585 (present thread, v0.7.0), D614"
+Known issues,Steam Deck at 90 fps: centre firefights in Bunker 1/2 drop several fps; Jungle feels slightly less smooth than other levels,OTHER,Brief FPS drops,"D583, D613 (present thread, v0.7.0 -- recorded as D613; `D585` has no findings section), D614"
 Known issues,Cradle's turret explosions may draw wrongly,OTHER,Cosmetic,"Deck per-level pass (2026-10-10), not investigated"
 Known issues,Windows: the picture can look hazy for a moment after alt-tabbing back; fast repeated alt-tabbing recovers slowly,OTHER,"Cosmetic, temporary","D578, alt-tab row in §4 (v0.7.0); D957 R21 (re-created framebuffers are now cleared) may help, unconfirmed"
 Known issues,Saves from v0.4.0 and earlier can hold fake unlocks from `All unlocked`,OTHER,Save data,"D442, D387"
@@ -82,7 +82,7 @@ S5,"Gamepad presets: duplicate-binding warning, Xbox stick behaviours",PARTIAL,p
 S5,Pad button names on a Nintendo pad,VERIFY,verify,D471; local note `PAD-MENU-AUDIT.md`
 S5,Mute and auto-pause on focus loss; PNG screenshots to `screenshots/`,PARKED,parked,"D231, PR #56 (closed unmerged), `docs/dev/notes/parked/0001-QoL-*.patch` (local)"
 S5,Frame rate above 60 (90/120/144 with interpolation); v0.6.0,VERIFY,verify,"D578, #137 (f1zz1ec0ke), [`dev/UNLOCKED-FPS-PLAN.md`](dev/UNLOCKED-FPS-PLAN.md)"
-S5,Frame rate above 60 (90/120/144 with interpolation),VERIFY,verify (shipped in v0.6.0),"D578, D583, D584, D585, #137 (f1zz1ec0ke), [`dev/UNLOCKED-FPS-PLAN.md`](dev/UNLOCKED-FPS-PLAN.md)"
+S5,Frame rate above 60 (90/120/144 with interpolation),VERIFY,verify (shipped in v0.6.0),"D578, D583, D584, D585 (**no findings section: the label was consumed by the `D579`-`D585` interpolation run and renumbered at the v0.5.1 merge** -- see the renumbering notes at `findings.md:19481`), #137 (f1zz1ec0ke), [`dev/UNLOCKED-FPS-PLAN.md`](dev/UNLOCKED-FPS-PLAN.md)"
 S5,PD Extended Options parity: settings that need new dev work,OTHER,done (reviewed 2026-10-04; two rows deferred),`MENU-PARITY-SONNET-PLAN.md` §3 (local notes); pd_port `port/src/optionsmenu.c` @ 32a1cb9
 S5,"One PC options UI: front-end ""PC Options"" opens the F10 overlay over the folder graphic",VERIFY,verify,"D519, D343, D504, D510, D512"
 S5,Emulator saves load directly in the game (no tool for import),VERIFY,verify,"D514, D492; `port/src/eepimport.c` called from `geEepromLoad`; D297 `legacycrc.c` same pattern"
@@ -203,7 +203,7 @@ S8a,A4: `src/game/bgroomtrans.c` `roomMtxEnsureCap` leaked the successful alloca
 S8a,Dead code found while auditing: `inputMenuPointerLive` had no caller; `s_menuPointerLive` was written twice and read only there,OTHER,**FIXED 2026-10-25 (D1162)**,"D1160, D1162, D345, D519"
 S8a,Should both presets wipe an opt-in? (`Mod.XblaHd` / `Mod.XblaChars` / `Game.CutContent` are `0/0` in `kVideoPresets`),OTHER,**DECIDED + IMPLEMENTED 2026-10-25 (D1161)**,"D1160, D1161, D1126, D979, D440, §D111"
 S8a,"Doc debt: 9 `file:line` citations in the reference docs point past EOF in our own files (`frontoptions.c:178/454/867`, `bg.c:6843`, `xblamesh.c:7362`, `bondtypes.h:3042`, `env.c:523`, `ramromreplay.c:631`)",OTHER,**open (low)**,D1160
-S8a,"Record debt: `D1115`–`D1119` exist only on unmerged `feat/coop-chaos`, `D1053`'s record is an untracked `docs/dev/notes/` file, and `D585` (cited by ROADMAP and the v0.7.0 notes draft) has no findings section — it landed as `## D613`",OTHER,**open (record integrity)**,"D1160, D1053, D1072"
+S8a,Record debt: the labels `main`-side docs cited but `main` did not contain,OTHER,**RESOLVED 2026-10-25** (D1161 record-debt pass),"D1160, D1161, D1053, D1072, D613"
 S8a,"The netplay layer (`port/src/net/`, 13 files) was not reviewed — it is compiled out of every shipped artifact",OTHER,**open (gate: before any `GE_ONLINE` build)**,"D1160, D1055, D1067"
 S8a,Release line is 9 files behind `main` and lacks the D1150 provenance guard and the D1159 gate guard,OTHER,**action owed before any cut**,"D1160, D1150, D1159, D1153"
 Community forks (not ours; reference onl,"thepont/goldeneye-pc-port `feature/graphics-final-stack`, `fix/original-water-fidelity`, `feature/coop`",OTHER,"ORIGINAL/ENHANCED/REMASTER render mode, lighting, post-FX, bump/shadow/DoF, water reflections, vector HUD font, 2P co-op","Source of #105. Heavy `src/game` edits. **Their D323–D326 and ""D329"" labels clash with ours**, so relabel anything ported."

@@ -964,6 +964,7 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D1050 | **Per-class content validator, text banks first**: `port/src/modvalidate.c` walks a bank's `[u32 BE offsets][text]` table (romdataFixupLangBank's own scan, read-only) and refuses a non-zero offset whose string has no NUL before the bank's end; `rzInflateToBuffer()` (`rzdecomp.c`) keeps the decompressed bytes for the check. The "refuse shorter than vanilla" half of the spec could not be built: at `rommodCheckRow()`'s hook (before `romdataInit()` maps the base ROM) there is no live vanilla bank to compare against (`docs/porting-notes.md` D65). `## D1050` | DONE for text banks 2026-10-20 (port side); self-test 88/88 vanilla banks pass all 3 regions, 0 false positives; 4 new fuzz classes, 0 crash/hang; setup/model/bg classes not built (stretch); Dam gate owed |
 | D1051 | **Gyro aim polish: N64-aim crosshair flicker fixed** - gyro now routes through the same PD integrator the mouse uses (D332/D337: accumulate only, the game's own tick writes `crosshair_x/y_pos` + gun pose) instead of overwriting them once per poll; new per-seat `s_aimDevGyro`/`GYRODEV` device-arbitration flag, `portMouseAimPdGetTurn` extended per-seat without changing its hook signature. Event-pump sample-timing lead analysed (already angle-correct via per-event timestamps, D1048 follow-up) but not fixed - needs a real pad, not reproducible via `GE_GYROFAKE`. Recon-driven features (Problem 3) deferred - no recon supplied this session. `## D1051` | DONE for Problem 1 2026-10-20, merged into main 2026-10-20 (`88a76e7f`); Problem 2 analysis-only; Problem 3 deferred; split-screen/Deck/maintainer feel re-check + Dam gate owed |
 | D1052 | **Mod-path cleanup batch (partial, usage-limit stop)**: setup-file content validator (`modvalidateSetupFile()`: the 0x50-byte, 10-field PC header, every non-zero offset inside the decompressed blob) wired into `rommodCheckRow()` like the D1050 text-bank class; `spotPropDump()`/`propModelName()` guarded against null/stale props (the D1044 crash's pointer-shape bug; not reproduced headlessly in budget); README Modding "If a mod is refused" safety note. Not built (Limits, documented): the model node-offset and bg room-table validators and T2 (reaching the D1047 R1/R2 fuzz guards); no setup-class selftest (D67: gap-to-next-entry is not a file's real size); no new `modfuzz.py` class for bad setup headers. `## D1052` | PARTIAL 2026-10-20: T3 (spotPropDump guard) and T4 (README) DONE; T1 = 1 of 4 classes (setup files); model/bg classes + T2 open; Dam gate owed |
+| D1053 | **co-op v1's architecture decisions lived only in a gitignored note while `main`-side docs cited the label** | **BACKFILLED 2026-10-25** (record-debt fix from the D1160 audit): the durable decisions -- server-only authority (so v1 needs no AI sync or RNG seeds), ENet vendored with license + `NOTICE` before first compile, LAN-only typed-address ops on 27101, the input.c F2 capture law, the size-for-4 player-array rework with `PLAYER_IS_ANTI` as the mechanism, the `GE_ONLINE`-off faithful-build gate -- recorded here from `docs/dev/notes/NETPLAY-COOP-ARCHITECTURE-NOTE.md`; rule-2 sign-off stays `## D1054`; PR #141 forensic review still open |
 | D1054 | **RULE-2-SIGNOFF: co-op v1 fenced `src/game` amendment** — under `#ifdef GE_ONLINE` only: per-guard target-ownership sidecar (port-allocated, no `ChrRecord` change), team-owned mission items (idempotent share from every grant path), the Q2 (a)+(b) first-milestone pieces (`record_damage_kills` range check, post-spawn collision bounds for all players), spawn/respawn glue. Faithful build provably byte-identical (three-region builds + golden frames); no behavioral change visible in a `GE_ONLINE=OFF` build. Full `## D1054` entry at file tail | **GRANTED 2026-10-20** (maintainer "Signed", Q8 text as written, `dev/notes/ONLINE-CLIENT-SERVER-PLAN.md` § "Co-op v1"); code not yet written — resulting diff appended when milestone P2 lands; the M1 prompt enforces the gate (no P2 without this entry) |
 | D1055 | **Co-op netplay P0: ENet v1.3.17 transport skeleton + `GE_NETPROBE` headless loopback gate** - vendored ENet (strict subset of the v1.3.17 tag tarball, sha256 in entry, NOTICE-declared, own `enet` lib target like `xbla_lzma`), transport/identity layer (port 27101, 2 channels, own-magic presence query, ROM-identity connect handshake with reason-coded refuse, parser law: every peer byte bounds-checked, bad packet dropped+logged, never abort), SHA-256 from FIPS 180-4 (mirrors `sha1.c`), and the `GE_NETPROBE=loopback|badpacket` probe hooked pre-SDL in `main.c`. Compiles only with `GE_ONLINE=ON` (CMake option/env, default OFF); faithful build provably untouched (0 net refs in build.ninja, 0 net symbols in exe, pal/jpn syntax sweep of the touched file clean, additive-only CMake diff). No `src/game` touched (P0). `## D1055` | LANDED 2026-10-20 (worker); loopback + badpacket gates passing (evidence in entry); P1 landed + merged (D1056, `4c060572`) 2026-10-21; P2 next |
 | D1056 | **Co-op netplay P1: the per-frame input relay + the server-side remote-player sim** - pre-game session (`GE_NET_HOST` / `GE_NET_JOIN`, ROM-identity handshake, bounded wait, net failure is never a boot failure); the F2 input-capture seam through the RAMROM playback-hook seam (`joySetPlaybackFunc` + `joySetContDataIndex`, owned by netplay while a session is live; per-frame `netplayFrameHook()` in `libultra.c` runs `netPoll()` + disconnect detection); seat 0 = the local fixed point (one capture point per seat, `inputNetLocalSampleGet()`); the client delta-encodes it as `NET_MSG_MOVE` (unreliable ch1, kind 6) and the host publishes the server-recorded player state as `NET_MSG_STATE` (kind 7, 30 bytes/player); the client interpolates STATE ~3 ticks (snap on a large delta, the port-net `bwalkUpdateRemote` pattern) with the authority split: position+camera always, health/crouch/death remote-only (a stale echo must not flicker the local stance back; death is server-additive until the P3 respawn ucmd); aim rides the PD mouse-aim hook injection (`inputNetRemoteAimSet()`); every peer byte bounds-checked, every peer float clamped, parser law intact. The loopback 2P gate caught a real bug on its first run: `npHostPublishState()` left the 12-byte envelope header uninitialized (all STATE dropped as bad magic on the client) - fixed and re-run clean. `GE_ONLINE` only; faithful build zero netplay symbols. `## D1056` | LANDED 2026-10-20 (worker; commit 1 = the player-array count-macro split); loopback 2P gate passing incl. the bad-magic catch; gates closed 2026-10-21 (the gate harness is commit 3/3; the lead re-verified the evidence set: the GE_NETDEMO 2P session, Gate B float + identity sanitize, faithful zero-netplay-symbols, Dam golden PASS, ntsc/pal/jpn builds); merged into main 2026-10-21 (`4c060572`); the walk/kill demo is blocked by D1057 (pre-existing, not a netplay defect); P2 (the D1054 fenced pieces - re-confirm the sign-off at execution) next; maintainer A/B of remote-movement feel owed (blocked by D1057) |
@@ -1011,6 +1012,11 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D634 | **Title-screen attract demo plays 2-3x too fast: a replay feeds each frame's *recorded* tick count (2-3 on the N64) into `updateFrameCounters`, but nothing holds the frame that long on the PC - on the console the drawing time did** - `src/game/frametiming.c` (#ifdef PORT, D155 timing-compensation class), `port/src/libultra.c`; full `## D634` entry at file tail | FIX BUILT 2026-10-10, re-applied onto `main` 2026-10-18 (Rule 2 approved, D155 class); maintainer check vs 1964 owed |
 | D635 | **The HD pack's font art IS keyed by the original glyph fingerprint: all 188 Latin glyphs match the pack's UI/Letters filenames (big-endian RiceCRC32_hq, D616) once each row is hashed at the RDP load width `(width+7)&~7`, not the glyph width** - also reopens the D540/D620 "pack hashes its own art" reading for non-CI textures; full `## D635` entry at file tail | MEASURED 2026-10-10 (offline; local-model probe + correction). No port change: fingerprint keying is a v0.7.0 ROADMAP item |
 | D950 | **XBLA texture importer marked experimental: `xblaInit` does nothing (no `added-content/` folder) unless the ini selects the xbla pack; README section titled experimental. XBLA work parked 2026-10-13.** | FIXED 2026-10-13 (`fix/v070-xbla-experimental`); headless-verified both paths |
+| D1115 | **Co-op: blowing the Facility gas tanks crashed the co-op client** - client FATAL 0xc0000005 in `sub_GAME_7F04B478+0x14` (`Model.obj == NULL` -> null `ModelFileHeader`), reached from the client object mirror's cosmetic `objDeform` (netobj.c `netObjClientApply`). The destroyed state oscillated (client's own sim destroys the same `PROPDEF_GAS_RELEASING` objects first, the game releases the model slot via `clear_model_obj`, then the host's snapshot revives and re-destroys). Current guard only tests `o->model != NULL`. | OPEN P1 2026-10-23 (maintainer playtest; diagnosed with crash PC + disasm + NETOBJ transition counts; no patch landed yet) |
+| D1116 | **Co-op: an orphaned host loses the co-op gates mid-stage and hangs in the retail music-state trap** - host froze at `set_missionstate+0x14008f680` = the `while(1)` trap; the D1078 guard returns only while `netCoopActive()`, and a host-side drop calls `netCoopReset()` (netplay.c:1132, because `netCoopOrphanBegin()` refuses to latch for the host) so the gates vanish for the rest of the stage. Watchdog: "kernel heartbeat: no frame rendered for 8015/13031/18044 ms". | OPEN P1 2026-10-23 (diagnosed from the thread dump + disasm + the drop path; fix options written, no patch landed) |
+| D1117 | **Co-op: an orphaned host falls back to split-screen** - the co-op stage is the 2P layout masked per machine by `netplayHideSeatView()` (netplay.c:3094 -> lv.c:1009); `live` needs `s_active`, so after a drop the mask drops and the seat-with-no-human gets its own viewport. | OPEN P2 2026-10-23 (by-eye symptom + code reading; pairs with D1116's gate latch) |
+| D1118 | **Co-op: a thrown mine never flies on the thrower's own screen when the thrower is the client** - D1072 H5 forces `isSimOwner = FALSE` for every object on the co-op client (propobj.c:4516) and the whole projectile advance (age, lifetime, `sub_GAME_7F042EB4` motion step) lives under `if (isSimOwner)` (propobj.c:4545); object *position* is not in the object snapshot lane. Both sims ran the same throw (`MINE-THROW seat 0` client / `seat 1` host, x5 each) -> two mines per human press. | OPEN P1 2026-10-23 (mechanism named; fix needs a Rule-2 decision + measurement) |
+| D1119 | **Co-op: the remote seat's animation is stale on the client** - measured on Facility: the client's copy of the host's Bond matches the host's own animation on 214/594 ticks (36%) and latches one animation in 485/594; while the host stands still the client copy shows a different animation 300/446 (67%), usually a walk anim. Reverse direction 92.6%. Cause: the host's copy is pad-replayed (real input -> chraction), the client's copy is MOVE-driven (no input). | OPEN 2026-10-23 (measured, fix options written, no patch) |
 | D1120 | **QoL wave 1 re-recorded: the opt-in "fix the original game's rendering bugs" work, split by fix bucket** - the fast-track plan cited a scout artifact `scratch/out/qol-wave1/EFFORT.md` that **does not exist**; the decomposition is re-derived from ROADMAP §2 + `## D583`. (1) Dam wall grates cut by a sliding portal edge = bucket (b), port-only scissor candidate at `gfx_dp_set_scissor` / `gfx_scissor_raw`, hazard named: the D578 wide-scissor class (widening let no-depth-test rooms overdraw; widening removed, box moved instead). (2) Guard-tower window/doorway outside view = drawn-set decision in `src/game/bg.c` → 2-cycle probe whose best outcome is a Rule-2 request. (3) Dam wall lighting = out of cycle (1.0). Framework = the existing convention (`configRegisterInt` + `kVideoPresets` 0/0 + F10 row + accessor), naming family `Game.QoL*`; no gate/registry (D-10). Full `## D1120` entry at file tail | **OPEN** (recorded 2026-10-23, v0.7.0 fast-track); framework + `Game.QoLGrateClip` in cycle, guard-tower probe-only, wall lighting deferred |
 | D1121 | **`gen_tracker_indexes.py` emitted CRLF CSVs while the committed CSVs are LF, so `--check` reported a false STALE at a clean tree** - byte-compare against `csv.writer`'s default `\r\n` vs `.gitattributes eol=lf`; a content-identical regeneration dirtied `git status` with zero content diff (`gen_findings_index.py` was already LF via `lineterminator="\n"`). Fix: `lineterminator="\n"` in both writers; regeneration now byte-identical, both `--check`s clean, tree stays clean | FIXED 2026-10-23 (tools_pc only; verified byte-identical regeneration + row counts unchanged 187/94) |
 | D1122 | **QoL wave 1 item 1: the framework (the D629/D979 convention, `Game.QoL*`) and `Game.QoLGrateClip` (a decal-mode-gated scissor widening) landed, then the OPTION WAS PULLED the same day on the D1124 census** - the widened classes (`RM_AA_ZB_OPA_DECAL` / `RM_AA_ZB_XLU_DECAL`) are submitted already full-view at Dam, so 25 146 widened batches changed no visible pixel, while the user-facing help string asserted the grates were un-cut. Framework docs and the census probe stay; the widening, the ini key, the F10 row and the user-guide claim are removed. Named lever: the carrier is `RM_AA_ZB_XLU_SURF`, and widening that family re-opens D578 / D583 overdraw | **SUPERSEDED 2026-10-23 (pulled; see `## D1124`)** - framework convention LANDED, grate item back to open |
@@ -24933,6 +24939,24 @@ Zero crashes, zero hangs, across all four. `model-overbuf`/`bg-overrun` could no
 
 **Gates.** `tools_pc/verify.sh dam` is owed at landing -- not run before either stop. ntsc builds, the selftest run (122 checked, 0 failed), the four-class fuzz run above, and the three-region syntax sweep are the verification completed.
 
+## D1053: the co-op v1 architecture decisions — backfilled into the findings log on 2026-10-25 because the record lived only in a gitignored note, and `main`-side docs cite this label
+
+**Why this entry exists.** The design record for co-op v1 was written as `docs/dev/notes/NETPLAY-COOP-ARCHITECTURE-NOTE.md` — a **gitignored** local file — while `docs/ROADMAP.md` and the co-op rows cite `D1053`. A reader on `main` therefore could not look the label up at all. The durable decisions are recorded here; the note itself (13 KB, with the paste-ready milestone prompt) stays local, as its own header says: "Local-only doc, gitignored; the durable decisions live in ROADMAP + findings." Rule-2 sign-off for the fenced amendment is a separate record, `## D1054` (`RULE-2-SIGNOFF`, 2026-10-20).
+
+**The one-liner, as decided.** Listen-server co-op campaign on a client/server model: the **server runs the entire game for every player**; clients send one fixed input sample per seat per frame and interpolate everything else. v1 seats 2 (arrays sized for 4), fixed Bond, solo campaign levels, LAN only. First milestone: two players on Bunker 1 (`-level_09`) over a LAN listen server. Out of scope for the milestone: NAT, browser/quick match, client prediction, spectators, mid-join, split-screen mixing, 4P seating, distinct characters, the Dam, Silo/Bunker II, the permanent-explosion rule, wipe-fail.
+
+**Authority model (the law).** Only the server simulates — AI, props, doors, damage, stage end; clients never decide an input-dependent outcome, and outcomes are broadcast as events rather than state streams. Consequence recorded at design time: **v1 needs no AI sync at all, not even RNG seeds**, because clients do not re-simulate. Adopted from the PD port's `port-net`, sharpened by the rulings.
+
+**Transport.** ENet vendored into `port/external/` **with its license text in the tree and a `NOTICE` entry before the net layer first compiles** (the gap the recon found in `port-net`, which ships `enet.c` without ENet's license file). Two channels: reliable control (fire/activate/respawn/stage-end/chat) + unreliable data (per-frame moves, prop state). v1 ops: LAN with a typed direct address and a presence query packet; no NAT traversal, no browser, no discovery daemon in the milestone. Port 27101 — deliberately avoiding `port-net`'s 27100 and PR #141's 27007. Tier-1 ops (STUN/hole-punch/browser) may run in a parallel lane but must not gate the milestone and must not merge before PR #141's forensic review clears any reuse of its stack.
+
+**Input capture — the F2 trap, as a mandatory rule.** PR #141 finding F2: `port/src/input.c` writes game state **outside** the controller path (`vv_theta`/verta, crosshair and gun pose, crouch, direct reload/gadget calls), which the D1048/D1051 mouse-and-gyro work had already shown how deep that goes. The architecture law follows from it: a networked seat must be feedable through the controller/playback path only, so a remote seat cannot depend on the PC input layer's direct writes.
+
+**Player arrays — the one ABI-adjacent rework, done exactly once.** Split the count macros (`MAX_PLAYER_COUNT` = network 4, local view count 1 in v1) with a dynamic `PLAYERCOUNT()`; anchors `src/bondconstants.h:2150`, `g_playerPointers[4]` (`src/game/player.h:76`), `getPlayerCount()`. `PLAYER_IS_ANTI(plr)` redefined as "any non-Bond player", which with fixed Bond makes the macro the whole mechanism (no `g_Vars.anti` pointer). Arrays, the AI sidecar, spawn-pad logic and sync-message player fields are sized for 4 from the first commit even though the milestone seats 2; the 3/4-way viewport, the 4P menu path and any 4P by-eye are explicitly not in v1. Remote players on the server get an `isremote` flag, a server-side input path (GE's equivalent being the playback-hook feed), and position integrated toward last-known server state (lerp ~3 ticks, snap on a large delta or a forced-position ucmd).
+
+**Build and gate plan.** `GE_ONLINE` is a CMake define, default OFF, the faithful build untouched; v1 is one client build that both hosts and joins. Standing landing gate: three-region faithful builds, the Dam golden, a Bunker 1 headless run with `GE_ONLINE` **off**, then the 2P milestone acceptance (both machines clean from join to stage end to quit) — and the `GE_ONLINE=OFF` build byte-identical in golden frames. Netcode reuse candidate: the PD port's `port/src/net/*` (MIT), with the standing warning applied — same family ≠ identical format, validate per field (PD is 8P/MP-only against GE's 2P/campaign; ucmd bitfields, remote-input path and prop message shapes all differ).
+
+**Owed at the time of writing, and their state now:** §5 rule-2 amendment sign-off — landed as `## D1054`; the first-milestone prompt — used on the `feat/coop-chaos` line; PR #141 forensic review — **still open**, and it still gates any tier-1 ops reuse; D117 determinism groundwork — tier 3 only, nothing in v1 depends on it. The co-op line remains **unmerged** (`feat/coop-chaos` @ `649705af`), and decision D-1 keeps netplay out of every v0.7.0 artifact; `D1115`–`D1119` are its findings, now carried on `main` with a provenance banner.
+
 ## D1054: RULE-2-SIGNOFF -- co-op v1 fenced `src/game` amendment (per-guard target-ownership sidecar, team-owned mission items, and the Q2 (a)+(b) first-milestone pieces)
 
 **Status:** GRANTED 2026-10-20 (maintainer). Code not yet written; the resulting diff will be appended here when the first-milestone P2 phase lands. The grant is scoped to the one named amendment only; every `src/game` edit under it cites this entry. (D1053 = the co-op architecture note + first-milestone prompt, local-only docs, no findings entry of its own.)
@@ -25837,6 +25861,195 @@ Implements D1075 (Rule-2 H7). Branch `feat/coop-r1`. Confidence: medium. Code is
 - **Known follow-on (plan section 11, risk E):** a gadget/weapon picked in the partner's watch changes only the partner's local inventory selection. The host's sim of the partner's seat does not see it yet.
 - **Verification as run:** online build links; netplay.c 3-region syntax OK. By-eye owed: partner opens and closes the watch, the host's view and controls are unaffected.
 
+
+<!-- D1161 record-debt fix (2026-10-25): the five records below were written on the unmerged
+`feat/coop-chaos` line (tip `649705af`) and are carried here verbatim because `main`-side docs and
+ROADMAP rows cite those labels and a reader on `main` could not look them up. **The code they describe is
+not on `main`**: netplay ships in no v0.7.0 artifact (decision D-1, D1055) and the co-op line stays
+unmerged by design. They are also absent from this file's own §F summary table order, so treat D1115-D1119
+as present-but-branch-authored; a `git log` search on `main` will not find them. -->
+
+## D1115: co-op -- blowing the Facility gas tanks crashed the client (`objDeform` on a released model)
+
+- **Found by:** the maintainer's playtest 2026-10-23 -- "something bugged out hard when I blew
+  up the facility tanks / did the objective or failed it ... it crashed the client". Run:
+  `scratch/byeye-instr.sh 34 0` (instrumented two-window pair, new this session), tip
+  `a5b1126c`, online exe `a2d9f178`, artifacts `scratch/out/byeye-instr/`.
+- **Crash (client side):** `FATAL: EXCEPTION: 0xc0000005`, `PC 0x1400af6a4`, fault addr `0`.
+  Named with `objdump -d -C` (image base `0x140000000`):
+  `#00 sub_GAME_7F04B478+0x14` <- `#01 objDeform+0x2f` <- `#02 ncClientFrame+0xd38` (the
+  nearest *exported* symbol; `netObjClientApply()` is static in `netobj.c` so it carries no
+  symbol -- the semantic caller is the object mirror) <- `#03 netplayFrameHook+0xb60`, whose
+  next instruction is `call netObjFrame`.
+  The faulting three instructions are `mov 0x18(%rcx),%rax` (`obj->model`), `mov
+  0x10(%rax),%rax` (`Model.obj`, PC offset per the D53.2 note in `objecthandler.h`), `mov
+  (%rax),%rbx` (`ModelFileHeader->RootNode`) -- i.e. `obj->model` was non-NULL but
+  `obj->model->obj == NULL`.
+- **Log evidence (the transition sequence, from the port's own D1108 logs):** the client's last
+  four lines before the FATAL are `NETOBJ-CLIENT: obj 8/9/10/11 -> destroyed (level 1, maxd 0;
+  objDeform on transition)`. Before them, `obj 7..14 -> alive (clear direction; no deform)`.
+  Per-object transition counts: client `7,8,9,10,11 -> destroyed` x1 each, `7,8,10,13,14 ->
+  alive` x1, `9,10,11,12 -> alive` x2 (17 `NETOBJ-CLIENT` lines total) -- an **oscillation**.
+  The host logged `NETOBJ-HOST: obj 7,8,9,10,11,12,13,14,16 (type 36) -> destroyed`, one each:
+  type 36 = `PROPDEF_GAS_RELEASING`, the Facility gas tanks the objective blows up.
+- **Mechanism (double simulation + the mirror's clear direction):**
+  1. Both sims run the level script and both have the pad-replayed press (D1111's
+     `netplaySeat1Sample` architecture), so **each machine destroys its own copy of the same
+     tanks**, at slightly different frames.
+  2. The client's own destruction goes through the game's real path, which **releases the
+     object's model instance**: `clear_model_obj(obj->model)` (`model.c:154` sets `model->obj =
+     NULL`; called from the free paths at `propobj.c:712` and `propobj.c:1046`). `Model.obj ==
+     NULL` is the model-slot free marker (`objecthandler.h` §D53.2: "modelInit's `obj = header`
+     marks a slot used, obj=NULL frees it").
+  3. The host's snapshot arrives *after* that with the tank still not destroyed ->
+     `netObjClientApply()` **clears** `PROPSTATE_DESTROYED` (the designed revive direction).
+  4. The next snapshot says destroyed -> the port runs its cosmetic `objDeform` on transition,
+     and the object is now a husk whose model slot is free -> null `ModelFileHeader` -> crash.
+- **Why the existing guard misses it:** `netObjClientApply()` guards `if (o->model != NULL)`
+  only. The released-model case has a non-NULL `Model` with a NULL `obj`.
+- **Fix options (none landed -- the maintainer asked to document and regroup first):**
+  (1) harden the guard to `o->model && o->model->obj` before calling `objDeform`, and log the
+  suppressed transition; (2) refuse the **revive** direction for an object whose model slot is
+  already free (it can never be drawn or deformed again), which also stops the oscillation from
+  re-entering the destroyed state; (3) the root cause -- two sims destroying the same scripted
+  objective objects -- is the same architecture gap as D1111 and gap (a): decide which sim
+  destroys scripted objective objects and replicate the result instead of racing two copies.
+  Recommend (1)+(2) as the crash stopper and (3) as the design item, since (1)+(2) leave two
+  independent explosions per press in the world model.
+- **Verify path once patched:** same scenario (`sh scratch/byeye-instr.sh 34 0`, blow the
+  Facility tanks) -- expected: no client FATAL, and the `NETOBJ-CLIENT` transition census shows
+  at most one destroyed transition per object per sim. The pair logs already carry everything
+  needed (`NETOBJ-HOST`, `NETOBJ-CLIENT`, `NETHASH objs.list`).
+
+## D1116: co-op -- an orphaned host loses the co-op gates mid-stage and hangs in the retail music-state trap
+
+- **Symptom (same run):** after the client died the host kept rendering (`frame 18900 ... 20400
+  rendered in ...us`) and then froze. The port's watchdog fired three times with identical
+  thread state: `kernel heartbeat: no frame rendered for 8015 ms (frames=20575)`, then 13031 ms,
+  then 18044 ms. `mainThread` `#0` was the **same PC in all three dumps**: `0x14008f680` =
+  `set_missionstate+0x250`, called from `lvlManageMpGame+0x195` (`bossMainloop+0x6c5`).
+- **What that PC is (disasm):**
+  `call netCoopActive` / `test %eax,%eax` / `jne set_missionstate+0x258 (ret)` ... then `jmp
+  0x14008f680` -- a jump to itself. Source: `src/game/mp_music.c` `set_missionstate()` -- the
+  D1078 RULE-2 fence (`if (netCoopActive()) return;` under `#ifdef GE_ONLINE`) followed by the
+  retail trap `while(1) { /* error */ }` for an unhandled (old,new) mission-state pair.
+  So the host was stuck in the retail trap **because `netCoopActive()` had gone 0**.
+- **Why `netCoopActive()` went 0 while the host was still in the co-op stage:**
+  `netplayDeactivate()` calls `netCoopOrphanBegin()`, which refuses to latch for the host
+  (`if (!netCoopActive() || netplayIsHost()) return 0;` -- `coopmode.c`), so
+  `if (!orphan) netCoopReset();` (`netplay.c:1132-1133`) runs on the **host** drop and clears
+  `s_requested`. `netCoopActive()` is `s_requested && (netplayActive() || s_orphan) && ...
+  && getPlayerCount() >= 2` -> 0 for the rest of the host's mission, including the stage-end /
+  results path.
+- **Scope of the damage:** the drop silently converts a live co-op stage into a 2-seat stage run
+  with **solo** gates. Every `netCoopActive()` fence flips back at that moment --
+  `chraction.c:9750 coopChrSimBlocked` (campaign AI / action switch no longer host-only),
+  `chraction.c:4127 chrCanSeeBond` (single-target form), `chr.c:2520` chrTick animation gating,
+  `propobj.c:4516 / 5573 / 5787` object sim-owner gates, `bgfog.c:550` fog gate,
+  `gun.c:2041` probe. The music trap is the symptom that happened to fire; the family is the
+  hazard.
+- **Fix options (documented, not landed):**
+  (a) make the orphan latch role-symmetric while the co-op stage is still loaded -- let the host
+  keep the co-op gates until the stage is actually left, and reset then (pure `port/`:
+  `netCoopOrphanBegin()` + the `netplay.c:1132` call site); (b) give the D1078 trap guard a
+  **run** scope instead of an active-session scope (e.g. `netCoopRunScope()` = `s_requested ||
+  s_orphan`, true from the co-op launch until `netCoopReset()`), so the retail `while(1)` is
+  unreachable through stage end / results / title even when `netCoopActive()` legitimately goes
+  0; (c) identify the offending (old,new) mission-state pair and handle it in the retail switch
+  so no guard is needed -- the transitions are already loggable with `GE_AUDIOTRACE=1`
+  (`mp_music.c:82` writes `[MISSIONSTATE] old -> new`), which is the cheapest next probe.
+- **Deterministic A/B available (not yet run; no patch landed):** pair on stage 34, `taskkill`
+  the client mid-stage (`scratch/drop-test.sh 34 client` shape), let the host run 4000 frames.
+  Pre-fix signature: the `kernel heartbeat: no frame rendered` dumps. Post-fix expectation: the
+  host reaches mission end / results crash-free with the co-op gates still reported.
+
+## D1117: co-op -- an orphaned host falls back to split-screen
+
+- **Maintainer by-eye 2026-10-23:** "it crashed the client ... and then the game went split
+  screen on host's view".
+- **Cause (code, confirmed by reading, not yet A/B'd):** a co-op campaign stage boots as the 2P
+  layout (`D416 split=1 players=2 stage=34` in both logs) and each machine shows **one** view
+  only because `netplayHideSeatView()` (`netplay.c:3094`, consulted from `lv.c:1009`) hides the
+  remote seat's viewport. Its gate is `live = s_active && npInStage() && getPlayerCount() == 2`:
+  once the session is inactive, `s_active` is 0, the mask drops, and the 2P split layout becomes
+  visible -- even though the net seat is only present-but-idle (`netplay.c:4224-4236` feeds it a
+  virtual idle pad). So the host ends up in a second viewport for a seat with no human behind it.
+- **Fix option (pairs with D1116):** latch the hide for the remainder of a co-op stage once the
+  stage has been co-op-active (`netCoopOrphaned()` or a stage-scoped flag), so an orphaned host
+  stays single-view. Severity P2 on its own (confusing rather than fatal), but it is the visible
+  half of the orphan-phase gate loss in D1116.
+
+## D1118: co-op -- a thrown mine never flies on the thrower's own screen (the client never simulates its own projectiles)
+
+- **Maintainer by-eye 2026-10-23:** "the mines are definitely bugged and do not get thrown the
+  full range".
+- **Cause (named, `src/game`, from the D1072 H5 fence):** the object tick's sim-owner decision
+  (`propobj.c:4487-4512`: `isSimOwner = get_player_position_in_shuffled(...) == 0`, refined by
+  `projectile->ownerprop == g_CurrentPlayer->prop`) is overridden in co-op by
+  `propobj.c:4516` -- `if (netCoopActive() && !netCoopSimOwnerFrame()) isSimOwner = FALSE;` --
+  i.e. **the co-op client owns no object sim at all** (doors were carved out separately by
+  D1075 H7(b)). The whole projectile advance lives under `if (isSimOwner)` at `propobj.c:4545`:
+  `Rocket->age += g_ClockTimer`, the `PROJECTILE_LIFETIME_FRAMES` -> REMOVE test, and
+  `sub_GAME_7F042EB4(obj, &Rocket->unkd4, ...)` = the motion step. So on the client a mine (or
+  grenade/rocket round) that its **own player** threw spawns with full launch velocity
+  (`gun.c:2033-2060`: `throw_speed_vec = base_speed_vec * 16.6667`, `+5.0` on y, plus the
+  player's own velocity when `g_ClockTimer > 0`) and is then **never aged and never moved** by
+  that machine's sim. The object snapshot lane carries only flags/level/maxdamage
+  (`netObjClientApply`), never position, so nothing carries the host's flight back to the
+  client. Result: the mine appears, sits, and ends on the host's timeline -- "not thrown the
+  full range", on the thrower's own screen.
+- **Evidence from the same session:** both sims ran the throw (`MINE-THROW: seat 0 ...` x5 on the
+  client, `seat 1 ...` x5 on the host -- see the D1111 update), so the client-side spawn is
+  happening; it is the per-frame advance that is gated off.
+- **Fix proposal (Rule-2 decision owed, do not implement blind):** in co-op, keep the retail
+  ownership rule for a prop whose projectile owner is the local player
+  (`projectile->ownerprop == g_CurrentPlayer->prop`) instead of the blanket `FALSE`, so each
+  machine simulates its own player's projectiles, while guard/vehicle/aircraft AI and everything
+  else stays host-only. Known risks to measure first: two sims now advance two copies of the same
+  throw (double VFX + double damage, the D1111 duplication), object-table growth toward the 256
+  cap (D1107), and `chrs`/`objs` hash-agreement effects (the D1113 gate). Measurement plan: a
+  kill-switched variant (`GE_NETCOOPPROJ`, default off = today's behaviour) plus a scripted mine
+  throw (`GE_INPUTSCRIPT`) measuring spawn->rest distance solo vs co-op client vs co-op host.
+
+## D1119: co-op -- the remote seat's animation is stale on the client (keeps walking, never idles, wrong held item)
+
+- **Maintainer by-eye 2026-10-23:** "on client side, the host's in-game bond animations are
+  messed up and dont update right, like showing the weapon you have or when you stop moving going
+  idle".
+- **Measured from this run** (`NETTRACE` `anim=` samples, 594 ticks aligned on `f=`, frames
+  30..17820, stage 34 -- analyzer inline over `scratch/out/byeye-instr/{host,client}.log`):
+  - The **host's Bond**: the client's copy of that player's `players_cur_animation` agrees with
+    the host's own value on **214/594 = 36%** of samples. The client's copy holds the *same*
+    animation as the previous sample in **485/594** samples (it latches) while the host's own
+    value changes more freely. Position agreement is fine (mean seat-to-seat gap 13 units, max
+    129), so this is animation, not motion.
+  - When the host's Bond is standing still (`spf`/`sps` ~ 0 in 446/594 samples) the client's copy
+    shows a **different** animation in **300/446 = 67%**. Host values while stopped are dominated
+    by `706b1594` (233) and `706ab6d4` (185); the client's copy of the same player while the host
+    is stopped is `706b1594` 194, **`706b2b10` 176**, **`706b2b78` 71**, `706b20d8` 2 -- the
+    latter three are the values the host uses while *moving*. That is the "doesn't go idle"
+    complaint, quantified.
+  - The **reverse direction** (the client's Bond as simulated on the host) agrees on
+    **550/594 = 92.6%** -- so the staleness is specific to the client's copy of the host's seat.
+- **Why the asymmetry:** the host's copy of the partner is driven by **pad replay**
+  (`netplaySeat1Sample()`, `netplay.c:4224`: `p->button/stick_x/stick_y = s_remote...`), so its
+  animation comes from real input through the normal `chraction` path -- fresh state transitions.
+  The client's copy of the host is driven by **MOVE keyframes + correction** (`mirfwd`/`mirk`,
+  `ncorr=7244` in the trace), i.e. position only, with no input -- `chraction` has nothing to
+  transition on, so the body stays in whatever animation it entered. The held-item / hand-matrix
+  half is the same story from the other side: the item a body holds is that machine's copy of the
+  seat's inventory (D1099 delivery is validated, but the *render* is per-sim, D1111).
+- **Fix options (design item, nothing landed):** (1) replicate the net seat's animation identity
+  (its `players_cur_animation` plus what it holds) and drive `modelSetAnimation` from it on the
+  receiving side -- same shape as the chr lane, which already carries per-guard action/anim
+  (`chrs.list`), and the player lane is where D1099's equip truth already lives; (2) mirror the
+  pad to the client as well so each sim animates its copy from input (symmetric with the host
+  side, but that is two sims driving one body from input -- the D1066 tug-of-war class);
+  (3) cheapest partial: derive walk/idle client-side from the mirrored velocity scalars (fixes
+  stop->idle, not item/hand/weapon states). Recommend (1).
+- **Related traffic measured in the same session (for D1109/D1110):** client `netcoop: HIT client
+  sent=36`, host `netcoop: HIT host applied=36 missing=0` -- the partner-shot wire path holds in a
+  human-driven session too, on top of the scripted round-3 validation.
 
 ## D1120: QoL wave 1 — the opt-in "fix the original game's rendering bugs" work re-recorded and split by fix bucket (framework + Dam grates in cycle; guard tower probe-only; wall lighting out of cycle)
 
