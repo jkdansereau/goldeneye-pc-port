@@ -1045,6 +1045,7 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D1151 | **a Windows sweep and a single-level run at the same exe disagree by 20x on `dam`: 10 sweep REGRESSION rows unreconciled, and `verify.sh sweep <subset>` silently accepts a malformed subset** - the validator landed; the rows themselves were void | **OPEN 2026-10-24 -> RECONCILED 2026-10-24 by D1152** (panel-mode change, not a code change; the malformed-subset hole is fixed in `verify.sh`). §D1152, §D96 |
 | D1152 | **the Windows exact-frame gate is reproducible only in the display regime its goldens were harvested in**: byte-identical at a 120 Hz panel, discrete level-wide states at 60 Hz (`dam` 0.78 / 7.0 / 12.1 / 14.3 % run to run); `GE_DETERM` does not restore reproduction there, `GE_NOTICKLOCK` reproduces but ~6 % off | **FOUND + HARNESS FIX LANDED 2026-10-24** (`verify.sh` prints a `pacing:` line per verdict, `--require-refresh N` fails the gate closed, `WIN_GOLDEN_REFRESH = 120`). Corroborated live by the D600 guard (`refresh 60 Hz x tick 16666 us = 1.00 refresh periods per frame`). Owed: 120 Hz re-cert at the final tip, a 60 Hz-host policy, and what moved this box 120->60. §D1151, §D600, §D117 |
 | D1153 | **the per-artifact release tiers existed only in gitignored scratch, so every RC matrix was rebuilt from memory**: `tools_pc/artifact_gates.sh` promotes identity / leak / selftest / wrong-region / soak in-tree, and its first runs proved the harness rather than the artifact - `set -e` swallowing a probe return, `[ ]` string equality selecting zero tiers, grepping C function names instead of probe log lines, deleting the staged work dir before reading its log, and a symbol layer that quietly is not there when PATH has no `nm` | **FOUND + FIXED (tooling) 2026-10-24** (first matrix at `472558f5`: 13 PASS / 2 FAIL / 0 SKIP, the 2 FAILs being stale pal+jpn stamps, i.e. the identity tier working as designed; after the owed per-region rebuilds at the landing tip: **15 PASS / 0 FAIL / 0 SKIP**, identity green x3 and the leak tier clean with the real `/c/msys64/mingw64/bin/nm`). Open (small, already diagnosed): the `wsresetprobe` `queue depth 7, want >= 8` WARN is the stale probe expectation recorded in §D1123. `GATES_NM` names the symbol tool. §D1055, §D83, §D534, §D981 |
+| D1154 | **`levelbench.sh` could not name the pacing regime its own dispersion depended on, and its `--repeat` path printed dispersion for runs that never launched**: regime capture rebuilt on the tells the port actually prints (`D578 interp`/`D578 cadence` = `exact`; `video: pacing:` plus the `D600: … (refresh 120 Hz x tick 16666 us = 2.00 refresh periods per frame, swap interval 1)` parenthetical = `inferred`), refusal instead of a silently empty regime field, and six harness defects found while wiring it (harness directories forwarded into the game's arg/env so the binary never launched; a dispersion `awk` block carrying literal newlines -> `unterminated string`; a `bench.json` printf whose format and args were misaligned -> invalid JSON, `script_sha` missing; `set -u` unbound on exactly the non-interpolating arm; `"level":09` making every `bunker1` record unparseable; and baseline order statistics read over unsorted wall times, so min/max inverted and `wall_p90` was the minimum) | **FOUND + FIXED (tooling) 2026-10-24** (probe rows at 120 Hz on the faithful exe `1fdc8873…` at `d5f62d08`: `dam` and `bunker1` x2 at 20 game-seconds, spread 4.7 % each, regime inferred, present ratio 2.00, grid 8333.3 us, ticklock guard-fired, D583 SLOW 0). Owed: `--compare BASELINE` with the D1147 metric ladder, the `bench fast`/`bench full` tiers harvested at gate length (neither `D578` line prints at 20 s here), the 120 Hz complementary arm, the Deck lane. Separately: an uncommitted D1123 `wsresetprobe` queue-delta change sits unbuilt in `port/src/optionsoverlay.c`. §D1147, §D1152, §D1148, §D1123 |
 Phase 2 replaced the Phase-1 demo loop with the real `mainproc()` on real OS
 threads, compiled GE's real `src/sched.c`, and brought in PD's fast3d software
 RSP (`port/fast3d/`). The boot path now runs: ROM map → DRAM reserve → video
@@ -28650,3 +28651,123 @@ on the harness defects and their fixes (each was reproduced, then flipped to a P
 on the matrix as a record of what this box did at `472558f5`; **none** claimed for the symbol layer on this
 shell (tool absent — see tell 5).
 
+
+## D1154: `levelbench.sh` could not name the regime its own dispersion depended on, and its `--repeat` path was printing numbers from runs that never launched — the pacing-regime capture landed on the tells the port actually prints, and six harness defects surfaced while wiring it — FOUND+FIXED (tooling) 2026-10-24
+
+**Owed from D1147** (the bench-policy oracle lane): the Windows bench lane had no pacing-regime
+record, so its dispersion could not be read as cost noise or as regime noise, and `--repeat 3`
+reported a `p90` that was just the maximum. The lane was to wire regime capture into
+`tools_pc/levelbench.sh --repeat` and fix the n<5 percentile lie.
+
+**Tell 1 — the regime grep keyed on a line that has never existed.** The capture looked for
+`GE600`, which no file in `port/src/` emits (`grep -rn GE600 port/src/*.c` → 0 hits, already
+recorded in D1147). What the port *does* print, in two confidence tiers:
+
+- **exact** (only while interpolating, once per 10 s window):
+  `D578 interp: 101.6 presents/s, target 120 Hz, refresh 120 Hz, swap interval 1, swap-driven,
+  vblank period 8294 us, 537 game frames, 1% exact` and
+  `D578 cadence: gaps … | dropped 51 | slots/tick 1:0 2:537 3:0 4+:0 | tick 18657 us |
+  grid 8333.0 us, re-anchors 28, trims 11, draw peak 6666 us …`
+- **inferred** (printed unconditionally, so a short or non-interpolating run still names its
+  regime): `video: pacing: kernel VI tick is the sole pacer (… effective cap 60 == 60 Hz sim,
+  Video.FpsCap 60, VSync 1)` and, whenever the D600 guard speaks, the whole discriminator in
+  one parenthetical — `D600: tick lock not converging: … (refresh 120 Hz x tick 16666 us =
+  2.00 refresh periods per frame, swap interval 1)`. That parenthetical *is* the present ratio
+  D1147 asked for, already computed by the port.
+
+`regime=exact` is now claimed **only** when a D578 line printed; a regime reconstructed from the
+pacing/D600 lines is labelled `inferred`, and a set with no tell at all is refused (below). This
+is D1147's "the parser must degrade to the grid-derived ratio and label it inferred, never call an
+unknown regime exact" rule, implemented.
+
+**Tell 2 — the two sources do not measure the same tick, and the difference matters for gating.**
+`D578 cadence` reports a *measured per-frame average* tick (18657 µs in a loaded 45 s Facility
+coop run), while the D600 line reports the *nominal* 16666 µs target. `tick/grid` from cadence is
+2.24 there and 2.00 here; keying a regime on the measured tick keys on load, not on pacing regime.
+The regime discriminator is `grid_us` (8333.0 = 120 Hz present grid vs 16666 = 60 Hz) plus the
+nominal ratio; the measured tick belongs in the cost columns, not the regime key. Recorded here so
+the next lane does not read a load-stretched ratio as a regime change.
+
+**Tell 3 — the `--repeat` path was producing numbers from runs that never ran.** Six defects, each
+reproduced then fixed in `tools_pc/levelbench.sh`:
+
+1. `run_once` took its output dir as an env-style prefix and then forwarded its own positional
+   args to the game, so the game `env` received harness directories and the binary never launched;
+   every dispersion line was over empty sets (`min= median= p90= max= spread=0.0`).
+2. The dispersion `awk` block carried literal newlines inside a shell printf format and inside an
+   awk string literal → `awk: 1: unexpected character` / `unterminated string`, and the harness
+   printed a blank dispersion line instead of failing.
+3. `bench.json`'s printf format and its argument list were misaligned → the file was not valid
+   JSON (and `script_sha` was absent), so any comparison reader would have died on it or silently
+   skipped the identity check.
+4. `set -u` blew up (`RUN_RATIO: unbound variable`) on exactly the configuration the fallback was
+   for: a run where the interpolation path never printed. The regime capture died only on the
+   non-interpolating arm — the arm D1152 is about.
+5. **`"level":09` for `bunker1`.** The level-name map emits the game's zero-padded id so the CLI
+   arg matches `verify.sh`'s `-level_09`, but 09 is not a JSON number: every `bunker1` bench record
+   ever written — `bench.json` and baseline line alike — was unparseable (`Expecting ',' delimiter`).
+   The CLI keeps the padded id; the JSON now emits `9`.
+6. The baseline's order statistics read **unsorted** wall times (`min = v[1]`, `max = v[n]` after a
+   `sort -n` that was present in the console block and missing in the baseline block). dam recorded
+   `wall_min=23.0 wall_max=22.0 spread_pct=-4.4` against a console line that correctly said
+   `min=22.0 max=23.0`, and its `wall_p90` was the *minimum*. A baseline whose min/max are swapped
+   inverts every future "got slower" verdict.
+
+Also fixed: `--help` was a hard-coded `sed -n 2,34p` line range that silently truncates as the header
+grows (now a self-maintaining `NR==1{next} /^set -u/{exit}` range); set scalars serialized as
+`"inferred/"` (trailing separator) now serialize as `inferred` for readers, while mixed sets still
+show `exact/inferred/`; and `p90 = (n >= 5) ? v[int(0.9*n+0.5)] : v[n]` — below n=5 the 90th
+percentile *is* the maximum, which D1147 flagged as "no usable distribution at `--repeat 3`".
+
+**Fail-closed rules now in the tool** (D1152's requirement that a baseline *name* its regime,
+enforced instead of hoped for): no D578 tell and no D600/pacing tell → `HARNESS ERROR: no pacing
+regime … refusing to append a baseline`, exit 2, nothing written; host display refresh re-probed at
+the **end** of the set and a mid-set move (`HOST0 != HOST1`) → exit 2, refusal, because a set that
+spans two regimes is not a measurement (that is how the 14:48 sweep became the 17:48 one on an
+unchanged binary). Mixed regimes inside a set are not refused but annotated on stderr: "the
+dispersion below is regime noise, not cost noise".
+
+**Measured rows** (this box, 120 Hz panel, NTSC faithful exe md5 `1fdc88730030989cbb7bcb380022dfed`
+at tip `d5f62d08`, canonical save/ini, `GE_INPUTSCRIPT "20:START"`, 20 game-seconds, `-j 1`, GPU idle):
+
+| level | runs | wall s | spread | regime | refresh | tick | grid | present ratio | ticklock | D583 SLOW |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `dam` (33) | 2 | 21.0 / 22.0 | 4.7 % | inferred | 120 Hz | 16666 µs | 8333.3 µs | 2.00 | guard-fired | 0 |
+| `bunker1` (9) | 2 | 21.0 / 22.0 | 4.7 % | inferred | 120 Hz | 16666 µs | 8333.3 µs | 2.00 | guard-fired | 0 |
+
+`bench.json` parses at 26 fields on both levels; the baseline file parses line-by-line at 24 fields
+each, with `script_sha` present (D1148 trap-5 protection: a metric-definition change now changes the
+record's own script hash). Refusal paths demonstrated, not asserted: a bogus `--exe` produced
+`HARNESS ERROR: no pacing regime …` with rc 2 and no baseline file written.
+
+**Coverage gap the next lane must know:** at 20 game-seconds neither `D578 interp` nor `D578 cadence`
+prints on this box's default ini, so `exact` regime capture — and with it `present_max_us`,
+`over_half_a_refresh` and `exact %` — needs gate-length runs (the 45-60 s runs in
+`scratch/out/byeye-*.log` carry both lines). Short probe runs are usable for regime *identity*
+through the inferred tier only; a gate baseline must be harvested at gate length or it will carry
+`unknown` in the cost columns.
+
+**Not done here** (owed, listed in the ROADMAP row): the comparison side of the tool (`--compare
+BASELINE` with the D1147 metric ladder: `D583 SLOW` frames primary, present overruns secondary,
+frame-gap tail tertiary, tick deviation quaternary, `INCONCLUSIVE (regime-mismatch)` rc 2 on a
+regime mismatch); the `bench fast` / `bench full` tiers; the 120 Hz complementary arm that D1147 says
+a Windows bench baseline needs before it is gate-eligible; the Deck lane (still structural-only, no
+Deck golden regime recorded). No `port/` file was touched and no new C-side pacing hook was added —
+D1152 already showed neither `GE_DETERM` nor `GE_NOTICKLOCK` restores the golden regime, so a new
+env knob would only create a third regime no golden was harvested in.
+
+**Residual sitting in the tree, unbuilt this session:** `port/src/optionsoverlay.c` carries an
+uncommitted D1123 change (the `wsresetprobe` stage-dispatch check now measures the queue *delta*
+around the dispatch instead of asserting a literal `>= 8` against a table composition
+`watchsettings.c` no longer has). It is a port-layer probe fix, it follows the D1123 finding, and it
+is correct-by-reading — but it has not had the all-region `-fsyntax-only` pass or a
+`GE_WSPROBE_RESET=1` run in this lane, so it is left uncommitted rather than folded into a tooling
+commit. It needs its own build + probe verification before it lands.
+
+**Gate hygiene:** this lane wrote only `tools_pc/levelbench.sh` and these docs; probe output went to
+gitignored `scratch/out/`. No golden, no build dir, no game file was touched, no build was run, no
+branch and no push. Confidence: **high** on each of the six harness defects (each reproduced from the
+tool's own output, then flipped to a passing record) and on the exact/inferred/refusal regime rules
+(each exercised against the real exe); **medium** on the tick-semantics claim in tell 2 — the 18657 µs
+cadence tick is one loaded run, not a survey; **none** claimed for gate-length `exact` capture on this
+box, which was inferred from existing 45-60 s logs rather than measured in this lane.
