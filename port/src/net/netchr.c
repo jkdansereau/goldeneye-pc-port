@@ -519,7 +519,16 @@ static int ncSpawnUnknown(int chrnum, const NetEnt *e)
     P.x = rdf(st + s_off[F_POS]);
     P.y = rdf(st + s_off[F_POS] + 4);
     P.z = rdf(st + s_off[F_POS] + 8);
-    if (body < 0 || body >= nbodies || head < -1 || head > 255 ||
+    /* D1163: head is an index into the SAME runtime table as body, and the game
+     * applies it unchecked - chraction.c:197 retrieve_header_for_body_and_head does
+     * `head_header = c_item_entries[head].header` with no bounds check of its own,
+     * and chrSpawnAtCoord only replaces a negative headnum. The constant 255 was the
+     * wrong quantity to compare against: the vanilla table is 80 rows plus the NULL
+     * terminator (assets/obseg/chr/chrModelFileRecords.inc.c) and a mod's rebuilt
+     * table (rommodPatchChrs) can be shorter, so any head in [nbodies, 255] read
+     * past the end of a heap array whose contents are then dereferenced. Bound it by
+     * the table actually scanned for body; -1 stays legal (the game picks a head). */
+    if (body < 0 || body >= nbodies || head < -1 || (head >= 0 && head >= nbodies) ||
         !ncFinite(P.x) || !ncFinite(P.y) || !ncFinite(P.z)) {
         s_cliBadVal++;
         s_cliSpawnFail++;
