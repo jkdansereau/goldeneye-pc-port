@@ -3222,3 +3222,18 @@ owns, add that set, `-fsyntax-only`) — that is what the tool does, and it is a
 which interpreter/build dir produced it. D1160's sweep was re-run both ways in the same session: the tool under
 Windows python reported 27 failures with empty stderr; the same nine files under MSYS bash with the recorded flags
 reported 27 passes.
+
+## D111 — a "defaults" action must not erase state the player never saw, and "is the preset active?" must be asked of exactly the keys the preset can write (D1161)
+
+**Class.** A settings UI offers two kinds of action that share a label: *restore the defaults* (a preset button, a section reset) and *change one thing*. If the first kind writes keys that no screen ever displayed, the player cannot know they lost anything, and if the label that reports which preset is in effect is computed over a **different** key set than the action writes, the UI can enter a state it cannot leave.
+
+**The two rules D1161 landed.**
+
+1. **Reach is asymmetric by intent, not by accident.** A *fidelity* switch (here: Original N64) is allowed to be exhaustive — its whole meaning is "nothing non-console stays on", ini-only keys included, and it should name what it cleared. A *recovery* action (here: Modern / the Port-defaults row) is what a player presses to undo a mistake, and must not destroy an opt-in that only an ini editor could have created.
+2. **Ownership and preset-ness are one set.** Whatever the action may write is exactly what may make it "inactive". Skip a key on the write path but keep testing it on the read path and the derived label gets stuck: with `Mod.XblaHd = 1` the Display-mode row already read *Custom*, and the only offered way out of *Custom* was the press that wiped the setting.
+
+**Tells.** (1) Two actions with the same wording and different reach — compare them in source before trusting either: a section reset here walked `rows[]` (`optionsoverlay.c:2446-2489`, so an unrowed key is never reset) while the preset walked the key table (`video.c:921-933`). The outlier is the bug. (2) A derived state label the user cannot clear by any available action. (3) A key that is "ini-only" *and* participates in preset comparison. (4) Silence: the action changed a value and nothing logged it.
+
+**The clean way to make the whole problem smaller:** give the opt-in a row that exists **only while the key is non-default** (`.shownWhen` naming the row's own key, `optionsoverlay.c:205-207`). Then hidden ⇔ default ⇔ nothing to lose, so the "should a section reset skip hidden rows?" question dissolves instead of needing an exception list — and a shipped default build still shows nothing, which is what keeps an "experimental, not offered as a setting" decision (D1126) intact while making the opted-in state visible and reversible.
+
+**Traps found on the way.** (a) A self-gated row is wrong for a key whose **default is non-zero** (`Mod.XblaGuns` defaults to 1): gate it on the feature it belongs to instead, or you have re-added the experimental row to the default UI by the back door. (b) A row for a key that decides boot-time layout (`Mod.XblaHd` → `portBigDram`) must be tagged restart and must not claim live application. (c) When a gate asserts the *absence* of a feature from the shipped artifact, check that gate after adding conditional UI: the D1161 selftest run still logs `xbla: experimental importer off`, which is the string `artifact_gates.sh` requires. (d) A dev probe that stays green while behavior changes is worthless — extend the probe in the same commit as the behavior.

@@ -1189,9 +1189,6 @@ static int    lastMenuMouseX = -1, lastMenuMouseY = -1;  /* WI-2: last abs curso
 static int    menuPointerLastMenuId = -1;
 static int    menuPointerTransitionFrames = 0;
 static Uint64 menuPointerLastAbsWrite = 0;
-/* D345(b): 1 while the 1:1 pointer can own cursor_h/v_pos this poll
- * (menu, mouse enabled + grabbed). Refreshed every pad-0 poll. */
-static int    s_menuPointerLive = 0;
 
 
 /* ------------------------------------------------------------------------ */
@@ -2504,7 +2501,6 @@ static unsigned inputComputePadSlot(int idx, signed char *stick_x, signed char *
         }
         if (stick_x) *stick_x = 0;
         if (stick_y) *stick_y = 0;
-        s_menuPointerLive = 0;   /* D345(b): the overlay owns the mouse */
         return 0;
     }
 
@@ -3039,7 +3035,6 @@ static unsigned inputComputePadSlot(int idx, signed char *stick_x, signed char *
          * keys and Enter/Escape are fixed menu controls; mouse/pad still
          * work. Scripted QA input remains the sole source when active. */
         menuPrevActive = menuMode;
-        s_menuPointerLive = (menuMode && mouseEnabled && !mouseGrabbed) ? 1 : 0;
 
         mouseDX = 0.0;
         mouseDY = 0.0;
@@ -3318,24 +3313,13 @@ static unsigned inputComputePadSlot(int idx, signed char *stick_x, signed char *
     return button;
 }
 
-int inputMenuPointerLive(void)
-{
-    /* D345(b): true while the 1:1 menu pointer owns cursor_h/v_pos -- in a
-     * menu, the abs pointer is available, and the mouse was used recently.
-     * D1160: this helper currently has no caller. The sentence here used to name
-     * "frontoptions.c cursorToItem", a crosshair teleporter that MENU_PC_OPTIONS had,
-     * and that screen was removed by D519 (the F10 overlay replaced it); the function
-     * name no longer exists anywhere in the tree, and the same recency test is inlined at
-     * the mouseRecent read further up this file (input.c:2854). s_menuPointerLive is written
-     * (pad-0 poll and the transition counter path) and read only here. Kept as-is pending a
-     * decision to either rewire a caller onto it or delete it -- not deleted in a release
-     * window. Keyboard/D-pad users (stale mouse) still get the snap. */
-    if (!s_menuPointerLive || menuPointerLastAbsWrite == 0) return 0;
-    Uint64 now = SDL_GetPerformanceCounter();
-    return ((double)(now - menuPointerLastAbsWrite) /
-            (double)SDL_GetPerformanceFrequency() * 1000.0) <
-           MENU_POINTER_REASSERT_MS;
-}
+/* D345(b), REMOVED by D1161: inputMenuPointerLive() was exported so that
+ * frontoptions.c cursorToItem() -- the crosshair teleporter MENU_PC_OPTIONS had --
+ * could skip its snap while the 1:1 menu pointer already owned cursor_h/v_pos. D519
+ * deleted that screen (the F10 overlay replaced it) and with it the only caller; the
+ * same mouse-recency test lives inline in the menu snap path (mouseRecent, above this
+ * function's old home). Deleting an exported helper was a post-D1160 call rather than
+ * a release-window one. The D345(b) design record stays in docs/dev/findings.md. */
 
 static void applyGrab(int want)
 {

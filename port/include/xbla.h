@@ -25,10 +25,14 @@ extern "C" {
 void xblaInit(void);
 
 /* HD level + props (Mod.XblaHd). D1126: OFF by default -- both kVideoPresets rows
- * write 0 and there is no options-overlay row, so the ini key is the only route;
- * the key still works and a change applies after a restart. The Original N64 preset
- * also writes 0, like every other preset.  (The comment here used to say
- * "default on; Original N64 forces it off", which had not been true since D1126.)
+ * write 0, so the ini key is the way to opt in; the Original N64 preset also writes
+ * 0, like every other preset.  (The comment here used to say "default on; Original
+ * N64 forces it off", which had not been true since D1126.)
+ * D1161 amended two of those sentences against the tree: the Modern preset no longer
+ * claims the key at all (video.c kPortPresetSkips -- pressing Modern leaves an ini
+ * opt-in alone, while Original N64 stays exhaustive and logs that it cleared it), and
+ * the F10 options now show an "XBLA HD textures" row while the key is on, so an opt-in
+ * is visible and reversible without editing the ini. Default off still shows nothing.
  * Mod.XblaDump names the dump folder; empty = found in added-content/.
  * xblaHdOn() is the boot value (setting on AND a dump found), read once:
  * the memory layout (portBigDram) follows it, so a change applies after a
