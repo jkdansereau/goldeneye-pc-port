@@ -1048,6 +1048,8 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D1154 | **`levelbench.sh` could not name the pacing regime its own dispersion depended on, and its `--repeat` path printed dispersion for runs that never launched**: regime capture rebuilt on the tells the port actually prints (`D578 interp`/`D578 cadence` = `exact`; `video: pacing:` plus the `D600: … (refresh 120 Hz x tick 16666 us = 2.00 refresh periods per frame, swap interval 1)` parenthetical = `inferred`), refusal instead of a silently empty regime field, and six harness defects found while wiring it (harness directories forwarded into the game's arg/env so the binary never launched; a dispersion `awk` block carrying literal newlines -> `unterminated string`; a `bench.json` printf whose format and args were misaligned -> invalid JSON, `script_sha` missing; `set -u` unbound on exactly the non-interpolating arm; `"level":09` making every `bunker1` record unparseable; and baseline order statistics read over unsorted wall times, so min/max inverted and `wall_p90` was the minimum) | **FOUND + FIXED (tooling) 2026-10-24** (probe rows at 120 Hz on the faithful exe `1fdc8873…` at `d5f62d08`: `dam` and `bunker1` x2 at 20 game-seconds, spread 4.7 % each, regime inferred, present ratio 2.00, grid 8333.3 us, ticklock guard-fired, D583 SLOW 0). Owed: `--compare BASELINE` with the D1147 metric ladder, the `bench fast`/`bench full` tiers harvested at gate length (neither `D578` line prints at 20 s here), the 120 Hz complementary arm, the Deck lane. Separately: an uncommitted D1123 `wsresetprobe` queue-delta change sits unbuilt in `port/src/optionsoverlay.c`. §D1147, §D1152, §D1148, §D1123 |
 | D1155 | **the release-gate driver certified a Windows sweep it was not allowed to call a verdict, and a clean fire-smoke run read as `FAIL rc 0 wall_s`**: `release_gate.sh`'s win tier ran `verify.sh sweep` with no D1152 pacing-regime guard (the guard is opt-in, so a 60 Hz panel still prints PASS rows), and its summary judge anchored on `^exit=0$` after D1154 changed the line to `exit=<rc> wall_s=<n>` | **FOUND + FIXED (tooling) 2026-10-25** (guarded sweep at `b9ea3e74`: 21/21 PASS, `-j 1 --require-refresh 120`, worst cells on the default cell gate (cell-thresh 40): jungle 4.350625 / streets 2.24875 / frigate 1.365625; judge re-checked against the saved summary, the pre-D1154 `exit=0` spelling, and a synthetic `exit=1 wall_s=20`). No `src/`, `port/`, CMake or golden change. §D1152, §D1154, §D1148 trap-5, §D1147 |
 | D1156 | **the new human playtest record pointed at option rows and files that do not exist in the shipped build**: the `RELEASE-GATE.md` checklist named `QoLGrateClip` (landed and pulled the same day as pixel-null, D1124) and a `D1120` prop-lighting row that was never landed, told the tester to copy `ge007_0.sav` / `game.ini` and pin a `QuickSave=1` key that does not exist when the port writes `ge007.eep` / `ge007.ini`, and `artifact_gates.sh` documented its soak level as 09 while the code defaults to 33 | **FOUND + FIXED (docs + a tool comment) 2026-10-25** (checklist reworded to the save/ini names the port actually writes and to the row list `settings_cycle.sh` enumerates; soak-level comment corrected to match `LEVEL=33`). No `src/`, `port/`, CMake, golden or behavior change |
+| D1157 | **the Windows pixel gate is a band, not a fingerprint: two guarded 120 Hz sweeps of byte-identical game code (docs-only range `81a6f061..8ab621b0`) both print 21/21 PASS, yet 7 of 21 `worst_cell` values differ — `streets` 6.47625 -> 2.52937 (−3.95 pp) — while 14 levels match to five decimals and `jungle` reads 4.350625 in both** | **MEASURED 2026-10-25** (two `release_gate.sh win` runs, exes `86b9071a…` / `79229af8…`, both `-j 1` GPU idle with `--require-refresh 120` and the panel read 120 Hz beforehand; `git diff --stat` proves zero `src/`/`port/`/`rsp`/CMake/golden change between them). Refines D1152 rather than weakening it — the regime guard is necessary but not sufficient (D1152's out-of-regime `dam` spread is 0.781…14.294). Gate rule recorded with it: a near-threshold verdict, or a claimed improvement, needs two runs in the same regime (§D966 governs inside one regime too). §D1152, §D1151, §D1155, §D117 | 
+| D1158 | **`bundle-win.sh`'s fallback package name came from unfiltered `git describe`, so a `backup/…` provenance tag turned the download name into a path** — the v0.7.0 bundle briefly built as `dist/goldeneye-pc-port-backup/release-v0.7.0-issued-28a0c06a-13-g8ab621b0-win64.zip` | **FOUND + FIXED (tooling) 2026-10-25** (`--match 'v[0-9]*'`, separators flattened, nested names refused; published names keep coming from the explicit `bundle-win.sh 0.7.0-<sha>`). Same run re-printed the standing `no mingw-w64 runtime license text` warning — a lookup-by-package tooling gap, not a legal gap (`gcc-libs` + `libwinpthread` texts do ship). §D1147, §D1153 |
 Phase 2 replaced the Phase-1 demo loop with the real `mainproc()` on real OS
 threads, compiled GE's real `src/sched.c`, and brought in PD's fast3d software
 RSP (`port/fast3d/`). The boot path now runs: ROM map → DRAM reserve → video
@@ -29008,3 +29010,86 @@ artifact, and the fix is text-only. Not claimed: that the remaining named labels
 `D1067`, `D1064`, `D1106`/`D1111`, `D1057`, `D595`/`D597`) each map to a live row; that cross-check is
 against the `settings_cycle.sh` row list from the cut-tip gate run and is recorded with the gate
 evidence. §D1124, §D1125, §D1123, §D963, §D1155.
+
+## D1157: the Windows pixel gate is a **band, not a fingerprint** — two guarded 120 Hz sweeps of byte-identical game code both print 21/21 PASS, but 7 of the 21 `worst_cell` values differ (`streets` moves 3.95 pp) while 14 match to five decimals — MEASURED 2026-10-25 (gate measurement; no code change)
+
+Needed because the re-issued release line (`81a6f061` -> `8ab621b0`, D1156 + N1) forced a second full
+Windows sweep *in the same pacing regime*, and the two sweeps are therefore a controlled comparison: the
+range between them is `NOTICE`, `docs/ROADMAP.md`, `docs/HANDOFF.md`, `tools_pc/bundle-win.sh` and two
+vendored license texts — `git diff --stat 81a6f061..8ab621b0` shows **zero `src/`, `port/`, `rsp/`,
+`CMakeLists.txt` or `tools_pc/golden/` change**. Same recipe, same stems, same seed, same synthesized ini
+(md5 `45f42139ac2e95f269d9d4bd4e5dccbb`), same canonical `ge007.eep` (md5 `4b30674d1aafe9092db708539a964f9b`),
+`-j 1` with the GPU idle, `--require-refresh 120` on both, panel read as 120 Hz immediately before each run.
+
+| run | tip | ntsc exe | sweep |
+|---|---|---|---|
+| `rgate-win-81a6f061/` (13:56Z) | `81a6f061` | `86b9071acdbc0aeafc556f2c1df6ae85` | 21/21 PASS |
+| `rgate-win-8ab621b0/` (14:40Z) | `8ab621b0` | `79229af82a8473d7401f0d399b0a8460` | 21/21 PASS |
+
+**14 of 21 `worst_cell` values are identical to five decimals**: archives, aztec, bunker1, bunker2, control,
+cuba, egypt, facility, frigate, jungle, silo, surface1, surface2, train. **7 moved**, all still PASS:
+
+| level | 81a6f061 | 8ab621b0 | move | golden window |
+|---|---|---|---|---|
+| `streets` | 6.47625 | 2.52937 | **−3.94688** | `1000-1400:200` |
+| `cradle` | 0.99438 | 1.24250 | +0.24812 | `1000-1400:200` |
+| `depot` | 0.42125 | 0.65312 | +0.23187 | `1000-1400:200` |
+| `caverns` | 0.18375 | 0.33000 | +0.14625 | `900-1500:300` |
+| `runway` | 0.43188 | 0.52875 | +0.09688 | `900-1500:300` |
+| `statue` | 0.72562 | 0.76313 | +0.03750 | `900-1500:300` |
+| `dam` | 0.38625 | 0.40125 | +0.01500 | `1500-1700:100` |
+
+1. **This refines D1152, it does not weaken it.** The regime guard is *necessary but not sufficient*:
+   D1152's out-of-regime spread is an order of magnitude larger (`dam` at 60 Hz: 0.781 / 1.542 / 7.021 /
+   12.114 / 14.294 across five runs), and the D1152 regime tell still holds exactly — `jungle` reads
+   **4.350625** in both 120 Hz runs here, against 4.665625 in the 60 Hz run. In-regime dispersion is a
+   smaller, separate phenomenon.
+2. **What a `PASS` row means.** It certifies *band membership* (frames captured, no crash, worst cell
+   inside tolerance), not run-to-run bit identity. For the 14 stable levels a single run is close to a
+   fingerprint; for the moving 7 it is not. The gate consequence, and the one worth keeping: **a verdict
+   argued near the threshold — or a claimed improvement — needs two runs in the same regime.** D966's
+   "a sweep result is not evidence; a reproduced result is" governs inside one regime, not only across
+   `-j` levels. Today's `streets` move is on the *improvement* side and nobody claimed it; had it been
+   upward and near threshold, the honest verdict would have been "one run, unconfirmed".
+3. **Weak pattern, worth one follow-up A/B (n = 7, not a conclusion).** Three of the five levels in the
+   wall-clock-paced `1000-1400:200` group moved (`streets`, `cradle`, `depot`), while the group's other
+   two (`frigate`, `surface2`) sat identical, and `dam` moved 0.015 pp in its 100-frame `1500-1700:100`
+   window. The hypothesis to test with `levelbench.sh --repeat` at a pinned panel mode is that the
+   dispersion tracks the *window placement relative to wall-clock-paced content* (D117), not the level.
+4. **Not claimed:** that any move is caused by the D1123 `port/` change — that commit is *not* in
+   `81a6f061..8ab621b0` (it is in `cbb0017d..81a6f061`), and both sweeps here gate the same game code;
+   that the 14 identical levels are bit-identical at the frame level (only `worst_cell` was compared);
+   or that the effect is Windows-only — the Deck's 17-23 % class (D1142) is a different, larger axis.
+
+Confidence: **high** on the measurement (both sweep logs are in `scratch/keep/2026-10-25/`, each named
+with branch, tip sha, exe md5 and date; the table is a field-by-field diff of the two `win-sweep.txt`
+files), **low** on the window-placement hypothesis in item 3. §D1152, §D1151, §D1155, §D117, §D966.
+
+## D1158: `bundle-win.sh`'s fallback package name came from unfiltered `git describe`, so a provenance tag turned the download name into a *path* — FOUND + FIXED (tooling) 2026-10-25
+
+While re-cutting the v0.7.0 download at the re-issued tip, the bundle came out as
+
+```
+dist/goldeneye-pc-port-backup/release-v0.7.0-issued-28a0c06a-13-g8ab621b0-win64.zip
+```
+
+because the version default was `git describe --tags --always --dirty` and the nearest tag was one of the
+`backup/…` refs created the same day to keep superseded release-line tips reachable
+(`backup/release-v0.7.0-issued-28a0c06a`, describe distance 13). The slash made `NAME` a nested path: the
+"version" of the download was a tag name plus a distance, and it silently wrote into a `dist/goldeneye-
+pc-port-backup/` subdirectory that no consumer or release note would ever find.
+
+Fixed in `tools_pc/bundle-win.sh`: the fallback is now `git describe --tags --match 'v[0-9]*' --always
+--dirty` (release tags only) piped through `tr '/' '-'` (no separator can survive), plus a hard refusal of
+a name containing `/`. Measured fallbacks after the fix: `0.6.0-689-g<sha>[-dirty]` on both `main` and
+`release/v0.7.0`. Every *published* bundle name is produced by passing the version explicitly —
+`tools_pc/bundle-win.sh 0.7.0-8ab621b0` — which is how all of `dist/` was named, and is what the cut
+procedure should keep doing.
+
+Same bundle run re-printed a standing warning that is a tooling gap, not a legal one:
+`WARNING: no mingw-w64 runtime license text (checked /mingw64/share/licenses/mingw-w64*)`. The MinGW-w64
+runtime is declared in `NOTICE` and its `gcc-libs` (GPL-3.0 + GCC Runtime Library Exception, GPL-2.0
+libgcc) and `libwinpthread` (COPYING) texts do ship in `licenses/`; what does not arrive is a mingw-w64
+project text, because this MSYS2 install exposes those licenses under other package names. Owed as a small
+tooling item: look up the runtime licenses by package (`mingw-w64-crt`, `mingw-w64-winpthreads`) instead of
+by directory glob. §D1147 (the same script's DLL allowlist class), §D1153.

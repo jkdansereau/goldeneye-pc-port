@@ -21,9 +21,23 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT"
 
-VERSION="${1:-$(git describe --tags --always --dirty 2>/dev/null || echo 0.0.0-dev)}"
+# D1158: the fallback version comes from `git describe`, and describe is hijackable by any
+# tag — the `backup/…` and `archive/…` tags this repo keeps for superseded release tips turned
+# the download name into a *path* (dist/goldeneye-pc-port-backup/release-v0.7.0-issued-…-win64/)
+# and shipped a mis-named package. Restrict describe to release tags, flatten any separator, and
+# refuse a nested name outright. For a release cut, pass the version explicitly
+# (tools_pc/bundle-win.sh 0.7.0-<sha>) — that is how every published name was produced.
+if [ -n "${1:-}" ]; then
+  VERSION="$1"
+else
+  VERSION="$(git describe --tags --match 'v[0-9]*' --always --dirty 2>/dev/null | tr '/' '-')"
+  [ -n "$VERSION" ] || VERSION="0.0.0-dev"
+fi
 VERSION="${VERSION#v}"                                  # strip a leading "v"
 NAME="goldeneye-pc-port-${VERSION}-win64"
+case "$NAME" in
+  */*) echo "error: refusing a nested bundle name ($NAME) — pass the version explicitly" >&2; exit 1 ;;
+esac
 OUT="dist/${NAME}"
 MINGW="${MINGW_PREFIX:-/mingw64}"
 
