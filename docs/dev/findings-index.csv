@@ -670,6 +670,8 @@ D1172,FIXED,"the D1078 music-state fence in src/game/mp_music.c was session-scop
 D1173,FIXED,"releasing that orphan latch with netCoopReset() cleared the mission report the front end was about to show, and the front end fell into the mission-failed menu…",FOUND + FIXED 2026-10-26:
 D1174,FIXED,"the mirror-seat hide gate was session-scoped, so an abandoned host re-showed the remote seat's viewport for the rest of the stage (D1117, unmeasured until now)",MEASURED + FIXED 2026-10-26:
 D1175,FIXED,the netplay header-claim review lane's anchors do not resolve in this tree —,NOT INTEGRATED + ONE FIX LANDED 2026-10-26:
+D1176,FIXED,artifact_gates.sh's selftest and soak tiers SKIP on a clean build dir —,FIXED 2026-10-26 (explicit return 0):
+D1177,FIXED,./build-pc.sh <region> without BUILD_DIR reconfigures build-pc/ in place while the other regions' stale exes sit in their own dirs —,PROCEDURE FIXED 2026-10-26:
 D607,OPEN,Address model unified into one header:,DONE 2026-10-07 (macos branch; Windows identity gate:
 D608,FIXED,D34 ANIM_DATA_x re-basing guard in assets/animationtable_data.h was __x86_64__-only:,"FIXED 2026-10-07 (macos branch; mechanical guard widening, arm64 link clean)"
 D609,FIXED,macOS arm64 SIGKILL at exec:,"FIXED 2026-10-07 (macos branch; probe-confirmed; arm64 keeps the 4 GiB pagezero, floor 11.0)"

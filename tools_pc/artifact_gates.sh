@@ -142,6 +142,16 @@ stage_workdir() {  # $1 = dir, $2 = romid, $3 = fps cap, $4 = exe (for sibling D
             [ -e "$(dirname "$exe")/$dl" ] && cp "$(dirname "$exe")/$dl" "$d/" 2>/dev/null
         done
     fi
+    # D1176: return explicitly. Without this the function's status is the status of
+    # its LAST command, which is the optional `&& cp` above -- so on a freshly
+    # configured build dir (no sibling DLLs: a plain ./build-pc.sh copies none) the
+    # final test is false, stage_workdir returns 1, and the selftest and soak tiers
+    # silently SKIP even though every copy succeeded. Measured at 1a2e9692:
+    # selftest/soak SKIP "could not stage the work dir" with no stderr at all,
+    # while the wrong-region tier (same staging, different last command) PASSED.
+    # The tiers only appeared to work earlier because a stale build dir happened to
+    # hold DLLs left by a previous bundle step.
+    return 0
 }
 
 # run_staged DIR EXE ROMID FPS LEVEL RUNARGS...  -> $DIR/run.log, sets RC
