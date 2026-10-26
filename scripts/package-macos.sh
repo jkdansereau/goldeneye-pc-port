@@ -168,6 +168,10 @@ rm -f "$OUT/README.md.tmp"
 cp NOTICE  "$OUT/licenses/NOTICE"
 cp LICENSE "$OUT/licenses/LICENSE-port-MIT.txt"
 [ -f port/fast3d/LICENSE.txt ] && cp port/fast3d/LICENSE.txt "$OUT/licenses/LICENSE-fast3d.txt"
+# L2/L5 (v0.7.0 legal review): the Dab-derived port code travels with its
+# upstream MIT text in EVERY artifact; NOTICE states it ships in each download's
+# licenses/ folder and only the Windows bundle was honouring that (D1139).
+[ -f port/src/LICENSE.dab.txt ] && cp port/src/LICENSE.dab.txt "$OUT/licenses/LICENSE-dab-MIT.txt"
 # SDL2 is zlib-licensed; carry its text when the Homebrew prefix has one.
 for d in /opt/homebrew/opt/sdl2/LICENSE.txt /opt/homebrew/opt/sdl2-compat/LICENSE.txt /opt/homebrew/opt/sdl2/share/licenses/*/LICENSE.txt; do
   if [ -f "$d" ]; then cp "$d" "$OUT/licenses/SDL2.txt"; break; fi

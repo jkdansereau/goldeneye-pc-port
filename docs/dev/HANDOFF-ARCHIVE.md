@@ -3519,16 +3519,16 @@ build-to-build variance), `-level_09` scripted PPK fire:
 5-minute soak on the shipping binary: `rt=0.999`, `drop=0`, `q` never near 0.
 **Not yet verified by ear** — a human listening pass is still owed.
 
-**New tooling — `.	ools_pcudiodebug.ps1`**, the audio counterpart to
+**New tooling — `.	ools_pc\audiodebug.ps1`**, the audio counterpart to
 `debug.ps1` (that one is for crashes). Drives every audio probe and prints a
 pass/fail verdict (real-time ratio, queue starvation, dropped/oversized blocks,
 soundIndex histogram):
 
 ```
-.	ools_pcudiodebug.ps1 -AB -Fire        # before/after table - how D204 was measured
-.	ools_pcudiodebug.ps1 -Play -Trace     # instrumented interactive playtest (D202)
-.	ools_pcudiodebug.ps1 -Soak            # 5-min stability run
-.	ools_pcudiodebug.ps1 -SyncData ...    # mirror ./data into build-pc/data first
+.	ools_pc\audiodebug.ps1 -AB -Fire        # before/after table - how D204 was measured
+.	ools_pc\audiodebug.ps1 -Play -Trace     # instrumented interactive playtest (D202)
+.	ools_pc\audiodebug.ps1 -Soak            # 5-min stability run
+.	ools_pc\audiodebug.ps1 -SyncData ...    # mirror ./data into build-pc/data first
 ```
 
 Two harness gotchas it encodes, both of which cost a debug cycle and are
@@ -6749,3 +6749,60 @@ tick marker after the stage entry's `lvlSetMpTime` clobber), and **the
 3. **Release/v0.7.0** when the maintainer calls it.
 
 (The 2026-10-20 (evening) entry is archived: `docs/dev/HANDOFF-ARCHIVE.md`, appended 2026-10-21.)
+
+## 2026-10-25 (late) session close — v0.7.0 line re-issued twice, N1 + four D-labels landed, gate work stopped by maintainer instruction
+
+Working line: `release/v0.7.0` re-issued **`81a6f061` → `8ab621b0` → `1a6bb520`**, each time built in two
+independent scratch clones that produced the same tip sha and the same tree, base `5b86a9bb` (published
+`v0.6.0`) untouched, patch-ids identical, census = canonical identity + Julio C. Rocha (`dev@rocha.red`).
+Every push was a fast-forward to Forgejo (`main`, `release/v0.7.0`); no ref rewrite, no GitHub write, `origin`'s
+push URL still disabled. Superseded issued tips tagged locally (`backup/release-v0.7.0-issued-28a0c06a`,
+`…-issued-cbb0017d`).
+
+**What landed on `main` (four commits, all pushed).**
+
+* **N1 — the frozen asset converter declares itself** (maintainer-approved). Measured, not assumed: the
+  onefile imports only `USER32`/`KERNEL32`/`ADVAPI32`, carries `python38.dll`, and the freeze script pins
+  CPython 3.8.20 + PyInstaller 6.22.3. `NOTICE` gained the bundled-runtime bullet; `tools_pc/dist/` gained
+  `PyInstaller-COPYING.txt` and `CPython-LICENSE.txt` vendored from the build environment that made the
+  freeze; `bundle-win.sh` ships both in `licenses/` and warns if either is missing. The bootloader is
+  **GPL-2.0-or-later with the Bootloader Exception** — that exception, not a permissive license, is what makes
+  embedding it in an MIT download lawful, and the legal note's first draft (Apache-2.0) was corrected in place.
+* **F4 recorded, deliberately not scrubbed** ("note to scrub please, but not now"): ROADMAP *Decisions owed*
+  item 5, with the exposure measured (`git log -S'192.168'` = 4 range commits adding private-IPv4 strings, 4
+  adding `james` in docs; the tip tree clean — `git grep` returns none) and the report's tree-side counts
+  corrected: those literals are gitignored `docs/dev/notes/HANDOFF-*.md`, not tracked content.
+* **D1157 — the Windows pixel gate is a band, not a fingerprint.** Two guarded 120 Hz sweeps at `81a6f061` and
+  `8ab621b0` gate byte-identical game code (docs-only range) and both print 21/21 PASS, yet 14/21 `worst_cell`
+  values match while 7 move (`streets` 6.47625 → 2.52937). Refines D1152: the pacing-regime guard is necessary,
+  not sufficient. Rule recorded: a near-threshold verdict, or a claimed improvement, needs two runs *in the
+  same regime*.
+* **D1158 + D1159 + the D1150 guard.** `bundle-win.sh`'s fallback name came from unfiltered `git describe`, so a
+  `backup/…` provenance tag turned the download name into a nested path — release tags only now, separators
+  flattened, nested names refused. `release_gate.sh` took its ssh target positionally, so `deck --dry` used
+  `--dry` as a hostname (`dry=0` in its own banner, a real output dir, an ssh to a host named `--dry`) — `--dry`
+  is now an alias and an option in the host slot exits 2. The silent `unknown` build stamp is loud: `CMakeLists.txt`
+  honors `GE_BUILD_HASH` (`-D` or env), warns on the fallback, and `build-pc.sh` prints what `--version` will
+  read before configuring; verified on all three paths with `cmake -P` without running a build.
+
+**Gate state at close.** Completed at the issued tip `1a6bb520`: **15 PASS / 0 FAIL** artifact tiers
+(`scratch/keep/2026-10-25/gates-full-1a6bb520/`), three region builds stamped `1a6bb520 (larkspur)`. The Windows
+pixel sweep at that tip was **stopped at 10/21 rows by maintainer instruction** and is filed as
+`rgate-win-1a6bb520/ABORTED.txt` — not a verdict. The last complete Windows verdict is at `8ab621b0` (21/21 at
+120 Hz, fire/exit/settings-cycle PASS, `OVERALL: no failures`); the download cut from it is
+`dist/goldeneye-pc-port-0.7.0-8ab621b0-win64.zip` (sha256 `550b4cca…`), which now predates `main`'s last moves.
+
+**The instruction that ended the session:** *no sweeps and no long-running tests until the maintainer calls the
+final v0.7.0 test pass; remaining code changes go first.* Two code changes were left on the table for that
+decision window because they are the maintainer's to make, not the agent's: the `CMakeLists.txt` arm64 macOS
+deployment-floor probe (lands only *before* the final matrix) and **D602** (macOS end-credits SIGBUS, still OPEN
+— diagnosis lane or a known-open release-notes item). The Deck platform item (a) was found to be a **stale
+tracker line** rather than owed code: the tier already judges `expect_frames` per level, reads both summary
+locations, and prints `HARNESS ERROR … (staging path, not a game failure)` instead of a fake `FAIL(rc )`.
+
+**Session hygiene notes worth keeping.** Two claims from my own earlier summaries were wrong and were corrected
+by measurement instead of being repeated: a "BSD-2 patch-format pair vendored at `tools_pc/dist/`" that does not
+exist anywhere in the tree or any branch (the patch decoders are the Dab-MIT `rompatch` family, already declared),
+and a macOS build blocker attributed to `strlcpy`/`D1150` — `strlcpy` appears nowhere in the repo, and
+`cbb0017d..8ab621b0` touches exactly one `port/` file (`optionsoverlay.c`, the D1123 probe expectation). The
+discipline that caught both: grep the tip tree before repeating a summary of it.

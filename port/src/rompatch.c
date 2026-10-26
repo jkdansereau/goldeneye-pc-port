@@ -403,18 +403,26 @@ static s32 applyXdelta(const u8 *rom, u32 romlen, const u8 *patch, u32 patchlen,
 			srcavail = srclen < dstlen - srcpos ? srclen : dstlen - srcpos;
 		}
 
-		if (tgtlen > 0x10000000 || dstlen + tgtlen < dstlen) {
+		/* D1160: the per-window cap alone let a many-window patch drive the TOTAL past
+		 * 0x80000000, and the doubling below then wrapped the u32 capacity to 0: the loop
+		 * condition (cap < dstlen + tgtlen) can then never be satisfied and the import hangs
+		 * in an infinite loop before any allocation error is reported. Cap the total the way
+		 * the BPS reader already does (0x10000000 = "output is implausibly large") and grow
+		 * in unsigned long long so no growth can wrap. A patched GoldenEye ROM is tens of MB,
+		 * so this only refuses patches no real mod ships. */
+		if (tgtlen > 0x10000000 || dstlen + tgtlen < dstlen ||
+				(unsigned long long)dstlen + tgtlen > 0x10000000) {
 			seterr(err, errlen, "xdelta output is implausibly large");
 			free(dst);
 			return -1;
 		}
 
 		if (dstlen + tgtlen > dstcap) {
-			u32 cap = dstcap ? dstcap : 0x100000;
-			while (cap < dstlen + tgtlen) {
+			unsigned long long cap = dstcap ? dstcap : 0x100000;
+			while (cap < (unsigned long long)dstlen + tgtlen) {
 				cap *= 2;
 			}
-			u8 *grown = realloc(dst, cap);
+			u8 *grown = realloc(dst, (size_t)cap);
 			if (!grown) {
 				seterr(err, errlen, "out of memory");
 				free(dst);
@@ -424,7 +432,7 @@ static s32 applyXdelta(const u8 *rom, u32 romlen, const u8 *patch, u32 patchlen,
 				src = grown + srcpos;
 			}
 			dst = grown;
-			dstcap = cap;
+			dstcap = (u32)cap;
 		}
 
 		data.p = r.p; data.end = r.p + datalen; data.bad = 0;

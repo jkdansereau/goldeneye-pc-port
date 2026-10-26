@@ -3,7 +3,7 @@
 # one PASS/FAIL/SKIPPED table. Reuses verify.sh (pixel gate) and levelbench.sh
 # (scripted run + clean-quit + crash-log detection); invents no new harness.
 #
-#   release_gate.sh [--dry-run] [--secs N] [--out DIR] <win|deck HOST|mac HOST|all>
+#   release_gate.sh [--dry-run] [--secs N] [--out DIR] <win|deck HOST|mac HOST|all|playtest>
 #
 #   win          verify.sh sweep --platform win (pixel gate vs goldens/<lvl>/win)
 #                + scripted-fire smoke on -level_09 (GE_INPUTSCRIPT MLB1/MLB0,
@@ -11,6 +11,10 @@
 #                  GE_QUITFRAME, "quit requested" log line, no ge007.crash.log)
 #                + settings_cycle.sh: every F10 value row stepped + restored on a
 #                  throwaway copy of the game dir (D963)
+#                + the human playtest tier: prints the by-eye checklist from
+#                  docs/dev/RELEASE-GATE.md (PLAYTEST markers) as a SKIPPED row and writes
+#                  <out>/playtest.txt for the maintainer to fill (D1155) - a gate table is
+#                  not a release decision until that record exists
 #   deck HOST    queue 21 levelbench jobs through deckrunner (Steam shortcut must
 #                be running on the Deck), crash-free + clean-quit + fps summary,
 #                THEN a second queued batch that runs the golden recipe and
@@ -24,6 +28,7 @@
 #                (GE_QUITFRAME)` line — never a "frame N rendered" note).
 #                No goldens exist -> crash-free + frame-count only.
 #   all          every platform that is configured (HOSTs from env), else SKIPPED.
+#   playtest     only the by-eye checklist + <out>/playtest.txt record (no game runs).
 #
 # Deck pixel gate (D1136) — why it is queued, not ssh-run:
 #   an ssh-launched game run on the Deck is HIDDEN and THROTTLED by gamescope
@@ -58,6 +63,11 @@
 #   GE_DECK_ROMID     romid of the cart staged for the Deck runs (default ntsc-final)
 #   GE_DECK_GOLDEN_SET golden set to compare against (default: deck)
 #   GE_DECK_SKIP_PIXEL  set to 1 to skip the deck pixel row (e.g. crash-only run)
+#   GE_DECK_PIXEL_TIER  set to 1 to ALSO run the per-pixel tier on the Deck.
+#     Default OFF (D1143): the Deck's dump counter is not sim-locked against the
+#     Windows run, so a per-pixel row compares two different game states, not two
+#     renderers (Archives: same run, same seed, same exe content, 19-23 %).
+#     The structural tier stays the gate; the pixel tier is diagnosis-only.
 # Every run ends through GE_QUITFRAME (levelbench sets it); nothing is hard-killed.
 # Remote temp/result files are removed after results are pulled.
 set -u
@@ -65,12 +75,20 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 DRY=0; SECS=30; OUT=; MODE=; HOST=
 while [ $# -gt 0 ]; do
     case $1 in
-        --dry-run) DRY=1; shift;;
+        --dry-run|--dry) DRY=1; shift;;
         --secs) SECS=$2; shift 2;;
         --out) OUT=$2; shift 2;;
         -h|--help) awk 'NR>1 && /^#/{print; next} NR>1{exit}' "$0"; exit 0;;
-        win|all) MODE=$1; shift;;
-        deck|mac) MODE=$1; HOST=${2:-}; shift; [ $# -gt 0 ] && shift;;
+        win|all|playtest) MODE=$1; shift;;
+        deck|mac) MODE=$1; HOST=${2:-}
+            # D1159: the host slot is positional, so a mistyped flag was swallowed as a
+            # hostname — `release_gate.sh deck --dry` talked to a host named `--dry`
+            # (ssh: "hostname contains invalid characters") while DRY stayed 0 and a real
+            # OUT dir was created. An option in the host slot is an error, not a host.
+            case "$HOST" in
+              -*) echo "error: '$HOST' is not a host (dry run is --dry-run / --dry; a host is a hostname or GE_DECK_HOST/GE_MAC_HOST)" >&2; exit 2;;
+            esac
+            shift; [ $# -gt 0 ] && shift;;
         *) echo "unknown argument: $1" >&2; exit 2;;
     esac
 done
@@ -116,6 +134,10 @@ load_golden_recipe() {
     eval "$(grep -m1 '^golden_script_for()' "$ROOT/tools_pc/verify.sh")"
     eval "$(grep -m1 '^golden_tolpct_for()' "$ROOT/tools_pc/verify.sh")"
     eval "$(grep -m1 '^GOLDEN_SEED=' "$ROOT/tools_pc/verify.sh")"
+    # D1152: the Windows goldens are only reproducible in one display regime. Read
+    # the refresh it was harvested at out of verify.sh too, so the release gate
+    # cannot run a sweep at 60 Hz and read the result as a pixel verdict.
+    eval "$(grep -m1 '^WIN_GOLDEN_REFRESH=' "$ROOT/tools_pc/verify.sh")"
 }
 # name:num pairs (verify.sh's LEVELS in the same order) for the pixel gates
 LEVEL_PAIRS="dam:33 facility:34 runway:35 surface1:36 bunker1:09 silo:20 frigate:26 surface2:43 bunker2:27 statue:22 archives:24 streets:29 depot:30 train:25 jungle:37 control:23 caverns:39 cradle:41 aztec:28 egypt:32 cuba:54"
@@ -124,22 +146,33 @@ LEVEL_PAIRS="dam:33 facility:34 runway:35 surface1:36 bunker1:09 silo:20 frigate
 judge_summary() {
     local f=$1
     [ -s "$f" ] || { echo "FAIL:no summary"; return; }
-    grep -q '^exit=0$' "$f" || { echo "FAIL:rc $(grep -m1 '^exit=' "$f" | cut -d= -f2)"; return; }
+    # D1155: levelbench writes `exit=<rc> wall_s=<n>` (the wall-seconds field landed
+    # with D1154). The old anchor `^exit=0$` stopped matching and read a clean 30 s
+    # run as a failure -- the D1148 trap-5 shape, a metric-line format change seen as
+    # a level defect. Match the field, not the whole line.
+    grep -qE '^exit=0([[:space:]]|$)' "$f" || { echo "FAIL:rc $(grep -m1 '^exit=' "$f" | sed -E 's/^exit=([0-9]+).*/\1/')"; return; }
     grep -q 'CRASH LOG PRESENT' "$f" && { echo "FAIL:crash log"; return; }
     grep -q 'no clean quit line' "$f" && { echo "FAIL:no clean quit"; return; }
     echo PASS
 }
 
 gate_win() {
-    local d=${GE_WIN_DIR:-$ROOT/build-pc} v rc
+    local d=${GE_WIN_DIR:-$ROOT/build-pc} v rc regime
+    load_golden_recipe
+    regime=${WIN_GOLDEN_REFRESH:-}
     echo "== win: pixel sweep"
-    if [ $DRY = 1 ]; then
-        echo "+ $ROOT/tools_pc/verify.sh sweep --platform win"; rc=0
+    if [ -z "$regime" ]; then
+        # Fail closed rather than run an unguarded sweep: without the regime guard a
+        # 60 Hz panel prints PASS rows that are not verdicts (D1152).
+        row win "verify.sh sweep (21 lvls vs win goldens)" FAIL "verify.sh declares no WIN_GOLDEN_REFRESH: the D1152 pacing-regime guard cannot be applied"
+    elif [ $DRY = 1 ]; then
+        echo "+ $ROOT/tools_pc/verify.sh sweep --platform win -j 1 --require-refresh $regime"; rc=0
+        row win "verify.sh sweep (21 lvls vs win goldens)" PASS "-j 1 --require-refresh $regime (D1152)"
     else
-        "$ROOT/tools_pc/verify.sh" sweep --platform win | tee "$OUT/win-sweep.txt"; rc=${PIPESTATUS[0]}
+        "$ROOT/tools_pc/verify.sh" sweep --platform win -j 1 --require-refresh "$regime" | tee "$OUT/win-sweep.txt"; rc=${PIPESTATUS[0]}
+        if [ $rc = 0 ]; then row win "verify.sh sweep (21 lvls vs win goldens)" PASS "-j 1 --require-refresh $regime (D1152)"
+        else row win "verify.sh sweep (21 lvls vs win goldens)" FAIL "rc $rc (a level regressed, or the regime guard tripped and closed the gate); see win-sweep.txt"; fi
     fi
-    if [ $rc = 0 ]; then row win "verify.sh sweep (21 lvls vs win goldens)" PASS ""
-    else row win "verify.sh sweep (21 lvls vs win goldens)" FAIL "rc $rc, see win-sweep.txt"; fi
     echo "== win: scripted-fire smoke + exit path (level 09)"
     run "$ROOT/tools_pc/levelbench.sh" --dir "$d" --secs "$SECS" --script "raw:$FIRE" \
         --out "$OUT/win-fire" 09
@@ -158,6 +191,45 @@ gate_win() {
     fi
     if [ $rc = 0 ]; then row win "settings cycle (apply/restore/no rebuild/no slow frame)" PASS ""
     else row win "settings cycle (apply/restore/no rebuild/no slow frame)" FAIL "rc $rc, see win-settings.txt"; fi
+    gate_playtest
+}
+
+# Human playtest tier (D1155). The automatable table certifies build identity, crash-freedom,
+# clean exit, settings round-trip and pixel reproducibility - nothing about feel, and several
+# known issues in this line (Bunker 1/2 softness at 90 fps, Windows alt-tab haze, level-start
+# audio silence) are by-eye by nature. The item list lives in docs/dev/RELEASE-GATE.md between
+# the PLAYTEST markers and is READ OUT OF THERE rather than copied, the same idiom as
+# load_golden_recipe(): the driver and the doc cannot drift apart. The row is SKIPPED on purpose:
+# automation must not be able to print PASS for a check no machine performed.
+PLAYTEST_DUE=0
+gate_playtest() {
+    local d=${GE_WIN_DIR:-$ROOT/build-pc} doc="$ROOT/docs/dev/RELEASE-GATE.md" n
+    PLAYTEST_DUE=1
+    if [ ! -f "$doc" ]; then
+        row win "human playtest pass (by eye)" FAIL "$doc missing: the checklist has no source"
+        return
+    fi
+    n=$(awk '/^<!-- PLAYTEST-BEGIN -->/{f=1;next} /^<!-- PLAYTEST-END -->/{f=0} f && /^- \[ \]/{c++} END{print c+0}' "$doc")
+    if [ "$n" = 0 ]; then
+        row win "human playtest pass (by eye)" FAIL "no '- [ ]' items between the PLAYTEST markers in $doc"
+        return
+    fi
+    if [ $DRY = 0 ]; then
+        {
+            echo "Human playtest record - docs/dev/RELEASE-GATE.md explains the why of each item."
+            echo "game dir        : $d"
+            echo "exe md5         : ______  (from ./ge007*.exe, md5sum)"
+            echo "build stamp     : ______  (./ge007*.exe --version; 'unknown' means rebuild first, D1150)"
+            echo "panel refresh Hz: ______  (the win goldens are 120 Hz, D1152)"
+            echo "save+ini copied aside before playing? [ ]   restored before the next gate run? [ ]  (D1123, D1129, D1152)"
+            echo "maintainer / date: ____________"
+            echo
+            awk '/^<!-- PLAYTEST-BEGIN -->/{f=1;next} /^<!-- PLAYTEST-END -->/{f=0} f' "$doc"
+            echo
+            echo "Report shape per item: PASS | KNOWN (<Dxx>) | NEW (level, exe md5, panel refresh, ini keys set)."
+        } > "$OUT/playtest.txt"
+    fi
+    row win "human playtest pass (by eye, $n items)" SKIPPED "not automatable; checklist written to playtest.txt"
 }
 
 name_for_num() {   # verify.sh's level numbers -> golden directory names
@@ -167,7 +239,7 @@ name_for_num() {   # verify.sh's level numbers -> golden directory names
 
 gate_mac() {
     local h=${HOST:-${GE_MAC_HOST:-}} dir=${GE_MAC_DIR:-} exe=${GE_MAC_EXE:-ge007} l name v bad=0 badl=
-    local macwd=gatewd romid=${GE_MAC_ROMID:-ntsc-final} fps absdir dump exp got
+    local macwd=gatewd gw romid=${GE_MAC_ROMID:-ntsc-final} fps absdir dump exp got
     if [ -z "$h" ] || [ -z "$dir" ]; then
         row mac "all checks" SKIPPED "no host (arg/GE_MAC_HOST) or GE_MAC_DIR"; return
     fi
@@ -195,7 +267,19 @@ gate_mac() {
         # that reports last week's frame count (§D95 tell 2), and a stale crash log
         # in it reads as a crash that never happened.
         # shellcheck disable=SC2086
-        run ssh $SSHO "$h" "cd '$dir' && rm -rf gate-$l && bash levelbench.sh --dir $macwd --exe '$absdir/$exe' --secs $SECS --script 'raw:$FIRE' --dump '$dump' --out gate-$l $l >/dev/null 2>&1; cat gate-$l/summary.txt; echo \"frames=\$(ls gate-$l/ppm/*.ppm 2>/dev/null | wc -l)\"; rm -rf gate-$l" \
+        # --out must be ABSOLUTE here: levelbench.sh cds into --dir ($macwd) before it
+        # mkdir -p "$OUT", so a relative --out lands in $dir/$macwd/gate-$l while this
+        # harness reads $dir/gate-$l -> every row judged "no summary" although every run
+        # is healthy (D1148; the D968 family - a relative path consumed by a tool that
+        # changes directory first). Frame count uses find, not an ls glob: the remote
+        # default shell is zsh, which errors on a non-matching glob instead of yielding
+        # an empty list. A missing summary now names itself as a harness bug.
+        gw="$absdir/gate-$l"
+        # The same pinned ini as the staging line above, re-written per level:
+        # configSave rewrites the whole file on every clean exit, so a once-pinned
+        # ini is really only pinned for level 1 (D529/D966 family, §D95).
+        # shellcheck disable=SC2086
+        run ssh $SSHO "$h" "cd '$dir' && rm -rf '$gw' && printf '[Window]\nWidth = 640\nHeight = 480\n[Video]\nDeckPresetApplied = 1\nFpsCap = $fps\n' > '$macwd/data/ge007.ini' && bash levelbench.sh --dir $macwd --exe '$absdir/$exe' --secs $SECS --script 'raw:$FIRE' --dump '$dump' --out '$gw' $l >/dev/null 2>&1; if [ -f '$gw/summary.txt' ]; then cat '$gw/summary.txt'; else echo 'HARNESS ERROR: no summary.txt at $gw (staging path bug, not a game failure)'; fi; echo \"frames=\$(find '$gw/ppm' -name '*.ppm' 2>/dev/null | wc -l)\"; rm -rf '$gw'" \
             > "$OUT/mac-$l.txt" 2>&1
         [ $DRY = 1 ] && continue
         v=$(judge_summary "$OUT/mac-$l.txt")
@@ -203,12 +287,25 @@ gate_mac() {
         # (GE_QUITFRAME)` line (via its 'no clean quit line' marker), NOT a
         # 'frame N rendered' note (those print on the stride, §D95 tell 3). The
         # frame count is checked against the dump window's expectation.
-        exp=$(expect_frames "$dump"); got=$(sed -n 's/^frames=//p' "$OUT/mac-$l.txt" | tail -1)
-        [ "$v" = PASS ] && [ "$got" != "$exp" ] && v="FAIL:frames=$got expected=$exp (window $dump, §D95)"
+        # macOS `wc -l` right-pads its count to 8 columns ("       3") while
+        # expect_frames emits "3", so the string compare mismatched every level even
+        # though every level captured exactly the expected 3 frames (D1148). Normalize
+        # the number, and compare numerically when both sides are numbers.
+        exp=$(expect_frames "$dump"); got=$(sed -n 's/^frames=//p' "$OUT/mac-$l.txt" | tail -1 | tr -d '[:space:]')
+        if [ "$v" = PASS ]; then
+            case "$got$exp" in
+                *[!0-9]*) [ "$got" != "$exp" ] && v="FAIL:frames=$got expected=$exp (window $dump, §D95)";;
+                *) [ "$got" -ne "$exp" ] && v="FAIL:frames=$got expected=$exp (window $dump, §D95)";;
+            esac
+        fi
         [ "$v" = PASS ] || { bad=$((bad + 1)); badl="$badl $l(${v#FAIL:})"; }
     done
     # shellcheck disable=SC2086
-    run ssh $SSHO "$h" "cd '$dir' && rm -rf levelbench.sh gate-* $macwd ppm ge007.crash.log"
+    # zsh aborts the WHOLE command on a non-matching glob ("no matches found"), so a
+    # `rm -rf gate-*` cleanup silently does nothing when no gate-* dir exists - leaving
+    # the previous sweep's capture dirs behind to be mistaken for this run's (D1148).
+    # find-based removal has no glob to fail on.
+    run ssh $SSHO "$h" "cd '$dir' && rm -rf levelbench.sh $macwd ppm ge007.crash.log; find . -maxdepth 1 -name 'gate-*' -exec rm -rf {} +"
     if [ $bad = 0 ]; then row mac "21-level crash-free + fire smoke + expected frame count" PASS "fresh dirs, verify.sh-pinned ini, quit-line tell (§D95)"
     else row mac "21-level crash-free + fire smoke + expected frame count" FAIL "$bad bad:$badl"; fi
     row mac "pixel compare" SKIPPED "no mac goldens exist (capturing a set is a maintainer decision)"
@@ -224,7 +321,8 @@ gate_deck_pixel() {
     local h=$1 exe=${GE_DECK_EXE:-} gset=${GE_DECK_GOLDEN_SET:-deck}
     local l name p job dump script lo hi step last qf secs exp got v tolpct fd frc
     local n=0 bad=0 badl= have=0 missing="" stalled=0 jobs_done=0 t=0 total=0 romid fps home wd game exe_local pre
-    local chk="pixel compare vs $gset goldens (deckrunner queue + framediff)"
+    local chk="structural tier vs $gset goldens (deckrunner queue + framediff; pixel tier opt-in GE_DECK_PIXEL_TIER=1, §D1143)"
+    [ "${GE_DECK_PIXEL_TIER:-0}" = 1 ] && chk="pixel compare vs $gset goldens (deckrunner queue + framediff)"
     if [ "${GE_DECK_SKIP_PIXEL:-0}" = 1 ]; then row deck "$chk" SKIPPED "GE_DECK_SKIP_PIXEL=1"; return; fi
     if [ -z "$h" ]; then row deck "$chk" SKIPPED "no host (arg/GE_DECK_HOST)"; return; fi
     if [ -z "$exe" ]; then
@@ -243,10 +341,25 @@ gate_deck_pixel() {
         row deck "$chk" SKIPPED "no '$gset' goldens under tools_pc/golden/<lvl>/$gset (creating a set is a maintainer decision)"; return
     fi
     load_golden_recipe
-    if [ $DRY = 1 ]; then echo "+ ssh $h pgrep -af deckrunner.sh (pre-flight: no runner -> this row is SKIPPED)"
+    if [ $DRY = 1 ]; then echo "+ ssh $h pgrep -c -f 'bash [^ ]*deckrunner\.sh' (pre-flight: no runner shell -> this row is SKIPPED)"
     else
         ssh $SSHO "$h" 'pgrep -af deckrunner.sh' >/dev/null 2>&1 || {
             row deck "$chk" SKIPPED "deckrunner.sh is not running on the Deck (start the Steam shortcut); the gate never ssh-launches a game run (hidden + throttled)"; return; }
+        # Duplicate runners are a FAIL, not a note (D1142): two instances claim the
+        # same job and the loser's `rm -rf ~/lb/<name>` deletes the winner's frames.
+        # Count ONLY runner shells (D1144 tell T2): `pgrep -af deckrunner.sh` also
+        # matches Steam's `reaper … -- /home/deck/deckrunner.sh` parent and the ssh
+        # probe line itself, so a healthy single-runner Deck read 3 and this row
+        # failed spuriously. The flock (D1142) makes a real duplicate impossible,
+        # so a count > 1 here means the detector is wrong - but it stays a FAIL,
+        # because two shells claiming jobs is exactly the failure the flock guards.
+        runs=$(ssh $SSHO "$h" 'pgrep -c -f "bash [^ ]*deckrunner\.sh"' 2>/dev/null || echo 0)
+        if [ "${runs:-0}" -lt 1 ]; then
+            row deck "$chk" SKIPPED "no deckrunner.sh shell is running on the Deck (start the Steam shortcut); the gate never ssh-launches a game run (hidden + throttled)"; return
+        fi
+        if [ "$runs" -gt 1 ]; then
+            row deck "$chk" FAIL "$runs deckrunner.sh shells live on the Deck (they steal each other's jobs); stop the extras"; return 0
+        fi
     fi
     romid=${GE_DECK_ROMID:-ntsc-final}
     case "$romid" in pal-final) fps=50 ;; *) fps=60 ;; esac
@@ -264,11 +377,19 @@ gate_deck_pixel() {
     # (measured 2026-10-23 with a shared dir: 8/21 jobs captured zero frames, one
     # captured 5 instead of 3). verify.sh gets this by making a fresh temp dir per
     # level; the runner has no such step, so the gate stages 21 dirs up front.
-    run ssh $SSHO "$h" "mkdir -p '$wd/_seed/data' && rm -rf '$wd'/*/"
+    # CLEAN FIRST, then stage (D1144: the previous order created `$wd/_seed/data`
+    # and immediately deleted it with `rm -rf $wd/*/` — `_seed/` matches `$wd/*/`.
+    # Every downstream step then failed: the cart cp, the pinned ini, and all 21
+    # per-level copies, so the queue filled with 21 jobs whose dirs did not exist
+    # and the row reported "0/21 jobs finished ... (deckrunner stalled?)".)
+    run ssh $SSHO "$h" "rm -rf '$wd'/* && mkdir -p '$wd/_seed/data'"
     run scp $SSHO "$exe_local" "$h:$wd/ge007"
     for so in "$(dirname "$exe_local")"/*.so*; do [ -e "$so" ] && run scp $SSHO "$so" "$h:$wd/"; done
     run ssh $SSHO "$h" "chmod +x '$wd/ge007'"
-    run scp $SSHO "$ROOT/tools_pc/golden/ge007.eep" "$h:$wd/data/ge007.eep"
+    # The eep goes in the SEED, not in a loose `$wd/data` that the per-level copy
+    # never reads (D1144: it scp'd to `$wd/data/`, a dir the cleanup had just
+    # removed, so the upload failed and no job ever had a save).
+    run scp $SSHO "$ROOT/tools_pc/golden/ge007.eep" "$h:$wd/_seed/data/ge007.eep"
     run ssh $SSHO "$h" "cp -r '$game/data/ge007.$romid.z64' '$game/data/pccg-$romid' '$game/data/pcmodels-$romid' '$wd/_seed/data/'"
     # The pinned gate ini, identical to verify.sh's stage_workdir: 640x480
     # defaults-only + DeckPresetApplied = 1 (without it the D283 preset switches
@@ -290,13 +411,24 @@ gate_deck_pixel() {
         # --dump window, --script raw:<golden script>, pinned seed, GE_FAKE_DECK=0
         # (the shipped Deck path, not a faked one), GE_INPUTSCRIPT_MS=0 so the
         # script slots step SIM frames exactly like verify.sh's direct run does.
-        run ssh $SSHO "$h" "mkdir -p ~/lb/queue '$wd/$name' && cp -r '$wd/_seed/data' '$wd/$name/data' && rm -f '$wd/$name'/ppm/frame_*.ppm && echo '--dir $wd/$name --exe $wd/ge007 --secs $secs --script raw:$script --dump $dump GE_RSEED=$GOLDEN_SEED GE_FAKE_DECK=0 GE_INPUTSCRIPT_MS=0 $l' > ~/lb/queue/$job.job"
+        # ORDERING LAW (D1142): levelbench.sh is `[options] <level> [ENV=VAL ...]`,
+        # so the level goes immediately after the options and BEFORE the env args.
+        # With the level last, levelbench takes `GE_RSEED=0x...` as the level, the
+        # real level number reaches `env` as a command, and the job dies at 127
+        # with zero frames while the queue still writes a .finished marker.
+        # --out MUST be spelled and absolute (D1148). With no --out, levelbench falls
+        # back to OUT="levelbench/L<LVL>-<timestamp>", a RELATIVE path it resolves
+        # after its own `cd "$DIR"` - so the captures land in
+        # $wd/<name>/levelbench/L33-<stamp>/ppm while this tier harvested
+        # ~/lb/<job>/ppm, a directory that only ever holds the runner's summary.txt.
+        # The Deck pixel tier therefore compared an empty set on every run it ever did.
+        run ssh $SSHO "$h" "mkdir -p ~/lb/queue '$wd/$name' && cp -r '$wd/_seed/data' '$wd/$name/data' && rm -f '$wd/$name'/ppm/frame_*.ppm && echo '--dir $wd/$name --exe $wd/ge007 --secs $secs --script raw:$script --dump $dump --out $wd/$name $l GE_RSEED=$GOLDEN_SEED GE_FAKE_DECK=0 GE_INPUTSCRIPT_MS=0' > ~/lb/queue/$job.job"
     done
     max=$(( total + 600 ))
     if [ $DRY = 1 ]; then
         echo "+ poll: ssh $h ls ~/lb/$pre-*.finished until $n (timeout ${max}s)"
         for p in $LEVEL_PAIRS; do name=${p%%:*}
-            echo "+ scp -r $h:$home/lb/<job-$name>/ppm -> $OUT/deck-pixel/$name/ppm; framediff.py vs tools_pc/golden/$name/$gset"; done
+            echo "+ scp -r $h:$wd/<name>/ppm -> $OUT/deck-pixel/$name/ppm; framediff.py vs tools_pc/golden/$name/$gset"; done
         row deck "$chk" PASS "$have/21 levels have $gset goldens (dry-run: nothing launched)"
         return
     fi
@@ -306,12 +438,21 @@ gate_deck_pixel() {
         sleep 20; t=$((t + 20))
         [ $t -ge $max ] && { stalled=1; echo "deck pixel gate: $jobs_done/$n jobs finished after ${max}s (deckrunner stalled?)" >&2; break; }
     done
+    deck_swept=1   # summaries below are from a staged sweep with the release artifact (D1148)
     for i in $(seq 1 $n); do
         name=${JNAME[$i]}; job=${JOB[$i]}; exp=${JEXP[$i]}; dump=${JDUMP[$i]}
-        run ssh $SSHO "$h" "cat ~/lb/$job/summary.txt" > "$OUT/deck-$name.txt" 2>&1
-        scp $SSHO -r "$h:$home/lb/$job/ppm" "$OUT/deck-pixel/$name/" >/dev/null 2>&1
+        # The summary lives where --out says it lives (D1149): levelbench writes
+        # run.txt / stdout.txt / ge007.log / summary.txt / ppm/ all under $OUT. This
+        # tier spells --out $wd/$name in the job line, which OVERRIDES the runner's
+        # own default `--out ~/lb/<job>` (levelbench takes the last --out), so reading
+        # ~/lb/<job>/summary.txt here was reading a directory this tier had emptied.
+        # Fall back to the runner's location so a job queued without --out still judges.
+        run ssh $SSHO "$h" "cat '$wd/$name/summary.txt' 2>/dev/null || cat ~/lb/$job/summary.txt" > "$OUT/deck-$name.txt" 2>&1
+        [ -s "$OUT/deck-$name.txt" ] || echo "HARNESS ERROR: no summary at $wd/$name/summary.txt or ~/lb/$job/summary.txt (staging path, not a game failure)" >> "$OUT/deck-$name.txt"
+        mkdir -p "$OUT/deck-pixel/$name"
+        scp $SSHO -r "$h:$wd/$name/ppm" "$OUT/deck-pixel/$name/" >/dev/null 2>&1
         v=$(judge_summary "$OUT/deck-$name.txt")
-        got=$(ls "$OUT/deck-pixel/$name/ppm"/*.ppm 2>/dev/null | wc -l)
+        got=$(ls "$OUT/deck-pixel/$name/ppm"/*.ppm 2>/dev/null | wc -l | tr -d '[:space:]')
         [ "$v" = PASS ] && [ "$got" != "$exp" ] && v="FAIL:frames=$got expected=$exp (window $dump, §D95)"
         if [ "$v" = PASS ]; then
             fd=$(python3 "$ROOT/tools_pc/framediff.py" "$OUT/deck-pixel/$name/ppm" --golden "$ROOT/tools_pc/golden/$name/$gset" 2>&1); frc=$?
@@ -319,7 +460,11 @@ gate_deck_pixel() {
             elif [ $frc = 1 ]; then v="FAIL:framediff structural vs $gset"
             elif [ $frc = 2 ]; then v="FAIL:framediff found no matching stems (window $dump)"
             else
-                tolpct=$(golden_tolpct_for "$name")
+                # D1143: pixel verdicts are opt-in on the Deck (see header). The
+                # structural tier above is the gate; a pixel row here would be a
+                # state-comparison artifact, not a platform verdict.
+                tolpct=
+                [ "${GE_DECK_PIXEL_TIER:-0}" = 1 ] && tolpct=$(golden_tolpct_for "$name")
                 if [ -n "$tolpct" ]; then
                     python3 "$ROOT/tools_pc/framediff.py" "$OUT/deck-pixel/$name/ppm" --golden "$ROOT/tools_pc/golden/$name/$gset" --exact --tol 2 --tol-pct "$tolpct" > "$OUT/deck-$name-exact.txt" 2>&1 ||
                         v="FAIL:per-pixel over tol 2 (limit ${tolpct}%)"
@@ -348,42 +493,41 @@ gate_deck() {
     fi
     # shellcheck disable=SC2086
     run scp $SSHO "$ROOT/tools_pc/levelbench.sh" "$h:levelbench.sh"
-    pre="gate$(date +%H%M%S)"
-    for l in $LEVELS; do
-        n=$((n + 1)); name=$(printf '%s-%03d-%s' "$pre" "$n" "$l")
-        # shellcheck disable=SC2086
-        run ssh $SSHO "$h" "mkdir -p ~/lb/queue && echo '--secs $SECS --script fight $l' > ~/lb/queue/$name.job"
-    done
-    # the runner is serial; wait for the last job's .finished marker
-    last=$(printf '%s-%03d-%s' "$pre" 21 54); t=0; max=$((21 * (SECS + 60)))
-    if [ $DRY = 1 ]; then echo "+ poll: ssh $h test -e ~/lb/$last.finished (timeout ${max}s)"; else
-        # shellcheck disable=SC2086
-        until ssh $SSHO "$h" "test -e ~/lb/$last.finished" 2>/dev/null; do
-            sleep 10; t=$((t + 10))
-            [ $t -ge $max ] && { echo "deck: timed out waiting (is the deckrunner shortcut running?)" >&2; break; }
-        done
-    fi
-    n=0
-    for l in $LEVELS; do
-        n=$((n + 1)); name=$(printf '%s-%03d-%s' "$pre" "$n" "$l")
-        # shellcheck disable=SC2086
-        run ssh $SSHO "$h" "cat ~/lb/$name/summary.txt" > "$OUT/deck-$l.txt" 2>&1
-        [ $DRY = 1 ] && continue
-        v=$(judge_summary "$OUT/deck-$l.txt")
-        [ "$v" = PASS ] || { bad=$((bad + 1)); badl="$badl $l(${v#FAIL:})"; }
-    done
-    # shellcheck disable=SC2086
-    run ssh $SSHO "$h" "rm -rf ~/lb/$pre-* ~/lb/done/$pre-* ~/levelbench.sh"
-    if [ $bad = 0 ]; then row deck "21-level crash-free + clean quit" PASS ""
-    else row deck "21-level crash-free + clean quit" FAIL "$bad bad:$badl"; fi
-    row deck "levelbench fps summary" INFO "D578 cadence / D583 SLOW lines in deck-<lvl>.txt"
+    # ONE staged Deck sweep, two rows (D1148). The crash tier used to queue its own
+    # 21 jobs written as `--secs N --script fight <level>` with NO --dir/--exe, so
+    # deckrunner ran them in its default game dir ($GE_GAMEDIR, i.e. ~/ge007) with
+    # the Deck's installed binary: levelbench's `cd "$DIR" || exit 2` died at once,
+    # no summary was ever written, and the row printed 21 `FAIL(rc )` inside 20 s
+    # while the release artifact under test was never executed. Staging the artifact
+    # is gate_deck_pixel's job, and everything the crash tier wants (exit code,
+    # clean-quit tell, crash-log presence) is already in the golden-recipe summaries
+    # that tier pulls. Gating the same sweep twice, badly, was the bug.
     gate_deck_pixel "$h"
+    if [ "${deck_swept:-0}" != 1 ]; then
+        row deck "21-level crash-free + clean quit (staged release artifact)" SKIPPED "no staged Deck sweep ran - see the structural-tier row for the reason"
+    else
+        bad=0; badl=
+        for p in $LEVEL_PAIRS; do
+            name=${p%%:*}
+            v=$(judge_summary "$OUT/deck-$name.txt")
+            [ "$v" = PASS ] || { bad=$((bad + 1)); badl="$badl $name(${v#FAIL:})"; }
+        done
+        if [ $bad = 0 ]; then
+            row deck "21-level crash-free + clean quit (staged release artifact)" PASS "judged from the staged golden-recipe sweep's own summaries (§D95, D1148)"
+        else
+            row deck "21-level crash-free + clean quit (staged release artifact)" FAIL "$bad bad:$badl"
+        fi
+    fi
+    row deck "levelbench fps summary" INFO "D578 cadence / D583 SLOW lines in deck-<lvl>.txt"
 }
 
 case $MODE in
     win) gate_win;;
     deck) gate_deck;;
     mac) gate_mac;;
+    # Print/write the by-eye checklist on its own, without burning a sweep: the record exists so
+    # the maintainer can fill it before the gate is run (D1155).
+    playtest) gate_playtest;;
     all) gate_win; gate_deck; gate_mac;;
 esac
 
@@ -395,4 +539,9 @@ for r in "${ROWS[@]}"; do
     printf '%-5s %-52s %-8s %s\n' "$a" "$b" "$c" "$d"
 done
 if [ $FAILS = 0 ]; then echo "OVERALL: no failures"; else echo "OVERALL: $FAILS FAIL"; fi
+if [ $PLAYTEST_DUE = 1 ]; then
+    echo "PLAYTEST DUE: the rows above certify build identity, crash-freedom, clean exit, settings"
+    echo "round-trip and pixel reproducibility only. Fill $OUT/playtest.txt"
+    echo "(items + why: docs/dev/RELEASE-GATE.md, 'Human playtest pass') before calling this a release."
+fi
 [ $FAILS = 0 ]

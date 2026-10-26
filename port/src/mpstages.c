@@ -1,9 +1,11 @@
 /*
  * D979: multiplayer stage registry + paged stage-select grid.
  * See port/include/mpstages.h. Rule 2: Game.CutContent was approved by the
- * maintainer 2026-10-18 as an opt-in setting (default off; the Original N64
- * preset forces it off). With it off the registry is exactly the vanilla
- * multi_stage_setups[] table, so the select screen is unchanged.
+ * maintainer 2026-10-18 as an opt-in setting. D1160 states the default precisely:
+ * the kVideoPresets row (port/src/video.c) is 0 in BOTH columns, so neither the
+ * Port-defaults button nor the Original N64 button turns it on -- an opt-in has to be
+ * made in the ini and is cleared by either preset. With it off the registry is exactly
+ * the vanilla multi_stage_setups[] table, so the select screen is unchanged.
  */
 #include <ultra64.h>
 #include <SDL.h>
@@ -22,7 +24,10 @@ extern const s32 port_cut_stage_count;
 /* port/src/video.c */
 extern s32 portCutContent;
 
-/* Vanilla 12 + the 8 cut maps leave room for mod stages later. */
+/* Headroom for mod stages later. What ships today is vanilla 12 + the 2 cut maps the
+ * cartridge's own comments mark "works" (Statue, Cradle): see port_cut_stage_setups[] /
+ * port_cut_stage_count = 2 in src/game/front.c (D979). The other six commented-out rows
+ * are not restored -- they have no MP setup the ROM provides. */
 #define MPSTAGES_MAX 64
 
 static struct mp_stage_setup s_Stages[MPSTAGES_MAX];

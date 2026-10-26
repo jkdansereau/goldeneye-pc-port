@@ -326,7 +326,11 @@ static void jpFree(struct jval *v)
         return;
     for (int i = 0; i < v->nchild; i++) {
         if (v->type == JV_OBJ) { /* pairs: [key, value] flattened */
-            free(v->child[2 * i]->str);
+            /* D1160: the key is itself a jval node (jpObject allocates it as JV_STR and
+             * stores it in child[2i]); freeing only ->str leaked one node per object key,
+             * per mod.json parse -- and mod.json is parsed on boot, on every F10 live-swap
+             * peek and on every swap apply. */
+            jpFree(v->child[2 * i]);
             jpFree(v->child[2 * i + 1]);
         } else {
             jpFree(v->child[i]);
@@ -2314,8 +2318,12 @@ static void rommodPatchProps(void)
     for (i = 0; i < s_propTbl.count; i++) {
         const struct rommodModelRow *r = &s_propTbl.rows[i];
         ModelFileHeader *h = rommodMakeHeader(r, &m, &unmapped);
-        if (!h)
+        if (!h) {
+            /* D1160: the half-built table used to leak here (so did the rows already made).
+             * Behaviour is unchanged: vanilla PitemZ_entries stays in place. */
+            free(tbl);
             return;
+        }
         tbl[i].header = h;
         tbl[i].filename = r->name;
         tbl[i].scale = r->scale;
@@ -2354,8 +2362,12 @@ static void rommodPatchChrs(void)
     for (i = 0; i < s_chrTbl.count; i++) {
         const struct rommodModelRow *r = &s_chrTbl.rows[i];
         ModelFileHeader *h = rommodMakeHeader(r, &m, &unmapped);
-        if (!h)
+        if (!h) {
+            /* D1160: the half-built table used to leak here (so did the rows already made).
+             * Behaviour is unchanged: vanilla c_item_entries stays in place. */
+            free(tbl);
             return;
+        }
         tbl[i].header = h;
         tbl[i].filename = r->name;
         tbl[i].scale = r->scale;
@@ -2806,7 +2818,25 @@ static int rmiReadAll(const char *path, u8 **out, u32 *outSize)
     FSFile *f = fsOpen(path, "rb");
     if (!f)
         return 0;
-    u32 size = (u32)fsSize(f);
+    /* D1160: fsSize() is int32_t, so a file over 2 GiB came back negative and the cast to
+     * u32 asked malloc for ~4 GiB; a loose patch or .z64 dropped on the window had no size
+     * bar at all, while the same content arriving inside a .zip/.7z is capped by
+     * MOD_ARCHIVE_MAX_ENTRY/TOTAL. Bar the whole-file import with the bar the pack reader
+     * already uses (ROMMOD_MAX_PACK) and name an empty file as empty instead of as
+     * unreadable (malloc(0) may return NULL and used to report "cannot read"). */
+    int32_t sz = fsSize(f);
+    if (sz <= 0) {
+        fsClose(f);
+        sysLogPrintf(LOG_ERROR, "rommod: '%s' is empty; nothing to import", path);
+        return 0;
+    }
+    if ((u32)sz > ROMMOD_MAX_PACK) {
+        fsClose(f);
+        sysLogPrintf(LOG_ERROR, "rommod: '%s' is %u bytes, over the %u-byte import limit; refused",
+                     path, (unsigned)sz, (unsigned)ROMMOD_MAX_PACK);
+        return 0;
+    }
+    u32 size = (u32)sz;
     u8 *buf = (u8 *)malloc((size_t)size);
     int ok = buf && fsRead(f, buf, (int32_t)size) == (int32_t)size;
     fsClose(f);

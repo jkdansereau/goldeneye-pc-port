@@ -111,11 +111,6 @@ int  inputPadBindingSet(int seat, int act, int slot, int src);   /* src < 0 clea
 int  inputPadBindingConflict(int seat, int act, int slot);   /* D394: other action sharing the source, or -1 */
 int  inputPadBindingReset(int act);                /* all seats; returns seats changed */
 
-/* D345(b): 1 while the 1:1 menu pointer owns cursor_h/v_pos (in a menu,
- * abs pointer available, mouse used within the re-assert window). Port
- * screens that teleport the crosshair should skip their snap when set. */
-int  inputMenuPointerLive(void);
-
 /* Re-enumerate gamepads after a hotplug (SDL_CONTROLLERDEVICEADDED/REMOVED). */
 void inputRescanPads(void);
 int  inputPadFamily(int seat);                               /* D471: 0 Xbox, 1 PS, 2 Nintendo */

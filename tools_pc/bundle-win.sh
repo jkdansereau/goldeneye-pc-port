@@ -21,9 +21,23 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT"
 
-VERSION="${1:-$(git describe --tags --always --dirty 2>/dev/null || echo 0.0.0-dev)}"
+# D1158: the fallback version comes from `git describe`, and describe is hijackable by any
+# tag — the `backup/…` and `archive/…` tags this repo keeps for superseded release tips turned
+# the download name into a *path* (dist/goldeneye-pc-port-backup/release-v0.7.0-issued-…-win64/)
+# and shipped a mis-named package. Restrict describe to release tags, flatten any separator, and
+# refuse a nested name outright. For a release cut, pass the version explicitly
+# (tools_pc/bundle-win.sh 0.7.0-<sha>) — that is how every published name was produced.
+if [ -n "${1:-}" ]; then
+  VERSION="$1"
+else
+  VERSION="$(git describe --tags --match 'v[0-9]*' --always --dirty 2>/dev/null | tr '/' '-')"
+  [ -n "$VERSION" ] || VERSION="0.0.0-dev"
+fi
 VERSION="${VERSION#v}"                                  # strip a leading "v"
 NAME="goldeneye-pc-port-${VERSION}-win64"
+case "$NAME" in
+  */*) echo "error: refusing a nested bundle name ($NAME) — pass the version explicitly" >&2; exit 1 ;;
+esac
 OUT="dist/${NAME}"
 MINGW="${MINGW_PREFIX:-/mingw64}"
 
@@ -46,8 +60,17 @@ cp "$EXE" "$OUT/"
 # bundle work for US/PAL/JP ROMs. CI builds all three into build-pc/; a local
 # bundle only has the region it built, and the rest are skipped with a message.
 SIBLING_EXES=()
-for sib in build-pc/ge007.pal.x86_64.exe build-pc/ge007.jpn.x86_64.exe; do
+# D1179: the RC matrix builds each region in its own dir (BUILD_DIR=build-pc-pal
+# ./build-pc.sh pal-final, D1177) while this lookup was single-dir, so a matrix-run
+# bundle would silently ship the region it built and drop the other two — which is
+# the region re-exec path (port/src/romdata.c) failing for a PAL or JP ROM user.
+# CI's single-dir layout still works; a missing sibling is still reported.
+SEEN_SIB=""
+for sib in build-pc/ge007.pal.x86_64.exe build-pc-pal/ge007.pal.x86_64.exe \
+           build-pc/ge007.jpn.x86_64.exe build-pc-jpn/ge007.jpn.x86_64.exe; do
+  case " $SEEN_SIB " in *" $(basename "$sib") "*) continue;; esac
   if [ -f "$sib" ]; then
+    SEEN_SIB="$SEEN_SIB $(basename "$sib")"
     cp "$sib" "$OUT/"
     SIBLING_EXES+=("$sib")
     echo "    + $(basename "$sib") (region re-exec)"
@@ -57,8 +80,12 @@ for sib in build-pc/ge007.pal.x86_64.exe build-pc/ge007.jpn.x86_64.exe; do
 done
 
 # --- runtime DLLs ---------------------------------------------------------
-# Explicit allowlist; the closure check below fails the build if the exe needs
-# a MinGW DLL that is not on this list.
+# Explicit allowlist; the import-closure check below fails the bundle if the exe
+# imports a DLL that is neither on this list nor a Windows system DLL.
+# Search order: the MinGW prefix first (authoritative), then the build directory
+# — a hand-staged runtime DLL next to the engine (SDL2.dll on boxes whose MinGW
+# has the import library but not the binary) is a legitimate source, but it must
+# be *found*, never silently skipped.
 DLLS=(
   SDL2.dll
   zlib1.dll
@@ -67,20 +94,62 @@ DLLS=(
   libgcc_s_seh-1.dll
   libssp-0.dll
 )
+EXEDIR="$(dirname "$EXE")"
 for d in "${DLLS[@]}"; do
-  if [ -f "$MINGW/bin/$d" ]; then
-    cp "$MINGW/bin/$d" "$OUT/"
-    echo "    + $d"
+  src=""
+  for cand in "$MINGW/bin/$d" "$EXEDIR/$d"; do
+    if [ -f "$cand" ]; then src="$cand"; break; fi
+  done
+  if [ -n "$src" ]; then
+    cp "$src" "$OUT/"
+    echo "    + $d  (from $src)"
   else
-    echo "    . $d (not in $MINGW/bin — skipped)"
+    echo "    . $d (not in $MINGW/bin or $EXEDIR — skipped)"
+    # D1179: $MINGW is ${MINGW_PREFIX:-/mingw64}. Run this script from the MSYS2
+    # MINGW64 shell, where /mingw64 is the real prefix; from a non-MSYS2 bash
+    # (Git for Windows) the same name resolves to Git's own mingw64, which has no
+    # SDL2.dll, and the bundle falls to the build dir. The import-closure guard
+    # below catches it loudly (D1147) — the cure is to re-run with
+    # MINGW_PREFIX pointing at the MSYS2 prefix.
   fi
 done
 
-# --- verify the dependency closure --------------------------------------
+# --- verify the import closure ------------------------------------------
+# Ground truth is the engine's PE import table, not ldd's path resolution: an
+# ldd-only check flags just MinGW-prefix-resolved DLLs and stays silent about a
+# DLL the exe needs that resolved next to the build output (D1147: that is how a
+# win64 bundle passed its own guard while shipping no SDL2.dll at all).
 missing=0
-if command -v ldd >/dev/null 2>&1; then
-  # Every exe in the bundle (main + region siblings) must find its MinGW DLLs
-  # from the ones copied above.
+SYSDLL='^(kernel32|ntdll|user32|gdi32|ole32|oleaut32|advapi32|shell32|shlwapi|comdlg32|imm32|version|winmm|winusb|setupapi|iphlpapi|ws2_32|dbghelp|powrprof|psapi|wtsapi32|crypt32|cfgmgr32|bcrypt|secur32|userenv|uxtheme|hid|synchronization|dwrite|runtimeobject|msvcrt|msvcr[0-9]*|msvcp[0-9]*|vcruntime[0-9]*|api-ms-win[A-Za-z0-9-]*)\.dll$'
+PY=""
+for cand in python3 python; do
+  if command -v "$cand" >/dev/null 2>&1; then PY="$cand"; break; fi
+done
+BUNDLE_EXES=("$OUT/$(basename "$EXE")")
+for sib in ${SIBLING_EXES[@]+"${SIBLING_EXES[@]}"}; do
+  BUNDLE_EXES+=("$OUT/$(basename "$sib")")
+done
+if [ -n "$PY" ] && [ -f tools_pc/pe_imports.py ]; then
+  # Windows-native python prints CRLF; strip CR before any comparison.
+    imports="$("$PY" tools_pc/pe_imports.py "${BUNDLE_EXES[@]}" 2>/dev/null | tr -d '\015')"
+  if [ -n "$imports" ]; then
+    nimp=0
+    while read -r name; do
+      [ -n "$name" ] || continue
+      nimp=$((nimp + 1))
+      if printf '%s\n' "$name" | grep -qiE "$SYSDLL"; then continue; fi
+      if [ ! -f "$OUT/$name" ]; then
+        echo "    MISSING: $name (imported by the engine; not bundled, not a system DLL)" >&2
+        missing=1
+      fi
+    done <<< "$imports"
+    echo "    import closure: $(printf '%s\n' "$imports" | sort -u | wc -l) imported DLLs checked against the bundle"
+  else
+    echo "    (pe_imports.py produced nothing — falling back to ldd)" >&2
+  fi
+fi
+if [ "$missing" -eq 0 ] && command -v ldd >/dev/null 2>&1; then
+  # Secondary check: every MinGW-resolved dependency must be bundled too.
   for ex in "$EXE" ${SIBLING_EXES[@]+"${SIBLING_EXES[@]}"}; do
     while read -r name _ path _; do
       case "$path" in
@@ -89,10 +158,11 @@ if command -v ldd >/dev/null 2>&1; then
       esac
     done < <(ldd "$ex")
   done
-else
-  echo "    (ldd unavailable — skipping closure check)"
+elif [ -z "$PY" ]; then
+  echo "error: neither python nor ldd is available to verify the dependency closure" >&2
+  exit 1
 fi
-[ "$missing" -eq 0 ] || { echo "error: exe needs MinGW DLLs that were not bundled (see above)" >&2; exit 1; }
+[ "$missing" -eq 0 ] || { echo "error: the engine imports DLLs that are not in the bundle (see above)" >&2; exit 1; }
 
 # --- docs + licenses ---------------------------------------------------
 EXE_NAME="$(basename "$EXE")"
@@ -136,7 +206,12 @@ if [ ! -d "$OUT/licenses/libwinpthread" ] && [ ! -d "$OUT/licenses/winpthreads" 
   echo "WARNING: no license text for the bundled libwinpthread (checked $MINGW/share/licenses/{libwinpthread,winpthreads}); check the package before release" >&2
 fi
 if ! ls -d "$OUT"/licenses/mingw-w64* >/dev/null 2>&1; then
-  echo "WARNING: no mingw-w64 runtime license text (checked $MINGW/share/licenses/mingw-w64*); check the package before release" >&2
+  # D1158: this line used to read like a lookup failure in this script. It is not one:
+  # this MSYS2 install exposes share/licenses/{gcc-libs,libwinpthread} and ships no
+  # mingw-w64 CRT text at all (no such package directory exists here). The CRT objects
+  # linked into the exe are declared in NOTICE; their license/disclaimer text has to be
+  # vendored in-tree (tools_pc/dist/, next to GPL-3.0.txt) before a download is published.
+  echo "WARNING: no mingw-w64 CRT license text on this box ($MINGW/share/licenses provides gcc-libs + libwinpthread only). The CRT is declared in NOTICE; vendor its text in tools_pc/dist/ before publishing (D1158)." >&2
 fi
 
 # --- save converter (D492): emulator .eep <-> port .eep, stdlib-only -----
@@ -188,6 +263,18 @@ CV="$REPO_ROOT/tools_pc/dist/prepare-assets/ge007-convert.exe"
 [ -f "$CV" ] || { echo "error: $CV not found — freeze it with PyInstaller first (see above)" >&2; exit 1; }
 cp "$CV" "$PREP/"
 echo "    + prepare-assets/ge007-convert.exe ($(du -h "$CV" | cut -f1))"
+# N1 (v0.7.0 legal review, maintainer-approved 2026-10-25): that onefile carries
+# PyInstaller's bootloader (GPL-2.0-or-later with the Bootloader Exception) and an
+# embedded CPython (PSF license), so their texts travel with the download rather
+# than living only in NOTICE's prose.
+for lt in PyInstaller-COPYING.txt CPython-LICENSE.txt; do
+  if [ -f "tools_pc/dist/$lt" ]; then
+    cp "tools_pc/dist/$lt" "$OUT/licenses/$lt"
+    echo "    + licenses/$lt"
+  else
+    echo "WARNING: tools_pc/dist/$lt missing — the bundle ships PyInstaller's bootloader and an embedded CPython without their license texts" >&2
+  fi
+done
 
 # --- guard: no ROM / game data snuck in --------------------------------
 if find "$OUT" -type f \( -iname '*.z64' -o -iname '*.n64' -o -iname '*.v64' \) | grep -q .; then

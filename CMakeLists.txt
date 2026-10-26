@@ -198,13 +198,28 @@ else()
   message(FATAL_ERROR "Unknown ROMID: ${ROMID}")
 endif()
 
-# git hash for version info
-execute_process(COMMAND git rev-parse --short HEAD
-  WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
-  OUTPUT_VARIABLE VERSION_HASH OUTPUT_STRIP_TRAILING_WHITESPACE
-  ERROR_QUIET)
+# git hash for version info. D1150: a box whose build shell has no `git` (or a tree
+# exported without .git) used to land on "unknown" silently, producing a loadable release
+# artifact that cannot say what it was built from. Two changes: GE_BUILD_HASH is an explicit
+# provenance override for exactly that case (-DGE_BUILD_HASH=<sha> or the env var), and the
+# fallback is now loud.
+if(DEFINED GE_BUILD_HASH AND NOT "${GE_BUILD_HASH}" STREQUAL "")
+  set(VERSION_HASH "${GE_BUILD_HASH}")
+elseif(DEFINED ENV{GE_BUILD_HASH} AND NOT "$ENV{GE_BUILD_HASH}" STREQUAL "")
+  set(VERSION_HASH "$ENV{GE_BUILD_HASH}")
+else()
+  execute_process(COMMAND git rev-parse --short HEAD
+    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+    OUTPUT_VARIABLE VERSION_HASH OUTPUT_STRIP_TRAILING_WHITESPACE
+    ERROR_QUIET)
+endif()
 if(NOT VERSION_HASH)
+  # Loud, but not fatal: an intentionally unstamped build must be a deliberate act, so the
+  # override exists and this line names it. The release artifact gate rejects an unknown
+  # stamp by design (D1153 identity tier), so this configure-time line is a warning to the
+  # builder, not the gate.
   set(VERSION_HASH "unknown")
+  message(WARNING "VERSION: no git provenance available (no git on PATH, or not a git checkout) - this artifact will stamp 'unknown'. For a release artifact build from a git checkout, or pass -DGE_BUILD_HASH=<sha> / GE_BUILD_HASH=<sha> deliberately (D1150).")
 endif()
 
 # Provenance, printed by --version and at startup (port/src/main.c): a build

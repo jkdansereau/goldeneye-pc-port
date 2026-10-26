@@ -272,10 +272,14 @@ static struct Row rows[] = {
     SEP(V3),
     { .key="Video.TextureFilter", .label="Texture filter", .kind=ROW_ENUM, .step=1, .names=kTexFilter },
     { .key="Video.Anisotropy", .label="Anisotropic filtering", .kind=ROW_SLIDER, .step=1, .unit="x" },
-    /* G1 / D1126: the XBLA HD keys (Mod.XblaHd / Mod.XblaChars) have NO overlay row,
-     * following the Video.TexturePack precedent: registered ini key, no UI row, no
-     * help string -- an actively developed experimental route, documented in the README
-     * and the user guide rather than offered as a setting. */
+    /* G1 / D1126 (amended by D1161): the XBLA HD keys (Mod.XblaHd / Mod.XblaChars)
+     * have no row in the shipped default UI -- registered ini keys, following the
+     * Video.TexturePack precedent: an actively developed experimental route, documented
+     * in the README and the user guide rather than offered as a setting. D1161 added a
+     * row that exists ONLY while the key is on (see the rows under "Mod"), so a player
+     * who opted in through the ini can see the setting, turn it off, and see why the
+     * Display mode row reads what it reads. Default off therefore still means no row on
+     * any page. */
     SEP(V4),
     { .key="Video.SafeAreaCrop", .label="Crop overscan", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },
     /* 1.0x..8.0x the authored distance (ini 100..800 %; 2.5x default).
@@ -469,6 +473,24 @@ static struct Row rows[] = {
     /* D977: the installed mod to play (data/mods/<name>/, tools_pc/modprepare.py).
      * Applies on the next launch: a mod is mapped before the game starts. */
     { .key="__Mod", .label="Mod", .kind=ROW_MOD, .restart=1 },
+    /* D1161: rows for the ini-only XBLA HD keys, shown only when the key is on.
+     * .shownWhen names the row's OWN key here: the init pass resolves shownWhen by
+     * matching a key against rows[] (optionsoverlay.c:1409-1417), so a self-named
+     * condition resolves to this row's own config pointer -- a use this file has not
+     * made before (Video.FullscreenMode names a different key). Off = absent, so the
+     * shipped default page is unchanged. All three are restart rows on purpose:
+     * Mod.XblaHd decides the memory layout (portBigDram) at boot, so a row here must
+     * not pretend to apply live. */
+    { .key="Mod.XblaHd", .label="XBLA HD textures", .kind=ROW_TOGGLE, .step=1, .names=kOnOff,
+      .restart=1, .shownWhen="Mod.XblaHd", .shownValue=1 },
+    { .key="Mod.XblaChars", .label="XBLA HD characters", .kind=ROW_TOGGLE, .step=1, .names=kOnOff,
+      .restart=1, .shownWhen="Mod.XblaHd", .shownValue=1 },
+    /* Mod.XblaChars and Mod.XblaGuns gate on Mod.XblaHd rather than on themselves:
+     * they are meaningless without the HD layer, and XblaGuns defaults to 1, so a
+     * self-gated row would show it in the default UI -- exactly what G1/D1126 keeps
+     * out. With the HD layer off, none of the three rows exists. */
+    { .key="Mod.XblaGuns", .label="XBLA HD guns", .kind=ROW_TOGGLE, .step=1, .names=kOnOff,
+      .restart=1, .shownWhen="Mod.XblaHd", .shownValue=1 },
     /* D257: everything-unlocked goodie. D442: a pure query-time/RAM override
      * (file2.c fileGetIsCheatUnlocked + fileIsStageUnlockedAtDifficulty, plus
      * the debug flags set by portAllUnlockedApply in main.c); no save bytes are
@@ -2572,7 +2594,30 @@ static void presetProbe(void)
         valueText(i, val, sizeof(val));
         if (strcmp(val, "Modern") != 0 || !videoPresetIsActive(VIDEO_PRESET_PORT)) bad++;
         if (!configGetValue("Mod.XblaHd", &hd) || hd != 0.0) bad++;   /* G1/D1126: Modern no longer turns the HD layer on */
-        sysLogPrintf(LOG_INFO, "GE_PRESETPROBE: Modern -> N64 -> edit -> Custom -> (dropdown) Modern, last '%s', bad=%d", val, bad);
+
+        /* D1161: Modern must not own the ini-only XBLA keys -- not in write, and
+         * not in read. Set the value the way a player does (through config: there
+         * is no row while it is off) and check the whole loop:
+         *   the conditional row appears once the key is on,
+         *   Modern still reads as active with it on (otherwise the label would be
+         *       stuck on "Custom" with no way out, since Modern cannot clear it),
+         *   pressing Modern leaves the value alone,
+         *   Original N64 still clears it (exhaustive on purpose) and the row goes away.
+         * Ends back on Modern so the probe leaves the config where it found it. */
+        configSetValue("Mod.XblaHd", 1);
+        int xr = rowIndexByKey("Mod.XblaHd");
+        if (xr < 0 || !rows[xr].found || !rows[xr].showPtr) bad++;
+        if (xr >= 0 && !optionsRowIsShown(xr)) bad++;
+        if (displayModeNow() != 0 || !videoPresetIsActive(VIDEO_PRESET_PORT)) bad++;
+        videoApplyPreset(VIDEO_PRESET_PORT);
+        if (!configGetValue("Mod.XblaHd", &hd) || hd != 1.0) bad++;
+        videoApplyPreset(VIDEO_PRESET_N64);
+        if (!configGetValue("Mod.XblaHd", &hd) || hd != 0.0) bad++;
+        if (xr >= 0 && optionsRowIsShown(xr)) bad++;
+        videoApplyPreset(VIDEO_PRESET_PORT);
+        valueText(i, val, sizeof(val));
+        if (strcmp(val, "Modern") != 0) bad++;
+        sysLogPrintf(LOG_INFO, "GE_PRESETPROBE: Modern -> N64 -> edit -> Custom -> (dropdown) Modern -> D1161 ini-only loop, last '%s', bad=%d", val, bad);
     }
     sysLogPrintf(bad ? LOG_ERROR : LOG_INFO, "GE_PRESETPROBE: %s", bad ? "FAIL" : "PASS");
 }
@@ -4198,6 +4243,9 @@ static const struct { const char *key, *help; } kRowHelp[] = {
     { "Game.EndlessDeathCam", "The death camera holds until you press a button." },
     { "Game.ExtendedMpRoster", "Offers every multiplayer character, not just the unlocked eight." },
     { "Game.CutContent", "Restores the cut multiplayer maps (Statue Park, Cradle) on the stage select screen." },   /* D979 */
+    { "Mod.XblaHd", "Experimental: HD art from your own XBLA dump." },   /* D1161 */
+    { "Mod.XblaChars", "Experimental; needs XBLA HD textures on." },   /* D1161 */
+    { "Mod.XblaGuns", "Experimental HD weapons; needs XBLA HD textures on." },   /* D1161 */
     { "Game.HudScale", "Scales ammo, pickup text, dialogue and this menu." },
     { "Game.SkipIntro", "Skips the intro and opens the file select screen." },
     { "Game.AllUnlocked", "Unlocks all levels, 007 mode and every cheat." },
@@ -4617,7 +4665,17 @@ void optionsResetProbePrepare(void)
 
 /* In stage (tick 2): arm + confirm every section. The file rows enter the
  * D352 command queue (applied + persisted by the game thread at the next
- * drain); log the queue depth so the dispatch is visible. */
+ * drain); log the queue depth so the dispatch is visible.
+ *
+ * D1123: the depth check used to be a literal `>= 8` with a hard-coded
+ * composition ("6 GAME + 2 AUDIO watch rows"). That count describes one
+ * generation of the watch-settings table; the Game.* rows were removed from
+ * the table (D860/D878), so the probe WARNed forever while every section still
+ * verified with failures=0 — and would keep WARNing for any future table
+ * change that adds or removes a row. What the probe actually depends on is not
+ * a magic number: it is that a section reset dispatched *work*, i.e. that the
+ * command queue grew as a result of this dispatch. Measure the delta instead,
+ * and report the composition instead of asserting it. */
 void optionsResetProbeDispatchStage(void)
 {
     if (probeSectionN == 0) {
@@ -4626,15 +4684,19 @@ void optionsResetProbeDispatchStage(void)
                 probeSectionIdxs[probeSectionN++] = i;
     }
     probeResSelBefore = s_resSel;
+    int q0 = watchSettingsQueueCount();
     for (int s = 0; s < probeSectionN; s++) {
         optionsRowActivateReset(probeSectionIdxs[s]);   /* arm */
         optionsRowActivateReset(probeSectionIdxs[s]);   /* confirm */
     }
     int q = watchSettingsQueueCount();
-    if (q < 8) {
-        sysLogPrintf(LOG_WARNING, "wsresetprobe: stage dispatch: queue depth %d, want >= 8 (6 GAME + 2 AUDIO watch rows)", q);
+    if (q <= q0) {
+        sysLogPrintf(LOG_WARNING, "wsresetprobe: stage dispatch: queue depth %d -> %d over %d section(s): "
+            "no command was queued (D1123: a section reset must enqueue work)",
+            q0, q, probeSectionN);
     } else {
-        sysLogPrintf(LOG_INFO, "wsresetprobe: stage dispatch: %d command(s) queued (game thread drains next tick)", q);
+        sysLogPrintf(LOG_INFO, "wsresetprobe: stage dispatch: %d command(s) queued over %d section(s) "
+            "(was %d; the game thread drains next tick)", q - q0, probeSectionN, q0);
     }
 }
 

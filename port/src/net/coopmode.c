@@ -95,6 +95,9 @@ void netCoopReset(void)
     s_hostStage = -1;
     s_difficulty = 0;
     s_hostInit = 0;     /* the next host start re-reads the env */
+    /* D1171: s_run is deliberately NOT cleared here. netCoopReset() is exactly
+     * what a mid-stage peer drop runs, and the run scope exists to outlive
+     * that. netCoopOrphanTick() owns it. */
     netCoopReportClear();   /* D1091 */
 }
 
@@ -102,9 +105,102 @@ int netCoopRequested(void)  { return s_requested; }
 int netCoopDifficulty(void) { return s_difficulty; }
 int netCoopHostStage(void)  { return s_hostStage; }
 
+/* ---- D1171 (D1116): the orphan phase and the co-op RUN scope ------------
+ *
+ * netCoopActive() is a per-frame GAME-MODE predicate: requested AND a live
+ * session AND a 2P stage that is not the title. When a peer dropped mid-stage
+ * it went 0 under a still-loaded co-op stage and every co-op fence in
+ * src/game flipped back to its solo form at that instant (the D1116 list:
+ * coopChrSimBlocked, chrCanSeeBond, the chrTick animation gate, the propobj
+ * sim-owner gates, bgfog, the gun probe). The host kept rendering a co-op
+ * stage with solo gates; the visible symptom was the retail music-state trap.
+ *
+ * Two separate things are needed, and conflating them is what made the first
+ * attempt on feat/coop-chaos wrong (it latched the client and refused the
+ * host, so the one machine that owns the simulation lost its gates):
+ *
+ *   s_orphan  -- the HOST's co-op gates outlive the session while its co-op
+ *                stage is still loaded. The host is the sim owner; an
+ *                abandoned host must go on simulating the world it was
+ *                simulating, then reset when the stage is actually left.
+ *                The client is deliberately NOT latched: dropping its co-op
+ *                gates is what lets an abandoned client resume local
+ *                simulation and stay playable.
+ *   s_run     -- "this machine is inside a co-op run", true from the co-op
+ *                launch until this side is back at the front end with no
+ *                session. It is for guards that must not be reachable
+ *                mid-run, above all the retail `while(1)` music trap behind
+ *                the D1078 fence: that fence only ever runs for an
+ *                (old,new) pair the retail switch does not handle, so widening
+ *                its predicate changes nothing about music and changes only
+ *                what would otherwise be an infinite loop. */
+static int s_orphan = 0;
+static int s_run = 0;
+
+int netCoopOrphaned(void) { return s_orphan; }
+int netCoopRunScope(void) { return s_run; }
+
+/* Called by netplayDeactivate() INSTEAD of netCoopReset() when it decides the
+ * co-op stage is still loaded. Returns 1 = the gates stay latched (caller must
+ * not reset), 0 = nothing latched, reset as before. Host-only by design.
+ * `wasHost` is passed in because netplayDeactivate has already cleared the
+ * session by the time it asks, and netplayIsHost() is session-scoped. */
+int netCoopOrphanBegin(int wasHost)
+{
+    if (s_orphan)
+        return 1;                       /* a second drop while orphaned keeps the latch */
+    if (!s_requested || !wasHost || g_StageNum == LEVELID_TITLE)
+        return 0;
+    s_orphan = 1;
+    sysLogPrintf(LOG_NOTE,
+        "netcoop: peer dropped mid-stage -- co-op gates held for the rest of stage %d "
+        "(orphan latch; the abandoned host keeps simulating what it was simulating)",
+        (int)g_StageNum);
+    return 1;
+}
+
+void netCoopRunBegin(void) { s_run = 1; }   /* D1171: called at a co-op stage load */
+
+/* Runs every frame, session or not: releases the latch when the orphaned
+ * co-op stage has actually been left, and ends the run scope when this side
+ * is back at the front end with no session. */
+void netCoopOrphanTick(void)
+{
+    if (s_orphan && (g_StageNum == LEVELID_TITLE || gamemode != GAMEMODE_MULTI)) {
+        /* D1171: this clears the co-op REQUEST the way netCoopReset() does but
+         * deliberately does NOT call netCoopReset(), because that also runs
+         * netCoopReportClear(). Measured reason: the release fires while the
+         * front end is initialising its menu, and a co-op stage that ends with
+         * no report falls through to the solo mission-failed menu, which loads
+         * its briefing text out of the Bond save the netplay launch cleared
+         * (npFolderClear, D1094) -- a NULL deref:
+         *   strcmp <- fileGetIndex+0x41 <- _fileNameLoadToAddr+0x18
+         *         <- load_briefing_text_for_stage+0x46
+         *         <- init_menu0C_missionfailed+0x30 <- menu_init+0x83c
+         *         <- lvlManageMpGame+0x5ea <- bossMainloop+0x6c5
+         * EXCEPTION 0xc0000005 at fault address 0, stage 34, the frame after
+         * "the orphaned co-op stage was left". The report is what the front end
+         * shows instead of that menu, and the next launch or deactivate clears
+         * it (netplayLaunchMpStage -> netCoopReportClear, D1091). */
+        sysLogPrintf(LOG_NOTE,
+            "netcoop: the orphaned co-op stage was left -- co-op mode ends here "
+            "(the mission report is kept for the front end)");
+        s_orphan = 0;
+        s_run = 0;
+        s_requested = 0;
+        s_hostStage = -1;
+        s_difficulty = 0;
+        s_hostInit = 0;
+    }
+    /* The run scope ends at a front end this side reached without being
+     * orphaned mid-stage (the orphan path above ends it instead). */
+    if (s_run && !s_orphan && g_StageNum == LEVELID_TITLE)
+        s_run = 0;
+}
+
 int netCoopActive(void)
 {
-    if (!s_requested || !netplayActive())
+    if (!s_requested || !(netplayActive() || s_orphan))
         return 0;
     if (g_StageNum == LEVELID_TITLE || gamemode != GAMEMODE_MULTI)
         return 0;
@@ -567,8 +663,12 @@ static void coHarnessTick(void)
             endOn = 1;
         }
     }
-    if (!netplayIsHost())
-        return;
+    if (!netplayIsHost() && !netCoopOrphaned())
+        return;   /* D1171: an orphaned host is still running the host's stage, and
+                   * driving its mission end on demand is how D1116's post-fix
+                   * expectation gets measured -- "the host reaches mission end /
+                   * results crash-free with the co-op gates still reported".
+                   * Harness-only path (GE_NETCOOPOBJTEST / GE_NETCOOPENDTEST). */
     if (objOn && s_probeFrame == objFrame) {
         objOn = 0;
         sysLogPrintf(LOG_NOTE, "netcoop: harness OBJTEST f=%u chrSetStageFlags(NULL, 0x%x)",
@@ -771,7 +871,11 @@ static void guardKillTick(void)
 
     if (s_probeFrame % 30 == 0) {
         int live = 0, side = netplayIsHost() ? 'H' : 'C';
-        char nums[160];
+        /* D1165: `nums` was uninitialized, so a census with live == 0 printed the
+         * stack bytes after it (unbounded until a stray NUL) instead of an empty
+         * list — an uninitialized-memory read in the port's own probe log, and it
+         * made netplay_guardrespawn_accept.sh's GUARDST parser choke. */
+        char nums[160] = "";
         int pos = 0;
         for (n = 0; n < g_NumChrSlots && n < 512; n++) {
             const ChrRecord *c = &g_ChrSlots[n];

@@ -198,6 +198,37 @@ static u16 quantiseMaxdamage(f32 md)
     return (u16)(md + 0.5f);
 }
 
+/* D1166 (F2 evidence harness; inert unless GE_NETOBJTESTLEVEL=<0..255> is set,
+ * and it changes nothing unless it is set): report <n> as the destruction level
+ * of every destroyed object this host encodes, so the client's seed-table clamp
+ * (netObjClientApply) can be exercised on the wire at a level the decoder cannot
+ * produce. Same idiom as GE_NETTILEBAD (D1074), which corrupts one packet on
+ * purpose to exercise the receiver's gate. GE_ONLINE-only code: nothing here is
+ * compiled into a shipped artifact. */
+static int objTestLevelOverride(void)
+{
+    static int parsed = 0;
+    static int val = -1;
+    if (!parsed) {
+        const char *e = getenv("GE_NETOBJTESTLEVEL");
+        parsed = 1;
+        if (e != NULL && *e != '\0') {
+            long v = strtol(e, NULL, 10);
+            if (v >= 0 && v <= 255)
+                val = (int)v;
+            else
+                sysLogPrintf(LOG_WARNING,
+                    "NETOBJ: GE_NETOBJTESTLEVEL='%s' ignored (want 0..255)", e);
+        }
+        if (val >= 0)
+            sysLogPrintf(LOG_WARNING,
+                "NETOBJ: GE_NETOBJTESTLEVEL=%d armed — this host reports that "
+                "destruction level for destroyed objects (test-only; the client "
+                "must clamp it before objDeform)", val);
+    }
+    return val;
+}
+
 static void objWriteState(u8 *st, ObjectRecord *o)
 {
     u8  flags = 0;
@@ -210,6 +241,11 @@ static void objWriteState(u8 *st, ObjectRecord *o)
         flags |= OBJF_REMOVE;
     if (level < 0)
         level = 0;
+    if (flags & OBJF_DESTROYED) {
+        int tl = objTestLevelOverride();
+        if (tl >= 0)
+            level = tl;
+    }
     st[OF_FLAGS] = flags;
     st[OF_LEVEL] = (u8)level;      /* (maxdamage>>2)+1 when destroyed; u8 wraps >255 (won't happen) */
     st[OF_MAXD]     = (u8)(maxd >> 8);
@@ -289,8 +325,30 @@ void netObjClientApply(const NetEnt *e)
         sysLogPrintf(LOG_NOTE,
             "NETOBJ-CLIENT: obj %u -> destroyed (level %u, maxd %u; objDeform on transition)",
             (unsigned)ord, (unsigned)lv, (unsigned)maxd);
-        if (o->model != NULL)
+        if (o->model != NULL) {
+            /* D1164 (lane #2 F2): lv came off the wire bounded only by "> 0". It is
+             * objGetDestroyedLevel on the HOST (src/game/propobj.c:468: ((s32)maxdamage >> 2)
+             * + 1, maxdamage is an f32), so an honest host already reaches values past the
+             * six-wide seed table objDeform indexes (src/bondtypes.h:1690/1695 Seed[6]/seed[6])
+             * - at explosiontype AND explosiontype + 3, so the stride reaches well past the
+             * record. This is the call site that crashed the co-op client once before (D1115,
+             * the Facility gas tanks), and the guard that landed there was only the model test.
+             * Clamped to the enum this value is cast to; the deform stays cosmetic and
+             * in-bounds, which is what the mirror is for. */
+            if (lv >= (u32)E_EXPLOSIONTYPE_COUNT) {
+                static unsigned s_lvLogged = 0;
+                if (s_lvLogged < 8) {
+                    s_lvLogged++;
+                    sysLogPrintf(LOG_WARNING,
+                        "NETOBJ-CLIENT: destroyed level %u is outside the deformation seed "
+                        "table (want < %d); deforming with %d instead",
+                        (unsigned)lv, (int)E_EXPLOSIONTYPE_COUNT,
+                        (int)E_EXPLOSIONTYPE_COUNT - 1);
+                }
+                lv = (u32)E_EXPLOSIONTYPE_COUNT - 1u;
+            }
             objDeform(o, (E_EXPLOSIONTYPE)lv);
+        }
     } else if (!(flags & OBJF_DESTROYED) && wasDestroyed) {
         sysLogPrintf(LOG_NOTE,
             "NETOBJ-CLIENT: obj %u -> alive (clear direction; no deform)", (unsigned)ord);

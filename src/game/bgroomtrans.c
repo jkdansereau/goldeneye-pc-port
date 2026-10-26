@@ -114,7 +114,15 @@ static void roomMtxEnsureCap(s32 wanted)
         fl = (u8 *)malloc(wanted);
         vsa = (float *)malloc(wanted * sizeof(float));
         if (!mf || !fl || !vsa)
-            return;                /* no float path; the s32 pack runs as before */
+        {
+            /* D1162: the allocations that DID succeed used to be dropped here. Behavior
+             * is unchanged -- no float path, the s32 pack runs as before -- only the leak
+             * is closed. xblaArenaAlloc is a bump arena: the Mtxf slab it handed out is
+             * not individually freeable and is left to the arena, as always. */
+            if (fl)  free(fl);
+            if (vsa) free(vsa);
+            return;
+        }
         memset(fl, 0, wanted);
         for (k = 0; k < wanted; k++)
             vsa[k] = 1.0f;
@@ -131,7 +139,17 @@ static void roomMtxEnsureCap(s32 wanted)
     fl = (u8 *)malloc(wanted);
     vsa = (float *)malloc(wanted * sizeof(float));
     if (!st || !ri || !ro || !m || !mf || !fl || !vsa)
+    {
+        /* D1162: same class as above -- the successful allocations are released instead
+         * of dropped, and the current cache stays in place. No behavior change; the two
+         * xblaArenaAlloc slabs are not individually freeable in a bump arena. */
+        if (st)  free(st);
+        if (ri)  free(ri);
+        if (ro)  free(ro);
+        if (fl)  free(fl);
+        if (vsa) free(vsa);
         return;                    /* keep the current cache */
+    }
     /* carry over the live slots; the new tail is initialized by the
      * initializeRoomData reset loop (its bound is roomMtxCap()) */
     memcpy(st, s_roomStatusFlags, s_roomMtxCap);

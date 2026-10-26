@@ -163,8 +163,10 @@ static int  g_initRan;              /* xblaInit() has searched for the dump */
 static int  cfgXblaHd = 0;          /* Mod.XblaHd (D914): HD level + props when a dump is found.
                                  * G1 / D1126: default OFF as of v0.7.0 -- both presets now leave it 0,
                                  * and the loader early-outs before it even searches for a dump (see
-                                 * xblaInit). Set Mod.XblaHd = 1 in ge007.ini to opt in; the route is
-                                 * ini-only, with no options-overlay row (Video.TexturePack precedent). */
+                                 * xblaInit). Opt in with Mod.XblaHd = 1 in ge007.ini. D1161 amended the
+                                 * "ini-only, no options-overlay row" part: the F10 row now exists, but
+                                 * only while the key is on, so a player who opted in can see it and turn
+                                 * it off, and a default install still shows nothing. */
 static int  cfgXblaChars = 0;       /* Mod.XblaChars: HD characters (D944-D949), off until seen by eye */
 static int  cfgXblaGuns = 1;        /* Mod.XblaGuns: HD first-person guns (D1002), with the HD setting */
 static char cfgXblaDump[512];       /* Mod.XblaDump: dump folder; empty = added-content/ */
@@ -246,6 +248,12 @@ static int ensureDir(const char *p)
     return XB_MKDIR(p) == 0 || isDir(p);
 }
 
+/* D1160: two claims in this text were false when it was checked against the tree --
+ * ".7z ... are not read" (xblaArchiveIsSupported + unpackAndFind read it, and findDump
+ * collects .7z candidates) and "Options > Video > XBLA HD level, on by default" (D1126
+ * removed the overlay row and made both presets 0). The text is only written for new
+ * installs: writeReadme bails out if the file already exists, so an existing added-content/
+ * folder keeps whatever it was given. */
 static void writeReadme(const char *dir)
 {
     char p[400];
@@ -263,13 +271,16 @@ static void writeReadme(const char *dir)
           "Put the UNPACKED game folder (the one named \"Bean\", containing default.xex and a\r\n"
           "files folder with \"new\" and \"original\" inside) here. It is found up to two folders\r\n"
           "deep, so added-content\\Bean and added-content\\something\\Bean both work.\r\n"
-          "Archives (.7z, .zip, .rar) are not read: unpack them first.\r\n\r\n"
+          "A .7z is read for you: it is unpacked once into data\\xbla-cache and reused.\r\n"
+          ".zip and .rar are not read: unpack them first.\r\n\r\n"
           "Then set Video.TexturePack = xbla in ge007.ini and start the game. The first start\r\n"
           "converts the textures into mods\\xbla\\textures (a few seconds); later starts reuse\r\n"
           "that cache until the files change. Nothing is uploaded or shipped, and nothing\r\n"
           "happens at all unless you select the xbla pack.\r\n\r\n"
-          "The HD levels and objects (Options > Video > XBLA HD level, on by default) use the\r\n"
-          "same folder; Mod.XblaDump in ge007.ini can point at a dump somewhere else.\r\n", f);
+          "The HD levels and objects are a separate setting: Mod.XblaHd = 1 in ge007.ini. It is\r\n"
+          "OFF by default; once it is on, an 'XBLA HD textures' row appears in the PC options\r\n"
+          "(F10) so you can see it and switch it back off. Either way it\r\n"
+          "applies on the next start. Mod.XblaDump in ge007.ini can point at a dump elsewhere.\r\n", f);
     fclose(f);
 }
 

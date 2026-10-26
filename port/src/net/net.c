@@ -5,8 +5,8 @@
  * docs/dev/findings.md D1055) drives everything here. P0 scope: host/client
  * init on a single game-side thread boundary, two channels (0 reliable
  * control / 1 unreliable data), LAN connect by typed address, a
- * connectionless presence query (own magic GECQP01\x02, NOT port-net's
- * PDQM\x01), and the connect handshake carrying the full file-level ROM
+ * connectionless presence query (own magic "GECQP01" + a version byte - NET_MAGIC
+ * in net.h, NOT port-net's PDQM\x01), and the connect handshake carrying the full file-level ROM
  * identity (region + ROM file name + size + sha256). Mismatch = refuse at
  * connect with a human-readable reason; the peer sees the reason string.
  *
@@ -65,8 +65,15 @@ static ENetPeer     *s_serverPeer = NULL;
 static int           s_serverPeerConnected = 0;
 
 /* The recon's rate cap (port-net §2.2: 128 KiB/s both ways); ENet 0 = the
- * unlimited default. P0 LAN traffic is handshake-sized; the cap matters
- * from P1's per-frame moves. */
+ * unlimited default. What the cap actually does, measured in the vendored copy
+ * (D1163): host.c:336-400 turns measured peer->outgoingDataTotal into
+ * peer->packetThrottleLimit, and protocol.c:1489-1494 applies that throttle in the
+ * UNRELIABLE send branch - over the cap, unreliable datagrams (this layer's
+ * per-frame MOVE/STATE traffic) are DROPPED, while reliable control packets are
+ * queued and resent. So it is an outgoing-loss regulator, not a queue limit, and it
+ * says nothing about inbound volume: netServerDrain/netClientDrain take whatever a
+ * single service call delivered, bounded only by the socket receive buffer. No
+ * inbound message budget is imposed here. */
 #define NET_BANDWIDTH (128 * 1024)
 /* The listen host's peer slots (enet_host_create's 2nd argument): co-op v1
  * is one client; headroom for the P1 session. */
@@ -123,9 +130,13 @@ static int netMsgParse(const u8 *p, size_t n, u16 *kind, u16 *payloadLen,
         return 0;
     }
     if (memcmp(p, NET_MAGIC, NET_MAGIC_LEN) != 0) {
+        /* D1163: this used to read "expected GECQP01\\x03" while NET_MAGIC was 0x07 - a
+         * stale version byte in the line an operator reads while diagnosing a refused
+         * peer. Name the expected value by reading it from the macro, so this string
+         * cannot go stale again (the §D1071/§D1100 stale-comment class). */
         sysLogPrintf(LOG_WARNING,
-            "NET: dropping peer message: bad magic (expected GECQP01\\x03; "
-            "dropped, session kept)");
+            "NET: dropping peer message: bad magic (this build expects \"GECQP01\" + "
+            "version 0x%02x; dropped, session kept)", (unsigned)(u8)NET_MAGIC[7]);
         return 0;
     }
     *kind = netU16BE(p + 8);
@@ -271,6 +282,42 @@ static int netIdMatch(const struct netRomIdentity *srv,
     return 1;
 }
 
+/* D1164 (netplay review lane #2, F1): session authority. The parser law bounds every
+ * byte of a message, and every game-state handler gates on ROLE (s_role == NP_ROLE_HOST,
+ * netplayIsHost(), netCoopActive()) - but nothing bounded a game-affecting message to the
+ * peer whose ROM identity had actually been verified. The host listens with
+ * NET_HOST_PEER_COUNT (8) slots, s_serverPeer is assigned only in the CONNECT branch, and
+ * a refused peer is dropped with enet_peer_disconnect_later(..., 1000): about a second,
+ * with its unreliable-channel datagrams already in flight. A second peer on the same UDP
+ * port - refused or never-handshaked - could therefore drive the live game state: MOVE
+ * (the remote seat's pad/camera/position), RESPAWN_REQ (mp_respawn_handler on the remote
+ * seat), DOOR_USE (doorActivateWrapper on a real door) and NAME. This gate states the
+ * missing law: game state is applied only for the peer that completed the ROM-identity
+ * handshake. CONNECT stays open, since that is how a peer becomes the session peer; the
+ * connectionless presence query never reaches this function. */
+#define NET_MAX_UNAUTH_LOGS 8
+static unsigned s_unauthLogged = 0;
+
+static int netServerSessionPeer(ENetPeer *peer, u16 kind)
+{
+    if (peer != NULL && peer == s_serverPeer)
+        return 1;
+    if (s_unauthLogged < NET_MAX_UNAUTH_LOGS) {
+        char who[64];
+        s_unauthLogged++;
+        if (peer != NULL)
+            netAddrStr(&peer->address, who, sizeof(who));
+        else
+            snprintf(who, sizeof(who), "(no peer)");
+        sysLogPrintf(LOG_WARNING,
+            "NET: dropping kind %u from a peer outside the session (%s): this host applies "
+            "game state only for the peer that completed the ROM-identity handshake "
+            "(session kept; further such drops logged up to %d times)",
+            (unsigned)kind, who, NET_MAX_UNAUTH_LOGS);
+    }
+    return 0;
+}
+
 static void netServerHandleReceive(ENetPeer *peer, const u8 *data, size_t n)
 {
     u16 kind, payloadLen;
@@ -327,6 +374,8 @@ static void netServerHandleReceive(ENetPeer *peer, const u8 *data, size_t n)
         /* D1056: the per-frame move (unreliable ch1). The envelope is
          * already validated above; the handler bounds-checks its own
          * payload and drops + logs on any violation (parser law). */
+        if (!netServerSessionPeer(peer, kind))
+            break;
         netplayServerOnMove(payload, payloadLen);
         break;
 
@@ -337,12 +386,16 @@ static void netServerHandleReceive(ENetPeer *peer, const u8 *data, size_t n)
          * event. The handler bounds-checks the payload (parser law).
          * Without this case the request fell through to the unknown-kind
          * drop and the dead player could never respawn (D1064). */
+        if (!netServerSessionPeer(peer, kind))
+            break;
         netplayServerOnRespawnReq(payload, payloadLen);
         break;
 
     case NET_MSG_DOOR_USE:
         /* D1076 (R1): the client's door use request (reliable ch0, [ordinal u16]);
          * the handler validates and bounds-checks (parser law). */
+        if (!netServerSessionPeer(peer, kind))
+            break;
         netCoopDoorOnUse(payload, payloadLen);
         break;
 
@@ -350,6 +403,8 @@ static void netServerHandleReceive(ENetPeer *peer, const u8 *data, size_t n)
         /* D1065: the client's display name (reliable ch0, the fixed
          * 24-byte ASCII field). The handler bounds-checks the payload
          * (parser law). */
+        if (!netServerSessionPeer(peer, kind))
+            break;
         netplayServerOnName(payload, payloadLen);
         break;
 

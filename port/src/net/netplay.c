@@ -331,6 +331,8 @@ static u32   s_authAge = 0;           /* host: frames since the last accepted PO
 static u32   s_authFramesSince = 0;   /* host: frames since the last POS arrival (speed cap window) */
 static int   s_authHold = 0;          /* host: frames to ignore POS (just respawned the seat) */
 static int   s_authRejectLogged = 0;
+/* D1164 (lane #2 F6): one capped log for a STATE weapon id outside ITEM_IDS. */
+static int   s_weaponRejectLogged = 0;
 static u32   s_authRejects = 0;
 static f32   s_authMaxSpeed = 0.0f;   /* host: max accepted units/frame (tuning evidence) */
 static StandTile *s_authTileHint = NULL; /* D1074: host: the validated tile of the last ACCEPTED client POS */
@@ -501,6 +503,28 @@ static s32   s_followStage = -1;
 static int   s_followExitIssued = 0;
 static int   s_followSettle = 0;
 static int   s_hostTitleBeacons = 0;        /* consecutive "host is in the front end" beacons */
+
+/* D1169: the front-end launch latch. D1164 landed a rate cap (one launch request
+ * per second) and D1166's storm probe measured what a rate cap does not cover:
+ * a legal second request for a stage this side is already loading runs a second
+ * npStartMpStage over the half-loaded one, and the client stops rendering —
+ * `kernel heartbeat: no frame rendered for 8016 ms (frames=229)` with the follow
+ * path mid-`launching co-op stage 9`. So the gate is idempotence, not rate:
+ * a launch already in flight for this stage, or a stage this side is already in,
+ * is not a launch request. The rate cap stays as the backstop for a host that
+ * legitimately changes stages fast. */
+static u32   s_launchGateLastMs = 0;
+static s32   s_launchGatePendingStage = -1;  /* requested, not yet entered */
+static u32   s_launchGatePendingMs = 0;
+#define NP_LAUNCH_PENDING_MS 20000u          /* longer than the slowest stage load */
+/* D1169 (2): what this side last actually started loading, through either
+ * launch path, plus when. The latch above names a request not yet entered;
+ * this names the load that is running, and the follow path must not tear that
+ * down (the measured hang does exactly that). The guard is time-bounded by the
+ * same NP_LAUNCH_PENDING_MS window the latch uses: past the window the load has
+ * either settled or failed, and a follow is a follow again. */
+static s32   s_launchRunningStage = -1;
+static u32   s_launchRunningMs = 0;
 static u32   s_beaconFrame = 0;             /* host: frames since the last beacon */
 static int   s_hostEverAnnounced = 0;
 /* D1079 RNG sync: the host picks a seed when its stage load reaches
@@ -1091,8 +1115,14 @@ int netplayIsHost(void)
 
 void netplayDeactivate(const char *why)
 {
+    int wasHost;
+
     if (!s_active)
         return;
+    /* D1171 (D1116): what this side WAS, taken before the session is torn down.
+     * netCoopOrphanBegin() is asked after s_active goes 0 and netplayIsHost()
+     * is session-scoped, so the role has to be captured here. */
+    wasHost = (s_role == NP_ROLE_HOST);
     s_active = 0;
     s_remoteHave = 0;
     s_nameSent = 0;
@@ -1112,7 +1142,19 @@ void netplayDeactivate(const char *why)
     s_hostSeedPending = 0;
     s_hostLoads = s_hostLoadsAnnounced = 0;
     s_cliSeed = 0;
-    netCoopReset();
+    /* D1169: a new session starts with no launch in flight on this side. */
+    s_launchGatePendingStage = -1;
+    s_launchGatePendingMs = 0;
+    s_launchRunningStage = -1;
+    s_launchRunningMs = 0;
+    /* D1171: an abandoned HOST that still has the co-op stage loaded keeps its
+     * co-op gates until that stage is left (netCoopOrphanTick releases it);
+     * every other drop resets co-op exactly as before. The feat/coop-chaos
+     * latch did the opposite -- it refused the host -- and that is what left an
+     * orphaned host running the retail music switch with co-op state in it
+     * (## D1116): the host is the machine that owns the simulation. */
+    if (!netCoopOrphanBegin(wasHost))
+        netCoopReset();
     inputNetSessionState(0);
     sysLogPrintf(LOG_WARNING,
         "netplay: session inactive (%s) — the local game continues (the "
@@ -1473,7 +1515,7 @@ void netplayClientOnState(const u8 *p, u16 n)
                         st.health = npClampLogF(npF32BEin(q + 22), 0.0f,
                                                 NETPLAY_HP_MAX,
                                                 "STATE: health");
-                        st.weapon = (u16)(((u16)q[26] << 8) | (u16)q[27]) & 0x3f;
+                        st.weapon = (u16)(((u16)q[26] << 8) | (u16)q[27]);   /* D1164 (lane #2 F6): the old & 0x3f aliased ids 64..88 onto 0..24 instead of rejecting them - see the apply-side validation */
                         st.tile = (u16)(((u16)q[28] << 8) | (u16)q[29]);   /* D1074 */
                         e = &s_ring[id][seq & 7];
                         e->seq = seq;
@@ -1664,6 +1706,36 @@ void netplayServerEmitRespawnEvent(s32 playerIndex)
         "NET: server emitted RESPAWN_EVT for player %d (pad=%u%s)",
         (int)playerIndex, (unsigned)pad,
         pad == NP_RESPAWN_PAD_NONE ? " (faithful)" : " (campaign, host-decided)");
+
+    /* D1166 (F3 evidence harness; inert unless GE_NETRESPEVT2=<1..3> is set):
+     * re-send the same RESPAWN_EVT <n> times, back to back. The host's own
+     * respawn path is already one-event-per-death, so the only way to produce
+     * the storm the 500 ms client-side debounce exists for is to emit it on
+     * purpose (the reliable channel has no dedupe). Bounded: the knob counts
+     * duplicates for the whole run, not per event. GE_ONLINE-only. */
+    {
+        static int dupParsed = 0;
+        static int dup = 0;
+        if (!dupParsed) {
+            const char *e = getenv("GE_NETRESPEVT2");
+            dupParsed = 1;
+            if (e != NULL && *e != '\0') {
+                long v = strtol(e, NULL, 10);
+                if (v >= 1 && v <= 3)
+                    dup = (int)v;
+                else
+                    sysLogPrintf(LOG_WARNING,
+                        "NET: GE_NETRESPEVT2='%s' ignored (want 1..3)", e);
+            }
+        }
+        while (dup > 0) {
+            dup--;
+            if (netServerSendRaw(NET_CHANNEL_RELIABLE, buf, (u32)m) == 0)
+                sysLogPrintf(LOG_WARNING,
+                    "NETRESPDUP: re-sent RESPAWN_EVT for player %d (test-only; "
+                    "the client must debounce it)", (int)playerIndex);
+        }
+    }
 }
 
 /* Client: the server set player <idx> on a new life; mirror it.
@@ -1702,6 +1774,28 @@ void netplayClientOnRespawnEvent(const u8 *payload, u16 payloadLen)
     }
     if (!npInStage())
         return;
+
+    /* D1164 (lane #2 F3): the server gates its own respawn on a live death ("RESPAWN_REQ
+     * while player %d is not dead; ignored"); this side had no repeat gate at all, so a
+     * host re-sending RESPAWN_EVT for its own wire id (reliable channel, no counter, no
+     * dedupe) ran the mirrored mp_respawn_handler again - each run relocating this side's
+     * own player, then npCoopApplyRespawnPad moving it again to a host-chosen pad. Debounced
+     * rather than liveness-gated, deliberately: health/death reach this side as a ~1 RTT
+     * stale echo of the host's record by design (see the additive-death note in the apply
+     * path), so a bonddead gate here would drop legitimate respawns whenever the host's
+     * decision outran its own mirror - and no two-process run is available to me to prove
+     * which case is which. A rate limit bounds the repeat without that risk. */
+    {
+        static u32 s_lastEvtMs[NET_PLAYER_CAPACITY];
+        u32 nowEvt = (u32)enet_time_get();
+        if (s_lastEvtMs[idx] != 0 && (u32)(nowEvt - s_lastEvtMs[idx]) < 500u) {
+            sysLogPrintf(LOG_NOTE,
+                "NET: RESPAWN_EVT for player %d within 500 ms of the one already applied; "
+                "ignored", (int)idx);
+            return;
+        }
+        s_lastEvtMs[idx] = nowEvt;
+    }
 
     saved = get_cur_playernum();
     set_cur_player(idx);
@@ -1883,6 +1977,48 @@ static int npHostSendStageStart(s32 stage)
     return -1;
 }
 
+/* D1166 (F4 evidence harness; inert unless GE_NETSTAGESTORM=<2..64> is set):
+ * announce the CURRENT stage again <n> times with a fresh syncid each time,
+ * ~0.25 s apart. A fresh syncid per packet is exactly the shape the front-end
+ * follow path cannot latch on (the in-stage path latches via s_followPending),
+ * so the client must take at most ONE launch per second and still converge to
+ * the stage afterwards. GE_ONLINE-only. */
+static void npStageStormTick(void)
+{
+    static int parsed = 0;
+    static int left = 0;
+    static u32 wait = 0;
+
+    if (!parsed) {
+        const char *e = getenv("GE_NETSTAGESTORM");
+        parsed = 1;
+        if (e != NULL && *e != '\0') {
+            long v = strtol(e, NULL, 10);
+            if (v >= 2 && v <= 64) {
+                left = (int)v;
+                sysLogPrintf(LOG_WARNING,
+                    "NETSTORM: armed %d extra STAGE_START announces with fresh "
+                    "syncids ~15 frames apart (test-only: the client front end "
+                    "must launch at most once per second)", left);
+            } else {
+                sysLogPrintf(LOG_WARNING, "NETSTORM: GE_NETSTAGESTORM='%s' ignored (want 2..64)", e);
+            }
+        }
+    }
+    if (left <= 0 || !netServerPeerConnected())
+        return;
+    if (++wait < 15)
+        return;
+    wait = 0;
+    left--;
+    s_stageSeq++;
+    if (npHostSendStageStart(g_StageNum) == 0)
+        sysLogPrintf(LOG_WARNING,
+            "NETSTORM: announced stage %d again (syncid %llu) — the client must "
+            "debounce this launch request",
+            (int)g_StageNum, (unsigned long long)s_stageSeq);
+}
+
 /* Host, once per frame while in a stage: the gate-harness time-shorten,
  * the once-per-stage STAGE_START announce, and the end-edge broadcast.
  * The 0->nonzero edge of g_gameOverFlag is the authoritative end --
@@ -1976,6 +2112,10 @@ static void npHostStageSync(void)
         (void)npHostSendStageStart(g_StageNum);
     }
 
+    /* D1166 F4 harness (inert unless GE_NETSTAGESTORM is set). */
+    if (s_stageAnnounced && g_gameOverFlag == 0)
+        npStageStormTick();
+
     if (s_stageAnnounced && !s_matchEndSent &&
         g_gameOverFlag != 0 && s_prevGameOver == 0) {
         s_matchEndSent = 1;
@@ -1996,6 +2136,37 @@ static void npClientFollowTick(void)
         return;
     }
     if (g_StageNum != LEVELID_TITLE) {
+        /* D1169 (2) -- the measured hang mechanism, refused as a class rather
+         * than only at the decision sites: a stage load this side started is
+         * not a stage to tear down. The hung run issued
+         * `bossSetLoadedStage(LEVELID_TITLE)` into a stage load its own
+         * front-end launch had just started (trace: `launching co-op stage 9`
+         * -> `leaving stage 9 (bossSetLoadedStage(TITLE))` -> the load's own
+         * seed/setup hooks -> `back at the front end` -> a THIRD launch ->
+         * `kernel heartbeat: no frame rendered for 8013 ms`). A follow naming
+         * that same stage is satisfied by the launch already running; a follow
+         * naming another stage waits out the window (the beacon re-sends the
+         * host's stage about once a second, so deferring costs at most the
+         * slowest stage load). */
+        if (s_launchRunningStage >= 0 && s_launchRunningStage == (s32)g_StageNum &&
+            (u32)(enet_time_get() - s_launchRunningMs) < NP_LAUNCH_PENDING_MS) {
+            static u32 s_deferNoted;
+            if (s_followStage == (s32)g_StageNum) {
+                sysLogPrintf(LOG_NOTE,
+                    "netplay: follow request for stage %d dropped -- this side's "
+                    "own launch of that stage is still running (leaving it mid-load "
+                    "is the D1169 hang)", (int)g_StageNum);
+                s_followPending = 0;
+                s_followStage = -1;
+                s_followSettle = 0;
+            } else if ((s_deferNoted++ & 127u) == 0) {
+                sysLogPrintf(LOG_NOTE,
+                    "netplay: follow to stage %d deferred while this side's launch "
+                    "of stage %d is still running (retry each frame)",
+                    (int)s_followStage, (int)g_StageNum);
+            }
+            return;
+        }
         if (g_MainStageNum < 0 && !s_followExitIssued) {
             s_followExitIssued = 1;
             sysLogPrintf(LOG_NOTE,
@@ -2018,6 +2189,21 @@ static void npClientFollowTick(void)
     }
     if (++s_followSettle < 90)   /* ~1.5 s: let the front end finish its own init */
         return;
+    /* D1169 (3): the follow tick's launch is a launch request too, and it was
+     * the one the latch did not cover -- the hung run's THIRD launch came from
+     * here, with the follow flag still set from an announce this side had
+     * already acted on through the front-end path. Same idempotence test: a
+     * launch of this stage is already running here. */
+    if (s_launchRunningStage == s_followStage &&
+        (u32)(enet_time_get() - s_launchRunningMs) < NP_LAUNCH_PENDING_MS) {
+        sysLogPrintf(LOG_NOTE,
+            "netplay: follow launch for stage %d dropped -- this side already "
+            "launched it and that load is still running", (int)s_followStage);
+        s_followPending = 0;
+        s_followStage = -1;
+        s_followSettle = 0;
+        return;
+    }
     sysLogPrintf(LOG_NOTE,
         "netplay: following the host into stage %d", (int)s_followStage);
     (void)netplayLaunchMpStage(s_followStage);
@@ -2062,9 +2248,16 @@ void netplayClientOnStageStart(const u8 *payload, u16 payloadLen)
     u64 syncId, prevSync;
     int isBeacon;
     int inRealStage;
+    int prevCoopMode, prevCoopDiff;
 
     if (!s_active || s_role != NP_ROLE_CLIENT)
         return;
+
+    /* D1169: this side entered the stage the launch latch was holding, so that
+     * launch is no longer in flight and a fresh announce of the same stage is back
+     * to being what it is — a beacon. */
+    if (s_launchGatePendingStage >= 0 && g_StageNum == s_launchGatePendingStage)
+        s_launchGatePendingStage = -1;
     if (payloadLen != NP_STAGE_START_PAYLOAD) {
         sysLogPrintf(LOG_NOTE,
             "NET: STAGE_START with a %u-byte payload (want %d); dropped",
@@ -2124,26 +2317,92 @@ void netplayClientOnStageStart(const u8 *payload, u16 payloadLen)
     s_hostTitleBeacons = 0;
     s_cliSeed = ((u32)payload[11] << 24) | ((u32)payload[12] << 16) |
                 ((u32)payload[13] << 8) | (u32)payload[14];
+    /* D1169 (3): what this side's loaded stage actually IS, read BEFORE the
+     * announce overwrites it. netCoopClientSet() is the writer, so the
+     * mode-differs test below has always compared the announce with itself and
+     * could never have fired; the captured pair is what makes the idempotence
+     * gate able to tell "same stage, same setup" from a real re-setup. */
+    prevCoopMode = netCoopRequested();
+    prevCoopDiff = netCoopDifficulty();
     netCoopClientSet((int)payload[9], (int)payload[10]);
     if (inRealStage && (stageId != g_StageNum ||
                         (prevSync != 0 && prevSync != syncId && !s_endApplied))) {
+        /* D1169 (1) -- the cure the last entry named. A fresh syncid for a
+         * stage this side is already in, with the same mode and difficulty, is
+         * not a reason to leave that stage: it is the same place wearing a new
+         * number. Leaving it is what killed the client twice (the teardown +
+         * re-entry from the front end). The idempotence test is the one the
+         * beacon path already applies, with the setup comparison the finding
+         * asked for: a host that re-announces the same stage under a different
+         * mode/difficulty IS still followed, because that stage has to be
+         * loaded again to be set up differently. A host that genuinely restarts
+         * the same stage ends the match first (STAGE_END, D1070) or passes
+         * through the front end (the title-beacon path, whose follow names no
+         * stage), so refusing here strands this side nowhere: it is already in
+         * the stage the announce names. */
+        if (stageId == g_StageNum && prevCoopMode == (payload[9] != 0) &&
+            prevCoopDiff == (int)payload[10]) {
+            sysLogPrintf(LOG_NOTE,
+                "netplay: STAGE_START for stage %d with a fresh syncid while this "
+                "side is already in stage %d (mode %d, difficulty %d unchanged); "
+                "staying put -- leaving a stage because of an announce that names "
+                "it is the D1169 hang", (int)stageId, (int)g_StageNum,
+                prevCoopMode, prevCoopDiff);
+            return;
+        }
         /* D1079: the host moved on (next stage, a different one than we
-         * were launched into, or a restart of the same stage = a new
-         * syncid after an earlier one): leave ours the game's own way, then
-         * load the host's. */
+         * were launched into, or the same stage under a different setup):
+         * leave ours the game's own way, then load the host's. */
         sysLogPrintf(LOG_NOTE,
-            "netplay: STAGE_START stage %d != this side's stage %d -- leaving it "
-            "and following the host", (int)stageId, (int)g_StageNum);
+            "netplay: STAGE_START stage %d != this side's stage %d (or its setup) "
+            "-- leaving it and following the host", (int)stageId, (int)g_StageNum);
         s_followPending = 1;
         s_followStage = stageId;
         return;
     }
-    if (inRealStage && (payload[9] != 0) != (netCoopRequested() != 0))
+    if (inRealStage && prevCoopMode != (payload[9] != 0))
         sysLogPrintf(LOG_WARNING,
             "netplay: STAGE_START mode %u differs from this side's loaded "
             "stage (mode %d); the mode applies from the next stage load",
             (unsigned)payload[9], netCoopRequested() ? 1 : 0);
     if (g_StageNum == LEVELID_TITLE && current_menu != NP_MENU_RUN_STAGE) {
+        /* D1164 (lane #2 F4): a STAGE_START whose syncid this side has not seen is "not a
+         * beacon", so a host (or a peer posing as one) could send a fresh syncid per packet
+         * and each one would drive a front-end stage launch - the only follow path without a
+         * latch (the in-stage follow path uses s_followPending). Debounced at one launch
+         * request per second: far slower than any honest host's stage changes, which are
+         * separated by a full stage load. */
+        {
+            u32 nowL = (u32)enet_time_get();
+
+            /* D1169 (1): the in-flight case — the measured hang. */
+            if (s_launchGatePendingStage == (s32)stageId &&
+                (u32)(nowL - s_launchGatePendingMs) < NP_LAUNCH_PENDING_MS) {
+                sysLogPrintf(LOG_NOTE,
+                    "netplay: STAGE_START launch request for stage %d while that "
+                    "launch is already in flight here; ignored (a second load over a "
+                    "half-loaded stage is what stops this side rendering)",
+                    (int)stageId);
+                return;
+            }
+            /* D1169 (2): already there — the idempotence test the in-stage follow gate
+             * already applies as `stageId != g_StageNum`. */
+            if (g_StageNum == (s32)stageId) {
+                sysLogPrintf(LOG_NOTE,
+                    "netplay: STAGE_START for stage %d, which this side is already "
+                    "in; treated as a beacon", (int)stageId);
+                return;
+            }
+            if (s_launchGateLastMs != 0 && (u32)(nowL - s_launchGateLastMs) < 1000u) {
+                sysLogPrintf(LOG_NOTE,
+                    "netplay: STAGE_START launch request for stage %d within 1 s of the one "
+                    "already taken; ignored", (int)stageId);
+                return;
+            }
+            s_launchGateLastMs = nowL;
+            s_launchGatePendingStage = (s32)stageId;
+            s_launchGatePendingMs = nowL;
+        }
         /* D1067: at the front end (the UI-started session): follow the
          * host into its MP stage through the front end's own start path. */
         sysLogPrintf(LOG_NOTE,
@@ -2301,6 +2560,13 @@ int netplayLaunchMpStage(s32 stageId)
 {
     int rc;
     netCoopReportClear();   /* R4 (D1091): a new stage supersedes the co-op report */
+    if (netCoopRequested())
+        netCoopRunBegin();   /* D1171: from this stage load this side is inside a co-op run */
+    /* D1169 (2): this side has now started a load of this stage. The client's
+     * follow tick consults this so it cannot tear the load down; on the host it
+     * is recorded and never read (the follow path is client-only). */
+    s_launchRunningStage = stageId;
+    s_launchRunningMs = (u32)enet_time_get();
     s_ownLaunch = 1;
     rc = netplayLaunchMpStageInner(stageId);
     s_ownLaunch = 0;
@@ -2947,6 +3213,7 @@ static u32  s_visFrames = 0;      /* in-stage frames sampled */
 static u32  s_visOn = 0;          /* ... remote body drawn (ONSCREEN) */
 static u32  s_visBodyOk = 0;      /* ... remote body registered + enabled */
 static int  s_visNow = 0;
+static s32  s_seatViewStage = -1;   /* D1117: the stage whose mirror-seat viewport stays hidden */
 static u32  s_faceN = 0, s_faceOn = 0;   /* NP_VW window: frames / remote drawn */
 static f32  s_visMinDist = 1.0e9f;
 static f32  s_visDist = 0.0f;
@@ -3014,12 +3281,55 @@ static void npVisSample(void)
     }
 }
 
+/* D1117 measurement first, cure after it: GE_NETSEATVIEW=<anything> (inert
+ * unset, GE_ONLINE-only, logs its own arming, changes nothing an honest run
+ * does) prints every hidden->shown flip of a seat's view while a stage is
+ * loaded. That flip is the observable half of "the game went split screen on
+ * host's view" (D1117): netplayHideSeatView's gate is session-scoped, so the
+ * peer dropping un-hid the mirror seat's viewport under a live co-op stage. */
 int netplayHideSeatView(s32 playernum)
 {
+    static int s_knob = -1;
+    static signed char s_lastHidden[4] = { -1, -1, -1, -1 };
     int live = s_active && npInStage() && getPlayerCount() == 2;
+    int hidden;
+
+    /* D1117: the hide is stage-scoped, not session-scoped. The mirror seat is
+     * present-but-idle once the peer is gone (netplaySeat1Sample keeps feeding
+     * it a virtual idle pad), so a viewport for it is a second screen for a seat
+     * nobody is in -- the maintainer's "then the game went split screen on
+     * host's view". The latch arms while the session is live and is released
+     * when the stage is left, so a later solo run of the same stage is not
+     * hidden. */
+    if (g_StageNum == LEVELID_TITLE)
+        s_seatViewStage = -1;
+    if (live && g_StageNum != LEVELID_TITLE)
+        s_seatViewStage = g_StageNum;
+    if (!live && s_seatViewStage >= 0 && npInStage() &&
+        g_StageNum == s_seatViewStage && getPlayerCount() == 2)
+        live = 1;                     /* orphaned mid-stage: the seat view stays hidden */
+    hidden = live && playernum != 0;
+
+    if (s_knob < 0) {
+        const char *e = getenv("GE_NETSEATVIEW");
+        s_knob = (e != NULL && *e != '\0') ? 1 : 0;
+        if (s_knob)
+            sysLogPrintf(LOG_WARNING,
+                "SEATVIEW: GE_NETSEATVIEW armed -- logging every hidden->shown seat-view "
+                "flip while a stage is loaded (test-only observation)");
+    }
+    if (s_knob && playernum >= 0 && playernum < 4) {
+        if (hidden == 0 && s_lastHidden[playernum] == 1 &&
+            npInStage() && g_StageNum != LEVELID_TITLE)
+            sysLogPrintf(LOG_NOTE,
+                "SEATVIEW: seat %d's view went hidden -> shown while stage %d is loaded "
+                "(session active %d, co-op requested %d)", playernum, (int)g_StageNum,
+                s_active, netCoopRequested());
+        s_lastHidden[playernum] = (signed char)hidden;
+    }
     if (live && playernum == 0)
         npVisSample();
-    return live && playernum != 0;
+    return hidden;
 }
 
 /* D1069: the mirror body's walk animation (bondviewRemotePlayerTick's
@@ -3246,7 +3556,20 @@ static void npClientApplyState(void)
             /* The server's live aim/weapon state (the client's local sim
              * never equips for the remote seat). */
             p->insightaimmode = (t.flags & NET_STATE_AIMMODE) != 0;
-            p->hands[GUNRIGHT].weaponnum = (ITEM_IDS)t.weapon;
+            /* D1164 (lane #2 F6): validate instead of aliasing. ITEM_IDS runs to 88
+             * (src/bondconstants.h:4228); the two wire bytes carry 0..65535, and masking
+             * with 0x3f mapped the item end of the enum (GOLDENEYEKEY through TOKEN) onto
+             * valid low ids - an honest host carrying one mirrored the wrong weapon, and a
+             * hostile one got any in-range weapon on this side's mirror body. Out of range
+             * now means this side's mirrored weapon is left alone. */
+            if ((u32)t.weapon <= (u32)ITEM_IDS_MAX)
+                p->hands[GUNRIGHT].weaponnum = (ITEM_IDS)t.weapon;
+            else if (!s_weaponRejectLogged) {
+                s_weaponRejectLogged = 1;
+                sysLogPrintf(LOG_NOTE,
+                    "NET: STATE weapon id %u is outside ITEM_IDS (max %d); this side's "
+                    "mirrored weapon left alone", (unsigned)t.weapon, (int)ITEM_IDS_MAX);
+            }
         }
 
         if (!local) {
@@ -4347,6 +4670,20 @@ void netplayFrameHook(void)
 
     npEndFlowTick();
 
+    /* D1171 (D1116): the orphan latch and the co-op run scope are deliberately
+     * NOT session-scoped -- they exist precisely for the frames after the
+     * session is gone -- so they are serviced unconditionally, outside every
+     * `if (s_active)` block below. */
+    netCoopOrphanTick();
+    /* D1171: netCoopProbeFrame() is not only the GE_NETCOOPPROBE log -- it owns
+     * coopAiFrameTick(), the co-op AI target clock (D1081) -- so it must keep
+     * running for an orphaned host, whose netCoopActive() is still true by the
+     * latch. A co-op stage whose AI clock froze at the moment a peer left would
+     * be exactly the mid-stage gate flip this fix is about. The call moved out
+     * of the `if (s_active)` block; netCoopProbeFrame() gates itself on
+     * netCoopActive(), so solo play is unaffected and no session state is used. */
+    netCoopProbeFrame();
+
     if (s_demoOn && npInStage() && (s_active || s_endTest))
         npDemoTick();
 
@@ -4362,7 +4699,7 @@ void netplayFrameHook(void)
             netChrFrame(s_role == NP_ROLE_HOST);   /* R2 (D1078): guard snapshot send / apply */
             netObjFrame(s_role == NP_ROLE_HOST);   /* R3 (D1084): object snapshot probe */
         }
-        netCoopProbeFrame();   /* D1073: GE_NETCOOPPROBE (inert unless set) */
+        /* D1171: netCoopProbeFrame() moved out of this block -- see netplayFrameHook. */
         /* D1073: GE_NETHASH. Host stamps the last published STATE seq; the
          * client the last host seq it applied. */
         netHashFrame(s_role == NP_ROLE_HOST ? (unsigned)s_stateSeq

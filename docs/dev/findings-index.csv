@@ -561,6 +561,7 @@ D1049,OPEN,Import mods shipped as .zip/.7z:,"DONE 2026-10-20 (port side); checke
 D1050,OPEN,"Per-class content validator, text banks first:","DONE for text banks 2026-10-20 (port side); self-test 88/88 vanilla banks pass all 3 regions, 0 false positives; 4 new fuzz classes, 0 crash/hang; setup/model/bg classes not built (stretch); Dam gate…"
 D1051,OPEN,Gyro aim polish: N64-aim crosshair flicker fixed - gyro now routes through the same PD integrator the mouse uses (D332/D337:,"DONE for Problem 1 2026-10-20, merged into main 2026-10-20 (88a76e7f); Problem 2 analysis-only; Problem 3 deferred; split-screen/Deck/maintainer feel re-check + Dam gate owed"
 D1052,PARTIAL,"Mod-path cleanup batch (partial, usage-limit stop):",PARTIAL 2026-10-20: T3 (spotPropDump guard) and T4 (README) DONE; T1 = 1 of 4 classes (setup files); model/bg classes + T2 open; Dam gate owed
+D1053,OPEN,co-op v1's architecture decisions lived only in a gitignored note while main-side docs cited the label,BACKFILLED 2026-10-25 (record-debt fix from the D1160 audit):
 D1054,?,RULE-2-SIGNOFF: co-op v1 fenced src/game amendment —,"GRANTED 2026-10-20 (maintainer ""Signed"", Q8 text as written, dev/notes/ONLINE-CLIENT-SERVER-PLAN.md § ""Co-op v1""); code not yet written —"
 D1055,PARTIAL,"Co-op netplay P0: ENet v1.3.17 transport skeleton + GE_NETPROBE headless loopback gate - vendored ENet (strict subset of the v1.3.17 tag tarball, sha256 in ent…","LANDED 2026-10-20 (worker); loopback + badpacket gates passing (evidence in entry); P1 landed + merged (D1056, 4c060572) 2026-10-21; P2 next"
 D1056,PARTIAL,"Co-op netplay P1: the per-frame input relay + the server-side remote-player sim - pre-game session (GE_NET_HOST / GE_NET_JOIN, ROM-identity handshake, bounded…",LANDED 2026-10-20 (worker; commit 1 = the player-array count-macro split); loopback 2P gate passing incl.
@@ -608,10 +609,15 @@ D631,FIXED,HD-pack picture join:,BUILT 2026-10-10 (feat/texpack-perf):
 D634,OPEN,Title-screen attract demo plays 2-3x too fast:,"FIX BUILT 2026-10-10, re-applied onto main 2026-10-18 (Rule 2 approved, D155 class); maintainer check vs 1964 owed"
 D635,?,The HD pack's font art IS keyed by the original glyph fingerprint:,MEASURED 2026-10-10 (offline; local-model probe + correction).
 D950,FIXED,XBLA texture importer marked experimental:,FIXED 2026-10-13 (fix/v070-xbla-experimental); headless-verified both paths
+D1115,OPEN,"Co-op: blowing the Facility gas tanks crashed the co-op client - client FATAL 0xc0000005 in sub_GAME_7F04B478+0x14 (Model.obj == NULL -> null ModelFileHeader),…",OPEN P1 2026-10-23 (maintainer playtest; diagnosed with crash PC + disasm + NETOBJ transition counts; no patch landed yet)
+D1116,OPEN,Co-op: an orphaned host loses the co-op gates mid-stage and hangs in the retail music-state trap - host froze at set_missionstate+0x14008f680 = the while(1) tr…,"OPEN P1 2026-10-23 (diagnosed from the thread dump + disasm + the drop path; fix options written, no patch landed)"
+D1117,OPEN,Co-op: an orphaned host falls back to split-screen - the co-op stage is the 2P layout masked per machine by netplayHideSeatView() (netplay.c:3094 -> lv.c:1009)…,OPEN P2 2026-10-23 (by-eye symptom + code reading; pairs with D1116's gate latch)
+D1118,OPEN,Co-op: a thrown mine never flies on the thrower's own screen when the thrower is the client - D1072 H5 forces isSimOwner = FALSE for every object on the co-op…,OPEN P1 2026-10-23 (mechanism named; fix needs a Rule-2 decision + measurement)
+D1119,OPEN,Co-op: the remote seat's animation is stale on the client - measured on Facility:,"OPEN 2026-10-23 (measured, fix options written, no patch)"
 D1120,OPEN,QoL wave 1 re-recorded:,"OPEN (recorded 2026-10-23, v0.7.0 fast-track); framework + Game.QoLGrateClip in cycle, guard-tower probe-only, wall lighting deferred"
 D1121,FIXED,"gen_tracker_indexes.py emitted CRLF CSVs while the committed CSVs are LF, so --check reported a false STALE at a clean tree - byte-compare against csv.writer's…",FIXED 2026-10-23 (tools_pc only; verified byte-identical regeneration + row counts unchanged 187/94)
 D1122,CLOSED,"QoL wave 1 item 1: the framework (the D629/D979 convention, Game.QoL*) and Game.QoLGrateClip (a decal-mode-gated scissor widening) landed, then the OPTION WAS…","SUPERSEDED 2026-10-23 (pulled; see ## D1124) - framework convention LANDED, grate item back to open"
-D1123,?,wsresetprobe: stage dispatch:,RECORDED 2026-10-23 (nothing changed; do not misattribute it)
+D1123,FIXED,wsresetprobe: stage dispatch:,"RECORDED 2026-10-23 (nothing changed; do not misattribute it) -> FIXED 2026-10-25 (port probe only, verified by the selftest gate tier)"
 D1124,PARTIAL,Game.QoLGrateClip T2b census:,"LANDED 2026-10-23 (probe-only, GE_QOLGRATE=1); verdict (b) acted on:"
 D1125,PARTIAL,Dam guard-tower window/doorway (QoL wave-1 item 2):,"DIAGNOSED 2026-10-23 (v0.7.0 fast-track T3); no fix applied, no probe edit landed"
 D1126,?,The XBLA HD layer ships off:,
@@ -627,6 +633,47 @@ D1135,PARTIAL,"the macOS and Deck crash gates re-verify 21/21 at the clean tip, 
 D1136,PARTIAL,the Deck pixel gate gets its tooling —,"LANDED 2026-10-23 (tooling + docs only; static verification only, no Deck/mac run by this lane."
 D1137,PARTIAL,the Deck pixel gate runs for real for the first time:,"LANDED 2026-10-23 (harness fix in release_gate.sh; measurement by the lead, no game/port code changed."
 D1138,OPEN,"the arm64 macOS mod path runs clean at the tag-tip-identical binary, and the probe shows our local mod fixtures never touch the writes D971 converted - mac <ma…","OPEN 2026-10-23 (macOS gate = crash + mod-load verified only; D971 remains code-verified, not write-verified."
+D1139,PARTIAL,"the capture readback gets error attribution, a state report and a measured fallback:","LANDED 2026-10-24, measured on Windows (the Deck's 0x506 is still unnamed:"
+D1140,PARTIAL,the content-row mod fixture exists and runs on Windows for the first time:,"LANDED 2026-10-24 (fixture + Windows run measured at 96cbf332, exe md5 268531df)."
+D1141,PARTIAL,the fixture finally dereferences:,PARTIAL 2026-10-24 (dereference proven *inferentially* - no in-process assertion that hw_address was the mod's arena; a positive proof needs the proposed read-side canary in the rzdecomp served-range…
+D1142,OPEN,the Deck pixel gate is structurally sound:,"MEASURED 2026-10-24 (confidence high on the recipe audit and the Dam numbers, medium on generalising to the other 16 flagged levels, Archives measured in the follow-up lane:"
+D1143,OPEN,"the Archives Deck delta is a run-phase / state divergence, not rendering:",MEASURED 2026-10-24 (high on the eliminations and the phase picture; medium on the mechanism of the state divergence —
+D1144,FIXED,the hygiene-rebuilt v0.7.0 line rehearses clean:,"REHEARSED + LEAD-REVERIFIED 2026-10-24 (recipe tools_pc/release_line_rebuild.sh, gates in scratch/out/d1144-rehearsal/GATES.txt; Trap 2 fixed the same day —"
+D1145,FIXED,the Deck gate row has never run end-to-end:,FIXED 2026-10-24 (tooling only —
+D1146,OPEN,both shipped asset-converter freezes were months stale:,"REBUILT 2026-10-24 (provenance scratch/out/d1146-convert/PROVENANCE.txt; high on the freezes/byte-identity/bundle hashes, medium on the deflate-delta attribution; Windows-7 runnability untested - the…"
+D1147,FIXED,the Windows bundle guard was blind to the one DLL it existed to catch:,"FIXED 2026-10-24 (tooling only; high - import tables read directly, gate proven on the real bundle."
+D1148,FIXED,the arm64 macOS release row is healthy 21/21 while its gate printed FAIL:,"MEASURED + TOOLING FIXED 2026-10-24 (gate tip 9df1ae30, sweep at release tip cbb0017d, exe md5 6a6fd149c7b8110bdd919e2cc6bf3f84, stamp cbb0017d (larkspur)):"
+D1149,FIXED,the Deck pixel tier has never pulled a single capture in its existence:,FIXED + MEASURED 2026-10-24 (Deck runner --out fix; scratch/out/rc-matrix-2026-10-24-deck/).
+D1150,FIXED,the build's provenance stamp degrades to unknown silently:,"FOUND 2026-10-24, FIXED (guard landed) 2026-10-25:"
+D1151,OPEN,a Windows sweep and a single-level run at the same exe disagree by 20x on dam:,"OPEN 2026-10-24 -> RECONCILED 2026-10-24 by D1152 (panel-mode change, not a code change; the malformed-subset hole is fixed in verify.sh)."
+D1152,PARTIAL,the Windows exact-frame gate is reproducible only in the display regime its goldens were harvested in:,FOUND + HARNESS FIX LANDED 2026-10-24 (verify.sh prints a pacing:
+D1153,FIXED,"the per-artifact release tiers existed only in gitignored scratch, so every RC matrix was rebuilt from memory:",FOUND + FIXED (tooling) 2026-10-24 (first matrix at 472558f5:
+D1154,FIXED,"levelbench.sh could not name the pacing regime its own dispersion depended on, and its --repeat path printed dispersion for runs that never launched:",FOUND + FIXED (tooling) 2026-10-24 (probe rows at 120 Hz on the faithful exe 1fdc8873… at d5f62d08:
+D1155,FIXED,"the release-gate driver certified a Windows sweep it was not allowed to call a verdict, and a clean fire-smoke run read as FAIL rc 0 wall_s:",FOUND + FIXED (tooling) 2026-10-25 (guarded sweep at b9ea3e74:
+D1156,FIXED,the new human playtest record pointed at option rows and files that do not exist in the shipped build:,FOUND + FIXED (docs + a tool comment) 2026-10-25 (checklist reworded to the save/ini names the port actually writes and to the row list settings_cycle.sh enumerates; soak-level comment corrected to m…
+D1157,?,"the Windows pixel gate is a band, not a fingerprint:","MEASURED 2026-10-25 (two release_gate.sh win runs, exes 86b9071a… / 79229af8…, both -j 1 GPU idle with --require-refresh 120 and the panel read 120 Hz beforehand; git diff --stat proves zero src//por…"
+D1158,FIXED,"bundle-win.sh's fallback package name came from unfiltered git describe, so a backup/… provenance tag turned the download name into a path —","FOUND + FIXED (tooling) 2026-10-25 (--match 'v[0-9]*', separators flattened, nested names refused; published names keep coming from the explicit bundle-win.sh 0.7.0-<sha>)."
+D1159,FIXED,release_gate.sh swallowed a mistyped flag as a hostname:,FOUND + FIXED (tooling) 2026-10-25:
+D1160,FIXED,audit of the whole v0.6.0..main range against the tree:,FOUND + FIXED 2026-10-25:
+D1161,PROPOSED,the two preset actions were given different reach:,IMPLEMENTED 2026-10-25 (maintainer-approved design out of the D1160 open question):
+D1162,FIXED,two D1160 items that had been recorded rather than fixed:,"FIXED 2026-10-25: helper + s_menuPointerLive + its two writes deleted (D345(b) record kept); roomMtxEnsureCap releases what it allocated on partial failure, behavior unchanged, arena slabs named as n…"
+D1163,FIXED,the first port/src/net/ review pass:,FOUND + FIXED 2026-10-25:
+D1164,FIXED,netplay review lane #2 integrated:,FOUND + FIXED 2026-10-25 (all in port/src/net/):
+D1165,FIXED,"the verification ritual's three-region syntax gate cannot see the netplay layer at all (it is GE_ONLINE-only), so D1164's gates were checked by a hand-run four…","FIXED 2026-10-26: bash tools_pc/netcheck.sh net = 39 PASS / 0 FAIL (13 × 3, incl."
+D1166,OPEN,the D1164 gates given two-process wire evidence:,VERIFIED + FOUND 2026-10-26:
+D1167,OPEN,"an attempted D1115 cure in the co-op object mirror, killed by its own acceptance gate:",REVERTED 2026-10-26: netplay_objdestroy_accept.sh failed in one run (obj 8 revive refused:
+D1168,FIXED,ncAnimValid's animation-id bound was the constant 0xFFF0 while the animation segment measures 0xE7E0 in every region —,"FIXED 2026-10-26: bound computed the way the game sizes the table at load (_animation_dataSegmentEnd - _animation_dataSegmentStart, port/src/romassets_{u,e,j}.s → 0xE7E0 = scripts/filelist.u.csv:5 =…"
+D1169,FIXED,the front-end stage launch given idempotence (a launch already in flight is not a launch request) —,"FIXED (latch) + FOUND (hang, OPEN) 2026-10-26:"
+D1170,FIXED,the co-op client's stage-reload hang is a stage teardown issued against a load that is still running —,FIXED 2026-10-26: netplay.c records s_launchRunningStage/s_launchRunningMs when a stage launch begins (cleared by netplayDeactivate); npClientFollowTick() drops a follow naming the stage this side is…
+D1171,FIXED,"an orphaned co-op host dropped every co-op gate the frame its peer left, mid-stage, and the retail music-state trap caught it —",FIXED (mechanism) 2026-10-26:
+D1172,FIXED,"the D1078 music-state fence in src/game/mp_music.c was session-scoped, so an orphaned host re-armed the retail while(1) trap it had been fenced away from","FIXED 2026-10-26 (src/game, #ifdef GE_ONLINE arm only, #else retail text verbatim):"
+D1173,FIXED,"releasing that orphan latch with netCoopReset() cleared the mission report the front end was about to show, and the front end fell into the mission-failed menu…",FOUND + FIXED 2026-10-26:
+D1174,FIXED,"the mirror-seat hide gate was session-scoped, so an abandoned host re-showed the remote seat's viewport for the rest of the stage (D1117, unmeasured until now)",MEASURED + FIXED 2026-10-26:
+D1175,FIXED,the netplay header-claim review lane's anchors do not resolve in this tree —,NOT INTEGRATED + ONE FIX LANDED 2026-10-26:
+D1176,FIXED,artifact_gates.sh's selftest and soak tiers SKIP on a clean build dir —,FIXED 2026-10-26 (explicit return 0):
+D1177,FIXED,./build-pc.sh <region> without BUILD_DIR reconfigures build-pc/ in place while the other regions' stale exes sit in their own dirs —,PROCEDURE FIXED 2026-10-26:
+D1178,FIXED,artifact_gates.sh --exe took a relative path and then ran it from the staging dir —,"FIXED 2026-10-26: run_staged() launches ( cd ""$dir"" && exec ""$exe"" … ), so a hand-typed --exe build-pc/ge007.x86_64 resolves inside the staging dir while identity/leak read the file relative to $ROOT…"
+D1179,PARTIAL,three cut-run traps where a harness failure read as a game failure:,ONE FIX LANDED + TWO PROCEDURE RULES 2026-10-26:
 D607,OPEN,Address model unified into one header:,DONE 2026-10-07 (macos branch; Windows identity gate:
 D608,FIXED,D34 ANIM_DATA_x re-basing guard in assets/animationtable_data.h was __x86_64__-only:,"FIXED 2026-10-07 (macos branch; mechanical guard widening, arm64 link clean)"
 D609,FIXED,macOS arm64 SIGKILL at exec:,"FIXED 2026-10-07 (macos branch; probe-confirmed; arm64 keeps the 4 GiB pagezero, floor 11.0)"

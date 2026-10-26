@@ -20,8 +20,16 @@
  * through the game's own teleport sequence (setsuboffset + the ground
  * callback + chrDetectRooms) when the local anim-driven position drifts, with
  * the stan tile placed from the C2 tile ordinal. Death, fade, hidden/REMOVE
- * come from the state. The FIRE_WEAPON hidden bits are never shipped, so the
- * client can never run the guard fire path (it would damage the local player).
+ * come from the state. The FIRE_WEAPON hidden bits are masked out of the encode
+ * (NC_HIDDEN_MASK), so the damaging half of the guard fire path never runs here; what the
+ * wire's EV_FIRE_R/EV_FIRE_L bits DO drive on this side is chrSetFiring +
+ * sub_GAME_7F02BFE4 (ncApplyEvents), i.e. muzzle visibility, the attack SFX and
+ * CHRHIDDEN_FIRE_TRACER - sub_GAME_7F02BFE4 ends by setting hidden |= 0x80
+ * (src/game/chraction.c:5869-5946), and CHRHIDDEN_FIRE_WEAPON_* is what
+ * chrlvTriggerFireWeapon consumes, so no damage follows. The fence that keeps damage off
+ * the local player is netCoopClientNoChrDamage (D1077 H8), used from src/game/chr.c:3808
+ * and src/game/chraction.c:2588/2646/2673/2850. (D1164: this paragraph used to claim the
+ * client "can never run the guard fire path", which the event handler contradicted.)
  */
 #ifdef GE_ONLINE
 
@@ -447,13 +455,54 @@ static f32 ncLerpAngle(f32 a, f32 b, f32 t)
     return a + d * t;
 }
 
-/* A shipped anim id must point at a sane ModelAnimation (frame count 1..4095). */
+/* D1168: the animation segment's extent is measurable from this tree, in every
+ * region, and the game itself uses it at load time:
+ *   scripts/filelist.u.csv:5      "2681216,59360,assets/animationtable_data.bin"
+ *   port/src/romassets_u.s:3313-3317  _animation_dataSegmentStart = 0x1028E980,
+ *                                     _animation_dataSegmentEnd   = 0x1029D160  -> 0xE7E0
+ *   port/src/romassets_e.s / port/src/romassets_j.s  same 0xE7E0 (measured here)
+ *   src/game/initanitable.c:285-289  allocates and romCopy's exactly
+ *     (s32)&_animation_dataSegmentEnd - (s32)&_animation_dataSegmentStart bytes into
+ *     ptr_animation_table — the base every anim id is an offset into.
+ * These are the symbols the linker script's asset map generates for the build;
+ * bondgame.h declares them for the game (src/bondgame.h:31-32). */
+extern u32 *_animation_dataSegmentStart;
+extern u32 *_animation_dataSegmentEnd;
+
+#define NC_ANIM_EXTENT_MEASURED 0xE7E0u  /* 59360: scripts/filelist.<r>.csv, all regions */
+
+static u32 ncAnimExtent(void)
+{
+    static u32 cached = 0;
+    if (cached == 0) {
+        uintptr_t n = (uintptr_t)&_animation_dataSegmentEnd -
+                      (uintptr_t)&_animation_dataSegmentStart;
+        /* Same expression the game uses, in pointer width rather than the
+         * game's (s32) truncation. Fall back to the manifest number if the
+         * symbols ever stop resolving, rather than falling back to a guess. */
+        cached = (n > 0u && n <= 0x400000u) ? (u32)n : NC_ANIM_EXTENT_MEASURED;
+    }
+    return cached;
+}
+
+/* A shipped anim id must land inside the loaded animation segment and point at a
+ * sane ModelAnimation (frame count 1..4095). D1164 F7 named this as the one
+ * D1163-class hole left open in the layer: the bound was the constant 0xFFF0
+ * while the table's length had never been measured, so the sanity test below
+ * decided by dereferencing candidates up to 0xFFF0 — 6 160 bytes past the end of
+ * the 0xE7E0-byte blob (and ~6 180 past it counting the field it reads). Now
+ * bounded by the measured segment. Margin: the candidate read touches
+ * ModelAnimation::unk04 at +4..+5. Named residual: an id in the last bytes of
+ * the blob still lets the consumer read a whole record past the end — that is
+ * the game's own behaviour at its highest entry (the largest offset the decomp
+ * names is 0xE7C0, PTR_ANIM_helicopter_takeoff), and the port does not change
+ * game behaviour. */
 static int ncAnimValid(u16 id)
 {
     const char *base = ncAnimBase();
     const ModelAnimation *a;
 
-    if (base == NULL || id >= 0xFFF0)
+    if (base == NULL || (u32)id + 8u > ncAnimExtent())
         return 0;
     a = (const ModelAnimation *)(base + id);
     return a->unk04 >= 1 && a->unk04 < 4096;
@@ -519,7 +568,16 @@ static int ncSpawnUnknown(int chrnum, const NetEnt *e)
     P.x = rdf(st + s_off[F_POS]);
     P.y = rdf(st + s_off[F_POS] + 4);
     P.z = rdf(st + s_off[F_POS] + 8);
-    if (body < 0 || body >= nbodies || head < -1 || head > 255 ||
+    /* D1163: head is an index into the SAME runtime table as body, and the game
+     * applies it unchecked - chraction.c:197 retrieve_header_for_body_and_head does
+     * `head_header = c_item_entries[head].header` with no bounds check of its own,
+     * and chrSpawnAtCoord only replaces a negative headnum. The constant 255 was the
+     * wrong quantity to compare against: the vanilla table is 80 rows plus the NULL
+     * terminator (assets/obseg/chr/chrModelFileRecords.inc.c) and a mod's rebuilt
+     * table (rommodPatchChrs) can be shorter, so any head in [nbodies, 255] read
+     * past the end of a heap array whose contents are then dereferenced. Bound it by
+     * the table actually scanned for body; -1 stays legal (the game picks a head). */
+    if (body < 0 || body >= nbodies || head < -1 || (head >= 0 && head >= nbodies) ||
         !ncFinite(P.x) || !ncFinite(P.y) || !ncFinite(P.z)) {
         s_cliBadVal++;
         s_cliSpawnFail++;

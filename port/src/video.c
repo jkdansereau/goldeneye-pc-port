@@ -897,7 +897,7 @@ static const struct { const char *key; double n64, port; } kVideoPresets[] = {
     { "Game.EndlessDeathCam",        0,   0 },   /* D629 */
     { "Game.BodiesStay",             0,   0 },   /* D629 */
     { "Game.ExtendedMpRoster",       0,   0 },   /* D629 */
-    { "Game.CutContent",             0,   0 },   /* D979: forced off by the Original N64 preset */
+    { "Game.CutContent",             0,   0 },   /* D979: 0 in BOTH columns (D1126 shape) -- neither preset turns it on */
     { "Video.CrosshairHide",         0,   0 },   /* D373 */
     { "Video.CrosshairPersistent",   0,   0 },   /* D436: aim mode only, as the N64 */
     { "Input.AimMode",               0,   0 },   /* N64 aim (D337) */
@@ -915,6 +915,42 @@ static const struct { const char *key; double n64, port; } kVideoPresets[] = {
 };
 #define NUM_VIDEO_PRESETS ((int)(sizeof(kVideoPresets) / sizeof(kVideoPresets[0])))
 
+/* --- D1161: which preset is allowed to write which key ------------------- */
+/* The two preset actions are not symmetric, and the difference is a user-facing
+ * decision, not an implementation detail.
+ *
+ * Original N64 is a fidelity switch: it is exhaustive on purpose (D440). Nothing
+ * non-console may stay on, ini-only keys included -- which is why it already
+ * drops a texture pack below.
+ *
+ * Modern (the action the option screens label "Modern", and what the armed reset
+ * row performs) is what a player presses to undo a mistake. It must not erase a
+ * setting the screens never showed them: the keys below are the player's own
+ * opt-ins, invisible to anyone who left them off. (D1161 also gave them rows that
+ * exist only while they are on, so an opt-in is now visible and reversible without
+ * an ini editor -- see optionsoverlay.c.) The option overlay already follows that
+ * rule for a section reset -- rowResetSection() walks rows[], so a key with no row
+ * is never reset there -- and a preset that walked the key table was the one action
+ * that broke it. D1161 makes the two consistent in the player's favour.
+ *
+ * The list governs BOTH write and read: videoPresetIsActive() must test the same
+ * key set a preset can write, otherwise a value Modern cannot clear would leave
+ * the Display mode row stuck on "Custom" with no way out. */
+static const char *const kPortPresetSkips[] = {
+    "Mod.XblaHd",     /* experimental XBLA HD layer; decides the memory layout at boot */
+    "Mod.XblaChars",  /* its character preview, same class (D944-D949) */
+};
+
+static int presetOwnsKey(int which, const char *key)
+{
+    if (which != VIDEO_PRESET_PORT)
+        return 1;   /* Original N64: exhaustive over every key in the table */
+    for (unsigned s = 0; s < sizeof(kPortPresetSkips) / sizeof(kPortPresetSkips[0]); s++)
+        if (!strcmp(kPortPresetSkips[s], key))
+            return 0;
+    return 1;
+}
+
 int videoApplyPreset(int which)
 {
     int changed = 0;
@@ -925,8 +961,18 @@ int videoApplyPreset(int which)
             sysLogPrintf(LOG_WARNING, "video: preset key %s not registered", kVideoPresets[i].key);
             continue;
         }
+        if (!presetOwnsKey(which, kVideoPresets[i].key))
+            continue;   /* D1161: Modern does not own this player's ini key */
         if (cur == want) continue;
         configSetValue(kVideoPresets[i].key, want);
+        if (!presetOwnsKey(VIDEO_PRESET_PORT, kVideoPresets[i].key)) {
+            /* Reaching this line means `which` is the exhaustive Original N64 preset
+             * (the Modern branch already continued above), so name what it cleared:
+             * a setting with no row on any screen must not vanish silently. */
+            sysLogPrintf(LOG_INFO,
+                "video: Original N64 cleared %s (ini-only key: the Modern preset does not own it; "
+                "set it again in ge007.ini to opt back in)", kVideoPresets[i].key);
+        }
         if (initDone && !strncmp(kVideoPresets[i].key, "Video.", 6))
             videoRequestLiveConfigForKey(kVideoPresets[i].key);
         changed++;
@@ -958,6 +1004,8 @@ int videoApplyPreset(int which)
 int videoPresetIsActive(int which)
 {
     for (int i = 0; i < NUM_VIDEO_PRESETS; i++) {
+        if (!presetOwnsKey(which, kVideoPresets[i].key))
+            continue;   /* D1161: a key this preset cannot write cannot make it inactive */
         double want = which == VIDEO_PRESET_N64 ? kVideoPresets[i].n64 : kVideoPresets[i].port;
         double cur = 0.0;
         if (!configGetValue(kVideoPresets[i].key, &cur) || cur != want) return 0;

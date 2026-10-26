@@ -10,6 +10,12 @@
 # during the 2026-10-20 accidental-push exposure. Canonical identity is the
 # maintainer's GitHub noreply.
 
-James Dansereau <106631954+jkdansereau@users.noreply.github.com> = maintainer <maintainer@users.noreply.github.com>
-James Dansereau <106631954+jkdansereau@users.noreply.github.com> = james <james@users.noreply.github.com>
-James Dansereau <106631954+jkdansereau@users.noreply.github.com> = James Dansereau <[personal email]>
+# Canonical git mailmap syntax is `<good name> <good email> <bad email>` — the
+# `=` form (Mercurial's) is silently inert: neither git's own mailmap engine nor
+# `git filter-repo` applies it, and filter-repo parses the bad-side name as
+# "= <name>" (D1144). Bad side is email-only so it matches regardless of the
+# name the committing machine used.
+
+James Dansereau <106631954+jkdansereau@users.noreply.github.com> <maintainer@users.noreply.github.com>
+James Dansereau <106631954+jkdansereau@users.noreply.github.com> <james@users.noreply.github.com>
+James Dansereau <106631954+jkdansereau@users.noreply.github.com> <[personal email]>

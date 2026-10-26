@@ -115,6 +115,11 @@ rm -f "$OUT/README.md.tmp"
 cp NOTICE  "$OUT/licenses/NOTICE"
 cp LICENSE "$OUT/licenses/LICENSE-port-MIT.txt"
 [ -f port/fast3d/LICENSE.txt ] && cp port/fast3d/LICENSE.txt "$OUT/licenses/LICENSE-fast3d.txt"
+# L2/L5 (v0.7.0 legal review): the Dab-derived port code (XBLA HD draw passes,
+# ROM patch decoder, archive import) travels with its upstream MIT text in
+# EVERY artifact -- NOTICE states it ships in each download's licenses/ folder,
+# and only the Windows bundle was honouring that (D1139).
+[ -f port/src/LICENSE.dab.txt ] && cp port/src/LICENSE.dab.txt "$OUT/licenses/LICENSE-dab-MIT.txt"
 # SDL2 ships under the zlib license; carry the distro's copyright file when
 # it exists (Debian/Ubuntu), skip silently elsewhere.
 SDL2_LIC="$(dpkg -L libsdl2-2.0-0 2>/dev/null | grep -m1 '/copyright$' || true)"

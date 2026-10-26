@@ -69,10 +69,27 @@ their own licenses; each license text ships in the download's licenses/ folder:
   * macOS: the GCC runtime (libgcc_s, libstdc++) - GPL-3.0 with the GCC
     Runtime Library Exception 3.1. The GPL-3.0 text the macOS package ships
     is tools_pc/dist/GPL-3.0.txt.
+  * The first-run asset converter (prepare-assets/ge007-convert(.exe)) is not
+    a library we link. It is a PyInstaller --onefile freeze of our own
+    tools_pc/dist/prepare-assets/prepare-assets.py, so that one file carries,
+    besides our own MIT Python source: PyInstaller's bootloader
+    (GPL-2.0-or-later with PyInstaller's Bootloader Exception, which grants
+    unlimited permission to link or embed the compiled bootloader in a program
+    whose own licensing stays the author's - text shipped in-tree as
+    tools_pc/dist/PyInstaller-COPYING.txt and in each download's licenses/
+    folder); the CPython interpreter embedded with it (Python Software
+    Foundation License - the Windows 7-capable freeze embeds CPython 3.8.20,
+    CI's sibling 3.13 - text shipped in-tree as tools_pc/dist/CPython-LICENSE.txt
+    and in each download's licenses/ folder); and the Microsoft Visual C++
+    runtime that CPython's Windows build links (vcruntime140.dll,
+    redistributed under Microsoft's redistributable terms). The converter
+    carries no game content: it reads a ROM you own and writes the two asset
+    directories the port needs.
 
 The license texts the downloads carry come from the build environment where
 it provides them, otherwise from tools_pc/dist/ (GPL-3.0.txt,
-GCC-RUNTIME-EXCEPTION.txt, SDL2-LICENSE.txt).
+GCC-RUNTIME-EXCEPTION.txt, SDL2-LICENSE.txt, ZLIB-LICENSE.txt,
+PyInstaller-COPYING.txt, CPython-LICENSE.txt).
 
 Vendored build tooling keeps its own license (none of it is compiled or linked
 into the PC port; it belongs to the N64 decompilation build):

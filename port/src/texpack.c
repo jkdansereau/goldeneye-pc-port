@@ -762,7 +762,18 @@ void texpackInit(const char *packName)
     }
 
     /* Sanity: it is a directory name (mods/<name>/ or data/texpacks/), at most 64
-     * plain characters -- nothing path-y at all. *
+     * plain characters -- nothing path-y at all.
+     *
+     * D1160: this guard did not compile from 2026-10-10 (faf23c60) to 2026-10-25. The
+     * comment line below used to close with a lone star rather than a star-slash, so its
+     * terminator was the one several lines further down and the length cap, the separator
+     * refusal and the double-dot refusal -- with their three log strings -- were swallowed.
+     * Proof it was dead, not merely stale: none of the three refusal strings was present in
+     * the pre-fix exe (`grep -a -c`), while "no pack selected" from the live block just above
+     * it was. All three appear in the rebuilt one.
+     * Video.TexturePack is ini-only, so the exposure is a player's own ini, not remote
+     * input -- but the path build below (mods/<name>/textures, the legacy data/texpacks/
+     * route and the recursive scan) ran with no validation at all. */
     len = strlen(packName);
     if (len > 64) {
         sysLogPrintf(LOG_WARNING, "texpack: pack name too long; ignored");

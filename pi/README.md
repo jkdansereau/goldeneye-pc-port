@@ -51,19 +51,22 @@ settings; the reviewable source of truth is this directory, committed.
   with an evidence-ledger prompt (every live hypothesis must be tagged
   `refuted` / `unvalidated` / `validated (<artifact>)`; "diagnosed"
   without a maintainer A/B or golden sweep is forbidden), and runs the
-  summarization on a strong model: `GE_COMPACT_MODEL` (fully-qualified
-  "provider/model", e.g. `strata/strata-coder-hard` or
-  `openrouter/deepseek/deepseek-v4-pro`) overrides the committed package
-  default (`openrouter/minimax/minimax-m3.1-flash:free`, a $0-cap free
-  model — one call per compaction; needs a working OpenRouter key in the
-  machine's pi config, which never lives in this repo); `GE_COMPACT_MODEL=
-  session` forces the session model. When the chosen model is not the
-  session model the transcript digest handed to the summarizer is raised
-  from 24 000 to 80 000 chars (the strong model has the room to read the
-  whole span; the session-model fallback keeps the small cap to stay fast
-  and within a local window). A remote failure (model unregistered, no key,
-  401, $0-cap rejection, rate limit, network, 120 s wall cap) automatically
-  retries the same ledger compaction on the session model -- the local host
+  summarization on a configurable model (fully-qualified "provider/model",
+  e.g. `strata/strata-coder-hard` or `openrouter/deepseek/deepseek-v4-flash`;
+  needs a working key in the machine's pi config, which never lives in this
+  repo). In this repo's cwd the model is `GE_COMPACT_MODEL_LEDGER`, default
+  `openrouter/poolside/laguna-s-2.1:free` (a free endpoint that may train
+  on the prompt; set the variable to a paid model to avoid that). In every
+  other repo it is `GE_COMPACT_MODEL`, default the session model, so nothing
+  leaves the machine unless asked. Either variable set to `session` forces
+  the session model. The ledger prompt applies only in this repo's cwd;
+  elsewhere a generic structured summary prompt is used. The transcript
+  digest handed to the summarizer is sized to that model's context window
+  (about half of it, 24 000-400 000 chars) and keeps tool-call arguments;
+  a summary cut off at the output token cap is rejected rather than saved.
+  A remote failure (model unregistered, no key, 401, rate limit, network,
+  120 s wall cap) automatically retries the same compaction on the session
+  model -- the local host
   serving the session -- before falling back to built-in compaction. The 01a11ec6 session
   lost the evening because a mid-session compaction promoted an
   unvalidated hypothesis to "diagnosed" and the post-compaction turns

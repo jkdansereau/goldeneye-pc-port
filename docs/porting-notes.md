@@ -2278,12 +2278,14 @@ before concluding a headless window "covers" the spot.
 
 ## D77. `VERIFY_INI_EXTRA` needs real ANSI-C quoting, and an option gate must read back the ini it staged (D1122)
 
-`VERIFY_INI_EXTRA=$'[Game]\nQoLGrateClip = 1' ./tools_pc/verify.sh dam --json` works; quoting the `$'…'` inside
+`VERIFY_INI_EXTRA=$'[Game]\nMissionTimer = 1' ./tools_pc/verify.sh dam --json` works (`Game.MissionTimer` is a
+registered key; the example originally here named `QoLGrateClip`, which was **pulled** in D1124 and is now refused as
+an unknown key — the quoting lesson stands, the key does not). Quoting the `$'…'` inside
 double quotes writes the literal `$'` and trailing `'` into the staged ini, so the section header never registers
-and the key lands in the wrong section. The port fails closed — `config: unknown key 'Video.QoLGrateClip'
-(ignored)` — and the value stays at its registered default, so an "option ON" run silently measures the OFF path and
-both arms agree. Verify an option gate by grepping the run's own `data/ge007.ini` for the key **with the intended
-value and section** (and for `unknown key`) before trusting the verdict. Related: `verify.sh` deletes its temp work
+and the key lands in the wrong section. The port fails closed — the pulled key printed `config: unknown key
+'Video.QoLGrateClip' (ignored)` — and the value stays at its registered default, so an "option ON" run silently
+measures the OFF path and both arms agree. Verify an option gate by grepping the run's own `data/ge007.ini` for the
+key **with the intended value and section** (and for `unknown key`) before trusting the verdict. Related: `verify.sh` deletes its temp work
 dir, so when a gate has to *name* a change rather than only verdict it, stage the run in your own work dir
 (`scratch/.../probe_run2.sh` copies verify.sh's recipe — 640x480 defaults-only ini, pinned `GE_RSEED`, canonical
 `tools_pc/golden/ge007.eep`, `Video.FpsCap = 60`, `DeckPresetApplied = 1`) and keep `ppm/` + `run.log`.
@@ -2291,7 +2293,8 @@ dir, so when a gate has to *name* a change rather than only verdict it, stage th
 ## D78. A geometry test that mixes `int16_t` x/y with `uint32_t` width/height wraps unsigned on `y - height`, and float32 rounding hides the wrap (D1124)
 
 `port/fast3d/gfx_api.h` `XYWidthHeight` is `int16_t x, y; uint32_t width, height;`. In
-`gfx_qol_portal_clip_raw` (`port/fast3d/gfx_pc.cpp`) the vertical edges are computed as `v.y - v.height` and
+`gfx_qol_portal_clip_raw` (`port/fast3d/gfx_pc.cpp` — **removed** with the pulled `Game.QoLGrateClip` row, D1124;
+the type and the lesson both still exist in the tree) the vertical edges are computed as `v.y - v.height` and
 `r.y - r.height`: the `int` is converted to **unsigned** first, so any box whose height exceeds its y wraps to
 ~4.29e9, and assigning that to a `float` (24-bit mantissa, 256 ulp near 2^32) rounds *both* wrapped values to the
 same number. Both vertical comparisons in the predicate then compare equal, so the "not a sub-rectangle of the
@@ -2797,3 +2800,481 @@ binds `GL_READ_FRAMEBUFFER 0` + `glReadBuffer(GL_BACK)`). (b) no warning at all:
 after `D974 focus change: present pacing re-measured` and never reaches the dump window before the
 watchdog. Both look identical from the summary (`frames=0`), so the gate must compare the frame
 count against the window's expectation — that is what turns them into FAIL rows instead of passes.
+
+## D98. A GL error you did not drain is somebody else's error, and a fallback capture source is only proven by a same-frame A/B (D1139)
+
+**Tell 1 — `glGetError()` reports the oldest unpaid error, not your call's.** A capture helper that
+calls `glReadPixels` and then `glGetError()` reports whatever error is sitting in the queue — which
+can come from a blit or a state call hundreds of GL calls earlier. Our Deck line
+`dump_bound_fbo: glReadPixels err 0x506` was therefore evidence about *a* failure, not about the
+readback. Rule: any helper that reports a GL error starts with `while (glGetError()) {}`.
+
+**Tell 2 — the same code number can name two different bugs in the same file.** 0x506
+(`GL_INVALID_FRAMEBUFFER_OPERATION`) already appears in `port/fast3d/gfx_opengl.cpp` as the symptom of
+an incomplete multisample renderbuffer (the `GL_MAX_SAMPLES` clamp). A code is not a diagnosis: log the
+state (`glCheckFramebufferStatus` on the read binding, `GL_SAMPLES`, `GL_DOUBLEBUFFER`, viewport vs the
+requested size, `GL_RENDERER`, GL version) next to it, capped so a failing sweep cannot flood its own
+log.
+
+**Tell 3 — "the same pixels by a different entry point" must be measured, per frame.** A
+window→private-FBO `glBlitFramebuffer` copy is byte-identical to a window `glReadPixels` (0/921 600
+bytes at 640×480, MSAA 2), so it is a faithful substitute when the window read is refused — Blit and
+ReadPixels are separately restricted. A *second* MSAA resolve is **not** identical to the resolve the
+port already did into the window: 1.57 % of bytes differ, maxchan 56, all at geometric edges. So a
+fallback that re-resolves a multisample FBO yields a picture, not a gate-grade frame, and the capture
+must print which source wrote the file.
+
+**Tell 4 — a two-run A/B measures the run family, not the mechanism.** Comparing two runs' captures to
+compare two readback paths silently compares §D80's run families instead (Dam scripted runs are
+byte-identical within a family and 95-97 % apart across families). Prove a source-equivalence claim in
+one run, on one frame: read both sources and diff them in-process (`GE_PCDUMP_AB=1`).
+
+**Tell 5 — a gate that deletes its captures cannot answer questions about frames.** `verify.sh`
+removed its temp work dir after every level, so every follow-up question about the frames themselves
+(a REGRESSION to inspect, a level that captured zero frames, a source A/B) required a re-run, and a
+re-run is a new run family. `--keep-caps DIR` now retains `ppm/` + `run.log` per level.
+
+## D99. A compressed file's served size is a delta refined by the inflate cursor, not a stored number (D1141)
+
+Recorded 2026-10-24 (the D1141 dereference fixture, lead + lane).
+
+The C1 file table stores no per-file size: `tools_pc/modtable.py` derives it from the next row's
+offset (a counter-order delta) and then *reduces* it by the deflate stream's `unused_data`. Three
+consequences for anything that edits cart bytes:
+
+1. Writing a shorter stream **in place** (padding the rest with zeros) changes the served size with
+   no cart repack — the refinement does it for you. That is how a fixture can shrink a file.
+2. The delta **overstates** a padded file: measured slack on vanilla ntsc is 0-15 B per RZ file, and
+   647 of 727 rows get refined. Padding is never file content; a tool that treats the delta as the
+   true length will read zeros as data.
+3. A raw-class RZ row whose stream is longer than the row's byte range silently reads the **next**
+   file's bytes. Check the stream end, not just the header magic.
+
+Diagnostic tell: an inflate that "succeeds" at exactly the caller's buffer size, or a modded file
+whose decoded bytes match vanilla while its gameplay effect is missing, means the delta was trusted.
+
+## D100. A raw-class text-bank row is boot-resident: it cannot be swapped mid-session (D1141)
+
+Recorded 2026-10-24 (D1141).
+
+`rommodIsBootResident()` deliberately classifies the seven `langInit()` banks as boot-resident, so a
+mod that patches one answers `GE_MODSWAP` with "it replaces a text bank that is loaded once at boot"
+and is applied only when selected at boot (`Game.Mod` in `$S/ge007.ini`, D977). Same restart-only
+rule already applies to model/level sidecar mods. Diagnostic tell: a mod whose compiled table is
+clearly patched (`table patched (N entries ...)`) but whose text never changes mid-session.
+
+
+## D101. A compositor-scaled session does not scale the capture, and a cross-platform pixel delta is only interpretable after every knob is measured from artifacts (D1142)
+
+Recorded 2026-10-24 (the D1137 follow-up lane: Deck recipe audit + Dam A/B at tip `0d24e429`).
+
+**Tell 1 — read the header, not the log.** Under gamescope `-w 1280 -h 800 --max-scale 2` the Deck
+capture is still the **pre-scale window image**: the port logs `video: 640x480 window (native 640x480)`
+and every `GE_PCDUMP` file is `P6 640 480 255` (921 615 B). `framediff.py` never resizes — a scaled
+capture would exit 3 with `FAIL <stem>: size WxH vs golden WxH`, so a *percentage* anywhere in a
+cross-platform table already proves the dimensions matched. The 1280×800 Deck case is the *preset*
+configuration (no `DeckPresetApplied = 1` in the ini → the D283 preset rewrites the window), not a
+property of running on a Deck.
+
+**Tell 2 — "which readback source wrote this file" must be measured per platform, not inherited.** On
+Windows the game-FB source differs from the window read (~14 500 bytes / 640×480, D1139); on the Deck
+`GE_PCDUMP_AB=1` reports the window read, the window→capture-FBO blit **and** the game-FB source all
+byte-identical (radeon's MSAA resolve reproduces itself where NVIDIA's re-resolve does not). And a build
+that *failed* the window read (`glReadPixels err 0x506`) produced frames **byte-identical** to the current
+window-read captures. So capture-path differences are real but must be A/B'd in-process on the target box
+before being blamed for a pixel band.
+
+**Tell 3 — before believing a cross-platform pixel delta, inventory the knobs from the artifacts.**
+Measured equal on both sides: PPM dimensions, ini text, `GE_RSEED`, per-level `--script`/`--dump`,
+`FpsCap == the region's sim rate` (no interpolation flag on either side), MSAA level in the post-run ini,
+and the tip sha printed in both run banners. The only real difference found was `VSync 1` vs the Deck's
+default `VSync 0`, with no measurable effect. Cheap invariance controls that pay for themselves: (a) swap
+the installed save and re-capture — the Deck's own save vs the canonical `tools_pc/golden/ge007.eep`
+changed **0 pixels** at the Dam stems, so a stray save is not a hidden knob; (b) diff the same build's two
+repeats to get the noise floor before quoting any "delta" (measured: Windows 0.000 %, Deck ≤0.012 %).
+
+**Tell 4 — a tol-2 / 1 %-of-pixels pixel gate is a same-vendor gate.** Same tip, same frames, same save:
+Windows-vs-its-own-goldens 0.009–0.012 %, Deck-vs-its-own 2.3–2.7 %, **Deck-vs-Windows 3.4–3.9 %** with
+`maxchan` 235–240 at geometric edges while the structural tier is clean (phash ≤1, worst cell dmean ≤8.9
+against a threshold of 40). That sits inside the long-recorded cross-platform spread (0.380–5.120 %), so a
+Deck pixel FAIL is a **baseline decision**, not a rendering defect — and a re-baselined Deck set is only
+comparable with Deck captures.
+
+**Tell 5 — a one-sided cross-platform delta is proven by the triangle, not by the percentage.** Four numbers
+answer "staleness or platform?": A-vs-own-golden, B-vs-own-golden, A-vs-B-golden, A-vs-B-at-the-same-frames. If
+the flagged side reproduces its own repeat at 0.000 % while the other side sits 0.01 % from its own golden **and**
+~2.5 % from the flagged side's golden, then that golden lies on the *other* side of the vendor gap and the flagged
+side is the one that moved — that is a real one-sided difference, not the band (Archives: Deck 21.6 % vs its own
+goldens, Deck 23.7 % vs a same-code Windows capture, Windows 0.01 % vs its own, Windows 2.5 % vs the Deck's;
+`## D1142` follow-up lane). Reading only "X % vs the baseline" cannot distinguish the two.
+
+**Tell 6 — `maxchan` and phash separate content-phase from shading at the same cell verdict.** Both classes can
+leave `cells>thr=0` (structural PASS), so look one level down: a vendor/AA difference gives `maxchan` ~75–120 and
+**phash 0** (the picture is perceptually identical), while an animation/sim-phase difference on the same level gives
+`maxchan` ~200 with **phash 12–19 of 256** (something is lit/unlit or drawn/not drawn). When the structural tier
+passes but phash is far from 0, hunt in sim state (pacing/seed/timers), not in the GL state (measured on Archives,
+`## D1142` follow-up lane).
+
+## D102. A queued runner job is positional, and a second live runner will claim the same job (D1142)
+
+Recorded 2026-10-24 (same lane; both defects hit live Deck jobs and were reported, not fixed).
+
+**Tell 1 — the level number must precede the `ENV=VAL` tail.** `levelbench.sh` parses options until the
+first non-option (`*) break`) and takes that token as `<level>`, so a job line ending
+`… GE_RSEED=0x… GE_FAKE_DECK=0 GE_INPUTSCRIPT_MS=0 33` yields `LVL=GE_RSEED=0x…` (the seed is silently
+never exported) and `env` then tries to *run* `33`: measured `exit=127`, zero frames, and
+`run.txt` reading `level=GE_RSEED=0x0123456789abcdef … extra env: … 33`. Correct shape:
+`--dir … --exe … --secs N --script raw:… --dump … 33 GE_RSEED=… GE_INPUTSCRIPT_MS=0` — options, level,
+then env. `tools_pc/release_gate.sh gate_deck_pixel` wrote it in the broken order until 2026-10-24 (§D96 tell 2
+is the same family: a queued job line is a string, and its argument grammar is not the gate's).
+
+**Tell 2 — two `deckrunner.sh` instances both take the same job, and the loser destroys the winner's
+output.** The runner does `ls ~/lb/queue/*.job | head -1`, `mv` it to `done/`, then
+`rm -rf ~/lb/<name>` before running. With two Steam-launched runners alive, both select the same job: one
+reads it after the `mv` and runs levelbench with **empty args** (`usage:` + exit 2), while its `rm -rf` can
+delete the other's out dir mid-run. Observed as duplicated `run.txt` lines and two `done` lines for one
+job name. Gate rule: check `pgrep -af deckrunner.sh` shows exactly one runner before queuing, and treat a
+job whose out dir contains a `run.txt` from an empty-args invocation as void, not as a zero-frame level.
+
+**Both fixed 2026-10-24.** `gate_deck_pixel` emits `--dump … 33 GE_RSEED=… GE_FAKE_DECK=0
+GE_INPUTSCRIPT_MS=0` (options, level, env), and `deckrunner.sh` now `flock`s `~/lb/runner.lock` — a second
+instance logs and exits instead of draining the same queue. Verified against a stand-in binary: broken
+order `exit=127` with the game never launched; fixed order `level=33`, `-level_33`, seed exported,
+`exit=0`; and two concurrent instances of the fixed runner - one stayed, one exited, the lockfile held the
+winner's pid.
+
+**Two tells that survive the fix.** (1) Probe runner liveness as `pgrep -af 'bash .*deckrunner.sh'`:
+`pgrep -a deckrunner` matches **nothing**, because the process is `bash /home/deck/deckrunner.sh`, and Steam's
+`reaper SteamLaunch AppId=… -- /home/deck/deckrunner.sh` lines appear in `-f` output and must not be counted
+as extra runners. (2) `~/deckrunner.sh` on the Deck is the copy Steam launches: a fix to
+`tools_pc/deckrunner.sh` takes effect only after it is copied there **and** the runner is restarted, because
+a live runner keeps the code it booted with. Diagnostic residue to look for: the race prints the same job
+line and the same `done` line twice in `~/lb/runner.log` for one job name, and a `run.txt` showing
+`level=GE_RSEED=…` means something is again emitting a level-last job line (an old script, an old runner, or
+a hand-queued job copied from an old report).
+
+**Tell 3 — a stale `runner.lock` is not a live holder, and a runner stopped by an external flag leaves no `exit` line.**
+After the queue drained, `~/lb/runner.lock` still contained a pid with no `/proc` entry and no `fuser` holder: the
+flock was free and the file was just text. Prove liveness with the pgrep, then — if the pgrep is empty but the log
+ends in `deckrunner: up <time>` — look for the runner's own stop flag rather than assuming a lock problem or
+deleting the lockfile (deleting it fixes nothing and destroys the evidence of who held it). Diagnostic shape:
+several `up` lines in a row, one `another runner holds …; this instance exits`, then silence = the maintainer
+launched repeatedly and the survivors were stopped by a flag or by the lock, not by a crash.
+
+## D103. Before blaming rendering for a cross-platform pixel delta, locate it spatially and run a knob ladder (D1143)
+
+Recorded 2026-10-24 (lead follow-up to the D1142 Archives A/B, tip `f13b5ade`).
+
+**Tell 1 - same-frame comparison assumes same *state*; a cross-offset sweep separates a clock offset from a
+real divergence in one computation.** Capture the same wider window on both sides (`--dump 860-1100:20`)
+and match each frame of A against frames of B at offsets ±60. Three outcomes, each meaning something:
+a low percentage at a constant offset (the Deck lagged Windows by ~+60 frames early); a low percentage at
+offset 0 for some frames and a flat floor at every offset for others (the *states* diverged - this is what
+Archives did from frame 940 on); or uniformly in-band (an ordinary vendor difference). A single
+same-frame number cannot tell these apart, and misreading it is how a harness artifact gets filed as a
+rendering bug.
+
+**Tell 2 - map the difference before theorising about it.** A per-row over-tolerance profile plus a coarse
+heat map put 84.4 % of the Archives frame-900 difference in rows 30-129 with rows 0-29 and 130+ matching:
+a caption panel, i.e. content. Pair it with a colour test: if the per-channel *median* delta is 0 with a
+large sd and a fitted per-channel affine transform makes the mismatch *worse*, it is not a colour, gamma
+or precision issue and no amount of shading investigation will explain it. `maxchan` near 200 with
+`cells>thr=0` in the structural tier is the same tell from the other direction: big local deltas, no
+structural damage.
+
+**Tell 3 - eliminate knobs cheapest-first, and prove the knob actually changed.** The ladder that applied
+in one sitting: `VSync`, `DeckPresetApplied`, script timing mode (`GE_INPUTSCRIPT_MS`), controller count
+(`GE_MPVIRT=1` on the other side), MSAA count, save, seed, readback path. Two disciplines: (i) record the
+*effective* environment in the run record - `levelbench.sh` now prints `input env (effective)` because it
+used to force `GE_INPUTSCRIPT_MS=1` and a job's own `GE_INPUTSCRIPT_MS=0` silently overrode it, so a knob
+you believed you changed may have been changed already, or may not have changed at all; (ii) test the
+hypothesis *forward* on the cooperating side too - `GE_MPVIRT=1` on Windows produced `mask=0x3,
+2 controller(s)` and byte-identical frames, which closed the pad-count hypothesis without touching the
+Deck.
+
+**Tell 4 - a pacemaker that reports failure is not automatically the cause.** On the Deck, `VSync = 1`
+made the D600 lock fail loudly (`1.50 refresh periods per frame`, `lock disabled for the session`) while
+the captured frames stayed byte-identical. A scary log line and a null pixel effect can coexist; the
+verdict has to come from the frames.
+
+## D104. Rewriting this repo's history: `git fast-export` drops signatures, and the `=` form of `.mailmap` is inert (D1144)
+
+Recorded 2026-10-24 (from the v0.7.0 hygiene-rebuild rehearsal, tip `af8bb0b9`).
+
+**Tell 1 - a full-history `git filter-repo` run silently un-signs commits, and that moves public tags.**
+`filter-repo` works through `git fast-export`, which does not carry `gpgsig`. This line has six signed
+commits (`fda76b69`, `56b574cb`, `39d4f8d0`, `8e4c3cfc`, `b2d5551e`, `99bc2a3a`; committer
+`GitHub <noreply@github.com>`, `%G?` = `E`), all *below* the public `v0.6.0` tag. Exporting them stripped
+one signature, that commit became the root cause of a 1084-commit cascade, and `v0.6.0` moved off its
+published sha. The rewrite log looks innocent. Diagnostic to keep: after any filter-repo run read
+`.git/filter-repo/first-changed-commits` (it must list exactly the commits you meant to touch) and run
+`git merge-base --is-ancestor <public tag commit> <newtip>`.
+
+**Tell 2 - range-limit the rewrite, and unaffected commits keep their shas.** `--refs '<base-sha>..<ref>'`
+exports only the in-range commits, so everything at and below the public base is never re-serialized;
+fast-import re-serializes unchanged commits byte-identically (99 in-range commits kept their shas in the
+rehearsal, and `84d8ed43` - the one contributor commit in the range - kept its sha, author, date and
+patch). Only the re-authored commits and their descendants churn: 564 of 663 here, because the first stray
+identity sits six commits into the range.
+
+**Tell 3 - `=` in a mailmap is Mercurial syntax, and it is inert in both tools.** This repo's `.mailmap`
+used `Good <good@> = Bad <bad@>`. `filter-repo`'s `MailmapInfo` regex reads the bad-side *name* as
+`= Bad`, so its `translate()` never matches; git's own mailmap engine ignores those entries too. The file
+looked maintained while `git shortlog -sne` kept listing the stray identities for months. Use git's form,
+bad side email-only - `Good Name <good@e> <bad@e>` - and verify behaviourally with
+`git check-mailmap '<bad> <bad@e>'` plus a `shortlog -sne` over a range known to contain the strays, never
+by reading the file.
+
+## D105. A cleanup glob eats the directory you just created, and an upload into a directory your own cleanup removed fails silently in a queue-based gate (D1144)
+
+Recorded 2026-10-24 (the first real `release_gate.sh deck` run, tip `ae6f4e6b`).
+
+**Tell 1 - order the clean before the stage, and never rely on a glob excluding what you just made.**
+`gate_deck_pixel` ran `mkdir -p $wd/_seed/data && rm -rf $wd/*/` - `_seed/` matches `$wd/*/`, so the seed
+directory was deleted in the same command that created it. Every later step then failed on a missing
+directory (the cart copy, the pinned ini, all 21 per-level copies), while the queue kept accepting jobs
+whose `--dir` did not exist. The runner exits 0 for those jobs, so the only visible end state was
+`0/21 jobs finished after 3019s (deckrunner stalled?)` after 50 minutes of Deck time burned on empty
+runs. Diagnostic: a queue-based gate must be read at the *job* level (`~/lb/<job>/summary.txt`, the
+work dir contents), not at the row level - a row that says "stalled" may be a staging failure on our side.
+
+**Tell 2 - in a per-level-copy layout, an asset uploaded outside the seed is invisible.** The same
+function scp'd the golden `ge007.eep` to `$wd/data/`, but each job's data dir is copied from
+`$wd/_seed/data`, so no run ever had a save; and `$wd/data` did not exist anyway. When a gate stages one
+seed and fans it out, every asset must be proven to be *inside* the fan-out source - check by listing the
+leaf job dir, not by watching the upload succeed.
+
+**Tell 3 - dry-run the row before burning hardware time.** `release_gate.sh --dry-run deck` prints the
+exact ssh/scp/job-line plan; running it first would have shown the bad staging order without spending
+half an hour of Deck battery on 21 doomed jobs.
+
+## D106. A release-bundle dependency check that reads resolved *paths* instead of the *import table* will miss the exact DLL it exists to catch; and two encoding gotchas silently invert such a check (D1147)
+
+Recorded 2026-10-24 (v0.7.0 Windows bundle pass, tip `5e45a166` + `tools_pc/pe_imports.py`).
+
+**Tell 1 - verify closure from the binary's import table, not from a resolver's paths.**
+`bundle-win.sh` copied its DLL allowlist from `$MINGW/bin` and then "checked" with `ldd`, flagging a
+dependency only when `ldd` resolved it under a `mingw64` path. `SDL2.dll` resolves from `build-pc/`
+(next to the exe), so a zip with no `SDL2.dll` at all passed its own guard and printed the gap as an
+informational note. Ground truth is `ge007.x86_64.exe`'s PE import directory: read it
+(`tools_pc/pe_imports.py`, stdlib-only), subtract the Windows-system allowlist, and require the rest to
+be physically in the bundle — fail closed. Symptom to remember: **a Windows zip whose exe exits 127 /
+"DLL not found" on a clean machine is a bundler bug, never a game bug** (the D969 class, recurring).
+
+**Tell 2 - "the package isn't installed" is often "the wrong shell".** The same `bundle-win.sh` run
+inside real MSYS2 MINGW64 finds `/mingw64/bin/SDL2.dll` (SDL2 2.32.10) plus `zlib1.dll`,
+`libwinpthread-1.dll`, `libgcc_s_seh-1.dll`; from Git-Bash, `/mingw64` is Git's own mingw and has none
+of them — and no `objdump`, `strings` or `pacman` either, so the box looks like it is missing packages
+when it is missing the environment. Diagnostic before believing a toolchain gap: `echo $MSYSTEM
+$MINGW_PREFIX; uname -s` (expect `MINGW64`, `/mingw64`, `MINGW64_NT-*`), and `ls /mingw64/bin | grep -i
+sdl`. Build scripts in this repo already require the MSYS2 shell; packaging scripts must say so too.
+
+**Tell 3 - PE data directories live at a fixed offset, not at `SizeOfOptionalHeader`.** 112 (PE32+) /
+96 (PE32) after the optional-header start. Reading imports at `opt + SizeOfOptionalHeader` yields *zero*
+imports with no error — a "closure check" that passes by inspecting nothing.
+
+**Tell 4 - Windows python pipes CRLF.** Names piped out of `python` (Windows build) and compared with
+`[ -f ]` never match, while `grep -E '^…\.dll$'` still matches them because grep treats CR as the line
+end. The result is a check that flags present files as missing and accepts system names correctly, which
+reads like a broken allowlist rather than a line-ending bug. Strip with `tr -d '\015'` (or write LF
+bytes explicitly from python).
+
+## D107. A remote gate is only as good as the shell and the shell tools it drives: relative paths, stream choice, ini lifetime, glob semantics and `wc` alignment all turned one healthy arm64 macOS sweep into 21 fake failures (D1148)
+
+Recorded 2026-10-24 (the v0.7.0 macOS gate row, release tip `cbb0017d`).
+
+**Tell 1 - a tool that cds before it creates your output dir makes a relative
+`--out` a different directory.** `levelbench.sh` does `cd "$DIR"` (`--dir`) and
+only then `mkdir -p "$OUT"`, so `--out gate-33` lands in `<dir>/gatewd/gate-33/`
+while the caller reads `<dir>/gate-33/`. Symptom: every row `no summary` on runs
+that each captured their frames. Pass absolute paths to anything that changes
+directory, and when a row says "no summary", list the remote work dir before
+believing it (same family as D968 and §D95 tell 2).
+
+**Tell 2 - on macOS the orderly-exit block is in stdout, not in `data/ge007.log`.**
+`video: quit requested (GE_QUITFRAME)` / `video: exiting` are printed to stdout and
+absent from the log file, so a completion test that greps only the log reads a
+clean quit as a hang. Judge the **union** of the captured log and the captured
+stdout - and prefer a tell that survives both.
+
+**Tell 3 - a gate ini written once is pinned for level 1 only.** The game's
+`configSave` rewrites the whole `data/ge007.ini` on every clean exit, so a shared
+work dir seeded with the pinned defaults runs level 1 pinned and levels 2..N with
+the game's own file. Re-write the pin per level, immediately before that level's
+run (§D95/D529/D966 family).
+
+**Tell 4 - over ssh to macOS the login shell is zsh, and one non-matching glob
+aborts the entire command line.** `rm -rf a b/* && ls` with no match prints
+`zsh:1: no matches found: b/*` and removes nothing *and* does not run `ls`. The
+same glob inside `$(ls dir/*.ppm | wc -l)` yields noise where bash would give 0.
+Wrap remote cleanup and counting in `bash -c "…"`, or avoid globs entirely;
+leftover `gate-*` dirs on the remote are the fingerprint of a cleanup that never
+happened.
+
+**Tell 5 - macOS `wc -l` right-pads its count, which breaks a string comparison.**
+`find … | wc -l` prints `       3` on macOS and `3` on GNU; a harness comparing
+that against a computed `3` with `!=` reports `frames=       3 expected=3` for a
+level that passed. Normalise (`tr -d '[:space:]'`) and compare numerically. Any
+number produced by a tool for human alignment needs normalising before it enters a
+comparison.
+
+**Tell 6 - mac gates need a single-writer rule; they currently have none.** Two
+`release_gate.sh mac` runs against one `GE_MAC_DIR` share the remote `gatewd` and
+the same `gate-<l>` out dir; the second one's staging line `rm -rf gatewd &&
+mkdir -p gatewd/data && cp -r …` rebuilds the first one's work dir mid-sweep.
+Measured symptom: a summary with no `run.txt` header and a `frames=0` row for a
+level that had frames. The Deck gate flocks its runner (§D1142); a mac lane must
+either hold the box exclusively or give each run its own work dir.
+
+## D108. A queued gate job that omits its output path silently re-targets the harvest, and harvest paths must be stable across the runner's job lifecycle (D1149)
+
+**The shape.** A gate queues work for a remote runner, each job line spelling `--dir`, `--exe`,
+`--secs`, `--script`, `--dump` — and forgetting `--out`. The worker falls back to a **relative**
+default output path that it resolves *after its own `cd`*, so the artifacts land nested inside the
+job's work dir, while the gate's harvest looks in the runner's job dir and finds only the summary
+file. Every verdict the tier then prints is a comparison of an empty set, reported as
+`frames=0 expected=3` on every level — indistinguishable, in the printed row, from a platform that
+rendered nothing.
+
+**Tells.** (1) A per-level pixel row where *every* level reports the same zero count is a harvest
+failure, not a 21-level rendering failure — check for the artifacts on disk before believing it.
+(2) Ask what the worker's default output path is, and whether it is relative to the caller or to
+the worker's post-`cd` cwd. (3) Spell `--out` **absolutely** in a queued job line even when the tool
+"defaults sensibly": the default is only sensible for a human invoking it interactively.
+(4) Harvest-side counterpart: a runner may move a finished job's directory (`~/lb/<job>/` →
+`~/lb/done/<job>/`). If the gate reads the summary from one location only, its verdict races the
+runner's bookkeeping — the captures survive and the summaries vanish, producing `FAIL(rc )` with an
+empty reason on every level. Read both locations, or read the location the runner's own cleanup
+line names. (5) Cleanup lines are documentation: the fact that this tier's cleanup already removed
+`~/lb/done/*` was the clue that a `done/` lifecycle exists.
+
+## D109. A comment typo can delete a validation block, and a comment/doc claim is a checkable fact (D1160 audit of `v0.6.0..main`)
+
+Two related classes surfaced auditing the whole v0.6.0→v0.7.0 range against the tree.
+
+**1. A block comment closed with a lone `*` silently comments out real code.**
+`port/src/texpack.c` carried
+
+```c
+    /* Sanity: … nothing path-y at all. *      <-- one star, no star-slash
+    len = strlen(packName);
+    if (len > 64) { … }            /* the length cap      */
+    … separator refusal …          /* and the ".." refusal */
+```
+
+for fifteen days (`faf23c60`, 2026-10-10 → the D1160 fix): the next real terminator was several lines further down,
+so the whole guard — and its three log strings — was inside the comment. The compiler said nothing, because
+commented-out code produces no diagnostic at all; the function still "looked" validated when read by eye, and
+`Video.TexturePack` reached `opendir`/`fopen` with an unsanitized component.
+
+**Tells.** (1) *Prove a block compiles from the artifact, not from the source*: grep the built exe for a string only
+that block prints, and always with a control string from code you know is live —
+`grep -a -c "pack name too long" build-pc/ge007.x86_64.exe` → 0 while `grep -a -c "no pack selected" …` → 1 is the
+whole proof, in one line. (2) An unterminated comment is *invisible to `bash -n`-class thinking*: a syntax check that
+only asks "does it parse" passes, because it does parse. Ask "is this statement inside a comment?", which means
+counting star-slashes, not compiling. (3) A stray unused-variable warning near a validation block is a smell worth
+following — here `len`/`p` were the only trace.
+
+**2. A claim in a comment, a header, or text the port *writes into the user's folder* is a fact claim, and each of
+three shapes is cheap to check.** The audit found no invented feature, but it found several statements that had
+stopped being true, most of them in the XBLA default flip (D1126): `port/include/xbla.h` still said "default on"
+after `cfgXblaHd = 0`, and `writeReadme` shipped "Archives (.7z, .zip, .rar) are **not read**" to the player in the
+same commit range that made `.7z` the *recommended* dump route (`xblaArchiveIsSupported` + `unpackAndFind`), plus
+"Options > Video > XBLA HD level", a menu row D1126 removed. The three shapes to test, in order of how often they
+rot:
+
+- **"default on/off"** — check the static initializer *and* both `kVideoPresets` columns *and* the overlay's reset
+  table. A 0/0 row means *neither* preset turns it on; writing "the Original N64 preset forces it off" hides half
+  the behaviour.
+- **"Options > …" / "there is a UI row"** — grep the option table for the key; a key appearing only in the reset
+  table and the selftest has **no row**.
+- **"X is not read / not supported"** — grep for the reader. `.7z`, `.rar`, `.zip` each have their own path here,
+  and one entry point naming them in a log line is not evidence about the others.
+
+**Tells.** (1) Every absence claim must come with the command that returned nothing; "I did not find it" is not a
+finding. (2) When a feature is **pulled**, sweep for residue in the same commit: ini keys (D1156 found a playtest
+checklist sending a tester to `Game.QoLGrateClip`), *function names* (`port/src/input.c` still named
+`frontoptions.c cursorToItem`, deleted by D519; the helper `inputMenuPointerLive` now has no caller at all), doc
+recipes (`docs/porting-notes.md` §D77, §D78), and shipped text (the `WHAT GOES HERE.txt` strings). (3) A text file
+the port *generates for the user* is code: its claims are as load-bearing as a log line and no golden gate ever
+looked at it. (4) Text written once is sticky: `writeReadme` bails out if the file exists, so a corrected README
+only reaches new installs — say so rather than implying every player gets the fix.
+
+## D110 — a sweep tool's verdict depends on which shell runs it (D1160)
+
+**Class.** The region sweep (`tools_pc/syntax_regions.py`, AGENTS.md verification ritual step 0) replays each file's
+real flags from `<build>/compile_commands.json`. Under **Windows CPython** (`…\Programs\Python\Python313\python.exe`)
+with `C:\msys64\mingw64\bin` not first on PATH, `gcc.exe` starts and exits **1 with an empty stderr** — its driver
+never reaches `cc1.exe` — so *every* file in the sweep reports `FAIL … rc=1` and the tool's summary reads like a
+code failure across the whole tree. Run from MSYS bash with `/c/msys64/mingw64/bin` on PATH (or under MSYS python)
+the identical set passes.
+
+**Tells.** (1) A sweep where *every* file fails in *every* region is a harness failure, not a finding — real region
+breakage is selective. (2) `rc=1` with **no `error:` line** is the driver-failure signature; the tool's own error
+filter (`" error: " in line`) prints nothing in that case, which is how it hides the cause. (3) `MISSING`/
+`not in the compile set` rows mean the paths were resolved against the wrong cwd — the tool matches
+`compile_commands.json` keys, which are absolute, so run it from the repo root with `--build <builddir>`, not from
+inside the build dir. (4) When the tool is unavailable or misbehaving, the equivalent check is to replay the exact
+per-file command from `compile_commands.json` with the `REGION_DEFS` set substituted (drop the region macros the set
+owns, add that set, `-fsyntax-only`) — that is what the tool does, and it is auditable line by line.
+
+**Consequence.** Do not report "region sweep failed" without the stderr, and do not report "27 PASS" without saying
+which interpreter/build dir produced it. D1160's sweep was re-run both ways in the same session: the tool under
+Windows python reported 27 failures with empty stderr; the same nine files under MSYS bash with the recorded flags
+reported 27 passes.
+
+## D111 — a "defaults" action must not erase state the player never saw, and "is the preset active?" must be asked of exactly the keys the preset can write (D1161)
+
+**Class.** A settings UI offers two kinds of action that share a label: *restore the defaults* (a preset button, a section reset) and *change one thing*. If the first kind writes keys that no screen ever displayed, the player cannot know they lost anything, and if the label that reports which preset is in effect is computed over a **different** key set than the action writes, the UI can enter a state it cannot leave.
+
+**The two rules D1161 landed.**
+
+1. **Reach is asymmetric by intent, not by accident.** A *fidelity* switch (here: Original N64) is allowed to be exhaustive — its whole meaning is "nothing non-console stays on", ini-only keys included, and it should name what it cleared. A *recovery* action (here: Modern / the Port-defaults row) is what a player presses to undo a mistake, and must not destroy an opt-in that only an ini editor could have created.
+2. **Ownership and preset-ness are one set.** Whatever the action may write is exactly what may make it "inactive". Skip a key on the write path but keep testing it on the read path and the derived label gets stuck: with `Mod.XblaHd = 1` the Display-mode row already read *Custom*, and the only offered way out of *Custom* was the press that wiped the setting.
+
+**Tells.** (1) Two actions with the same wording and different reach — compare them in source before trusting either: a section reset here walked `rows[]` (`optionsoverlay.c:2446-2489`, so an unrowed key is never reset) while the preset walked the key table (`video.c:921-933`). The outlier is the bug. (2) A derived state label the user cannot clear by any available action. (3) A key that is "ini-only" *and* participates in preset comparison. (4) Silence: the action changed a value and nothing logged it.
+
+**The clean way to make the whole problem smaller:** give the opt-in a row that exists **only while the key is non-default** (`.shownWhen` naming the row's own key, `optionsoverlay.c:205-207`). Then hidden ⇔ default ⇔ nothing to lose, so the "should a section reset skip hidden rows?" question dissolves instead of needing an exception list — and a shipped default build still shows nothing, which is what keeps an "experimental, not offered as a setting" decision (D1126) intact while making the opted-in state visible and reversible.
+
+**Traps found on the way.** (a) A self-gated row is wrong for a key whose **default is non-zero** (`Mod.XblaGuns` defaults to 1): gate it on the feature it belongs to instead, or you have re-added the experimental row to the default UI by the back door. (b) A row for a key that decides boot-time layout (`Mod.XblaHd` → `portBigDram`) must be tagged restart and must not claim live application. (c) When a gate asserts the *absence* of a feature from the shipped artifact, check that gate after adding conditional UI: the D1161 selftest run still logs `xbla: experimental importer off`, which is the string `artifact_gates.sh` requires. (d) A dev probe that stays green while behavior changes is worthless — extend the probe in the same commit as the behavior.
+
+**Addendum to §D109 (D1161): a count or absence claim must state its resolution rule.** The D1160
+citation-drift measurement was re-run and its own numbers were wrong (1 588 citations, not 1 593; 8 distinct
+past-EOF citations, not 9). Cause: a bare `name.c:NNN` citation was resolved against whichever file with that
+basename matched first, which put `bondconstants.h:2546` against the 189-line `port/shim/` shim instead of the
+`src/game/` header it actually names — turning good citations into false positives — and the audit entry's own
+quoted list of bad citations was then counted as a defect. Fixes that made the claim honest: resolve a bare name
+against **every** candidate path and call it bad only if **all** of them are too short; separate external
+references and deleted-file references from real staleness instead of lumping them into one number; and put the
+measurement in a tool (`tools_pc/citecheck.py`) so the next session compares against a number rather than
+re-deriving one. Tell: a drift figure that changes when the resolution rule changes was never a measurement.
+
+**Addendum to §D110 (D1163): a compiler that cannot load its own DLLs fails silently, and "FAIL with empty stderr" is not evidence about the source.** `C:\msys64\mingw64\bin\gcc.exe` invoked from a shell whose `PATH` does not include `mingw64/bin` exits 1 and prints **nothing** — verified against a deliberately broken probe file (`int x = "a" + 1;`), and the redirected stderr file stays empty too, so the silence survives `2>file`. It is the `libmpfr-6.dll cannot open` failure class from `AGENTS.md` in its silent form: a visible DLL error becomes an invisible one when the error path itself is what is missing. Tell: *any* syntax sweep or compile that reports failures with no diagnostics — put `mingw64/bin` on `PATH`, re-run, and only then read the result. Two related tells from the same pass: the net layer's `-fsyntax-only` sweep needs `-DGE_ONLINE` and `-Iport/external/enet/include` (its `#include "enet/enet.h"` resolves under `include/`), because those files are excluded from `compile_commands.json` in a default configure and the replayed flags therefore do not describe them; and a `-fsyntax-only` sweep is the *only* fast check available for `GE_ONLINE`-gated code, since the normal build never compiles it at all.
+
+**Addendum to §D110 (D1163 hygiene): agent-authored prose acquires invisible control bytes when a tool round-trip interprets escape sequences.** A tree-wide scan of tracked `*.md` found `docs/dev/findings.md:9028` reading `.<TAB>ools_pc\audiodebug.ps1` and `docs/dev/HANDOFF-ARCHIVE.md:3522,3528-3531` reading `.\tools_pc` + BEL + `udiodebug.ps1`: the intended text was a Windows-style path and a `GECQP01` version byte, but the sequence `\t` had become a TAB and `\a` a BEL somewhere in a write/commit round-trip, silently deleting the `t` and the `a`. The corrupted text still *reads* plausible in a terminal, and `grep audiodebug` still matches — only the path is wrong. Rule: in doc prose and commit messages, write version bytes as `0x07`/`version byte 0x02`, never as a backslash escape; and when a scan is cheap, run it — `any(ord(c) < 32 and c not in "\n\r\t" ...)` over tracked markdown finds the whole class in one pass. Tell: a filename that greps fine but does not exist on disk, or a path with a gap in a known word (`ools_pc`), is escape damage, not a typo.
+
+## D112 — a parser law without a session law: every byte bounded, no sender authenticated (D1164)
+
+**The class.** A hostile-input layer can be written to an explicit parsing law - every payload length checked before use, every field clamped, every unknown kind dropped with a counter-capped log - and still accept *any sender*. The two laws are different: the parser law asks "are these bytes well formed?", the session law asks "is this the peer whose identity was verified?". They are also written in different places, which is why the second one goes missing: the parser law lives in the decode helpers and the per-handler bounds checks, while the session law belongs at the dispatch boundary, and a reviewer reading handlers (where all the careful code is) never sees its absence. In this tree the transport checked the envelope magic and every payload, gated each game-state handler on **role** (`s_role == NP_ROLE_HOST`, `netplayIsHost()`) and assigned the session peer only in the handshake branch - so a second peer on the same port, including one just refused, could drive the live game state for a whole second while already-in-flight datagrams arrived on the unreliable channel.
+
+**Diagnostic tells.** (1) Search for the identity variable and ask where it is *read*: if it appears only in send paths and disconnect bookkeeping, no dispatch depends on it. (2) A handler that begins by checking *its own* role and never the sender's argument is the shape to look for - "who am I" without "who are you". (3) The handshake-accept log and the message-dispatch code being in different functions is the structural tell. (4) The fix is usually one condition at the top of the switch, so a layer that has *no* such condition is not "protected by the handlers", whatever its comments claim.
+
+**Related tells from the same pass.** A mask used as a bounds check aliases rather than rejects: `& 0x3f` against an 89-wide enum maps the top 25 ids onto valid low ones, so the unsafe index becomes safe while the *meaning* silently changes - validate against the enum and leave the previous value alone instead (§D110's class of a check that looks like a check). And a length pre-check computed in the same narrow type as its inputs can be defeated by its own arithmetic: `len_u16 < (u16)(8 + count_u16 * 4)` passes for `count >= 16382`. Widen the comparison, do not trust the narrow one, and never let a cheap early-out be the thing a reader relies on.
+
+## D113 — a gate written against *session* state that protects *stage* state is open the moment a session ends mid-stage (D1171-D1174)
+
+Three instances found in one netplay sweep, all the same shape, all silent until a peer dropped mid-stage:
+
+- `src/game/mp_music.c`'s music-state trap fence (D1078) tested `netCoopActive()`, which is built from session liveness. A peer drop made it false **while the co-op stage was still loaded**, re-arming the retail `while(1)` trap the fence existed to prevent: `kernel heartbeat: no frame rendered for 8015 ms`, mainThread stuck at `set_missionstate+0x250`. Fixed by adding the co-op **run** scope (`netCoopRunScope()`), which is "this machine is inside the run" rather than "this machine has a peer" (D1172).
+- `netplayHideSeatView()` hid the mirror seat's viewport when `stage == netplayRemoteViewStage()`. `netplayRemoteViewStage()` is `-1` once the session is inactive, so an abandoned host re-showed the remote seat's viewport for the rest of the stage. Fixed by latching the **stage** (`s_seatViewStage`), because the seat id is destroyed by the drop and the stage is not (D1174).
+- The co-op game-mode fences (`coopChrSimBlocked`, `chrCanSeeBond`, the `chrTick` animation gate, the propobj sim-owner gates, `bgfog`, the gun probe) all read `netCoopActive()`. On a drop they flipped to solo form under a still-loaded co-op stage, so the host kept rendering a co-op world with solo rules (D1116, mechanism closed by the host-only orphan latch in D1171).
+
+**Diagnostic tells.**
+
+1. Ask what a predicate is *made of*, not just what it means. `netCoopActive()` reads well as "we are in co-op" and is actually `requested && session-live && 2P-stage && stage != title`; every fence on it inherits the session-liveness term.
+2. Two questions were being conflated and needed two predicates: "is this machine still simulating a co-op world" (orphan phase, host-only) and "must this guard stay unreachable until the run is visibly over" (run scope). Latching the wrong side is its own bug: the first attempt latched the client and refused the host, stripping the gates from the only machine that owns the simulation.
+3. Measure a gate before theorising about it. `GE_NETSEATVIEW=<anything>` prints the hide decision's inputs (`NETSEATVIEW stage=… remote=… hidden=0|1`), and the flip counter became an assert line before any cure existed.
+4. A harness that lives *inside* the condition under test cannot measure its absence: `netCoopProbeFrame()` was called only from the active-session branch, so "what happens after the session is gone" was unmeasurable by construction. Move the probe out of the guarded block, then gate it to the side that owns the state.
+5. A mid-stage teardown is a state machine crossing, and a mission-report/front-end pair is a *contract*: clearing the report while the front end is initialising its menu sent the game to the solo mission-failed menu, which dereferences the save folder the netplay launch had cleared (`strcmp` on NULL via `fileGetIndex`) (D1173).
+
+**Second class from the same sweep — never tear down local state that is mid-load.** A follow decision that leaves the current stage to re-enter the *same* stage wedged the client when its own stage load was still running: `kernel heartbeat: no frame rendered for 8013 ms (frames=239)`, threads parked in `pthread_cond_wait`, `D204: audio queue full` on the way in. The rate cap and the duplicate-launch latch did not fix it (D1169); refusing the teardown against an in-flight load did (D1170). Tell: when a "follow the host" path can leave local state, it must be able to tell whether that state is *loading*, not merely whether it is *current* — and a time-bounded "launch in flight" record is enough to answer it.
