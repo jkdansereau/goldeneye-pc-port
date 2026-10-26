@@ -1086,6 +1086,7 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D1175 | **the netplay header-claim review lane's anchors do not resolve in this tree — its claims were not landed; one real staleness it was circling was verified and fixed in `net.h`** | **NOT INTEGRATED + ONE FIX LANDED 2026-10-26**: checked against the tree, none of the reported anchors exist — `port/include/net/netplay_players.h` is 39 lines and is the D1056 capacity-split header (no message table); `grep -rn "NETPLAY_MSG_" port/` = 0 hits (the kinds are `NET_MSG_*` in `netplay.h`, `MISSION_END 20` at `:139`, dispatched `net.c:429`, sent by `netCoopMissionEndHost()` — so "not sent and not handled" is false, it has been both since D1091); `net.h` has no "Known gaps / P0-P2" block and its version-byte history matches `NET_MAGIC "GECQP01\x07"`; `netplay.h:33-40` already states the threading model the lane called wrong, and it is the one the code implements. Nothing was edited from the report. **Fixed here (comment only):** `net.h`'s opening block still read "phase P0 — transport skeleton only", listed game hooks / stage messages / syncids as absent and a P0 threading contract — all superseded by P1/P2/P3; replaced with a dated status note (ROADMAP §8/§8a, the unshipped-artifact fact with its leakage evidence) plus the **session law named as owed**: byte bounds exist, a bound on the *number* of peer requests does not (what exists is idempotence — D1169/D1170 refusals, `s_reportSentStage`). **The §8a netplay header review stays open.** Full `## D1175` entry |
 | D1176 | **`artifact_gates.sh`'s selftest and soak tiers SKIP on a clean build dir — `stage_workdir()` returned the status of its optional DLL copy** | **FIXED 2026-10-26** (explicit `return 0`): at the line tip the matrix read `selftest SKIP / soak SKIP — "could not stage the work dir (see stderr)"` with **no stderr at all** while `wrong-region` PASSED on the same staging call; `bash -x` shows every copy succeeding and the failure landing on the last `[ -e … ] && cp …` of the sibling-DLL loop (`./build-pc.sh` puts no DLLs in the build dir). The earlier `15 PASS / 0 FAIL` pass happened only because `build-pc/` held DLLs left by a previous `bundle-win.sh`; deleting `build-pc/` flipped both tiers to SKIP (`PASS=3 FAIL=0 SKIP=2` at the same tip inside an hour). Tell: a verdict-bearing shell function must end with an explicit `return`, and a tier that depends on build-dir history is a machine-state coin flip. Full `## D1176` entry |
 | D1177 | **`./build-pc.sh <region>` without `BUILD_DIR` reconfigures `build-pc/` in place while the other regions' stale exes sit in their own dirs — the RC matrix nearly gated three different tips** | **PROCEDURE FIXED 2026-10-26**: pal/jpn built without `BUILD_DIR` left `build-pc/CMakeCache.txt` at `ROMID:STRING=jpn-final` (so `release_gate.sh win` correctly refused the pixel tier: "build-pc is configured for jpn-final") and `build-pc-pal/`, `build-pc-jpn/` kept exes still stamping the **old** line tip `1a6bb520`. Now: each region builds in its own dir (`BUILD_DIR=build-pc-pal ./build-pc.sh pal-final`, `…-jpn …`) and every artifact is identified by its own `--version` stamp, not by its directory or mtime (the D1150 / D1153 discipline; this is the case where it is the only thing separating a matrix from a pile of exes). Full `## D1177` entry |
+| D1178 | **`artifact_gates.sh --exe` took a relative path and then ran it from the staging dir — `selftest` and `soak` wrote a false FAIL (`rc=127`) against a good artifact** | **FIXED 2026-10-26**: `run_staged()` launches `( cd "$dir" && exec "$exe" … )`, so a hand-typed `--exe build-pc/ge007.x86_64` resolves inside the staging dir while `identity`/`leak` read the file relative to `$ROOT` — the Linux row read `PASS=2 FAIL=2` with `wall=1s rc=127`, `frames=0`, `max_frame=0`. Cure: canonicalize `--exe` against `$ROOT` at option time (`/*|?:*` covers `/x`, `C:/x`, `C:\x`). Same relative invocation after the fix: `PASS=4 FAIL=0 SKIP=0`. The default was always absolute, so this only bit hand-run per-machine matrices. Full `## D1178` entry |
 Phase 2 replaced the Phase-1 demo loop with the real `mainproc()` on real OS
 threads, compiled GE's real `src/sched.c`, and brought in PD's fast3d software
 RSP (`port/fast3d/`). The boot path now runs: ROM map → DRAM reserve → video
@@ -29755,3 +29756,39 @@ The same matrix pass exposed an operational trap. Building the non-ntsc regions 
 **Procedure now applied and worth keeping:** every region builds in its own dir, explicitly — `BUILD_DIR=build-pc-pal ./build-pc.sh pal-final`, `BUILD_DIR=build-pc-jpn ./build-pc.sh jpn-final`, ntsc in `build-pc/` — and every artifact is then identified by its own `--version` **stamp**, not by which directory it lived in or how recently it was touched. That is the same discipline D1150 (`build : unknown` is disqualifying) and D1153 (an artifact must name its tip) already assert; this is the case where following it is the only thing that distinguishes a matrix from a pile of exes.
 
 **Tell:** in this repo a build directory is a *region* claim, not a scratch space. `build-pc/` being writable by any region invocation is what makes a mis-ordered `build-pc.sh` call silently retarget the gate, and stale region dirs are exactly the kind of plausible-but-wrong evidence the identity tier exists to refuse.
+
+## D1178: `artifact_gates.sh --exe` took a relative path and then ran it from the staging dir — `selftest` and `soak` wrote a false FAIL (rc=127) against a good artifact — FIXED 2026-10-26
+
+**Found running the Linux row of the v0.7.0 matrix at the re-issued line tip `b58da3eb`**
+(`bash tools_pc/artifact_gates.sh --platform linux --region ntsc --tier identity,leak,selftest,soak --exe build-pc/ge007.x86_64`).
+
+The row came back `PASS=2 FAIL=2`: `identity` and `leak` PASSED on the artifact
+(`stamp=b58da3eb (larkspur) rom=ntsc-final md5=c35d743545665486523a69aa956c5301`, leak clean
+`symbol_matches=0/11999`), while `selftest` reported `portAddr=0 optiontree=0/0 presetProbe=0/0
+wsresetprobe=0 quit=0 frames=0 wall=1s rc=127` and `soak` reported `wall=1s max_frame=0 rc=127`.
+`rc=127` is *command not found*: `run_staged()` launches
+`( cd "$dir" && exec "$exe" … )`, so it resolves `$exe` **inside the staging dir**, while the
+identity/leak tiers read the file where it was named — relative to `$ROOT`. A relative `--exe`
+therefore passes the tiers that inspect the binary and fails the tiers that run it, in one minute,
+against a binary that had passed both tiers an hour earlier.
+
+The trap was invisible because the default is absolute: `EXE_DEFAULT` is `$ROOT/build-pc/ge007.x86_64`
+(win) or `$ROOT/build-linux/ge007.x86_64` (linux), so it only bites when `--exe` is typed by hand —
+which is exactly what a per-machine matrix run does.
+
+**Cure** (`tools_pc/artifact_gates.sh`, drive section): canonicalize `--exe` against `$ROOT` after the
+default is chosen — `case "$EXE" in /*|?:*) ;; *) EXE="$ROOT/$EXE" ;; esac`, covering `/x/y`, `C:/x`
+and `C:\x`; UNC paths are not a supported artifact location. Verified in the same run: with the fix and
+the *same* relative `--exe`, the row is `identity PASS / leak PASS / selftest PASS / soak PASS`
+(`PASS=4 FAIL=0 SKIP=0`, selftest `portAddr=1 … wall=29s rc=0`, soak `wall=90s max_frame=5286`).
+
+**Related, deliberately not changed:** the same driver *does* refuse a bad region label loudly —
+`--region ntsc-final` (the ROMID, which is what `build-pc.sh` and `--version` print) exits 2 with
+`no region table for 'ntsc-final' in tools_pc/verify.sh` and writes no false PASS. The accepted labels
+are `ntsc|pal|jpn|all` (usage line). The message names `verify.sh` instead of the argument, which is
+mildly misleading — recorded rather than reworded, because rewording the driver mid-cut would force a
+third line re-issue for a string.
+
+**Tells:** a gate that `cd`s before `exec` must resolve its own executable path at option-parse time,
+not at launch time; and a tier set where some tiers pass and others fail in `wall=1s` with `rc=127` is a
+*launch* failure, not a game failure — read `rc` before reading the game-level fields.

@@ -376,6 +376,16 @@ for reg in $REGIONS; do
     if [ -n "$BUILD_DIR_OVERRIDE" ]; then BUILD_DIR=$BUILD_DIR_OVERRIDE; else BUILD_DIR=$WIN_BUILD; fi
     if [ "$PLATFORM" = win ]; then EXE_DEFAULT="$ROOT/$BUILD_DIR/$WIN_EXE"; else EXE_DEFAULT="$ROOT/build-linux/ge007.x86_64"; fi
     EXE=${EXE_OVERRIDE:-$EXE_DEFAULT}
+    # D1178: canonicalize --exe against $ROOT. run_staged() cd's into the staging
+    # dir before exec, so a relative --exe resolves there, not here: identity and
+    # leak (which read the file in place) PASS while selftest and soak come back
+    # rc=127 — a false FAIL written against a good artifact. Absolute POSIX and
+    # Windows drive-letter forms are left alone (`/*` and `?:*` cover /x/y and
+    # C:/x or C:\x; a UNC --exe is not a supported artifact location).
+    case "$EXE" in
+        /*|?:*) ;;
+        *) EXE="$ROOT/$EXE" ;;
+    esac
     echo "-- region $reg: exe=$EXE build-dir=$BUILD_DIR romid=$REGION_ROMID fpscap=$REGION_FPS"
     have_tier identity && tier_identity "$reg" "$EXE" "$REGION_ROMID"
     have_tier leak && tier_leak "$reg" "$EXE" "$ROOT/$BUILD_DIR"
