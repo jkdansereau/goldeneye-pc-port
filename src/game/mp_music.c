@@ -336,8 +336,18 @@ void set_missionstate(MISSION_STATE_ID arg0)
      * unhandled (old,new) music-state pair must not spin the host forever
      * (D1076 Open 5: the host froze here ~45 s into co-op Bunker 1 and the
      * client rubber-banded). Keep the new state and carry on. Retail never
-     * reaches this; the #else is the retail trap verbatim. */
-    if (netCoopActive())
+     * reaches this; the #else is the retail trap verbatim.
+     *
+     * D1171 (D1116): the predicate gained the co-op RUN scope. A mid-stage peer
+     * drop used to clear netCoopActive() while the co-op stage was still loaded
+     * -- an orphaned host then ran this switch with a mission_state the retail
+     * sequence never produces, and the trap is exactly what D1116 caught
+     * (`kernel heartbeat: no frame rendered for 8015 ms`, mainThread stuck at
+     * set_missionstate+0x250 from lvlManageMpGame+0x195). The run scope is true
+     * from the co-op stage load until this side is back at the front end, so a
+     * peer leaving cannot re-open the trap mid-run. It changes nothing about
+     * music: this code only runs for pairs the switch above does not handle. */
+    if (netCoopActive() || netCoopRunScope())
     {
         return;
     }

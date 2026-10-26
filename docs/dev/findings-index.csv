@@ -664,6 +664,12 @@ D1166,OPEN,the D1164 gates given two-process wire evidence:,VERIFIED + FOUND 202
 D1167,OPEN,"an attempted D1115 cure in the co-op object mirror, killed by its own acceptance gate:",REVERTED 2026-10-26: netplay_objdestroy_accept.sh failed in one run (obj 8 revive refused:
 D1168,FIXED,ncAnimValid's animation-id bound was the constant 0xFFF0 while the animation segment measures 0xE7E0 in every region —,"FIXED 2026-10-26: bound computed the way the game sizes the table at load (_animation_dataSegmentEnd - _animation_dataSegmentStart, port/src/romassets_{u,e,j}.s → 0xE7E0 = scripts/filelist.u.csv:5 =…"
 D1169,FIXED,the front-end stage launch given idempotence (a launch already in flight is not a launch request) —,"FIXED (latch) + FOUND (hang, OPEN) 2026-10-26:"
+D1170,FIXED,the co-op client's stage-reload hang is a stage teardown issued against a load that is still running —,FIXED 2026-10-26: netplay.c records s_launchRunningStage/s_launchRunningMs when a stage launch begins (cleared by netplayDeactivate); npClientFollowTick() drops a follow naming the stage this side is…
+D1171,FIXED,"an orphaned co-op host dropped every co-op gate the frame its peer left, mid-stage, and the retail music-state trap caught it —",FIXED (mechanism) 2026-10-26:
+D1172,FIXED,"the D1078 music-state fence in src/game/mp_music.c was session-scoped, so an orphaned host re-armed the retail while(1) trap it had been fenced away from","FIXED 2026-10-26 (src/game, #ifdef GE_ONLINE arm only, #else retail text verbatim):"
+D1173,FIXED,"releasing that orphan latch with netCoopReset() cleared the mission report the front end was about to show, and the front end fell into the mission-failed menu…",FOUND + FIXED 2026-10-26:
+D1174,FIXED,"the mirror-seat hide gate was session-scoped, so an abandoned host re-showed the remote seat's viewport for the rest of the stage (D1117, unmeasured until now)",MEASURED + FIXED 2026-10-26:
+D1175,FIXED,the netplay header-claim review lane's anchors do not resolve in this tree —,NOT INTEGRATED + ONE FIX LANDED 2026-10-26:
 D607,OPEN,Address model unified into one header:,DONE 2026-10-07 (macos branch; Windows identity gate:
 D608,FIXED,D34 ANIM_DATA_x re-basing guard in assets/animationtable_data.h was __x86_64__-only:,"FIXED 2026-10-07 (macos branch; mechanical guard widening, arm64 link clean)"
 D609,FIXED,macOS arm64 SIGKILL at exec:,"FIXED 2026-10-07 (macos branch; probe-confirmed; arm64 keeps the 4 GiB pagezero, floor 11.0)"

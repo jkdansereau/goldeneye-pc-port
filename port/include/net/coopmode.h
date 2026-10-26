@@ -38,6 +38,25 @@ int  netCoopDifficulty(void);
 /* The stage the host asked for (-1 if none). */
 int  netCoopHostStage(void);
 
+/* ---- D1171 (D1116): the orphan phase, and the co-op RUN scope ----
+ *
+ * netCoopOrphaned(): an abandoned HOST still carrying the co-op stage keeps its
+ * co-op gates until that stage is actually left (the peer is gone; the
+ * simulation it owns must not flip to solo form mid-mission). Host-only on
+ * purpose: for the client, dropping the co-op gates is what lets it resume
+ * local simulation and stay playable.
+ * netCoopRunScope(): "this machine is inside a co-op run", true from the co-op
+ * stage load until this side is back at the front end. Guards that must be
+ * unreachable mid-run key on this instead of on the per-frame session
+ * predicate -- above all the retail music-state trap behind the D1078 fence in
+ * src/game/mp_music.c. */
+int  netCoopOrphaned(void);
+int  netCoopRunScope(void);
+/* netplayDeactivate(): 1 = the co-op gates stay latched (do NOT netCoopReset()). */
+int  netCoopOrphanBegin(int wasHost);
+void netCoopRunBegin(void);
+void netCoopOrphanTick(void);
+
 /* True while a co-op session's stage is loaded (host and client): requested
  * AND a 2-player GAMEMODE_MULTI stage that is not the title. */
 int  netCoopActive(void);

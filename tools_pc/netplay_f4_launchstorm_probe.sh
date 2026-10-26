@@ -10,18 +10,26 @@
 #
 # This run drives it on the wire: the host re-announces the stage it is already in
 # several times with a FRESH syncid each time (GE_NETSTAGESTORM, the D1166
-# test-only knob in npHostStageSync, inert when unset), ~0.25 s apart, while the
-# client is still at its front end. The client must launch exactly once and
-# converge into the stage anyway.
+# test-only knob in npHostStageSync, inert when unset), ~0.25 s apart. D1169 then
+# measured what the client actually did with it: it left the stage it was already
+# in and re-entered it, and stopped rendering (`kernel heartbeat: no frame
+# rendered for 8013 ms`) — 2 of 2 runs. The answer is idempotence at the follow
+# decision sites (a fresh syncid naming this side's own stage, with the setup
+# unchanged, is not a reason to leave it) plus a refusal to tear down a stage this
+# side's own launch is still running.
 #
-# Asserts (each printed [ok]/[BAD]):
+# Asserts (each printed [ok]/[BAD]; the table prints even when a side had to be
+# killed, so a hung run reports itself as a hang — D1169's harness wart):
 #   both processes exit rc 0 (GE_QUITFRAME only)
 #   the host fired the storm (NETSTORM announce lines >= 2)
-#   the client's launches stayed at ONE PER SECOND or slower (launch lines <= 2
-#     for an 8-packet storm spread over ~2 s; the gate is a RATE cap, not
-#     idempotence — see the residual note in the findings entry)
-#   the client logged at least one suppressed launch ("within 1 s of the one
-#     already taken; ignored")
+#   the client loaded the stage ONCE (one announce-driven launch, one
+#     "launching co-op stage" line)
+#   the client refused at least one re-entry request (any of the idempotence
+#     refusals: the in-flight latch, the 1 s cap, or the D1169 same-stage
+#     follow refusal)
+#   the client never tore the stage down (no "netplay: leaving stage", no
+#     "back at the front end") — the D1169 signature
+#   neither side hung (no "kernel heartbeat")
 #   the debounce did not break the follow: the client is in the stage (its own
 #     NETTRACE side=C lines exist) and both sides agree on the stage
 #   no fault: no FATAL / EXCEPTION on either side
@@ -54,18 +62,19 @@ env GE_NETCOOPPROBE=1 GE_NETUI_JOIN=127.0.0.1 GE_NETTRACE=${TRACE:-60} \
 CP=$!
 
 deadline=$(( $(date +%s) + 300 ))
-HD=; CD=
+HD=; CD=; HUNG=0
 while :; do
     kill -0 "$HP" 2>/dev/null || HD=1
     kill -0 "$CP" 2>/dev/null || CD=1
     [ -n "$HD" ] && [ -n "$CD" ] && break
     if [ "$(date +%s)" -ge "$deadline" ]; then
         # A hung side must not wedge the harness: break out AND kill, then the
-        # waits below return. (D1166 measured a client that stopped rendering; the
-        # first version of this script broke out of the loop but still waited.)
-        echo "TIMEOUT - killing both (report this run)"
-        kill "$HP" "$CP" 2>/dev/null
-        taskkill //F //IM ge007.x86_64.exe >/dev/null 2>&1
+        # waits below return and the assert table still prints (D1169: the first
+        # version of this line exited the script before its own verdict).
+        echo "TIMEOUT - killing both (the asserts below name what hung)"
+        HUNG=1
+        kill "$HP" "$CP" 2>/dev/null || true
+        taskkill //F //IM ge007.x86_64.exe >/dev/null 2>&1 || true
         break
     fi
     sleep 2
@@ -88,19 +97,28 @@ chk() { # <label> <log> <pattern> <want: exact count or "1"/"0" markers>
     echo "  [$r] $1 (count $n, want $4)"
 }
 [ "$RH" = 0 ] && [ "$RC" = 0 ] || { OK=0; echo "  [BAD] both processes exited cleanly"; }
-chk "host fired the fresh-syncid storm" "$LOGH" "NETSTORM: announced stage $STAGE again" ">1"
-chk "client took exactly ONE launch despite the storm" "$LOGC" \
+chk "host fired the fresh-syncid storm" "$LOGH" "NETSTORM: announced stage $STAGE again" ">=2"
+chk "client announce-driven launch happened ONCE" "$LOGC" \
     "the host started stage $STAGE" "=1"
-chk "client suppressed at least one launch request (1 s window)" "$LOGC" \
-    "within 1 s of the one already taken; ignored" ">=1"
+chk "client loaded the stage ONCE (no second stage load)" "$LOGC" \
+    "launching co-op stage $STAGE" "=1"
+SUP=$(grep -c "already in flight here\|within 1 s of the one already taken\|fresh syncid while this side is already in stage\|follow request for stage\|follow launch for stage" "$LOGC" || true)
+[ "$SUP" -ge 1 ] && r=ok || { r=BAD; OK=0; }
+echo "  [$r] client refused at least one re-entry request (count $SUP, want >=1)"
+chk "client never left the stage (D1169 signature: no follow teardown)" "$LOGC" \
+    "netplay: leaving stage" 0
+chk "client never fell back to the front end during the storm" "$LOGC" \
+    "back at the front end" 0
+chk "no hang on the client (kernel heartbeat)" "$LOGC" "kernel heartbeat" 0
+chk "no hang on the host (kernel heartbeat)" "$LOGH" "kernel heartbeat" 0
 chk "follow still worked: client is in the stage" "$LOGC" "NETTRACE side=C" ">=1"
 chk "host still in the stage" "$LOGH" "NETTRACE side=H" ">=1"
 chk "no fault on the host" "$LOGH" "FATAL\|EXCEPTION" 0
 chk "no fault on the client" "$LOGC" "FATAL\|EXCEPTION" 0
 echo "  host storm announces:"
 grep "NETSTORM: announced" "$LOGH" | sed 's/^/    /' | head -4
-echo "  client suppressed launches:"
-grep "within 1 s of the one already taken" "$LOGC" | sed 's/^/    /' | head -4
-
+echo "  client refusals:"
+grep "already in flight here\|within 1 s of the one already taken\|fresh syncid while this side is already in stage\|follow request for stage\|follow launch for stage" "$LOGC" | sed 's/^/    /' | head -6
+if [ "$HUNG" = 1 ]; then OK=0; echo "  [BAD] a side had to be killed (the run timed out)"; fi
 echo "F4_PROBE=$OK"
 [ "$OK" = 1 ] || exit 1

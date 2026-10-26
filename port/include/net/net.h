@@ -2,28 +2,44 @@
 #define PORT_NET_NET_H
 
 /*
- * D1055: co-op netplay layer, phase P0 — transport skeleton only.
+ * D1055: co-op netplay layer — the transport envelope and its laws.
  *
- * What exists (P0): ENet host/client init on a single game-side thread
- * boundary (driven by the GE_NETPROBE probe in port/src/main.c, not by the
- * game loop yet), two channels (0 = reliable control, 1 = unreliable data),
- * LAN connect by typed address, a connectionless presence query (own magic,
- * not port-net's PDQM\x01), and a connect handshake carrying the full file-
- * level ROM identity (region string + ROM file name + size + sha256). A
- * mismatch is refused at connect with a human-readable reason.
+ * Status note (2026-10-26, supersedes the "phase P0 — transport skeleton
+ * only" wording this header carried since D1055, which the tree outgrew):
+ * P1 (input relay + the server-side remote sim), P2 (the fenced `src/game`
+ * co-op hooks), P3 (`NET_MSG_STAGE_START` / `_END`, stage syncids, peer
+ * names) and R1-R4 (doors, guards, objects, objectives + the mission report)
+ * have all landed. The layer is experimental and deliberately unshipped —
+ * v0.7.0 ships no netplay artifact (leakage gate: 0 net strings / 0 net
+ * symbols / 0 net compile units in every faithful build). Current scope and
+ * open items live in docs/ROADMAP.md §8 and §8a.
  *
- * What does NOT exist yet (P1+): any game hook (input relay, server sim,
- * state broadcast), the delta-compressed per-frame move, chat, stage
- * start/end messages, syncids. This header is deliberately small.
+ * What exists: ENet host/client init driven from one game-side thread
+ * boundary, two channels (0 = reliable control, 1 = unreliable data), LAN
+ * connect by typed address, a connectionless presence query (own magic, not
+ * port-net's PDQM\x01), and a connect handshake carrying the full file-level
+ * ROM identity (region string + ROM file name + size + sha256). A mismatch
+ * is refused at connect with a human-readable reason.
+ *
+ * Session law (OWED, §8a): the parser law below bounds every *byte* a peer
+ * sends; nothing bounds the *number* of requests a peer may issue. What has
+ * landed is idempotence, not a budget — the stage launch and the follow path
+ * refuse a request naming a stage this side is already in or already loading
+ * (D1169, D1170), and the host sends the mission end once per stage
+ * (`s_reportSentStage`, D1091). A per-session rate/queue limit for repeated
+ * *distinct* requests is not implemented, and it is the reason a `GE_ONLINE`
+ * preview build is not a release artifact.
  *
  * Parser law (architecture note §1.5): every peer byte is bounds-checked
  * before use; on error the packet is dropped and logged and the session
  * state is validated — the process is never abort()/trap()'d from a bad
  * packet. See netMsgParse()/netMsgParseConnect() in port/src/net/net.c.
  *
- * Threading (P0 contract): all net* calls run on one thread — the pre-game
- * main thread in the probe; the game thread once P1 wires it in. ENet is
- * not thread-safe; no call below takes a lock.
+ * Threading: the contract is written in port/include/net/netplay.h (the
+ * pre-game main thread boots the session; the per-frame work runs on the game
+ * thread from netplay_playback_handler, with the sched-thread input publish
+ * ordered by the message-queue mutex). ENet is not thread-safe; no call
+ * below takes a lock beyond that ordering.
  */
 
 #include <PR/ultratypes.h>
