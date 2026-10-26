@@ -60,8 +60,17 @@ cp "$EXE" "$OUT/"
 # bundle work for US/PAL/JP ROMs. CI builds all three into build-pc/; a local
 # bundle only has the region it built, and the rest are skipped with a message.
 SIBLING_EXES=()
-for sib in build-pc/ge007.pal.x86_64.exe build-pc/ge007.jpn.x86_64.exe; do
+# D1179: the RC matrix builds each region in its own dir (BUILD_DIR=build-pc-pal
+# ./build-pc.sh pal-final, D1177) while this lookup was single-dir, so a matrix-run
+# bundle would silently ship the region it built and drop the other two — which is
+# the region re-exec path (port/src/romdata.c) failing for a PAL or JP ROM user.
+# CI's single-dir layout still works; a missing sibling is still reported.
+SEEN_SIB=""
+for sib in build-pc/ge007.pal.x86_64.exe build-pc-pal/ge007.pal.x86_64.exe \
+           build-pc/ge007.jpn.x86_64.exe build-pc-jpn/ge007.jpn.x86_64.exe; do
+  case " $SEEN_SIB " in *" $(basename "$sib") "*) continue;; esac
   if [ -f "$sib" ]; then
+    SEEN_SIB="$SEEN_SIB $(basename "$sib")"
     cp "$sib" "$OUT/"
     SIBLING_EXES+=("$sib")
     echo "    + $(basename "$sib") (region re-exec)"
@@ -96,6 +105,12 @@ for d in "${DLLS[@]}"; do
     echo "    + $d  (from $src)"
   else
     echo "    . $d (not in $MINGW/bin or $EXEDIR — skipped)"
+    # D1179: $MINGW is ${MINGW_PREFIX:-/mingw64}. Run this script from the MSYS2
+    # MINGW64 shell, where /mingw64 is the real prefix; from a non-MSYS2 bash
+    # (Git for Windows) the same name resolves to Git's own mingw64, which has no
+    # SDL2.dll, and the bundle falls to the build dir. The import-closure guard
+    # below catches it loudly (D1147) — the cure is to re-run with
+    # MINGW_PREFIX pointing at the MSYS2 prefix.
   fi
 done
 

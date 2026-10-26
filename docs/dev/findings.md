@@ -1087,6 +1087,7 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D1176 | **`artifact_gates.sh`'s selftest and soak tiers SKIP on a clean build dir — `stage_workdir()` returned the status of its optional DLL copy** | **FIXED 2026-10-26** (explicit `return 0`): at the line tip the matrix read `selftest SKIP / soak SKIP — "could not stage the work dir (see stderr)"` with **no stderr at all** while `wrong-region` PASSED on the same staging call; `bash -x` shows every copy succeeding and the failure landing on the last `[ -e … ] && cp …` of the sibling-DLL loop (`./build-pc.sh` puts no DLLs in the build dir). The earlier `15 PASS / 0 FAIL` pass happened only because `build-pc/` held DLLs left by a previous `bundle-win.sh`; deleting `build-pc/` flipped both tiers to SKIP (`PASS=3 FAIL=0 SKIP=2` at the same tip inside an hour). Tell: a verdict-bearing shell function must end with an explicit `return`, and a tier that depends on build-dir history is a machine-state coin flip. Full `## D1176` entry |
 | D1177 | **`./build-pc.sh <region>` without `BUILD_DIR` reconfigures `build-pc/` in place while the other regions' stale exes sit in their own dirs — the RC matrix nearly gated three different tips** | **PROCEDURE FIXED 2026-10-26**: pal/jpn built without `BUILD_DIR` left `build-pc/CMakeCache.txt` at `ROMID:STRING=jpn-final` (so `release_gate.sh win` correctly refused the pixel tier: "build-pc is configured for jpn-final") and `build-pc-pal/`, `build-pc-jpn/` kept exes still stamping the **old** line tip `1a6bb520`. Now: each region builds in its own dir (`BUILD_DIR=build-pc-pal ./build-pc.sh pal-final`, `…-jpn …`) and every artifact is identified by its own `--version` stamp, not by its directory or mtime (the D1150 / D1153 discipline; this is the case where it is the only thing separating a matrix from a pile of exes). Full `## D1177` entry |
 | D1178 | **`artifact_gates.sh --exe` took a relative path and then ran it from the staging dir — `selftest` and `soak` wrote a false FAIL (`rc=127`) against a good artifact** | **FIXED 2026-10-26**: `run_staged()` launches `( cd "$dir" && exec "$exe" … )`, so a hand-typed `--exe build-pc/ge007.x86_64` resolves inside the staging dir while `identity`/`leak` read the file relative to `$ROOT` — the Linux row read `PASS=2 FAIL=2` with `wall=1s rc=127`, `frames=0`, `max_frame=0`. Cure: canonicalize `--exe` against `$ROOT` at option time (`/*|?:*` covers `/x`, `C:/x`, `C:\x`). Same relative invocation after the fix: `PASS=4 FAIL=0 SKIP=0`. The default was always absolute, so this only bit hand-run per-machine matrices. Full `## D1178` entry |
+| D1179 | **three cut-run traps where a harness failure read as a game failure: the win gate running with no `data/` beside the exe, the bundler's `/mingw64` prefix resolving to Git's mingw64 in a non-MSYS2 shell, and a single-dir region lookup that the region-paired matrix procedure defeats** | **ONE FIX LANDED + TWO PROCEDURE RULES 2026-10-26**: (1) `release_gate.sh win`'s fire smoke and settings cycle run in `GE_WIN_DIR` (default `build-pc`, must hold `data/`) — after `rm -rf build-pc` they read `rc 1`/`rc 2` with `wall_s=0`; staging `build-pc/data/` first flips both to PASS on the same tip. (2) `MINGW=${MINGW_PREFIX:-/mingw64}` is only the MinGW prefix *in the MSYS2 shell*; from Git-for-Windows bash it finds no `SDL2.dll` and the bundle fails its import-closure guard (D1147 caught it) — run with `MINGW_PREFIX=/c/msys64/mingw64`. (3) `bundle-win.sh` looked for the PAL/JPN siblings only in `build-pc/`, so a matrix-run bundle (D1177 region-paired dirs) would have shipped one region and passed every guard; the lookup now accepts `build-pc-pal/`/`build-pc-jpn/` too, de-duplicated by basename. Full `## D1179` entry |
 Phase 2 replaced the Phase-1 demo loop with the real `mainproc()` on real OS
 threads, compiled GE's real `src/sched.c`, and brought in PD's fast3d software
 RSP (`port/fast3d/`). The boot path now runs: ROM map → DRAM reserve → video
@@ -29792,3 +29793,66 @@ third line re-issue for a string.
 **Tells:** a gate that `cd`s before `exec` must resolve its own executable path at option-parse time,
 not at launch time; and a tier set where some tiers pass and others fail in `wall=1s` with `rc=127` is a
 *launch* failure, not a game failure — read `rc` before reading the game-level fields.
+
+## D1179: three cut-run traps where a *harness* failure read as a *game* failure — the win gate's `no data/`, the bundler's `/mingw64` prefix in a non-MSYS2 shell, and a single-dir region lookup that the region-paired matrix procedure defeats — ONE FIX LANDED, TWO PROCEDURE RULES 2026-10-26
+
+Found while running the Windows breadth gate and both download bundles at the v0.7.0
+line tips (`1a2e9692`, `b58da3eb`, `d5457751`). None of the three is a defect in the
+artifact; all three produced or nearly produced a wrong gate line.
+
+**1. `release_gate.sh win` fire smoke + settings cycle: `FAIL rc 1 / rc 2`, cause
+`no data/ in <repo>/build-pc`.** Those two tiers run the engine *in the win game dir*
+(`GE_WIN_DIR`, default `<repo>/build-pc`, documented as "has data/"); only the pixel
+sweep stages its own work dir (`verify.sh`). Demonstrating D1176 required
+`rm -rf build-pc`, and the rebuild recreated the build dir but not the game data beside
+it. The gate then reported the fire smoke as "no clean quit line" with `wall_s=0` and the
+settings cycle as `rc 2`. Cure (procedure, applied): stage `build-pc/data/` with the
+region's `ge007.<romid>.z64`, `pccg-<romid>`, `pcmodels-<romid>`, the canonical
+`ge007.eep` and a gate-pinned `ge007.ini` before running the win gate — after that the
+same tip reads `fire smoke PASS`, `exit path PASS`, `settings cycle PASS`, with only the
+pixel sweep closed by the refresh guard (item 3 below). **Tell:** `wall_s=0` with
+`rc 1/2` is a *launch precondition* failure, not a run failure; read the tier's own
+stderr line (`no data/ in …`, `no game binary in …`) before believing the row.
+
+**2. `bundle-win.sh`: `MISSING: SDL2.dll (imported by the engine…)` while the box has
+one.** `MINGW="${MINGW_PREFIX:-/mingw64}"`. In the MSYS2 MINGW64 shell `/mingw64` is the
+MinGW prefix; from a non-MSYS2 bash it resolves to *Git for Windows' own* `mingw64`,
+which ships no `SDL2.dll`, and the second search dir is the build dir, which a plain
+`./build-pc.sh` populates with no DLLs at all (D1176). The bundle then hard-failed on its
+own import-closure guard — the guard behaved exactly as D1147 requires (it is the only
+thing that caught this; an `ldd`-only check would have shipped a bundle that cannot
+start). Cure: run it with `MINGW_PREFIX` set to the real MSYS2 prefix, e.g.
+`MINGW_PREFIX=/c/msys64/mingw64 tools_pc/bundle-win.sh <VERSION>`; a comment now names
+the trap at the search site. Result at `d5457751`: bundle ships `SDL2.dll`
+(2,412,441 B, md5 `4e1049d0…`, the same file every prior 0.7.0 bundle shipped) and the
+import closure checked 8 imported DLLs against the bundle.
+
+**3. `bundle-win.sh` region siblings vs the D1177 region-paired procedure (FIX LANDED).**
+`port/src/romdata.c` re-execs the exe matching the ROM the user has, so a Windows bundle
+must ship all three region builds. The sibling lookup was single-dir
+(`build-pc/ge007.pal.x86_64.exe`, `…/ge007.jpn.x86_64.exe`), which is CI's layout — but
+the D1177 matrix procedure builds each region in its own `BUILD_DIR`, so a matrix-run
+bundle reported "not built — skipped" for PAL and JPN and would have shipped a
+single-region download (a PAL/JP ROM user's re-exec landing on an absent binary, with the
+bundle still passing every guard). Cure: the lookup now accepts both layouts
+(`build-pc-pal/`, `build-pc-jpn/` as well as `build-pc/`), de-duplicated by basename so a
+stale copy in `build-pc/` cannot be packaged twice, and a genuinely missing sibling is
+still reported. `bundle-linux.sh` already looked in `build-linux-pal/` /
+`build-linux-jpn/`; the Linux bundle ships ntsc only, which matches every shipped 0.7.0
+Linux tarball.
+
+**Bundle identity record for the cut (`0.7.0-d5457751`, dist/ is gitignored):** win64 zip
+28,990,097 B sha256 `90cfd68e057d99959859290c5f9f113e580393cd900645ebec2e35f2e458de75`,
+three region exes inside each stamping `d5457751 (larkspur)` with md5
+`c02e39f0…`/`c3dbac01…`/`5f356e83…`; linux x86_64 tar.gz 14,790,680 B sha256
+`f89183a4907bfb919a204b4b9d13520984954cabaca35df3d7c8ad94688cef44`, engine md5
+`4ea89ec4…`, `objdump -T` ceiling `GLIBC_2.38`. The first-run converter is frozen from the
+tip's own `prepare-assets.py` (sha256 `cc3461df…`, unchanged in tracked source since
+`425ae267`, 2026-10-18): re-frozen on Linux for the Linux bundle; the Windows bundle carried
+the converter frozen 2026-10-24 from a byte-identical source. Neither archive contains a
+ROM, `pccg-*` or `pcmodels-*` (checked with `find`).
+
+**Tells:** in this repo a gate row is only as good as the tier's launch precondition —
+every tier that runs the game needs its own staged game dir, and a bundler's search path
+is a claim about *which shell* is running it. When a tier fails in 0 s, look for the
+harness's own error line before touching the artifact.
