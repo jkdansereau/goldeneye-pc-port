@@ -342,6 +342,18 @@ static void gfx_sdl_init(const struct GfxWindowInitSettings *set) {
         }
     }
 
+    /* D1184: a window CREATED exclusive-fullscreen (Fullscreen = 1 and
+     * FullscreenMode = 1 at boot) skipped D639's desktop-mode pick in
+     * set_fullscreen(), so SDL switched the monitor to the window size
+     * (1600x900 on a 3840x2160 panel). The mode is applied when the hidden
+     * window is shown, so set it here first. */
+    if (fullscreen_state && fullscreen_flag == SDL_WINDOW_FULLSCREEN && !exclusive_mode_chosen) {
+        SDL_DisplayMode dm;
+        const int disp = SDL_GetWindowDisplayIndex(wnd);
+        if (SDL_GetDesktopDisplayMode(disp >= 0 ? disp : 0, &dm) == 0 && dm.w > 0 && dm.h > 0) {
+            SDL_SetWindowDisplayMode(wnd, &dm);
+        }
+    }
     SDL_ShowWindow(wnd);
     // D566: SDL2 starts with text input enabled; with it on, Steam's Game Mode
     // treats the window as wanting its virtual keyboard. Keys still arrive as

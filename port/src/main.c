@@ -147,13 +147,21 @@ void portAllUnlockedApply(void)
  * save's completion bits). Port-layer memory write only (AGENTS rule 2), no
  * save bytes. Netplay must force this off until both peers agree a roster.
  * D979: Game.CutContent folds under the same write (either setting on = the
- * full roster), and the F10 hook for that row calls this too. */
+ * full roster), and the F10 hook for that row calls this too.
+ * D1183: one setting now ("MP cut content" = the cut maps + the full roster);
+ * Game.ExtendedMpRoster has no F10 row and is only read as a legacy key: an
+ * old ini with it on migrates to Game.CutContent = 1 here (boot), and the
+ * next ini write drops the old value back to 0. */
 void portExtendedMpRosterApply(void)
 {
-    extern s32 portExtendedMpRoster;        /* port/src/video.c */
+    extern s32 portExtendedMpRoster;        /* port/src/video.c, legacy key */
     extern s32 portCutContent;              /* port/src/video.c, D979 */
     extern s32 num_chars_selectable_mp;     /* src/game/front.c */
-    num_chars_selectable_mp = (portExtendedMpRoster || portCutContent) ? 0x40 : 8;
+    if (portExtendedMpRoster) {
+        portCutContent = 1;
+        portExtendedMpRoster = 0;
+    }
+    num_chars_selectable_mp = portCutContent ? 0x40 : 8;
     sysLogPrintf(LOG_INFO, "mp-roster: Game.ExtendedMpRoster=%d Game.CutContent=%d (num_chars_selectable_mp %d)",
                  (int)portExtendedMpRoster, (int)portCutContent, (int)num_chars_selectable_mp);
 }

@@ -627,7 +627,7 @@ PD_CONSTRUCTOR static void videoConfigInit(void)
     configRegisterInt("Game.NoDamageSound", &portNoDamageSound, 0, 1);    /* D629 */
     configRegisterInt("Game.EndlessDeathCam", &portEndlessDeathCam, 0, 1);/* D629 */
     configRegisterInt("Game.BodiesStay", &portBodiesStay, 0, 1);          /* D629 */
-    configRegisterInt("Game.ExtendedMpRoster", &portExtendedMpRoster, 0, 1); /* D629 */
+    configRegisterInt("Game.ExtendedMpRoster", &portExtendedMpRoster, 0, 1); /* D629; legacy since D1183 (migrates to Game.CutContent, main.c) */
     configRegisterInt("Game.CutContent", &portCutContent, 0, 1);            /* D979 */
     configRegisterInt("Game.AIWideView", &cfgAIWideView, 0, 1);   /* D468 */
     configRegisterInt("Video.CrosshairHide",  &portCrosshairHide, 0, 1);  /* v0.4.0 M2 (D373) */

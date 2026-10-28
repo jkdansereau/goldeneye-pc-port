@@ -53,7 +53,7 @@ extern MENU current_menu;
 #include "video.h"
 #include "input.h"
 #include "front.h"   /* selected_folder_num (D356 stage probe) */
-#include "lv.h"   /* lvlGetCurrentMultiPlayerSec (D606 mission timer) */
+#include "lv.h"
 #include "bondtypes.h"   /* sImageTableEntry (D555 crosshair pointer: typed field reads) */
 #include "file.h"   /* save_data (D356 reset probe: second-file isolation) */
 #include "optionsoverlay.h"
@@ -451,22 +451,9 @@ static struct Row rows[] = {
     { .key="Game.NoHitstun", .label="No flinching", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },
     { .key="Game.BodiesStay", .label="Bodies stay", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },
     { .key="Game.EndlessDeathCam", .label="Endless death camera", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },
-    { .key="Game.ExtendedMpRoster", .label="Extended MP roster", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },
-    { .key="Game.CutContent", .label="Cut content", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },   /* D979 */
-    SEP(G2),
-    { .key="Video.CrosshairHide", .label="Show crosshair", .kind=ROW_TOGGLE, .step=1, .names=kOnOffRev },
-    { .key="Video.CrosshairPersistent", .label="Crosshair always on", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },   /* D436 */
-    { .key="Video.CrosshairColor", .label="Crosshair color", .kind=ROW_ENUM, .step=1, .names=kCrosshairColor },
-    { .key="Video.CrosshairRed", .label="Red", .kind=ROW_SLIDER, .step=5, .shownWhen="Video.CrosshairColor", .shownValue=8 },
-    { .key="Video.CrosshairGreen", .label="Green", .kind=ROW_SLIDER, .step=5, .shownWhen="Video.CrosshairColor", .shownValue=8 },
-    { .key="Video.CrosshairBlue", .label="Blue", .kind=ROW_SLIDER, .step=5, .shownWhen="Video.CrosshairColor", .shownValue=8 },
-    { .key="Video.CrosshairSize", .label="Crosshair size", .kind=ROW_SLIDER, .step=5, .unit="%" },
-    { .key="Video.CrosshairStyle", .label="Crosshair style", .kind=ROW_ENUM, .step=1, .names=kCrosshairStyle },
-    { .key="Video.CrosshairAlpha", .label="Crosshair opacity", .kind=ROW_SLIDER, .step=5, .unit="%" },   /* D511 */
-    { .key="Video.CrosshairHealthColor", .label="Crosshair color by health", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },   /* D511 */
-    /* D226: scales the ammo counter, pickup/status text and dialogue. */
-    { .key="Game.HudScale", .label="HUD scale", .kind=ROW_SLIDER, .step=5, .unit="%" },
-    SEP(G3),
+    { .key="Game.CutContent", .label="MP cut content", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },   /* D979; D1183: + the full roster */
+    /* D1185: the convenience rows (skip intro, mod, all unlocked, mission timer)
+     * sit in the same group as the opt-in gameplay toggles (maintainer 2026-10-28). */
     /* D216/Game.SkipIntro: D408 -- with it on, a failed/aborted
      * mission skips the post-mission failure dossier (MENU_MISSION_FAILED). */
     { .key="Game.SkipIntro", .label="Skip intro", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },
@@ -500,6 +487,19 @@ static struct Row rows[] = {
     /* D606 (#144): PD-style always-visible mission timer; drawn top-right
      * (under the FPS readout when both are on) while a stage is active. */
     { .key="Game.MissionTimer", .label="Mission timer", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },
+    SEP(G2),
+    { .key="Video.CrosshairHide", .label="Show crosshair", .kind=ROW_TOGGLE, .step=1, .names=kOnOffRev },
+    { .key="Video.CrosshairPersistent", .label="Crosshair always on", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },   /* D436 */
+    { .key="Video.CrosshairColor", .label="Crosshair color", .kind=ROW_ENUM, .step=1, .names=kCrosshairColor },
+    { .key="Video.CrosshairRed", .label="Red", .kind=ROW_SLIDER, .step=5, .shownWhen="Video.CrosshairColor", .shownValue=8 },
+    { .key="Video.CrosshairGreen", .label="Green", .kind=ROW_SLIDER, .step=5, .shownWhen="Video.CrosshairColor", .shownValue=8 },
+    { .key="Video.CrosshairBlue", .label="Blue", .kind=ROW_SLIDER, .step=5, .shownWhen="Video.CrosshairColor", .shownValue=8 },
+    { .key="Video.CrosshairSize", .label="Crosshair size", .kind=ROW_SLIDER, .step=5, .unit="%" },
+    { .key="Video.CrosshairStyle", .label="Crosshair style", .kind=ROW_ENUM, .step=1, .names=kCrosshairStyle },
+    { .key="Video.CrosshairAlpha", .label="Crosshair opacity", .kind=ROW_SLIDER, .step=5, .unit="%" },   /* D511 */
+    { .key="Video.CrosshairHealthColor", .label="Crosshair color by health", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },   /* D511 */
+    /* D226: scales the ammo counter, pickup/status text and dialogue. */
+    { .key="Game.HudScale", .label="HUD scale", .kind=ROW_SLIDER, .step=5, .unit="%" },
     SEP(G4),
     /* D551: opt-in update check; the action row appears only once a newer release is known. */
     { .key="Game.CheckUpdates", .label="Check for updates", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },
@@ -895,10 +895,12 @@ static int      s_showFps = 0;
 static char     s_fpsText[16] = "";
 
 /* D606 (#144, v0.6.0): optional PD-style always-visible mission timer.
- * Reads the game's own mission clock (lvlGetCurrentMultiPlayerSec: the
- * D_80048394 accumulator scaled to region ticks -- the same source the
- * watch TIME page and the AI_IFMissionTime conditions use), so it is the
- * faithful N64 mission time, not a wall clock. Port-only: a text row like
+ * Reads the game's own mission clock (getMissiontimer: the 60ths that
+ * advance only while Bond has control, the source the mission report's
+ * TIME row divides by 60), so it is the faithful N64 mission time, not a
+ * wall clock. D1182: it read lvlGetCurrentMultiPlayerSec before, which also
+ * runs through the intro camera, and showed ~2 s more than the report
+ * (maintainer playtest: 14 s on screen, 12 s on the report). Port-only: a text row like
  * the D213 FPS readout; off by default, nothing appended when off, so
  * goldens are untouched. */
 static int      s_missionTimer = 0;
@@ -944,7 +946,8 @@ static void missionTimerTick(void)
         s_missionTimeText[0] = 0;
         return;
     }
-    int s = (int)lvlGetCurrentMultiPlayerSec();
+    extern s32 getMissiontimer(void);   /* bondview2.c; 60ths in every region (EU rescaled) */
+    int s = (int)(getMissiontimer() / 60);   /* front.c mission report: missiontimer / 60 */
     if (s < 0) s = 0;
     if (s >= 3600) {
         snprintf(s_missionTimeText, sizeof(s_missionTimeText), "TIME %d:%02d:%02d",
@@ -1721,12 +1724,6 @@ static void rowSetCommit(struct Row *r, double v, int commit)
         portAllUnlockedApply();
     }
 
-    /* D629: the extended MP roster is a RAM write, so it applies live too. */
-    if (strcmp(r->key, "Game.ExtendedMpRoster") == 0) {
-        extern void portExtendedMpRosterApply(void);
-        portExtendedMpRosterApply();
-    }
-
     /* D979: cut content folds the extended roster under it (main.c), so a
      * change here re-applies that RAM write too. The stage registry itself
      * rebuilds the next time the stage-select screen opens. */
@@ -2433,7 +2430,6 @@ static const struct { const char *key; double def; } kResetDefaults[] = {
     { "Game.NoHitstun",     0 },   /* = 0 (D629) */
     { "Game.BodiesStay",    0 },   /* = 0 (D629) */
     { "Game.EndlessDeathCam", 0 }, /* = 0 (D629) */
-    { "Game.ExtendedMpRoster", 0 }, /* = 0 (D629) */
     { "Game.CutContent", 0 },       /* = 0 (D979) */
     { "Game.AllUnlocked", 0 },   /* = 0 -- D257's "default ON" note was stale */
     { "Game.HudScale",   100 },  /* = 100 (D226) */
@@ -4241,8 +4237,7 @@ static const struct { const char *key, *help; } kRowHelp[] = {
     { "Game.NoHitstun", "Enemies keep acting when shot instead of flinching." },
     { "Game.BodiesStay", "Bodies never fade away. May cost performance in long levels." },
     { "Game.EndlessDeathCam", "The death camera holds until you press a button." },
-    { "Game.ExtendedMpRoster", "Offers every multiplayer character, not just the unlocked eight." },
-    { "Game.CutContent", "Restores the cut multiplayer maps (Statue Park, Cradle) on the stage select screen." },   /* D979 */
+    { "Game.CutContent", "Restores the cut MP maps (Statue Park, Cradle) and the full MP character roster." },   /* D979, D1183 */
     { "Mod.XblaHd", "Experimental: HD art from your own XBLA dump." },   /* D1161 */
     { "Mod.XblaChars", "Experimental; needs XBLA HD textures on." },   /* D1161 */
     { "Mod.XblaGuns", "Experimental HD weapons; needs XBLA HD textures on." },   /* D1161 */

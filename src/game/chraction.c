@@ -5522,9 +5522,17 @@ void chrlvTickDead(ChrRecord *self)
      * from hit tests (chr.c chrCheckTarget). Script-driven removal
      * (chrai.c) is a separate path and still runs. Default 0 = original.
      * ON holds a chr slot and model per corpse: spawn-heavy levels can run
-     * short of slots and lose frames. */
+     * short of slots and lose frames.
+     * D1183: the dead clock still runs (clamped at the removal time), so the
+     * door/obstruction test (propobj.c sub_GAME_7F0448A8) can tell a body the
+     * original would already have removed and let doors through it. */
     extern s32 portBodiesStay;
     if (portBodiesStay) {
+        if (self->act_init.padding[0] < 0) {
+            self->act_init.padding[0] = 0;
+        } else if (self->act_init.padding[0] < CHRLV_TICK_DEAD_CHECK) {
+            self->act_init.padding[0] += g_ClockTimer;
+        }
         return;
     }
 #endif

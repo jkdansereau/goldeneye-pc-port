@@ -3918,6 +3918,21 @@ s32 sub_GAME_7F0448A8(struct PropRecord *argProp)
     {
         PropRecord *prop = &propss[*temp_s0];
 
+#ifdef PORT
+        /* D1183: Game.BodiesStay keeps corpses past the original's removal
+         * time (chraction.c chrlvTickDead); such a body no longer obstructs a
+         * door or a moving object, as it would be gone on the N64. Off = the
+         * original test. */
+        {
+            extern s32 portBodiesStay;
+            if (portBodiesStay && prop->type == PROP_TYPE_CHR && prop->chr != NULL &&
+                prop->chr->actiontype == ACT_DEAD &&
+                prop->chr->act_init.padding[0] >= CHRLV_TICK_DEAD_CHECK)
+            {
+                continue;
+            }
+        }
+#endif
         if (prop != argProp)
         {
             if ((prop->type == PROP_TYPE_VIEWER) || (prop->type == PROP_TYPE_CHR))
