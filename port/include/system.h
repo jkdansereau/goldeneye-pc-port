@@ -17,6 +17,7 @@ extern "C" {
 
 /* Monotonic microseconds since an arbitrary origin. */
 uint64_t sysGetMicroseconds(void);
+void sysLogClockCorrelation(void);   /* D1188: game log <-> ETW trace */
 
 /*
  * Base address the executable was loaded at (for turning runtime addresses

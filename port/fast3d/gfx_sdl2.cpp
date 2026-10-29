@@ -12,6 +12,16 @@
 #if defined(__APPLE__)
 #include <OpenGL/OpenGL.h>   /* D952: CGL swap interval */
 #endif
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>   /* D1188: exact refresh (DisplayConfig) */
+#include <SDL_syswm.h>
+#endif
 
 extern "C" void videoRequestQuit(const char *why);   // port/src/video.c (D344)
 extern "C" void inputRequestRescan(void);   // port/src/input.c (D450)
@@ -579,12 +589,153 @@ extern "C" void gfx_sdl_release_context(void) {
 /* D578: refresh rate of the window's display, polled on the host thread
  * (SDL video calls belong there) and read by the render thread. 0 = unknown. */
 static SDL_atomic_t s_refresh_hz;
+/* D1188: the same rate in mHz where the OS gives it exactly (Windows reports
+ * the mode as a fraction: 120/1 vs 120000/1001, which SDL rounds to a whole
+ * number). 0 = not known exactly (other platforms for now). */
+static SDL_atomic_t s_refresh_mhz;
+static SDL_atomic_t s_refresh_vtotal;   /* D1188: lines per refresh incl. blanking; 0 = unknown */
+
+static int exact_refresh_mhz(int hz) {
+#if defined(_WIN32)
+    SDL_SysWMinfo wi;
+    SDL_VERSION(&wi.version);
+    if (wnd == nullptr || !SDL_GetWindowWMInfo(wnd, &wi)) {
+        return 0;
+    }
+    MONITORINFOEXW mi;
+    mi.cbSize = sizeof(mi);
+    const HMONITOR mon = MonitorFromWindow(wi.info.win.window, MONITOR_DEFAULTTONEAREST);
+    if (mon == nullptr || !GetMonitorInfoW(mon, (MONITORINFO*)&mi)) {
+        return 0;
+    }
+    UINT32 np = 0, nm = 0;
+    static DISPLAYCONFIG_PATH_INFO paths[32];
+    static DISPLAYCONFIG_MODE_INFO modes[64];
+    if (GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &np, &nm) != ERROR_SUCCESS || np > 32 || nm > 64 ||
+        QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &np, paths, &nm, modes, nullptr) != ERROR_SUCCESS) {
+        return 0;
+    }
+    for (UINT32 i = 0; i < np; i++) {
+        DISPLAYCONFIG_SOURCE_DEVICE_NAME sn = {};
+        sn.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
+        sn.header.size = sizeof(sn);
+        sn.header.adapterId = paths[i].sourceInfo.adapterId;
+        sn.header.id = paths[i].sourceInfo.id;
+        if (DisplayConfigGetDeviceInfo(&sn.header) != ERROR_SUCCESS || wcscmp(sn.viewGdiDeviceName, mi.szDevice) != 0) {
+            continue;
+        }
+        const DISPLAYCONFIG_RATIONAL r = paths[i].targetInfo.refreshRate;
+        if (r.Denominator == 0) {
+            break;
+        }
+        {
+            const UINT32 mi2 = paths[i].targetInfo.modeInfoIdx;
+            SDL_AtomicSet(&s_refresh_vtotal, (mi2 < nm && modes[mi2].infoType == DISPLAYCONFIG_MODE_INFO_TYPE_TARGET)
+                                                 ? (int)modes[mi2].targetMode.targetVideoSignalInfo.totalSize.cy
+                                                 : 0);
+        }
+        const int mhz = (int)(((uint64_t)r.Numerator * 1000u + r.Denominator / 2) / r.Denominator);
+        /* Trust it only where it agrees with SDL's whole number. */
+        if (hz <= 0 || (mhz > hz * 1000 - 2000 && mhz < hz * 1000 + 2000)) {
+            return mhz;
+        }
+        break;
+    }
+#endif
+    (void)hz;
+    return 0;   /* not known exactly: the D1188 display-locked tick stays off */
+}
+
+#if defined(_WIN32)
+/* D1188: the raster position of the window's display (D3DKMTGetScanLine, a
+ * gdi32 export usable without privileges), so the render thread can tell a
+ * VRR display (a flip starts a new scan at once: the raster is near the top
+ * whenever a swap returns) from a fixed refresh (the raster is anywhere).
+ * Opened on the host thread with the refresh query; read on the render thread. */
+typedef struct { HDC hDc; UINT hAdapter; LUID AdapterLuid; UINT VidPnSourceId; } GeKmtOpenFromHdc;
+typedef struct { UINT hAdapter; UINT VidPnSourceId; BOOLEAN InVerticalBlank; UINT ScanLine; } GeKmtGetScanLine;
+typedef LONG(APIENTRY* GeKmtOpenFn)(GeKmtOpenFromHdc*);
+typedef LONG(APIENTRY* GeKmtScanFn)(GeKmtGetScanLine*);
+static GeKmtScanFn s_kmtScan;
+static SDL_atomic_t s_kmtAdapter, s_kmtSource;
+
+static void scanline_open(void) {
+    static GeKmtOpenFn openFn;
+    static bool tried;
+    if (!tried) {
+        tried = true;
+        HMODULE g = GetModuleHandleW(L"gdi32.dll");
+        if (g != nullptr) {
+            openFn = (GeKmtOpenFn)(void*)GetProcAddress(g, "D3DKMTOpenAdapterFromHdc");
+            s_kmtScan = (GeKmtScanFn)(void*)GetProcAddress(g, "D3DKMTGetScanLine");
+        }
+    }
+    SDL_AtomicSet(&s_kmtAdapter, 0);
+    SDL_SysWMinfo wi;
+    SDL_VERSION(&wi.version);
+    if (openFn == nullptr || s_kmtScan == nullptr || wnd == nullptr || !SDL_GetWindowWMInfo(wnd, &wi)) {
+        return;
+    }
+    MONITORINFOEXW mi;
+    mi.cbSize = sizeof(mi);
+    const HMONITOR mon = MonitorFromWindow(wi.info.win.window, MONITOR_DEFAULTTONEAREST);
+    if (mon == nullptr || !GetMonitorInfoW(mon, (MONITORINFO*)&mi)) {
+        return;
+    }
+    const HDC dc = CreateDCW(mi.szDevice, mi.szDevice, nullptr, nullptr);
+    if (dc == nullptr) {
+        return;
+    }
+    GeKmtOpenFromHdc o = {};
+    o.hDc = dc;
+    if (openFn(&o) == 0) {
+        SDL_AtomicSet(&s_kmtSource, (int)o.VidPnSourceId);
+        SDL_AtomicSet(&s_kmtAdapter, (int)o.hAdapter);   /* last: the reader checks it */
+    }
+    DeleteDC(dc);
+}
+#endif
+
+/* D1188: where the scanout is within the refresh, 0..1 over all lines
+ * (active + blanking), or -1 where unknown. */
+extern "C" float gfx_sdl_scanline_frac(void) {
+#if defined(_WIN32)
+    const int ad = SDL_AtomicGet(&s_kmtAdapter);
+    const int h = SDL_AtomicGet(&s_refresh_vtotal);
+    if (ad == 0 || h <= 0 || s_kmtScan == nullptr) {
+        return -1.0f;
+    }
+    GeKmtGetScanLine q = {};
+    q.hAdapter = (UINT)ad;
+    q.VidPnSourceId = (UINT)SDL_AtomicGet(&s_kmtSource);
+    if (s_kmtScan(&q) != 0) {
+        return -1.0f;
+    }
+    return q.ScanLine < (UINT)h ? (float)q.ScanLine / (float)h : -1.0f;
+#else
+    return -1.0f;
+#endif
+}
 
 extern "C" void gfx_sdl_poll_refresh_rate(void) {
+    static int s_lastHz = -1;
     SDL_DisplayMode mode;
     const int idx = wnd ? SDL_GetWindowDisplayIndex(wnd) : -1;
     const int hz = (idx >= 0 && SDL_GetCurrentDisplayMode(idx, &mode) == 0) ? mode.refresh_rate : 0;
     SDL_AtomicSet(&s_refresh_hz, hz);
+    static int s_lastIdx = -2;
+    if (hz != s_lastHz || idx != s_lastIdx) {   /* D1188: the OS query only when the mode changes */
+        s_lastHz = hz;
+        s_lastIdx = idx;
+        SDL_AtomicSet(&s_refresh_mhz, hz > 0 ? exact_refresh_mhz(hz) : 0);
+#if defined(_WIN32)
+        scanline_open();
+#endif
+    }
+}
+
+extern "C" int gfx_sdl_get_refresh_mhz(void) {
+    return SDL_AtomicGet(&s_refresh_mhz);
 }
 
 extern "C" int gfx_sdl_get_refresh_rate(void) {

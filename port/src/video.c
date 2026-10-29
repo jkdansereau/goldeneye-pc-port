@@ -1207,6 +1207,11 @@ static u32 frames = 0;
 /* Set by the host event pump (F12), consumed on the render thread in
  * videoEndFrame where a GL context is current. */
 static volatile int screenshotReq = 0;
+/* D1187 (dev, GE_BURSTCAPTURE=<n>, inert unless set): F11 saves the next <n>
+ * presents (default 12) exactly as they went to the screen, to
+ * ppm/burst_<k>_<i>.ppm, so a maintainer's by-eye motion report (ghosting at
+ * 120 Hz) comes with the frames that showed it. */
+static SDL_atomic_t s_burstReq;
 static char s_shotPath[260];   /* D1031: GE_SHOTLIST names the next screenshot; empty = F12's numbered shot_NNN.png */
 
 
@@ -1741,6 +1746,8 @@ void videoPumpEvents(void)
                 videoRequestQuit("Alt+F4");
             } else if (ev.key.keysym.sym == SDLK_F12 && !ev.key.repeat) {
                 screenshotReq = 1;
+            } else if (ev.key.keysym.sym == SDLK_F11 && !ev.key.repeat && getenv("GE_BURSTCAPTURE")) {
+                SDL_AtomicSet(&s_burstReq, 1);   /* D1187 */
             } else if (ev.key.keysym.sym == SDLK_F10 && !ev.key.repeat) {
                 /* F10: port-layer options overlay (the one PC options UI). */
                 optionsOverlayToggle();
@@ -1834,6 +1841,22 @@ void videoSubmitCommands(Gfx *cmds)
  * the swap is undefined on buffer-exchange drivers (Mesa/WSLg) -> black. */
 static void videoPreSwapCapture(void)
 {
+    {   /* D1187: GE_BURSTCAPTURE (see s_burstReq) */
+        static int left = 0, idx = 0, burst = 0, n = -1;
+        if (n < 0) { const char *e = getenv("GE_BURSTCAPTURE"); n = e ? (atoi(e) > 0 ? atoi(e) : 12) : 0; }
+        if (n > 0 && SDL_AtomicSet(&s_burstReq, 0) && left == 0) {
+            left = n; idx = 0; burst++;
+            GE_MKDIR("ppm");
+            sysLogPrintf(LOG_NOTE, "D1187 burst %d: capturing %d presents", burst, n);
+        }
+        if (left > 0) {
+            char path[128];
+            snprintf(path, sizeof(path), "ppm/burst_%02d_%02d.ppm", burst, idx++);
+            gfx_opengl_dump_bound_fbo((uint32_t)gfx_current_window_dimensions.width,
+                                      (uint32_t)gfx_current_window_dimensions.height, path);
+            left--;
+        }
+    }
     /* GE_PCDUMP="first-last" / "first-last:step" -> ./ppm/frame_NNNNNN.ppm.
      * Also honours [Debug] FrameDump in ge007.ini (env var wins). */
     const char *pcdump = configGetFrameDump();
@@ -1852,8 +1875,14 @@ static void videoPreSwapCapture(void)
             char path[128];
             static int perPresent = -1;   /* D578 dev: every present, not the last per frame */
             if (perPresent < 0) perPresent = getenv("GE_PCDUMP_PRESENTS") != NULL;
-            if (perPresent && s_dumpSlot >= 0)
-                snprintf(path, sizeof(path), "ppm/frame_%06d_p%d.ppm", fr, s_dumpSlot);
+            if (perPresent && s_dumpSlot >= 0) {
+                /* D1188: a running present number + the game moment the slot
+                 * shows (sim us), so a steady turn's images can be checked
+                 * against the time they stand for. */
+                extern double portInterpSlotSim(int k);
+                static unsigned presentNo = 0;
+                snprintf(path, sizeof(path), "ppm/present_%05u_sim%.0f.ppm", presentNo++, portInterpSlotSim(s_dumpSlot));
+            }
             else
                 snprintf(path, sizeof(path), "ppm/frame_%06d.ppm", fr);
             gfx_opengl_dump_bound_fbo((uint32_t)gfx_current_window_dimensions.width,

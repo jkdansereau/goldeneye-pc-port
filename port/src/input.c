@@ -2539,6 +2539,21 @@ static unsigned inputComputePadSlot(int idx, signed char *stick_x, signed char *
             if (scriptSlots[0].mouseOn) {
                 mouseDX = (double)scriptSlots[0].mdx;
                 mouseDY = (double)scriptSlots[0].mdy;
+                {
+                    /* D1188 (GE_INPUTSCRIPT_MOUSERATE=1): MDX/MDY are px per
+                     * 1/60 s of real time, like a hand moving at a steady
+                     * speed, not px per poll (polls are not evenly spaced). */
+                    static int rate = -1;
+                    static Uint64 last = 0;
+                    if (rate < 0) rate = getenv("GE_INPUTSCRIPT_MOUSERATE") != NULL;
+                    if (rate) {
+                        const Uint64 now = SDL_GetPerformanceCounter();
+                        const double dt = last ? (double)(now - last) / (double)SDL_GetPerformanceFrequency() : 1.0 / 60.0;
+                        last = now;
+                        mouseDX *= dt * 60.0;
+                        mouseDY *= dt * 60.0;
+                    }
+                }
                 mouseGrabbed = 1;
                 /* D597: scripted sustained mouse buttons (MLB/MRB) OR into the
                  * polled mask; a headless window has no real mouse state. */
@@ -2777,6 +2792,22 @@ static unsigned inputComputePadSlot(int idx, signed char *stick_x, signed char *
                 if (s_lastLookPollCounter != 0) {
                     double freq = (double)SDL_GetPerformanceFrequency();
                     double dtActual = (double)(now - s_lastLookPollCounter) / freq;
+                    {
+                        /* D1188: look-poll cadence in gameplay, logged every
+                         * ~10 s (GE_INPUTLOG): the rescale below is only
+                         * right if this is steady. */
+                        static unsigned h[6], n;
+                        static double sum;
+                        const double ms = dtActual * 1000.0;
+                        h[ms < 4 ? 0 : ms < 7 ? 1 : ms < 10 ? 2 : ms < 14 ? 3 : ms < 20 ? 4 : 5]++;
+                        sum += ms;
+                        if (++n >= 1200) {
+                            if (configGetInputLog())
+                                sysLogPrintf(LOG_NOTE, "D1188 look polls: avg %.2f ms | <4:%u 4-7:%u 7-10:%u 10-14:%u 14-20:%u >20:%u",
+                                             sum / n, h[0], h[1], h[2], h[3], h[4], h[5]);
+                            memset(h, 0, sizeof(h)); n = 0; sum = 0.0;
+                        }
+                    }
                     if (dtActual > 0.0005) {   /* ignore sub-ms jitter / double polls */
                         lookDtScale = MOUSE_DT_REF / dtActual;
                         if (lookDtScale < MOUSE_DT_SCALE_MIN) lookDtScale = MOUSE_DT_SCALE_MIN;

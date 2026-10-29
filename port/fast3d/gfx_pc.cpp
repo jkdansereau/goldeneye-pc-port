@@ -2344,6 +2344,13 @@ enum { INTERP_OFF = 0, INTERP_RECORD, INTERP_BLEND };
 struct InterpMtx { float m[4][4]; };
 static int s_interp_mode = INTERP_OFF;     /* per pass */
 static float s_interp_alpha = 1.0f;        /* blend factor of the current pass */
+/* D1187: a pass is a blend whenever its factor is not exactly the frame's own
+ * (1): below 1 it interpolates from the previous frame, above 1 (latency-free
+ * presents, GE_INTERP_EXTRAP) it extrapolates past this one. The lerps are
+ * plain a + (b - a) * t, so t > 1 needs no other change. */
+static inline bool interp_blend_t(float t) {
+    return t < 0.9999f || t > 1.0001f;
+}
 static bool s_interp_record = false;       /* record this pass's raw matrices */
 static bool s_interp_have_prev = false;
 static bool s_fb_engaged = false;   /* D957 Q11: file scope so gfx_interp_reset can clear it */
@@ -2761,7 +2768,7 @@ static unsigned s_interp_pmemo_hit = 0, s_interp_pmemo_diff = 0;
 
 static void gfx_interp_matrix_body(float matrix[4][4], bool proj, bool load);
 static void gfx_interp_matrix(float matrix[4][4], bool proj, bool load) {
-    if (!proj || !load || s_interp_mode != INTERP_BLEND || s_interp_alpha >= 1.0f) {
+    if (!proj || !load || s_interp_mode != INTERP_BLEND || !interp_blend_t(s_interp_alpha)) {
         gfx_interp_matrix_body(matrix, proj, load);
         return;
     }
@@ -2804,7 +2811,7 @@ static void gfx_interp_matrix_body(float matrix[4][4], bool proj, bool load) {
         memcpy(rec.m, matrix, sizeof(InterpMtx));
         s_interp_cur[key].push_back(rec);
     }
-    if (s_interp_mode != INTERP_BLEND || s_interp_alpha >= 1.0f) {
+    if (s_interp_mode != INTERP_BLEND || !interp_blend_t(s_interp_alpha)) {
         return;
     }
     auto it = s_interp_prev.find(key);
@@ -2892,7 +2899,7 @@ static void gfx_interp_matrix_body(float matrix[4][4], bool proj, bool load) {
             s_interp_have_corr = true;
             s_interp_corr_key = key;   /* which geometry's matrix the corr came from */
             rdp.viewport_or_scissor_changed = true;   /* portal scissor follows (gfx_interp_scissor) */
-            if (s_interp_loads_seen < 8 && t < 1.0f) {
+            if (s_interp_loads_seen < 8 && interp_blend_t(t)) {
                 s_interp_loads_seen++;
                 const float (*c)[4] = s_interp_corr;
                 const float det = c[0][0] * (c[1][1] * c[2][2] - c[1][2] * c[2][1]) -
@@ -2902,7 +2909,7 @@ static void gfx_interp_matrix_body(float matrix[4][4], bool proj, bool load) {
                 if (sc > 1e-6f) {
                     float cs = ((c[0][0] + c[1][1] + c[2][2]) / sc - 1.0f) * 0.5f;
                     cs = cs > 1.0f ? 1.0f : (cs < -1.0f ? -1.0f : cs);
-                    const float tickDeg = acosf(cs) * 57.29578f / (1.0f - t);
+                    const float tickDeg = acosf(cs) * 57.29578f / fabsf(1.0f - t);
                     /* D578 (a): same graded scheme as the projection check
                      * below -- soften (alphas pulled toward 1) from softDeg,
                      * fully exact only above the hard limit (the larger of
@@ -2959,8 +2966,8 @@ static void gfx_interp_matrix_body(float matrix[4][4], bool proj, bool load) {
              * (~0.05 deg); divided by (1 - alpha) it read as a 1.5+ deg/tick
              * turn (20-160 needless redraws per 10 s on the Deck). Measured only
              * where it means something. */
-            const bool meas = (1.0f - s_interp_alpha) > 0.1f || off > 0.25f;
-            const float perTick = meas ? off / fmaxf(1.0f - s_interp_alpha, 0.05f) : 0.0f;
+            const bool meas = fabsf(1.0f - s_interp_alpha) > 0.1f || off > 0.25f;
+            const float perTick = meas ? off / fmaxf(fabsf(1.0f - s_interp_alpha), 0.05f) : 0.0f;
             if (perTick > s_interp_turn_max) {
                 s_interp_turn_max = perTick;
             }
@@ -3148,7 +3155,7 @@ static bool gfx_mat4_finite(const float m[4][4]) {
 /* gSPSegment(SPSEGMENT_BG_DL): the world part of the pass begins. */
 static void gfx_pcam_arm(void) {
     s_pcam_armed = false;
-    if (s_interp_mode != INTERP_BLEND || s_interp_alpha >= 1.0f || s_pcam_conv < 0 || interp_propcam_off()) {
+    if (s_interp_mode != INTERP_BLEND || !interp_blend_t(s_interp_alpha) || s_pcam_conv < 0 || interp_propcam_off()) {
         return;
     }
     int32_t pw[16], rw[16];
@@ -3194,7 +3201,7 @@ static void gfx_pcam_arm(void) {
     float Rb[4][4];
     memcpy(Rb, R, sizeof(Rb));
     gfx_interp_matrix(Rb, true, true);
-    if (s_interp_alpha >= 1.0f || !gfx_mat4_finite(Rb) || !memcmp(Rb, R, sizeof(Rb))) {   /* D958: NaN-blind memcmp */
+    if (!interp_blend_t(s_interp_alpha) || !gfx_mat4_finite(Rb) || !memcmp(Rb, R, sizeof(Rb))) {   /* D958: NaN-blind memcmp */
         return;   /* exact pass (or no partner): nothing to correct */
     }
     float tmp[4][4];
@@ -3598,9 +3605,13 @@ static void gfx_sp_matrix(uint8_t parameters, const int32_t* addr) {
         }
     }
 
-    if (s_interp_mode != INTERP_OFF && !addr_bad) {   /* D578 */
-        gfx_interp_matrix(matrix, (parameters & G_MTX_PROJECTION) != 0, (parameters & G_MTX_LOAD) != 0);
-    }
+    /* D1188: the D578 blend runs once, above. The 2026-10-18 v0.7.0
+     * integration merge (1f3fc9e3) kept both sides' copies of that call, so
+     * every matrix was blended twice at 90+ fps: an in-between present showed
+     * a quarter of the step instead of half, recorded a half-blended camera
+     * as the next frame's "previous" (uneven steps while turning: the
+     * double image), and D955's already-blended object joints were blended
+     * again. */
 
     if (parameters & G_MTX_PROJECTION) {
         s_pcam_applied = false;
@@ -5371,7 +5382,7 @@ static void gfx_interp_scissor(XYWidthHeight* sc) {
      * scissor cannot be mapped to a room. GE_INTERPPORTAL_OFF=1 disables the
      * replacement. */
     if (!g_overlay_window_space && s_interp_seg14 != 0) {
-        const bool blend_pass = (s_interp_mode == INTERP_BLEND && s_interp_alpha < 1.0f);
+        const bool blend_pass = (s_interp_mode == INTERP_BLEND && interp_blend_t(s_interp_alpha));
         const bool replace = blend_pass && !GE_ENVFLAG("GE_INTERPPORTAL_OFF");
         if (replace) {
             const XYWidthHeight r0 = s_interp_sc_raw;
@@ -5401,7 +5412,7 @@ static void gfx_interp_scissor(XYWidthHeight* sc) {
             }
         }
     }
-    if (s_interp_mode != INTERP_BLEND || s_interp_alpha >= 1.0f || !s_interp_have_corr || g_overlay_window_space) {
+    if (s_interp_mode != INTERP_BLEND || !interp_blend_t(s_interp_alpha) || !s_interp_have_corr || g_overlay_window_space) {
         return;
     }
     const float (*P)[4] = rsp.P_matrix;   /* this pass's (blended) projection */
@@ -6532,7 +6543,7 @@ static unsigned s_sky_cnt_pass = 0;
 
 static void gfx_sky_prepare(void) {
     s_sky_state = -1;
-    if (s_interp_mode != INTERP_BLEND || s_interp_alpha >= 1.0f || interp_propcam_off() || s_pcam_conv < 0) {
+    if (s_interp_mode != INTERP_BLEND || !interp_blend_t(s_interp_alpha) || interp_propcam_off() || s_pcam_conv < 0) {
         return;
     }
     int32_t pw[16], rw[16];
@@ -7594,7 +7605,7 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n, int ba
     s_interp_pre_req = (s_interp_have_prev && s_interp_next_req < 1.0f) ? s_interp_next_req : 1.0f;
     if (s_interp_pre_req < 1.0f) {
         for (int k = 0; k < n; k++) {
-            if (a[k] < 1.0f) {
+            if (interp_blend_t(a[k])) {
                 a[k] = 1.0f - (1.0f - a[k]) * s_interp_pre_req;
             }
         }
@@ -7652,7 +7663,7 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n, int ba
         } else if (s_interp_inplace_req > 0.0f) {
             /* D583: softened in place; the frame's later passes follow. */
             for (int k = 0; k < n; k++) {
-                if (a[k] < 1.0f) {
+                if (interp_blend_t(a[k])) {
                     a[k] = 1.0f - (1.0f - a[k]) * s_interp_inplace_req;
                 }
             }
@@ -7669,7 +7680,7 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n, int ba
          * ~5th frame on the open Dam wall exact as distant rooms entered and
          * left the drawn set (a hold, then a jump: visible hitching). A room
          * that entered is drawn by this pass anyway. */
-        if (s_interp_mode == INTERP_BLEND && a[i] < 1.0f && s_interp_rooms_prev_valid &&
+        if (s_interp_mode == INTERP_BLEND && interp_blend_t(a[i]) && s_interp_rooms_prev_valid &&
             s_interp_rooms_pass != s_interp_rooms_prev && !GE_ENVFLAG("GE_INTERPROOM_OFF") &&
             !interpPortalReplayedThisPass()) {
             s_interp_fast = true;
@@ -7738,7 +7749,7 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n, int ba
                                  (unsigned)videoGetFrameCount(), skiplog, nx, inCur, neither, prevTab);
                 }
             }
-            if (extra > 0 && s_interp_mode == INTERP_BLEND && a[i] < 1.0f && !s_interp_fast &&
+            if (extra > 0 && s_interp_mode == INTERP_BLEND && interp_blend_t(a[i]) && !s_interp_fast &&
                 !GE_ENVFLAG("GE_INTERPREACH_OFF")) {
                 s_interp_fast = true;
                 if (!s_interp_why) {
@@ -7753,7 +7764,7 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n, int ba
         }
         /* D583: a real cut (the camera jumped) shows exact. (The matrix-counting
          * set-change check was removed for v0.6.0; see D578.) */
-        if (s_interp_cut > 0 && s_interp_cut >= s_interp_proj_ok && s_interp_mode == INTERP_BLEND && a[i] < 1.0f &&
+        if (s_interp_cut > 0 && s_interp_cut >= s_interp_proj_ok && s_interp_mode == INTERP_BLEND && interp_blend_t(a[i]) &&
             !s_interp_fast) {
             s_interp_fast = true;
             if (!s_interp_why) {
@@ -7770,7 +7781,7 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n, int ba
          * (~4.5 ms passes in a 90 Hz fight: 3 passes = 13-17 ms, a late present),
          * keep it: one in-between image with a little more turn blend beats a
          * missed slot. Cheap frames (Dam, 1.5-3 ms) restart as before. */
-        if (!s_interp_fast && s_interp_clamp_req > 0.0f && !s_interp_clamp_active && a[i] < 1.0f) {
+        if (!s_interp_fast && s_interp_clamp_req > 0.0f && !s_interp_clamp_active && interp_blend_t(a[i])) {
             const double passUs =
                 (double)std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - tick_t0).count() /
                 (double)(i + 1);
@@ -7780,10 +7791,10 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n, int ba
                 s_interp_cnt_soft_skipped++;
             }
         }
-        if (!s_interp_fast && s_interp_clamp_req > 0.0f && !s_interp_clamp_active && a[i] < 1.0f) {
+        if (!s_interp_fast && s_interp_clamp_req > 0.0f && !s_interp_clamp_active && interp_blend_t(a[i])) {
             /* Moderate turn: start over with the alphas pulled toward 1. */
             for (int k = 0; k < n; k++) {
-                if (a[k] < 1.0f) {
+                if (interp_blend_t(a[k])) {
                     a[k] = 1.0f - (1.0f - a[k]) * s_interp_clamp_req;
                 }
             }
@@ -7795,7 +7806,7 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n, int ba
             i = -1;
             continue;
         }
-        if (s_interp_fast && a[i] < 1.0f) {
+        if (s_interp_fast && interp_blend_t(a[i])) {
             if (s_interp_why == 3) {
                 s_interp_cnt_room++;
             } else if (s_interp_why == 2) {
