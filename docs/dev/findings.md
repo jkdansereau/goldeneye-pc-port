@@ -30080,7 +30080,13 @@ reach), so the freeze starts with the walk itself. **Result (Bunker 1, frozen):*
 row; 71/71 rows change and restore; non-display rows read no change; aspect, widescreen, safe area, FOV and
 texture filter visibly change. Crosshair, fog/draw/LOD and MSAA rows read no change because the start view is a
 door at arm's length with no aim held -- a scene limit, not a dead row; the walk needs a long view and aim held
-(Dam, `RHOLD`).
+(Dam, `RHOLD`). **Dam with aim held (`33`, `RHOLD` at 9 s), floor 0.00%:** crosshair hide/colour/size/style/health
+colour, HUD scale, sight, ammo, mission timer and DisplayFPS register (0.09-0.42%: small HUD areas, so with a 0
+floor any change counts -- the 0.5% cut-off was for a moving scene). Explained no-change rows: MSAA is
+restart-only (F10 "(restart)"), VSync/FpsCap are timing, WidescreenAuto acts only on an aspect mismatch,
+draw/fog/LOD have nothing far in the start view, crosshair RGB apply only with the custom colour, a 10% alpha
+step is under the pixel threshold, persistent shows only when the crosshair would fade. No dead row found.
+Grab-mode step default 150 ms.
 
 ## D1193: "Bodies stay" (D629) broke the Cradle ending -- the level script waits for Trevelyan's corpse to be removed (2026-10-29, `#ifdef PORT`)
 

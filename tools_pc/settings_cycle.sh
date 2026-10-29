@@ -19,7 +19,7 @@
 #     --shots          D1192: screenshot each row's start (x2, motion control)
 #                      and every step in a 960x540 window, then report which
 #                      rows visibly change the picture (settings_cycle_visual.py);
-#                      step default 300 ms; the work dir is kept; the world is
+#                      step default 150 ms; the work dir is kept; the world is
 #                      held still while it runs
 #     --python PY      interpreter with numpy + Pillow for the shot comparison
 #                      (default: the first of python/python3/py that has both)
@@ -46,7 +46,7 @@ while [ $# -gt 0 ]; do
         *) LVL=$1; shift;;
     esac
 done
-[ -n "$STEPMS" ] || { [ "$SHOTS" = 1 ] && STEPMS=300 || STEPMS=100; }
+[ -n "$STEPMS" ] || { [ "$SHOTS" = 1 ] && STEPMS=150 || STEPMS=100; }
 [ -d "$DIR/data" ] || { echo "no data/ in $DIR"; exit 2; }
 if [ -z "$EXE" ]; then
     for c in ge007.x86_64.exe ge007.x86_64 ge007.aarch64 ge007.arm64; do [ -f "$DIR/$c" ] && { EXE=$c; break; }; done

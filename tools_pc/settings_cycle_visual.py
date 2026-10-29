@@ -97,7 +97,9 @@ def main(argv):
             missing.append(key + ": no step shots")
             continue
         visual = key.startswith(VISUAL_PREFIXES)
-        visible = best > max(2.0 * floor + 0.002, 0.005)
+        # A frozen world (D1192 freeze) has a 0 floor: any change is the
+        # setting's (a crosshair recolour is ~0.1%); a moving scene needs margin.
+        visible = best > (0.0002 if floor == 0.0 else max(2.0 * floor + 0.002, 0.005))
         if visible:
             verdict = "visible"
         elif visual:
