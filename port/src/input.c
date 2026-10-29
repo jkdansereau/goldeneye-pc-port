@@ -1626,8 +1626,13 @@ static void scriptRefreshHolds(int slot)
  * appends controller 0's final button mask + stick per controller read;
  * GE_INPUTREPLAY=<file> feeds the same stream back read for read (then
  * neutral). Reads are tick-driven, so with -level_XX and a pinned GE_RSEED a
- * replay re-plays a human run (tools_pc/levelbench.sh --replay). Pad only:
- * mouse aim is not captured; D404 centred right-stick look is (fields 4-6). */
+ * replay re-plays a human run (tools_pc/levelbench.sh --replay). D404 centred
+ * right-stick look is captured (fields 4-6). D1191: so is keyboard+mouse look
+ * (fields 11-15: raw mouse dx/dy, mouse buttons, flags aim|lean<<1|grabbed<<2,
+ * the D194 look dt scale), injected where the D337 scripted mouse enters, so
+ * smoothing, sensitivity and aim routing re-run on the same inputs. A file
+ * without those fields replays as before. F10 overlay polls are not recorded:
+ * keep the overlay closed while recording. */
 static int s_replayActive;                          /* GE_INPUTREPLAY stream open */
 static int s_recPadDX, s_recPadDY, s_recPadDirect;  /* this poll's D404 pad-direct look */
 static double s_recGyYaw, s_recGyPitch;             /* D1048: this poll's applied gyro degrees */
@@ -1636,7 +1641,10 @@ static int padDirectCompute(int dx, int dy);
 
 static FILE *s_rec, *s_rep;
 static int s_rrInit, s_repFetched;
-static struct { unsigned b; int x, y, pdx, pdy, pd, use, reload; double gyaw, gpitch; } s_repCur;
+static struct { unsigned b; int x, y, pdx, pdy, pd, use, reload; double gyaw, gpitch;
+                double mdx, mdy, lscale; unsigned mb, mflags; int hasMouse; } s_repCur;
+static double s_recMDX, s_recMDY, s_recLookScale = 1.0;   /* D1191: this poll's keyboard+mouse look */
+static unsigned s_recMb, s_recMFlags;
 static int s_recUse, s_recReload;   /* this poll's dedicated use/reload (D378) */
 
 static void inputRecordReplayInit(void)
@@ -1663,12 +1671,16 @@ static void replayFetch(void)
     inputRecordReplayInit();
     if (!s_rep || s_repFetched) return;
     s_repFetched = 1;
-    char line[128];
+    char line[256];   /* D1191: 15 fields */
     memset(&s_repCur, 0, sizeof s_repCur);
-    if (!fgets(line, sizeof line, s_rep) ||
-        sscanf(line, "%x %d %d %d %d %d %d %d %lf %lf", &s_repCur.b, &s_repCur.x, &s_repCur.y,
-               &s_repCur.pdx, &s_repCur.pdy, &s_repCur.pd, &s_repCur.use, &s_repCur.reload,
-               &s_repCur.gyaw, &s_repCur.gpitch) < 3) {
+    int n = 0;
+    if (fgets(line, sizeof line, s_rep))
+        n = sscanf(line, "%x %d %d %d %d %d %d %d %lf %lf %lf %lf %x %x %lf", &s_repCur.b, &s_repCur.x, &s_repCur.y,
+                   &s_repCur.pdx, &s_repCur.pdy, &s_repCur.pd, &s_repCur.use, &s_repCur.reload,
+                   &s_repCur.gyaw, &s_repCur.gpitch, &s_repCur.mdx, &s_repCur.mdy,
+                   &s_repCur.mb, &s_repCur.mflags, &s_repCur.lscale);
+    s_repCur.hasMouse = n >= 15;   /* D1191 */
+    if (n < 3) {
         sysLogPrintf(LOG_NOTE, "GE_INPUTREPLAY: end of stream");
         fclose(s_rep);
         s_rep = NULL;
@@ -1691,10 +1703,14 @@ static void inputRecordReplay(unsigned *button, int *sx, int *sy)
     }
     s_repFetched = 0;
     if (s_rec) {
-        fprintf(s_rec, "%x %d %d %d %d %d %d %d %.5f %.5f\n", *button, *sx, *sy,
+        fprintf(s_rec, "%x %d %d %d %d %d %d %d %.5f %.5f %.4f %.4f %x %x %.6f\n", *button, *sx, *sy,
                 s_recPadDX, s_recPadDY, s_recPadDirect, s_recUse, s_recReload,
-                s_recGyro ? s_recGyYaw : 0.0, s_recGyro ? s_recGyPitch : 0.0);
+                s_recGyro ? s_recGyYaw : 0.0, s_recGyro ? s_recGyPitch : 0.0,
+                s_recMDX, s_recMDY, s_recMb, s_recMFlags, s_recLookScale);
     }
+    s_recMDX = s_recMDY = 0.0;
+    s_recMb = s_recMFlags = 0;
+    s_recLookScale = 1.0;
     s_recPadDX = s_recPadDY = s_recPadDirect = s_recUse = s_recReload = 0;
     s_recGyro = 0;
 }
@@ -2561,6 +2577,17 @@ static unsigned inputComputePadSlot(int idx, signed char *stick_x, signed char *
                 if (scriptSlots[0].mrb) mb |= SDL_BUTTON(2);
             }
         }
+        /* D1191: a recorded keyboard+mouse look replays here, like the D337
+         * script above; recording takes the same values at the same point. */
+        replayFetch();
+        if (s_replayActive && s_repCur.hasMouse) {
+            mouseDX = s_repCur.mdx;
+            mouseDY = s_repCur.mdy;
+            mb = s_repCur.mb;
+            mouseGrabbed = (s_repCur.mflags & 4) != 0;
+        }
+        s_recMDX = mouseDX; s_recMDY = mouseDY; s_recMb = mb;
+        s_recMFlags = mouseGrabbed ? 4u : 0u;
         /* D196: the F10 options overlay forces the OS cursor visible via
          * inputSuspendForOverlay() but nothing re-hides it on close unless
          * reconcileGrab() happens to re-grab (only true if you had already
@@ -2617,7 +2644,13 @@ static unsigned inputComputePadSlot(int idx, signed char *stick_x, signed char *
          * covers the Aim Control "Toggle" option and gamepad aim. The R emit
          * stays tied to the physical button so Toggle still sees edges. */
         int aimButton = actHeld(ks, IA_AIM);
-        int aimHeld = aimButton || actHeld(ks, IA_LEAN_L) ||
+        int leanAim = actHeld(ks, IA_LEAN_L);
+        if (s_replayActive && s_repCur.hasMouse) {   /* D1191 */
+            aimButton = (s_repCur.mflags & 1) != 0;
+            leanAim = (s_repCur.mflags & 2) != 0;
+        }
+        s_recMFlags |= (aimButton ? 1u : 0u) | (leanAim ? 2u : 0u);
+        int aimHeld = aimButton || leanAim ||
                       (slotPlayer() != NULL && slotPlayer()->insightaimmode);
         int aimRisingEdgeAim = aimHeld && !AIMS.aimHeldPrev;
         if (aimRisingEdgeAim && slotPlayer() && slotPlayer()->docentreupdown)
@@ -2817,6 +2850,8 @@ static unsigned inputComputePadSlot(int idx, signed char *stick_x, signed char *
                 s_lastLookPollCounter = now;
             }
             if (!mouseDtDecouple) lookDtScale = 1.0;
+            if (s_replayActive && s_repCur.hasMouse) lookDtScale = s_repCur.lscale;   /* D1191 */
+            s_recLookScale = lookDtScale;
 
             if (configGetInputLog() && !menuMode && (aimHeld || fabs(edx) > 0.01 || fabs(dyLook) > 0.01)) {
                 sysLogPrintf(LOG_NOTE, "GE_INPUTLOG lookdt scale=%.3f raw=(%.2f,%.2f)",

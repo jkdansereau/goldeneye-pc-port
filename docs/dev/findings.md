@@ -1099,6 +1099,7 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D1188 | **120 Hz pacing: the present grid ran a hair faster than the panel's real lattice, so the driver queue filled until a stall** | **FIXED 2026-10-29** (port-only, Windows): raster-sampled lattice PLL locks tick + grid; VRR mode 0.2% under the top rate; maintainer by eye OK; 60 fps @ 120 Hz still unlocked (ROADMAP S4) |
 | D1189 | **since the v0.7.0 merge every matrix was interpolated twice above 60 fps (the 120 Hz double image)** | **FIXED 2026-10-29** (port-only): duplicate `gfx_interp_matrix()` call removed; half-tick steps even; maintainer by eye OK |
 | D1190 | **the shader seed missed 34 combiners only live play reaches (51 ms first-compile hitch at Surface 2 load)** | **FIXED 2026-10-29** (port-only): seed 61 -> 95 from every v2 `ge007.shaders` list; VRR lattice log line quieted |
+| D1191 | **input record/replay could not capture keyboard+mouse look, so a mouse player's session could not be replayed** | **FIXED 2026-10-29** (port-only, harness): fields 11-15 record raw mouse dx/dy, buttons, aim/lean/grab flags and the D194 look dt scale; a scripted Bunker 1 turn replayed byte-identical (619 polls) |
 Phase 2 replaced the Phase-1 demo loop with the real `mainproc()` on real OS
 threads, compiled GE's real `src/sched.c`, and brought in PD's fast3d software
 RSP (`port/fast3d/`). The boot path now runs: ROM map → DRAM reserve → video
@@ -30036,3 +30037,22 @@ missing from it (61 -> 95). Cost: a fresh install compiles them in the first-fra
 Also quieted: in VRR mode the D1188 lattice line no longer logs every lock/unlock flip (the lock is unused there;
 the ~10 s status line stays). **Verified:** NTSC build; region syntax under the commit gate. **Owed:** next
 launch's `SHADERWARM: compiled N of M` reads M >= 95.
+
+## D1191: `GE_INPUTRECORD` captured the pad only -- a keyboard+mouse session replayed without turning -- mouse look now recorded (2026-10-29, port-only, test harness)
+
+**Ask (maintainer 2026-10-29):** record playtest sessions so agent runs can replay them. **Gap:** the D-era
+record/replay (`port/src/input.c`, `tools_pc/levelbench.sh --record/--replay`) wrote controller 0's final mask +
+stick per poll; mouse look writes the camera directly (hipfire / GEPD / PD aim paths), so a mouse player's replay
+walked and fired without turning and left the recorded path within seconds. **Fix:** each line gains five fields
+-- the raw accumulated mouse dx/dy, the mouse button state, flags (aim bind | lean-aim << 1 | grabbed << 2) and the
+D194 look dt scale -- taken where the D337 scripted mouse enters the keyboard+mouse block and injected there on
+replay (aim flags at the `aimHeld` decision, the dt scale after its computation), so smoothing, sensitivity and
+aim routing re-run on the recorded inputs. The wheel already reached the recorded mask (D223 A/Z pulses). A file
+without the new fields replays as before (`hasMouse` needs all 15). F10 overlay polls return before the recorder,
+so the overlay must stay closed while recording. **Verified:** a recording made under a scripted real-time mouse
+turn (`GE_INPUTSCRIPT_MOUSERATE`, Bunker 1, 120 fps, `GE_RSEED` pinned) replayed with no script gave a
+byte-identical `GE_AIMLOG` theta/verta sequence (619 polls, 152 distinct angles, end 349.80 / -10.00 deg);
+`-fsyntax-only` clean ntsc/pal/jpn. **Use:** `dist/playtest-fix1/record.bat <level>` (direct level launch, fixed
+seed, writes `recordings/<level>_<time>.rec`); replay with `GE_RSEED=0123456789abcdef GE_INPUTREPLAY=<file>
+ge007 -level_<id>` or `levelbench.sh --replay`. Replays drift with AI/timing nondeterminism (D117): use them for
+crash, perf and spot checks, not pixel gates.

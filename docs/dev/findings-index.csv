@@ -685,6 +685,7 @@ D1187,?,"dev probes kept from the 120 Hz investigation (GE_BURSTCAPTURE, GE_INTE
 D1188,FIXED,"120 Hz pacing: the present grid ran a hair faster than the panel's real lattice, so the driver queue filled until a stall","FIXED 2026-10-29 (port-only, Windows):"
 D1189,FIXED,since the v0.7.0 merge every matrix was interpolated twice above 60 fps (the 120 Hz double image),FIXED 2026-10-29 (port-only):
 D1190,FIXED,the shader seed missed 34 combiners only live play reaches (51 ms first-compile hitch at Surface 2 load),FIXED 2026-10-29 (port-only):
+D1191,FIXED,"input record/replay could not capture keyboard+mouse look, so a mouse player's session could not be replayed","FIXED 2026-10-29 (port-only, harness):"
 D607,OPEN,Address model unified into one header:,DONE 2026-10-07 (macos branch; Windows identity gate:
 D608,FIXED,D34 ANIM_DATA_x re-basing guard in assets/animationtable_data.h was __x86_64__-only:,"FIXED 2026-10-07 (macos branch; mechanical guard widening, arm64 link clean)"
 D609,FIXED,macOS arm64 SIGKILL at exec:,"FIXED 2026-10-07 (macos branch; probe-confirmed; arm64 keeps the 4 GiB pagezero, floor 11.0)"
