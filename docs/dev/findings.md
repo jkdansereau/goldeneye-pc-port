@@ -1103,6 +1103,7 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D1192 | **the settings gate proved every F10 value applies and restores, never that it shows -- screenshot mode, world freeze and a seeded chaos walk added** | **DONE 2026-10-29** (port + harness): `settings_cycle.sh --shots` / `--chaos SEED,N`; Bunker 1 frozen walk: motion floor 0.00%, 71/71 rows apply + restore |
 | D1193 | **"Bodies stay" broke the Cradle ending: the script waits for Trevelyan's corpse to be removed** | **FIXED 2026-10-29** (`src/game/chrai.c`, `#ifdef PORT`, flag-off = original): a script asking about a corpse past the original removal time gets the original answer and the body is removed; maintainer re-test owed |
 | D1194 | **level-start hitch (maintainer, 120 Hz exclusive 4K): 26-39 ms render pickup on the level's first frames** | **OPEN 2026-10-29**: not reproduced headless (windowed or exclusive 4K, from the briefing); probes landed (`GE_SKIPLOG`, `STAGE` markers, `GE_INTERPLOG_STAGE`, SLOW line `swap max` / `taken` / `pre-draw`, SLOW cap 300 -> 3000) |
+| D1195 | **the watch flickered while raising at 120 fps with 16:9 native widescreen: the D578 room replay painted the world over the sides on every in-between present** | **FIXED 2026-10-29** (port-only, `interpportal.c`): no box replacement while `watch_animation_state != 0`; A-B-A capture 0 in 2 clean runs; maintainer "looks fixed" |
 Phase 2 replaced the Phase-1 demo loop with the real `mainproc()` on real OS
 threads, compiled GE's real `src/sched.c`, and brought in PD's fast3d software
 RSP (`port/fast3d/`). The boot path now runs: ROM map → DRAM reserve → video
@@ -30117,3 +30118,21 @@ not notice them that run. **Not this:** the attract loop's 2-4 tick frames (reco
 worker took the task) and `pre-draw` (worker -> draw start), and its cap rises 300 -> 3000 (an idle attract loop
 had used it up before the levels). **Next:** the next real occurrence splits the pickup gap into "worker still
 busy with the previous frame" vs "pre-draw work".
+
+## D1195: the watch flickered while raising at 120 fps (16:9 native widescreen) -- the D578 room-scissor replay painted the world over the sides -- FIXED 2026-10-29 (port-only)
+
+**Report (maintainer, known issue):** "the watch entry being a bit flickery at 16:9 and extended view".
+**Measured (headless, Dam, the maintainer's ini at 960x540 windowed: NativeWidescreen 1, FovScale 150, FpsCap
+120; START at ~9 s; `GE_PCDUMP_PRESENTS` over the entry; an A-B-A scan -- a present that differs from both
+neighbours while they match):** present #293 differs by 10.8% from #292 and #294, which are identical; the
+whole difference is the 16:9 side strips (the 4:3 watch area is unchanged). Even presents show the watch case
+and sleeve at the sides, odd (in-between) presents show the Dam rock. Variants: native widescreen off -> none;
+60 fps -> none; `GE_INTERPPORTAL_OFF=1` -> none. **Cause:** `interpPortalScissor` (`port/src/interpportal.c`)
+replaces each room's scissor on an in-between pass with a box replayed at the blended camera, clamped to the
+union of the room's current and previous game boxes; in the watch view the replayed box reaches the sides the
+exact frame leaves to the case/sleeve (and D579's stale pixels), so every in-between present drew the world
+there. Clamping to the frame's view rect did not help (the view stays full width during the zoom). **Fix:** the
+snapshot records `watch_animation_state != 0` and no box is replaced while the watch is raising, up or lowering
+-- the game's own scissors. Elsewhere the replay is unchanged. **Verified:** A-B-A score 0 over the entry in two
+runs that captured it (a third missed the START press); ntsc/pal/jpn `-fsyntax-only` clean. Maintainer: "looks
+fixed".

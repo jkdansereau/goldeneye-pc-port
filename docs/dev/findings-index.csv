@@ -689,6 +689,7 @@ D1191,FIXED,"input record/replay could not capture keyboard+mouse look, so a mou
 D1192,?,"the settings gate proved every F10 value applies and restores, never that it shows -- screenshot mode, world freeze and a seeded chaos walk added",DONE 2026-10-29 (port + harness):
 D1193,FIXED,"""Bodies stay"" broke the Cradle ending:","FIXED 2026-10-29 (src/game/chrai.c, #ifdef PORT, flag-off = original):"
 D1194,OPEN,"level-start hitch (maintainer, 120 Hz exclusive 4K):","OPEN 2026-10-29: not reproduced headless (windowed or exclusive 4K, from the briefing); probes landed (GE_SKIPLOG, STAGE markers, GE_INTERPLOG_STAGE, SLOW line swap max / taken / pre-draw, SLOW cap 3…"
+D1195,FIXED,the watch flickered while raising at 120 fps with 16:9 native widescreen:,"FIXED 2026-10-29 (port-only, interpportal.c):"
 D607,OPEN,Address model unified into one header:,DONE 2026-10-07 (macos branch; Windows identity gate:
 D608,FIXED,D34 ANIM_DATA_x re-basing guard in assets/animationtable_data.h was __x86_64__-only:,"FIXED 2026-10-07 (macos branch; mechanical guard widening, arm64 link clean)"
 D609,FIXED,macOS arm64 SIGKILL at exec:,"FIXED 2026-10-07 (macos branch; probe-confirmed; arm64 keeps the 4 GiB pagezero, floor 11.0)"

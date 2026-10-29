@@ -106,6 +106,7 @@ typedef struct {
     f32 c_screenleft, c_halfwidth, c_screentop, c_halfheight, c_recipscalex, c_recipscaley;
     s16 viewleft, viewtop, viewx, viewy;
     bbox2d screensize;
+    s32 watch;                      /* D1195: watch_animation_state != 0 (watch raising, up or lowering) */
 
     /* level scalars */
     f32 zrange[2];
@@ -375,6 +376,7 @@ static void ip_snapshot_body(IpSnap *s, const void *dl)
     s->c_recipscaley = p->c_recipscaley;
     s->viewleft = p->viewleft; s->viewtop = p->viewtop; s->viewx = p->viewx; s->viewy = p->viewy;
     s->screensize = p->screensize;
+    s->watch = p->watch_animation_state != 0;   /* D1195 */
 
     viGetZRange(s->zrange);
     s->vis_scale = mCurrentLevelVisibilityScale;
@@ -1503,6 +1505,13 @@ int interpPortalScissor(uint32_t seg14, float rl, float rt, float rr, float rb,
     if (S == NULL) { s_cnt_nosnap++; return 0; }
     if (!s_note_have) { return 0; }
     if (S->portals != g_BgPortals) { return 0; }   /* level changed since the snapshot */
+    /* D1195: no replay while the watch is up. The watch view draws the world
+     * behind the watch and leaves the 16:9 sides to the case and sleeve (and,
+     * native widescreen, to D579's stale pixels); a replayed room box reached
+     * the sides, so every in-between present painted the world over them and
+     * the watch flickered at 120 fps only (A-B-A presents; gone with
+     * GE_INTERPPORTAL_OFF). The game's own scissors are right here. */
+    if (S->watch) { return 0; }
 
     /* classify the latest projection pair (room projection or not) */
     if (s_note_dirty) {
