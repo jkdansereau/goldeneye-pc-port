@@ -1962,6 +1962,20 @@ static void portInterpLogRearmOnFocus(void)
     }
 }
 
+/* D1194: GE_INTERPLOG_STAGE=<n> re-arms the trace for <n> lines (default 400)
+ * at every stage change (port/src/video.c), so a level-start hitch is traced
+ * however long the session ran before it. */
+void portInterpLogRearmOnStage(void)
+{
+    static int n = -1;
+    if (n < 0) { const char *e = getenv("GE_INTERPLOG_STAGE"); n = e ? (atoi(e) > 1 ? atoi(e) : 400) : 0; }
+    if (n > 0) {
+        if (s_ipLogLeft < 0) (void)portInterpLog();
+        s_ipLogLeft = n;
+        sysLogPrintf(LOG_NOTE, "IPLOG re-armed at a stage change (%d lines)", n);
+    }
+}
+
 /* D1187: latency-free presents. Interpolation shows a game frame only after
  * one in-between present, ~one display period after it exists (maintainer at
  * 120 Hz: "motion blurry", sluggish). With GE_INTERP_EXTRAP=1 each frame's
@@ -2144,6 +2158,9 @@ static double portLatticeGridErr(double t)
 {
     return portLatticeWrap(t - (s_latRef - LAT_PRESENT_BEFORE_US), s_latP);
 }
+
+static int64_t s_swapMaxTick;   /* D1194: longest swap since the last game frame (SLOW line) */
+static int64_t s_rwTakenUs;     /* D1194: when the render worker took the current task */
 
 static void portRenderGfxTaskInterp(Gfx *dl, uint64_t viUs, int hz)
 {
@@ -2380,12 +2397,14 @@ static void portRenderGfxTaskInterp(Gfx *dl, uint64_t viUs, int hz)
             /* D583: a slow game frame (spawn-in drops): late from the game
              * (dS > 1 tick, a large submit delay) or slow to draw here. */
             static int s_slowLog = 0;
-            if (s_slowLog++ < 300)
-                sysLogPrintf(LOG_NOTE, "D583 SLOW frame %d: dS %lld us, submit delay %lld us (game %lld, blocked by us %lld, pickup %lld), draw %.0f us (%d passes, %u batches, %u tris, %u texture lookups: %u misses, %u dyn-hash bytes, %u us in import), shaders %u (%u us), uploads %u (%u us), slow imports %u (max %u us %ux%u)",
+            if (s_slowLog++ < 3000)   /* D1194: was 300 -- an idle attract loop used it all up before the levels */
+                sysLogPrintf(LOG_NOTE, "D583 SLOW frame %d: dS %lld us, submit delay %lld us (game %lld, blocked by us %lld, pickup %lld), draw %.0f us (%d passes, %u batches, %u tris, %u texture lookups: %u misses, %u dyn-hash bytes, %u us in import), shaders %u (%u us), uploads %u (%u us), slow imports %u (max %u us %ux%u), swap max %lld us, taken +%lld us, pre-draw %lld us",
                              g_framesRendered + 1, (long long)(S - s_ipPrevS), (long long)(A - S), (long long)gameUs,
                              (long long)blockUs, (long long)pickUs, drew, gfx_interp_body_runs(), tkB, tkT, tkX, tkM, tkD, tkU,
-                             tkShN, tkShUs, tkUpN, tkUpUs, tkBigN, tkBigUs, tkBigW, tkBigH);
+                             tkShN, tkShUs, tkUpN, tkUpUs, tkBigN, tkBigUs, tkBigW, tkBigH, (long long)s_swapMaxTick,
+                             (long long)(s_rwTakenUs - subU), (long long)(A - s_rwTakenUs));
         }
+        s_swapMaxTick = 0;
         if (drew > 0.4 * (double)tick) drew = 0.4 * (double)tick;
         s_ipDrawPk = drew > s_ipDrawPk ? drew : s_ipDrawPk - 0.05 * (s_ipDrawPk - drew);
         /* D578 (c): divide by the passes actually drawn (an exact restart
@@ -2543,6 +2562,7 @@ static void portInterpPresentNext(void)
     portLatticeSample(r);   /* D1188 */
     s_ipSwapEma = s_ipSwapEma > 0.0 ? 0.95 * s_ipSwapEma + 0.05 * (double)(r - t0) : (double)(r - t0);
     if ((double)(r - t0) > s_stSwapMax) s_stSwapMax = (double)(r - t0);
+    if (r - t0 > s_swapMaxTick) s_swapMaxTick = r - t0;   /* D1194 */
     if ((r - t0) > P / 2) s_stSwapLong++;
     if (s_stLastPres != 0) {
         const int64_t g = r - s_stLastPres;
@@ -2696,6 +2716,7 @@ static void *portRenderWorker(void *arg)
         Gfx *dl = s_rwTask;
         const uint64_t viUs = s_rwTaskViUs;
         pthread_mutex_unlock(&s_rwLock);
+        s_rwTakenUs = (int64_t)sysGetMicroseconds();   /* D1194 */
 
         /* D578: with VSync nothing is presented here: a swap blocks for a
          * refresh, and the game waits for SP/DP done (posted below, after the

@@ -1211,6 +1211,24 @@ void                   ai(PropDefHeaderRecord *Entityp, PROP_TYPE EntityType)
                     AiIFChrDoesNotExistRecord *ai  = AiListp + Offset;
                     ChrRecord                 *chr = chrFindById(ChrEntityp, ai->CHR_NUM);
 
+#ifdef PORT
+                    /* D1193: Game.BodiesStay keeps a corpse past the original's
+                     * removal time (chraction.c chrlvTickDead), but level scripts
+                     * wait for that removal (Cradle's ending spawns the hanging
+                     * Trevelyan only once chr 0 is gone). A script asking about
+                     * such a body gets the original answer, and the body is
+                     * removed now, as the original already had it. Off = the
+                     * original test. */
+                    {
+                        extern s32 portBodiesStay;
+                        if (portBodiesStay && chr && chr->model && chr->actiontype == ACT_DEAD &&
+                            chr->act_init.padding[0] >= CHRLV_TICK_DEAD_CHECK)
+                        {
+                            chr->hidden |= CHRHIDDEN_REMOVE;
+                            chr = NULL;
+                        }
+                    }
+#endif
                     if (!chr || !chr->model)
                     {
                         Offset = chraiGoToLabel(AiListp, Offset, ai->GOTOLABEL);

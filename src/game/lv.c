@@ -1171,6 +1171,16 @@ void lvlManageMpGame(void)
         g_ClockTimer = speedgraphframes;
         D_80048380 += 1;
     }
+#ifdef PORT
+    /* D1192 harness (GE_SETTINGSCYCLE_SHOTS only): hold the world still, as
+     * the pause does, so the settings walk's screenshots differ only by the
+     * setting. Inert unless that env var is set. */
+    {
+        extern int optionsSettingsCycleFreeze(void);
+        if (optionsSettingsCycleFreeze())
+            g_ClockTimer = 0;
+    }
+#endif
 
 #ifdef VERSION_US
     g_GlobalTimerDelta = (f32) g_ClockTimer;

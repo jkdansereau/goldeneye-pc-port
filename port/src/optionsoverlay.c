@@ -1994,6 +1994,23 @@ static int    s_scWindow = 0, s_scQuit = 0;   /* _QUIT: orderly quit 2 s after t
 static int    s_scRow = -1, s_scSteps = 0, s_scChanged = 0, s_scDir = 1, s_scRestore = 0;
 static double s_scOrig = 0.0, s_scPrev = 0.0;
 static int    s_scRows = 0, s_scNoChange = 0, s_scBadRestore = 0;
+/* D1192: GE_SETTINGSCYCLE_SHOTS=<dir> -- a screenshot of the game image at each
+ * row's start (twice: the second is the scene-motion control) and after every
+ * step, each on its own tick before the next change, so
+ * tools_pc/settings_cycle_visual.py can tell a row that changes the picture
+ * from one whose value lands but shows nothing.
+ * GE_SETTINGSCYCLE_CHAOS=<seed>,<steps> -- instead of the ordered walk,
+ * <steps> random adjustments (random row and direction, 0.5-3 step intervals);
+ * every touched row is put back at the end and checked. */
+extern void videoShotTo(const char *path);
+static char     s_scShotDir[200];
+static int      s_scShotPhase = 0;   /* 0: base0 owed, 1: base1 owed, 2: steps */
+static int      s_scShotPending = 0;
+static int      s_scChaos = 0, s_scChaosLeft = 0, s_scEligN = -1;
+static unsigned s_scRng = 1;
+static int      s_scElig[NUM_ROWS];
+static double   s_scChaosOrig[NUM_ROWS];
+static unsigned char s_scChaosTouched[NUM_ROWS];
 
 static int scRowEligible(const struct Row *r)
 {
@@ -2013,9 +2030,83 @@ static int scRowEligible(const struct Row *r)
     return 1;
 }
 
+static void scShot(const char *label)
+{
+    char path[300];
+    snprintf(path, sizeof path, "%s/r%02d_%s_%s.ppm", s_scShotDir, s_scRow, rows[s_scRow].key, label);
+    videoShotTo(path);
+    sysLogPrintf(LOG_INFO, "SETCYCLE shot %s %s value %g frame %d", rows[s_scRow].key, path,
+                 rowGet(&rows[s_scRow]), portFramesRendered());
+}
+
+static unsigned scRand(void)
+{
+    s_scRng = s_scRng * 1103515245u + 12345u;
+    return (s_scRng >> 16) & 0x7fff;
+}
+
+static void settingsChaosStepLocked(void)
+{
+    if (s_scEligN < 0) {
+        s_scEligN = 0;
+        for (int i = 0; i < NUM_ROWS; i++)
+            if (scRowEligible(&rows[i])) s_scElig[s_scEligN++] = i;
+    }
+    if (s_scChaosLeft > 0 && s_scEligN > 0) {
+        const int i = s_scElig[scRand() % (unsigned)s_scEligN];
+        struct Row *r = &rows[i];
+        if (!s_scChaosTouched[i]) {
+            s_scChaosTouched[i] = 1;
+            s_scChaosOrig[i] = rowGet(r);
+        }
+        const double before = rowGet(r);
+        rowAdjust(r, (scRand() & 1) ? 1 : -1);
+        optionsAdjustCommitPending();
+        s_scChaosLeft--;
+        sysLogPrintf(LOG_INFO, "SETCYCLE chaos %s %g -> %g frame %d", r->key, before, rowGet(r), portFramesRendered());
+        s_scNext = SDL_GetTicks() + s_scStepMs / 2 + scRand() % (s_scStepMs * 5 / 2 + 1);
+        return;
+    }
+    /* Put every touched row back, and check it took. */
+    int n = 0, bad = 0;
+    for (int i = 0; i < NUM_ROWS; i++) {
+        if (!s_scChaosTouched[i]) continue;
+        rowSet(&rows[i], s_scChaosOrig[i]);
+        optionsAdjustCommitPending();
+        const double v = rowGet(&rows[i]);
+        n++;
+        if (v != s_scChaosOrig[i]) {
+            bad++;
+            sysLogPrintf(LOG_WARNING, "SETCYCLE chaos restore FAIL %s (orig %g now %g)", rows[i].key, s_scChaosOrig[i], v);
+        }
+    }
+    s_scState = 2;
+    s_scNext = SDL_GetTicks() + 2000;
+    sysLogPrintf(bad ? LOG_WARNING : LOG_INFO, "SETCYCLE done: %d rows, %d unchanged, %d restore failures, frame %d",
+                 n, 0, bad, portFramesRendered());
+}
+
 static void settingsCycleStepLocked(void)
 {
     if (s_scState == 2) return;
+    if (s_scChaos) {   /* D1192 */
+        settingsChaosStepLocked();
+        return;
+    }
+    if (s_scShotDir[0] && s_scRow >= 0) {   /* D1192: the shot owed for the current value */
+        if (s_scShotPhase < 2) {
+            scShot(s_scShotPhase == 0 ? "base0" : "base1");
+            s_scShotPhase++;
+            return;
+        }
+        if (s_scShotPending) {
+            char label[16];
+            snprintf(label, sizeof label, "s%d", s_scSteps);
+            scShot(label);
+            s_scShotPending = 0;
+            return;
+        }
+    }
     if (s_scRow >= 0 && !s_scRestore) {
         struct Row *r = &rows[s_scRow];
         const int maxSteps = (r->kind == ROW_SLIDER) ? 3 : 8;
@@ -2028,6 +2119,7 @@ static void settingsCycleStepLocked(void)
         s_scSteps++;
         sysLogPrintf(LOG_INFO, "SETCYCLE step %s = %g frame %d", r->key, v, portFramesRendered());
         s_scPrev = v;
+        s_scShotPending = 1;   /* D1192 */
         /* Enums / toggles stop once they wrap back to the start value. */
         if (s_scSteps >= maxSteps || (r->kind != ROW_SLIDER && v == s_scOrig && s_scSteps > 0))
             s_scRestore = 1;
@@ -2065,8 +2157,19 @@ static void settingsCycleStepLocked(void)
     }
     s_scRow = i;
     s_scSteps = 0; s_scChanged = 0; s_scDir = 1; s_scRestore = 0;
+    s_scShotPhase = 0; s_scShotPending = 0;   /* D1192 */
     s_scOrig = s_scPrev = rowGet(&rows[i]);
     sysLogPrintf(LOG_INFO, "SETCYCLE begin %s = %g frame %d", rows[i].key, s_scOrig, portFramesRendered());
+}
+
+/* D1192: lv.c holds the world still (as the pause does) while a screenshot
+ * walk runs, so its shots differ only by the setting. */
+int optionsSettingsCycleFreeze(void)
+{
+    /* Only once the walk has started (s_scRow leaves -1): frozen from the
+     * level's first frame, chrTick reaches model.c with no animation tick yet
+     * and crashes (measured) -- a state the N64 pause can never reach. */
+    return s_scState == 1 && s_scShotDir[0] && !s_scChaos && s_scRow != -1;
 }
 
 void optionsSettingsCycleTick(void)
@@ -2087,6 +2190,20 @@ void optionsSettingsCycleTick(void)
         if (st && atoi(st) > 0) s_scStepMs = (Uint32)atoi(st);
         s_scWindow = getenv("GE_SETTINGSCYCLE_WINDOW") != NULL;
         s_scQuit = getenv("GE_SETTINGSCYCLE_QUIT") != NULL;
+        {   /* D1192 */
+            const char *d = getenv("GE_SETTINGSCYCLE_SHOTS");
+            if (d && *d)   /* the directory must exist (settings_cycle.sh makes it) */
+                snprintf(s_scShotDir, sizeof s_scShotDir, "%s", d);
+            const char *c = getenv("GE_SETTINGSCYCLE_CHAOS");
+            unsigned seed = 0;
+            int steps = 0;
+            if (c && sscanf(c, "%u,%d", &seed, &steps) == 2 && steps > 0) {
+                s_scChaos = 1;
+                s_scChaosLeft = steps;
+                s_scRng = seed ? seed : 1;
+                sysLogPrintf(LOG_INFO, "SETCYCLE chaos: seed %u, %d steps", seed, steps);
+            }
+        }
         s_scState = 1;
         sysLogPrintf(LOG_INFO, "SETCYCLE armed: start %u ms, step %u ms, window rows %s",
                      (unsigned)s_scNext, (unsigned)s_scStepMs, s_scWindow ? "on" : "off");

@@ -661,6 +661,17 @@ void bossMainloop(void)
 #endif
 
                     mainTickElapsed = (u32) (osGetCount() - copy_of_osgetcount_value_1);
+#ifdef PORT
+                    /* D1194 probe (GE_SKIPLOG=1): which gate drops a retrace --
+                     * the frame interval, or two gfx tasks still pending. */
+                    {
+                        static int sk = -1;
+                        if (sk < 0) sk = getenv("GE_SKIPLOG") != NULL;
+                        if (sk && (mainTickElapsed < MAIN_LOOP_TICK_INTERVAL || !(g_MainStageNum < 0 && pendingGfx < 2U)))
+                            fprintf(stderr, "SKIPLOG elapsed=%u (gate %u) pendingGfx=%u stage=%d\n",
+                                    (u32)mainTickElapsed, (u32)(MAIN_LOOP_TICK_INTERVAL), (u32)pendingGfx, (int)g_MainStageNum);
+                    }
+#endif
                     if (mainTickElapsed < MAIN_LOOP_TICK_INTERVAL)
                     {
                         // nothing to do.

@@ -1100,6 +1100,9 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D1189 | **since the v0.7.0 merge every matrix was interpolated twice above 60 fps (the 120 Hz double image)** | **FIXED 2026-10-29** (port-only): duplicate `gfx_interp_matrix()` call removed; half-tick steps even; maintainer by eye OK |
 | D1190 | **the shader seed missed 34 combiners only live play reaches (51 ms first-compile hitch at Surface 2 load)** | **FIXED 2026-10-29** (port-only): seed 61 -> 95 from every v2 `ge007.shaders` list; VRR lattice log line quieted |
 | D1191 | **input record/replay could not capture keyboard+mouse look, so a mouse player's session could not be replayed** | **FIXED 2026-10-29** (port-only, harness): fields 11-15 record raw mouse dx/dy, buttons, aim/lean/grab flags and the D194 look dt scale; a scripted Bunker 1 turn replayed byte-identical (619 polls) |
+| D1192 | **the settings gate proved every F10 value applies and restores, never that it shows -- screenshot mode, world freeze and a seeded chaos walk added** | **DONE 2026-10-29** (port + harness): `settings_cycle.sh --shots` / `--chaos SEED,N`; Bunker 1 frozen walk: motion floor 0.00%, 71/71 rows apply + restore |
+| D1193 | **"Bodies stay" broke the Cradle ending: the script waits for Trevelyan's corpse to be removed** | **FIXED 2026-10-29** (`src/game/chrai.c`, `#ifdef PORT`, flag-off = original): a script asking about a corpse past the original removal time gets the original answer and the body is removed; maintainer re-test owed |
+| D1194 | **level-start hitch (maintainer, 120 Hz exclusive 4K): 26-39 ms render pickup on the level's first frames** | **OPEN 2026-10-29**: not reproduced headless (windowed or exclusive 4K, from the briefing); probes landed (`GE_SKIPLOG`, `STAGE` markers, `GE_INTERPLOG_STAGE`, SLOW line `swap max` / `taken` / `pre-draw`, SLOW cap 300 -> 3000) |
 Phase 2 replaced the Phase-1 demo loop with the real `mainproc()` on real OS
 threads, compiled GE's real `src/sched.c`, and brought in PD's fast3d software
 RSP (`port/fast3d/`). The boot path now runs: ROM map → DRAM reserve → video
@@ -29904,7 +29907,9 @@ This is the same class the checklist itself warns about (D1156: `QoLGrateClip` p
 landed) — a stale row in the checklist is a stale-doc bug, not a missing feature — but these two are worse than
 `QoLGrateClip` because a tester follows them and finds *nothing named*, which reads as "the build is broken"
 and is one reason a playtest pass keeps not happening. Fix belongs in `docs/dev/RELEASE-GATE.md` (rows for the
-real key names + the log-based substitute), batched with the cut record. Both substitutes are already written
+real key names + the log-based substitute), batched with the cut record. **Also removed 2026-10-29:** the row "Boss and mini-game fights (D630, D554)" -- GoldenEye has no mini-game
+encounters, and D630 (HD-pack stutter in Dam) and D554 (F10 wording pass) are unrelated to fights; the row cited
+labels that do not support it. Both substitutes are already written
 into the playtest kit (`dist/playtest-8b64e3fb/PLAYTEST.md`).
 
 ## D1182: the on-screen mission timer ran ~2 s ahead of the mission report (D606 read the wrong clock) — FIXED 2026-10-28 (port-only)
@@ -30056,3 +30061,53 @@ byte-identical `GE_AIMLOG` theta/verta sequence (619 polls, 152 distinct angles,
 seed, writes `recordings/<level>_<time>.rec`); replay with `GE_RSEED=0123456789abcdef GE_INPUTREPLAY=<file>
 ge007 -level_<id>` or `levelbench.sh --replay`. Replays drift with AI/timing nondeterminism (D117): use them for
 crash, perf and spot checks, not pixel gates.
+
+## D1192: the settings gate proved each F10 value applies and restores, never that it SHOWS -- screenshot mode, world freeze, seeded chaos walk (2026-10-29, port + harness)
+
+**Ask (maintainer):** test the F10 rows mechanically instead of by eye. **Added:** `GE_SETTINGSCYCLE_SHOTS=<dir>`
+(`port/src/optionsoverlay.c`): per row two screenshots at the original value (motion control) and one after every
+step, each on its own tick before the next change; `tools_pc/settings_cycle_visual.py` compares every step with
+the first base shot (fraction of pixels moving > 24 per channel) against the base pair's floor and writes a
+side-by-side per row. `GE_SETTINGSCYCLE_CHAOS=<seed>,<n>`: n random adjustments (random row, direction, 0.5-3 step
+intervals), every touched row restored and checked; `settings_cycle_report.py` blames each slow frame on the last
+row changed and fails on over-budget frames or restore failures (also for the ordered walk, which counted restore
+failures without failing). `settings_cycle.sh --shots / --chaos / --python`. **World freeze:** a first run
+measured up to 4.5% scene motion across a row (Bunker 1 guards, gun sway), above a real crosshair-colour change
+(~0.6%), so audio and pad rows read "visible"; `lv.c` now holds `g_ClockTimer` at 0 (the pause's own state) while a
+screenshot walk runs (`#ifdef PORT`, `optionsSettingsCycleFreeze()`, inert unless the env var is set). Frozen from
+the arming tick it crashed in `model.c:1616` (`chrTick` before any animation tick -- a state the N64 pause cannot
+reach), so the freeze starts with the walk itself. **Result (Bunker 1, frozen):** motion floor 0.00% on every
+row; 71/71 rows change and restore; non-display rows read no change; aspect, widescreen, safe area, FOV and
+texture filter visibly change. Crosshair, fog/draw/LOD and MSAA rows read no change because the start view is a
+door at arm's length with no aim held -- a scene limit, not a dead row; the walk needs a long view and aim held
+(Dam, `RHOLD`).
+
+## D1193: "Bodies stay" (D629) broke the Cradle ending -- the level script waits for Trevelyan's corpse to be removed (2026-10-29, `#ifdef PORT`)
+
+**Report (maintainer playtest):** "game didnt transition when i killed treveylan on cradle"; turning
+`Game.BodiesStay` off fixed it. **Cause (code-verified):** Cradle's ending list (`assets/obseg/setup/u/UsetupcradZ.c`
+`ai_28`) runs `if_chr_does_not_exist(0x00, 0x30)` after the fade: on the N64 chr 0's corpse is gone
+(`CHRHIDDEN_REMOVE` at `CHRLV_TICK_DEAD_CHECK`), so the script spawns the ending Trevelyan (`chr_try_spawning_at_pad`,
+whose list renames itself chr 0). D629 keeps the corpse with its model forever, so the test failed and the script
+took the other branch. Any level script testing a dead chr's existence had the same exposure. **Fix
+(`src/game/chrai.c` `AI_IFChrDoesNotExist`, `#ifdef PORT`, flag-off = original text; Rule-2 standing grant --
+completes the D629 opt-in):** with BodiesStay on, a dead chr whose clock reached the removal time answers "does
+not exist" and gets `CHRHIDDEN_REMOVE` now, the removal the original had already done. Other kept bodies stay.
+**Verified:** ntsc/pal/jpn `-fsyntax-only` clean, NTSC build. **Owed:** maintainer re-test (BodiesStay on, finish
+Cradle).
+
+## D1194: level-start hitch at 120 Hz (maintainer, exclusive 4K) -- 26-39 ms render pickup on a level's first frames; not reproduced headless; probes landed (2026-10-29, OPEN)
+
+**Report:** "hitching at start of level when something loads, on cradle at least noticeably but probably all
+levels, needs to be fixed for v070". **Session log (`dist/playtest-fix1`, run 3):** Cradle start pickup 26/7/5 ms,
+Streets 39/9/4 ms over the first three frames; draw ~2 ms, swaps 1-3 ms, uploads microseconds; the maintainer did
+not notice them that run. **Not this:** the attract loop's 2-4 tick frames (recorded N64 deltas, D634, faithful);
+100-200 ms pickups after alt-tabs (D974 focus changes); the ~90 ms first swap of a process (title or a
+`-level_` launch alike); `GE_SKIPLOG` shows the skips are the boss.c interval gate after a late frame (D475).
+**Not reproduced:** Cradle started from its briefing (`GE_STARTMENU=0x0A GE_STARTMENU_PAGE=24`, A press) windowed
+1600x900 and in exclusive 4K: zero slow frames at the stage change. **Probes (inert unless set, or log-only):**
+`GE_SKIPLOG=1` (`src/boss.c`, which gate dropped a retrace), a `STAGE <id> at frame <n>` log line per stage change,
+`GE_INTERPLOG_STAGE=<n>` (re-arm the pacing trace there), the SLOW line gains `swap max`, `taken +` (submit ->
+worker took the task) and `pre-draw` (worker -> draw start), and its cap rises 300 -> 3000 (an idle attract loop
+had used it up before the levels). **Next:** the next real occurrence splits the pickup gap into "worker still
+busy with the previous frame" vs "pre-draw work".

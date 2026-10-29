@@ -71,9 +71,8 @@ to `<out>/playtest.txt`: a gate table with no playtest record beside it is not a
       correct. A label in this list that is **not** in the cycle's row list is a stale checklist item,
       not a missing feature (D1156: `QoLGrateClip` was pulled, and the `D1120` wall/prop lighting row was
       never landed — it is deferred to 1.0).
-- [ ] **Attract/demo pacing** (D634) and **mission-end credits** (D582, D1118, issue #152): the attract
+- [ ] **Attract/demo pacing** (D634) and **ending credits** (D582, issue #152; the Cuba stage, `-level_54` -- normal missions end on the report screen, not credits): the attract
       loop paces like the N64, the credits roll without text glitches.
-- [ ] **Boss and mini-game fights** (D630, D554): play at least one of each.
 - [ ] **Deck, if available**: 90 fps Bunker 1/2 firefight (known soft), and joystick vs mouse aim
       (D1117).
 <!-- PLAYTEST-END -->

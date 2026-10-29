@@ -17,6 +17,8 @@ row's). Fails (exit 1) on:
     --rebuild-budget-ms, default 500 ms) while cycling a row
   - a live video key whose change never reached the render thread
   - no orderly quit line
+  - D1192 chaos runs (GE_SETTINGSCYCLE_CHAOS): a slow frame over budget after a
+    random change (blamed on the last row changed), or a restore failure
 """
 import re
 import sys
@@ -40,6 +42,8 @@ RE_DONE = re.compile(r"SETCYCLE done: (\d+) rows, (\d+) unchanged, (\d+) restore
 RE_SLOW = re.compile(r"D583 SLOW frame (\d+):.*?draw (\d+) us.*?shaders (\d+) \((\d+) us\)")
 RE_WARM = re.compile(r"SHADERWARM: compiled (\d+)")
 RE_LIVE = re.compile(r"live config applied mask=([0-9a-fA-F]+)")
+RE_CHAOS = re.compile(r"SETCYCLE chaos (\S+) (\S+) -> (\S+) frame")
+RE_CHAOS_FAIL = re.compile(r"SETCYCLE chaos restore FAIL (\S+)")
 
 
 def main(argv):
@@ -68,6 +72,8 @@ def main(argv):
     done = None
     quit_ok = False
     skipped = []
+    chaos = {"steps": 0, "keys": {}, "over": [], "restore_fail": []}
+    chaos_cur = None
     with open(path, encoding="utf-8", errors="replace") as f:
         for line in f:
             m = RE_BEGIN.search(line)
@@ -82,6 +88,16 @@ def main(argv):
                 rows[m.group(1)]["result"] = (int(m.group(2)), int(m.group(3)), m.group(4),
                                               m.group(5), m.group(6))
                 continue
+            m = RE_CHAOS.search(line)
+            if m:
+                chaos_cur = m.group(1)
+                chaos["steps"] += 1
+                chaos["keys"][chaos_cur] = chaos["keys"].get(chaos_cur, 0) + 1
+                continue
+            m = RE_CHAOS_FAIL.search(line)
+            if m:
+                chaos["restore_fail"].append(m.group(1))
+                continue
             m = RE_SKIP.search(line)
             if m:
                 skipped.append("%s (%s)" % m.groups())
@@ -95,6 +111,13 @@ def main(argv):
                 quit_ok = True
             tgt = rows[cur] if cur else None
             m = RE_SLOW.search(line)
+            if m and chaos_cur is not None and done is None:
+                draw_ms = int(m.group(2)) / 1000.0
+                lim = REBUILD_BUDGET_MS if chaos_cur in REBUILD_OK else budget_ms
+                if draw_ms > lim:
+                    chaos["over"].append("%s: frame %s drew %.1f ms (budget %.0f)"
+                                         % (chaos_cur, m.group(1), draw_ms, lim))
+                continue
             if m:
                 if tgt is None:
                     pre["slow"] += 1
@@ -157,6 +180,14 @@ def main(argv):
               % (done[0], done[1], done[2], pre["slow"], pre["warm"]))
     if skipped:
         print("skipped: " + "; ".join(skipped))
+    if done and done[2] > 0:
+        fails.append("%d row(s) not restored" % done[2])
+    if chaos["steps"]:
+        print("\nchaos: %d random changes over %d rows" % (chaos["steps"], len(chaos["keys"])))
+        for o in chaos["over"]:
+            fails.append("chaos " + o)
+        for k in chaos["restore_fail"]:
+            fails.append("chaos: " + k + " not restored")
     if fails:
         print("\nFAIL (%d):" % len(fails))
         for f in fails:

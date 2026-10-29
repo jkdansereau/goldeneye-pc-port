@@ -1823,6 +1823,17 @@ void videoSyncSplitScreen(void)
         static int lastSplit = -1;
         int split = getPlayerCount() >= 2 && lvlGetCurrentStageToLoad() != LEVELID_TITLE;
         if (split != lastSplit) { sysLogPrintf(LOG_NOTE, "D416 split=%d players=%d stage=%d", split, (int)getPlayerCount(), (int)lvlGetCurrentStageToLoad()); lastSplit = split; }
+        {   /* D1194: mark every stage change, so a level-start hitch can be found in the log */
+            static int lastStage = -2;
+            const int st = (int)lvlGetCurrentStageToLoad();
+            if (st != lastStage) {
+                extern int portFramesRendered(void);
+                extern void portInterpLogRearmOnStage(void);
+                sysLogPrintf(LOG_NOTE, "STAGE %d at frame %d", st, portFramesRendered());
+                portInterpLogRearmOnStage();
+                lastStage = st;
+            }
+        }
         gfx_set_split_screen(split);
     }
 }
