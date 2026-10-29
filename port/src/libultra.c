@@ -2084,7 +2084,8 @@ static void portLatticeSample(int64_t t)
     s_latErr2 = 0.95 * s_latErr2 + 0.05 * e * e;
     s_latGood++;
     const int ok = s_latGood >= 30 && sqrt(s_latErr2) < 150.0;
-    if (ok != s_latValid || (s_latSamples % 1200) == 0) {   /* changes, and every ~10 s */
+    /* changes, and every ~10 s; VRR ignores the lock, so only the 10 s line there */
+    if ((ok != s_latValid && !s_latVrr) || (s_latSamples % 1200) == 0) {
         sysLogPrintf(LOG_NOTE, "D1188: display lattice %.3f us (%.4f Hz, nominal %.3f), sample error %.0f us, %u phase jumps, %u presents missed their refresh -> %s",
                      s_latP, 1e6 / s_latP, Pn, sqrt(s_latErr2), s_latJumps, s_latMissN, ok ? "locked" : "not used");
         s_latJumps = 0;

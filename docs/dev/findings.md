@@ -1088,6 +1088,17 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D1177 | **`./build-pc.sh <region>` without `BUILD_DIR` reconfigures `build-pc/` in place while the other regions' stale exes sit in their own dirs — the RC matrix nearly gated three different tips** | **PROCEDURE FIXED 2026-10-26**: pal/jpn built without `BUILD_DIR` left `build-pc/CMakeCache.txt` at `ROMID:STRING=jpn-final` (so `release_gate.sh win` correctly refused the pixel tier: "build-pc is configured for jpn-final") and `build-pc-pal/`, `build-pc-jpn/` kept exes still stamping the **old** line tip `1a6bb520`. Now: each region builds in its own dir (`BUILD_DIR=build-pc-pal ./build-pc.sh pal-final`, `…-jpn …`) and every artifact is identified by its own `--version` stamp, not by its directory or mtime (the D1150 / D1153 discipline; this is the case where it is the only thing separating a matrix from a pile of exes). Full `## D1177` entry |
 | D1178 | **`artifact_gates.sh --exe` took a relative path and then ran it from the staging dir — `selftest` and `soak` wrote a false FAIL (`rc=127`) against a good artifact** | **FIXED 2026-10-26**: `run_staged()` launches `( cd "$dir" && exec "$exe" … )`, so a hand-typed `--exe build-pc/ge007.x86_64` resolves inside the staging dir while `identity`/`leak` read the file relative to `$ROOT` — the Linux row read `PASS=2 FAIL=2` with `wall=1s rc=127`, `frames=0`, `max_frame=0`. Cure: canonicalize `--exe` against `$ROOT` at option time (`/*|?:*` covers `/x`, `C:/x`, `C:\x`). Same relative invocation after the fix: `PASS=4 FAIL=0 SKIP=0`. The default was always absolute, so this only bit hand-run per-machine matrices. Full `## D1178` entry |
 | D1179 | **three cut-run traps where a harness failure read as a game failure: the win gate running with no `data/` beside the exe, the bundler's `/mingw64` prefix resolving to Git's mingw64 in a non-MSYS2 shell, and a single-dir region lookup that the region-paired matrix procedure defeats** | **ONE FIX LANDED + TWO PROCEDURE RULES 2026-10-26**: (1) `release_gate.sh win`'s fire smoke and settings cycle run in `GE_WIN_DIR` (default `build-pc`, must hold `data/`) — after `rm -rf build-pc` they read `rc 1`/`rc 2` with `wall_s=0`; staging `build-pc/data/` first flips both to PASS on the same tip. (2) `MINGW=${MINGW_PREFIX:-/mingw64}` is only the MinGW prefix *in the MSYS2 shell*; from Git-for-Windows bash it finds no `SDL2.dll` and the bundle fails its import-closure guard (D1147 caught it) — run with `MINGW_PREFIX=/c/msys64/mingw64`. (3) `bundle-win.sh` looked for the PAL/JPN siblings only in `build-pc/`, so a matrix-run bundle (D1177 region-paired dirs) would have shipped one region and passed every guard; the lookup now accepts `build-pc-pal/`/`build-pc-jpn/` too, de-duplicated by basename. Full `## D1179` entry |
+| D1180 | **a 21-level Windows sweep can run part of itself out of regime (desktop refresh drifted 120 -> 60 Hz mid-sweep)** | **PROCEDURE + EVIDENCE 2026-10-26**: apply the mode verbatim from the adapter list, run with a refresh watchdog, read each row's `pacing=` note; clean watchdog run 21/21 PASS |
+| D1181 | **the playtest checklist named two config keys that do not exist (`MouseLegacyRateScale`, `FrameStat`)** | **FIXED 2026-10-29**: `docs/dev/RELEASE-GATE.md` rows name the real keys (`Input.AimLegacyGepd`, `Input.MouseRawInput`) and the always-on `D583 SLOW frame` log |
+| D1182 | **the on-screen mission timer read the stage clock (intro included), ~2 s ahead of the mission report** | **FIXED 2026-10-28** (port-only): shows `getMissiontimer() / 60`; maintainer "seemed better" |
+| D1183 | **"Bodies stay" corpses blocked doors forever; Extended MP roster folded into one "MP cut content" setting** | **FIXED 2026-10-28** (`#ifdef PORT`, flag-off = original): kept bodies stop obstructing past the original removal time; legacy key migrates; maintainer-confirmed |
+| D1184 | **booting straight into exclusive fullscreen switched the monitor to the window size** | **FIXED 2026-10-28** (port-only): D639 desktop-mode pick also runs before the first show |
+| D1185 | **convenience toggles (skip intro, mod, all unlocked, mission timer) regrouped with the gameplay toggles in F10** | **DONE 2026-10-28** (port-only, row grouping) |
+| D1186 | **120 Hz G-Sync hazy/sluggish after alt-tab: two port-side pacing experiments, both negative** | **NEGATIVE 2026-10-28**, superseded by D1188/D1189 |
+| D1187 | **dev probes kept from the 120 Hz investigation (`GE_BURSTCAPTURE`, `GE_INTERPLOG_FOCUS`, `GE_INTERP_EXTRAP`)** | **DONE 2026-10-29** (inert unless set) |
+| D1188 | **120 Hz pacing: the present grid ran a hair faster than the panel's real lattice, so the driver queue filled until a stall** | **FIXED 2026-10-29** (port-only, Windows): raster-sampled lattice PLL locks tick + grid; VRR mode 0.2% under the top rate; maintainer by eye OK; 60 fps @ 120 Hz still unlocked (ROADMAP S4) |
+| D1189 | **since the v0.7.0 merge every matrix was interpolated twice above 60 fps (the 120 Hz double image)** | **FIXED 2026-10-29** (port-only): duplicate `gfx_interp_matrix()` call removed; half-tick steps even; maintainer by eye OK |
+| D1190 | **the shader seed missed 34 combiners only live play reaches (51 ms first-compile hitch at Surface 2 load)** | **FIXED 2026-10-29** (port-only): seed 61 -> 95 from every v2 `ge007.shaders` list; VRR lattice log line quieted |
 Phase 2 replaced the Phase-1 demo loop with the real `mainproc()` on real OS
 threads, compiled GE's real `src/sched.c`, and brought in PD's fast3d software
 RSP (`port/fast3d/`). The boot path now runs: ROM map → DRAM reserve → video
@@ -29856,3 +29867,172 @@ ROM, `pccg-*` or `pcmodels-*` (checked with `find`).
 every tier that runs the game needs its own staged game dir, and a bundler's search path
 is a claim about *which shell* is running it. When a tier fails in 0 s, look for the
 harness's own error line before touching the artifact.
+
+## D1180: a 21-level Windows sweep can run part of itself out-of-regime — the gate's own refresh note is what made it diagnosable, and the cure is to re-assert the mode, not to re-interpret the row — PROCEDURE + EVIDENCE 2026-10-26
+
+At `8b64e3fb`, with the panel at 120 Hz, `release_gate.sh win` produced a sweep in which 19 rows read
+`pacing: display refresh=120 Hz` and two (`egypt`, `cuba`) read `pacing=60Hz/guard-fired` — the desktop refresh
+**drifted back to 60 Hz mid-sweep**. The run was reported `FAIL` with one `REGRESSION` (egypt, 1.500% over the
+1.0% limit). Single-level reruns at 120 Hz: `egypt PASS 0.440625`, `cuba PASS 0.04`. The game is not the cause:
+`EnumDisplaySettings` before and after a `verify.sh` run reports the mode unchanged.
+
+Procedure now: before a Windows pixel verdict, (1) apply the target mode **verbatim from the adapter's mode
+list** — mutating the current `DEVMODE` and calling `ChangeDisplaySettingsEx` returns `DISP_CHANGE_FAILED` for
+`3840x2160@120` on this box even though the mode is enumerated, while applying the enumerated struct succeeds;
+(2) run the sweep with a **refresh watchdog** (read the mode every few seconds, re-assert if it leaves 120 Hz,
+log every event); (3) read the per-level `pacing=` note before believing any row — `verify.sh` already stamps it
+per level, which is what turned a "level regressed" into "two levels ran in a regime the goldens do not
+reproduce". A clean watchdog run at the same tip: 21/21 in-regime, 0 guard notes, sweep PASS, 0 watchdog events.
+
+**Hazard found beside it (playtest quality).** The maintainer's live `data/ge007.ini` had been left in the **gate's** window config (`Width = 640`,
+`Height = 480`, `X = 1600`, `Y = 840`) by a probe run at 11:07. The pixel/selftest gates stage their own work
+dirs with their own pinned ini, so whatever wrote this ran against `data/` directly. Any future probe that runs
+with the repo root as its game dir must stage its own copy instead (same rule as D1155). Original preserved at
+`data/ge007.ini.pre-windowfix-<ts>.bak`; live file raised to 1600x900 at (20,20) for the playtest pass.
+
+## D1181: the playtest checklist names two config keys that do not exist in this build (`Input.MouseLegacyRateScale`, `FrameStat`) — both items have working substitutes, and the substitutes are now documented where the maintainer reads them
+
+`grep -rn "MouseLegacyRateScale" --include=*.c --include=*.h --include=*.sh .` and the same for `FrameStat`
+return **zero** hits outside `docs/dev/RELEASE-GATE.md` (2 lines). What the items actually need: item 1's "other
+mouse mode" is `Input.AimLegacyGepd = 1` (the retired GEPD overwrite model kept as the hidden D337 fallback)
+with the live choice being `Input.AimMode` 0 = N64 / 1 = centred, and "raw" being `Input.MouseRawInput = 1`;
+item 5's slow-frame watch needs no key at all because `port/src/libultra.c` logs
+`D583 SLOW frame …` unconditionally into the run log next to the exe (`data/ge007.log`).
+
+This is the same class the checklist itself warns about (D1156: `QoLGrateClip` pulled, the `D1120` row never
+landed) — a stale row in the checklist is a stale-doc bug, not a missing feature — but these two are worse than
+`QoLGrateClip` because a tester follows them and finds *nothing named*, which reads as "the build is broken"
+and is one reason a playtest pass keeps not happening. Fix belongs in `docs/dev/RELEASE-GATE.md` (rows for the
+real key names + the log-based substitute), batched with the cut record. Both substitutes are already written
+into the playtest kit (`dist/playtest-8b64e3fb/PLAYTEST.md`).
+
+## D1182: the on-screen mission timer ran ~2 s ahead of the mission report (D606 read the wrong clock) — FIXED 2026-10-28 (port-only)
+
+**Report (maintainer v0.7.0 playtest, `8b64e3fb`):** `Game.MissionTimer` showed 14 s, the mission report 12 s.
+**Cause (code-verified):** D606's `missionTimerTick()` (`port/src/optionsoverlay.c`) read
+`lvlGetCurrentMultiPlayerSec()` (`lv.c`, `D_80048394 += g_ClockTimer` every stage tick, intro camera included).
+The report (`front.c`, `missiontimer = getMissiontimer(); missiontime = missiontimer / 60`) reads
+`mission_timer` (`bondview2.c`), which advances only while `g_CameraMode` is NONE, or FP with `is_timer_active`
+— i.e. not during the intro swirl/camera. D606's note that the two are the same clock was wrong.
+**Fix:** the overlay shows `getMissiontimer() / 60`, the report's own arithmetic (60ths in every region; EU is
+rescaled inside `getMissiontimer`). Off by default, so goldens are untouched. `src/game` zero-diff.
+**Verified:** `-fsyntax-only` clean under ntsc/pal/jpn `REGION_DEFS`. **Maintainer 2026-10-28:** "seemed better" (fix build `b104157e`).
+
+## D1183: "Bodies stay" corpses blocked doors forever; Cut content + Extended MP roster merged into one setting (2026-10-28)
+
+**(a) Bodies block doors.** Maintainer playtest (`8b64e3fb`, `Game.BodiesStay = 1`): kept bodies block doors.
+**Cause (code-verified):** the door/moving-object obstruction test `sub_GAME_7F0448A8` (`propobj.c`) treats every
+non-hidden `PROP_TYPE_CHR` as an obstacle, corpses included. On the N64 a corpse is an obstacle only for its
+fade (`CHRLV_TICK_DEAD_CHECK` = 90 ticks NTSC / 75 PAL) and is then `CHRHIDDEN_REMOVE`d; D629's early return in
+`chrlvTickDead` kept it forever, so it obstructed forever.
+**Fix (`#ifdef PORT`, flag-off = original text; Rule-2 standing grant — completes the D629 opt-in):**
+`chrlvTickDead` under BodiesStay keeps the dead clock running, clamped at the removal time (still no fade, no
+remove); `sub_GAME_7F0448A8` skips an `ACT_DEAD` chr whose clock reached `CHRLV_TICK_DEAD_CHECK` while BodiesStay is on.
+The first 1.5 s behave exactly as the original. Not changed: whether Bond's own movement collides with a kept body
+(not reported). **Maintainer-confirmed 2026-10-28** (fix build `b104157e`): doors work with kept bodies, no blocking.
+
+**(b) One setting.** `Game.CutContent` already folded the full roster on (D979); the separate
+`Game.ExtendedMpRoster` row was redundant (ROADMAP S5 decided one opt-in setting). The F10 row is now
+"MP cut content" (cut maps + full roster); the `Game.ExtendedMpRoster` row, help and reset entries are gone; the
+key stays registered as a legacy key and an ini with it on migrates to `Game.CutContent = 1` at boot
+(`portExtendedMpRosterApply`, `port/src/main.c`). **Verified:** `-fsyntax-only` clean with the real ntsc/pal/jpn
+build flags for all five touched files.
+
+## D1184: booting straight into exclusive fullscreen switched the monitor to the window size (2026-10-28, port-only)
+
+**Report (maintainer, fix build, `Fullscreen = 1`, `FullscreenMode = 1`, window 1600x900, panel 3840x2160@120):**
+"launched in full screen at the wrong res". **Cause:** D639's desktop-mode pick lives in `set_fullscreen()`
+(`port/fast3d/gfx_sdl2.cpp`), which only runs on a live toggle; a window created with `SDL_WINDOW_FULLSCREEN`
+in its flags never went through it, so SDL derived the exclusive mode from the window size.
+**Fix:** the same pick (desktop mode of the window's display, unless a resolution was chosen explicitly) runs
+before the first `SDL_ShowWindow`, where SDL applies the hidden window's fullscreen mode. Borderless and
+windowed starts are unaffected. **Owed:** maintainer by eye — boots at 3840x2160 in exclusive.
+
+## D1185: the convenience toggles (skip intro, mod, all unlocked, mission timer) sat apart from the gameplay toggles in F10 -- regrouped (2026-10-28, port-only)
+
+Maintainer playtest (`8b64e3fb`): skip intro, mod, all unlocked and mission timer now sit with the gameplay
+toggles in F10 (`port/src/optionsoverlay.c`, row grouping only).
+Landed in `a1d773b2` with D1182-D1184.
+
+## D1186: 120 Hz G-Sync "hazy/sluggish after alt-tab" — two port-side pacing experiments, both negative (2026-10-28)
+
+**Report (maintainer, 120 Hz G-Sync, VSync 1, FpsCap 120):** alt-tab leaves the game hazy (borderless) or
+sluggish/choppy (exclusive) until another alt-tab clears it; sometimes it starts without one.
+**Evidence:** per-10 s present cost is bimodal, ~0.5 ms or ~2.5 ms, flipping only at D974 focus changes (once
+spontaneously with a 101 ms swap); presents/s, slots and motion counters identical in both.
+**Experiment 1 (`Video.Vrr`, grid 3% under refresh):** the 2.5 ms state vanished (0.2-0.8 ms through every
+alt-tab) but 116.5 Hz felt bad (≈35 single-present ticks per 10 s). Removed.
+**Experiment 2 (phase lock: move the grid later while swaps average > 1.2 ms):** fired 8 times in ~70 s, swaps
+back at 1.2-2.2 ms each window, maintainer: still hazy. Under VRR the panel follows our own presents, so there is
+no fixed phase to lock to. Removed. **Open:** whether the driver drops G-Sync on a focus change (NVIDIA indicator)
+and whether v0.6.0 behaves the same (regression triage).
+**Superseded 2026-10-29:** the cause was the present grid running a hair faster than the panel's real lattice
+(the queue filled until a stall emptied it) plus the double matrix blend -- D1188, D1189.
+
+## D1187: dev probes kept from the 120 Hz investigation (2026-10-28/29, port-only, all inert unless set)
+
+`GE_BURSTCAPTURE=<n>` (F11 dumps the next n presents; a 4K readback stalls every present, so it disturbs the
+pacing it records -- not a pacing measurement), `GE_INTERPLOG_FOCUS=<n>` (re-arm the IPLOG trace at each
+focus change), `GE_INTERP_EXTRAP=1` (first present exact, later ones extrapolated up to 1.75; with it
+`interp_blend_t()` replaces the `alpha < 1` tests in `gfx_pc.cpp`, identical when the switch is off).
+`GE_FORCETURN` was dropped: it moved the crosshair, not the view, in the default control style; use
+`GE_INPUTSCRIPT_MOUSERATE` (D1188) instead.
+
+## D1188: 120 Hz pacing -- the display is the clock (2026-10-29, port-only)
+
+**Measured with a DxgKrnl ETW trace** (`logman` user session, no admin; `tracerpt` CSV; event 259
+MMIOFlipMultiPlaneOverlay = flip submitted, 382 HSyncDPCMultiPlane / 273 VSyncDPCMultiPlane = flip on screen,
+17 VSyncDPC = vblank; game log aligned by `D1188 clock:` QPC<->FILETIME, `IPLOG present ... sim=`). Maintainer
+panel 3840x2160 "120.000 Hz" (DisplayConfig 120/1), G-Sync on, exclusive fullscreen:
+- the flips land on a lattice of ~8334 us (fits 8333.4-8335.1 between stalls), not the nominal 8333.33; the
+  swap does not block, the driver queues;
+- the old tick (`1000000/60` = 16666 us, truncated) put presents at 8333 us, a hair faster: the submit->scanout
+  latency crept up (1.1 -> 2.5 ms in ~6 s) until the queue held a frame (19% of steady flips 7-8 ms late) and
+  the swap blocked (the ~2.5 ms "bad state"); only a stall / alt-tab re-anchoring the grid emptied it (17 ms
+  stuck after one 60 ms stall in the A/B run);
+- G-Sync behaviour varies per launch: some runs restart the scan phase after each pause (VRR at its cap), some
+  keep a fixed lattice through every pause.
+**Fix (`port/src/libultra.c`, `port/fast3d/gfx_sdl2.cpp`):** the exact refresh (DisplayConfig rational + total
+lines) and the raster position (`D3DKMTGetScanLine`, gdi32) after every swap feed a phase-locked loop on the
+vblank times (re-anchors on a >600 us jump). With VSync and the refresh k (>= 2) x the tick: the tick runs at k
+lattice periods, phase-locked (D600 nudge), the present grid sits 2.5 ms before each vblank, trims move it by
+whole periods, and a present that misses its latch drops the next one (else the queue never drains). Two scan
+restarts right after a pause in presents = VRR: then the tick is k x top-rate period + 0.2% and the grid free
+(measured best on VRR: p99 shown-moment error 1.85 ms vs 14.8 old). Non-Windows / unknown raster: nominal, as
+before. `GE_NOLATTICE=1` disables. Probes added: `GE_STALLTEST=<every ms>,<stall ms>` (blocks the render worker),
+`GE_INPUTSCRIPT_MOUSERATE=1` (scripted MDX/MDY per 1/60 s of real time), `D1188 look polls` under GE_INPUTLOG.
+**Steady-state results (45 s scripted turn, stalls excluded):** old: 99.78% even display gaps, 665 flips a refresh
+late; lattice lock: 99.86% even, 42 late, 88% of flips <= 1 ms after the swap. **Live (maintainer playtest 2026-10-29, `dist/playtest-fix1`, 3840x2160@120 G-Sync, exclusive):** the VRR
+switch fired by itself (`D1188: VRR display ...`, grid 8350 us) and held through alt-tabs; steady 10 s windows
+read 119.7-120.0 presents/s (lows only in loads, alt-tabs and the F10 overlay, which presents once per tick).
+Maintainer: "feels pretty dang good", "120fps feels pretty good". A scripted 3 s real-time mouse turn
+(`GE_INPUTSCRIPT_MOUSERATE=1`, Bunker 1) turned 36.00 deg at 120 fps vs 36.01 / 35.80 deg at 60 fps: no
+sensitivity change. **Still open:** fixed-refresh panels, Deck, macOS (the lock stays off off-Windows), and the
+60 fps cap on a 120 Hz panel, where the D600 lock still cannot converge (ROADMAP S4, deferred 2026-10-29).
+
+## D1189: since the v0.7.0 integration merge every matrix was interpolated TWICE above 60 fps -- the 120 Hz "double image while turning" -- FIXED 2026-10-29 (port-only)
+
+**Report (maintainer, 120 Hz):** ghosting / double edges while mouse turning, "feels like 60", 60 fps clean;
+v0.7.0 felt worse than v0.6.0 at 120. **Measured (headless, `GE_PCDUMP_PRESENTS` now names each dump
+`present_<n>_sim<us>`, phase correlation of the world band, steady scripted mouse turn):** the two presents of a
+tick split its image step ~74/26 (2.01+0.72, 2.07+0.82 px) instead of 50/50. **Cause:** `gfx_sp_matrix`
+(`port/fast3d/gfx_pc.cpp`) called `gfx_interp_matrix()` twice: merge `1f3fc9e3` (candidate/v0.6.0-d957 into
+release/v0.7.0, 2026-10-18) kept the v0.6.0 call (before the D955 object-joint block, where D954/D955 put it) and
+the v0.7.0 side's original call after it. The second pass re-blended the blended matrix (a quarter step at
+alpha 0.5), recorded a half-blended camera as the next frame's "previous", and re-blended D955's joints.
+v0.6.0 has one call. **Fix:** the second call removed (comment at the site). **After:** half-tick steps
+2.91/2.88, 2.91/3.01, 2.67/2.52 px (even). 60 fps path untouched (`verify.sh dam` PASS).
+**Maintainer 2026-10-29 (`dist/playtest-fix1`, 120 fps):** "feels pretty dang good so far"; "120fps feels pretty good".
+
+## D1190: the baked-in shader seed missed 34 combiners that only live play reaches -- a 51 ms first-compile hitch at Surface 2 load -- FIXED 2026-10-29 (port-only)
+
+**Report (maintainer playtest, `dist/playtest-fix1`, 120 Hz):** "a slight hitch on surface 2 as I loaded in".
+**Log:** `D583 SLOW frame 20077 ... draw 53732 us ... shaders 1 (51316 us)`: one first-seen combiner compiled
+mid-frame; the frames around it were paced normally. **Cause:** D960's seed (`port/fast3d/shader_seed.inc`,
+61 pairs) came from headless sweeps, which never fire weapons or reach most effects; the per-install list
+(`$S/ge007.shaders`, D480) only learns a combiner after it has hitched once. **Fix:** the seed gains the 34 pairs
+found in the union of every v2 `ge007.shaders` list under this repo (playtest kits, sweep and probe dirs)
+missing from it (61 -> 95). Cost: a fresh install compiles them in the first-frame pre-warm instead of mid-play.
+Also quieted: in VRR mode the D1188 lattice line no longer logs every lock/unlock flip (the lock is unused there;
+the ~10 s status line stays). **Verified:** NTSC build; region syntax under the commit gate. **Owed:** next
+launch's `SHADERWARM: compiled N of M` reads M >= 95.

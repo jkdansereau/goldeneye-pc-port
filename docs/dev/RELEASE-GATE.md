@@ -45,7 +45,8 @@ to `<out>/playtest.txt`: a gate table with no playtest record beside it is not a
 
 <!-- PLAYTEST-BEGIN -->
 - [ ] **Movement feel, all four primitives**: walk/run, jump, sidestep, mouse look, against the N64
-      (and XBLA if handy). Test both mouse modes — raw, and with `MouseLegacyRateScale=1`
+      (and XBLA if handy). Test both mouse modes — raw (`Input.MouseRawInput = 1`), and the legacy GEPD model
+      (`Input.AimLegacyGepd = 1`; live choice `Input.AimMode` 0 = N64 / 1 = centred; D1181)
       (D640/D641/D642/D505/D1116). Tell to watch: a turn rate wrong in *one* mode only means the rate
       is being scaled twice.
 - [ ] **Aim in a centre firefight**: Bunker 1 and Bunker 2, at 120 fps (Windows) and 90 fps (Deck if
@@ -55,8 +56,8 @@ to `<out>/playtest.txt`: a gate table with no playtest record beside it is not a
       start is known (D204, D1128). Dropout **during** play would be new.
 - [ ] **Alt-tab / focus return (Windows)**: hazy picture and slow recovery on fast repeated alt-tab are
       known (D578, D95). Confirm it still recovers fully within a few seconds.
-- [ ] **Dropped frames in dense levels**: `FrameStat=1` for a minute in `jungle` and `surface2`; note
-      `SLOW` frames (D583, D1148). Some at 60 Hz is expected; a wall of them is new.
+- [ ] **Dropped frames in dense levels**: play a minute in `jungle` and `surface2`, then count
+      `D583 SLOW frame` lines in `data/ge007.log` (always logged; no key needed, D1181) (D583, D1148). Some at 60 Hz is expected; a wall of them is new.
 - [ ] **Dam grate/decal clipping**: at the sliding edge and through the tower window/doorway — it must
       look like the N64 original. There is **no `QoLGrateClip` row in this build**: the key landed and
       was pulled the same day as pixel-null (D1124), so do not go looking for the toggle. The
