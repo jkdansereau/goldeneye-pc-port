@@ -1105,6 +1105,7 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D1194 | **level-start hitch (maintainer, 120 Hz exclusive 4K): 26-39 ms render pickup on the level's first frames** | **OPEN 2026-10-29**: not reproduced headless (windowed or exclusive 4K, from the briefing); probes landed (`GE_SKIPLOG`, `STAGE` markers, `GE_INTERPLOG_STAGE`, SLOW line `swap max` / `taken` / `pre-draw`, SLOW cap 300 -> 3000) |
 | D1195 | **the watch flickered while raising at 120 fps with 16:9 native widescreen: the D578 room replay painted the world over the sides on every in-between present** | **FIXED 2026-10-29** (port-only, `interpportal.c`): no box replacement while `watch_animation_state != 0`; A-B-A capture 0 in 2 clean runs; maintainer "looks fixed" |
 | D1196 | **replays had to run in real time to reach a late moment; `GE_REPLAYSPEED=<x>,<frame>` fast-forwards the game clock and the pacemaker together** | **DONE 2026-10-29** (port-only, `libultra.c`, inert unless set): Cradle replay x4 to frame 5800 then 1x, 54 s for ~127 s of play |
+| D1197 | **the D1188 display lock dropped on single late raster reads and flipped at its 150 us threshold: the present grid switched lattice <-> free every ~2 s at 120 Hz** | **FIXED 2026-10-29** (port-only): keep the lock unless 3 off-lattice samples in a row (no pause), unlock over 250 us; lock changes 28 -> 5 in a 40 s replay; maintainer by-eye owed |
 Phase 2 replaced the Phase-1 demo loop with the real `mainproc()` on real OS
 threads, compiled GE's real `src/sched.c`, and brought in PD's fast3d software
 RSP (`port/fast3d/`). The boot path now runs: ROM map → DRAM reserve → video
@@ -30159,3 +30160,19 @@ no clear model/geometry flicker. `D583 REACH skipped` is by design (rooms in nei
 own cull). The maintainer's F11 bursts did not fire in that session (env lost on the cmd hop);
 `dist/playtest-fix1/record.bat` now sets `GE_BURSTCAPTURE=12` itself. **Next:** an F11 burst at the moment it is
 seen.
+
+## D1197: the D1188 display lock flapped -- a single late raster read dropped it, and the error sat on the 150 us threshold (2026-10-29, port-only)
+
+**Found while chasing the maintainer's "sometimes a flicker" at 120 Hz:** a Cradle session log (fixed-lattice mode,
+median fit error 30 us) shows the lock dropping and relocking every ~2 s. Each drop (`portLatticeSample`) re-anchored
+on the outlier and needed 30 samples to relock, and every change of `s_latValid` moves the present grid between the
+measured lattice and the free grid (`portLatticeGrid`) -- a present can land a refresh off, which a moving model
+shows as a one-present jump. Two causes: (1) one off-lattice sample (> 600 us, e.g. the render thread preempted
+between the swap and the scanline query) re-anchored and dropped the lock even with no pause before it; (2) a single
+150 us threshold with no hysteresis. **Fix (`port/src/libultra.c`):** without a pause in our presents the lock stays
+unless three consecutive samples disagree (after a pause the old path stands -- the VRR scan-restart detection);
+lock under 150 us, unlock only over 250 us. Also: two lattice periods round to 16666 or 16667 us, so the tick
+wobbled by 1 us and logged as "nominal <-> locked" mode flips (198 lines in the session, harmless); only changes
+> 1 us are logged now. **Measured (same 40 s Bunker 1 replay, 120 fps, old vs new):** lock changes 28 -> 5.
+**Not proven:** that this is the maintainer's model flicker (F11 bursts capture the 12 presents AFTER the key, so a
+one-present flicker is over before they start). **Owed:** maintainer by eye at 120 Hz.

@@ -2120,8 +2120,17 @@ static void portLatticeSample(int64_t t)
     const double n = floor((v - s_latRef) / s_latP + 0.5);
     const double pred = s_latRef + n * s_latP;
     const double e = v - pred;
+    static int s_latOffRun;   /* D1197: consecutive off-lattice samples with no pause before them */
     if (fabs(e) > LAT_JUMP_US) {
         s_latJumps++;
+        /* D1197: one late raster read (the render thread preempted between the
+         * swap and the scanline query) is not a new phase. Without a pause in our
+         * presents keep the lock unless three samples in a row disagree; it used
+         * to drop on every outlier and take 30 samples to relock (198 tick flips
+         * in a maintainer session at a 30 us median error). After a pause the
+         * old behaviour stands (a VRR scan restart, below). */
+        if (s_latValid && gapBefore <= 2.5 * Pn && ++s_latOffRun < 3)
+            return;
         /* A fixed refresh keeps its lattice through any pause; a VRR panel
          * restarts its scan when the next frame lands. Two restarts right
          * after a pause in our presents: VRR. Then the presents go 0.2% under
@@ -2135,15 +2144,22 @@ static void portLatticeSample(int64_t t)
         s_latRef = v;
         s_latGood = 0;
         s_latValid = 0;
+        s_latOffRun = 0;
         return;
     }
+    s_latOffRun = 0;
     s_latRef = pred + 0.1 * e;
     s_latP += 0.0005 * e;
     if (s_latP > 1.005 * Pn) s_latP = 1.005 * Pn;
     if (s_latP < 0.995 * Pn) s_latP = 0.995 * Pn;
     s_latErr2 = 0.95 * s_latErr2 + 0.05 * e * e;
     s_latGood++;
-    const int ok = s_latGood >= 30 && sqrt(s_latErr2) < 150.0;
+    /* D1197: hysteresis. The sample error sits near 150 us on the maintainer's
+     * panel, so a single threshold flipped the lock every 1-2 s; each flip moved
+     * the tick (16667 <-> 16666 us) and the present grid between the lattice and
+     * the free grid, and a present could land a refresh off (a moving-model
+     * jump at 120 Hz). Lock under 150 us, unlock only over 250 us. */
+    const int ok = s_latGood >= 30 && sqrt(s_latErr2) < (s_latValid ? 250.0 : 150.0);
     /* changes, and every ~10 s; VRR ignores the lock, so only the 10 s line there */
     if ((ok != s_latValid && !s_latVrr) || (s_latSamples % 1200) == 0) {
         sysLogPrintf(LOG_NOTE, "D1188: display lattice %.3f us (%.4f Hz, nominal %.3f), sample error %.0f us, %u phase jumps, %u presents missed their refresh -> %s",
@@ -2176,8 +2192,12 @@ static void portTickFollowDisplay(int active)
             k = 0.0;
     }
     if (want != g_tickIntervalUs) {
+        /* D1197: a lattice of ~8333.4 us rounds two periods to 16666 or 16667,
+         * so the tick wobbles by 1 us; log only real changes (the 1 us flips
+         * read as "nominal <-> locked" mode switches). */
+        const int big = want > g_tickIntervalUs + 1 || want + 1 < g_tickIntervalUs;
         __atomic_store_n(&g_tickIntervalUs, want, __ATOMIC_RELAXED);
-        sysLogPrintf(LOG_NOTE, "D1188: game tick %u us (%s)", (unsigned)want,
+        if (big) sysLogPrintf(LOG_NOTE, "D1188: game tick %u us (%s)", (unsigned)want,
                      want == g_tickNominalUs ? "nominal" : s_latVrr ? "VRR: 0.2% under the top rate" : "locked to the display lattice");
     }
     if (k >= 2.0) {
