@@ -86,6 +86,9 @@ void texpackFrameStart(void);
  * bpl bytes per row, rowstride between rows); texpackFpReplacement returns
  * the decoded image for (crc, G_IM_FMT, G_IM_SIZ) or NULL. Render thread. */
 uint32_t texpackRiceCrc(const uint8_t *src, uint32_t bpl, uint32_t height, uint32_t rowstride);
+uint32_t texpackRiceCrcGlide(const uint8_t *src, uint32_t bpl, uint32_t height, uint32_t rowstride);   /* D1203 */
+const uint8_t *texpackFpReplacementPal(uint32_t crc, int fmt, int siz, uint32_t pal,
+                                       int *outWidth, int *outHeight, int *outOpaque);   /* D1203: CI */
 int texpackFpCount(void);
 const uint8_t *texpackFpReplacement(uint32_t crc, int fmt, int siz,
                                     int *outWidth, int *outHeight, int *outOpaque);

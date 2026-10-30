@@ -433,6 +433,50 @@ static unsigned s_qol_log_bucket = 0;
 /* D1202 session-log line, every 600 frames while the option is on: room
  * lookups (vertex-segment changes) / rooms with translucent geometry / their
  * DLs drawn / batches sorted (triangles, triangles that changed place). */
+/* D1203: the rows an emulator fingerprints. The game pre-swaps every second
+ * row of a texture-table texture for the RDP's odd-line TMEM XOR
+ * (image.c texSwapAltRowBytes: the two 32-bit words of each 8-byte group, 16-
+ * byte groups for 32-bit texels); the port skips that (D159: fast3d wants
+ * linear rows), so its RDRAM copy is linear while an emulator hashes the
+ * swapped one. Re-apply the swap to a copy, rows counted from the image start.
+ * Only textures with a texture number come through image.c (the font does
+ * not, D635). */
+static const uint8_t* gfx_texfp_reswap(const uint8_t* src, uint32_t stride, uint32_t h, bool texel32) {
+    static std::vector<uint8_t> buf;
+    buf.assign(src, src + (size_t)stride * h);
+    const uint32_t group = texel32 ? 16 : 8, half = group / 2;
+    for (uint32_t y = 1; y < h; y += 2) {
+        uint8_t* r = buf.data() + (size_t)y * stride;
+        for (uint32_t x = 0; x + group <= stride; x += group) {
+            uint8_t t[8];
+            memcpy(t, r + x, half);
+            memmove(r + x, r + x + half, half);
+            memcpy(r + x + half, t, half);
+        }
+    }
+    return buf.data();
+}
+
+/* D1203: D637 fingerprint fallback counters (texture-cache misses of textures
+ * with no texture number: lookups / pack hits), logged every 600 frames while
+ * the pack has fingerprint files and there was a lookup. */
+static unsigned s_texfp_lookups = 0, s_texfp_hits = 0, s_texfp_i8 = 0, s_texfp_i8_hits = 0;
+static unsigned s_texfp_ci = 0, s_texfp_ci_hits = 0;
+static unsigned s_texfp_log_bucket = 0;
+static void gfx_texfp_log(void) {
+    if (s_texfp_lookups == 0 && s_texfp_ci == 0) {
+        return;
+    }
+    const unsigned bucket = (unsigned)videoGetFrameCount() / 600;
+    if (bucket == s_texfp_log_bucket) {
+        return;
+    }
+    s_texfp_log_bucket = bucket;
+    sysLogPrintf(LOG_INFO, "D1203 texpack fingerprint: %u lookups, %u pack hits (I8, the font's format: %u, %u hits); CI: %u lookups, %u hits",
+                 s_texfp_lookups, s_texfp_hits, s_texfp_i8, s_texfp_i8_hits, s_texfp_ci, s_texfp_ci_hits);
+    s_texfp_lookups = s_texfp_hits = s_texfp_i8 = s_texfp_i8_hits = s_texfp_ci = s_texfp_ci_hits = 0;
+}
+
 static void gfx_qol_xlu_log(void) {
     if (!portQoLXluSort) {
         return;
@@ -1774,9 +1818,111 @@ static void import_texture(int i, int tile, bool importReplacement) {
                 th = (have >= bpl) ? (have - bpl) / stride + 1 : 0;
             if (th > 0) {
                 const uint8_t* src = gfx_tex_normalize_source(orig_addr, stride * (th - 1) + bpl);
+                if (texpackCurrentTexNum() >= 0 && !windowed && stride % 8 == 0 &&
+                    (uint64_t)stride * th <= have)   /* D1203: a texture-table texture: hash the swapped rows */
+                    src = gfx_texfp_reswap(src, stride, th, siz == G_IM_SIZ_32b);
                 const uint32_t crc = texpackRiceCrc(src, bpl, th, stride);
                 texpack_px = texpackFpReplacement(crc, fmt, siz, &texpack_w, &texpack_h,
                                                   &texpack_opaque);
+                s_texfp_lookups++;   /* D1203 */
+                s_texfp_hits += texpack_px != nullptr;
+                if (fmt == G_IM_FMT_I && siz == G_IM_SIZ_8b) {   /* the font's format (D635) */
+                    s_texfp_i8++;
+                    s_texfp_i8_hits += texpack_px != nullptr;
+                }
+                {   /* D1203: GE_TEXFP_TRACE=N logs the first N lookups (load shape + key) */
+                    static int trace_left = -1;
+                    if (trace_left < 0) {
+                        const char* e = getenv("GE_TEXFP_TRACE");
+                        trace_left = e ? atoi(e) : 0;
+                    }
+                    if (trace_left > 0) {
+                        trace_left--;
+                        sysLogPrintf(LOG_INFO, "D1203 fp: fmt %u siz %u tile %ux%u line %u bpl %u stride %u th %u windowed %d have %u -> %08X#%u#%u %s",
+                                     (unsigned)fmt, (unsigned)siz,
+                                     (unsigned)(((rdp.texture_tile[tile].lrs - rdp.texture_tile[tile].uls) >> 2) + 1),
+                                     (unsigned)(((rdp.texture_tile[tile].lrt - rdp.texture_tile[tile].ult) >> 2) + 1),
+                                     (unsigned)rdp.texture_tile[tile].line_size_bytes, bpl, stride, th, (int)windowed, have,
+                                     crc, (unsigned)fmt, (unsigned)siz, texpack_px ? "HIT" : "miss");
+                    }
+                }
+            }
+        }
+    }
+
+    /* D1203: CI textures with no pack file, keyed as GLideN64 names them
+     * (GOLDENEYE#<texels>#2#<siz>#<palette>_ciByRGBA.png): the texel CRC over the
+     * tile's width at the TMEM line, and RiceCRC32 over the palette entries
+     * 0..cimax (the largest index the texels use) -- for CI4 the tile's
+     * 16-entry bank. Width/height as GLideN64 picks them (Textures.cpp: a
+     * LoadTile window's own extent; a LoadBlock tile's size, or its wrap mask
+     * when not clamped). */
+    if (!texpack_px && texpack_tn < 0 && fmt == G_IM_FMT_CI &&
+        (siz == G_IM_SIZ_8b || siz == G_IM_SIZ_4b) && texpackFpCount() > 0) {
+        const auto& tt = rdp.texture_tile[tile];
+        const bool windowed = loaded_texture.line_size_bytes != loaded_texture.full_image_line_size_bytes;
+        uint32_t w, h, stride;
+        if (windowed) {
+            stride = loaded_texture.full_image_line_size_bytes;
+            w = (siz == G_IM_SIZ_8b) ? loaded_texture.line_size_bytes : loaded_texture.line_size_bytes * 2;
+            h = loaded_texture.line_size_bytes ? loaded_texture.size_bytes / loaded_texture.line_size_bytes : 0;
+        } else {
+            const uint32_t tw = ((uint32_t)((tt.lrs - tt.uls) >> 2) & 0x3FF) + 1;
+            const uint32_t th2 = ((uint32_t)((tt.lrt - tt.ult) >> 2) & 0x3FF) + 1;
+            const uint32_t mw = tt.masks ? (1u << tt.masks) : tw;
+            const uint32_t mh = tt.maskt ? (1u << tt.maskt) : th2;
+            w = ((tt.cms & G_TX_CLAMP) && tw <= 256) ? std::min(mw, tw) : mw;
+            h = (((tt.cmt & G_TX_CLAMP) && th2 <= 256) || mh > 256) ? std::min(mh, th2) : mh;
+            stride = tt.line_size_bytes;
+        }
+        const uint32_t rowbytes = (siz == G_IM_SIZ_8b) ? w : (w >> 1);
+        const uint32_t have = windowed ? loaded_texture.full_size_bytes : loaded_texture.size_bytes;
+        if (rowbytes >= 4 && stride >= rowbytes && h > 0) {
+            if ((uint64_t)stride * (h - 1) + rowbytes > have)
+                h = (have >= rowbytes) ? (have - rowbytes) / stride + 1 : 0;
+        } else {
+            h = 0;
+        }
+        if (h > 0) {
+            const uint32_t span = stride * (h - 1) + ((rowbytes + 3) & ~3u);
+            const uint8_t* src = gfx_tex_normalize_source(orig_addr, std::min(span, have));
+            if (texpackCurrentTexNum() >= 0 && !windowed && stride % 8 == 0 && (uint64_t)stride * h <= have)
+                src = gfx_texfp_reswap(src, stride, h, false);   /* see gfx_texfp_reswap */
+            uint32_t cimax = 0;
+            for (uint32_t y = 0; y < h; y++) {
+                const uint8_t* r = src + (size_t)y * stride;
+                for (uint32_t x = 0; x < rowbytes; x++) {
+                    const uint32_t v = (siz == G_IM_SIZ_8b) ? r[x] : std::max<uint32_t>(r[x] >> 4, r[x] & 15);
+                    cimax = std::max(cimax, v);
+                }
+            }
+            const uint32_t crc = texpackRiceCrcGlide(src, rowbytes, h, stride);
+            uint8_t pal_n64[512];   /* the TLUT in N64 byte order */
+            for (int k = 0; k < 256; k++) {
+                pal_n64[2 * k] = (uint8_t)(rdp.palette[k] >> 8);
+                pal_n64[2 * k + 1] = (uint8_t)(rdp.palette[k] & 0xFF);
+            }
+            const uint8_t* bank = pal_n64 + ((siz == G_IM_SIZ_4b) ? (palette_index & 15) * 32 : 0);
+            const uint32_t palcrc = texpackRiceCrcGlide(bank, (cimax + 1) * 2, 1, 0);
+            texpack_px = texpackFpReplacementPal(crc, fmt, siz, palcrc, &texpack_w, &texpack_h, &texpack_opaque);
+            s_texfp_ci++;
+            s_texfp_ci_hits += texpack_px != nullptr;
+            static int ci_trace_left = -1;   /* GE_TEXFP_TRACE also covers CI lookups */
+            if (ci_trace_left < 0) {
+                const char* e = getenv("GE_TEXFP_TRACE");
+                ci_trace_left = e ? atoi(e) : 0;
+            }
+            if (ci_trace_left > 0) {
+                ci_trace_left--;
+                sysLogPrintf(LOG_INFO, "D1203 fp CI: siz %u w %u h %u rowbytes %u stride %u windowed %d cimax %u pal %u -> %08X#2#%u#%08X %s",
+                             (unsigned)siz, w, h, rowbytes, stride, (int)windowed, cimax, (unsigned)(palette_index & 15),
+                             crc, (unsigned)siz, palcrc, texpack_px ? "HIT" : "miss");
+                if (!texpack_px && cimax < 64) {   /* the palette as hashed (N64 order) */
+                    char hex[64 * 4 + 1];
+                    for (uint32_t k = 0; k < (cimax + 1) * 2 && k < 128; k++)
+                        snprintf(hex + 2 * k, 3, "%02X", bank[k]);
+                    sysLogPrintf(LOG_INFO, "D1203 fp CI pal %08X: %s", crc, hex);
+                }
             }
         }
     }
@@ -7509,6 +7655,7 @@ static void gfx_frame_body(Gfx* commands, bool emit_overlay, Gfx** overlay_io, u
     s_qol_sec_seg14 = 0;   /* D1202: rooms load and unload between passes */
     s_qol_room_xlu_depth = 0;
     gfx_qol_xlu_log();
+    gfx_texfp_log();
     *perf_tpre = perf_t0 ? gfx_perf_now_ns() : 0;
     gfx_run_dl(commands);
     {

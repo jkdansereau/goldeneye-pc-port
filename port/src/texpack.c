@@ -186,6 +186,7 @@ struct texpack_file {
     size_t      bytes;
     uint64_t    used;       /* D630 LRU stamp (g_use_clock) */
     uint64_t    fpkey;      /* D637: fingerprint key (stage TEXPACK_STAGE_FP only) */
+    uint32_t    fppal;      /* D1203: the name's #<pal> (CI files), else 0 */
 };
 
 /* D637: files under <pack>/fp/ keep the emulator naming
@@ -195,7 +196,7 @@ struct texpack_file {
  * (sorted first, never matched by a texnum lookup) and share its decode
  * cache; g_fpidx maps key -> g_files index. */
 #define TEXPACK_STAGE_FP (-1000)
-struct texpack_fpidx { uint64_t key; int fi; };
+struct texpack_fpidx { uint64_t key; uint32_t pal; int fi; };   /* D1203: + pal */
 static struct texpack_fpidx *g_fpidx;
 static int                   g_nfp;
 
@@ -590,31 +591,73 @@ int texpackFpCount(void)
     return g_enabled ? g_nfp : 0;
 }
 
-const uint8_t *texpackFpReplacement(uint32_t crc, int fmt, int siz,
-                                    int *outWidth, int *outHeight, int *outOpaque)
+/* D1203: RiceCRC32 exactly as GLideN64 reads it: little-endian 32-bit loads
+ * from its RDRAM copy, whose 32-bit words are byte-swapped. At a word-aligned
+ * offset that equals texpackRiceCrc's big-endian read of N64-order bytes; at
+ * the offsets a row of odd 16-bit entries ends on (a palette of an odd number
+ * of colours) it does not. src is in N64 byte order and readable up to the
+ * end of the word that holds the row's last byte. */
+uint32_t texpackRiceCrcGlide(const uint8_t *src, uint32_t bpl, uint32_t height, uint32_t rowstride)
+{
+    uint32_t crc = 0, wordhash = 0;
+    const uint8_t *row = src;
+
+    if (bpl < 4)
+        return 0;
+    for (int32_t counter = (int32_t)height - 1; counter >= 0; counter--) {
+        for (int32_t pos = (int32_t)bpl - 4; pos >= 0; pos -= 4) {
+            uint32_t word = 0;
+            for (int b = 3; b >= 0; b--)   /* host byte pos+b = N64 byte (pos+b)^3 */
+                word = (word << 8) | row[(pos + b) ^ 3];
+            wordhash = (uint32_t)pos ^ word;
+            crc = wordhash + ((crc << 4) | (crc >> 28));
+        }
+        crc += wordhash ^ (uint32_t)counter;
+        row += rowstride;
+    }
+    return crc;
+}
+
+/* D1203: pal = the palette CRC for a CI texture (GLideN64's #<pal> field), 0
+ * otherwise. A CI lookup takes only the exact (texels, palette) file or one
+ * named without a palette: the same texels under another palette are a
+ * different texture (a recolour). */
+const uint8_t *texpackFpReplacementPal(uint32_t crc, int fmt, int siz, uint32_t pal,
+                                       int *outWidth, int *outHeight, int *outOpaque)
 {
     uint32_t tag;
     const uint64_t key = texpackFpKey(crc, fmt, siz);
-    int lo = 0, hi = g_nfp - 1;
+    int lo = 0, hi = g_nfp - 1, first = -1;
 
     *outWidth = *outHeight = 0;
     *outOpaque = 0;
     if (!g_enabled)
         return NULL;
-    while (lo <= hi) {   /* g_fpidx is immutable after texpackInit */
+    while (lo <= hi) {   /* g_fpidx is immutable after texpackInit; sorted by (key, pal) */
         const int mid = (lo + hi) / 2;
-        if (g_fpidx[mid].key == key)
-            return texpackFetch(g_fpidx[mid].fi, outWidth, outHeight, outOpaque, &tag);
-        if (g_fpidx[mid].key < key)
+        if (g_fpidx[mid].key < key) {
             lo = mid + 1;
-        else
+        } else {
+            if (g_fpidx[mid].key == key)
+                first = mid;
             hi = mid - 1;
+        }
+    }
+    for (int i = first; i >= 0 && i < g_nfp && g_fpidx[i].key == key; i++) {
+        if (g_fpidx[i].pal == pal || g_fpidx[i].pal == 0)
+            return texpackFetch(g_fpidx[i].fi, outWidth, outHeight, outOpaque, &tag);
     }
     return NULL;
 }
 
+const uint8_t *texpackFpReplacement(uint32_t crc, int fmt, int siz,
+                                    int *outWidth, int *outHeight, int *outOpaque)
+{
+    return texpackFpReplacementPal(crc, fmt, siz, 0, outWidth, outHeight, outOpaque);
+}
+
 /* Parse GOLDENEYE#<crc>#<fmt>#<siz>... (case-insensitive prefix). */
-static int texpackParseFpName(const char *fn, uint64_t *key)
+static int texpackParseFpName(const char *fn, uint64_t *key, uint32_t *pal)
 {
     const char *p = fn;
     char *end;
@@ -640,14 +683,26 @@ static int texpackParseFpName(const char *fn, uint64_t *key)
     if (end == p)
         return 0;
     *key = texpackFpKey((uint32_t)crc, (int)fmt, (int)siz);
+    *pal = 0;
+    if (*end == '#') {   /* D1203: CI files carry the palette CRC */
+        p = end + 1;
+        unsigned long pc = strtoul(p, &end, 16);
+        if (end != p)
+            *pal = (uint32_t)pc;
+    }
     return 1;
 }
 
 static int cmpFpIdx(const void *pa, const void *pb)
 {
-    const uint64_t a = ((const struct texpack_fpidx *)pa)->key;
-    const uint64_t b = ((const struct texpack_fpidx *)pb)->key;
-    return (a > b) - (a < b);
+    const struct texpack_fpidx *a = (const struct texpack_fpidx *)pa;
+    const struct texpack_fpidx *b = (const struct texpack_fpidx *)pb;
+    int c = (a->key > b->key) - (a->key < b->key);
+    if (c == 0)
+        c = (a->pal > b->pal) - (a->pal < b->pal);
+    if (c == 0)   /* first file wins per (key, pal) */
+        c = (a->fi > b->fi) - (a->fi < b->fi);
+    return c;
 }
 
 /* Append every fingerprint-named PNG under dirpath (recursing a few levels,
@@ -664,6 +719,7 @@ static int texpackScanFpInto(const char *dirpath, int depth, int n, int *cap)
         char path[sizeof(g_files[0].path)];
         size_t len = strlen(fn);
         uint64_t key;
+        uint32_t pal;
 
         if (fn[0] == '.')
             continue;
@@ -673,7 +729,7 @@ static int texpackScanFpInto(const char *dirpath, int depth, int n, int *cap)
             (fn[len - 3] == 'p' || fn[len - 3] == 'P') &&
             (fn[len - 2] == 'n' || fn[len - 2] == 'N') &&
             (fn[len - 1] == 'g' || fn[len - 1] == 'G')) {
-            if (!texpackParseFpName(fn, &key))
+            if (!texpackParseFpName(fn, &key, &pal))
                 continue;
             if (n >= *cap) {
                 int ncap = *cap ? *cap * 2 : 1024;
@@ -687,6 +743,7 @@ static int texpackScanFpInto(const char *dirpath, int depth, int n, int *cap)
             g_files[n].stage = TEXPACK_STAGE_FP;
             g_files[n].texnum = n;      /* unique, keeps the (stage, texnum) sort stable */
             g_files[n].fpkey = key;
+            g_files[n].fppal = pal;
             memcpy(g_files[n].path, path, sizeof(path));
             n++;
         } else {
@@ -886,6 +943,7 @@ void texpackInit(const char *packName)
                 for (int i = 0; i < n; i++)
                     if (g_files[i].stage == TEXPACK_STAGE_FP) {
                         g_fpidx[g_nfp].key = g_files[i].fpkey;
+                        g_fpidx[g_nfp].pal = g_files[i].fppal;
                         g_fpidx[g_nfp].fi = i;
                         g_nfp++;
                     }
@@ -893,7 +951,7 @@ void texpackInit(const char *packName)
                 {
                     int w = 0;
                     for (int r = 0; r < g_nfp; r++)
-                        if (w == 0 || g_fpidx[w - 1].key != g_fpidx[r].key)
+                        if (w == 0 || g_fpidx[w - 1].key != g_fpidx[r].key || g_fpidx[w - 1].pal != g_fpidx[r].pal)
                             g_fpidx[w++] = g_fpidx[r];
                     g_nfp = w;
                 }

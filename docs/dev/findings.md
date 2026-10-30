@@ -1111,6 +1111,7 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D1200 | **Black notches in the 16:9 top corners on fast turns: direct level boots left current_menu at MENU_INVALID, so the D579 side clear blacked the canvas sides every frame** | **FIXED 2026-10-29** (port-only, `gfx_pc.cpp`, `gfx_opengl.cpp`, `interpportal.c`): -1 counts as in-stage; one-time sky-colour side fill on stage entry; maintainer by eye: gone |
 | D1201 | **Cradle turret explosions dropped under heavy fire: the original 6-slot explosion pool (D486), now an opt-in `Game.QoLExplosionLimit` (24 explosion / 40 smoke slots, clean slot reuse)** | **LANDED 2026-10-29** (QoL, off by default; `explosion.h`/`initexplosioncasing.c`/`explosion.c` fenced, faithful path byte-identical); maintainer by-eye owed |
 | D1202 | **Cradle's overlapping translucent railings sort wrongly: room secondary-DL triangles draw in level-data order without depth writes; opt-in `Game.QoLXluSort` sorts them far to near per batch** | **LANDED 2026-10-29** (QoL, port renderer only: `gfx_pc.cpp`, `qolxlusort.c`); counters verified on Cradle; maintainer by-eye owed |
+| D1203 | **Texture-pack fingerprint keying run-verified: font 14/14; non-CI 22 -> 40/51 on Dam by re-applying the alt-row swap the port skips (D159); CI texel CRC matches but palette CRC not reproduced** | **PARTIAL 2026-10-29** (`gfx_pc.cpp`, `texpack.c`; counters + `GE_TEXFP_TRACE`); CI palette half open |
 Phase 2 replaced the Phase-1 demo loop with the real `mainproc()` on real OS
 threads, compiled GE's real `src/sched.c`, and brought in PD's fast3d software
 RSP (`port/fast3d/`). The boot path now runs: ROM map → DRAM reserve → video
@@ -30289,3 +30290,43 @@ there); Bunker 60 s defaults: no D1202 line (inert), `GE_PRESETPROBE: PASS`. **O
 catwalks with the key on vs off -- the railings should overlap nearest-on-top; and check nothing that layers
 translucent sheets in one room (glass + glow) changed for the worse. If a coplanar layer flips, the fix is a depth
 tolerance before reordering, not a different discriminator.
+
+## D1203: texture-pack fingerprint keying run-verified -- font 14/14, non-CI fixed by re-applying the alt-row swap, CI texel CRC right but palette CRC not reproduced -- PARTIAL 2026-10-29
+
+**Context:** the 2026-10-29 audit listed "emulator-style fingerprint keying ... no code". Wrong: D637 built it on
+`feat/texpack-fp` and it is in `HEAD` (`port/src/texpack.c` `texpackRiceCrc` + the `<pack>/fp/` scan,
+`gfx_pc.cpp` `import_texture` fallback); it had never been run (game runs were on hold for D632). D637's own note
+"textures that have a texture number are untouched" is also wrong: `texpack_tn` is set only when the pack has a
+*file* for the number, so the fallback already runs for every non-CI texture without one.
+
+**Counters added (`gfx_pc.cpp`, session log every 600 frames while there were lookups):**
+`D1203 texpack fingerprint: N lookups, N pack hits (I8 ...); CI: N lookups, N hits`, plus `GE_TEXFP_TRACE=N` (logs
+the first N lookups: load shape, key, HIT/miss; for a CI miss with < 64 colours, the palette as hashed).
+
+**Font (staged pack, `fp/` = the community pack's `UI/Letters`, file select):** every glyph load hit (14/14); the
+other misses on that screen are other texture classes (440x1 I8 strips, IA/I4 images, a 122x18 I8 banner).
+
+**Non-CI, fixed:** with the whole pack (2046 files, 1901 keys) linked as `fp/`, Dam made 51 non-CI lookups with 22
+hits. The game pre-swaps every second row of a texture-table texture for the RDP's odd-line TMEM XOR
+(`image.c` `texSwapAltRowBytes`: the two 32-bit words of each 8-byte group, 16-byte groups for 32-bit texels), but
+the port returns early there (D159: fast3d wants linear rows), so its RDRAM is linear while an emulator hashes the
+swapped rows (D636's offline census needed the swap for the same reason). `gfx_texfp_reswap` re-applies it to a copy
+for textures with a texture number (the font does not come through `image.c`): **40/51**.
+
+**CI, partial:** the pack's 555 CI files are named `#<texels>#2#<siz>#<palette>_ciByRGBA` (GLideN64 /
+RT64: palette CRC = RiceCRC32 over entries 0..cimax, CI4 over the tile's 16-entry bank; exact 64-bit match, no
+texel-only fallback in GLideN64 `TxHiResNoCache::findFile`). Built: the loader keeps the `#<pal>` field
+(`texpack_fpidx.pal`, sorted by key then pal) and `texpackFpReplacementPal`; the renderer computes width/height as
+GLideN64 does, cimax from the texels, the texel CRC on re-swapped rows and the palette CRC with
+`texpackRiceCrcGlide` (little-endian reads of word-swapped bytes, as both emulators read RDRAM). **Result on Dam:
+1070 CI lookups, 0 hits; 11 distinct texel CRCs match pack names exactly, but no palette CRC does.** An offline
+brute force over the 54 logged palettes (N64 order vs entry-swapped, big- vs little-endian words, every prefix
+length) matched none, so the *contents* our TLUT holds differ from what the emulator hashed, not the order or the
+length. Candidates for the next pass: the TLUT source the emulator read (`lastLoadOpByTMEM` / the RDRAM at the
+TLUT load address) vs `rdp.palette` at import time (a later TLUT load, the D217 scratch-address reuse); the pack
+dumped from another ROM revision. The CI branch is inert unless a pack has an `fp/` folder and costs a cimax scan
+and two CRCs per CI cache miss there.
+
+**Verified:** ntsc/pal/jpn syntax on both files; clean builds; runs above (`-level_33`, file select); Bunker 60 s
+defaults rc 0 with no D1203 line. **Owed (maintainer, by eye):** HD font in menus/HUD with a pack built with
+`gehd_build.py --fp` (decision: whether to ship fp keying as the default pack layout).
