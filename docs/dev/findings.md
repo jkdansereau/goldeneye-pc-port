@@ -1115,6 +1115,7 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D1204 | **Own HD coverage, route (a): `gehd_build.py --fill` puts the 2026-10-11 upscale bake under the community pack (community wins; HUD numbers nearest via `GE_TEXRECT_CENSUS`); kit pack covers all 2697 numbers** | **BUILT 2026-10-29**; Dam load clean, worst first-use decode frame 1049 ms; maintainer by-eye owed |
 | D1205 | **Cradle check: railings misorder is across rooms (QoLXluSort now also orders the translucent room pass by distance, `bg.c` fenced: 11.5k -> 3.4k misordered batches); `Game.NoHitstun` never skipped the ordinary flinch (fixed)** | **FIXED 2026-10-30**; knockback question open; maintainer re-check owed |
 | D1206 | **Bodies stay broke on Cradle (D1193 removed every corpse a script polled; now detached from its id instead) and No knockback still threw bodies (now also swaps knockback death anims for unflagged ones)** | **FIXED 2026-10-30**; maintainer re-check owed |
+| D1207 | **`Game.NoBondKnockback`: no shove when Bond is shot or caught in an explosion (the one `bondshotspeed` site in `record_damage_kills`); enemy row relabelled** | **BUILT 2026-10-30**; by-eye owed |
 Phase 2 replaced the Phase-1 demo loop with the real `mainproc()` on real OS
 threads, compiled GE's real `src/sched.c`, and brought in PD's fast3d software
 RSP (`port/fast3d/`). The boot path now runs: ROM map → DRAM reserve → video
@@ -30411,3 +30412,16 @@ original). The `death_neck` end-frame draw follows the anim, so ON can shift the
 **Verified:** ntsc/pal/jpn syntax (`chraction.c`, `chrai.c`, `video.c`); clean build; Cradle `-level_41` 60 s with
 BodiesStay + NoKnockback + NoHitstun on, rc 0. Kit exe `bd9da921`. **Owed (maintainer):** bodies stay on Cradle; shot
 guards fall forward/in place with No knockback; Cradle ending still runs with Bodies stay on.
+
+## D1207: knockback for Bond himself -- `Game.NoBondKnockback` -- BUILT 2026-10-30, by-eye owed
+
+**Ask (maintainer 2026-10-30):** "a knockback on/off for Bond makes sense regardless". The 2026-09-29 tracker item
+"Disable knockback" first pointed at Bond-side code; D629 (10-10) implemented it for enemies instead.
+**Where Bond is shoved:** one site, `bondview2.c` `record_damage_kills`, reached by bullets (`bondview2.c` ~10037,
+`chraction.c` ~2797) and explosions (`explosion.c` ~692): on a hit outside the damage-display window it adds
+`2 * direction` to `bondshotspeed`, which the movement code (~6627-6680) adds to Bond's speed and decays.
+**Change (fenced, Rule-2 standing grant):** with `Game.NoBondKnockback` that addition is skipped; damage, health,
+armour, the hit display and death are untouched; no RNG draw involved. Registered per D629 (ini key, `kVideoPresets`
+0/0, F10 row "No knockback (Bond)", reset row, tip, user guide). The enemy row is relabelled "No knockback (enemies)".
+**Verified:** ntsc/pal/jpn syntax (`bondview2.c`, `video.c`, `optionsoverlay.c`); clean build; Bunker 60 s rc 0,
+`GE_PRESETPROBE: PASS`. Kit exe `443c0822`. **Owed:** maintainer by eye (get shot / caught in an explosion: no shove).

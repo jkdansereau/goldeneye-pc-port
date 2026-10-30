@@ -212,6 +212,7 @@ have no row at all:
 ```ini
 [Game]
 NoKnockback = 0
+NoBondKnockback = 0
 CutContent = 0
 QoLExplosionLimit = 0
 QoLXluSort = 0

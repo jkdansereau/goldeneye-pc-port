@@ -9977,7 +9977,16 @@ void record_damage_kills(f32 damage_amount, f32 vectorx, f32 vectorz, s32 player
 #else
     #define ZERO_7F08991C 0
 #endif
+#ifdef PORT
+                /* D1207: Game.NoBondKnockback -- skip only the shove a hit gives
+                 * Bond (bullets and explosions both arrive here). Damage, health,
+                 * the hit display below are unchanged; no RNG draw involved.
+                 * Default 0 = original. */
+                extern s32 portNoBondKnockback;
+                if (g_CurrentPlayer->damageshowtime < ZERO_7F08991C && !portNoBondKnockback)
+#else
                 if (g_CurrentPlayer->damageshowtime < ZERO_7F08991C)
+#endif
                 {
                     g_CurrentPlayer->bondshotspeed.x = g_CurrentPlayer->bondshotspeed.x + 2.0f * vectorx;
                     g_CurrentPlayer->bondshotspeed.z = g_CurrentPlayer->bondshotspeed.z + 2.0f * vectorz;
