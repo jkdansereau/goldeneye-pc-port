@@ -2607,6 +2607,7 @@ static unsigned s_interp_cnt_soft_skipped = 0;   /* D583: late softens skipped b
 static unsigned s_interp_cnt_ip_exact = 0, s_interp_cnt_ip_soft = 0, s_interp_cnt_late_exact = 0,
                 s_interp_cnt_late_soft = 0;
 static unsigned s_interp_hid_entering = 0;
+static bool s_interp_sc_hidden = false;   /* D1199: the last scissor applied was a D583 hide */
 static uint32_t s_interp_hid_ids[8];   /* D583: rooms hidden this frame (ROOMSET log) */
 static int s_interp_hid_n = 0;   /* D583: entering rooms hidden in in-between passes */
 /* D578 (room-change-exact): bg.c draws every room as gSPSegment(14 =
@@ -3620,6 +3621,9 @@ static void gfx_sp_matrix(uint8_t parameters, const int32_t* addr) {
      * again. */
 
     if (parameters & G_MTX_PROJECTION) {
+        if (s_interp_sc_hidden) {
+            rdp.viewport_or_scissor_changed = true;   /* D1199: re-check the hidden box (props, gun) */
+        }
         s_pcam_applied = false;
         if (pcam) {
             memcpy(s_pcam_unfixed, matrix, sizeof(matrix));
@@ -5381,7 +5385,26 @@ static void gfx_adjust_viewport_or_scissor(XYWidthHeight* area, bool preserve_as
  * camera correction of the room being drawn and re-projected (exact for
  * turning, a few px off at the edges for walking). N64 units throughout,
  * then the usual window mapping. Full-view scissors (HUD, menus) are left. */
+/* D1199: the D583 entering-room hide below is for the room's geometry only.
+ * bg.c draws the props standing in a room (chrpropsRenderPass) right after the
+ * room, under the same scissor but the plain perspective, and the first-person
+ * gun inherits the last room's scissor; with the 0x0 box they vanished for one
+ * in-between present (Trevelyan and Bond's gun flickered at 120 Hz in Cradle,
+ * where rooms enter the drawn set as you cross the platform). A box is hidden
+ * only while the frame's room projection is loaded, and a hide re-checks the
+ * scissor at the next projection load (gfx_sp_matrix). */
+static bool gfx_interp_room_proj_loaded(void) {
+    int32_t pw[16], rw[16];
+    if (!s_interp_have_proj_raw || !interpPortalCamMatrices(pw, rw)) {
+        return true;   /* cannot tell: keep the D583 behaviour */
+    }
+    float R[4][4];
+    gfx_decode_mtx_words(rw, R);
+    return !memcmp(R, s_interp_proj_raw, sizeof(R));
+}
+
 static void gfx_interp_scissor(XYWidthHeight* sc) {
+    s_interp_sc_hidden = false;
     /* D578 portal replay (port/src/interpportal.c): in an in-between pass, a room's
      * scissor is recomputed by re-running bg.c's portal traversal for the
      * interpolated camera. Falls through to the matrix correction below when the
@@ -5396,6 +5419,11 @@ static void gfx_interp_scissor(XYWidthHeight* sc) {
             const int ps = interpPortalScissor(s_interp_seg14, (float)r0.x, (float)r0.y - (float)r0.height,
                                                (float)r0.x + (float)r0.width, (float)r0.y, 1, &pl, &pt, &pr, &pb);
             if (ps == 2 && s_interp_rooms_prev_valid &&
+                !std::binary_search(s_interp_rooms_prev.begin(), s_interp_rooms_prev.end(), (uintptr_t)s_interp_seg14) &&
+                !GE_ENVFLAG("GE_INTERPHIDE_ALL") && !gfx_interp_room_proj_loaded()) {
+                return;   /* D1199: props / gun under the room's scissor: the game's box */
+            }
+            if (ps == 2 && s_interp_rooms_prev_valid &&
                 !std::binary_search(s_interp_rooms_prev.begin(), s_interp_rooms_prev.end(), (uintptr_t)s_interp_seg14)) {
                 /* D583: a room that entered the drawn set this frame and that this
                  * pass's (earlier) camera does not see: draw nothing, so it appears
@@ -5404,6 +5432,7 @@ static void gfx_interp_scissor(XYWidthHeight* sc) {
                  * guard towers flickered as they came into view). */
                 sc->width = 0;
                 sc->height = 0;
+                s_interp_sc_hidden = true;
                 s_interp_hid_entering++;
                 if (s_interp_hid_n < (int)(sizeof(s_interp_hid_ids) / sizeof(s_interp_hid_ids[0]))) {
                     s_interp_hid_ids[s_interp_hid_n++] = s_interp_seg14;

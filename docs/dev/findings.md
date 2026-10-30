@@ -1107,6 +1107,7 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D1196 | **replays had to run in real time to reach a late moment; `GE_REPLAYSPEED=<x>,<frame>` fast-forwards the game clock and the pacemaker together** | **DONE 2026-10-29** (port-only, `libultra.c`, inert unless set): Cradle replay x4 to frame 5800 then 1x, 54 s for ~127 s of play |
 | D1197 | **the D1188 display lock dropped on single late raster reads and flipped at its 150 us threshold: the present grid switched lattice <-> free every ~2 s at 120 Hz** | **FIXED 2026-10-29** (port-only): keep the lock unless 3 off-lattice samples in a row (no pause), unlock over 250 us; lock changes 28 -> 5 in a 40 s replay; maintainer by-eye owed |
 | D1198 | **Bond's viewmodel and Trevelyan flickered at 120 Hz: D955's 35 deg joint gate sent whole animated models exact inside blended presents** | **FIXED 2026-10-29** (port-only, `gfx_pc.cpp`): gate at 90 deg (`GE_INTERPOBJ_COS`, default 0.0); nlerp is exact at alpha 0.5; maintainer by-eye owed |
+| D1199 | **Trevelyan and Bond's gun blinked for one present at 120 Hz: the D583 entering-room hide (0x0 scissor) also hid the props and gun drawn under that room's scissor** | **FIXED 2026-10-29** (port-only, `gfx_pc.cpp`): hide only under the room projection, re-check at the next projection load; `GE_INTERPHIDE_ALL=1` = old behaviour; maintainer by eye: no flicker |
 Phase 2 replaced the Phase-1 demo loop with the real `mainproc()` on real OS
 threads, compiled GE's real `src/sched.c`, and brought in PD's fast3d software
 RSP (`port/fast3d/`). The boot path now runs: ROM map → DRAM reserve → video
@@ -30190,3 +30191,20 @@ default 0.0; 0.82 restores the old gate). `gfx_obj_blended` already restores eac
 at the 120 Hz in-between alpha 0.5 is the exact half-angle for any turn under 180 deg; the step (120 units) and
 scale gates are unchanged, so teleports still go exact. **Verified:** builds, ntsc/pal/jpn `-fsyntax-only` clean.
 Replays are not used to verify it (Cradle replays drift too fast). **Owed:** maintainer by eye at 120 Hz.
+
+## D1199: Trevelyan and Bond's gun blinked for one present at 120 Hz -- the D583 entering-room hide (0x0 scissor) also hid the props and the gun drawn under that room's scissor -- FIXED 2026-10-29 (port-only)
+
+**Report (maintainer, Cradle, 120 Hz, after D1198):** "flickering on models seems to happen still" -- Trevelyan's model
+and the Bond viewmodel. **Log:** D1198 worked on its own counter (gate rejects 1075 -> 0-2 per 10 s) but the flicker
+stayed; `D583 entering rooms hidden in in-between passes` read up to 18 per 10 s. **Cause:** D583 sets a room's
+scissor to 0x0 on an in-between pass when the room entered the drawn set this frame and the replay at the blended
+camera does not reach it (so the room is not drawn clipped at the wrong place). bg.c draws the props standing in each
+room (`chrpropsRenderPass`) right after the room, under the SAME scissor and only a projection load later (plain
+perspective), and the first-person gun (`gunRenderFirstPersonGunModels`, no scissor of its own) inherits the last
+room's scissor -- so a chr in an entering room, or the gun after one, vanished for that present. The gun is not in the
+D955 object set at all, which is what ruled the object blend out. **Fix (`port/fast3d/gfx_pc.cpp`):** the box is
+hidden only while the frame's room projection (`interpPortalCamMatrices` R, compared with the raw loaded projection)
+is loaded; after a hide, the next projection load re-applies the scissor, so props and the gun get the game's own box.
+`GE_INTERPHIDE_ALL=1` restores hide-everything. **Verified:** ntsc build, ntsc/pal/jpn `-fsyntax-only` clean;
+maintainer by eye in Cradle at 120 Hz: "didnt seem to have the flickering this time" (hides still logged: the room
+part still runs).
