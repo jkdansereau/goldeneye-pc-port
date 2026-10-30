@@ -409,6 +409,7 @@ struct TickTexTimer {   /* D583 SLOW line: time inside import_texture (all exits
  * D1122 widened (whole-view) decal scissor. Definition lives with the D1122 probe.
  * Inert unless a widened scissor is currently applied. */
 static void gfx_qol_note_flush(void);
+static void gfx_texrect_census(int tn);   /* D1204, defined with s_in_texrect */
 
 /* D1202: Game.QoLXluSort (off by default, forced off by the Original N64
  * preset). A room's translucent geometry (bg.c bgRenderRoomSecondary: Cradle's
@@ -1753,6 +1754,7 @@ static void import_texture(int i, int tile, bool importReplacement) {
     int texpack_w = 0, texpack_h = 0, texpack_opaque = 0, texpack_tn = -1;
     {
         const int tn = texpackCurrentTexNum();   /* set by texpackBeginImport above */
+        gfx_texrect_census(tn);   /* D1204 */
         uint32_t src_tag = 0;
         if (tn >= 0 && texpackLookup(tn, &src_tag)) {
             texpack_tn = tn;
@@ -4585,6 +4587,28 @@ static void gfx_sp_modify_vertex(uint16_t vtx_idx, uint8_t where, uint32_t val) 
 
 /* Intro blood (M-201): set while a texture rectangle is being drawn. */
 static bool s_in_texrect = false;
+
+/* D1204: GE_TEXRECT_CENSUS=1 logs each texture number the first time it is
+ * imported for a 2D texture rectangle (HUD, ammo icons, menus): the list
+ * gehd_build.py --fill-nearest takes, so 2D art in the HD fill layer keeps its
+ * pixels instead of the upscale model's look. */
+static void gfx_texrect_census(int tn) {
+    static int on = -1;
+    static std::vector<bool> seen;
+    if (on < 0) {
+        on = GE_ENVFLAG("GE_TEXRECT_CENSUS") ? 1 : 0;
+    }
+    if (!on || !s_in_texrect || tn < 0) {
+        return;
+    }
+    if ((size_t)tn >= seen.size()) {
+        seen.resize((size_t)tn + 1, false);
+    }
+    if (!seen[(size_t)tn]) {
+        seen[(size_t)tn] = true;
+        sysLogPrintf(LOG_INFO, "D1204 texrect texnum %d", tn);
+    }
+}
 
 static inline int gfx_lod_tile_offset(const int i) {
     /* Intro blood (M-201): a texture rectangle outside 2-cycle mode samples

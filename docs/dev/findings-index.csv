@@ -698,6 +698,7 @@ D1200,FIXED,Black notches in the 16:9 top corners on fast turns:,"FIXED 2026-10-
 D1201,PARTIAL,Cradle turret explosions dropped under heavy fire:,"LANDED 2026-10-29 (QoL, off by default; explosion.h/initexplosioncasing.c/explosion.c fenced, faithful path byte-identical); maintainer by-eye owed"
 D1202,PARTIAL,Cradle's overlapping translucent railings sort wrongly:,"LANDED 2026-10-29 (QoL, port renderer only:"
 D1203,PARTIAL,Texture-pack fingerprint keying run-verified:,"PARTIAL 2026-10-29 (gfx_pc.cpp, texpack.c; counters + GE_TEXFP_TRACE); CI palette half open"
+D1204,OPEN,"Own HD coverage, route (a):","BUILT 2026-10-29; Dam load clean, worst first-use decode frame 1049 ms; maintainer by-eye owed"
 D607,OPEN,Address model unified into one header:,DONE 2026-10-07 (macos branch; Windows identity gate:
 D608,FIXED,D34 ANIM_DATA_x re-basing guard in assets/animationtable_data.h was __x86_64__-only:,"FIXED 2026-10-07 (macos branch; mechanical guard widening, arm64 link clean)"
 D609,FIXED,macOS arm64 SIGKILL at exec:,"FIXED 2026-10-07 (macos branch; probe-confirmed; arm64 keeps the 4 GiB pagezero, floor 11.0)"

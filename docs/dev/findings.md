@@ -1112,6 +1112,7 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D1201 | **Cradle turret explosions dropped under heavy fire: the original 6-slot explosion pool (D486), now an opt-in `Game.QoLExplosionLimit` (24 explosion / 40 smoke slots, clean slot reuse)** | **LANDED 2026-10-29** (QoL, off by default; `explosion.h`/`initexplosioncasing.c`/`explosion.c` fenced, faithful path byte-identical); maintainer by-eye owed |
 | D1202 | **Cradle's overlapping translucent railings sort wrongly: room secondary-DL triangles draw in level-data order without depth writes; opt-in `Game.QoLXluSort` sorts them far to near per batch** | **LANDED 2026-10-29** (QoL, port renderer only: `gfx_pc.cpp`, `qolxlusort.c`); counters verified on Cradle; maintainer by-eye owed |
 | D1203 | **Texture-pack fingerprint keying run-verified: font 14/14; non-CI 22 -> 40/51 on Dam by re-applying the alt-row swap the port skips (D159); CI texel CRC matches but palette CRC not reproduced** | **PARTIAL 2026-10-29** (`gfx_pc.cpp`, `texpack.c`; counters + `GE_TEXFP_TRACE`); CI palette half open |
+| D1204 | **Own HD coverage, route (a): `gehd_build.py --fill` puts the 2026-10-11 upscale bake under the community pack (community wins; HUD numbers nearest via `GE_TEXRECT_CENSUS`); kit pack covers all 2697 numbers** | **BUILT 2026-10-29**; Dam load clean, worst first-use decode frame 1049 ms; maintainer by-eye owed |
 Phase 2 replaced the Phase-1 demo loop with the real `mainproc()` on real OS
 threads, compiled GE's real `src/sched.c`, and brought in PD's fast3d software
 RSP (`port/fast3d/`). The boot path now runs: ROM map → DRAM reserve → video
@@ -30330,3 +30331,27 @@ and two CRCs per CI cache miss there.
 **Verified:** ntsc/pal/jpn syntax on both files; clean builds; runs above (`-level_33`, file select); Bunker 60 s
 defaults rc 0 with no D1203 line. **Owed (maintainer, by eye):** HD font in menus/HUD with a pack built with
 `gehd_build.py --fp` (decision: whether to ship fp keying as the default pack layout).
+
+## D1204: own HD coverage, route (a) -- the upscale fill layer under the community pack (`gehd_build.py --fill`) -- BUILT 2026-10-29, by-eye owed
+
+**Decision (maintainer 2026-10-29):** route (a), offline upscale (ROADMAP *HD coverage for textures the community
+pack does not cover*): fill only the texture numbers the community pack has no art for, community art always wins,
+HUD 2D art nearest-neighbour; route (b) (in-game xBRZ-style filter) not now (GE's textures are small photographic art;
+upload cost on the Deck). **Already there:** `tools_pc/texpack/upscale.py` (in `HEAD`; `feat/upscale-poc` fully
+merged) and a full bake from 2026-10-11 with the maintainer's model picks (`4xTextures_GTAV_rgt-s` + `4x-Skyrim-Alpha`,
+`--tta`; 2697 textures, 1367 s, local `<repos>/ge-upscale/work/pack-full-gtav-tta`), so no re-bake.
+
+**Built:** `gehd_build.py --fill DIR [--fill-nearest LIST --fill-vanilla DIR]` (copies `<texnum>.png` as flat
+`<NNNN>.png` for every texnum without a community flat image; listed numbers as a 4x nearest copy of the original;
+never replaces community art). `GE_TEXRECT_CENSUS=1` (`gfx_pc.cpp` `gfx_texrect_census`) logs each texture number
+first imported for a 2D texture rectangle: a Bunker 1 replay plus a cold menu boot found only **2231, 2232**, so most
+HUD/menu art is not texture-table art and the fill cannot touch it either way. Authoring guide section added.
+
+**Measured:** kit pack (`dist/playtest-fix1/mods/gehd/`, gitignored): 470 community + 208 font glyphs (`fp/`) + 2227
+fill (1 nearest) = all 2697 numbers. Dam `-level_33` headless with `TexturePack = gehd`: loads (`2697 replacements,
+188 fingerprint keys`), font lookups 23/23, no texpack warnings, rc 0; **146 first-use decodes, 2.1 s total, worst
+frame 1049 ms, 404 MiB resident** -- a level-start hitch to judge by eye; the known remedy is Dab's off-render-thread
+decode (`CLAUDE-notes/texture-packs.md`, "Replacement textures are decoded off the render thread").
+**Owed (maintainer, by eye):** the kit pack on 3 levels (e.g. Dam, Facility, Statue -- Statue/Aztec had the lowest
+community coverage, 22 %): fill art vs originals, seams on tiling textures, alpha edges, the level-start hitch.
+**Distribution stays as decided 2026-10-11:** the repo ships tooling only; any prebuilt pack is hosted separately.
