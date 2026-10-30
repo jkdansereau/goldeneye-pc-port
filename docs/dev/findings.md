@@ -1106,6 +1106,7 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D1195 | **the watch flickered while raising at 120 fps with 16:9 native widescreen: the D578 room replay painted the world over the sides on every in-between present** | **FIXED 2026-10-29** (port-only, `interpportal.c`): no box replacement while `watch_animation_state != 0`; A-B-A capture 0 in 2 clean runs; maintainer "looks fixed" |
 | D1196 | **replays had to run in real time to reach a late moment; `GE_REPLAYSPEED=<x>,<frame>` fast-forwards the game clock and the pacemaker together** | **DONE 2026-10-29** (port-only, `libultra.c`, inert unless set): Cradle replay x4 to frame 5800 then 1x, 54 s for ~127 s of play |
 | D1197 | **the D1188 display lock dropped on single late raster reads and flipped at its 150 us threshold: the present grid switched lattice <-> free every ~2 s at 120 Hz** | **FIXED 2026-10-29** (port-only): keep the lock unless 3 off-lattice samples in a row (no pause), unlock over 250 us; lock changes 28 -> 5 in a 40 s replay; maintainer by-eye owed |
+| D1198 | **Bond's viewmodel and Trevelyan flickered at 120 Hz: D955's 35 deg joint gate sent whole animated models exact inside blended presents** | **FIXED 2026-10-29** (port-only, `gfx_pc.cpp`): gate at 90 deg (`GE_INTERPOBJ_COS`, default 0.0); nlerp is exact at alpha 0.5; maintainer by-eye owed |
 Phase 2 replaced the Phase-1 demo loop with the real `mainproc()` on real OS
 threads, compiled GE's real `src/sched.c`, and brought in PD's fast3d software
 RSP (`port/fast3d/`). The boot path now runs: ROM map → DRAM reserve → video
@@ -30176,3 +30177,16 @@ wobbled by 1 us and logged as "nominal <-> locked" mode flips (198 lines in the 
 > 1 us are logged now. **Measured (same 40 s Bunker 1 replay, 120 fps, old vs new):** lock changes 28 -> 5.
 **Not proven:** that this is the maintainer's model flicker (F11 bursts capture the 12 presents AFTER the key, so a
 one-present flicker is over before they start). **Owed:** maintainer by eye at 120 Hz.
+
+## D1198: Bond's viewmodel and Trevelyan flickered at 120 Hz -- the D955 joint gate (~35 deg per tick) sent whole animated models exact inside blended presents (2026-10-29, port-only)
+
+**Report (maintainer, Cradle, 120 Hz):** "bonds viewmodel or trevelyan can flicker". **Log (the maintainer's
+session):** D955 windows during the Trevelyan fight read `1075 gate rejects`, `732 exact` groups per 10 s (calm
+play: 0-23). **Cause:** `gfx_obj_plausible` (`port/fast3d/gfx_pc.cpp`) failed any joint whose basis rotated more
+than ~35 deg in a tick (dot >= 0.82), and one failing joint makes the whole instance group exact -- on an in-between
+present the model is drawn at its current pose while the world around it is blended: a one-present jump, every few
+ticks, on exactly the fast animators (rolls, recoil/reload). **Fix:** the angle gate is 90 deg (`GE_INTERPOBJ_COS`,
+default 0.0; 0.82 restores the old gate). `gfx_obj_blended` already restores each basis row's length (nlerp), which
+at the 120 Hz in-between alpha 0.5 is the exact half-angle for any turn under 180 deg; the step (120 units) and
+scale gates are unchanged, so teleports still go exact. **Verified:** builds, ntsc/pal/jpn `-fsyntax-only` clean.
+Replays are not used to verify it (Cradle replays drift too fast). **Owed:** maintainer by eye at 120 Hz.

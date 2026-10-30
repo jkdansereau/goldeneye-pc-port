@@ -3316,7 +3316,13 @@ static bool gfx_obj_plausible(const float a[4][4], const float b[4][4], float* s
             return false;
         }
         const float r = sqrtf(la / lb);
-        if (!(r >= 0.8f && r <= 1.25f && d / sqrtf(la * lb) >= 0.82f)) {   /* ~35 deg, scale jump */
+        /* D1198: was >= 0.82 (~35 deg): fast animation (Trevelyan's rolls, the
+         * gun's recoil/reload) failed it every few ticks and the whole model went
+         * exact inside a blended present -- a one-present jump against the world
+         * (1075 rejects in a Cradle fight). gfx_obj_blended restores each basis
+         * row's length (nlerp), which at the 120 Hz in-between alpha 0.5 is the
+         * exact half-angle for any turn under 180 deg; 90 deg keeps a margin. */
+        if (!(r >= 0.8f && r <= 1.25f && d / sqrtf(la * lb) >= GE_ENVF("GE_INTERPOBJ_COS", 0.0f))) {   /* 90 deg, scale jump */
             return false;
         }
     }
