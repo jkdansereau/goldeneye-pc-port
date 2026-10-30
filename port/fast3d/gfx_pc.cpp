@@ -410,8 +410,80 @@ struct TickTexTimer {   /* D583 SLOW line: time inside import_texture (all exits
  * Inert unless a widened scissor is currently applied. */
 static void gfx_qol_note_flush(void);
 
+/* D1202: Game.QoLXluSort (off by default, forced off by the Original N64
+ * preset). A room's translucent geometry (bg.c bgRenderRoomSecondary: Cradle's
+ * catwalk half-walls, grates, glass) is drawn in level-data order without
+ * depth writes, so where two of its triangles overlap the later one wins even
+ * when it is farther away; the N64 and 1964 do the same. With the option on, a
+ * batch of such triangles is drawn far to near (mean clip w). A batch is one
+ * material: different textures keep the game's order between them. Only that
+ * display list qualifies (port/src/qolxlusort.c); shadows, explosions and props
+ * are translucent too but never drawn through it (D1124). */
+extern "C" s32 portQoLXluSort;
+extern "C" uint32_t qolRoomSecondaryDl(uint32_t seg14);
+extern "C" u32 videoGetFrameCount(void);   /* port/src/video.c */
+static int s_qol_room_xlu_depth = 0;   /* > 0 inside the current room's secondary DL */
+static bool s_qol_batch_sort = false;   /* the buffered batch qualifies */
+static uint32_t s_qol_sec_seg14 = 0;   /* the vertex segment s_qol_sec_dl was looked up for */
+static uint32_t s_qol_sec_dl = 0;   /* its secondary DL, as the raw G_DL word */
+static unsigned s_qol_cnt_dls = 0, s_qol_cnt_batches = 0, s_qol_cnt_tris = 0, s_qol_cnt_moved = 0;
+static unsigned s_qol_cnt_lookups = 0, s_qol_cnt_found = 0;
+static unsigned s_qol_log_bucket = 0;
+
+/* D1202 session-log line, every 600 frames while the option is on: room
+ * lookups (vertex-segment changes) / rooms with translucent geometry / their
+ * DLs drawn / batches sorted (triangles, triangles that changed place). */
+static void gfx_qol_xlu_log(void) {
+    if (!portQoLXluSort) {
+        return;
+    }
+    const unsigned bucket = (unsigned)videoGetFrameCount() / 600;
+    if (bucket == s_qol_log_bucket) {
+        return;
+    }
+    s_qol_log_bucket = bucket;
+    sysLogPrintf(LOG_INFO, "D1202 QoLXluSort: %u lookups, %u with xlu geometry, %u room xlu DLs, %u batches sorted (%u tris, %u moved)",
+                 s_qol_cnt_lookups, s_qol_cnt_found, s_qol_cnt_dls, s_qol_cnt_batches, s_qol_cnt_tris, s_qol_cnt_moved);
+    s_qol_cnt_lookups = s_qol_cnt_found = s_qol_cnt_dls = s_qol_cnt_batches = s_qol_cnt_tris = s_qol_cnt_moved = 0;
+}
+
+static void gfx_qol_sort_batch(void) {
+    const size_t ntris = buf_vbo_num_tris;
+    const size_t tri_floats = buf_vbo_len / ntris;
+    const size_t vtx_floats = tri_floats / 3;   /* x, y, z, w first */
+    static std::vector<std::pair<float, uint32_t>> keys;
+    static std::vector<float> tmp;
+    keys.resize(ntris);
+    for (size_t t = 0; t < ntris; t++) {
+        const float* v = &buf_vbo[t * tri_floats];
+        keys[t].first = v[3] + v[vtx_floats + 3] + v[2 * vtx_floats + 3];
+        keys[t].second = (uint32_t)t;
+    }
+    /* far (large w) first; stable so equal depths keep the game's order */
+    std::stable_sort(keys.begin(), keys.end(),
+                     [](const std::pair<float, uint32_t>& a, const std::pair<float, uint32_t>& b) { return a.first > b.first; });
+    unsigned moved = 0;
+    for (size_t t = 0; t < ntris; t++) {
+        moved += keys[t].second != t;
+    }
+    s_qol_cnt_batches++;
+    s_qol_cnt_tris += (unsigned)ntris;
+    if (moved == 0) {
+        return;
+    }
+    s_qol_cnt_moved += moved;
+    tmp.assign(buf_vbo, buf_vbo + buf_vbo_len);
+    for (size_t t = 0; t < ntris; t++) {
+        memcpy(&buf_vbo[t * tri_floats], &tmp[keys[t].second * tri_floats], tri_floats * sizeof(float));
+    }
+}
+
 static void gfx_flush(void) {
     if (buf_vbo_len > 0) {
+        if (s_qol_batch_sort && buf_vbo_num_tris > 1) {
+            gfx_qol_sort_batch();
+        }
+        s_qol_batch_sort = false;
         gfx_qol_note_flush();
         s_perf_batches++;
         s_perf_tris += buf_vbo_num_tris;
@@ -4577,6 +4649,7 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
     uint64_t cc_options = 0;
     bool use_alpha =
         (rdp.other_mode_l & (3 << 20)) == (G_BL_CLR_MEM << 20) && (rdp.other_mode_l & (3 << 16)) == (G_BL_1MA << 16);
+    const bool use_alpha_blend = use_alpha;   /* D1202: the blender's own answer, before the CVG_X_ALPHA promotion */
     const bool use_fog = ((rdp.other_mode_l >> 30) == G_BL_CLR_FOG) || ((rdp.other_mode_l >> 26) == G_BL_A_FOG);
     /* D266: G_AC_DECAL (alphacompare == 2) never discards, so it must not
      * take the texedge path at all; NONE/THRESHOLD/DITHER are distinguished
@@ -5069,6 +5142,12 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
     const int n_emit_verts = n_out_tris * 3;
     if (buf_vbo_num_tris + n_out_tris > MAX_BUFFERED) {
         gfx_flush(); // buf_vbo holds MAX_BUFFERED triangles; make room for 1-2
+    }
+    /* D1202: blended, depth-tested, no depth write, inside a room's secondary
+     * DL. The state is the batch's (any change above flushed), and the DL
+     * entry/exit flush, so the whole batch agrees. */
+    if (s_qol_room_xlu_depth > 0 && !is_rect && use_alpha_blend && depth_compare && !depth_update) {
+        s_qol_batch_sort = true;
     }
     for (int i = 0; i < n_emit_verts; i++) {
         struct LoadedVertex* vi = emit_v[i];
@@ -6811,8 +6890,28 @@ static void gfx_run_dl(Gfx* cmd) {
                     // Push return address
                     Gfx* subGFX = (Gfx*)seg_addr(cmd->words.w1);
 
+                    /* D1202: the current room's secondary (translucent) DL */
+                    bool qol_room_xlu = false;
+                    if (portQoLXluSort && subGFX != nullptr && s_interp_seg14 != 0 && !g_overlay_window_space) {
+                        if (s_qol_sec_seg14 != s_interp_seg14) {
+                            s_qol_sec_seg14 = s_interp_seg14;
+                            s_qol_sec_dl = qolRoomSecondaryDl(s_interp_seg14);
+                            s_qol_cnt_lookups++;
+                            s_qol_cnt_found += s_qol_sec_dl != 0;
+                        }
+                        qol_room_xlu = s_qol_sec_dl != 0 && (uint32_t)cmd->words.w1 == s_qol_sec_dl;
+                    }
+                    if (qol_room_xlu) {
+                        gfx_flush();
+                        s_qol_room_xlu_depth++;
+                        s_qol_cnt_dls++;
+                    }
                     if (subGFX != nullptr) {
                         gfx_run_dl(subGFX);
+                    }
+                    if (qol_room_xlu) {
+                        gfx_flush();
+                        s_qol_room_xlu_depth--;
                     }
                 } else {
                     cmd = (Gfx*)seg_addr(cmd->words.w1);
@@ -7407,6 +7506,9 @@ static void gfx_frame_body(Gfx* commands, bool emit_overlay, Gfx** overlay_io, u
     rendering_state.scissor = {};
     interpPortalPassBegin(commands);   /* D578: select the frame snapshot, drop the cached replay */
     s_interp_seg14 = 0;
+    s_qol_sec_seg14 = 0;   /* D1202: rooms load and unload between passes */
+    s_qol_room_xlu_depth = 0;
+    gfx_qol_xlu_log();
     *perf_tpre = perf_t0 ? gfx_perf_now_ns() : 0;
     gfx_run_dl(commands);
     {

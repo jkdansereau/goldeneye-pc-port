@@ -1109,6 +1109,8 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D1198 | **Bond's viewmodel and Trevelyan flickered at 120 Hz: D955's 35 deg joint gate sent whole animated models exact inside blended presents** | **FIXED 2026-10-29** (port-only, `gfx_pc.cpp`): gate at 90 deg (`GE_INTERPOBJ_COS`, default 0.0); nlerp is exact at alpha 0.5; maintainer by-eye owed |
 | D1199 | **Trevelyan and Bond's gun blinked for one present at 120 Hz: the D583 entering-room hide (0x0 scissor) also hid the props and gun drawn under that room's scissor** | **FIXED 2026-10-29** (port-only, `gfx_pc.cpp`): hide only under the room projection, re-check at the next projection load; `GE_INTERPHIDE_ALL=1` = old behaviour; maintainer by eye: no flicker |
 | D1200 | **Black notches in the 16:9 top corners on fast turns: direct level boots left current_menu at MENU_INVALID, so the D579 side clear blacked the canvas sides every frame** | **FIXED 2026-10-29** (port-only, `gfx_pc.cpp`, `gfx_opengl.cpp`, `interpportal.c`): -1 counts as in-stage; one-time sky-colour side fill on stage entry; maintainer by eye: gone |
+| D1201 | **Cradle turret explosions dropped under heavy fire: the original 6-slot explosion pool (D486), now an opt-in `Game.QoLExplosionLimit` (24 explosion / 40 smoke slots, clean slot reuse)** | **LANDED 2026-10-29** (QoL, off by default; `explosion.h`/`initexplosioncasing.c`/`explosion.c` fenced, faithful path byte-identical); maintainer by-eye owed |
+| D1202 | **Cradle's overlapping translucent railings sort wrongly: room secondary-DL triangles draw in level-data order without depth writes; opt-in `Game.QoLXluSort` sorts them far to near per batch** | **LANDED 2026-10-29** (QoL, port renderer only: `gfx_pc.cpp`, `qolxlusort.c`); counters verified on Cradle; maintainer by-eye owed |
 Phase 2 replaced the Phase-1 demo loop with the real `mainproc()` on real OS
 threads, compiled GE's real `src/sched.c`, and brought in PD's fast3d software
 RSP (`port/fast3d/`). The boot path now runs: ROM map → DRAM reserve → video
@@ -30228,3 +30230,62 @@ first frame the sides are filled once with the level's sky colour (`portSkyRGB`,
 `gfx_opengl_set_region_clear_color`, default black, `port/fast3d/gfx_opengl.cpp`). **Verified:** ntsc build,
 ntsc/pal/jpn `-fsyntax-only` clean; maintainer by eye (Cradle, 16:9, 120 Hz, the fast-turn repro): "glitch isnt
 happening now". A first attempt with only the stage-entry fill did not fix it (the per-frame clear was the cause).
+
+## D1201: Cradle turret explosions "sometimes don't happen" -- the original 6-slot explosion pool, now an opt-in `Game.QoLExplosionLimit` -- LANDED 2026-10-29 (QoL, off by default)
+
+**Report:** ROADMAP known issue "Cradle's turret explosions may draw wrongly" (Deck pass 2026-10-10). Maintainer
+2026-10-29: "explosions sometimes dont happen for turrents and other things when there's a lot going on, they get
+dropped?", and on 1964 "definitely" -- a QoL item, not a port bug. **Cause (already measured in D486):**
+`explosionCreate` takes a free slot in `g_ExplosionBuffer[EXPLOSION_BUFFER_LEN = 6]` or silently does nothing (no
+visual, sound or damage); nothing evicts a slot, and the player's own bullet-impact puffs (46 ticks each) keep the
+pool full in a firefight. `explosionCreateSmoke` does the same with the 20-slot smoke pool (a literal `20` in its
+loop). D486 (b) also stands: parts are freed only when an explosion is drawn, so a slot reused after an explosion that
+was partly off screen inherits up to 39 stale parts.
+
+**Change (Rule-2 standing grant: fenced, completes a ROADMAP item, faithful path byte-identical; the D413
+capacity-exception shape):** `src/game/explosion.h` under `PORT` makes `EXPLOSION_BUFFER_LEN` / `SMOKE_BUFFER_LEN`
+read `g_ExplosionBufferLen` / `g_SmokeBufferLen`, which `alloc_explosion_smoke_casing_scorch_impact_buffers`
+(`initexplosioncasing.c`) sets at stage load *before* allocating: 6 / 20 with the key off (same allocation size from
+`MEMPOOL_STAGE`, same loops), 24 / 40 with it on (~25 KB more of the ~4 MB D95 stage headroom; the 600-prop pool
+covers the extra explosion/smoke props). The lengths stay fixed for the stage, so `cleanupExplosions` and every loop
+walk what was allocated; a toggle applies from the next stage. `explosionCreateSmoke`'s literal `20` reads the macro
+under `PORT`. With the key on, `explosionCreate` also zeroes `parts[1..39].frame` on the slot it takes (D486 (b)).
+Registration per the D629 convention: `port/src/video.c` (`portQoLExplosionLimit`, ini key, `kVideoPresets` 0/0),
+F10 row "Raise explosion limit", reset-defaults row, tip, `docs/user-guide.md`.
+
+**Verified:** ntsc/pal/jpn `-fsyntax-only` on every touched file; clean NTSC build; Cradle `-level_41` 900 frames with
+the key on, rc 0, key round-trips through the ini; Bunker `-level_09` 60 s with defaults, rc 0, `GE_PRESETPROBE: PASS`.
+**Owed (maintainer, by eye):** a turret fight on Cradle (or Aztec) with the key on, firing continuously: turret and
+grenade explosions should all appear; with it off, as before (and as 1964).
+
+## D1202: Cradle's overlapping translucent railings sort wrongly -- room translucent geometry is drawn in level-data order without depth writes; opt-in `Game.QoLXluSort` draws it far to near -- LANDED 2026-10-29 (QoL, port renderer only)
+
+**Report:** the third item of the maintainer's QoL ask (ROADMAP *Opt-in fixes for original-game rendering bugs*):
+"overlapping 2D transparent textures on Cradle sorting wrongly (also in the original)"; 2026-10-29: the railings /
+grates, same on 1964. Dropped from D1120's wave-1 decomposition and never started until now (2026-10-29 audit).
+**Cause (code):** `bgLevelRender`'s translucent pass (`bg.c` ~756-800) walks rooms far to near by portal depth and,
+per room, calls `bgRenderRoomSecondary`, which sets `SPSEGMENT_BG_VTX` to the room's vertices and calls
+`ptr_secondary_expanded_mapping_info` (`bg.c` ~3170). Its triangles (Cradle's two-faced catwalk half-walls, D584;
+grates; glass) are `RM_AA_ZB_XLU_SURF`-class: depth compare, **no `Z_UPD`** (D1124 measured `0x49d8`). So between
+them, draw order alone decides overlap, and the level data's order is fixed: from one side a farther railing draws
+over a nearer one. The renderer applies `Z_UPD` as the game asks (`gfx_pc.cpp` depth mode), so this is faithful.
+
+**Change (port only, no `src/game` edit):** with `Game.QoLXluSort = 1`, `gfx_run_dl`'s `G_DL` case recognises the
+current room's secondary DL: `port/src/qolxlusort.c` maps the vertex segment (`s_interp_seg14`, the
+`OS_K0_TO_PHYSICAL(vertices)` interpportal already keys rooms by) to that room's secondary DL word, compared **raw**
+against `cmd->words.w1` (the first try compared the `seg_addr` host pointer with the struct's pointer: 20k rooms
+found, 0 matches). The DL is flushed on entry and exit. Inside it, a triangle that is blended by the blender
+(`CLR_MEM * 1MA`, before the `CVG_X_ALPHA` promotion), depth-compared and not depth-writing marks its batch, and
+`gfx_flush` stable-sorts a marked batch's triangles by mean clip `w`, far first. **Discriminator (the D1124 lesson):**
+the DL, not the render mode: shadows, explosions, smoke, glass props and the gun are translucent too but drawn by the
+prop passes, never through a room's secondary DL. **Limits:** a batch is one material, so overlaps between different
+textures keep the game's order; per-triangle painter's order can still be wrong for intersecting or very long
+triangles; room-to-room order is still the game's portal depth. Off: the `G_DL` hook is one int test, nothing else runs.
+
+**Verified:** ntsc/pal/jpn syntax; clean NTSC build; Cradle `-level_41` with the key on, session-log counter per 600
+frames: `23371 lookups, 20074 with xlu geometry, 10037 room xlu DLs, 21159 batches sorted (262265 tris, 236389
+moved)` (~17 room DLs and ~440 triangles a frame; most change place, so the authored order is far from depth order
+there); Bunker 60 s defaults: no D1202 line (inert), `GE_PRESETPROBE: PASS`. **Owed (maintainer, by eye):** Cradle
+catwalks with the key on vs off -- the railings should overlap nearest-on-top; and check nothing that layers
+translucent sheets in one room (glass + glow) changed for the worse. If a coplanar layer flips, the fix is a depth
+tolerance before reordering, not a different discriminator.

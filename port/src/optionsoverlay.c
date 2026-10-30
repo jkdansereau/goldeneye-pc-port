@@ -452,6 +452,9 @@ static struct Row rows[] = {
     { .key="Game.BodiesStay", .label="Bodies stay", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },
     { .key="Game.EndlessDeathCam", .label="Endless death camera", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },
     { .key="Game.CutContent", .label="MP cut content", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },   /* D979; D1183: + the full roster */
+    /* D1201: opt-in fixes for original-game limits (Game.QoL*). */
+    { .key="Game.QoLExplosionLimit", .label="Raise explosion limit", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },
+    { .key="Game.QoLXluSort", .label="Sort see-through walls", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },
     /* D1185: the convenience rows (skip intro, mod, all unlocked, mission timer)
      * sit in the same group as the opt-in gameplay toggles (maintainer 2026-10-28). */
     /* D216/Game.SkipIntro: D408 -- with it on, a failed/aborted
@@ -2548,6 +2551,8 @@ static const struct { const char *key; double def; } kResetDefaults[] = {
     { "Game.BodiesStay",    0 },   /* = 0 (D629) */
     { "Game.EndlessDeathCam", 0 }, /* = 0 (D629) */
     { "Game.CutContent", 0 },       /* = 0 (D979) */
+    { "Game.QoLExplosionLimit", 0 }, /* = 0 (D1201) */
+    { "Game.QoLXluSort", 0 },        /* = 0 (D1202) */
     { "Game.AllUnlocked", 0 },   /* = 0 -- D257's "default ON" note was stale */
     { "Game.HudScale",   100 },  /* = 100 (D226) */
     { "Game.ScreenShakeIntensity", 1 },   /* = portScreenShakeScale (1.0f), D181 */
@@ -4355,6 +4360,8 @@ static const struct { const char *key, *help; } kRowHelp[] = {
     { "Game.BodiesStay", "Bodies never fade away. May cost performance in long levels." },
     { "Game.EndlessDeathCam", "The death camera holds until you press a button." },
     { "Game.CutContent", "Restores the cut MP maps (Statue Park, Cradle) and the full MP character roster." },   /* D979, D1183 */
+    { "Game.QoLExplosionLimit", "Explosions are no longer skipped in heavy firefights. Applies from the next level." },   /* D1201 */
+    { "Game.QoLXluSort", "Nearer see-through railings and grates draw over farther ones, fixing the original's overlap order." },   /* D1202 */
     { "Mod.XblaHd", "Experimental: HD art from your own XBLA dump." },   /* D1161 */
     { "Mod.XblaChars", "Experimental; needs XBLA HD textures on." },   /* D1161 */
     { "Mod.XblaGuns", "Experimental HD weapons; needs XBLA HD textures on." },   /* D1161 */

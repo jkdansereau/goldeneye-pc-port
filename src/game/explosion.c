@@ -353,6 +353,21 @@ explosionCreate(PropRecord *arg0, struct coord3d *target_pos, StandTile *target_
             sp3C = ((RANDOMFRAC() * 0.5f) + 1.0f) * sp44->explosion_size;
             sp38 = RANDOMFRAC() * M_TAU_F;
 
+#ifdef PORT
+            /* D1201: Game.QoLExplosionLimit also starts a reused slot clean.
+             * Parts are freed only when the explosion is drawn
+             * (explosionRenderPropExplosion), so one that was off screen for
+             * part of its life leaves up to 39 live parts that the slot's
+             * next explosion inherits (D486 (b); the N64 does the same). */
+            {
+                extern s32 portQoLExplosionLimit;
+                if (portQoLExplosionLimit) {
+                    for (var_v0 = 1; var_v0 < EXPLOSION_PARTS_LEN; var_v0++) {
+                        sp40->parts[var_v0].frame = 0;
+                    }
+                }
+            }
+#endif
             sp40->parts[0].size = cosf(sp38) * sp3C;
             sp40->parts[0].rot = sinf(sp38) * sp3C;
             sp40->parts[0].frame = 1;
@@ -1267,7 +1282,11 @@ void explosionCreateSmoke(coord3d *pos, StandTile *stan, s16 smoke_type, u8 *roo
     smoke = NULL;
     player_count = getPlayerCount();
 
+#ifdef PORT
+    for (i = 0; i < SMOKE_BUFFER_LEN; i++)   /* D1201: 20 unless Game.QoLExplosionLimit */
+#else
     for (i = 0; i < 20; i++)
+#endif
     {
         if (g_SmokeBuffer[i].prop == NULL)
         {

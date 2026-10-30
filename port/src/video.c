@@ -156,6 +156,23 @@ s32 portExtendedMpRoster = 0;
  * folds the extended MP roster on (port/src/main.c). */
 s32 portCutContent = 0;
 
+/* D1201: Game.QoLExplosionLimit -- opt-in fix for an original-game limit.
+ * The game keeps 6 explosion slots (20 smoke) and silently skips any explosion
+ * created while they are full; the player's own bullet-impact puffs fill them
+ * in a firefight, so turret and grenade blasts go missing (D486, same on
+ * 1964). On: 24 / 40 slots and a reused slot starts without stale parts.
+ * Read at stage load (src/game/initexplosioncasing.c), so a change applies
+ * from the next stage. Off = original pool sizes and allocation. */
+s32 portQoLExplosionLimit = 0;
+
+/* D1202: Game.QoLXluSort -- opt-in fix for an original-game artefact. A room's
+ * translucent geometry (Cradle's catwalk half-walls, grates, glass) is drawn in
+ * level-data order without depth writes, so a farther pane can draw over a
+ * nearer one (same on 1964). On: the renderer draws each such batch far to near
+ * (port/fast3d/gfx_pc.cpp, port/src/qolxlusort.c). Port renderer only, no
+ * src/game change; off = the original order. */
+s32 portQoLXluSort = 0;
+
 
 /* v0.4.0 M2 (D373/D379): in-game crosshair on/off + tint
  * (gunfire.c gunDrawSight, #ifdef PORT). Default keeps the original
@@ -628,6 +645,8 @@ PD_CONSTRUCTOR static void videoConfigInit(void)
     configRegisterInt("Game.EndlessDeathCam", &portEndlessDeathCam, 0, 1);/* D629 */
     configRegisterInt("Game.BodiesStay", &portBodiesStay, 0, 1);          /* D629 */
     configRegisterInt("Game.ExtendedMpRoster", &portExtendedMpRoster, 0, 1); /* D629; legacy since D1183 (migrates to Game.CutContent, main.c) */
+    configRegisterInt("Game.QoLExplosionLimit", &portQoLExplosionLimit, 0, 1); /* D1201 */
+    configRegisterInt("Game.QoLXluSort", &portQoLXluSort, 0, 1);       /* D1202 */
     configRegisterInt("Game.CutContent", &portCutContent, 0, 1);            /* D979 */
     configRegisterInt("Game.AIWideView", &cfgAIWideView, 0, 1);   /* D468 */
     configRegisterInt("Video.CrosshairHide",  &portCrosshairHide, 0, 1);  /* v0.4.0 M2 (D373) */
@@ -898,6 +917,8 @@ static const struct { const char *key; double n64, port; } kVideoPresets[] = {
     { "Game.BodiesStay",             0,   0 },   /* D629 */
     { "Game.ExtendedMpRoster",       0,   0 },   /* D629 */
     { "Game.CutContent",             0,   0 },   /* D979: 0 in BOTH columns (D1126 shape) -- neither preset turns it on */
+    { "Game.QoLExplosionLimit",      0,   0 },   /* D1201: QoL opt-in, neither preset turns it on */
+    { "Game.QoLXluSort",             0,   0 },   /* D1202 */
     { "Video.CrosshairHide",         0,   0 },   /* D373 */
     { "Video.CrosshairPersistent",   0,   0 },   /* D436: aim mode only, as the N64 */
     { "Input.AimMode",               0,   0 },   /* N64 aim (D337) */

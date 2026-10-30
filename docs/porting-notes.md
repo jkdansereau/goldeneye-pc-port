@@ -3303,3 +3303,15 @@ a model-only flicker at high fps that the object-blend counters (D955 gate rejec
 model (the gun) that is not even in the object set. **Rule:** decide a room-scoped scissor change per draw class — key it
 on the loaded projection (room projection `field_10E0` vs the plain perspective) and re-apply the scissor at the next
 projection load, as D1199 does — not per scissor command.
+
+## D116 — to recognise a game display list in the renderer, compare the raw `G_DL` word, not the `seg_addr()` host pointer (D1202)
+
+**The class.** The game emits display-list and segment addresses as `OS_K0_TO_PHYSICAL(ptr)` (`gSPDisplayList`,
+`gSPSegment`); the renderer turns that word back into a host pointer with `seg_addr()`. On the 64-bit port the result
+is *not* the pointer the game keeps in its own struct (`g_BgRoomInfo[r].ptr_secondary_expanded_mapping_info` and
+friends), so a port-side "is this the room's DL?" test written as `subGFX == structPtr` never matches. It fails
+silently: the feature is simply inert. D1202's first build found the room 20,000 times per 600 frames and matched its
+DL 0 times. **Tell:** a hook keyed on a game pointer that never fires, while a counter one step earlier (the lookup)
+does. **Rule:** compare in the game's domain: `(uint32_t)cmd->words.w1 == (uint32_t)OS_K0_TO_PHYSICAL(structPtr)`, the
+same convention `interpportal.c` uses for room vertex segments (`vphys`). And give every such hook a counter for each
+stage (lookup, hit, match), so an inert hook shows up in the session log.

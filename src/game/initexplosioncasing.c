@@ -7,10 +7,24 @@
     #define osSyncPrintf(...) /* PC port: variadic (was ()); IDO tolerated fixed-arg count, GCC does not */
 #endif
 
+#ifdef PORT
+/* D1201: the pool lengths for this stage (explosion.h). */
+s32 g_ExplosionBufferLen = EXPLOSION_BUFFER_LEN_N64;
+s32 g_SmokeBufferLen = SMOKE_BUFFER_LEN_N64;
+#endif
+
 void alloc_explosion_smoke_casing_scorch_impact_buffers(void)
 {
     s32 i;
     s32 j;
+
+#ifdef PORT
+    {
+        extern s32 portQoLExplosionLimit;
+        g_ExplosionBufferLen = portQoLExplosionLimit ? EXPLOSION_BUFFER_LEN_QOL : EXPLOSION_BUFFER_LEN_N64;
+        g_SmokeBufferLen = portQoLExplosionLimit ? SMOKE_BUFFER_LEN_QOL : SMOKE_BUFFER_LEN_N64;
+    }
+#endif
 
     g_NumExplosionEntries = 0;
     g_NumSmokeEntries = 0;

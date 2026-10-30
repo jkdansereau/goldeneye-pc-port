@@ -213,7 +213,17 @@ have no row at all:
 [Game]
 NoKnockback = 0
 CutContent = 0
+QoLExplosionLimit = 0
+QoLXluSort = 0
 ```
+
+The `QoL*` keys fix limits and artefacts of the original game itself (1964 and
+real hardware show them too). `QoLExplosionLimit = 1` raises the game's
+6-explosion limit: in a heavy firefight your own bullet impacts fill it and the
+game silently skips turret and grenade explosions. It applies from the next
+level you load. `QoLXluSort = 1` draws see-through railings, grates and panes
+far to near, so a farther one no longer shows on top of a nearer one (Cradle's
+catwalks show it most).
 
 
 **Experimental, ini-only (no overlay row):** the XBLA HD layer
