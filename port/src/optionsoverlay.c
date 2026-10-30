@@ -448,8 +448,9 @@ static struct Row rows[] = {
      * forced off by the Original N64 preset. */
     { .key="Game.NoDamageSound", .label="No damage sound", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },
     { .key="Game.NoBondKnockback", .label="No knockback (Bond)", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },   /* D1207 */
+    { .key="Game.NoBondHitstun", .label="No hitstun (Bond)", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },   /* D1208 */
     { .key="Game.NoKnockback", .label="No knockback (enemies)", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },
-    { .key="Game.NoHitstun", .label="No flinching", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },
+    { .key="Game.NoHitstun", .label="No flinching (enemies)", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },
     { .key="Game.BodiesStay", .label="Bodies stay", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },
     { .key="Game.EndlessDeathCam", .label="Endless death camera", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },
     { .key="Game.CutContent", .label="MP cut content", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },   /* D979; D1183: + the full roster */
@@ -2549,6 +2550,7 @@ static const struct { const char *key; double def; } kResetDefaults[] = {
     { "Game.NoDamageSound", 0 },   /* = 0 (D629) */
     { "Game.NoKnockback",   0 },   /* = 0 (D629) */
     { "Game.NoBondKnockback", 0 }, /* = 0 (D1207) */
+    { "Game.NoBondHitstun", 0 },   /* = 0 (D1208) */
     { "Game.NoHitstun",     0 },   /* = 0 (D629) */
     { "Game.BodiesStay",    0 },   /* = 0 (D629) */
     { "Game.EndlessDeathCam", 0 }, /* = 0 (D629) */
@@ -4359,6 +4361,7 @@ static const struct { const char *key, *help; } kRowHelp[] = {
     { "Game.NoDamageSound", "Silences Bond's grunt and the guards' cries when hit." },
     { "Game.NoKnockback", "Shot enemies drop where they stand instead of being thrown." },
     { "Game.NoBondKnockback", "Bond is not shoved when he is shot or caught in an explosion." },   /* D1207 */
+    { "Game.NoBondHitstun", "Bond can keep firing while he is being hit." },   /* D1208 */
     { "Game.NoHitstun", "Enemies keep acting when shot instead of flinching." },
     { "Game.BodiesStay", "Bodies never fade away. May cost performance in long levels." },
     { "Game.EndlessDeathCam", "The death camera holds until you press a button." },

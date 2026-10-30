@@ -213,6 +213,7 @@ have no row at all:
 [Game]
 NoKnockback = 0
 NoBondKnockback = 0
+NoBondHitstun = 0
 CutContent = 0
 QoLExplosionLimit = 0
 QoLXluSort = 0

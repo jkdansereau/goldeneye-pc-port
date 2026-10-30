@@ -1116,6 +1116,7 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D1205 | **Cradle check: railings misorder is across rooms (QoLXluSort now also orders the translucent room pass by distance, `bg.c` fenced: 11.5k -> 3.4k misordered batches); `Game.NoHitstun` never skipped the ordinary flinch (fixed)** | **FIXED 2026-10-30**; knockback question open; maintainer re-check owed |
 | D1206 | **Bodies stay broke on Cradle (D1193 removed every corpse a script polled; now detached from its id instead) and No knockback still threw bodies (now also swaps knockback death anims for unflagged ones)** | **FIXED 2026-10-30**; maintainer re-check owed |
 | D1207 | **`Game.NoBondKnockback`: no shove when Bond is shot or caught in an explosion (the one `bondshotspeed` site in `record_damage_kills`); enemy row relabelled** | **BUILT 2026-10-30**; by-eye owed |
+| D1208 | **007 Plus sanity pass: Plus's knockback/hitstun options are Bond-only; D1207 matches Plus; `Game.NoBondHitstun` added (Plus "Damage Hitstun" was missing); enemy toggles are port-only, relabelled** | **2026-10-30**; by-eye + minor-difference decisions owed |
 Phase 2 replaced the Phase-1 demo loop with the real `mainproc()` on real OS
 threads, compiled GE's real `src/sched.c`, and brought in PD's fast3d software
 RSP (`port/fast3d/`). The boot path now runs: ROM map → DRAM reserve → video
@@ -30425,3 +30426,21 @@ armour, the hit display and death are untouched; no RNG draw involved. Registere
 0/0, F10 row "No knockback (Bond)", reset row, tip, user guide). The enemy row is relabelled "No knockback (enemies)".
 **Verified:** ntsc/pal/jpn syntax (`bondview2.c`, `video.c`, `optionsoverlay.c`); clean build; Bunker 60 s rc 0,
 `GE_PRESETPROBE: PASS`. Kit exe `443c0822`. **Owed:** maintainer by eye (get shot / caught in an explosion: no shove).
+
+## D1208: 007 Plus sanity pass -- Plus's knockback and hitstun options are Bond-only; `Game.NoBondHitstun` added -- 2026-10-30
+
+**Ask (maintainer 2026-10-30):** a sanity pass on the 007 Plus-derived features. Read-only audit lane (report
+`scratch/out/plus-audit.md`, local); the two headline claims re-checked by the lead in the Plus tree.
+**Plus "Damage Knockback"** (`MODOPT2_DISABLE_KNOCKBACK`, Plus `file2.h:36`) gates only Bond's
+`bondshotspeed += 2*vector` shove (Plus `bondview2.c:11344`): **= the port's D1207 `Game.NoBondKnockback`, same
+site and condition (MATCHES).** Plus has no enemy-knockback option. **Plus "Damage Hitstun"**
+(`MODOPT2_DISABLE_HITSTUN`, Plus `bondview2.c:6303`) removes the single-player trigger lockout while Bond's damage
+display runs; the port's lockout (`bondview2.c` ~5669) was unconditional, so **the Plus feature was missing** --
+added as `Game.NoBondHitstun` ("No hitstun (Bond)", same site/condition, fenced, D629 registration, preset 0/0).
+**Port-only, not Plus:** D629 `Game.NoKnockback` / `Game.NoHitstun` act on enemies (now labelled "(enemies)"),
+Bodies stay. **Minor differences:** NoDamageSound also silences guard yelps (Plus: Bond's grunt only);
+EndlessDeathCam only holds the camera (Plus also replays the death animation and suppresses the title fallback).
+**Plus-only, not in the port:** real-time collapse, noise dithering, head-roll toggle, third-person camera, campaign
+co-op, per-player MP options, mirrored levels, Map Maker. **Not checked:** NoHitFlash body, Plus co-op/third-person
+code. **Verified:** ntsc/pal/jpn syntax; clean build; Bunker 60 s rc 0, `GE_PRESETPROBE: PASS`; kit exe `11b004ce`.
+**Owed:** maintainer by eye (get hit and keep firing with the key on); a decision on the minor differences.

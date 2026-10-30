@@ -138,6 +138,8 @@ s32 portNoHitFlash = 0;
 s32 portNoKnockback = 0;
 /* D1207: Game.NoBondKnockback -- no shove when Bond is hit (bondview2.c record_damage_kills). */
 s32 portNoBondKnockback = 0;
+/* D1208: Game.NoBondHitstun -- a hit no longer locks Bond's trigger (SP; bondview2.c). */
+s32 portNoBondHitstun = 0;
 s32 portNoHitstun = 0;
 s32 portNoDamageSound = 0;
 s32 portEndlessDeathCam = 0;
@@ -656,6 +658,7 @@ PD_CONSTRUCTOR static void videoConfigInit(void)
     configRegisterInt("Game.NoHitFlash", &portNoHitFlash, 0, 1);
     configRegisterInt("Game.NoKnockback", &portNoKnockback, 0, 1);        /* D629 */
     configRegisterInt("Game.NoBondKnockback", &portNoBondKnockback, 0, 1); /* D1207 */
+    configRegisterInt("Game.NoBondHitstun", &portNoBondHitstun, 0, 1);     /* D1208 */
     configRegisterInt("Game.NoHitstun", &portNoHitstun, 0, 1);            /* D629 */
     configRegisterInt("Game.NoDamageSound", &portNoDamageSound, 0, 1);    /* D629 */
     configRegisterInt("Game.EndlessDeathCam", &portEndlessDeathCam, 0, 1);/* D629 */
@@ -928,6 +931,7 @@ static const struct { const char *key; double n64, port; } kVideoPresets[] = {
     { "Game.NoHitFlash",             0,   0 },   /* D232 */
     { "Game.NoKnockback",            0,   0 },   /* D629: opt-in, off in both presets */
     { "Game.NoBondKnockback",        0,   0 },   /* D1207 */
+    { "Game.NoBondHitstun",          0,   0 },   /* D1208 */
     { "Game.NoHitstun",              0,   0 },   /* D629 */
     { "Game.NoDamageSound",          0,   0 },   /* D629 */
     { "Game.EndlessDeathCam",        0,   0 },   /* D629 */

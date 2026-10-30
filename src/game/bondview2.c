@@ -5666,7 +5666,16 @@ void bondviewProcessInput(s8 stick_x, s8 stick_y, u16 buttons, u16 oldbuttons)
         moveData.speedVertaUp = ftemp_nostack_spE8;
     }
 
+#ifdef PORT
+    /* D1208: Game.NoBondHitstun -- in single player a hit locks Bond's trigger
+     * while the damage display runs; the key keeps him able to fire (the
+     * 007 Plus "Damage Hitstun" option gates this same test). Default 0 =
+     * original. */
+    extern s32 portNoBondHitstun;
+    if (bondviewGetIfCurrentPlayerDamageShowTime() && getPlayerCount() == 1 && !portNoBondHitstun)
+#else
     if (bondviewGetIfCurrentPlayerDamageShowTime() && getPlayerCount() == 1)
+#endif
     {
         moveData.triggerOn = 0;
     }
