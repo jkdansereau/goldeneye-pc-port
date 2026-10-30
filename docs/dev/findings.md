@@ -1108,6 +1108,7 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D1197 | **the D1188 display lock dropped on single late raster reads and flipped at its 150 us threshold: the present grid switched lattice <-> free every ~2 s at 120 Hz** | **FIXED 2026-10-29** (port-only): keep the lock unless 3 off-lattice samples in a row (no pause), unlock over 250 us; lock changes 28 -> 5 in a 40 s replay; maintainer by-eye owed |
 | D1198 | **Bond's viewmodel and Trevelyan flickered at 120 Hz: D955's 35 deg joint gate sent whole animated models exact inside blended presents** | **FIXED 2026-10-29** (port-only, `gfx_pc.cpp`): gate at 90 deg (`GE_INTERPOBJ_COS`, default 0.0); nlerp is exact at alpha 0.5; maintainer by-eye owed |
 | D1199 | **Trevelyan and Bond's gun blinked for one present at 120 Hz: the D583 entering-room hide (0x0 scissor) also hid the props and gun drawn under that room's scissor** | **FIXED 2026-10-29** (port-only, `gfx_pc.cpp`): hide only under the room projection, re-check at the next projection load; `GE_INTERPHIDE_ALL=1` = old behaviour; maintainer by eye: no flicker |
+| D1200 | **Black notches in the 16:9 top corners on fast turns: direct level boots left current_menu at MENU_INVALID, so the D579 side clear blacked the canvas sides every frame** | **FIXED 2026-10-29** (port-only, `gfx_pc.cpp`, `gfx_opengl.cpp`, `interpportal.c`): -1 counts as in-stage; one-time sky-colour side fill on stage entry; maintainer by eye: gone |
 Phase 2 replaced the Phase-1 demo loop with the real `mainproc()` on real OS
 threads, compiled GE's real `src/sched.c`, and brought in PD's fast3d software
 RSP (`port/fast3d/`). The boot path now runs: ROM map → DRAM reserve → video
@@ -30208,3 +30209,22 @@ is loaded; after a hide, the next projection load re-applies the scissor, so pro
 `GE_INTERPHIDE_ALL=1` restores hide-everything. **Verified:** ntsc build, ntsc/pal/jpn `-fsyntax-only` clean;
 maintainer by eye in Cradle at 120 Hz: "didnt seem to have the flickering this time" (hides still logged: the room
 part still runs).
+
+## D1200: black notches in the 16:9 top corners on fast turns (Cradle) -- direct level boots left current_menu at MENU_INVALID, so the D579 side clear blacked the canvas sides every frame -- FIXED 2026-10-29 (port-only)
+
+**Report (maintainer, 16:9 native widescreen, Cradle):** "weird artifacts on edges of screen", reproduced by moving
+the mouse look fast left and right. **F11 bursts (3840x2160):** pure-black rectangles in the top rows, bounded exactly
+by the 4:3 edge (x < 480 or x > 3360), on the leading side of the turn, 0-38 rows (up to 982 on a hard flick), on
+both presents of a game frame; inside 4:3 the same rows showed a sky-coloured band; the cloud layer below ran across
+the 4:3 edge. **Cause:** in-stage the canvas is not cleared (D579: N64 VRAM keeps undrawn pixels), and the cloud fan
+can stop short of the top edge while turning, so those rows keep older pixels -- old sky inside 4:3, which is faithful.
+But the D579 native-widescreen side clear (`gfx_pc.cpp`, frame start) ran whenever `current_menu != MENU_RUN_STAGE`,
+and a direct level boot (`-level_NN`, every playtest kit and harness launch) never sets the front-end menu, so
+`current_menu` stays `MENU_INVALID` (-1) for the whole stage (the trap `input.c` already documents for the mouse
+buttons): the sides were cleared to black on every frame and every undrawn pixel there showed black. Opening F10 hid
+it only because the overlay paints the window (the "60 fps fixed it" reading). **Fix (`port/fast3d/gfx_pc.cpp`):** -1
+counts as in-stage, as in `input.c`. Also, a stage entered from the menus starts with black sides, so on a stage's
+first frame the sides are filled once with the level's sky colour (`portSkyRGB`, `port/src/interpportal.c`;
+`gfx_opengl_set_region_clear_color`, default black, `port/fast3d/gfx_opengl.cpp`). **Verified:** ntsc build,
+ntsc/pal/jpn `-fsyntax-only` clean; maintainer by eye (Cradle, 16:9, 120 Hz, the fast-turn repro): "glitch isnt
+happening now". A first attempt with only the stage-entry fill did not fix it (the per-frame clear was the cause).

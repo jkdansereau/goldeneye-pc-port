@@ -1949,12 +1949,20 @@ void gfx_opengl_clear_framebuffer(bool clear_color, bool clear_depth) {
 /* D579: scissored clear of one region of the bound target. Same
  * bottom-up pixel coordinates as gfx_opengl_set_scissor. Mirrors the
  * depth-mask save/restore of gfx_opengl_clear_framebuffer. */
+/* D1200: colour for the next clear_region calls (black unless set). */
+static float s_region_clear_rgb[3] = { 0.0f, 0.0f, 0.0f };
+extern "C" void gfx_opengl_set_region_clear_color(float r, float g, float b) {
+    s_region_clear_rgb[0] = r;
+    s_region_clear_rgb[1] = g;
+    s_region_clear_rgb[2] = b;
+}
+
 void gfx_opengl_clear_region(bool clear_color, bool clear_depth, int x, int y, int w, int h) {
     if (w <= 0 || h <= 0) return;
 
     GLbitfield mask = 0;
     if (clear_color) {
-        glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+        glClearColor(s_region_clear_rgb[0], s_region_clear_rgb[1], s_region_clear_rgb[2], 1.0f);
         mask |= GL_COLOR_BUFFER_BIT;
     }
     if (clear_depth) {

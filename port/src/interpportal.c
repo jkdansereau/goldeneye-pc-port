@@ -50,6 +50,7 @@
 #include "bondconstants.h"
 #include "bg.h"
 #include "bondview.h"
+#include "bgfog.h"   /* D1200: portSkyRGB */
 #include "port_math.h"
 #include "portaddr.h"
 #include "system.h"   /* D583: sysLogPrintf (Game Mode drops stderr) */
@@ -1618,5 +1619,18 @@ int interpPortalScissor(uint32_t seg14, float rl, float rt, float rr, float rb,
         sysLogPrintf(LOG_NOTE, "D578 PORTAL stats: replaced=%u replays=%u fullview=%u gatefail=%u noroom=%u unreached=%u nocam=%u nosnap=%u",
                 s_cnt_replace, s_cnt_replays, s_cnt_fullview, s_cnt_gatefail, s_cnt_noroom, s_cnt_unreached, s_cnt_nocam, s_cnt_nosnap);
     }
+    return 1;
+}
+
+/* D1200: the current level's sky colour (the colour sky.c fills with), for
+ * the one-time fill of the 16:9 canvas sides on a stage's first frame
+ * (gfx_pc.cpp). 0 when there is no environment yet. */
+int portSkyRGB(uint8_t rgb[3])
+{
+    struct CurrentEnvironmentRecord *env = fogGetCurrentEnvironmentp();
+    if (env == NULL) { return 0; }
+    rgb[0] = env->Red;
+    rgb[1] = env->Green;
+    rgb[2] = env->Blue;
     return 1;
 }

@@ -2426,6 +2426,8 @@ extern "C" int videoIsGamescope(void);   /* port/src/video.c (D957 Q18) */
 extern "C" int videoIsPal(void);         /* port/src/video.c (D957 Q12) */
 extern "C" float portNativeAspect(void);    /* port/src/video.c (D334) */
 extern "C" int current_menu;               /* game front-end state */
+extern "C" void gfx_opengl_set_region_clear_color(float r, float g, float b);   /* D1200 */
+extern "C" int portSkyRGB(uint8_t rgb[3]);                                      /* D1200, interpportal.c */
 #define GE_MENU_RUN_STAGE 11
 /* Cached float env-var, one-shot per call site (same pattern as GE_ENVFLAG in
  * envflag.h, which only covers booleans). NULL/empty -> the default. */
@@ -7371,15 +7373,33 @@ static void gfx_frame_body(Gfx* commands, bool emit_overlay, Gfx** overlay_io, u
          * previous screen (stale watch pixels). Outside a running stage those
          * sides are TV-side area like the bars above: clear them. In a stage
          * the 3D view covers the full canvas, so the no-clear stands. */
-        if (current_menu != GE_MENU_RUN_STAGE && portNativeAspect() > 4.0f / 3.0f + 0.01f) {
+        /* D1200: and a stage entered from the menus starts with those sides
+         * black; in-stage the canvas is never cleared, so an undrawn gap would
+         * show that black until something painted it. On a stage's first frame
+         * the sides are filled once with the level's sky colour instead, so a
+         * gap shows stale sky there as it does inside 4:3 (and on the N64). */
+        static bool s_sides_in_stage = false;
+        /* D1200: a direct level boot (-level_NN) never sets the front-end
+         * menu, so current_menu stays MENU_INVALID (-1) for the whole stage --
+         * the same trap input.c documents for the mouse buttons. Testing only
+         * MENU_RUN_STAGE cleared the 16:9 sides to black on EVERY frame of
+         * such a run, so wherever a frame leaves pixels undrawn (Cradle's
+         * cloud layer stops short of the top while turning) the sides showed
+         * black notches bounded by the 4:3 edge. */
+        const bool inStage = current_menu == GE_MENU_RUN_STAGE || current_menu == -1;
+        if (portNativeAspect() > 4.0f / 3.0f + 0.01f && (!inStage || !s_sides_in_stage)) {
             const int32_t core = (int32_t)lroundf(ch * (4.0f / 3.0f));
             const int32_t side = (cw - core) / 2;
-            if (side > 0) {
+            uint8_t rgb[3] = { 0, 0, 0 };
+            if (side > 0 && (!inStage || portSkyRGB(rgb))) {
                 const int32_t gy = th - oy - ch;
+                gfx_opengl_set_region_clear_color(rgb[0] / 255.0f, rgb[1] / 255.0f, rgb[2] / 255.0f);
                 gfx_rapi->clear_region(true, false, ox, gy, side, ch);                /* canvas left  */
                 gfx_rapi->clear_region(true, false, ox + cw - side, gy, side, ch);    /* canvas right */
+                gfx_opengl_set_region_clear_color(0.0f, 0.0f, 0.0f);
             }
         }
+        s_sides_in_stage = inStage;
     }
     rdp.viewport_or_scissor_changed = true;
     rdp.depth_bias = 0;
