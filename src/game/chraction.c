@@ -2206,6 +2206,32 @@ void triggered_on_shot_hit(ChrRecord *self, coord3d *arg1, f32 arg2, s32 req_ani
 
                     tr = (randomGetNext() % (u32)g_HitReactionTable[animation_something_index].deathAnimCount);
                     struck_anib = &g_HitReactionTable[animation_something_index].deathAnims[tr];
+#if defined(PORT)
+                    /* D1206: Game.NoKnockback also avoids the thrown death
+                     * animations. D629 removed only the slide after the death
+                     * (extraspeed), which the anims flagged `knockback` get;
+                     * those anims still threw the body back (maintainer:
+                     * "knockback dont work"). Same random pick, then the first
+                     * unflagged anim of the same hit location instead; a list
+                     * with none keeps the original. The death_neck end-frame
+                     * draw below follows the anim, so ON can shift the RNG
+                     * stream (as NoHitstun does). Default 0 = original. */
+                    {
+                        extern s32 portNoKnockback;
+                        if (portNoKnockback && struck_anib->knockback != 0)
+                        {
+                            s32 q;
+                            for (q = 0; q < g_HitReactionTable[animation_something_index].deathAnimCount; q++)
+                            {
+                                if (g_HitReactionTable[animation_something_index].deathAnims[q].knockback == 0)
+                                {
+                                    struck_anib = &g_HitReactionTable[animation_something_index].deathAnims[q];
+                                    break;
+                                }
+                            }
+                        }
+                    }
+#endif
                     chrStopFiring(self);
 
                     self->actiontype = ACT_DIE;

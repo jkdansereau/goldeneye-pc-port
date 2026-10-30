@@ -1114,6 +1114,7 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D1203 | **Texture-pack fingerprint keying run-verified: font 14/14; non-CI 22 -> 40/51 on Dam by re-applying the alt-row swap the port skips (D159); CI texel CRC matches but palette CRC not reproduced** | **PARTIAL 2026-10-29** (`gfx_pc.cpp`, `texpack.c`; counters + `GE_TEXFP_TRACE`); CI palette half open |
 | D1204 | **Own HD coverage, route (a): `gehd_build.py --fill` puts the 2026-10-11 upscale bake under the community pack (community wins; HUD numbers nearest via `GE_TEXRECT_CENSUS`); kit pack covers all 2697 numbers** | **BUILT 2026-10-29**; Dam load clean, worst first-use decode frame 1049 ms; maintainer by-eye owed |
 | D1205 | **Cradle check: railings misorder is across rooms (QoLXluSort now also orders the translucent room pass by distance, `bg.c` fenced: 11.5k -> 3.4k misordered batches); `Game.NoHitstun` never skipped the ordinary flinch (fixed)** | **FIXED 2026-10-30**; knockback question open; maintainer re-check owed |
+| D1206 | **Bodies stay broke on Cradle (D1193 removed every corpse a script polled; now detached from its id instead) and No knockback still threw bodies (now also swaps knockback death anims for unflagged ones)** | **FIXED 2026-10-30**; maintainer re-check owed |
 Phase 2 replaced the Phase-1 demo loop with the real `mainproc()` on real OS
 threads, compiled GE's real `src/sched.c`, and brought in PD's fast3d software
 RSP (`port/fast3d/`). The boot path now runs: ROM map → DRAM reserve → video
@@ -30387,3 +30388,26 @@ Which of the two the maintainer saw is asked (with a pistol the slide is small e
 **Verified:** ntsc/pal/jpn syntax (`bg.c`, `chraction.c`, `gfx_pc.cpp`); clean build; Cradle `-level_41` counters
 above, rc 0; Bunker 60 s defaults rc 0. Kit exe updated. **Owed (maintainer):** Cradle catwalks with the option on;
 a flinch check with No flinching on.
+
+## D1206: "Bodies stay" stopped keeping bodies on Cradle, and "No knockback" still threw bodies -- FIXED 2026-10-30, re-check owed
+
+**Maintainer, second Cradle session (kit `4442dd21`):** see-through sort works except at the F11-captured spots
+(open, asked); **no knockback still does not work; permanent bodies do not work now.**
+
+**Bodies:** D1193 (10-29) made `AI_IFChrDoesNotExist` remove a `Game.BodiesStay` corpse past the original removal
+time, so Cradle's ending (which waits for chr 0 to be gone) could run. But every script that polls a dead guard (a
+respawn check) then deleted that body too. **Fix (`chrai.c`, fenced):** instead of setting `CHRHIDDEN_REMOVE`, the
+body is detached from its id (`chrnum = 30000 + slot index`, past the setup ids and the `+10000` clone ids;
+`chrFindByLiteralId` scans slots by `chrnum`, so there is no index to update). The script gets the original answer,
+and a chr it spawns with that id does not collide; the body stays drawn. Session-log line `D1206 BodiesStay: kept the
+body of chr N` (first 8, then powers of two). Off = original.
+
+**Knockback:** D629 removed only the post-death slide (`extraspeed`, given to anims flagged `knockback`); the flagged
+death anims themselves are the backward falls (e.g. `death_head`: forward falls 0, `death_backward_fall_*` 1), so
+bodies still went backwards. **Fix (`chraction.c`, fenced):** with `Game.NoKnockback` on, the same random pick is
+kept and a flagged anim is swapped for the first unflagged one of the same hit location (a list with none keeps the
+original). The `death_neck` end-frame draw follows the anim, so ON can shift the RNG stream (as NoHitstun does).
+
+**Verified:** ntsc/pal/jpn syntax (`chraction.c`, `chrai.c`, `video.c`); clean build; Cradle `-level_41` 60 s with
+BodiesStay + NoKnockback + NoHitstun on, rc 0. Kit exe `bd9da921`. **Owed (maintainer):** bodies stay on Cradle; shot
+guards fall forward/in place with No knockback; Cradle ending still runs with Bodies stay on.

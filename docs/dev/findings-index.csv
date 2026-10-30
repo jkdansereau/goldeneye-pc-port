@@ -700,6 +700,7 @@ D1202,PARTIAL,Cradle's overlapping translucent railings sort wrongly:,"LANDED 20
 D1203,PARTIAL,Texture-pack fingerprint keying run-verified:,"PARTIAL 2026-10-29 (gfx_pc.cpp, texpack.c; counters + GE_TEXFP_TRACE); CI palette half open"
 D1204,OPEN,"Own HD coverage, route (a):","BUILT 2026-10-29; Dam load clean, worst first-use decode frame 1049 ms; maintainer by-eye owed"
 D1205,FIXED,"Cradle check: railings misorder is across rooms (QoLXluSort now also orders the translucent room pass by distance, bg.c fenced:",FIXED 2026-10-30; knockback question open; maintainer re-check owed
+D1206,FIXED,Bodies stay broke on Cradle (D1193 removed every corpse a script polled; now detached from its id instead) and No knockback still threw bodies (now also swaps…,FIXED 2026-10-30; maintainer re-check owed
 D607,OPEN,Address model unified into one header:,DONE 2026-10-07 (macos branch; Windows identity gate:
 D608,FIXED,D34 ANIM_DATA_x re-basing guard in assets/animationtable_data.h was __x86_64__-only:,"FIXED 2026-10-07 (macos branch; mechanical guard widening, arm64 link clean)"
 D609,FIXED,macOS arm64 SIGKILL at exec:,"FIXED 2026-10-07 (macos branch; probe-confirmed; arm64 keeps the 4 GiB pagezero, floor 11.0)"

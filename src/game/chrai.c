@@ -1224,7 +1224,16 @@ void                   ai(PropDefHeaderRecord *Entityp, PROP_TYPE EntityType)
                         if (portBodiesStay && chr && chr->model && chr->actiontype == ACT_DEAD &&
                             chr->act_init.padding[0] >= CHRLV_TICK_DEAD_CHECK)
                         {
-                            chr->hidden |= CHRHIDDEN_REMOVE;
+                            /* D1206: detach the body from its id instead of
+                             * removing it. Removing it here deleted every corpse
+                             * a script polls (Cradle's respawn checks), so
+                             * "Bodies stay" stopped working. Renumbered past the
+                             * setup ids and the +10000 clone ids, the body stays
+                             * drawn while the script, and any chr it spawns with
+                             * that id, see the id free, as in the original. */
+                            extern void portBodiesStayDetached(s32 oldnum);
+                            portBodiesStayDetached(chr->chrnum);
+                            chr->chrnum = (s16)(30000 + (chr - g_ChrSlots));
                             chr = NULL;
                         }
                     }

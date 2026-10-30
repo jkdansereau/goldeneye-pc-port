@@ -141,6 +141,19 @@ s32 portNoDamageSound = 0;
 s32 portEndlessDeathCam = 0;
 s32 portBodiesStay = 0;
 
+/* D1206: a body a level script asked about past the original removal time is
+ * detached from its id (src/game/chrai.c AI_IFChrDoesNotExist) instead of
+ * removed; logged so a session log shows it happening. */
+void portBodiesStayDetached(s32 oldnum)
+{
+    static unsigned n = 0;
+    n++;
+    if (n <= 8 || (n & (n - 1)) == 0) {
+        sysLogPrintf(LOG_INFO, "D1206 BodiesStay: kept the body of chr %d (script asked; detached from its id; %u so far)",
+                     (int)oldnum, n);
+    }
+}
+
 /* D629 item 7: Game.ExtendedMpRoster -- offer every mp_chr_setup[] entry in
  * character select instead of the 8 (or 0x21 post-Agent/Cradle) the front-end
  * computes. Port RAM write only, no src/game edit: the same pattern the cheat
