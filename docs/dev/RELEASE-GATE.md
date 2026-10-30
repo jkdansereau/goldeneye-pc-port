@@ -54,8 +54,9 @@ to `<out>/playtest.txt`: a gate table with no playtest record beside it is not a
       not that it softens.
 - [ ] **Audio at level start**: the first second of three different levels. A short silence at level
       start is known (D204, D1128). Dropout **during** play would be new.
-- [ ] **Alt-tab / focus return (Windows)**: hazy picture and slow recovery on fast repeated alt-tab are
-      known (D578, D95). Confirm it still recovers fully within a few seconds.
+- [ ] **Alt-tab / focus return (Windows)**: the hazy picture and slow recovery on fast repeated alt-tab
+      were fixed by D974 (maintainer-confirmed 2026-10-29). Haze, or recovery taking more than a moment,
+      is a regression (D578, D95, D974).
 - [ ] **Dropped frames in dense levels**: play a minute in `jungle` and `surface2`, then count
       `D583 SLOW frame` lines in `data/ge007.log` (always logged; no key needed, D1181) (D583, D1148). Some at 60 Hz is expected; a wall of them is new.
 - [ ] **Dam grate/decal clipping**: at the sliding edge and through the tower window/doorway — it must
@@ -71,6 +72,11 @@ to `<out>/playtest.txt`: a gate table with no playtest record beside it is not a
       correct. A label in this list that is **not** in the cycle's row list is a stale checklist item,
       not a missing feature (D1156: `QoLGrateClip` was pulled, and the `D1120` wall/prop lighting row was
       never landed — it is deferred to 1.0).
+- [ ] **Cradle at 16:9, 120 Hz**: fight Trevelyan and turn hard left/right while looking up. The gun
+      and Trevelyan must not blink for a frame (D1199), and the top corners outside the 4:3 area must
+      not show black notches (D1200). Do NOT open F10 first: its overlay repaints the window and hides
+      the D1200 class. Launch through the kit (`-level_41`) *and* once from the menus: the two paths
+      differ in `current_menu` (porting-notes D114).
 - [ ] **Attract/demo pacing** (D634) and **ending credits** (D582, issue #152; the Cuba stage, `-level_54` -- normal missions end on the report screen, not credits): the attract
       loop paces like the N64, the credits roll without text glitches.
 - [ ] **Deck, if available**: 90 fps Bunker 1/2 firefight (known soft), and joystick vs mouse aim

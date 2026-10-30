@@ -3278,3 +3278,28 @@ Three instances found in one netplay sweep, all the same shape, all silent until
 5. A mid-stage teardown is a state machine crossing, and a mission-report/front-end pair is a *contract*: clearing the report while the front end is initialising its menu sent the game to the solo mission-failed menu, which dereferences the save folder the netplay launch had cleared (`strcmp` on NULL via `fileGetIndex`) (D1173).
 
 **Second class from the same sweep — never tear down local state that is mid-load.** A follow decision that leaves the current stage to re-enter the *same* stage wedged the client when its own stage load was still running: `kernel heartbeat: no frame rendered for 8013 ms (frames=239)`, threads parked in `pthread_cond_wait`, `D204: audio queue full` on the way in. The rate cap and the duplicate-launch latch did not fix it (D1169); refusing the teardown against an in-flight load did (D1170). Tell: when a "follow the host" path can leave local state, it must be able to tell whether that state is *loading*, not merely whether it is *current* — and a time-bounded "launch in flight" record is enough to answer it.
+
+## D114 — `current_menu` is MENU_INVALID (-1) for a whole stage started by `-level_NN`; any "are we in a stage?" test must accept it (D1200)
+
+**The class.** A direct level boot (`-level_NN`: every harness, sweep, playtest kit and `record.bat` launch) skips the
+front end, so the game never assigns `current_menu` and it reads `MENU_INVALID` (-1) for the entire stage. A port-side
+test written as `current_menu == MENU_RUN_STAGE` is therefore *false all game long* on exactly the launches developers
+and tools use most, and true on the menu path players use. Two instances so far: `input.c` gated the mouse buttons on it
+(fire/aim dead while mouse look worked; fixed long ago with `|| current_menu == GE_MENU_INVALID`), and the D579
+native-widescreen side clear in `gfx_pc.cpp` ran on every in-stage frame of a direct boot, so wherever a frame left
+pixels undrawn the 16:9 sides showed black (D1200, Cradle top corners on fast turns). **Tell:** a bug that only ever
+reproduces from the kit / harness and that nobody sees after starting from the menus. **Rule:** test "in a stage" as
+`current_menu == MENU_RUN_STAGE || current_menu == -1`, or better, from stage state (`g_CurrentPlayer`, stage id), never
+from the front-end variable alone.
+
+## D115 — a per-region scissor substitution covers everything drawn under that scissor, not just the region's geometry (D1199)
+
+**The class.** GE draws each room's props (`chrpropsRenderPass`) right after the room, under the *same* portal scissor
+and only a projection load later, and the first-person gun inherits the last room's scissor (it sets none of its own).
+So a port-side substitution keyed on "this scissor belongs to room R" — D583's 0x0 hide for a room entering the drawn
+set on an in-between present, D578's replayed box — also applies to every chr, object and the gun drawn after it until
+the next scissor command. D583's hide made Trevelyan and Bond's gun vanish for one present at 120 Hz (D1199). **Tell:**
+a model-only flicker at high fps that the object-blend counters (D955 gate rejects, exact groups) do not explain, on a
+model (the gun) that is not even in the object set. **Rule:** decide a room-scoped scissor change per draw class — key it
+on the loaded projection (room projection `field_10E0` vs the plain perspective) and re-apply the scissor at the next
+projection load, as D1199 does — not per scissor command.
