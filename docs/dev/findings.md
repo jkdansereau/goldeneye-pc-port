@@ -1104,6 +1104,7 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D1193 | **"Bodies stay" broke the Cradle ending: the script waits for Trevelyan's corpse to be removed** | **FIXED 2026-10-29** (`src/game/chrai.c`, `#ifdef PORT`, flag-off = original): a script asking about a corpse past the original removal time gets the original answer and the body is removed; maintainer re-test owed |
 | D1194 | **level-start hitch (maintainer, 120 Hz exclusive 4K): 26-39 ms render pickup on the level's first frames** | **OPEN 2026-10-29**: not reproduced headless (windowed or exclusive 4K, from the briefing); probes landed (`GE_SKIPLOG`, `STAGE` markers, `GE_INTERPLOG_STAGE`, SLOW line `swap max` / `taken` / `pre-draw`, SLOW cap 300 -> 3000) |
 | D1195 | **the watch flickered while raising at 120 fps with 16:9 native widescreen: the D578 room replay painted the world over the sides on every in-between present** | **FIXED 2026-10-29** (port-only, `interpportal.c`): no box replacement while `watch_animation_state != 0`; A-B-A capture 0 in 2 clean runs; maintainer "looks fixed" |
+| D1196 | **replays had to run in real time to reach a late moment; `GE_REPLAYSPEED=<x>,<frame>` fast-forwards the game clock and the pacemaker together** | **DONE 2026-10-29** (port-only, `libultra.c`, inert unless set): Cradle replay x4 to frame 5800 then 1x, 54 s for ~127 s of play |
 Phase 2 replaced the Phase-1 demo loop with the real `mainproc()` on real OS
 threads, compiled GE's real `src/sched.c`, and brought in PD's fast3d software
 RSP (`port/fast3d/`). The boot path now runs: ROM map → DRAM reserve → video
@@ -30100,8 +30101,8 @@ took the other branch. Any level script testing a dead chr's existence had the s
 (`src/game/chrai.c` `AI_IFChrDoesNotExist`, `#ifdef PORT`, flag-off = original text; Rule-2 standing grant --
 completes the D629 opt-in):** with BodiesStay on, a dead chr whose clock reached the removal time answers "does
 not exist" and gets `CHRHIDDEN_REMOVE` now, the removal the original had already done. Other kept bodies stay.
-**Verified:** ntsc/pal/jpn `-fsyntax-only` clean, NTSC build. **Owed:** maintainer re-test (BodiesStay on, finish
-Cradle).
+**Verified:** ntsc/pal/jpn `-fsyntax-only` clean, NTSC build. **Maintainer 2026-10-29:** Cradle with BodiesStay
+on finished and transitioned ("worked").
 
 ## D1194: level-start hitch at 120 Hz (maintainer, exclusive 4K) -- 26-39 ms render pickup on a level's first frames; not reproduced headless; probes landed (2026-10-29, OPEN)
 
@@ -30136,3 +30137,25 @@ snapshot records `watch_animation_state != 0` and no box is replaced while the w
 -- the game's own scissors. Elsewhere the replay is unchanged. **Verified:** A-B-A score 0 over the entry in two
 runs that captured it (a third missed the START press); ntsc/pal/jpn `-fsyntax-only` clean. Maintainer: "looks
 fixed".
+
+## D1196: fast-forward for replays -- `GE_REPLAYSPEED=<x>[,<frame>]` (2026-10-29, port-only, harness)
+
+**Ask (maintainer):** diagnose without a full real-time playback. **Change (`port/src/libultra.c`):** a game clock
+`portGameUs()` feeds `osGetCount()` and `osGetTime()`, and the retrace pacemaker steps `g_tickIntervalUs / x`; both
+run x times real time until rendered frame <frame>, then continue at 1x from where they are. The two move together,
+so boss.c's frame limiter and `waitForNextFrame` see the same tick counts as at 1x (speeding only the ticks would
+make the limiter drop retraces and change the per-frame deltas the replay depends on). Presents and the D1188
+lattice keep real time. Inert unless set. **Use:** `GE_RSEED=0123456789abcdef GE_INPUTREPLAY=<rec>
+GE_REPLAYSPEED=4,5800 GE_PCDUMP=5800-7700 GE_PCDUMP_PRESENTS=1 ge007 -level_41` reached Cradle frame 5800 and
+captured to the end in 54 s (recording ~127 s). **Limit:** replays still drift (D117) -- knockback and AI timing
+send Bond off the recorded path within seconds to minutes, so a late moment is "the same level area", not the same
+shot.
+
+**120 Hz model/geometry flicker (maintainer, Cradle) -- searched, not found yet.** A local A-B-A scan (8x8 blocks
+that are not between their neighbouring presents while those agree) over a Bunker 1 replay and the fast-forwarded
+Cradle end found turn-motion noise (unchanged with `GE_INTERPPORTAL_OFF`, so not the room replay) and effects
+(explosion end, a muzzle flash drawn at a different place on the in-between present during Bond's death spin) --
+no clear model/geometry flicker. `D583 REACH skipped` is by design (rooms in neither display list are the game's
+own cull). The maintainer's F11 bursts did not fire in that session (env lost on the cmd hop);
+`dist/playtest-fix1/record.bat` now sets `GE_BURSTCAPTURE=12` itself. **Next:** an F11 burst at the moment it is
+seen.

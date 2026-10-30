@@ -103,9 +103,54 @@ s32 osViClock   = 0;
 /* Time                                                                      */
 /* ------------------------------------------------------------------------ */
 
+/* D1196: GE_REPLAYSPEED=<x>[,<frame>] -- fast-forward (a replay to the spot
+ * that matters): the game's clock (osGetCount/osGetTime) and the retrace
+ * pacemaker run x times real time until rendered frame <frame> (default:
+ * all run), then at 1x from where they are. Both move together, so the frame
+ * limiter and waitForNextFrame see the same tick counts as at 1x. Off unless
+ * set; the render side (presents, D1188) keeps real time. */
+static int g_framesRendered;      /* tentative: defined with the render task below */
+static double s_ffSpeed = -1.0;   /* -1 unread, 1 = off */
+static int s_ffUntil;
+static uint64_t s_ffBaseReal, s_ffBaseVirt;
+static SDL_SpinLock s_ffLock;
+
+static uint64_t portGameUs(void)
+{
+    const uint64_t r = sysGetMicroseconds();
+    if (s_ffSpeed == 1.0) return r + (s_ffBaseVirt - s_ffBaseReal);
+    SDL_AtomicLock(&s_ffLock);
+    if (s_ffSpeed < 0.0) {
+        const char *e = getenv("GE_REPLAYSPEED");
+        double x = 1.0;
+        int until = 0x7fffffff;
+        if (e) sscanf(e, "%lf,%d", &x, &until);
+        s_ffSpeed = x > 1.0 ? x : 1.0;
+        s_ffUntil = until;
+        s_ffBaseReal = s_ffBaseVirt = r;
+        if (s_ffSpeed > 1.0)
+            sysLogPrintf(LOG_NOTE, "D1196 fast-forward x%.1f until frame %d", s_ffSpeed, until);
+    }
+    uint64_t v = s_ffBaseVirt + (uint64_t)((double)(r - s_ffBaseReal) * s_ffSpeed);
+    if (s_ffSpeed > 1.0 && g_framesRendered >= s_ffUntil) {
+        s_ffBaseVirt = v;
+        s_ffBaseReal = r;
+        s_ffSpeed = 1.0;
+        sysLogPrintf(LOG_NOTE, "D1196 fast-forward ends at frame %d", g_framesRendered);
+    }
+    SDL_AtomicUnlock(&s_ffLock);
+    return v;
+}
+
+static double portFastForward(void)   /* the pacemaker's speed now */
+{
+    if (s_ffSpeed < 0.0) (void)portGameUs();
+    return s_ffSpeed;
+}
+
 OSTime osGetTime(void)
 {
-    return (OSTime)sysGetMicroseconds();
+    return (OSTime)portGameUs();   /* D1196: sysGetMicroseconds() unless fast-forwarding */
 }
 
 /* GE_DETERM=1 — fixed-tick deterministic mode (speed-ups plan Step 7 / R1,
@@ -157,7 +202,7 @@ u32 osGetCount(void)
      * state (hang after the first couple of frames). Scale real time to
      * 46.5525 ticks/us (= 775875/16666.67us = 931050/20000us, both regions)
      * and wrap like the 32-bit hardware counter. */
-    return (u32)(((uint64_t)sysGetMicroseconds() * 465525ull) / 10000ull);
+    return (u32)(((uint64_t)portGameUs() * 465525ull) / 10000ull);   /* D1196 */
 }
 
 /* D634: hold the frame that starts now until `frames` VI ticks have passed
@@ -441,7 +486,8 @@ static void *portTickThread(void *arg)
         now = sysGetMicroseconds();
         if (now >= g_nextTickUs) {
             __atomic_store_n(&g_lastViUs, g_nextTickUs, __ATOMIC_RELEASE);   /* D578 */
-            g_nextTickUs += (int64_t)g_tickIntervalUs + __atomic_exchange_n(&g_tickNudgeUs, 0, __ATOMIC_RELAXED);   /* D600 */
+            const double ff = portFastForward();   /* D1196 */
+            g_nextTickUs += (int64_t)((double)g_tickIntervalUs / ff) + __atomic_exchange_n(&g_tickNudgeUs, 0, __ATOMIC_RELAXED);   /* D600 */
             if (g_nextTickUs <= now) g_nextTickUs = now + g_tickIntervalUs;
             portPostVIEvent();
         }
