@@ -429,6 +429,12 @@ static uint32_t s_qol_sec_seg14 = 0;   /* the vertex segment s_qol_sec_dl was lo
 static uint32_t s_qol_sec_dl = 0;   /* its secondary DL, as the raw G_DL word */
 static unsigned s_qol_cnt_dls = 0, s_qol_cnt_batches = 0, s_qol_cnt_tris = 0, s_qol_cnt_moved = 0;
 static unsigned s_qol_cnt_lookups = 0, s_qol_cnt_found = 0;
+/* D1205: misorder left after the per-batch sort. A batch whose mean clip w is
+ * >10% beyond the nearest batch already drawn this frame may paint over it:
+ * counted per same room DL (another texture) or another room DL. */
+static unsigned s_qol_inv_batch = 0, s_qol_inv_room = 0, s_qol_dl_seq = 0;
+static float s_qol_near_w = 0.0f;
+static unsigned s_qol_near_dl = 0;
 static unsigned s_qol_log_bucket = 0;
 
 /* D1202 session-log line, every 600 frames while the option is on: room
@@ -487,9 +493,12 @@ static void gfx_qol_xlu_log(void) {
         return;
     }
     s_qol_log_bucket = bucket;
-    sysLogPrintf(LOG_INFO, "D1202 QoLXluSort: %u lookups, %u with xlu geometry, %u room xlu DLs, %u batches sorted (%u tris, %u moved)",
-                 s_qol_cnt_lookups, s_qol_cnt_found, s_qol_cnt_dls, s_qol_cnt_batches, s_qol_cnt_tris, s_qol_cnt_moved);
+    sysLogPrintf(LOG_INFO, "D1202 QoLXluSort: %u lookups, %u with xlu geometry, %u room xlu DLs, %u batches sorted (%u tris, %u moved); "
+                 "D1205 left misordered: %u batches after a nearer one in the same room, %u in another room",
+                 s_qol_cnt_lookups, s_qol_cnt_found, s_qol_cnt_dls, s_qol_cnt_batches, s_qol_cnt_tris, s_qol_cnt_moved,
+                 s_qol_inv_batch, s_qol_inv_room);
     s_qol_cnt_lookups = s_qol_cnt_found = s_qol_cnt_dls = s_qol_cnt_batches = s_qol_cnt_tris = s_qol_cnt_moved = 0;
+    s_qol_inv_batch = s_qol_inv_room = 0;
 }
 
 static void gfx_qol_sort_batch(void) {
@@ -513,6 +522,20 @@ static void gfx_qol_sort_batch(void) {
     }
     s_qol_cnt_batches++;
     s_qol_cnt_tris += (unsigned)ntris;
+    {
+        float sum = 0.0f;
+        for (size_t t = 0; t < ntris; t++) {
+            sum += keys[t].first;
+        }
+        const float mean = sum / (3.0f * (float)ntris);
+        if (s_qol_near_w > 0.0f && mean > s_qol_near_w * 1.1f) {
+            (s_qol_near_dl == s_qol_dl_seq ? s_qol_inv_batch : s_qol_inv_room)++;
+        }
+        if (mean > 0.0f && (s_qol_near_w <= 0.0f || mean < s_qol_near_w)) {
+            s_qol_near_w = mean;
+            s_qol_near_dl = s_qol_dl_seq;
+        }
+    }
     if (moved == 0) {
         return;
     }
@@ -525,7 +548,7 @@ static void gfx_qol_sort_batch(void) {
 
 static void gfx_flush(void) {
     if (buf_vbo_len > 0) {
-        if (s_qol_batch_sort && buf_vbo_num_tris > 1) {
+        if (s_qol_batch_sort && buf_vbo_num_tris >= 1) {
             gfx_qol_sort_batch();
         }
         s_qol_batch_sort = false;
@@ -7075,6 +7098,7 @@ static void gfx_run_dl(Gfx* cmd) {
                         gfx_flush();
                         s_qol_room_xlu_depth++;
                         s_qol_cnt_dls++;
+                        s_qol_dl_seq++;   /* D1205 */
                     }
                     if (subGFX != nullptr) {
                         gfx_run_dl(subGFX);
@@ -7678,6 +7702,7 @@ static void gfx_frame_body(Gfx* commands, bool emit_overlay, Gfx** overlay_io, u
     s_interp_seg14 = 0;
     s_qol_sec_seg14 = 0;   /* D1202: rooms load and unload between passes */
     s_qol_room_xlu_depth = 0;
+    s_qol_near_w = 0.0f;   /* D1205: per pass */
     gfx_qol_xlu_log();
     gfx_texfp_log();
     *perf_tpre = perf_t0 ? gfx_perf_now_ns() : 0;

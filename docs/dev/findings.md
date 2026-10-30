@@ -1113,6 +1113,7 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D1202 | **Cradle's overlapping translucent railings sort wrongly: room secondary-DL triangles draw in level-data order without depth writes; opt-in `Game.QoLXluSort` sorts them far to near per batch** | **LANDED 2026-10-29** (QoL, port renderer only: `gfx_pc.cpp`, `qolxlusort.c`); counters verified on Cradle; maintainer by-eye owed |
 | D1203 | **Texture-pack fingerprint keying run-verified: font 14/14; non-CI 22 -> 40/51 on Dam by re-applying the alt-row swap the port skips (D159); CI texel CRC matches but palette CRC not reproduced** | **PARTIAL 2026-10-29** (`gfx_pc.cpp`, `texpack.c`; counters + `GE_TEXFP_TRACE`); CI palette half open |
 | D1204 | **Own HD coverage, route (a): `gehd_build.py --fill` puts the 2026-10-11 upscale bake under the community pack (community wins; HUD numbers nearest via `GE_TEXRECT_CENSUS`); kit pack covers all 2697 numbers** | **BUILT 2026-10-29**; Dam load clean, worst first-use decode frame 1049 ms; maintainer by-eye owed |
+| D1205 | **Cradle check: railings misorder is across rooms (QoLXluSort now also orders the translucent room pass by distance, `bg.c` fenced: 11.5k -> 3.4k misordered batches); `Game.NoHitstun` never skipped the ordinary flinch (fixed)** | **FIXED 2026-10-30**; knockback question open; maintainer re-check owed |
 Phase 2 replaced the Phase-1 demo loop with the real `mainproc()` on real OS
 threads, compiled GE's real `src/sched.c`, and brought in PD's fast3d software
 RSP (`port/fast3d/`). The boot path now runs: ROM map → DRAM reserve → video
@@ -30355,3 +30356,34 @@ decode (`CLAUDE-notes/texture-packs.md`, "Replacement textures are decoded off t
 **Owed (maintainer, by eye):** the kit pack on 3 levels (e.g. Dam, Facility, Statue -- Statue/Aztec had the lowest
 community coverage, 22 %): fill art vs originals, seams on tiling textures, alpha edges, the level-start hitch.
 **Distribution stays as decided 2026-10-11:** the repo ships tooling only; any prebuilt pack is hosted separately.
+
+## D1205: maintainer Cradle check of D1201/D1202/D629 -- railings misorder is across rooms (room pass reordered by distance), and `Game.NoHitstun` never skipped the ordinary flinch -- FIXED 2026-10-30, re-check owed
+
+**Maintainer, one Cradle session (kit `31696915` code):** D1201 explosion limit works; endless death cam and no damage
+sound work; **D1202 railings not fixed** (F11 burst: the far curved bridge's lattice paints over the near truss);
+**no knockback and no flinching "don't work"**.
+
+**Railings:** the D1202 per-batch sort ran (thousands of batches a window) but cannot reach the cause. New counter
+(`D1205 left misordered`, in the D1202 log line: batches drawn after a >10 % nearer one this pass, same room DL vs
+another room DL): at the Cradle spawn ~11.5k per 600 frames come from **another room**, ~10-180 from the same room.
+`bg.c`'s translucent pass orders rooms by portal depth (`unk1`), which on Cradle's big overlapping outdoor rooms is
+not distance. **Fix (`src/game/bg.c`, fenced `#ifdef PORT`, only with `Game.QoLXluSort`; the original loop is
+untouched and runs when off; Rule-2 standing grant):** the same per-room body (room secondary DL, then its props
+pass) runs farthest room first by room-bounds centre distance (as the D909 XBLA walk measures it). Measured at the
+spawn: another-room misorder 11.5k -> ~3.4k per 600 frames. Nearest-point-of-bounds distance was also measured
+(5.8k / 1.9k, worse in total) and not kept. What remains is rooms whose centre misleads; a per-triangle global sort
+would need deferring room DLs with their state, not attempted.
+
+**No flinching:** the D629 hook skipped only the "shot in the backside" special (`chraction.c` ~2280); skipping it
+leaves `another_flag == 0`, so the ordinary hit-reaction-table flinch right after it still ran on every hit (the
+hook's comment claimed both). **Fix:** that block is also gated (`another_flag == 0 && !portNoHitstun`); `flag9c = 0`
+still runs; with the option on there is no flinch, so the hand-hit weapon drop (`flag9c && another_flag`) does not
+fire either. Default 0 = original.
+
+**No knockback:** not changed. The hook does stop the post-death slide (`chr.c` ~1570 moves the body only while
+`act_die.timeextra` > 0, and the hook leaves it 0); the death animation itself is chosen before it and is untouched.
+Which of the two the maintainer saw is asked (with a pistol the slide is small either way).
+
+**Verified:** ntsc/pal/jpn syntax (`bg.c`, `chraction.c`, `gfx_pc.cpp`); clean build; Cradle `-level_41` counters
+above, rc 0; Bunker 60 s defaults rc 0. Kit exe updated. **Owed (maintainer):** Cradle catwalks with the option on;
+a flinch check with No flinching on.

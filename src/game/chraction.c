@@ -2328,7 +2328,15 @@ void triggered_on_shot_hit(ChrRecord *self, coord3d *arg1, f32 arg2, s32 req_ani
                 another_flag = 1;
             }
 
+#if defined(PORT)
+            /* D1205: Game.NoHitstun also skips the ordinary flinch. D629 gated
+             * only the special above; skipping it left another_flag 0, so this
+             * table flinch still played on every hit (maintainer: "no flinch
+             * broken"). Default 0 = original. */
+            if (another_flag == 0 && !portNoHitstun)
+#else
             if (another_flag == 0)
+#endif
             {
                 if ((g_HitReactionTable[animation_something_index].flinchAnims != NULL) && (g_HitReactionTable[animation_something_index].flinchAnimCount > 0))
                 {

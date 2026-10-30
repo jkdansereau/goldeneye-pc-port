@@ -757,7 +757,76 @@ Gfx *sub_GAME_7F0B3C8C(Gfx *gdl)
  
     if (g_BgNumberOfRoomsDrawn);
     if (dword_CODE_bss_8007FFA0);
- 
+
+#ifdef PORT
+    /* D1205: Game.QoLXluSort -- the translucent pass below orders rooms by
+     * portal depth (unk1), which on big overlapping outdoor rooms (Cradle) is
+     * not distance: a farther room's railings drew over a nearer room's
+     * (counter: ~19 batches a frame at the Cradle spawn). With the option on,
+     * the same per-room body runs farthest room first (room bounds centre vs
+     * the camera, as the D909 XBLA walk measures it). Off: the original loop
+     * below, untouched. Within a room the renderer sorts batches (D1202). */
+    {
+        extern s32 portQoLXluSort;
+        if (portQoLXluSort && g_BgNumberOfRoomsDrawn > 0)
+        {
+            static s32 order[256];   /* >= the draw list (NTSC 204 slots) */
+            static f32 dist[256];
+            struct coord3d *cam = bondviewGetCurrentPlayersPosition();
+            s32 n = g_BgNumberOfRoomsDrawn < 256 ? g_BgNumberOfRoomsDrawn : 256;
+            s32 k;
+
+            for (k = 0; k < n; k++)   /* dist[] is per draw slot */
+            {
+                s32 r = dword_CODE_bss_8007FFA0[k].roomid;
+                /* bounds centre (measured better overall than the nearest point, D1205) */
+                f32 dx = (g_BgRoomInfo[r].minbounds.x + g_BgRoomInfo[r].maxbounds.x) * 0.5f - cam->x;
+                f32 dy = (g_BgRoomInfo[r].minbounds.y + g_BgRoomInfo[r].maxbounds.y) * 0.5f - cam->y;
+                f32 dz = (g_BgRoomInfo[r].minbounds.z + g_BgRoomInfo[r].maxbounds.z) * 0.5f - cam->z;
+                dist[k] = dx * dx + dy * dy + dz * dz;
+            }
+            for (k = 0; k < n; k++)   /* insertion sort of slots, farthest first */
+            {
+                s32 m = k;
+                while (m > 0 && dist[order[m - 1]] < dist[k])
+                {
+                    order[m] = order[m - 1];
+                    m--;
+                }
+                order[m] = k;
+            }
+
+            for (k = 0; k < n; k++)
+            {
+                j = order[k];
+                gSPMatrix(gdl++, osVirtualToPhysical((void*)get_BONDdata_field_10E0()), (G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_PROJECTION));
+                gdl = fogSetRenderFogColor(
+                    bgScissorCurrentPlayerViewF(
+                        gdl++,
+                        dword_CODE_bss_8007FFA0[j].bbox.min.x,
+                        dword_CODE_bss_8007FFA0[j].bbox.min.y,
+                        dword_CODE_bss_8007FFA0[j].bbox.max.x,
+                        dword_CODE_bss_8007FFA0[j].bbox.max.y),
+                    1);
+
+                if (get_debug_do_draw_bg() && sub_GAME_7F0BD8F0())
+                {
+                    gdl = bgRenderRoomSecondary(gdl, dword_CODE_bss_8007FFA0[j].roomid);
+                }
+
+                gSPMatrix(gdl++, osVirtualToPhysical((void*)currentPlayerGetProjectionMatrix()), (G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_PROJECTION));
+                gdl = fogRenderClearFogMode(gdl);
+
+                if (get_debug_do_draw_obj() && sub_GAME_7F0BD8F0())
+                {
+                    gdl = chrpropsRenderPass(gdl, dword_CODE_bss_8007FFA0[j].roomid, 1);
+                }
+            }
+            return gdl;
+        }
+    }
+#endif
+
     for (i = b_max; i >= b_min; i--)
     {
     #ifdef DEBUG
