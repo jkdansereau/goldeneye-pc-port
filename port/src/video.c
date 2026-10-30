@@ -136,10 +136,27 @@ s32 portNoHitFlash = 0;
  * Sim-affecting (knockback, hitstun, bodies) -- force off in MP/netplay once
  * that exists; they shift the RNG stream / chr slot usage when on. */
 s32 portNoKnockback = 0;
+/* D1207: Game.NoBondKnockback -- no shove when Bond is hit (bondview2.c record_damage_kills). */
+s32 portNoBondKnockback = 0;
+/* D1208: Game.NoBondHitstun -- a hit no longer locks Bond's trigger (SP; bondview2.c). */
+s32 portNoBondHitstun = 0;
 s32 portNoHitstun = 0;
 s32 portNoDamageSound = 0;
 s32 portEndlessDeathCam = 0;
 s32 portBodiesStay = 0;
+
+/* D1206: a body a level script asked about past the original removal time is
+ * detached from its id (src/game/chrai.c AI_IFChrDoesNotExist) instead of
+ * removed; logged so a session log shows it happening. */
+void portBodiesStayDetached(s32 oldnum)
+{
+    static unsigned n = 0;
+    n++;
+    if (n <= 8 || (n & (n - 1)) == 0) {
+        sysLogPrintf(LOG_INFO, "D1206 BodiesStay: kept the body of chr %d (script asked; detached from its id; %u so far)",
+                     (int)oldnum, n);
+    }
+}
 
 /* D629 item 7: Game.ExtendedMpRoster -- offer every mp_chr_setup[] entry in
  * character select instead of the 8 (or 0x21 post-Agent/Cradle) the front-end
@@ -155,6 +172,23 @@ s32 portExtendedMpRoster = 0;
  * registry is exactly the vanilla table and no second page exists. Also
  * folds the extended MP roster on (port/src/main.c). */
 s32 portCutContent = 0;
+
+/* D1201: Game.QoLExplosionLimit -- opt-in fix for an original-game limit.
+ * The game keeps 6 explosion slots (20 smoke) and silently skips any explosion
+ * created while they are full; the player's own bullet-impact puffs fill them
+ * in a firefight, so turret and grenade blasts go missing (D486, same on
+ * 1964). On: 24 / 40 slots and a reused slot starts without stale parts.
+ * Read at stage load (src/game/initexplosioncasing.c), so a change applies
+ * from the next stage. Off = original pool sizes and allocation. */
+s32 portQoLExplosionLimit = 0;
+
+/* D1202: Game.QoLXluSort -- opt-in fix for an original-game artefact. A room's
+ * translucent geometry (Cradle's catwalk half-walls, grates, glass) is drawn in
+ * level-data order without depth writes, so a farther pane can draw over a
+ * nearer one (same on 1964). On: the renderer draws each such batch far to near
+ * (port/fast3d/gfx_pc.cpp, port/src/qolxlusort.c). Port renderer only, no
+ * src/game change; off = the original order. */
+s32 portQoLXluSort = 0;
 
 
 /* v0.4.0 M2 (D373/D379): in-game crosshair on/off + tint
@@ -623,11 +657,15 @@ PD_CONSTRUCTOR static void videoConfigInit(void)
     configRegisterInt("Game.SkipIntro", &portSkipIntro, 0, 1);
     configRegisterInt("Game.NoHitFlash", &portNoHitFlash, 0, 1);
     configRegisterInt("Game.NoKnockback", &portNoKnockback, 0, 1);        /* D629 */
+    configRegisterInt("Game.NoBondKnockback", &portNoBondKnockback, 0, 1); /* D1207 */
+    configRegisterInt("Game.NoBondHitstun", &portNoBondHitstun, 0, 1);     /* D1208 */
     configRegisterInt("Game.NoHitstun", &portNoHitstun, 0, 1);            /* D629 */
     configRegisterInt("Game.NoDamageSound", &portNoDamageSound, 0, 1);    /* D629 */
     configRegisterInt("Game.EndlessDeathCam", &portEndlessDeathCam, 0, 1);/* D629 */
     configRegisterInt("Game.BodiesStay", &portBodiesStay, 0, 1);          /* D629 */
-    configRegisterInt("Game.ExtendedMpRoster", &portExtendedMpRoster, 0, 1); /* D629 */
+    configRegisterInt("Game.ExtendedMpRoster", &portExtendedMpRoster, 0, 1); /* D629; legacy since D1183 (migrates to Game.CutContent, main.c) */
+    configRegisterInt("Game.QoLExplosionLimit", &portQoLExplosionLimit, 0, 1); /* D1201 */
+    configRegisterInt("Game.QoLXluSort", &portQoLXluSort, 0, 1);       /* D1202 */
     configRegisterInt("Game.CutContent", &portCutContent, 0, 1);            /* D979 */
     configRegisterInt("Game.AIWideView", &cfgAIWideView, 0, 1);   /* D468 */
     configRegisterInt("Video.CrosshairHide",  &portCrosshairHide, 0, 1);  /* v0.4.0 M2 (D373) */
@@ -892,12 +930,16 @@ static const struct { const char *key; double n64, port; } kVideoPresets[] = {
     { "Game.ScreenShakeIntensity",   1,   1 },   /* D181 */
     { "Game.NoHitFlash",             0,   0 },   /* D232 */
     { "Game.NoKnockback",            0,   0 },   /* D629: opt-in, off in both presets */
+    { "Game.NoBondKnockback",        0,   0 },   /* D1207 */
+    { "Game.NoBondHitstun",          0,   0 },   /* D1208 */
     { "Game.NoHitstun",              0,   0 },   /* D629 */
     { "Game.NoDamageSound",          0,   0 },   /* D629 */
     { "Game.EndlessDeathCam",        0,   0 },   /* D629 */
     { "Game.BodiesStay",             0,   0 },   /* D629 */
     { "Game.ExtendedMpRoster",       0,   0 },   /* D629 */
     { "Game.CutContent",             0,   0 },   /* D979: 0 in BOTH columns (D1126 shape) -- neither preset turns it on */
+    { "Game.QoLExplosionLimit",      0,   0 },   /* D1201: QoL opt-in, neither preset turns it on */
+    { "Game.QoLXluSort",             0,   0 },   /* D1202 */
     { "Video.CrosshairHide",         0,   0 },   /* D373 */
     { "Video.CrosshairPersistent",   0,   0 },   /* D436: aim mode only, as the N64 */
     { "Input.AimMode",               0,   0 },   /* N64 aim (D337) */
@@ -1207,6 +1249,11 @@ static u32 frames = 0;
 /* Set by the host event pump (F12), consumed on the render thread in
  * videoEndFrame where a GL context is current. */
 static volatile int screenshotReq = 0;
+/* D1187 (dev, GE_BURSTCAPTURE=<n>, inert unless set): F11 saves the next <n>
+ * presents (default 12) exactly as they went to the screen, to
+ * ppm/burst_<k>_<i>.ppm, so a maintainer's by-eye motion report (ghosting at
+ * 120 Hz) comes with the frames that showed it. */
+static SDL_atomic_t s_burstReq;
 static char s_shotPath[260];   /* D1031: GE_SHOTLIST names the next screenshot; empty = F12's numbered shot_NNN.png */
 
 
@@ -1741,6 +1788,8 @@ void videoPumpEvents(void)
                 videoRequestQuit("Alt+F4");
             } else if (ev.key.keysym.sym == SDLK_F12 && !ev.key.repeat) {
                 screenshotReq = 1;
+            } else if (ev.key.keysym.sym == SDLK_F11 && !ev.key.repeat && getenv("GE_BURSTCAPTURE")) {
+                SDL_AtomicSet(&s_burstReq, 1);   /* D1187 */
             } else if (ev.key.keysym.sym == SDLK_F10 && !ev.key.repeat) {
                 /* F10: port-layer options overlay (the one PC options UI). */
                 optionsOverlayToggle();
@@ -1816,6 +1865,17 @@ void videoSyncSplitScreen(void)
         static int lastSplit = -1;
         int split = getPlayerCount() >= 2 && lvlGetCurrentStageToLoad() != LEVELID_TITLE;
         if (split != lastSplit) { sysLogPrintf(LOG_NOTE, "D416 split=%d players=%d stage=%d", split, (int)getPlayerCount(), (int)lvlGetCurrentStageToLoad()); lastSplit = split; }
+        {   /* D1194: mark every stage change, so a level-start hitch can be found in the log */
+            static int lastStage = -2;
+            const int st = (int)lvlGetCurrentStageToLoad();
+            if (st != lastStage) {
+                extern int portFramesRendered(void);
+                extern void portInterpLogRearmOnStage(void);
+                sysLogPrintf(LOG_NOTE, "STAGE %d at frame %d", st, portFramesRendered());
+                portInterpLogRearmOnStage();
+                lastStage = st;
+            }
+        }
         gfx_set_split_screen(split);
     }
 }
@@ -1834,6 +1894,22 @@ void videoSubmitCommands(Gfx *cmds)
  * the swap is undefined on buffer-exchange drivers (Mesa/WSLg) -> black. */
 static void videoPreSwapCapture(void)
 {
+    {   /* D1187: GE_BURSTCAPTURE (see s_burstReq) */
+        static int left = 0, idx = 0, burst = 0, n = -1;
+        if (n < 0) { const char *e = getenv("GE_BURSTCAPTURE"); n = e ? (atoi(e) > 0 ? atoi(e) : 12) : 0; }
+        if (n > 0 && SDL_AtomicSet(&s_burstReq, 0) && left == 0) {
+            left = n; idx = 0; burst++;
+            GE_MKDIR("ppm");
+            sysLogPrintf(LOG_NOTE, "D1187 burst %d: capturing %d presents", burst, n);
+        }
+        if (left > 0) {
+            char path[128];
+            snprintf(path, sizeof(path), "ppm/burst_%02d_%02d.ppm", burst, idx++);
+            gfx_opengl_dump_bound_fbo((uint32_t)gfx_current_window_dimensions.width,
+                                      (uint32_t)gfx_current_window_dimensions.height, path);
+            left--;
+        }
+    }
     /* GE_PCDUMP="first-last" / "first-last:step" -> ./ppm/frame_NNNNNN.ppm.
      * Also honours [Debug] FrameDump in ge007.ini (env var wins). */
     const char *pcdump = configGetFrameDump();
@@ -1852,8 +1928,14 @@ static void videoPreSwapCapture(void)
             char path[128];
             static int perPresent = -1;   /* D578 dev: every present, not the last per frame */
             if (perPresent < 0) perPresent = getenv("GE_PCDUMP_PRESENTS") != NULL;
-            if (perPresent && s_dumpSlot >= 0)
-                snprintf(path, sizeof(path), "ppm/frame_%06d_p%d.ppm", fr, s_dumpSlot);
+            if (perPresent && s_dumpSlot >= 0) {
+                /* D1188: a running present number + the game moment the slot
+                 * shows (sim us), so a steady turn's images can be checked
+                 * against the time they stand for. */
+                extern double portInterpSlotSim(int k);
+                static unsigned presentNo = 0;
+                snprintf(path, sizeof(path), "ppm/present_%05u_sim%.0f.ppm", presentNo++, portInterpSlotSim(s_dumpSlot));
+            }
             else
                 snprintf(path, sizeof(path), "ppm/frame_%06d.ppm", fr);
             gfx_opengl_dump_bound_fbo((uint32_t)gfx_current_window_dimensions.width,

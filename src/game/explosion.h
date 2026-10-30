@@ -7,9 +7,26 @@
 // applied that compiler factors out.
 #define EXPLOSION_DAMAGE_SCALER 1.0f
 
+#ifdef PORT
+/* D1201: Game.QoLExplosionLimit (off by default, forced off by the Original
+ * N64 preset). The two pool lengths are read at stage load
+ * (initexplosioncasing.c) and stay fixed for the stage, so every loop over a
+ * pool walks exactly what was allocated. Off they are the original 6 / 20:
+ * same allocation, same loops. On, the full pool stops the game silently
+ * skipping explosions (turrets, grenades) under heavy fire (D486). */
+extern s32 g_ExplosionBufferLen;
+extern s32 g_SmokeBufferLen;
+#define EXPLOSION_BUFFER_LEN g_ExplosionBufferLen
+#define SMOKE_BUFFER_LEN g_SmokeBufferLen
+#define EXPLOSION_BUFFER_LEN_N64 6
+#define SMOKE_BUFFER_LEN_N64 20
+#define EXPLOSION_BUFFER_LEN_QOL 24
+#define SMOKE_BUFFER_LEN_QOL 40
+#else
 #define EXPLOSION_BUFFER_LEN 6
-#define EXPLOSION_PARTS_LEN 40
 #define SMOKE_BUFFER_LEN 20
+#endif
+#define EXPLOSION_PARTS_LEN 40
 #define SMOKE_PARTS_LEN 10
 #define SCORCH_BUFFER_LEN 20
 #define IMPACT_TYPE_LEN 20

@@ -409,9 +409,149 @@ struct TickTexTimer {   /* D583 SLOW line: time inside import_texture (all exits
  * D1122 widened (whole-view) decal scissor. Definition lives with the D1122 probe.
  * Inert unless a widened scissor is currently applied. */
 static void gfx_qol_note_flush(void);
+static void gfx_texrect_census(int tn);   /* D1204, defined with s_in_texrect */
+
+/* D1202: Game.QoLXluSort (off by default, forced off by the Original N64
+ * preset). A room's translucent geometry (bg.c bgRenderRoomSecondary: Cradle's
+ * catwalk half-walls, grates, glass) is drawn in level-data order without
+ * depth writes, so where two of its triangles overlap the later one wins even
+ * when it is farther away; the N64 and 1964 do the same. With the option on, a
+ * batch of such triangles is drawn far to near (mean clip w). A batch is one
+ * material: different textures keep the game's order between them. Only that
+ * display list qualifies (port/src/qolxlusort.c); shadows, explosions and props
+ * are translucent too but never drawn through it (D1124). */
+extern "C" s32 portQoLXluSort;
+extern "C" uint32_t qolRoomSecondaryDl(uint32_t seg14);
+extern "C" u32 videoGetFrameCount(void);   /* port/src/video.c */
+static int s_qol_room_xlu_depth = 0;   /* > 0 inside the current room's secondary DL */
+static bool s_qol_batch_sort = false;   /* the buffered batch qualifies */
+static uint32_t s_qol_sec_seg14 = 0;   /* the vertex segment s_qol_sec_dl was looked up for */
+static uint32_t s_qol_sec_dl = 0;   /* its secondary DL, as the raw G_DL word */
+static unsigned s_qol_cnt_dls = 0, s_qol_cnt_batches = 0, s_qol_cnt_tris = 0, s_qol_cnt_moved = 0;
+static unsigned s_qol_cnt_lookups = 0, s_qol_cnt_found = 0;
+/* D1205: misorder left after the per-batch sort. A batch whose mean clip w is
+ * >10% beyond the nearest batch already drawn this frame may paint over it:
+ * counted per same room DL (another texture) or another room DL. */
+static unsigned s_qol_inv_batch = 0, s_qol_inv_room = 0, s_qol_dl_seq = 0;
+static float s_qol_near_w = 0.0f;
+static unsigned s_qol_near_dl = 0;
+static unsigned s_qol_log_bucket = 0;
+
+/* D1202 session-log line, every 600 frames while the option is on: room
+ * lookups (vertex-segment changes) / rooms with translucent geometry / their
+ * DLs drawn / batches sorted (triangles, triangles that changed place). */
+/* D1203: the rows an emulator fingerprints. The game pre-swaps every second
+ * row of a texture-table texture for the RDP's odd-line TMEM XOR
+ * (image.c texSwapAltRowBytes: the two 32-bit words of each 8-byte group, 16-
+ * byte groups for 32-bit texels); the port skips that (D159: fast3d wants
+ * linear rows), so its RDRAM copy is linear while an emulator hashes the
+ * swapped one. Re-apply the swap to a copy, rows counted from the image start.
+ * Only textures with a texture number come through image.c (the font does
+ * not, D635). */
+static const uint8_t* gfx_texfp_reswap(const uint8_t* src, uint32_t stride, uint32_t h, bool texel32) {
+    static std::vector<uint8_t> buf;
+    buf.assign(src, src + (size_t)stride * h);
+    const uint32_t group = texel32 ? 16 : 8, half = group / 2;
+    for (uint32_t y = 1; y < h; y += 2) {
+        uint8_t* r = buf.data() + (size_t)y * stride;
+        for (uint32_t x = 0; x + group <= stride; x += group) {
+            uint8_t t[8];
+            memcpy(t, r + x, half);
+            memmove(r + x, r + x + half, half);
+            memcpy(r + x + half, t, half);
+        }
+    }
+    return buf.data();
+}
+
+/* D1203: D637 fingerprint fallback counters (texture-cache misses of textures
+ * with no texture number: lookups / pack hits), logged every 600 frames while
+ * the pack has fingerprint files and there was a lookup. */
+static unsigned s_texfp_lookups = 0, s_texfp_hits = 0, s_texfp_i8 = 0, s_texfp_i8_hits = 0;
+static unsigned s_texfp_ci = 0, s_texfp_ci_hits = 0;
+static unsigned s_texfp_log_bucket = 0;
+static void gfx_texfp_log(void) {
+    if (s_texfp_lookups == 0 && s_texfp_ci == 0) {
+        return;
+    }
+    const unsigned bucket = (unsigned)videoGetFrameCount() / 600;
+    if (bucket == s_texfp_log_bucket) {
+        return;
+    }
+    s_texfp_log_bucket = bucket;
+    sysLogPrintf(LOG_INFO, "D1203 texpack fingerprint: %u lookups, %u pack hits (I8, the font's format: %u, %u hits); CI: %u lookups, %u hits",
+                 s_texfp_lookups, s_texfp_hits, s_texfp_i8, s_texfp_i8_hits, s_texfp_ci, s_texfp_ci_hits);
+    s_texfp_lookups = s_texfp_hits = s_texfp_i8 = s_texfp_i8_hits = s_texfp_ci = s_texfp_ci_hits = 0;
+}
+
+static void gfx_qol_xlu_log(void) {
+    if (!portQoLXluSort) {
+        return;
+    }
+    const unsigned bucket = (unsigned)videoGetFrameCount() / 600;
+    if (bucket == s_qol_log_bucket) {
+        return;
+    }
+    s_qol_log_bucket = bucket;
+    sysLogPrintf(LOG_INFO, "D1202 QoLXluSort: %u lookups, %u with xlu geometry, %u room xlu DLs, %u batches sorted (%u tris, %u moved); "
+                 "D1205 left misordered: %u batches after a nearer one in the same room, %u in another room",
+                 s_qol_cnt_lookups, s_qol_cnt_found, s_qol_cnt_dls, s_qol_cnt_batches, s_qol_cnt_tris, s_qol_cnt_moved,
+                 s_qol_inv_batch, s_qol_inv_room);
+    s_qol_cnt_lookups = s_qol_cnt_found = s_qol_cnt_dls = s_qol_cnt_batches = s_qol_cnt_tris = s_qol_cnt_moved = 0;
+    s_qol_inv_batch = s_qol_inv_room = 0;
+}
+
+static void gfx_qol_sort_batch(void) {
+    const size_t ntris = buf_vbo_num_tris;
+    const size_t tri_floats = buf_vbo_len / ntris;
+    const size_t vtx_floats = tri_floats / 3;   /* x, y, z, w first */
+    static std::vector<std::pair<float, uint32_t>> keys;
+    static std::vector<float> tmp;
+    keys.resize(ntris);
+    for (size_t t = 0; t < ntris; t++) {
+        const float* v = &buf_vbo[t * tri_floats];
+        keys[t].first = v[3] + v[vtx_floats + 3] + v[2 * vtx_floats + 3];
+        keys[t].second = (uint32_t)t;
+    }
+    /* far (large w) first; stable so equal depths keep the game's order */
+    std::stable_sort(keys.begin(), keys.end(),
+                     [](const std::pair<float, uint32_t>& a, const std::pair<float, uint32_t>& b) { return a.first > b.first; });
+    unsigned moved = 0;
+    for (size_t t = 0; t < ntris; t++) {
+        moved += keys[t].second != t;
+    }
+    s_qol_cnt_batches++;
+    s_qol_cnt_tris += (unsigned)ntris;
+    {
+        float sum = 0.0f;
+        for (size_t t = 0; t < ntris; t++) {
+            sum += keys[t].first;
+        }
+        const float mean = sum / (3.0f * (float)ntris);
+        if (s_qol_near_w > 0.0f && mean > s_qol_near_w * 1.1f) {
+            (s_qol_near_dl == s_qol_dl_seq ? s_qol_inv_batch : s_qol_inv_room)++;
+        }
+        if (mean > 0.0f && (s_qol_near_w <= 0.0f || mean < s_qol_near_w)) {
+            s_qol_near_w = mean;
+            s_qol_near_dl = s_qol_dl_seq;
+        }
+    }
+    if (moved == 0) {
+        return;
+    }
+    s_qol_cnt_moved += moved;
+    tmp.assign(buf_vbo, buf_vbo + buf_vbo_len);
+    for (size_t t = 0; t < ntris; t++) {
+        memcpy(&buf_vbo[t * tri_floats], &tmp[keys[t].second * tri_floats], tri_floats * sizeof(float));
+    }
+}
 
 static void gfx_flush(void) {
     if (buf_vbo_len > 0) {
+        if (s_qol_batch_sort && buf_vbo_num_tris >= 1) {
+            gfx_qol_sort_batch();
+        }
+        s_qol_batch_sort = false;
         gfx_qol_note_flush();
         s_perf_batches++;
         s_perf_tris += buf_vbo_num_tris;
@@ -1637,6 +1777,7 @@ static void import_texture(int i, int tile, bool importReplacement) {
     int texpack_w = 0, texpack_h = 0, texpack_opaque = 0, texpack_tn = -1;
     {
         const int tn = texpackCurrentTexNum();   /* set by texpackBeginImport above */
+        gfx_texrect_census(tn);   /* D1204 */
         uint32_t src_tag = 0;
         if (tn >= 0 && texpackLookup(tn, &src_tag)) {
             texpack_tn = tn;
@@ -1702,9 +1843,111 @@ static void import_texture(int i, int tile, bool importReplacement) {
                 th = (have >= bpl) ? (have - bpl) / stride + 1 : 0;
             if (th > 0) {
                 const uint8_t* src = gfx_tex_normalize_source(orig_addr, stride * (th - 1) + bpl);
+                if (texpackCurrentTexNum() >= 0 && !windowed && stride % 8 == 0 &&
+                    (uint64_t)stride * th <= have)   /* D1203: a texture-table texture: hash the swapped rows */
+                    src = gfx_texfp_reswap(src, stride, th, siz == G_IM_SIZ_32b);
                 const uint32_t crc = texpackRiceCrc(src, bpl, th, stride);
                 texpack_px = texpackFpReplacement(crc, fmt, siz, &texpack_w, &texpack_h,
                                                   &texpack_opaque);
+                s_texfp_lookups++;   /* D1203 */
+                s_texfp_hits += texpack_px != nullptr;
+                if (fmt == G_IM_FMT_I && siz == G_IM_SIZ_8b) {   /* the font's format (D635) */
+                    s_texfp_i8++;
+                    s_texfp_i8_hits += texpack_px != nullptr;
+                }
+                {   /* D1203: GE_TEXFP_TRACE=N logs the first N lookups (load shape + key) */
+                    static int trace_left = -1;
+                    if (trace_left < 0) {
+                        const char* e = getenv("GE_TEXFP_TRACE");
+                        trace_left = e ? atoi(e) : 0;
+                    }
+                    if (trace_left > 0) {
+                        trace_left--;
+                        sysLogPrintf(LOG_INFO, "D1203 fp: fmt %u siz %u tile %ux%u line %u bpl %u stride %u th %u windowed %d have %u -> %08X#%u#%u %s",
+                                     (unsigned)fmt, (unsigned)siz,
+                                     (unsigned)(((rdp.texture_tile[tile].lrs - rdp.texture_tile[tile].uls) >> 2) + 1),
+                                     (unsigned)(((rdp.texture_tile[tile].lrt - rdp.texture_tile[tile].ult) >> 2) + 1),
+                                     (unsigned)rdp.texture_tile[tile].line_size_bytes, bpl, stride, th, (int)windowed, have,
+                                     crc, (unsigned)fmt, (unsigned)siz, texpack_px ? "HIT" : "miss");
+                    }
+                }
+            }
+        }
+    }
+
+    /* D1203: CI textures with no pack file, keyed as GLideN64 names them
+     * (GOLDENEYE#<texels>#2#<siz>#<palette>_ciByRGBA.png): the texel CRC over the
+     * tile's width at the TMEM line, and RiceCRC32 over the palette entries
+     * 0..cimax (the largest index the texels use) -- for CI4 the tile's
+     * 16-entry bank. Width/height as GLideN64 picks them (Textures.cpp: a
+     * LoadTile window's own extent; a LoadBlock tile's size, or its wrap mask
+     * when not clamped). */
+    if (!texpack_px && texpack_tn < 0 && fmt == G_IM_FMT_CI &&
+        (siz == G_IM_SIZ_8b || siz == G_IM_SIZ_4b) && texpackFpCount() > 0) {
+        const auto& tt = rdp.texture_tile[tile];
+        const bool windowed = loaded_texture.line_size_bytes != loaded_texture.full_image_line_size_bytes;
+        uint32_t w, h, stride;
+        if (windowed) {
+            stride = loaded_texture.full_image_line_size_bytes;
+            w = (siz == G_IM_SIZ_8b) ? loaded_texture.line_size_bytes : loaded_texture.line_size_bytes * 2;
+            h = loaded_texture.line_size_bytes ? loaded_texture.size_bytes / loaded_texture.line_size_bytes : 0;
+        } else {
+            const uint32_t tw = ((uint32_t)((tt.lrs - tt.uls) >> 2) & 0x3FF) + 1;
+            const uint32_t th2 = ((uint32_t)((tt.lrt - tt.ult) >> 2) & 0x3FF) + 1;
+            const uint32_t mw = tt.masks ? (1u << tt.masks) : tw;
+            const uint32_t mh = tt.maskt ? (1u << tt.maskt) : th2;
+            w = ((tt.cms & G_TX_CLAMP) && tw <= 256) ? std::min(mw, tw) : mw;
+            h = (((tt.cmt & G_TX_CLAMP) && th2 <= 256) || mh > 256) ? std::min(mh, th2) : mh;
+            stride = tt.line_size_bytes;
+        }
+        const uint32_t rowbytes = (siz == G_IM_SIZ_8b) ? w : (w >> 1);
+        const uint32_t have = windowed ? loaded_texture.full_size_bytes : loaded_texture.size_bytes;
+        if (rowbytes >= 4 && stride >= rowbytes && h > 0) {
+            if ((uint64_t)stride * (h - 1) + rowbytes > have)
+                h = (have >= rowbytes) ? (have - rowbytes) / stride + 1 : 0;
+        } else {
+            h = 0;
+        }
+        if (h > 0) {
+            const uint32_t span = stride * (h - 1) + ((rowbytes + 3) & ~3u);
+            const uint8_t* src = gfx_tex_normalize_source(orig_addr, std::min(span, have));
+            if (texpackCurrentTexNum() >= 0 && !windowed && stride % 8 == 0 && (uint64_t)stride * h <= have)
+                src = gfx_texfp_reswap(src, stride, h, false);   /* see gfx_texfp_reswap */
+            uint32_t cimax = 0;
+            for (uint32_t y = 0; y < h; y++) {
+                const uint8_t* r = src + (size_t)y * stride;
+                for (uint32_t x = 0; x < rowbytes; x++) {
+                    const uint32_t v = (siz == G_IM_SIZ_8b) ? r[x] : std::max<uint32_t>(r[x] >> 4, r[x] & 15);
+                    cimax = std::max(cimax, v);
+                }
+            }
+            const uint32_t crc = texpackRiceCrcGlide(src, rowbytes, h, stride);
+            uint8_t pal_n64[512];   /* the TLUT in N64 byte order */
+            for (int k = 0; k < 256; k++) {
+                pal_n64[2 * k] = (uint8_t)(rdp.palette[k] >> 8);
+                pal_n64[2 * k + 1] = (uint8_t)(rdp.palette[k] & 0xFF);
+            }
+            const uint8_t* bank = pal_n64 + ((siz == G_IM_SIZ_4b) ? (palette_index & 15) * 32 : 0);
+            const uint32_t palcrc = texpackRiceCrcGlide(bank, (cimax + 1) * 2, 1, 0);
+            texpack_px = texpackFpReplacementPal(crc, fmt, siz, palcrc, &texpack_w, &texpack_h, &texpack_opaque);
+            s_texfp_ci++;
+            s_texfp_ci_hits += texpack_px != nullptr;
+            static int ci_trace_left = -1;   /* GE_TEXFP_TRACE also covers CI lookups */
+            if (ci_trace_left < 0) {
+                const char* e = getenv("GE_TEXFP_TRACE");
+                ci_trace_left = e ? atoi(e) : 0;
+            }
+            if (ci_trace_left > 0) {
+                ci_trace_left--;
+                sysLogPrintf(LOG_INFO, "D1203 fp CI: siz %u w %u h %u rowbytes %u stride %u windowed %d cimax %u pal %u -> %08X#2#%u#%08X %s",
+                             (unsigned)siz, w, h, rowbytes, stride, (int)windowed, cimax, (unsigned)(palette_index & 15),
+                             crc, (unsigned)siz, palcrc, texpack_px ? "HIT" : "miss");
+                if (!texpack_px && cimax < 64) {   /* the palette as hashed (N64 order) */
+                    char hex[64 * 4 + 1];
+                    for (uint32_t k = 0; k < (cimax + 1) * 2 && k < 128; k++)
+                        snprintf(hex + 2 * k, 3, "%02X", bank[k]);
+                    sysLogPrintf(LOG_INFO, "D1203 fp CI pal %08X: %s", crc, hex);
+                }
             }
         }
     }
@@ -2344,6 +2587,13 @@ enum { INTERP_OFF = 0, INTERP_RECORD, INTERP_BLEND };
 struct InterpMtx { float m[4][4]; };
 static int s_interp_mode = INTERP_OFF;     /* per pass */
 static float s_interp_alpha = 1.0f;        /* blend factor of the current pass */
+/* D1187: a pass is a blend whenever its factor is not exactly the frame's own
+ * (1): below 1 it interpolates from the previous frame, above 1 (latency-free
+ * presents, GE_INTERP_EXTRAP) it extrapolates past this one. The lerps are
+ * plain a + (b - a) * t, so t > 1 needs no other change. */
+static inline bool interp_blend_t(float t) {
+    return t < 0.9999f || t > 1.0001f;
+}
 static bool s_interp_record = false;       /* record this pass's raw matrices */
 static bool s_interp_have_prev = false;
 static bool s_fb_engaged = false;   /* D957 Q11: file scope so gfx_interp_reset can clear it */
@@ -2419,6 +2669,8 @@ extern "C" int videoIsGamescope(void);   /* port/src/video.c (D957 Q18) */
 extern "C" int videoIsPal(void);         /* port/src/video.c (D957 Q12) */
 extern "C" float portNativeAspect(void);    /* port/src/video.c (D334) */
 extern "C" int current_menu;               /* game front-end state */
+extern "C" void gfx_opengl_set_region_clear_color(float r, float g, float b);   /* D1200 */
+extern "C" int portSkyRGB(uint8_t rgb[3]);                                      /* D1200, interpportal.c */
 #define GE_MENU_RUN_STAGE 11
 /* Cached float env-var, one-shot per call site (same pattern as GE_ENVFLAG in
  * envflag.h, which only covers booleans). NULL/empty -> the default. */
@@ -2600,6 +2852,7 @@ static unsigned s_interp_cnt_soft_skipped = 0;   /* D583: late softens skipped b
 static unsigned s_interp_cnt_ip_exact = 0, s_interp_cnt_ip_soft = 0, s_interp_cnt_late_exact = 0,
                 s_interp_cnt_late_soft = 0;
 static unsigned s_interp_hid_entering = 0;
+static bool s_interp_sc_hidden = false;   /* D1199: the last scissor applied was a D583 hide */
 static uint32_t s_interp_hid_ids[8];   /* D583: rooms hidden this frame (ROOMSET log) */
 static int s_interp_hid_n = 0;   /* D583: entering rooms hidden in in-between passes */
 /* D578 (room-change-exact): bg.c draws every room as gSPSegment(14 =
@@ -2761,7 +3014,7 @@ static unsigned s_interp_pmemo_hit = 0, s_interp_pmemo_diff = 0;
 
 static void gfx_interp_matrix_body(float matrix[4][4], bool proj, bool load);
 static void gfx_interp_matrix(float matrix[4][4], bool proj, bool load) {
-    if (!proj || !load || s_interp_mode != INTERP_BLEND || s_interp_alpha >= 1.0f) {
+    if (!proj || !load || s_interp_mode != INTERP_BLEND || !interp_blend_t(s_interp_alpha)) {
         gfx_interp_matrix_body(matrix, proj, load);
         return;
     }
@@ -2804,7 +3057,7 @@ static void gfx_interp_matrix_body(float matrix[4][4], bool proj, bool load) {
         memcpy(rec.m, matrix, sizeof(InterpMtx));
         s_interp_cur[key].push_back(rec);
     }
-    if (s_interp_mode != INTERP_BLEND || s_interp_alpha >= 1.0f) {
+    if (s_interp_mode != INTERP_BLEND || !interp_blend_t(s_interp_alpha)) {
         return;
     }
     auto it = s_interp_prev.find(key);
@@ -2892,7 +3145,7 @@ static void gfx_interp_matrix_body(float matrix[4][4], bool proj, bool load) {
             s_interp_have_corr = true;
             s_interp_corr_key = key;   /* which geometry's matrix the corr came from */
             rdp.viewport_or_scissor_changed = true;   /* portal scissor follows (gfx_interp_scissor) */
-            if (s_interp_loads_seen < 8 && t < 1.0f) {
+            if (s_interp_loads_seen < 8 && interp_blend_t(t)) {
                 s_interp_loads_seen++;
                 const float (*c)[4] = s_interp_corr;
                 const float det = c[0][0] * (c[1][1] * c[2][2] - c[1][2] * c[2][1]) -
@@ -2902,7 +3155,7 @@ static void gfx_interp_matrix_body(float matrix[4][4], bool proj, bool load) {
                 if (sc > 1e-6f) {
                     float cs = ((c[0][0] + c[1][1] + c[2][2]) / sc - 1.0f) * 0.5f;
                     cs = cs > 1.0f ? 1.0f : (cs < -1.0f ? -1.0f : cs);
-                    const float tickDeg = acosf(cs) * 57.29578f / (1.0f - t);
+                    const float tickDeg = acosf(cs) * 57.29578f / fabsf(1.0f - t);
                     /* D578 (a): same graded scheme as the projection check
                      * below -- soften (alphas pulled toward 1) from softDeg,
                      * fully exact only above the hard limit (the larger of
@@ -2959,8 +3212,8 @@ static void gfx_interp_matrix_body(float matrix[4][4], bool proj, bool load) {
              * (~0.05 deg); divided by (1 - alpha) it read as a 1.5+ deg/tick
              * turn (20-160 needless redraws per 10 s on the Deck). Measured only
              * where it means something. */
-            const bool meas = (1.0f - s_interp_alpha) > 0.1f || off > 0.25f;
-            const float perTick = meas ? off / fmaxf(1.0f - s_interp_alpha, 0.05f) : 0.0f;
+            const bool meas = fabsf(1.0f - s_interp_alpha) > 0.1f || off > 0.25f;
+            const float perTick = meas ? off / fmaxf(fabsf(1.0f - s_interp_alpha), 0.05f) : 0.0f;
             if (perTick > s_interp_turn_max) {
                 s_interp_turn_max = perTick;
             }
@@ -3148,7 +3401,7 @@ static bool gfx_mat4_finite(const float m[4][4]) {
 /* gSPSegment(SPSEGMENT_BG_DL): the world part of the pass begins. */
 static void gfx_pcam_arm(void) {
     s_pcam_armed = false;
-    if (s_interp_mode != INTERP_BLEND || s_interp_alpha >= 1.0f || s_pcam_conv < 0 || interp_propcam_off()) {
+    if (s_interp_mode != INTERP_BLEND || !interp_blend_t(s_interp_alpha) || s_pcam_conv < 0 || interp_propcam_off()) {
         return;
     }
     int32_t pw[16], rw[16];
@@ -3194,7 +3447,7 @@ static void gfx_pcam_arm(void) {
     float Rb[4][4];
     memcpy(Rb, R, sizeof(Rb));
     gfx_interp_matrix(Rb, true, true);
-    if (s_interp_alpha >= 1.0f || !gfx_mat4_finite(Rb) || !memcmp(Rb, R, sizeof(Rb))) {   /* D958: NaN-blind memcmp */
+    if (!interp_blend_t(s_interp_alpha) || !gfx_mat4_finite(Rb) || !memcmp(Rb, R, sizeof(Rb))) {   /* D958: NaN-blind memcmp */
         return;   /* exact pass (or no partner): nothing to correct */
     }
     float tmp[4][4];
@@ -3309,7 +3562,13 @@ static bool gfx_obj_plausible(const float a[4][4], const float b[4][4], float* s
             return false;
         }
         const float r = sqrtf(la / lb);
-        if (!(r >= 0.8f && r <= 1.25f && d / sqrtf(la * lb) >= 0.82f)) {   /* ~35 deg, scale jump */
+        /* D1198: was >= 0.82 (~35 deg): fast animation (Trevelyan's rolls, the
+         * gun's recoil/reload) failed it every few ticks and the whole model went
+         * exact inside a blended present -- a one-present jump against the world
+         * (1075 rejects in a Cradle fight). gfx_obj_blended restores each basis
+         * row's length (nlerp), which at the 120 Hz in-between alpha 0.5 is the
+         * exact half-angle for any turn under 180 deg; 90 deg keeps a margin. */
+        if (!(r >= 0.8f && r <= 1.25f && d / sqrtf(la * lb) >= GE_ENVF("GE_INTERPOBJ_COS", 0.0f))) {   /* 90 deg, scale jump */
             return false;
         }
     }
@@ -3598,11 +3857,18 @@ static void gfx_sp_matrix(uint8_t parameters, const int32_t* addr) {
         }
     }
 
-    if (s_interp_mode != INTERP_OFF && !addr_bad) {   /* D578 */
-        gfx_interp_matrix(matrix, (parameters & G_MTX_PROJECTION) != 0, (parameters & G_MTX_LOAD) != 0);
-    }
+    /* D1188: the D578 blend runs once, above. The 2026-10-18 v0.7.0
+     * integration merge (1f3fc9e3) kept both sides' copies of that call, so
+     * every matrix was blended twice at 90+ fps: an in-between present showed
+     * a quarter of the step instead of half, recorded a half-blended camera
+     * as the next frame's "previous" (uneven steps while turning: the
+     * double image), and D955's already-blended object joints were blended
+     * again. */
 
     if (parameters & G_MTX_PROJECTION) {
+        if (s_interp_sc_hidden) {
+            rdp.viewport_or_scissor_changed = true;   /* D1199: re-check the hidden box (props, gun) */
+        }
         s_pcam_applied = false;
         if (pcam) {
             memcpy(s_pcam_unfixed, matrix, sizeof(matrix));
@@ -4345,6 +4611,28 @@ static void gfx_sp_modify_vertex(uint16_t vtx_idx, uint8_t where, uint32_t val) 
 /* Intro blood (M-201): set while a texture rectangle is being drawn. */
 static bool s_in_texrect = false;
 
+/* D1204: GE_TEXRECT_CENSUS=1 logs each texture number the first time it is
+ * imported for a 2D texture rectangle (HUD, ammo icons, menus): the list
+ * gehd_build.py --fill-nearest takes, so 2D art in the HD fill layer keeps its
+ * pixels instead of the upscale model's look. */
+static void gfx_texrect_census(int tn) {
+    static int on = -1;
+    static std::vector<bool> seen;
+    if (on < 0) {
+        on = GE_ENVFLAG("GE_TEXRECT_CENSUS") ? 1 : 0;
+    }
+    if (!on || !s_in_texrect || tn < 0) {
+        return;
+    }
+    if ((size_t)tn >= seen.size()) {
+        seen.resize((size_t)tn + 1, false);
+    }
+    if (!seen[(size_t)tn]) {
+        seen[(size_t)tn] = true;
+        sysLogPrintf(LOG_INFO, "D1204 texrect texnum %d", tn);
+    }
+}
+
 static inline int gfx_lod_tile_offset(const int i) {
     /* Intro blood (M-201): a texture rectangle outside 2-cycle mode samples
      * exactly the tile its command names -- the RDP only selects LOD tiles in
@@ -4554,6 +4842,7 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
     uint64_t cc_options = 0;
     bool use_alpha =
         (rdp.other_mode_l & (3 << 20)) == (G_BL_CLR_MEM << 20) && (rdp.other_mode_l & (3 << 16)) == (G_BL_1MA << 16);
+    const bool use_alpha_blend = use_alpha;   /* D1202: the blender's own answer, before the CVG_X_ALPHA promotion */
     const bool use_fog = ((rdp.other_mode_l >> 30) == G_BL_CLR_FOG) || ((rdp.other_mode_l >> 26) == G_BL_A_FOG);
     /* D266: G_AC_DECAL (alphacompare == 2) never discards, so it must not
      * take the texedge path at all; NONE/THRESHOLD/DITHER are distinguished
@@ -5047,6 +5336,12 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
     if (buf_vbo_num_tris + n_out_tris > MAX_BUFFERED) {
         gfx_flush(); // buf_vbo holds MAX_BUFFERED triangles; make room for 1-2
     }
+    /* D1202: blended, depth-tested, no depth write, inside a room's secondary
+     * DL. The state is the batch's (any change above flushed), and the DL
+     * entry/exit flush, so the whole batch agrees. */
+    if (s_qol_room_xlu_depth > 0 && !is_rect && use_alpha_blend && depth_compare && !depth_update) {
+        s_qol_batch_sort = true;
+    }
     for (int i = 0; i < n_emit_verts; i++) {
         struct LoadedVertex* vi = emit_v[i];
         float z = vi->z, w = vi->w;
@@ -5364,20 +5659,44 @@ static void gfx_adjust_viewport_or_scissor(XYWidthHeight* area, bool preserve_as
  * camera correction of the room being drawn and re-projected (exact for
  * turning, a few px off at the edges for walking). N64 units throughout,
  * then the usual window mapping. Full-view scissors (HUD, menus) are left. */
+/* D1199: the D583 entering-room hide below is for the room's geometry only.
+ * bg.c draws the props standing in a room (chrpropsRenderPass) right after the
+ * room, under the same scissor but the plain perspective, and the first-person
+ * gun inherits the last room's scissor; with the 0x0 box they vanished for one
+ * in-between present (Trevelyan and Bond's gun flickered at 120 Hz in Cradle,
+ * where rooms enter the drawn set as you cross the platform). A box is hidden
+ * only while the frame's room projection is loaded, and a hide re-checks the
+ * scissor at the next projection load (gfx_sp_matrix). */
+static bool gfx_interp_room_proj_loaded(void) {
+    int32_t pw[16], rw[16];
+    if (!s_interp_have_proj_raw || !interpPortalCamMatrices(pw, rw)) {
+        return true;   /* cannot tell: keep the D583 behaviour */
+    }
+    float R[4][4];
+    gfx_decode_mtx_words(rw, R);
+    return !memcmp(R, s_interp_proj_raw, sizeof(R));
+}
+
 static void gfx_interp_scissor(XYWidthHeight* sc) {
+    s_interp_sc_hidden = false;
     /* D578 portal replay (port/src/interpportal.c): in an in-between pass, a room's
      * scissor is recomputed by re-running bg.c's portal traversal for the
      * interpolated camera. Falls through to the matrix correction below when the
      * scissor cannot be mapped to a room. GE_INTERPPORTAL_OFF=1 disables the
      * replacement. */
     if (!g_overlay_window_space && s_interp_seg14 != 0) {
-        const bool blend_pass = (s_interp_mode == INTERP_BLEND && s_interp_alpha < 1.0f);
+        const bool blend_pass = (s_interp_mode == INTERP_BLEND && interp_blend_t(s_interp_alpha));
         const bool replace = blend_pass && !GE_ENVFLAG("GE_INTERPPORTAL_OFF");
         if (replace) {
             const XYWidthHeight r0 = s_interp_sc_raw;
             int pl = 0, pt = 0, pr = 0, pb = 0;
             const int ps = interpPortalScissor(s_interp_seg14, (float)r0.x, (float)r0.y - (float)r0.height,
                                                (float)r0.x + (float)r0.width, (float)r0.y, 1, &pl, &pt, &pr, &pb);
+            if (ps == 2 && s_interp_rooms_prev_valid &&
+                !std::binary_search(s_interp_rooms_prev.begin(), s_interp_rooms_prev.end(), (uintptr_t)s_interp_seg14) &&
+                !GE_ENVFLAG("GE_INTERPHIDE_ALL") && !gfx_interp_room_proj_loaded()) {
+                return;   /* D1199: props / gun under the room's scissor: the game's box */
+            }
             if (ps == 2 && s_interp_rooms_prev_valid &&
                 !std::binary_search(s_interp_rooms_prev.begin(), s_interp_rooms_prev.end(), (uintptr_t)s_interp_seg14)) {
                 /* D583: a room that entered the drawn set this frame and that this
@@ -5387,6 +5706,7 @@ static void gfx_interp_scissor(XYWidthHeight* sc) {
                  * guard towers flickered as they came into view). */
                 sc->width = 0;
                 sc->height = 0;
+                s_interp_sc_hidden = true;
                 s_interp_hid_entering++;
                 if (s_interp_hid_n < (int)(sizeof(s_interp_hid_ids) / sizeof(s_interp_hid_ids[0]))) {
                     s_interp_hid_ids[s_interp_hid_n++] = s_interp_seg14;
@@ -5401,7 +5721,7 @@ static void gfx_interp_scissor(XYWidthHeight* sc) {
             }
         }
     }
-    if (s_interp_mode != INTERP_BLEND || s_interp_alpha >= 1.0f || !s_interp_have_corr || g_overlay_window_space) {
+    if (s_interp_mode != INTERP_BLEND || !interp_blend_t(s_interp_alpha) || !s_interp_have_corr || g_overlay_window_space) {
         return;
     }
     const float (*P)[4] = rsp.P_matrix;   /* this pass's (blended) projection */
@@ -6532,7 +6852,7 @@ static unsigned s_sky_cnt_pass = 0;
 
 static void gfx_sky_prepare(void) {
     s_sky_state = -1;
-    if (s_interp_mode != INTERP_BLEND || s_interp_alpha >= 1.0f || interp_propcam_off() || s_pcam_conv < 0) {
+    if (s_interp_mode != INTERP_BLEND || !interp_blend_t(s_interp_alpha) || interp_propcam_off() || s_pcam_conv < 0) {
         return;
     }
     int32_t pw[16], rw[16];
@@ -6763,8 +7083,29 @@ static void gfx_run_dl(Gfx* cmd) {
                     // Push return address
                     Gfx* subGFX = (Gfx*)seg_addr(cmd->words.w1);
 
+                    /* D1202: the current room's secondary (translucent) DL */
+                    bool qol_room_xlu = false;
+                    if (portQoLXluSort && subGFX != nullptr && s_interp_seg14 != 0 && !g_overlay_window_space) {
+                        if (s_qol_sec_seg14 != s_interp_seg14) {
+                            s_qol_sec_seg14 = s_interp_seg14;
+                            s_qol_sec_dl = qolRoomSecondaryDl(s_interp_seg14);
+                            s_qol_cnt_lookups++;
+                            s_qol_cnt_found += s_qol_sec_dl != 0;
+                        }
+                        qol_room_xlu = s_qol_sec_dl != 0 && (uint32_t)cmd->words.w1 == s_qol_sec_dl;
+                    }
+                    if (qol_room_xlu) {
+                        gfx_flush();
+                        s_qol_room_xlu_depth++;
+                        s_qol_cnt_dls++;
+                        s_qol_dl_seq++;   /* D1205 */
+                    }
                     if (subGFX != nullptr) {
                         gfx_run_dl(subGFX);
+                    }
+                    if (qol_room_xlu) {
+                        gfx_flush();
+                        s_qol_room_xlu_depth--;
                     }
                 } else {
                     cmd = (Gfx*)seg_addr(cmd->words.w1);
@@ -7325,15 +7666,33 @@ static void gfx_frame_body(Gfx* commands, bool emit_overlay, Gfx** overlay_io, u
          * previous screen (stale watch pixels). Outside a running stage those
          * sides are TV-side area like the bars above: clear them. In a stage
          * the 3D view covers the full canvas, so the no-clear stands. */
-        if (current_menu != GE_MENU_RUN_STAGE && portNativeAspect() > 4.0f / 3.0f + 0.01f) {
+        /* D1200: and a stage entered from the menus starts with those sides
+         * black; in-stage the canvas is never cleared, so an undrawn gap would
+         * show that black until something painted it. On a stage's first frame
+         * the sides are filled once with the level's sky colour instead, so a
+         * gap shows stale sky there as it does inside 4:3 (and on the N64). */
+        static bool s_sides_in_stage = false;
+        /* D1200: a direct level boot (-level_NN) never sets the front-end
+         * menu, so current_menu stays MENU_INVALID (-1) for the whole stage --
+         * the same trap input.c documents for the mouse buttons. Testing only
+         * MENU_RUN_STAGE cleared the 16:9 sides to black on EVERY frame of
+         * such a run, so wherever a frame leaves pixels undrawn (Cradle's
+         * cloud layer stops short of the top while turning) the sides showed
+         * black notches bounded by the 4:3 edge. */
+        const bool inStage = current_menu == GE_MENU_RUN_STAGE || current_menu == -1;
+        if (portNativeAspect() > 4.0f / 3.0f + 0.01f && (!inStage || !s_sides_in_stage)) {
             const int32_t core = (int32_t)lroundf(ch * (4.0f / 3.0f));
             const int32_t side = (cw - core) / 2;
-            if (side > 0) {
+            uint8_t rgb[3] = { 0, 0, 0 };
+            if (side > 0 && (!inStage || portSkyRGB(rgb))) {
                 const int32_t gy = th - oy - ch;
+                gfx_opengl_set_region_clear_color(rgb[0] / 255.0f, rgb[1] / 255.0f, rgb[2] / 255.0f);
                 gfx_rapi->clear_region(true, false, ox, gy, side, ch);                /* canvas left  */
                 gfx_rapi->clear_region(true, false, ox + cw - side, gy, side, ch);    /* canvas right */
+                gfx_opengl_set_region_clear_color(0.0f, 0.0f, 0.0f);
             }
         }
+        s_sides_in_stage = inStage;
     }
     rdp.viewport_or_scissor_changed = true;
     rdp.depth_bias = 0;
@@ -7341,6 +7700,11 @@ static void gfx_frame_body(Gfx* commands, bool emit_overlay, Gfx** overlay_io, u
     rendering_state.scissor = {};
     interpPortalPassBegin(commands);   /* D578: select the frame snapshot, drop the cached replay */
     s_interp_seg14 = 0;
+    s_qol_sec_seg14 = 0;   /* D1202: rooms load and unload between passes */
+    s_qol_room_xlu_depth = 0;
+    s_qol_near_w = 0.0f;   /* D1205: per pass */
+    gfx_qol_xlu_log();
+    gfx_texfp_log();
     *perf_tpre = perf_t0 ? gfx_perf_now_ns() : 0;
     gfx_run_dl(commands);
     {
@@ -7594,7 +7958,7 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n, int ba
     s_interp_pre_req = (s_interp_have_prev && s_interp_next_req < 1.0f) ? s_interp_next_req : 1.0f;
     if (s_interp_pre_req < 1.0f) {
         for (int k = 0; k < n; k++) {
-            if (a[k] < 1.0f) {
+            if (interp_blend_t(a[k])) {
                 a[k] = 1.0f - (1.0f - a[k]) * s_interp_pre_req;
             }
         }
@@ -7652,7 +8016,7 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n, int ba
         } else if (s_interp_inplace_req > 0.0f) {
             /* D583: softened in place; the frame's later passes follow. */
             for (int k = 0; k < n; k++) {
-                if (a[k] < 1.0f) {
+                if (interp_blend_t(a[k])) {
                     a[k] = 1.0f - (1.0f - a[k]) * s_interp_inplace_req;
                 }
             }
@@ -7669,7 +8033,7 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n, int ba
          * ~5th frame on the open Dam wall exact as distant rooms entered and
          * left the drawn set (a hold, then a jump: visible hitching). A room
          * that entered is drawn by this pass anyway. */
-        if (s_interp_mode == INTERP_BLEND && a[i] < 1.0f && s_interp_rooms_prev_valid &&
+        if (s_interp_mode == INTERP_BLEND && interp_blend_t(a[i]) && s_interp_rooms_prev_valid &&
             s_interp_rooms_pass != s_interp_rooms_prev && !GE_ENVFLAG("GE_INTERPROOM_OFF") &&
             !interpPortalReplayedThisPass()) {
             s_interp_fast = true;
@@ -7738,7 +8102,7 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n, int ba
                                  (unsigned)videoGetFrameCount(), skiplog, nx, inCur, neither, prevTab);
                 }
             }
-            if (extra > 0 && s_interp_mode == INTERP_BLEND && a[i] < 1.0f && !s_interp_fast &&
+            if (extra > 0 && s_interp_mode == INTERP_BLEND && interp_blend_t(a[i]) && !s_interp_fast &&
                 !GE_ENVFLAG("GE_INTERPREACH_OFF")) {
                 s_interp_fast = true;
                 if (!s_interp_why) {
@@ -7753,7 +8117,7 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n, int ba
         }
         /* D583: a real cut (the camera jumped) shows exact. (The matrix-counting
          * set-change check was removed for v0.6.0; see D578.) */
-        if (s_interp_cut > 0 && s_interp_cut >= s_interp_proj_ok && s_interp_mode == INTERP_BLEND && a[i] < 1.0f &&
+        if (s_interp_cut > 0 && s_interp_cut >= s_interp_proj_ok && s_interp_mode == INTERP_BLEND && interp_blend_t(a[i]) &&
             !s_interp_fast) {
             s_interp_fast = true;
             if (!s_interp_why) {
@@ -7770,7 +8134,7 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n, int ba
          * (~4.5 ms passes in a 90 Hz fight: 3 passes = 13-17 ms, a late present),
          * keep it: one in-between image with a little more turn blend beats a
          * missed slot. Cheap frames (Dam, 1.5-3 ms) restart as before. */
-        if (!s_interp_fast && s_interp_clamp_req > 0.0f && !s_interp_clamp_active && a[i] < 1.0f) {
+        if (!s_interp_fast && s_interp_clamp_req > 0.0f && !s_interp_clamp_active && interp_blend_t(a[i])) {
             const double passUs =
                 (double)std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - tick_t0).count() /
                 (double)(i + 1);
@@ -7780,10 +8144,10 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n, int ba
                 s_interp_cnt_soft_skipped++;
             }
         }
-        if (!s_interp_fast && s_interp_clamp_req > 0.0f && !s_interp_clamp_active && a[i] < 1.0f) {
+        if (!s_interp_fast && s_interp_clamp_req > 0.0f && !s_interp_clamp_active && interp_blend_t(a[i])) {
             /* Moderate turn: start over with the alphas pulled toward 1. */
             for (int k = 0; k < n; k++) {
-                if (a[k] < 1.0f) {
+                if (interp_blend_t(a[k])) {
                     a[k] = 1.0f - (1.0f - a[k]) * s_interp_clamp_req;
                 }
             }
@@ -7795,7 +8159,7 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n, int ba
             i = -1;
             continue;
         }
-        if (s_interp_fast && a[i] < 1.0f) {
+        if (s_interp_fast && interp_blend_t(a[i])) {
             if (s_interp_why == 3) {
                 s_interp_cnt_room++;
             } else if (s_interp_why == 2) {

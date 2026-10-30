@@ -50,6 +50,7 @@
 #include "bondconstants.h"
 #include "bg.h"
 #include "bondview.h"
+#include "bgfog.h"   /* D1200: portSkyRGB */
 #include "port_math.h"
 #include "portaddr.h"
 #include "system.h"   /* D583: sysLogPrintf (Game Mode drops stderr) */
@@ -106,6 +107,7 @@ typedef struct {
     f32 c_screenleft, c_halfwidth, c_screentop, c_halfheight, c_recipscalex, c_recipscaley;
     s16 viewleft, viewtop, viewx, viewy;
     bbox2d screensize;
+    s32 watch;                      /* D1195: watch_animation_state != 0 (watch raising, up or lowering) */
 
     /* level scalars */
     f32 zrange[2];
@@ -375,6 +377,7 @@ static void ip_snapshot_body(IpSnap *s, const void *dl)
     s->c_recipscaley = p->c_recipscaley;
     s->viewleft = p->viewleft; s->viewtop = p->viewtop; s->viewx = p->viewx; s->viewy = p->viewy;
     s->screensize = p->screensize;
+    s->watch = p->watch_animation_state != 0;   /* D1195 */
 
     viGetZRange(s->zrange);
     s->vis_scale = mCurrentLevelVisibilityScale;
@@ -1503,6 +1506,13 @@ int interpPortalScissor(uint32_t seg14, float rl, float rt, float rr, float rb,
     if (S == NULL) { s_cnt_nosnap++; return 0; }
     if (!s_note_have) { return 0; }
     if (S->portals != g_BgPortals) { return 0; }   /* level changed since the snapshot */
+    /* D1195: no replay while the watch is up. The watch view draws the world
+     * behind the watch and leaves the 16:9 sides to the case and sleeve (and,
+     * native widescreen, to D579's stale pixels); a replayed room box reached
+     * the sides, so every in-between present painted the world over them and
+     * the watch flickered at 120 fps only (A-B-A presents; gone with
+     * GE_INTERPPORTAL_OFF). The game's own scissors are right here. */
+    if (S->watch) { return 0; }
 
     /* classify the latest projection pair (room projection or not) */
     if (s_note_dirty) {
@@ -1609,5 +1619,18 @@ int interpPortalScissor(uint32_t seg14, float rl, float rt, float rr, float rb,
         sysLogPrintf(LOG_NOTE, "D578 PORTAL stats: replaced=%u replays=%u fullview=%u gatefail=%u noroom=%u unreached=%u nocam=%u nosnap=%u",
                 s_cnt_replace, s_cnt_replays, s_cnt_fullview, s_cnt_gatefail, s_cnt_noroom, s_cnt_unreached, s_cnt_nocam, s_cnt_nosnap);
     }
+    return 1;
+}
+
+/* D1200: the current level's sky colour (the colour sky.c fills with), for
+ * the one-time fill of the 16:9 canvas sides on a stage's first frame
+ * (gfx_pc.cpp). 0 when there is no environment yet. */
+int portSkyRGB(uint8_t rgb[3])
+{
+    struct CurrentEnvironmentRecord *env = fogGetCurrentEnvironmentp();
+    if (env == NULL) { return 0; }
+    rgb[0] = env->Red;
+    rgb[1] = env->Green;
+    rgb[2] = env->Blue;
     return 1;
 }

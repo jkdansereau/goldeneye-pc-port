@@ -103,9 +103,54 @@ s32 osViClock   = 0;
 /* Time                                                                      */
 /* ------------------------------------------------------------------------ */
 
+/* D1196: GE_REPLAYSPEED=<x>[,<frame>] -- fast-forward (a replay to the spot
+ * that matters): the game's clock (osGetCount/osGetTime) and the retrace
+ * pacemaker run x times real time until rendered frame <frame> (default:
+ * all run), then at 1x from where they are. Both move together, so the frame
+ * limiter and waitForNextFrame see the same tick counts as at 1x. Off unless
+ * set; the render side (presents, D1188) keeps real time. */
+static int g_framesRendered;      /* tentative: defined with the render task below */
+static double s_ffSpeed = -1.0;   /* -1 unread, 1 = off */
+static int s_ffUntil;
+static uint64_t s_ffBaseReal, s_ffBaseVirt;
+static SDL_SpinLock s_ffLock;
+
+static uint64_t portGameUs(void)
+{
+    const uint64_t r = sysGetMicroseconds();
+    if (s_ffSpeed == 1.0) return r + (s_ffBaseVirt - s_ffBaseReal);
+    SDL_AtomicLock(&s_ffLock);
+    if (s_ffSpeed < 0.0) {
+        const char *e = getenv("GE_REPLAYSPEED");
+        double x = 1.0;
+        int until = 0x7fffffff;
+        if (e) sscanf(e, "%lf,%d", &x, &until);
+        s_ffSpeed = x > 1.0 ? x : 1.0;
+        s_ffUntil = until;
+        s_ffBaseReal = s_ffBaseVirt = r;
+        if (s_ffSpeed > 1.0)
+            sysLogPrintf(LOG_NOTE, "D1196 fast-forward x%.1f until frame %d", s_ffSpeed, until);
+    }
+    uint64_t v = s_ffBaseVirt + (uint64_t)((double)(r - s_ffBaseReal) * s_ffSpeed);
+    if (s_ffSpeed > 1.0 && g_framesRendered >= s_ffUntil) {
+        s_ffBaseVirt = v;
+        s_ffBaseReal = r;
+        s_ffSpeed = 1.0;
+        sysLogPrintf(LOG_NOTE, "D1196 fast-forward ends at frame %d", g_framesRendered);
+    }
+    SDL_AtomicUnlock(&s_ffLock);
+    return v;
+}
+
+static double portFastForward(void)   /* the pacemaker's speed now */
+{
+    if (s_ffSpeed < 0.0) (void)portGameUs();
+    return s_ffSpeed;
+}
+
 OSTime osGetTime(void)
 {
-    return (OSTime)sysGetMicroseconds();
+    return (OSTime)portGameUs();   /* D1196: sysGetMicroseconds() unless fast-forwarding */
 }
 
 /* GE_DETERM=1 — fixed-tick deterministic mode (speed-ups plan Step 7 / R1,
@@ -157,7 +202,7 @@ u32 osGetCount(void)
      * state (hang after the first couple of frames). Scale real time to
      * 46.5525 ticks/us (= 775875/16666.67us = 931050/20000us, both regions)
      * and wrap like the 32-bit hardware counter. */
-    return (u32)(((uint64_t)sysGetMicroseconds() * 465525ull) / 10000ull);
+    return (u32)(((uint64_t)portGameUs() * 465525ull) / 10000ull);   /* D1196 */
 }
 
 /* D634: hold the frame that starts now until `frames` VI ticks have passed
@@ -249,6 +294,7 @@ static uint64_t g_nextTickUs = 0;
  * render worker blends against; regular, unlike the posting time). */
 static uint64_t g_lastViUs = 0;
 static uint32_t g_tickIntervalUs = 1000000 / 60; /* NTSC frame rate */
+static uint32_t g_tickNominalUs = 1000000 / 60;  /* D1188: the region's rate; g_tickIntervalUs may follow the display */
 
 /* D600: display-locked retrace. The pacemaker below is a free-running wall
  * clock (16666 us: 1e6/60 truncated, ~40 ppm fast) while the swap blocks on
@@ -440,7 +486,8 @@ static void *portTickThread(void *arg)
         now = sysGetMicroseconds();
         if (now >= g_nextTickUs) {
             __atomic_store_n(&g_lastViUs, g_nextTickUs, __ATOMIC_RELEASE);   /* D578 */
-            g_nextTickUs += (int64_t)g_tickIntervalUs + __atomic_exchange_n(&g_tickNudgeUs, 0, __ATOMIC_RELAXED);   /* D600 */
+            const double ff = portFastForward();   /* D1196 */
+            g_nextTickUs += (int64_t)((double)g_tickIntervalUs / ff) + __atomic_exchange_n(&g_tickNudgeUs, 0, __ATOMIC_RELAXED);   /* D600 */
             if (g_nextTickUs <= now) g_nextTickUs = now + g_tickIntervalUs;
             portPostVIEvent();
         }
@@ -467,6 +514,7 @@ void portKernelInit(void)
         g_tickIntervalUs = 1000000 / 60; /* NTSC: 60 frames/s -> ~16.7ms */
         g_determQuantum = 775875;
     }
+    g_tickNominalUs = g_tickIntervalUs;   /* D1188 */
 
     /* GE_DETERM=1: seed so the first waitForNextFrame() computes exactly
      * (quantum + 387937) / quantum == 1 tick, per the §D117 design. */
@@ -1938,11 +1986,52 @@ static int portInterpSwapDriven(void)
     return videoInterpVSync() && videoInterpHz() > 0 && s_iv != 0;
 }
 
+static int s_ipLogLeft = -1;   /* GE_INTERPLOG: pacing trace lines left */
+
 static int portInterpLog(void)
 {
-    static int v = -1;   /* GE_INTERPLOG: pacing trace (first ~2000 lines) */
-    if (v < 0) { const char *e = getenv("GE_INTERPLOG"); v = e ? (atoi(e) > 1 ? atoi(e) : 2000) : 0; }   /* =<n>: line cap */
-    return v > 0 ? v-- : 0;
+    if (s_ipLogLeft < 0) { const char *e = getenv("GE_INTERPLOG"); s_ipLogLeft = e ? (atoi(e) > 1 ? atoi(e) : 2000) : 0; }   /* =<n>: line cap */
+    return s_ipLogLeft > 0 ? s_ipLogLeft-- : 0;
+}
+
+/* D1186: GE_INTERPLOG_FOCUS=<n> re-arms the trace for <n> lines (default 3000)
+ * at every focus change, so the state an alt-tab leaves is traced however long
+ * the session ran before it. */
+static void portInterpLogRearmOnFocus(void)
+{
+    static int n = -1;
+    if (n < 0) { const char *e = getenv("GE_INTERPLOG_FOCUS"); n = e ? (atoi(e) > 1 ? atoi(e) : 3000) : 0; }
+    if (n > 0) {
+        if (s_ipLogLeft < 0) (void)portInterpLog();   /* initialise from GE_INTERPLOG first */
+        s_ipLogLeft = n;
+        sysLogPrintf(LOG_NOTE, "IPLOG re-armed at a focus change (%d lines)", n);
+    }
+}
+
+/* D1194: GE_INTERPLOG_STAGE=<n> re-arms the trace for <n> lines (default 400)
+ * at every stage change (port/src/video.c), so a level-start hitch is traced
+ * however long the session ran before it. */
+void portInterpLogRearmOnStage(void)
+{
+    static int n = -1;
+    if (n < 0) { const char *e = getenv("GE_INTERPLOG_STAGE"); n = e ? (atoi(e) > 1 ? atoi(e) : 400) : 0; }
+    if (n > 0) {
+        if (s_ipLogLeft < 0) (void)portInterpLog();
+        s_ipLogLeft = n;
+        sysLogPrintf(LOG_NOTE, "IPLOG re-armed at a stage change (%d lines)", n);
+    }
+}
+
+/* D1187: latency-free presents. Interpolation shows a game frame only after
+ * one in-between present, ~one display period after it exists (maintainer at
+ * 120 Hz: "motion blurry", sluggish). With GE_INTERP_EXTRAP=1 each frame's
+ * FIRST present is the frame itself and the later ones extrapolate forward
+ * from the previous frame's motion (alpha 1.5 at 120 Hz). */
+static int portInterpExtrap(void)
+{
+    static int v = -1;
+    if (v < 0) v = getenv("GE_INTERP_EXTRAP") != NULL;
+    return v;
 }
 
 static int portInterpAlpha1(void)
@@ -1951,6 +2040,193 @@ static int portInterpAlpha1(void)
     if (v < 0) v = getenv("GE_INTERP_ALPHA1") != NULL;
     return v;
 }
+
+/* D1188: the display is the clock. The tick was 1000000/60 = 16666 us
+ * (truncated) and the present grid half of it, 8333 us: on the maintainer's
+ * "120.000 Hz" panel, whose scanout lattice measured ~8335 us (DxgKrnl trace:
+ * flips land on it even with G-Sync on, the swap does not block, the driver
+ * queues), every present came ~2 us early, the queue grew ~0.25 ms a second
+ * until the swap blocked (the ~2.5 ms "bad state": one to two frames of extra
+ * latency, uneven presents), and only a stall or an alt-tab re-anchoring the
+ * grid emptied it. No fixed number fixes that (the panel's real rate is not
+ * its nominal one), so the lattice is measured: after every swap the raster
+ * position (D3DKMTGetScanLine) gives the time of the last vblank; a fit over
+ * ~2 s gives the period and phase. With VSync and the refresh a whole
+ * multiple k (>= 2) of the tick, the tick runs at k lattice periods, phase-
+ * locked to it (the D600 nudge), and the presents sit at a fixed point just
+ * before each vblank, so each image is shown on the refresh it was made for
+ * and nothing queues. Unknown raster (other platforms) or a poor fit: the
+ * nominal tick and the free grid, as before. GE_NOLATTICE=1 disables. */
+extern int gfx_sdl_get_refresh_mhz(void);
+extern float gfx_sdl_scanline_frac(void);
+#define LAT_PRESENT_BEFORE_US 2500.0 /* grid point before raster line 0 (the swap goes ~1 ms earlier) */
+#define LAT_LATCH_US 1200.0         /* a swap called later than this before line 0 misses its refresh
+                                     * (the flip latches ~0.33 ms before line 0 at 2160p120; the swap
+                                     * takes ~0.6 ms) */
+#define LAT_JUMP_US 600.0           /* a sample this far off the lattice: the phase moved */
+static double s_latRef, s_latP;     /* the latest vblank, and the period (us) */
+static double s_latErr2;            /* EMA of the squared sample error */
+static int s_latInit, s_latGood, s_latValid, s_latOff = -1, s_latMhz;
+static unsigned s_latMissN;         /* presents that missed their refresh */
+static unsigned s_latJumps, s_latSamples;
+static int64_t s_latLastT;          /* time of the previous sample */
+static int s_latVrrEvid, s_latVrr;  /* phase restarts after a pause; VRR mode */
+static int s_latSkipNext;           /* the last present missed its refresh: drop the next one */
+
+static double portLatticeWrap(double x, double P)   /* to [-P/2, P/2) */
+{
+    x = fmod(x, P);
+    if (x >= 0.5 * P) x -= P;
+    else if (x < -0.5 * P) x += P;
+    return x;
+}
+
+/* A raster sample right after a swap returned at t: a phase-locked loop on
+ * the vblank times. A VRR panel at its cap scans at its top rate while frames
+ * keep coming and restarts on a new phase after a pause (a DxgKrnl trace of
+ * the VSyncDPC times shows exactly that: a clean lattice between stalls, a
+ * jump at each), so a sample far off the lattice re-anchors it at once. */
+static void portLatticeSample(int64_t t)
+{
+    if (s_latOff < 0) {
+        s_latOff = getenv("GE_NOLATTICE") != NULL || g_determEnabled;
+        if (s_latOff) sysLogPrintf(LOG_NOTE, "D1188: display lattice lock disabled");
+    }
+    if (s_latOff) return;
+    const int mhz = gfx_sdl_get_refresh_mhz();
+    if (mhz != s_latMhz) {   /* a new display mode: measure afresh */
+        s_latMhz = mhz;
+        s_latInit = 0;
+        s_latValid = 0;
+        s_latVrrEvid = 0;
+        s_latVrr = 0;
+    }
+    if (mhz <= 0) return;
+    const float f = gfx_sdl_scanline_frac();
+    if (f < 0.0f) return;
+    const double Pn = 1e9 / (double)mhz;
+    const double v = (double)t - (double)f * Pn;
+    const double gapBefore = s_latLastT ? (double)(t - s_latLastT) : 0.0;
+    s_latLastT = t;
+    s_latSamples++;
+    if (!s_latInit) {
+        s_latInit = 1;
+        s_latRef = v;
+        s_latP = Pn;
+        s_latErr2 = 0.0;
+        s_latGood = 0;
+        return;
+    }
+    const double n = floor((v - s_latRef) / s_latP + 0.5);
+    const double pred = s_latRef + n * s_latP;
+    const double e = v - pred;
+    static int s_latOffRun;   /* D1197: consecutive off-lattice samples with no pause before them */
+    if (fabs(e) > LAT_JUMP_US) {
+        s_latJumps++;
+        /* D1197: one late raster read (the render thread preempted between the
+         * swap and the scanline query) is not a new phase. Without a pause in our
+         * presents keep the lock unless three samples in a row disagree; it used
+         * to drop on every outlier and take 30 samples to relock (198 tick flips
+         * in a maintainer session at a 30 us median error). After a pause the
+         * old behaviour stands (a VRR scan restart, below). */
+        if (s_latValid && gapBefore <= 2.5 * Pn && ++s_latOffRun < 3)
+            return;
+        /* A fixed refresh keeps its lattice through any pause; a VRR panel
+         * restarts its scan when the next frame lands. Two restarts right
+         * after a pause in our presents: VRR. Then the presents go 0.2% under
+         * the top rate instead (measured on the maintainer's G-Sync panel:
+         * every frame shown within ~2 ms of its moment at p99, against a
+         * 1-2% tail of frames a refresh late when held on the lattice). */
+        if (gapBefore > 2.5 * Pn && !s_latVrr && ++s_latVrrEvid >= 2) {
+            s_latVrr = 1;
+            sysLogPrintf(LOG_NOTE, "D1188: VRR display (its scan restarts after a pause) -> presents 0.2%% under its top rate");
+        }
+        s_latRef = v;
+        s_latGood = 0;
+        s_latValid = 0;
+        s_latOffRun = 0;
+        return;
+    }
+    s_latOffRun = 0;
+    s_latRef = pred + 0.1 * e;
+    s_latP += 0.0005 * e;
+    if (s_latP > 1.005 * Pn) s_latP = 1.005 * Pn;
+    if (s_latP < 0.995 * Pn) s_latP = 0.995 * Pn;
+    s_latErr2 = 0.95 * s_latErr2 + 0.05 * e * e;
+    s_latGood++;
+    /* D1197: hysteresis. The sample error sits near 150 us on the maintainer's
+     * panel, so a single threshold flipped the lock every 1-2 s; each flip moved
+     * the tick (16667 <-> 16666 us) and the present grid between the lattice and
+     * the free grid, and a present could land a refresh off (a moving-model
+     * jump at 120 Hz). Lock under 150 us, unlock only over 250 us. */
+    const int ok = s_latGood >= 30 && sqrt(s_latErr2) < (s_latValid ? 250.0 : 150.0);
+    /* changes, and every ~10 s; VRR ignores the lock, so only the 10 s line there */
+    if ((ok != s_latValid && !s_latVrr) || (s_latSamples % 1200) == 0) {
+        sysLogPrintf(LOG_NOTE, "D1188: display lattice %.3f us (%.4f Hz, nominal %.3f), sample error %.0f us, %u phase jumps, %u presents missed their refresh -> %s",
+                     s_latP, 1e6 / s_latP, Pn, sqrt(s_latErr2), s_latJumps, s_latMissN, ok ? "locked" : "not used");
+        s_latJumps = 0;
+        s_latMissN = 0;
+    }
+    s_latValid = ok;
+}
+
+/* The tick and the grid follow the lattice (render worker, per frame). */
+static void portTickFollowDisplay(int active)
+{
+    if (g_determEnabled) return;
+    uint32_t want = g_tickNominalUs;
+    double k = 0.0;
+    if (active && s_latVrr && s_latMhz > 0) {
+        /* VRR: k top-rate periods + 0.2%, so presents stay just under the
+         * panel's ceiling and any wait drains (no phase lock: the panel
+         * follows us). */
+        const double Pn = 1e9 / (double)s_latMhz;
+        const double kv = floor((double)g_tickNominalUs / Pn + 0.5);
+        if (kv >= 2.0 && fabs((double)g_tickNominalUs / kv - Pn) < 0.01 * Pn)
+            want = (uint32_t)(kv * Pn * 1.002 + 0.5);
+    } else if (active && s_latValid) {
+        k = floor((double)g_tickNominalUs / s_latP + 0.5);
+        if (k >= 2.0 && fabs((double)g_tickNominalUs / k - s_latP) < 0.01 * s_latP)
+            want = (uint32_t)(k * s_latP + 0.5);
+        else
+            k = 0.0;
+    }
+    if (want != g_tickIntervalUs) {
+        /* D1197: a lattice of ~8333.4 us rounds two periods to 16666 or 16667,
+         * so the tick wobbles by 1 us; log only real changes (the 1 us flips
+         * read as "nominal <-> locked" mode switches). */
+        const int big = want > g_tickIntervalUs + 1 || want + 1 < g_tickIntervalUs;
+        __atomic_store_n(&g_tickIntervalUs, want, __ATOMIC_RELAXED);
+        if (big) sysLogPrintf(LOG_NOTE, "D1188: game tick %u us (%s)", (unsigned)want,
+                     want == g_tickNominalUs ? "nominal" : s_latVrr ? "VRR: 0.2% under the top rate" : "locked to the display lattice");
+    }
+    if (k >= 2.0) {
+        /* Phase: a tick on a vblank. The pacemaker adds the nudge once. */
+        const int64_t next = (int64_t)__atomic_load_n(&g_nextTickUs, __ATOMIC_RELAXED);
+        const double err = portLatticeWrap((double)next - s_latRef, s_latP);
+        double nudge = -err / 8.0;
+        if (nudge > 150.0) nudge = 150.0;
+        if (nudge < -150.0) nudge = -150.0;
+        __atomic_store_n(&g_tickNudgeUs, (int64_t)nudge, __ATOMIC_RELAXED);
+    }
+}
+
+/* Grid period and phase on the lattice (portRenderGfxTaskInterp). */
+static int portLatticeGrid(double *Pg)
+{
+    if (s_latVrr || !s_latValid || g_tickIntervalUs == g_tickNominalUs) return 0;
+    *Pg = s_latP;
+    return 1;
+}
+
+/* Offset of a grid time from its target (LAT_PRESENT_BEFORE_US before a vblank). */
+static double portLatticeGridErr(double t)
+{
+    return portLatticeWrap(t - (s_latRef - LAT_PRESENT_BEFORE_US), s_latP);
+}
+
+static int64_t s_swapMaxTick;   /* D1194: longest swap since the last game frame (SLOW line) */
+static int64_t s_rwTakenUs;     /* D1194: when the render worker took the current task */
 
 static void portRenderGfxTaskInterp(Gfx *dl, uint64_t viUs, int hz)
 {
@@ -2017,6 +2293,9 @@ static void portRenderGfxTaskInterp(Gfx *dl, uint64_t viUs, int hz)
         const double k = floor((double)tick / Pg + 0.5);
         if (k >= 1.0 && fabs((double)tick / k - Pg) < 0.01 * Pg) Pg = (double)tick / k;
     }
+    double PgL = 0.0;
+    const int lattice = swapDriven && portLatticeGrid(&PgL);   /* D1188 */
+    if (lattice) Pg = PgL;
     /* Grid points this frame spans: dS / period, the fraction carried
      * (90 Hz: 1.5 -> 2, 1, 2, 1, ...). */
     if (stale) s_gAcc = 0.0;
@@ -2055,6 +2334,10 @@ static void portRenderGfxTaskInterp(Gfx *dl, uint64_t viUs, int hz)
              * period: start the grid at ready. One uneven gap, then even again. */
             if (!stale && s_gNext != 0.0) s_stAnchor++;
             s_gNext = (double)ready + margin;
+            if (lattice) {   /* D1188: onto the next lattice point, never earlier */
+                const double e = portLatticeGridErr(s_gNext);
+                s_gNext += e <= 0.0 ? -e : Pg - e;
+            }
             if (s_qLen > 0) {
                 /* Never ahead of a present still waiting (a period change). */
                 const double after = (double)s_ipTimes[(s_qHead + s_qLen - 1) % IP_SLOTS] + 0.75 * Pg;
@@ -2068,22 +2351,34 @@ static void portRenderGfxTaskInterp(Gfx *dl, uint64_t viUs, int hz)
              * grid earlier by part of it (at most a quarter period: the gap to
              * the waiting presents stays >= 0.75 period). */
             if (slack < s_gMinSlack) s_gMinSlack = slack;
+            if (lattice) {
+                /* D1188: hold the grid on its lattice point (drift between
+                 * fits, the tick's own phase loop): a few us a frame. */
+                double c = 0.25 * portLatticeGridErr(s_gNext);
+                if (c > 150.0) c = 150.0;
+                if (c < -150.0) c = -150.0;
+                s_gNext -= c;
+                s_ipLag -= c;
+            }
             /* Ten frames when over a period is spare (a load, a stall that
              * left a deep queue), else a second. */
             if (++s_gWin >= (s_gMinSlack > margin + Pg ? 10 : 60)) {
                 if (s_gMinSlack > margin + Pg) {
                     /* Over a period spare (after a load or a stall): take it
                      * all back at once and drop the waiting presents it
-                     * overtakes (older images; the timeline stays in order). */
-                    s_gNext -= s_gMinSlack - margin;
-                    s_ipLag -= s_gMinSlack - margin;   /* the lag follows (it only falls slowly) */
+                     * overtakes (older images; the timeline stays in order).
+                     * D1188: on the lattice, whole periods only. */
+                    double back = s_gMinSlack - margin;
+                    if (lattice) back = floor(back / Pg) * Pg;
+                    s_gNext -= back;
+                    s_ipLag -= back;   /* the lag follows (it only falls slowly) */
                     while (s_qLen > 0 &&
                            (double)s_ipTimes[(s_qHead + s_qLen - 1) % IP_SLOTS] > s_gNext - 0.75 * Pg) {
                         s_qLen--;
                         s_stDrop++;
                     }
                     s_stPull++;
-                } else if (s_gMinSlack > margin + 500.0) {
+                } else if (!lattice && s_gMinSlack > margin + 500.0) {   /* D1188: not on the lattice */
                     double d = s_gMinSlack - margin;
                     if (d > 0.25 * Pg) d = 0.25 * Pg;
                     s_gNext -= d;
@@ -2113,7 +2408,7 @@ static void portRenderGfxTaskInterp(Gfx *dl, uint64_t viUs, int hz)
      * the maintainer's 120 Hz test). Rises at once, falls slowly, so a frame
      * with one slot fewer (90 Hz) does not swing it back and forth. */
     {
-        const double wantLag = (double)(times[n - 1] - S);
+        const double wantLag = (double)((portInterpExtrap() ? times[0] : times[n - 1]) - S);   /* D1187: exact first */
         if (stale || wantLag > s_ipLag) s_ipLag = wantLag;
         else s_ipLag += 0.05 * (wantLag - s_ipLag);
     }
@@ -2122,8 +2417,9 @@ static void portRenderGfxTaskInterp(Gfx *dl, uint64_t viUs, int hz)
         double a = ((double)times[i] - s_ipLag - (double)s_ipPrevS) / (double)(S - s_ipPrevS);
         why[i] = 0;
         if (a < 0.0) { a = 0.0; why[i] = 2; }
-        if (a > 1.0 + 1e-6 || stale) why[i] = 3;
-        if (a > 1.0 || stale || portInterpAlpha1()) a = 1.0;
+        const double aMax = portInterpExtrap() ? 1.75 : 1.0;   /* D1187: extrapolate at most 3/4 of a frame */
+        if (a > aMax + 1e-6 || stale) why[i] = 3;
+        if (a > aMax || stale || portInterpAlpha1()) a = (a > aMax && !stale && !portInterpAlpha1()) ? aMax : 1.0;
         alphas[i] = (float)a;
     }
 
@@ -2167,12 +2463,14 @@ static void portRenderGfxTaskInterp(Gfx *dl, uint64_t viUs, int hz)
             /* D583: a slow game frame (spawn-in drops): late from the game
              * (dS > 1 tick, a large submit delay) or slow to draw here. */
             static int s_slowLog = 0;
-            if (s_slowLog++ < 300)
-                sysLogPrintf(LOG_NOTE, "D583 SLOW frame %d: dS %lld us, submit delay %lld us (game %lld, blocked by us %lld, pickup %lld), draw %.0f us (%d passes, %u batches, %u tris, %u texture lookups: %u misses, %u dyn-hash bytes, %u us in import), shaders %u (%u us), uploads %u (%u us), slow imports %u (max %u us %ux%u)",
+            if (s_slowLog++ < 3000)   /* D1194: was 300 -- an idle attract loop used it all up before the levels */
+                sysLogPrintf(LOG_NOTE, "D583 SLOW frame %d: dS %lld us, submit delay %lld us (game %lld, blocked by us %lld, pickup %lld), draw %.0f us (%d passes, %u batches, %u tris, %u texture lookups: %u misses, %u dyn-hash bytes, %u us in import), shaders %u (%u us), uploads %u (%u us), slow imports %u (max %u us %ux%u), swap max %lld us, taken +%lld us, pre-draw %lld us",
                              g_framesRendered + 1, (long long)(S - s_ipPrevS), (long long)(A - S), (long long)gameUs,
                              (long long)blockUs, (long long)pickUs, drew, gfx_interp_body_runs(), tkB, tkT, tkX, tkM, tkD, tkU,
-                             tkShN, tkShUs, tkUpN, tkUpUs, tkBigN, tkBigUs, tkBigW, tkBigH);
+                             tkShN, tkShUs, tkUpN, tkUpUs, tkBigN, tkBigUs, tkBigW, tkBigH, (long long)s_swapMaxTick,
+                             (long long)(s_rwTakenUs - subU), (long long)(A - s_rwTakenUs));
         }
+        s_swapMaxTick = 0;
         if (drew > 0.4 * (double)tick) drew = 0.4 * (double)tick;
         s_ipDrawPk = drew > s_ipDrawPk ? drew : s_ipDrawPk - 0.05 * (s_ipDrawPk - drew);
         /* D578 (c): divide by the passes actually drawn (an exact restart
@@ -2192,7 +2490,7 @@ static void portRenderGfxTaskInterp(Gfx *dl, uint64_t viUs, int hz)
     /* D578: always-on pacing stats, once per 10 s while interpolating. */
     {
         int allOne = 1;
-        for (int i = 0; i < n; i++) if (alphas[i] < 1.0f) allOne = 0;
+        for (int i = 0; i < n; i++) if (alphas[i] != 1.0f) allOne = 0;   /* D1187: > 1 is a blend too */
         s_stFrames++;
         s_stSlotsN[n >= 4 ? 3 : n >= 1 ? n - 1 : 0]++;
         if (allOne || gfx_interp_last_exact()) s_stExactFrames++;
@@ -2201,8 +2499,9 @@ static void portRenderGfxTaskInterp(Gfx *dl, uint64_t viUs, int hz)
         if (s_stStart == 0) {
             s_stStart = now;
             videoInterpInfo(&refresh, &swapIv);
-            sysLogPrintf(LOG_NOTE, "D578 interp start: target %d Hz, refresh %d Hz, swap interval %d, %s pacing",
-                         hz, refresh, swapIv, swapDriven ? "swap-driven" : "timer");
+            sysLogPrintf(LOG_NOTE, "D578 interp start: target %d Hz, refresh %d Hz, swap interval %d, %s pacing%s",
+                         hz, refresh, swapIv, swapDriven ? "swap-driven" : "timer",
+                         portInterpExtrap() ? ", extrapolated presents (D1187)" : "");
         } else if (now - s_stStart >= 10 * 1000000) {
             const double secs = (double)(now - s_stStart) / 1e6;
             videoInterpInfo(&refresh, &swapIv);
@@ -2258,6 +2557,11 @@ static void portRenderGfxTaskInterp(Gfx *dl, uint64_t viUs, int hz)
     }
 }
 
+double portInterpSlotSim(int k)   /* D1188: the sim time a present slot shows (GE_PCDUMP_PRESENTS) */
+{
+    return (k >= 0 && k < IP_SLOTS) ? s_ipSim[k] : 0.0;
+}
+
 /* Show the next waiting slot; called once it is due. */
 static void portInterpPresentNext(void)
 {
@@ -2269,6 +2573,19 @@ static void portInterpPresentNext(void)
         s_qHead = (s_qHead + 1) % IP_SLOTS;
         s_qLen--;
         s_stDrop++;
+    }
+    if (s_latSkipNext) {
+        /* D1188: the previous present missed its refresh and went out on the
+         * next one, which this present was made for. Showing it too would
+         * queue every later image a refresh behind (the grid now runs at the
+         * lattice rate exactly, so that queue would never drain): drop it,
+         * as a VSync loop drops a frame when it misses. */
+        s_latSkipNext = 0;
+        if (s_qLen >= 2) {
+            s_qHead = (s_qHead + 1) % IP_SLOTS;
+            s_qLen--;
+            s_stDrop++;
+        }
     }
     const int k = s_qHead;
     s_qHead = (s_qHead + 1) % IP_SLOTS;
@@ -2292,16 +2609,26 @@ static void portInterpPresentNext(void)
         }
     }
     const int64_t t0 = (int64_t)sysGetMicroseconds();
+    {
+        double PgL;
+        if (portInterpSwapDriven() && portLatticeGrid(&PgL) &&
+            (double)t0 > (double)due + LAT_PRESENT_BEFORE_US - LAT_LATCH_US) {
+            s_latSkipNext = 1;   /* D1188 */
+            s_latMissN++;
+        }
+    }
     videoInterpPresent(k);
     const int64_t r = (int64_t)sysGetMicroseconds();
     if (portInterpLog())
-        sysLogPrintf(LOG_NOTE, "IPLOG present k=%d at=%lld late=%lld swap=%lld", k, (long long)t0,
-                     (long long)(t0 - due), (long long)(r - t0));
+        sysLogPrintf(LOG_NOTE, "IPLOG present k=%d at=%lld late=%lld swap=%lld sim=%.0f", k, (long long)t0,
+                     (long long)(t0 - due), (long long)(r - t0), s_ipSim[k]);
     const int hz = videoInterpHz();
     const int64_t P = 1000000 / (hz > 0 ? hz : 60);
     s_stPresents++;
+    portLatticeSample(r);   /* D1188 */
     s_ipSwapEma = s_ipSwapEma > 0.0 ? 0.95 * s_ipSwapEma + 0.05 * (double)(r - t0) : (double)(r - t0);
     if ((double)(r - t0) > s_stSwapMax) s_stSwapMax = (double)(r - t0);
+    if (r - t0 > s_swapMaxTick) s_swapMaxTick = r - t0;   /* D1194 */
     if ((r - t0) > P / 2) s_stSwapLong++;
     if (s_stLastPres != 0) {
         const int64_t g = r - s_stLastPres;
@@ -2392,6 +2719,7 @@ static void *portRenderWorker(void *arg)
 {
     (void)arg;
     sysThreadRaisePriority("render", 2);   /* D959 */
+    if (getenv("GE_INTERPLOG") != NULL) sysLogClockCorrelation();   /* D1188 */
     for (;;) {
         int presentDue = 0;
         pthread_mutex_lock(&s_rwLock);
@@ -2454,6 +2782,7 @@ static void *portRenderWorker(void *arg)
         Gfx *dl = s_rwTask;
         const uint64_t viUs = s_rwTaskViUs;
         pthread_mutex_unlock(&s_rwLock);
+        s_rwTakenUs = (int64_t)sysGetMicroseconds();   /* D1194 */
 
         /* D578: with VSync nothing is presented here: a swap blocks for a
          * refresh, and the game waits for SP/DP done (posted below, after the
@@ -2475,8 +2804,32 @@ static void *portRenderWorker(void *arg)
             s_ipLag = 0.0; s_ipPassEma = 0.0; s_ipDrawPk = 0.0;
             gfx_interp_reset();
             sysLogPrintf(LOG_NOTE, "D974 focus change: present pacing re-measured");
+            portInterpLogRearmOnFocus();   /* D1186 */
+        }
+        {
+            /* D1188 probe (GE_STALLTEST=<every ms>,<stall ms>, inert unless
+             * set): block the render worker before a draw, as a focus change,
+             * a capture or a driver hiccup does, so stall recovery can be
+             * measured without a human alt-tabbing. */
+            static int stEvery = -1, stMs = 0;
+            static int64_t stNext = 0;
+            if (stEvery < 0) {
+                const char *e = getenv("GE_STALLTEST");
+                stEvery = 0;
+                if (e && sscanf(e, "%d,%d", &stEvery, &stMs) != 2) stEvery = 0;
+            }
+            if (stEvery > 0 && stMs > 0) {
+                const int64_t now = (int64_t)sysGetMicroseconds();
+                if (stNext == 0) stNext = now + (int64_t)stEvery * 1000;
+                if (now >= stNext) {
+                    stNext = now + (int64_t)stEvery * 1000;
+                    sysLogPrintf(LOG_NOTE, "D1188 STALLTEST: render worker blocked %d ms", stMs);
+                    sysSleep((uint32_t)stMs * 1000u);
+                }
+            }
         }
         if (hz > 0 && viUs != 0) {
+            portTickFollowDisplay(portInterpSwapDriven());   /* D1188 */
             portInterpPresentBeforeDraw(viUs);
             const int64_t d0 = (int64_t)sysGetMicroseconds();
             const int q0 = s_qLen;
@@ -2487,6 +2840,7 @@ static void *portRenderWorker(void *arg)
                              (long long)(d0 - (int64_t)viUs), q0, s_qLen,
                              (long long)(s_qLen > 0 ? s_ipTimes[s_qHead] - d0 : -1));
         } else {
+            portTickFollowDisplay(0);   /* D1188 */
             if (s_ipWasOn) {
                 s_ipWasOn = 0;
                 s_vbLast = 0; s_vbP = 0.0; s_vbOut = 0;   /* re-measure next time */

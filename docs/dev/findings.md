@@ -1088,6 +1088,35 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D1177 | **`./build-pc.sh <region>` without `BUILD_DIR` reconfigures `build-pc/` in place while the other regions' stale exes sit in their own dirs — the RC matrix nearly gated three different tips** | **PROCEDURE FIXED 2026-10-26**: pal/jpn built without `BUILD_DIR` left `build-pc/CMakeCache.txt` at `ROMID:STRING=jpn-final` (so `release_gate.sh win` correctly refused the pixel tier: "build-pc is configured for jpn-final") and `build-pc-pal/`, `build-pc-jpn/` kept exes still stamping the **old** line tip `1a6bb520`. Now: each region builds in its own dir (`BUILD_DIR=build-pc-pal ./build-pc.sh pal-final`, `…-jpn …`) and every artifact is identified by its own `--version` stamp, not by its directory or mtime (the D1150 / D1153 discipline; this is the case where it is the only thing separating a matrix from a pile of exes). Full `## D1177` entry |
 | D1178 | **`artifact_gates.sh --exe` took a relative path and then ran it from the staging dir — `selftest` and `soak` wrote a false FAIL (`rc=127`) against a good artifact** | **FIXED 2026-10-26**: `run_staged()` launches `( cd "$dir" && exec "$exe" … )`, so a hand-typed `--exe build-pc/ge007.x86_64` resolves inside the staging dir while `identity`/`leak` read the file relative to `$ROOT` — the Linux row read `PASS=2 FAIL=2` with `wall=1s rc=127`, `frames=0`, `max_frame=0`. Cure: canonicalize `--exe` against `$ROOT` at option time (`/*|?:*` covers `/x`, `C:/x`, `C:\x`). Same relative invocation after the fix: `PASS=4 FAIL=0 SKIP=0`. The default was always absolute, so this only bit hand-run per-machine matrices. Full `## D1178` entry |
 | D1179 | **three cut-run traps where a harness failure read as a game failure: the win gate running with no `data/` beside the exe, the bundler's `/mingw64` prefix resolving to Git's mingw64 in a non-MSYS2 shell, and a single-dir region lookup that the region-paired matrix procedure defeats** | **ONE FIX LANDED + TWO PROCEDURE RULES 2026-10-26**: (1) `release_gate.sh win`'s fire smoke and settings cycle run in `GE_WIN_DIR` (default `build-pc`, must hold `data/`) — after `rm -rf build-pc` they read `rc 1`/`rc 2` with `wall_s=0`; staging `build-pc/data/` first flips both to PASS on the same tip. (2) `MINGW=${MINGW_PREFIX:-/mingw64}` is only the MinGW prefix *in the MSYS2 shell*; from Git-for-Windows bash it finds no `SDL2.dll` and the bundle fails its import-closure guard (D1147 caught it) — run with `MINGW_PREFIX=/c/msys64/mingw64`. (3) `bundle-win.sh` looked for the PAL/JPN siblings only in `build-pc/`, so a matrix-run bundle (D1177 region-paired dirs) would have shipped one region and passed every guard; the lookup now accepts `build-pc-pal/`/`build-pc-jpn/` too, de-duplicated by basename. Full `## D1179` entry |
+| D1180 | **a 21-level Windows sweep can run part of itself out of regime (desktop refresh drifted 120 -> 60 Hz mid-sweep)** | **PROCEDURE + EVIDENCE 2026-10-26**: apply the mode verbatim from the adapter list, run with a refresh watchdog, read each row's `pacing=` note; clean watchdog run 21/21 PASS |
+| D1181 | **the playtest checklist named two config keys that do not exist (`MouseLegacyRateScale`, `FrameStat`)** | **FIXED 2026-10-29**: `docs/dev/RELEASE-GATE.md` rows name the real keys (`Input.AimLegacyGepd`, `Input.MouseRawInput`) and the always-on `D583 SLOW frame` log |
+| D1182 | **the on-screen mission timer read the stage clock (intro included), ~2 s ahead of the mission report** | **FIXED 2026-10-28** (port-only): shows `getMissiontimer() / 60`; maintainer "seemed better" |
+| D1183 | **"Bodies stay" corpses blocked doors forever; Extended MP roster folded into one "MP cut content" setting** | **FIXED 2026-10-28** (`#ifdef PORT`, flag-off = original): kept bodies stop obstructing past the original removal time; legacy key migrates; maintainer-confirmed |
+| D1184 | **booting straight into exclusive fullscreen switched the monitor to the window size** | **FIXED 2026-10-28** (port-only): D639 desktop-mode pick also runs before the first show |
+| D1185 | **convenience toggles (skip intro, mod, all unlocked, mission timer) regrouped with the gameplay toggles in F10** | **DONE 2026-10-28** (port-only, row grouping) |
+| D1186 | **120 Hz G-Sync hazy/sluggish after alt-tab: two port-side pacing experiments, both negative** | **NEGATIVE 2026-10-28**, superseded by D1188/D1189 |
+| D1187 | **dev probes kept from the 120 Hz investigation (`GE_BURSTCAPTURE`, `GE_INTERPLOG_FOCUS`, `GE_INTERP_EXTRAP`)** | **DONE 2026-10-29** (inert unless set) |
+| D1188 | **120 Hz pacing: the present grid ran a hair faster than the panel's real lattice, so the driver queue filled until a stall** | **FIXED 2026-10-29** (port-only, Windows): raster-sampled lattice PLL locks tick + grid; VRR mode 0.2% under the top rate; maintainer by eye OK; 60 fps @ 120 Hz still unlocked (ROADMAP S4) |
+| D1189 | **since the v0.7.0 merge every matrix was interpolated twice above 60 fps (the 120 Hz double image)** | **FIXED 2026-10-29** (port-only): duplicate `gfx_interp_matrix()` call removed; half-tick steps even; maintainer by eye OK |
+| D1190 | **the shader seed missed 34 combiners only live play reaches (51 ms first-compile hitch at Surface 2 load)** | **FIXED 2026-10-29** (port-only): seed 61 -> 95 from every v2 `ge007.shaders` list; VRR lattice log line quieted |
+| D1191 | **input record/replay could not capture keyboard+mouse look, so a mouse player's session could not be replayed** | **FIXED 2026-10-29** (port-only, harness): fields 11-15 record raw mouse dx/dy, buttons, aim/lean/grab flags and the D194 look dt scale; a scripted Bunker 1 turn replayed byte-identical (619 polls) |
+| D1192 | **the settings gate proved every F10 value applies and restores, never that it shows -- screenshot mode, world freeze and a seeded chaos walk added** | **DONE 2026-10-29** (port + harness): `settings_cycle.sh --shots` / `--chaos SEED,N`; Bunker 1 frozen walk: motion floor 0.00%, 71/71 rows apply + restore |
+| D1193 | **"Bodies stay" broke the Cradle ending: the script waits for Trevelyan's corpse to be removed** | **FIXED 2026-10-29** (`src/game/chrai.c`, `#ifdef PORT`, flag-off = original): a script asking about a corpse past the original removal time gets the original answer and the body is removed; maintainer re-test owed |
+| D1194 | **level-start hitch (maintainer, 120 Hz exclusive 4K): 26-39 ms render pickup on the level's first frames** | **OPEN 2026-10-29**: not reproduced headless (windowed or exclusive 4K, from the briefing); probes landed (`GE_SKIPLOG`, `STAGE` markers, `GE_INTERPLOG_STAGE`, SLOW line `swap max` / `taken` / `pre-draw`, SLOW cap 300 -> 3000) |
+| D1195 | **the watch flickered while raising at 120 fps with 16:9 native widescreen: the D578 room replay painted the world over the sides on every in-between present** | **FIXED 2026-10-29** (port-only, `interpportal.c`): no box replacement while `watch_animation_state != 0`; A-B-A capture 0 in 2 clean runs; maintainer "looks fixed" |
+| D1196 | **replays had to run in real time to reach a late moment; `GE_REPLAYSPEED=<x>,<frame>` fast-forwards the game clock and the pacemaker together** | **DONE 2026-10-29** (port-only, `libultra.c`, inert unless set): Cradle replay x4 to frame 5800 then 1x, 54 s for ~127 s of play |
+| D1197 | **the D1188 display lock dropped on single late raster reads and flipped at its 150 us threshold: the present grid switched lattice <-> free every ~2 s at 120 Hz** | **FIXED 2026-10-29** (port-only): keep the lock unless 3 off-lattice samples in a row (no pause), unlock over 250 us; lock changes 28 -> 5 in a 40 s replay; maintainer by-eye owed |
+| D1198 | **Bond's viewmodel and Trevelyan flickered at 120 Hz: D955's 35 deg joint gate sent whole animated models exact inside blended presents** | **FIXED 2026-10-29** (port-only, `gfx_pc.cpp`): gate at 90 deg (`GE_INTERPOBJ_COS`, default 0.0); nlerp is exact at alpha 0.5; maintainer by-eye owed |
+| D1199 | **Trevelyan and Bond's gun blinked for one present at 120 Hz: the D583 entering-room hide (0x0 scissor) also hid the props and gun drawn under that room's scissor** | **FIXED 2026-10-29** (port-only, `gfx_pc.cpp`): hide only under the room projection, re-check at the next projection load; `GE_INTERPHIDE_ALL=1` = old behaviour; maintainer by eye: no flicker |
+| D1200 | **Black notches in the 16:9 top corners on fast turns: direct level boots left current_menu at MENU_INVALID, so the D579 side clear blacked the canvas sides every frame** | **FIXED 2026-10-29** (port-only, `gfx_pc.cpp`, `gfx_opengl.cpp`, `interpportal.c`): -1 counts as in-stage; one-time sky-colour side fill on stage entry; maintainer by eye: gone |
+| D1201 | **Cradle turret explosions dropped under heavy fire: the original 6-slot explosion pool (D486), now an opt-in `Game.QoLExplosionLimit` (24 explosion / 40 smoke slots, clean slot reuse)** | **LANDED 2026-10-29** (QoL, off by default; `explosion.h`/`initexplosioncasing.c`/`explosion.c` fenced, faithful path byte-identical); maintainer by-eye owed |
+| D1202 | **Cradle's overlapping translucent railings sort wrongly: room secondary-DL triangles draw in level-data order without depth writes; opt-in `Game.QoLXluSort` sorts them far to near per batch** | **LANDED 2026-10-29** (QoL, port renderer only: `gfx_pc.cpp`, `qolxlusort.c`); counters verified on Cradle; maintainer by-eye owed |
+| D1203 | **Texture-pack fingerprint keying run-verified: font 14/14; non-CI 22 -> 40/51 on Dam by re-applying the alt-row swap the port skips (D159); CI texel CRC matches but palette CRC not reproduced** | **PARTIAL 2026-10-29** (`gfx_pc.cpp`, `texpack.c`; counters + `GE_TEXFP_TRACE`); CI palette half open |
+| D1204 | **Own HD coverage, route (a): `gehd_build.py --fill` puts the 2026-10-11 upscale bake under the community pack (community wins; HUD numbers nearest via `GE_TEXRECT_CENSUS`); kit pack covers all 2697 numbers** | **BUILT 2026-10-29**; Dam load clean, worst first-use decode frame 1049 ms; maintainer by-eye owed |
+| D1205 | **Cradle check: railings misorder is across rooms (QoLXluSort now also orders the translucent room pass by distance, `bg.c` fenced: 11.5k -> 3.4k misordered batches); `Game.NoHitstun` never skipped the ordinary flinch (fixed)** | **FIXED 2026-10-30**; knockback question open; maintainer re-check owed |
+| D1206 | **Bodies stay broke on Cradle (D1193 removed every corpse a script polled; now detached from its id instead) and No knockback still threw bodies (now also swaps knockback death anims for unflagged ones)** | **FIXED 2026-10-30**; maintainer re-check owed |
+| D1207 | **`Game.NoBondKnockback`: no shove when Bond is shot or caught in an explosion (the one `bondshotspeed` site in `record_damage_kills`); enemy row relabelled** | **BUILT 2026-10-30**; by-eye owed |
+| D1208 | **007 Plus sanity pass: Plus's knockback/hitstun options are Bond-only; D1207 matches Plus; `Game.NoBondHitstun` added (Plus "Damage Hitstun" was missing); enemy toggles are port-only, relabelled** | **2026-10-30**; by-eye + minor-difference decisions owed |
 Phase 2 replaced the Phase-1 demo loop with the real `mainproc()` on real OS
 threads, compiled GE's real `src/sched.c`, and brought in PD's fast3d software
 RSP (`port/fast3d/`). The boot path now runs: ROM map → DRAM reserve → video
@@ -29856,3 +29885,562 @@ ROM, `pccg-*` or `pcmodels-*` (checked with `find`).
 every tier that runs the game needs its own staged game dir, and a bundler's search path
 is a claim about *which shell* is running it. When a tier fails in 0 s, look for the
 harness's own error line before touching the artifact.
+
+## D1180: a 21-level Windows sweep can run part of itself out-of-regime — the gate's own refresh note is what made it diagnosable, and the cure is to re-assert the mode, not to re-interpret the row — PROCEDURE + EVIDENCE 2026-10-26
+
+At `8b64e3fb`, with the panel at 120 Hz, `release_gate.sh win` produced a sweep in which 19 rows read
+`pacing: display refresh=120 Hz` and two (`egypt`, `cuba`) read `pacing=60Hz/guard-fired` — the desktop refresh
+**drifted back to 60 Hz mid-sweep**. The run was reported `FAIL` with one `REGRESSION` (egypt, 1.500% over the
+1.0% limit). Single-level reruns at 120 Hz: `egypt PASS 0.440625`, `cuba PASS 0.04`. The game is not the cause:
+`EnumDisplaySettings` before and after a `verify.sh` run reports the mode unchanged.
+
+Procedure now: before a Windows pixel verdict, (1) apply the target mode **verbatim from the adapter's mode
+list** — mutating the current `DEVMODE` and calling `ChangeDisplaySettingsEx` returns `DISP_CHANGE_FAILED` for
+`3840x2160@120` on this box even though the mode is enumerated, while applying the enumerated struct succeeds;
+(2) run the sweep with a **refresh watchdog** (read the mode every few seconds, re-assert if it leaves 120 Hz,
+log every event); (3) read the per-level `pacing=` note before believing any row — `verify.sh` already stamps it
+per level, which is what turned a "level regressed" into "two levels ran in a regime the goldens do not
+reproduce". A clean watchdog run at the same tip: 21/21 in-regime, 0 guard notes, sweep PASS, 0 watchdog events.
+
+**Hazard found beside it (playtest quality).** The maintainer's live `data/ge007.ini` had been left in the **gate's** window config (`Width = 640`,
+`Height = 480`, `X = 1600`, `Y = 840`) by a probe run at 11:07. The pixel/selftest gates stage their own work
+dirs with their own pinned ini, so whatever wrote this ran against `data/` directly. Any future probe that runs
+with the repo root as its game dir must stage its own copy instead (same rule as D1155). Original preserved at
+`data/ge007.ini.pre-windowfix-<ts>.bak`; live file raised to 1600x900 at (20,20) for the playtest pass.
+
+## D1181: the playtest checklist names two config keys that do not exist in this build (`Input.MouseLegacyRateScale`, `FrameStat`) — both items have working substitutes, and the substitutes are now documented where the maintainer reads them
+
+`grep -rn "MouseLegacyRateScale" --include=*.c --include=*.h --include=*.sh .` and the same for `FrameStat`
+return **zero** hits outside `docs/dev/RELEASE-GATE.md` (2 lines). What the items actually need: item 1's "other
+mouse mode" is `Input.AimLegacyGepd = 1` (the retired GEPD overwrite model kept as the hidden D337 fallback)
+with the live choice being `Input.AimMode` 0 = N64 / 1 = centred, and "raw" being `Input.MouseRawInput = 1`;
+item 5's slow-frame watch needs no key at all because `port/src/libultra.c` logs
+`D583 SLOW frame …` unconditionally into the run log next to the exe (`data/ge007.log`).
+
+This is the same class the checklist itself warns about (D1156: `QoLGrateClip` pulled, the `D1120` row never
+landed) — a stale row in the checklist is a stale-doc bug, not a missing feature — but these two are worse than
+`QoLGrateClip` because a tester follows them and finds *nothing named*, which reads as "the build is broken"
+and is one reason a playtest pass keeps not happening. Fix belongs in `docs/dev/RELEASE-GATE.md` (rows for the
+real key names + the log-based substitute), batched with the cut record. **Also removed 2026-10-29:** the row "Boss and mini-game fights (D630, D554)" -- GoldenEye has no mini-game
+encounters, and D630 (HD-pack stutter in Dam) and D554 (F10 wording pass) are unrelated to fights; the row cited
+labels that do not support it. Both substitutes are already written
+into the playtest kit (`dist/playtest-8b64e3fb/PLAYTEST.md`).
+
+## D1182: the on-screen mission timer ran ~2 s ahead of the mission report (D606 read the wrong clock) — FIXED 2026-10-28 (port-only)
+
+**Report (maintainer v0.7.0 playtest, `8b64e3fb`):** `Game.MissionTimer` showed 14 s, the mission report 12 s.
+**Cause (code-verified):** D606's `missionTimerTick()` (`port/src/optionsoverlay.c`) read
+`lvlGetCurrentMultiPlayerSec()` (`lv.c`, `D_80048394 += g_ClockTimer` every stage tick, intro camera included).
+The report (`front.c`, `missiontimer = getMissiontimer(); missiontime = missiontimer / 60`) reads
+`mission_timer` (`bondview2.c`), which advances only while `g_CameraMode` is NONE, or FP with `is_timer_active`
+— i.e. not during the intro swirl/camera. D606's note that the two are the same clock was wrong.
+**Fix:** the overlay shows `getMissiontimer() / 60`, the report's own arithmetic (60ths in every region; EU is
+rescaled inside `getMissiontimer`). Off by default, so goldens are untouched. `src/game` zero-diff.
+**Verified:** `-fsyntax-only` clean under ntsc/pal/jpn `REGION_DEFS`. **Maintainer 2026-10-28:** "seemed better" (fix build `b104157e`).
+
+## D1183: "Bodies stay" corpses blocked doors forever; Cut content + Extended MP roster merged into one setting (2026-10-28)
+
+**(a) Bodies block doors.** Maintainer playtest (`8b64e3fb`, `Game.BodiesStay = 1`): kept bodies block doors.
+**Cause (code-verified):** the door/moving-object obstruction test `sub_GAME_7F0448A8` (`propobj.c`) treats every
+non-hidden `PROP_TYPE_CHR` as an obstacle, corpses included. On the N64 a corpse is an obstacle only for its
+fade (`CHRLV_TICK_DEAD_CHECK` = 90 ticks NTSC / 75 PAL) and is then `CHRHIDDEN_REMOVE`d; D629's early return in
+`chrlvTickDead` kept it forever, so it obstructed forever.
+**Fix (`#ifdef PORT`, flag-off = original text; Rule-2 standing grant — completes the D629 opt-in):**
+`chrlvTickDead` under BodiesStay keeps the dead clock running, clamped at the removal time (still no fade, no
+remove); `sub_GAME_7F0448A8` skips an `ACT_DEAD` chr whose clock reached `CHRLV_TICK_DEAD_CHECK` while BodiesStay is on.
+The first 1.5 s behave exactly as the original. Not changed: whether Bond's own movement collides with a kept body
+(not reported). **Maintainer-confirmed 2026-10-28** (fix build `b104157e`): doors work with kept bodies, no blocking.
+
+**(b) One setting.** `Game.CutContent` already folded the full roster on (D979); the separate
+`Game.ExtendedMpRoster` row was redundant (ROADMAP S5 decided one opt-in setting). The F10 row is now
+"MP cut content" (cut maps + full roster); the `Game.ExtendedMpRoster` row, help and reset entries are gone; the
+key stays registered as a legacy key and an ini with it on migrates to `Game.CutContent = 1` at boot
+(`portExtendedMpRosterApply`, `port/src/main.c`). **Verified:** `-fsyntax-only` clean with the real ntsc/pal/jpn
+build flags for all five touched files.
+
+## D1184: booting straight into exclusive fullscreen switched the monitor to the window size (2026-10-28, port-only)
+
+**Report (maintainer, fix build, `Fullscreen = 1`, `FullscreenMode = 1`, window 1600x900, panel 3840x2160@120):**
+"launched in full screen at the wrong res". **Cause:** D639's desktop-mode pick lives in `set_fullscreen()`
+(`port/fast3d/gfx_sdl2.cpp`), which only runs on a live toggle; a window created with `SDL_WINDOW_FULLSCREEN`
+in its flags never went through it, so SDL derived the exclusive mode from the window size.
+**Fix:** the same pick (desktop mode of the window's display, unless a resolution was chosen explicitly) runs
+before the first `SDL_ShowWindow`, where SDL applies the hidden window's fullscreen mode. Borderless and
+windowed starts are unaffected. **Owed:** maintainer by eye — boots at 3840x2160 in exclusive.
+
+## D1185: the convenience toggles (skip intro, mod, all unlocked, mission timer) sat apart from the gameplay toggles in F10 -- regrouped (2026-10-28, port-only)
+
+Maintainer playtest (`8b64e3fb`): skip intro, mod, all unlocked and mission timer now sit with the gameplay
+toggles in F10 (`port/src/optionsoverlay.c`, row grouping only).
+Landed in `a1d773b2` with D1182-D1184.
+
+## D1186: 120 Hz G-Sync "hazy/sluggish after alt-tab" — two port-side pacing experiments, both negative (2026-10-28)
+
+**Report (maintainer, 120 Hz G-Sync, VSync 1, FpsCap 120):** alt-tab leaves the game hazy (borderless) or
+sluggish/choppy (exclusive) until another alt-tab clears it; sometimes it starts without one.
+**Evidence:** per-10 s present cost is bimodal, ~0.5 ms or ~2.5 ms, flipping only at D974 focus changes (once
+spontaneously with a 101 ms swap); presents/s, slots and motion counters identical in both.
+**Experiment 1 (`Video.Vrr`, grid 3% under refresh):** the 2.5 ms state vanished (0.2-0.8 ms through every
+alt-tab) but 116.5 Hz felt bad (≈35 single-present ticks per 10 s). Removed.
+**Experiment 2 (phase lock: move the grid later while swaps average > 1.2 ms):** fired 8 times in ~70 s, swaps
+back at 1.2-2.2 ms each window, maintainer: still hazy. Under VRR the panel follows our own presents, so there is
+no fixed phase to lock to. Removed. **Open:** whether the driver drops G-Sync on a focus change (NVIDIA indicator)
+and whether v0.6.0 behaves the same (regression triage).
+**Superseded 2026-10-29:** the cause was the present grid running a hair faster than the panel's real lattice
+(the queue filled until a stall emptied it) plus the double matrix blend -- D1188, D1189.
+
+## D1187: dev probes kept from the 120 Hz investigation (2026-10-28/29, port-only, all inert unless set)
+
+`GE_BURSTCAPTURE=<n>` (F11 dumps the next n presents; a 4K readback stalls every present, so it disturbs the
+pacing it records -- not a pacing measurement), `GE_INTERPLOG_FOCUS=<n>` (re-arm the IPLOG trace at each
+focus change), `GE_INTERP_EXTRAP=1` (first present exact, later ones extrapolated up to 1.75; with it
+`interp_blend_t()` replaces the `alpha < 1` tests in `gfx_pc.cpp`, identical when the switch is off).
+`GE_FORCETURN` was dropped: it moved the crosshair, not the view, in the default control style; use
+`GE_INPUTSCRIPT_MOUSERATE` (D1188) instead.
+
+## D1188: 120 Hz pacing -- the display is the clock (2026-10-29, port-only)
+
+**Measured with a DxgKrnl ETW trace** (`logman` user session, no admin; `tracerpt` CSV; event 259
+MMIOFlipMultiPlaneOverlay = flip submitted, 382 HSyncDPCMultiPlane / 273 VSyncDPCMultiPlane = flip on screen,
+17 VSyncDPC = vblank; game log aligned by `D1188 clock:` QPC<->FILETIME, `IPLOG present ... sim=`). Maintainer
+panel 3840x2160 "120.000 Hz" (DisplayConfig 120/1), G-Sync on, exclusive fullscreen:
+- the flips land on a lattice of ~8334 us (fits 8333.4-8335.1 between stalls), not the nominal 8333.33; the
+  swap does not block, the driver queues;
+- the old tick (`1000000/60` = 16666 us, truncated) put presents at 8333 us, a hair faster: the submit->scanout
+  latency crept up (1.1 -> 2.5 ms in ~6 s) until the queue held a frame (19% of steady flips 7-8 ms late) and
+  the swap blocked (the ~2.5 ms "bad state"); only a stall / alt-tab re-anchoring the grid emptied it (17 ms
+  stuck after one 60 ms stall in the A/B run);
+- G-Sync behaviour varies per launch: some runs restart the scan phase after each pause (VRR at its cap), some
+  keep a fixed lattice through every pause.
+**Fix (`port/src/libultra.c`, `port/fast3d/gfx_sdl2.cpp`):** the exact refresh (DisplayConfig rational + total
+lines) and the raster position (`D3DKMTGetScanLine`, gdi32) after every swap feed a phase-locked loop on the
+vblank times (re-anchors on a >600 us jump). With VSync and the refresh k (>= 2) x the tick: the tick runs at k
+lattice periods, phase-locked (D600 nudge), the present grid sits 2.5 ms before each vblank, trims move it by
+whole periods, and a present that misses its latch drops the next one (else the queue never drains). Two scan
+restarts right after a pause in presents = VRR: then the tick is k x top-rate period + 0.2% and the grid free
+(measured best on VRR: p99 shown-moment error 1.85 ms vs 14.8 old). Non-Windows / unknown raster: nominal, as
+before. `GE_NOLATTICE=1` disables. Probes added: `GE_STALLTEST=<every ms>,<stall ms>` (blocks the render worker),
+`GE_INPUTSCRIPT_MOUSERATE=1` (scripted MDX/MDY per 1/60 s of real time), `D1188 look polls` under GE_INPUTLOG.
+**Steady-state results (45 s scripted turn, stalls excluded):** old: 99.78% even display gaps, 665 flips a refresh
+late; lattice lock: 99.86% even, 42 late, 88% of flips <= 1 ms after the swap. **Live (maintainer playtest 2026-10-29, `dist/playtest-fix1`, 3840x2160@120 G-Sync, exclusive):** the VRR
+switch fired by itself (`D1188: VRR display ...`, grid 8350 us) and held through alt-tabs; steady 10 s windows
+read 119.7-120.0 presents/s (lows only in loads, alt-tabs and the F10 overlay, which presents once per tick).
+Maintainer: "feels pretty dang good", "120fps feels pretty good". A scripted 3 s real-time mouse turn
+(`GE_INPUTSCRIPT_MOUSERATE=1`, Bunker 1) turned 36.00 deg at 120 fps vs 36.01 / 35.80 deg at 60 fps: no
+sensitivity change. **Still open:** fixed-refresh panels, Deck, macOS (the lock stays off off-Windows), and the
+60 fps cap on a 120 Hz panel, where the D600 lock still cannot converge (ROADMAP S4, deferred 2026-10-29).
+
+## D1189: since the v0.7.0 integration merge every matrix was interpolated TWICE above 60 fps -- the 120 Hz "double image while turning" -- FIXED 2026-10-29 (port-only)
+
+**Report (maintainer, 120 Hz):** ghosting / double edges while mouse turning, "feels like 60", 60 fps clean;
+v0.7.0 felt worse than v0.6.0 at 120. **Measured (headless, `GE_PCDUMP_PRESENTS` now names each dump
+`present_<n>_sim<us>`, phase correlation of the world band, steady scripted mouse turn):** the two presents of a
+tick split its image step ~74/26 (2.01+0.72, 2.07+0.82 px) instead of 50/50. **Cause:** `gfx_sp_matrix`
+(`port/fast3d/gfx_pc.cpp`) called `gfx_interp_matrix()` twice: merge `1f3fc9e3` (candidate/v0.6.0-d957 into
+release/v0.7.0, 2026-10-18) kept the v0.6.0 call (before the D955 object-joint block, where D954/D955 put it) and
+the v0.7.0 side's original call after it. The second pass re-blended the blended matrix (a quarter step at
+alpha 0.5), recorded a half-blended camera as the next frame's "previous", and re-blended D955's joints.
+v0.6.0 has one call. **Fix:** the second call removed (comment at the site). **After:** half-tick steps
+2.91/2.88, 2.91/3.01, 2.67/2.52 px (even). 60 fps path untouched (`verify.sh dam` PASS).
+**Maintainer 2026-10-29 (`dist/playtest-fix1`, 120 fps):** "feels pretty dang good so far"; "120fps feels pretty good".
+
+## D1190: the baked-in shader seed missed 34 combiners that only live play reaches -- a 51 ms first-compile hitch at Surface 2 load -- FIXED 2026-10-29 (port-only)
+
+**Report (maintainer playtest, `dist/playtest-fix1`, 120 Hz):** "a slight hitch on surface 2 as I loaded in".
+**Log:** `D583 SLOW frame 20077 ... draw 53732 us ... shaders 1 (51316 us)`: one first-seen combiner compiled
+mid-frame; the frames around it were paced normally. **Cause:** D960's seed (`port/fast3d/shader_seed.inc`,
+61 pairs) came from headless sweeps, which never fire weapons or reach most effects; the per-install list
+(`$S/ge007.shaders`, D480) only learns a combiner after it has hitched once. **Fix:** the seed gains the 34 pairs
+found in the union of every v2 `ge007.shaders` list under this repo (playtest kits, sweep and probe dirs)
+missing from it (61 -> 95). Cost: a fresh install compiles them in the first-frame pre-warm instead of mid-play.
+Also quieted: in VRR mode the D1188 lattice line no longer logs every lock/unlock flip (the lock is unused there;
+the ~10 s status line stays). **Verified:** NTSC build; region syntax under the commit gate. **Owed:** next
+launch's `SHADERWARM: compiled N of M` reads M >= 95.
+
+## D1191: `GE_INPUTRECORD` captured the pad only -- a keyboard+mouse session replayed without turning -- mouse look now recorded (2026-10-29, port-only, test harness)
+
+**Ask (maintainer 2026-10-29):** record playtest sessions so agent runs can replay them. **Gap:** the D-era
+record/replay (`port/src/input.c`, `tools_pc/levelbench.sh --record/--replay`) wrote controller 0's final mask +
+stick per poll; mouse look writes the camera directly (hipfire / GEPD / PD aim paths), so a mouse player's replay
+walked and fired without turning and left the recorded path within seconds. **Fix:** each line gains five fields
+-- the raw accumulated mouse dx/dy, the mouse button state, flags (aim bind | lean-aim << 1 | grabbed << 2) and the
+D194 look dt scale -- taken where the D337 scripted mouse enters the keyboard+mouse block and injected there on
+replay (aim flags at the `aimHeld` decision, the dt scale after its computation), so smoothing, sensitivity and
+aim routing re-run on the recorded inputs. The wheel already reached the recorded mask (D223 A/Z pulses). A file
+without the new fields replays as before (`hasMouse` needs all 15). F10 overlay polls return before the recorder,
+so the overlay must stay closed while recording. **Verified:** a recording made under a scripted real-time mouse
+turn (`GE_INPUTSCRIPT_MOUSERATE`, Bunker 1, 120 fps, `GE_RSEED` pinned) replayed with no script gave a
+byte-identical `GE_AIMLOG` theta/verta sequence (619 polls, 152 distinct angles, end 349.80 / -10.00 deg);
+`-fsyntax-only` clean ntsc/pal/jpn. **Use:** `dist/playtest-fix1/record.bat <level>` (direct level launch, fixed
+seed, writes `recordings/<level>_<time>.rec`); replay with `GE_RSEED=0123456789abcdef GE_INPUTREPLAY=<file>
+ge007 -level_<id>` or `levelbench.sh --replay`. Replays drift with AI/timing nondeterminism (D117): use them for
+crash, perf and spot checks, not pixel gates.
+
+## D1192: the settings gate proved each F10 value applies and restores, never that it SHOWS -- screenshot mode, world freeze, seeded chaos walk (2026-10-29, port + harness)
+
+**Ask (maintainer):** test the F10 rows mechanically instead of by eye. **Added:** `GE_SETTINGSCYCLE_SHOTS=<dir>`
+(`port/src/optionsoverlay.c`): per row two screenshots at the original value (motion control) and one after every
+step, each on its own tick before the next change; `tools_pc/settings_cycle_visual.py` compares every step with
+the first base shot (fraction of pixels moving > 24 per channel) against the base pair's floor and writes a
+side-by-side per row. `GE_SETTINGSCYCLE_CHAOS=<seed>,<n>`: n random adjustments (random row, direction, 0.5-3 step
+intervals), every touched row restored and checked; `settings_cycle_report.py` blames each slow frame on the last
+row changed and fails on over-budget frames or restore failures (also for the ordered walk, which counted restore
+failures without failing). `settings_cycle.sh --shots / --chaos / --python`. **World freeze:** a first run
+measured up to 4.5% scene motion across a row (Bunker 1 guards, gun sway), above a real crosshair-colour change
+(~0.6%), so audio and pad rows read "visible"; `lv.c` now holds `g_ClockTimer` at 0 (the pause's own state) while a
+screenshot walk runs (`#ifdef PORT`, `optionsSettingsCycleFreeze()`, inert unless the env var is set). Frozen from
+the arming tick it crashed in `model.c:1616` (`chrTick` before any animation tick -- a state the N64 pause cannot
+reach), so the freeze starts with the walk itself. **Result (Bunker 1, frozen):** motion floor 0.00% on every
+row; 71/71 rows change and restore; non-display rows read no change; aspect, widescreen, safe area, FOV and
+texture filter visibly change. Crosshair, fog/draw/LOD and MSAA rows read no change because the start view is a
+door at arm's length with no aim held -- a scene limit, not a dead row; the walk needs a long view and aim held
+(Dam, `RHOLD`). **Dam with aim held (`33`, `RHOLD` at 9 s), floor 0.00%:** crosshair hide/colour/size/style/health
+colour, HUD scale, sight, ammo, mission timer and DisplayFPS register (0.09-0.42%: small HUD areas, so with a 0
+floor any change counts -- the 0.5% cut-off was for a moving scene). Explained no-change rows: MSAA is
+restart-only (F10 "(restart)"), VSync/FpsCap are timing, WidescreenAuto acts only on an aspect mismatch,
+draw/fog/LOD have nothing far in the start view, crosshair RGB apply only with the custom colour, a 10% alpha
+step is under the pixel threshold, persistent shows only when the crosshair would fade. No dead row found.
+Grab-mode step default 150 ms.
+
+## D1193: "Bodies stay" (D629) broke the Cradle ending -- the level script waits for Trevelyan's corpse to be removed (2026-10-29, `#ifdef PORT`)
+
+**Report (maintainer playtest):** "game didnt transition when i killed treveylan on cradle"; turning
+`Game.BodiesStay` off fixed it. **Cause (code-verified):** Cradle's ending list (`assets/obseg/setup/u/UsetupcradZ.c`
+`ai_28`) runs `if_chr_does_not_exist(0x00, 0x30)` after the fade: on the N64 chr 0's corpse is gone
+(`CHRHIDDEN_REMOVE` at `CHRLV_TICK_DEAD_CHECK`), so the script spawns the ending Trevelyan (`chr_try_spawning_at_pad`,
+whose list renames itself chr 0). D629 keeps the corpse with its model forever, so the test failed and the script
+took the other branch. Any level script testing a dead chr's existence had the same exposure. **Fix
+(`src/game/chrai.c` `AI_IFChrDoesNotExist`, `#ifdef PORT`, flag-off = original text; Rule-2 standing grant --
+completes the D629 opt-in):** with BodiesStay on, a dead chr whose clock reached the removal time answers "does
+not exist" and gets `CHRHIDDEN_REMOVE` now, the removal the original had already done. Other kept bodies stay.
+**Verified:** ntsc/pal/jpn `-fsyntax-only` clean, NTSC build. **Maintainer 2026-10-29:** Cradle with BodiesStay
+on finished and transitioned ("worked").
+
+## D1194: level-start hitch at 120 Hz (maintainer, exclusive 4K) -- 26-39 ms render pickup on a level's first frames; not reproduced headless; probes landed (2026-10-29, OPEN)
+
+**Report:** "hitching at start of level when something loads, on cradle at least noticeably but probably all
+levels, needs to be fixed for v070". **Session log (`dist/playtest-fix1`, run 3):** Cradle start pickup 26/7/5 ms,
+Streets 39/9/4 ms over the first three frames; draw ~2 ms, swaps 1-3 ms, uploads microseconds; the maintainer did
+not notice them that run. **Not this:** the attract loop's 2-4 tick frames (recorded N64 deltas, D634, faithful);
+100-200 ms pickups after alt-tabs (D974 focus changes); the ~90 ms first swap of a process (title or a
+`-level_` launch alike); `GE_SKIPLOG` shows the skips are the boss.c interval gate after a late frame (D475).
+**Not reproduced:** Cradle started from its briefing (`GE_STARTMENU=0x0A GE_STARTMENU_PAGE=24`, A press) windowed
+1600x900 and in exclusive 4K: zero slow frames at the stage change. **Probes (inert unless set, or log-only):**
+`GE_SKIPLOG=1` (`src/boss.c`, which gate dropped a retrace), a `STAGE <id> at frame <n>` log line per stage change,
+`GE_INTERPLOG_STAGE=<n>` (re-arm the pacing trace there), the SLOW line gains `swap max`, `taken +` (submit ->
+worker took the task) and `pre-draw` (worker -> draw start), and its cap rises 300 -> 3000 (an idle attract loop
+had used it up before the levels). **Next:** the next real occurrence splits the pickup gap into "worker still
+busy with the previous frame" vs "pre-draw work".
+
+## D1195: the watch flickered while raising at 120 fps (16:9 native widescreen) -- the D578 room-scissor replay painted the world over the sides -- FIXED 2026-10-29 (port-only)
+
+**Report (maintainer, known issue):** "the watch entry being a bit flickery at 16:9 and extended view".
+**Measured (headless, Dam, the maintainer's ini at 960x540 windowed: NativeWidescreen 1, FovScale 150, FpsCap
+120; START at ~9 s; `GE_PCDUMP_PRESENTS` over the entry; an A-B-A scan -- a present that differs from both
+neighbours while they match):** present #293 differs by 10.8% from #292 and #294, which are identical; the
+whole difference is the 16:9 side strips (the 4:3 watch area is unchanged). Even presents show the watch case
+and sleeve at the sides, odd (in-between) presents show the Dam rock. Variants: native widescreen off -> none;
+60 fps -> none; `GE_INTERPPORTAL_OFF=1` -> none. **Cause:** `interpPortalScissor` (`port/src/interpportal.c`)
+replaces each room's scissor on an in-between pass with a box replayed at the blended camera, clamped to the
+union of the room's current and previous game boxes; in the watch view the replayed box reaches the sides the
+exact frame leaves to the case/sleeve (and D579's stale pixels), so every in-between present drew the world
+there. Clamping to the frame's view rect did not help (the view stays full width during the zoom). **Fix:** the
+snapshot records `watch_animation_state != 0` and no box is replaced while the watch is raising, up or lowering
+-- the game's own scissors. Elsewhere the replay is unchanged. **Verified:** A-B-A score 0 over the entry in two
+runs that captured it (a third missed the START press); ntsc/pal/jpn `-fsyntax-only` clean. Maintainer: "looks
+fixed".
+
+## D1196: fast-forward for replays -- `GE_REPLAYSPEED=<x>[,<frame>]` (2026-10-29, port-only, harness)
+
+**Ask (maintainer):** diagnose without a full real-time playback. **Change (`port/src/libultra.c`):** a game clock
+`portGameUs()` feeds `osGetCount()` and `osGetTime()`, and the retrace pacemaker steps `g_tickIntervalUs / x`; both
+run x times real time until rendered frame <frame>, then continue at 1x from where they are. The two move together,
+so boss.c's frame limiter and `waitForNextFrame` see the same tick counts as at 1x (speeding only the ticks would
+make the limiter drop retraces and change the per-frame deltas the replay depends on). Presents and the D1188
+lattice keep real time. Inert unless set. **Use:** `GE_RSEED=0123456789abcdef GE_INPUTREPLAY=<rec>
+GE_REPLAYSPEED=4,5800 GE_PCDUMP=5800-7700 GE_PCDUMP_PRESENTS=1 ge007 -level_41` reached Cradle frame 5800 and
+captured to the end in 54 s (recording ~127 s). **Limit:** replays still drift (D117) -- knockback and AI timing
+send Bond off the recorded path within seconds to minutes, so a late moment is "the same level area", not the same
+shot.
+
+**120 Hz model/geometry flicker (maintainer, Cradle) -- searched, not found yet.** A local A-B-A scan (8x8 blocks
+that are not between their neighbouring presents while those agree) over a Bunker 1 replay and the fast-forwarded
+Cradle end found turn-motion noise (unchanged with `GE_INTERPPORTAL_OFF`, so not the room replay) and effects
+(explosion end, a muzzle flash drawn at a different place on the in-between present during Bond's death spin) --
+no clear model/geometry flicker. `D583 REACH skipped` is by design (rooms in neither display list are the game's
+own cull). The maintainer's F11 bursts did not fire in that session (env lost on the cmd hop);
+`dist/playtest-fix1/record.bat` now sets `GE_BURSTCAPTURE=12` itself. **Next:** an F11 burst at the moment it is
+seen.
+
+## D1197: the D1188 display lock flapped -- a single late raster read dropped it, and the error sat on the 150 us threshold (2026-10-29, port-only)
+
+**Found while chasing the maintainer's "sometimes a flicker" at 120 Hz:** a Cradle session log (fixed-lattice mode,
+median fit error 30 us) shows the lock dropping and relocking every ~2 s. Each drop (`portLatticeSample`) re-anchored
+on the outlier and needed 30 samples to relock, and every change of `s_latValid` moves the present grid between the
+measured lattice and the free grid (`portLatticeGrid`) -- a present can land a refresh off, which a moving model
+shows as a one-present jump. Two causes: (1) one off-lattice sample (> 600 us, e.g. the render thread preempted
+between the swap and the scanline query) re-anchored and dropped the lock even with no pause before it; (2) a single
+150 us threshold with no hysteresis. **Fix (`port/src/libultra.c`):** without a pause in our presents the lock stays
+unless three consecutive samples disagree (after a pause the old path stands -- the VRR scan-restart detection);
+lock under 150 us, unlock only over 250 us. Also: two lattice periods round to 16666 or 16667 us, so the tick
+wobbled by 1 us and logged as "nominal <-> locked" mode flips (198 lines in the session, harmless); only changes
+> 1 us are logged now. **Measured (same 40 s Bunker 1 replay, 120 fps, old vs new):** lock changes 28 -> 5.
+**Not proven:** that this is the maintainer's model flicker (F11 bursts capture the 12 presents AFTER the key, so a
+one-present flicker is over before they start). **Owed:** maintainer by eye at 120 Hz.
+
+## D1198: Bond's viewmodel and Trevelyan flickered at 120 Hz -- the D955 joint gate (~35 deg per tick) sent whole animated models exact inside blended presents (2026-10-29, port-only)
+
+**Report (maintainer, Cradle, 120 Hz):** "bonds viewmodel or trevelyan can flicker". **Log (the maintainer's
+session):** D955 windows during the Trevelyan fight read `1075 gate rejects`, `732 exact` groups per 10 s (calm
+play: 0-23). **Cause:** `gfx_obj_plausible` (`port/fast3d/gfx_pc.cpp`) failed any joint whose basis rotated more
+than ~35 deg in a tick (dot >= 0.82), and one failing joint makes the whole instance group exact -- on an in-between
+present the model is drawn at its current pose while the world around it is blended: a one-present jump, every few
+ticks, on exactly the fast animators (rolls, recoil/reload). **Fix:** the angle gate is 90 deg (`GE_INTERPOBJ_COS`,
+default 0.0; 0.82 restores the old gate). `gfx_obj_blended` already restores each basis row's length (nlerp), which
+at the 120 Hz in-between alpha 0.5 is the exact half-angle for any turn under 180 deg; the step (120 units) and
+scale gates are unchanged, so teleports still go exact. **Verified:** builds, ntsc/pal/jpn `-fsyntax-only` clean.
+Replays are not used to verify it (Cradle replays drift too fast). **Owed:** maintainer by eye at 120 Hz.
+
+## D1199: Trevelyan and Bond's gun blinked for one present at 120 Hz -- the D583 entering-room hide (0x0 scissor) also hid the props and the gun drawn under that room's scissor -- FIXED 2026-10-29 (port-only)
+
+**Report (maintainer, Cradle, 120 Hz, after D1198):** "flickering on models seems to happen still" -- Trevelyan's model
+and the Bond viewmodel. **Log:** D1198 worked on its own counter (gate rejects 1075 -> 0-2 per 10 s) but the flicker
+stayed; `D583 entering rooms hidden in in-between passes` read up to 18 per 10 s. **Cause:** D583 sets a room's
+scissor to 0x0 on an in-between pass when the room entered the drawn set this frame and the replay at the blended
+camera does not reach it (so the room is not drawn clipped at the wrong place). bg.c draws the props standing in each
+room (`chrpropsRenderPass`) right after the room, under the SAME scissor and only a projection load later (plain
+perspective), and the first-person gun (`gunRenderFirstPersonGunModels`, no scissor of its own) inherits the last
+room's scissor -- so a chr in an entering room, or the gun after one, vanished for that present. The gun is not in the
+D955 object set at all, which is what ruled the object blend out. **Fix (`port/fast3d/gfx_pc.cpp`):** the box is
+hidden only while the frame's room projection (`interpPortalCamMatrices` R, compared with the raw loaded projection)
+is loaded; after a hide, the next projection load re-applies the scissor, so props and the gun get the game's own box.
+`GE_INTERPHIDE_ALL=1` restores hide-everything. **Verified:** ntsc build, ntsc/pal/jpn `-fsyntax-only` clean;
+maintainer by eye in Cradle at 120 Hz: "didnt seem to have the flickering this time" (hides still logged: the room
+part still runs).
+
+## D1200: black notches in the 16:9 top corners on fast turns (Cradle) -- direct level boots left current_menu at MENU_INVALID, so the D579 side clear blacked the canvas sides every frame -- FIXED 2026-10-29 (port-only)
+
+**Report (maintainer, 16:9 native widescreen, Cradle):** "weird artifacts on edges of screen", reproduced by moving
+the mouse look fast left and right. **F11 bursts (3840x2160):** pure-black rectangles in the top rows, bounded exactly
+by the 4:3 edge (x < 480 or x > 3360), on the leading side of the turn, 0-38 rows (up to 982 on a hard flick), on
+both presents of a game frame; inside 4:3 the same rows showed a sky-coloured band; the cloud layer below ran across
+the 4:3 edge. **Cause:** in-stage the canvas is not cleared (D579: N64 VRAM keeps undrawn pixels), and the cloud fan
+can stop short of the top edge while turning, so those rows keep older pixels -- old sky inside 4:3, which is faithful.
+But the D579 native-widescreen side clear (`gfx_pc.cpp`, frame start) ran whenever `current_menu != MENU_RUN_STAGE`,
+and a direct level boot (`-level_NN`, every playtest kit and harness launch) never sets the front-end menu, so
+`current_menu` stays `MENU_INVALID` (-1) for the whole stage (the trap `input.c` already documents for the mouse
+buttons): the sides were cleared to black on every frame and every undrawn pixel there showed black. Opening F10 hid
+it only because the overlay paints the window (the "60 fps fixed it" reading). **Fix (`port/fast3d/gfx_pc.cpp`):** -1
+counts as in-stage, as in `input.c`. Also, a stage entered from the menus starts with black sides, so on a stage's
+first frame the sides are filled once with the level's sky colour (`portSkyRGB`, `port/src/interpportal.c`;
+`gfx_opengl_set_region_clear_color`, default black, `port/fast3d/gfx_opengl.cpp`). **Verified:** ntsc build,
+ntsc/pal/jpn `-fsyntax-only` clean; maintainer by eye (Cradle, 16:9, 120 Hz, the fast-turn repro): "glitch isnt
+happening now". A first attempt with only the stage-entry fill did not fix it (the per-frame clear was the cause).
+
+## D1201: Cradle turret explosions "sometimes don't happen" -- the original 6-slot explosion pool, now an opt-in `Game.QoLExplosionLimit` -- LANDED 2026-10-29 (QoL, off by default)
+
+**Report:** ROADMAP known issue "Cradle's turret explosions may draw wrongly" (Deck pass 2026-10-10). Maintainer
+2026-10-29: "explosions sometimes dont happen for turrents and other things when there's a lot going on, they get
+dropped?", and on 1964 "definitely" -- a QoL item, not a port bug. **Cause (already measured in D486):**
+`explosionCreate` takes a free slot in `g_ExplosionBuffer[EXPLOSION_BUFFER_LEN = 6]` or silently does nothing (no
+visual, sound or damage); nothing evicts a slot, and the player's own bullet-impact puffs (46 ticks each) keep the
+pool full in a firefight. `explosionCreateSmoke` does the same with the 20-slot smoke pool (a literal `20` in its
+loop). D486 (b) also stands: parts are freed only when an explosion is drawn, so a slot reused after an explosion that
+was partly off screen inherits up to 39 stale parts.
+
+**Change (Rule-2 standing grant: fenced, completes a ROADMAP item, faithful path byte-identical; the D413
+capacity-exception shape):** `src/game/explosion.h` under `PORT` makes `EXPLOSION_BUFFER_LEN` / `SMOKE_BUFFER_LEN`
+read `g_ExplosionBufferLen` / `g_SmokeBufferLen`, which `alloc_explosion_smoke_casing_scorch_impact_buffers`
+(`initexplosioncasing.c`) sets at stage load *before* allocating: 6 / 20 with the key off (same allocation size from
+`MEMPOOL_STAGE`, same loops), 24 / 40 with it on (~25 KB more of the ~4 MB D95 stage headroom; the 600-prop pool
+covers the extra explosion/smoke props). The lengths stay fixed for the stage, so `cleanupExplosions` and every loop
+walk what was allocated; a toggle applies from the next stage. `explosionCreateSmoke`'s literal `20` reads the macro
+under `PORT`. With the key on, `explosionCreate` also zeroes `parts[1..39].frame` on the slot it takes (D486 (b)).
+Registration per the D629 convention: `port/src/video.c` (`portQoLExplosionLimit`, ini key, `kVideoPresets` 0/0),
+F10 row "Raise explosion limit", reset-defaults row, tip, `docs/user-guide.md`.
+
+**Verified:** ntsc/pal/jpn `-fsyntax-only` on every touched file; clean NTSC build; Cradle `-level_41` 900 frames with
+the key on, rc 0, key round-trips through the ini; Bunker `-level_09` 60 s with defaults, rc 0, `GE_PRESETPROBE: PASS`.
+**Owed (maintainer, by eye):** a turret fight on Cradle (or Aztec) with the key on, firing continuously: turret and
+grenade explosions should all appear; with it off, as before (and as 1964).
+
+## D1202: Cradle's overlapping translucent railings sort wrongly -- room translucent geometry is drawn in level-data order without depth writes; opt-in `Game.QoLXluSort` draws it far to near -- LANDED 2026-10-29 (QoL, port renderer only)
+
+**Report:** the third item of the maintainer's QoL ask (ROADMAP *Opt-in fixes for original-game rendering bugs*):
+"overlapping 2D transparent textures on Cradle sorting wrongly (also in the original)"; 2026-10-29: the railings /
+grates, same on 1964. Dropped from D1120's wave-1 decomposition and never started until now (2026-10-29 audit).
+**Cause (code):** `bgLevelRender`'s translucent pass (`bg.c` ~756-800) walks rooms far to near by portal depth and,
+per room, calls `bgRenderRoomSecondary`, which sets `SPSEGMENT_BG_VTX` to the room's vertices and calls
+`ptr_secondary_expanded_mapping_info` (`bg.c` ~3170). Its triangles (Cradle's two-faced catwalk half-walls, D584;
+grates; glass) are `RM_AA_ZB_XLU_SURF`-class: depth compare, **no `Z_UPD`** (D1124 measured `0x49d8`). So between
+them, draw order alone decides overlap, and the level data's order is fixed: from one side a farther railing draws
+over a nearer one. The renderer applies `Z_UPD` as the game asks (`gfx_pc.cpp` depth mode), so this is faithful.
+
+**Change (port only, no `src/game` edit):** with `Game.QoLXluSort = 1`, `gfx_run_dl`'s `G_DL` case recognises the
+current room's secondary DL: `port/src/qolxlusort.c` maps the vertex segment (`s_interp_seg14`, the
+`OS_K0_TO_PHYSICAL(vertices)` interpportal already keys rooms by) to that room's secondary DL word, compared **raw**
+against `cmd->words.w1` (the first try compared the `seg_addr` host pointer with the struct's pointer: 20k rooms
+found, 0 matches). The DL is flushed on entry and exit. Inside it, a triangle that is blended by the blender
+(`CLR_MEM * 1MA`, before the `CVG_X_ALPHA` promotion), depth-compared and not depth-writing marks its batch, and
+`gfx_flush` stable-sorts a marked batch's triangles by mean clip `w`, far first. **Discriminator (the D1124 lesson):**
+the DL, not the render mode: shadows, explosions, smoke, glass props and the gun are translucent too but drawn by the
+prop passes, never through a room's secondary DL. **Limits:** a batch is one material, so overlaps between different
+textures keep the game's order; per-triangle painter's order can still be wrong for intersecting or very long
+triangles; room-to-room order is still the game's portal depth. Off: the `G_DL` hook is one int test, nothing else runs.
+
+**Verified:** ntsc/pal/jpn syntax; clean NTSC build; Cradle `-level_41` with the key on, session-log counter per 600
+frames: `23371 lookups, 20074 with xlu geometry, 10037 room xlu DLs, 21159 batches sorted (262265 tris, 236389
+moved)` (~17 room DLs and ~440 triangles a frame; most change place, so the authored order is far from depth order
+there); Bunker 60 s defaults: no D1202 line (inert), `GE_PRESETPROBE: PASS`. **Owed (maintainer, by eye):** Cradle
+catwalks with the key on vs off -- the railings should overlap nearest-on-top; and check nothing that layers
+translucent sheets in one room (glass + glow) changed for the worse. If a coplanar layer flips, the fix is a depth
+tolerance before reordering, not a different discriminator.
+
+## D1203: texture-pack fingerprint keying run-verified -- font 14/14, non-CI fixed by re-applying the alt-row swap, CI texel CRC right but palette CRC not reproduced -- PARTIAL 2026-10-29
+
+**Context:** the 2026-10-29 audit listed "emulator-style fingerprint keying ... no code". Wrong: D637 built it on
+`feat/texpack-fp` and it is in `HEAD` (`port/src/texpack.c` `texpackRiceCrc` + the `<pack>/fp/` scan,
+`gfx_pc.cpp` `import_texture` fallback); it had never been run (game runs were on hold for D632). D637's own note
+"textures that have a texture number are untouched" is also wrong: `texpack_tn` is set only when the pack has a
+*file* for the number, so the fallback already runs for every non-CI texture without one.
+
+**Counters added (`gfx_pc.cpp`, session log every 600 frames while there were lookups):**
+`D1203 texpack fingerprint: N lookups, N pack hits (I8 ...); CI: N lookups, N hits`, plus `GE_TEXFP_TRACE=N` (logs
+the first N lookups: load shape, key, HIT/miss; for a CI miss with < 64 colours, the palette as hashed).
+
+**Font (staged pack, `fp/` = the community pack's `UI/Letters`, file select):** every glyph load hit (14/14); the
+other misses on that screen are other texture classes (440x1 I8 strips, IA/I4 images, a 122x18 I8 banner).
+
+**Non-CI, fixed:** with the whole pack (2046 files, 1901 keys) linked as `fp/`, Dam made 51 non-CI lookups with 22
+hits. The game pre-swaps every second row of a texture-table texture for the RDP's odd-line TMEM XOR
+(`image.c` `texSwapAltRowBytes`: the two 32-bit words of each 8-byte group, 16-byte groups for 32-bit texels), but
+the port returns early there (D159: fast3d wants linear rows), so its RDRAM is linear while an emulator hashes the
+swapped rows (D636's offline census needed the swap for the same reason). `gfx_texfp_reswap` re-applies it to a copy
+for textures with a texture number (the font does not come through `image.c`): **40/51**.
+
+**CI, partial:** the pack's 555 CI files are named `#<texels>#2#<siz>#<palette>_ciByRGBA` (GLideN64 /
+RT64: palette CRC = RiceCRC32 over entries 0..cimax, CI4 over the tile's 16-entry bank; exact 64-bit match, no
+texel-only fallback in GLideN64 `TxHiResNoCache::findFile`). Built: the loader keeps the `#<pal>` field
+(`texpack_fpidx.pal`, sorted by key then pal) and `texpackFpReplacementPal`; the renderer computes width/height as
+GLideN64 does, cimax from the texels, the texel CRC on re-swapped rows and the palette CRC with
+`texpackRiceCrcGlide` (little-endian reads of word-swapped bytes, as both emulators read RDRAM). **Result on Dam:
+1070 CI lookups, 0 hits; 11 distinct texel CRCs match pack names exactly, but no palette CRC does.** An offline
+brute force over the 54 logged palettes (N64 order vs entry-swapped, big- vs little-endian words, every prefix
+length) matched none, so the *contents* our TLUT holds differ from what the emulator hashed, not the order or the
+length. Candidates for the next pass: the TLUT source the emulator read (`lastLoadOpByTMEM` / the RDRAM at the
+TLUT load address) vs `rdp.palette` at import time (a later TLUT load, the D217 scratch-address reuse); the pack
+dumped from another ROM revision. The CI branch is inert unless a pack has an `fp/` folder and costs a cimax scan
+and two CRCs per CI cache miss there.
+
+**Verified:** ntsc/pal/jpn syntax on both files; clean builds; runs above (`-level_33`, file select); Bunker 60 s
+defaults rc 0 with no D1203 line. **Owed (maintainer, by eye):** HD font in menus/HUD with a pack built with
+`gehd_build.py --fp` (decision: whether to ship fp keying as the default pack layout).
+
+## D1204: own HD coverage, route (a) -- the upscale fill layer under the community pack (`gehd_build.py --fill`) -- BUILT 2026-10-29, by-eye owed
+
+**Decision (maintainer 2026-10-29):** route (a), offline upscale (ROADMAP *HD coverage for textures the community
+pack does not cover*): fill only the texture numbers the community pack has no art for, community art always wins,
+HUD 2D art nearest-neighbour; route (b) (in-game xBRZ-style filter) not now (GE's textures are small photographic art;
+upload cost on the Deck). **Already there:** `tools_pc/texpack/upscale.py` (in `HEAD`; `feat/upscale-poc` fully
+merged) and a full bake from 2026-10-11 with the maintainer's model picks (`4xTextures_GTAV_rgt-s` + `4x-Skyrim-Alpha`,
+`--tta`; 2697 textures, 1367 s, local `<repos>/ge-upscale/work/pack-full-gtav-tta`), so no re-bake.
+
+**Built:** `gehd_build.py --fill DIR [--fill-nearest LIST --fill-vanilla DIR]` (copies `<texnum>.png` as flat
+`<NNNN>.png` for every texnum without a community flat image; listed numbers as a 4x nearest copy of the original;
+never replaces community art). `GE_TEXRECT_CENSUS=1` (`gfx_pc.cpp` `gfx_texrect_census`) logs each texture number
+first imported for a 2D texture rectangle: a Bunker 1 replay plus a cold menu boot found only **2231, 2232**, so most
+HUD/menu art is not texture-table art and the fill cannot touch it either way. Authoring guide section added.
+
+**Measured:** kit pack (`dist/playtest-fix1/mods/gehd/`, gitignored): 470 community + 208 font glyphs (`fp/`) + 2227
+fill (1 nearest) = all 2697 numbers. Dam `-level_33` headless with `TexturePack = gehd`: loads (`2697 replacements,
+188 fingerprint keys`), font lookups 23/23, no texpack warnings, rc 0; **146 first-use decodes, 2.1 s total, worst
+frame 1049 ms, 404 MiB resident** -- a level-start hitch to judge by eye; the known remedy is Dab's off-render-thread
+decode (`CLAUDE-notes/texture-packs.md`, "Replacement textures are decoded off the render thread").
+**Owed (maintainer, by eye):** the kit pack on 3 levels (e.g. Dam, Facility, Statue -- Statue/Aztec had the lowest
+community coverage, 22 %): fill art vs originals, seams on tiling textures, alpha edges, the level-start hitch.
+**Distribution stays as decided 2026-10-11:** the repo ships tooling only; any prebuilt pack is hosted separately.
+
+## D1205: maintainer Cradle check of D1201/D1202/D629 -- railings misorder is across rooms (room pass reordered by distance), and `Game.NoHitstun` never skipped the ordinary flinch -- FIXED 2026-10-30, re-check owed
+
+**Maintainer, one Cradle session (kit `31696915` code):** D1201 explosion limit works; endless death cam and no damage
+sound work; **D1202 railings not fixed** (F11 burst: the far curved bridge's lattice paints over the near truss);
+**no knockback and no flinching "don't work"**.
+
+**Railings:** the D1202 per-batch sort ran (thousands of batches a window) but cannot reach the cause. New counter
+(`D1205 left misordered`, in the D1202 log line: batches drawn after a >10 % nearer one this pass, same room DL vs
+another room DL): at the Cradle spawn ~11.5k per 600 frames come from **another room**, ~10-180 from the same room.
+`bg.c`'s translucent pass orders rooms by portal depth (`unk1`), which on Cradle's big overlapping outdoor rooms is
+not distance. **Fix (`src/game/bg.c`, fenced `#ifdef PORT`, only with `Game.QoLXluSort`; the original loop is
+untouched and runs when off; Rule-2 standing grant):** the same per-room body (room secondary DL, then its props
+pass) runs farthest room first by room-bounds centre distance (as the D909 XBLA walk measures it). Measured at the
+spawn: another-room misorder 11.5k -> ~3.4k per 600 frames. Nearest-point-of-bounds distance was also measured
+(5.8k / 1.9k, worse in total) and not kept. What remains is rooms whose centre misleads; a per-triangle global sort
+would need deferring room DLs with their state, not attempted.
+
+**No flinching:** the D629 hook skipped only the "shot in the backside" special (`chraction.c` ~2280); skipping it
+leaves `another_flag == 0`, so the ordinary hit-reaction-table flinch right after it still ran on every hit (the
+hook's comment claimed both). **Fix:** that block is also gated (`another_flag == 0 && !portNoHitstun`); `flag9c = 0`
+still runs; with the option on there is no flinch, so the hand-hit weapon drop (`flag9c && another_flag`) does not
+fire either. Default 0 = original.
+
+**No knockback:** not changed. The hook does stop the post-death slide (`chr.c` ~1570 moves the body only while
+`act_die.timeextra` > 0, and the hook leaves it 0); the death animation itself is chosen before it and is untouched.
+Which of the two the maintainer saw is asked (with a pistol the slide is small either way).
+
+**Verified:** ntsc/pal/jpn syntax (`bg.c`, `chraction.c`, `gfx_pc.cpp`); clean build; Cradle `-level_41` counters
+above, rc 0; Bunker 60 s defaults rc 0. Kit exe updated. **Owed (maintainer):** Cradle catwalks with the option on;
+a flinch check with No flinching on.
+
+## D1206: "Bodies stay" stopped keeping bodies on Cradle, and "No knockback" still threw bodies -- FIXED 2026-10-30, re-check owed
+
+**Maintainer, second Cradle session (kit `4442dd21`):** see-through sort works except at the F11-captured spots
+(open, asked); **no knockback still does not work; permanent bodies do not work now.**
+
+**Bodies:** D1193 (10-29) made `AI_IFChrDoesNotExist` remove a `Game.BodiesStay` corpse past the original removal
+time, so Cradle's ending (which waits for chr 0 to be gone) could run. But every script that polls a dead guard (a
+respawn check) then deleted that body too. **Fix (`chrai.c`, fenced):** instead of setting `CHRHIDDEN_REMOVE`, the
+body is detached from its id (`chrnum = 30000 + slot index`, past the setup ids and the `+10000` clone ids;
+`chrFindByLiteralId` scans slots by `chrnum`, so there is no index to update). The script gets the original answer,
+and a chr it spawns with that id does not collide; the body stays drawn. Session-log line `D1206 BodiesStay: kept the
+body of chr N` (first 8, then powers of two). Off = original.
+
+**Knockback:** D629 removed only the post-death slide (`extraspeed`, given to anims flagged `knockback`); the flagged
+death anims themselves are the backward falls (e.g. `death_head`: forward falls 0, `death_backward_fall_*` 1), so
+bodies still went backwards. **Fix (`chraction.c`, fenced):** with `Game.NoKnockback` on, the same random pick is
+kept and a flagged anim is swapped for the first unflagged one of the same hit location (a list with none keeps the
+original). The `death_neck` end-frame draw follows the anim, so ON can shift the RNG stream (as NoHitstun does).
+
+**Verified:** ntsc/pal/jpn syntax (`chraction.c`, `chrai.c`, `video.c`); clean build; Cradle `-level_41` 60 s with
+BodiesStay + NoKnockback + NoHitstun on, rc 0. Kit exe `bd9da921`. **Owed (maintainer):** bodies stay on Cradle; shot
+guards fall forward/in place with No knockback; Cradle ending still runs with Bodies stay on.
+
+## D1207: knockback for Bond himself -- `Game.NoBondKnockback` -- BUILT 2026-10-30, by-eye owed
+
+**Ask (maintainer 2026-10-30):** "a knockback on/off for Bond makes sense regardless". The 2026-09-29 tracker item
+"Disable knockback" first pointed at Bond-side code; D629 (10-10) implemented it for enemies instead.
+**Where Bond is shoved:** one site, `bondview2.c` `record_damage_kills`, reached by bullets (`bondview2.c` ~10037,
+`chraction.c` ~2797) and explosions (`explosion.c` ~692): on a hit outside the damage-display window it adds
+`2 * direction` to `bondshotspeed`, which the movement code (~6627-6680) adds to Bond's speed and decays.
+**Change (fenced, Rule-2 standing grant):** with `Game.NoBondKnockback` that addition is skipped; damage, health,
+armour, the hit display and death are untouched; no RNG draw involved. Registered per D629 (ini key, `kVideoPresets`
+0/0, F10 row "No knockback (Bond)", reset row, tip, user guide). The enemy row is relabelled "No knockback (enemies)".
+**Verified:** ntsc/pal/jpn syntax (`bondview2.c`, `video.c`, `optionsoverlay.c`); clean build; Bunker 60 s rc 0,
+`GE_PRESETPROBE: PASS`. Kit exe `443c0822`. **Owed:** maintainer by eye (get shot / caught in an explosion: no shove).
+
+## D1208: 007 Plus sanity pass -- Plus's knockback and hitstun options are Bond-only; `Game.NoBondHitstun` added -- 2026-10-30
+
+**Ask (maintainer 2026-10-30):** a sanity pass on the 007 Plus-derived features. Read-only audit lane (report
+`scratch/out/plus-audit.md`, local); the two headline claims re-checked by the lead in the Plus tree.
+**Plus "Damage Knockback"** (`MODOPT2_DISABLE_KNOCKBACK`, Plus `file2.h:36`) gates only Bond's
+`bondshotspeed += 2*vector` shove (Plus `bondview2.c:11344`): **= the port's D1207 `Game.NoBondKnockback`, same
+site and condition (MATCHES).** Plus has no enemy-knockback option. **Plus "Damage Hitstun"**
+(`MODOPT2_DISABLE_HITSTUN`, Plus `bondview2.c:6303`) removes the single-player trigger lockout while Bond's damage
+display runs; the port's lockout (`bondview2.c` ~5669) was unconditional, so **the Plus feature was missing** --
+added as `Game.NoBondHitstun` ("No hitstun (Bond)", same site/condition, fenced, D629 registration, preset 0/0).
+**Port-only, not Plus:** D629 `Game.NoKnockback` / `Game.NoHitstun` act on enemies (now labelled "(enemies)"),
+Bodies stay. **Minor differences:** NoDamageSound also silences guard yelps (Plus: Bond's grunt only);
+EndlessDeathCam only holds the camera (Plus also replays the death animation and suppresses the title fallback).
+**Plus-only, not in the port:** real-time collapse, noise dithering, head-roll toggle, third-person camera, campaign
+co-op, per-player MP options, mirrored levels, Map Maker. **Not checked:** NoHitFlash body, Plus co-op/third-person
+code. **Verified:** ntsc/pal/jpn syntax; clean build; Bunker 60 s rc 0, `GE_PRESETPROBE: PASS`; kit exe `11b004ce`.
+**Owed:** maintainer by eye (get hit and keep firing with the key on); a decision on the minor differences.

@@ -62,6 +62,22 @@ uint64_t sysGetMicroseconds(void)
 #endif
 }
 
+/* D1188: one line pairing sysGetMicroseconds() with the system FILETIME, so
+ * a game log can be lined up with an ETW trace (tracerpt prints FILETIME). */
+void sysLogClockCorrelation(void)
+{
+#if defined(PLATFORM_WINDOWS)
+    FILETIME a, b;
+    GetSystemTimePreciseAsFileTime(&a);
+    const uint64_t us = sysGetMicroseconds();
+    GetSystemTimePreciseAsFileTime(&b);
+    const uint64_t fa = ((uint64_t)a.dwHighDateTime << 32) | a.dwLowDateTime;
+    const uint64_t fb = ((uint64_t)b.dwHighDateTime << 32) | b.dwLowDateTime;
+    sysLogPrintf(LOG_NOTE, "D1188 clock: us=%llu filetime=%llu (+-%llu)", (unsigned long long)us,
+                 (unsigned long long)((fa + fb) / 2), (unsigned long long)((fb - fa) / 2));
+#endif
+}
+
 uintptr_t sysImageBase(void)
 {
 #if defined(PLATFORM_WINDOWS)

@@ -2206,6 +2206,32 @@ void triggered_on_shot_hit(ChrRecord *self, coord3d *arg1, f32 arg2, s32 req_ani
 
                     tr = (randomGetNext() % (u32)g_HitReactionTable[animation_something_index].deathAnimCount);
                     struck_anib = &g_HitReactionTable[animation_something_index].deathAnims[tr];
+#if defined(PORT)
+                    /* D1206: Game.NoKnockback also avoids the thrown death
+                     * animations. D629 removed only the slide after the death
+                     * (extraspeed), which the anims flagged `knockback` get;
+                     * those anims still threw the body back (maintainer:
+                     * "knockback dont work"). Same random pick, then the first
+                     * unflagged anim of the same hit location instead; a list
+                     * with none keeps the original. The death_neck end-frame
+                     * draw below follows the anim, so ON can shift the RNG
+                     * stream (as NoHitstun does). Default 0 = original. */
+                    {
+                        extern s32 portNoKnockback;
+                        if (portNoKnockback && struck_anib->knockback != 0)
+                        {
+                            s32 q;
+                            for (q = 0; q < g_HitReactionTable[animation_something_index].deathAnimCount; q++)
+                            {
+                                if (g_HitReactionTable[animation_something_index].deathAnims[q].knockback == 0)
+                                {
+                                    struck_anib = &g_HitReactionTable[animation_something_index].deathAnims[q];
+                                    break;
+                                }
+                            }
+                        }
+                    }
+#endif
                     chrStopFiring(self);
 
                     self->actiontype = ACT_DIE;
@@ -2328,7 +2354,15 @@ void triggered_on_shot_hit(ChrRecord *self, coord3d *arg1, f32 arg2, s32 req_ani
                 another_flag = 1;
             }
 
+#if defined(PORT)
+            /* D1205: Game.NoHitstun also skips the ordinary flinch. D629 gated
+             * only the special above; skipping it left another_flag 0, so this
+             * table flinch still played on every hit (maintainer: "no flinch
+             * broken"). Default 0 = original. */
+            if (another_flag == 0 && !portNoHitstun)
+#else
             if (another_flag == 0)
+#endif
             {
                 if ((g_HitReactionTable[animation_something_index].flinchAnims != NULL) && (g_HitReactionTable[animation_something_index].flinchAnimCount > 0))
                 {
@@ -5522,9 +5556,17 @@ void chrlvTickDead(ChrRecord *self)
      * from hit tests (chr.c chrCheckTarget). Script-driven removal
      * (chrai.c) is a separate path and still runs. Default 0 = original.
      * ON holds a chr slot and model per corpse: spawn-heavy levels can run
-     * short of slots and lose frames. */
+     * short of slots and lose frames.
+     * D1183: the dead clock still runs (clamped at the removal time), so the
+     * door/obstruction test (propobj.c sub_GAME_7F0448A8) can tell a body the
+     * original would already have removed and let doors through it. */
     extern s32 portBodiesStay;
     if (portBodiesStay) {
+        if (self->act_init.padding[0] < 0) {
+            self->act_init.padding[0] = 0;
+        } else if (self->act_init.padding[0] < CHRLV_TICK_DEAD_CHECK) {
+            self->act_init.padding[0] += g_ClockTimer;
+        }
         return;
     }
 #endif

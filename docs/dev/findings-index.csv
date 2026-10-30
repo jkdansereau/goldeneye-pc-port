@@ -674,6 +674,35 @@ D1176,FIXED,artifact_gates.sh's selftest and soak tiers SKIP on a clean build di
 D1177,FIXED,./build-pc.sh <region> without BUILD_DIR reconfigures build-pc/ in place while the other regions' stale exes sit in their own dirs —,PROCEDURE FIXED 2026-10-26:
 D1178,FIXED,artifact_gates.sh --exe took a relative path and then ran it from the staging dir —,"FIXED 2026-10-26: run_staged() launches ( cd ""$dir"" && exec ""$exe"" … ), so a hand-typed --exe build-pc/ge007.x86_64 resolves inside the staging dir while identity/leak read the file relative to $ROOT…"
 D1179,PARTIAL,three cut-run traps where a harness failure read as a game failure:,ONE FIX LANDED + TWO PROCEDURE RULES 2026-10-26:
+D1180,?,a 21-level Windows sweep can run part of itself out of regime (desktop refresh drifted 120 -> 60 Hz mid-sweep),PROCEDURE + EVIDENCE 2026-10-26:
+D1181,FIXED,"the playtest checklist named two config keys that do not exist (MouseLegacyRateScale, FrameStat)","FIXED 2026-10-29: docs/dev/RELEASE-GATE.md rows name the real keys (Input.AimLegacyGepd, Input.MouseRawInput) and the always-on D583 SLOW frame log"
+D1182,FIXED,"the on-screen mission timer read the stage clock (intro included), ~2 s ahead of the mission report",FIXED 2026-10-28 (port-only):
+D1183,FIXED,"""Bodies stay"" corpses blocked doors forever; Extended MP roster folded into one ""MP cut content"" setting","FIXED 2026-10-28 (#ifdef PORT, flag-off = original):"
+D1184,FIXED,booting straight into exclusive fullscreen switched the monitor to the window size,FIXED 2026-10-28 (port-only):
+D1185,?,"convenience toggles (skip intro, mod, all unlocked, mission timer) regrouped with the gameplay toggles in F10","DONE 2026-10-28 (port-only, row grouping)"
+D1186,?,120 Hz G-Sync hazy/sluggish after alt-tab:,"NEGATIVE 2026-10-28, superseded by D1188/D1189"
+D1187,?,"dev probes kept from the 120 Hz investigation (GE_BURSTCAPTURE, GE_INTERPLOG_FOCUS, GE_INTERP_EXTRAP)",DONE 2026-10-29 (inert unless set)
+D1188,FIXED,"120 Hz pacing: the present grid ran a hair faster than the panel's real lattice, so the driver queue filled until a stall","FIXED 2026-10-29 (port-only, Windows):"
+D1189,FIXED,since the v0.7.0 merge every matrix was interpolated twice above 60 fps (the 120 Hz double image),FIXED 2026-10-29 (port-only):
+D1190,FIXED,the shader seed missed 34 combiners only live play reaches (51 ms first-compile hitch at Surface 2 load),FIXED 2026-10-29 (port-only):
+D1191,FIXED,"input record/replay could not capture keyboard+mouse look, so a mouse player's session could not be replayed","FIXED 2026-10-29 (port-only, harness):"
+D1192,?,"the settings gate proved every F10 value applies and restores, never that it shows -- screenshot mode, world freeze and a seeded chaos walk added",DONE 2026-10-29 (port + harness):
+D1193,FIXED,"""Bodies stay"" broke the Cradle ending:","FIXED 2026-10-29 (src/game/chrai.c, #ifdef PORT, flag-off = original):"
+D1194,OPEN,"level-start hitch (maintainer, 120 Hz exclusive 4K):","OPEN 2026-10-29: not reproduced headless (windowed or exclusive 4K, from the briefing); probes landed (GE_SKIPLOG, STAGE markers, GE_INTERPLOG_STAGE, SLOW line swap max / taken / pre-draw, SLOW cap 3…"
+D1195,FIXED,the watch flickered while raising at 120 fps with 16:9 native widescreen:,"FIXED 2026-10-29 (port-only, interpportal.c):"
+D1196,?,"replays had to run in real time to reach a late moment; GE_REPLAYSPEED=<x>,<frame> fast-forwards the game clock and the pacemaker together","DONE 2026-10-29 (port-only, libultra.c, inert unless set):"
+D1197,FIXED,the D1188 display lock dropped on single late raster reads and flipped at its 150 us threshold:,FIXED 2026-10-29 (port-only):
+D1198,FIXED,Bond's viewmodel and Trevelyan flickered at 120 Hz:,"FIXED 2026-10-29 (port-only, gfx_pc.cpp):"
+D1199,FIXED,Trevelyan and Bond's gun blinked for one present at 120 Hz:,"FIXED 2026-10-29 (port-only, gfx_pc.cpp):"
+D1200,FIXED,Black notches in the 16:9 top corners on fast turns:,"FIXED 2026-10-29 (port-only, gfx_pc.cpp, gfx_opengl.cpp, interpportal.c):"
+D1201,PARTIAL,Cradle turret explosions dropped under heavy fire:,"LANDED 2026-10-29 (QoL, off by default; explosion.h/initexplosioncasing.c/explosion.c fenced, faithful path byte-identical); maintainer by-eye owed"
+D1202,PARTIAL,Cradle's overlapping translucent railings sort wrongly:,"LANDED 2026-10-29 (QoL, port renderer only:"
+D1203,PARTIAL,Texture-pack fingerprint keying run-verified:,"PARTIAL 2026-10-29 (gfx_pc.cpp, texpack.c; counters + GE_TEXFP_TRACE); CI palette half open"
+D1204,OPEN,"Own HD coverage, route (a):","BUILT 2026-10-29; Dam load clean, worst first-use decode frame 1049 ms; maintainer by-eye owed"
+D1205,FIXED,"Cradle check: railings misorder is across rooms (QoLXluSort now also orders the translucent room pass by distance, bg.c fenced:",FIXED 2026-10-30; knockback question open; maintainer re-check owed
+D1206,FIXED,Bodies stay broke on Cradle (D1193 removed every corpse a script polled; now detached from its id instead) and No knockback still threw bodies (now also swaps…,FIXED 2026-10-30; maintainer re-check owed
+D1207,OPEN,Game.NoBondKnockback:,BUILT 2026-10-30; by-eye owed
+D1208,OPEN,007 Plus sanity pass:,2026-10-30; by-eye + minor-difference decisions owed
 D607,OPEN,Address model unified into one header:,DONE 2026-10-07 (macos branch; Windows identity gate:
 D608,FIXED,D34 ANIM_DATA_x re-basing guard in assets/animationtable_data.h was __x86_64__-only:,"FIXED 2026-10-07 (macos branch; mechanical guard widening, arm64 link clean)"
 D609,FIXED,macOS arm64 SIGKILL at exec:,"FIXED 2026-10-07 (macos branch; probe-confirmed; arm64 keeps the 4 GiB pagezero, floor 11.0)"

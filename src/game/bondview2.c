@@ -5666,7 +5666,16 @@ void bondviewProcessInput(s8 stick_x, s8 stick_y, u16 buttons, u16 oldbuttons)
         moveData.speedVertaUp = ftemp_nostack_spE8;
     }
 
+#ifdef PORT
+    /* D1208: Game.NoBondHitstun -- in single player a hit locks Bond's trigger
+     * while the damage display runs; the key keeps him able to fire (the
+     * 007 Plus "Damage Hitstun" option gates this same test). Default 0 =
+     * original. */
+    extern s32 portNoBondHitstun;
+    if (bondviewGetIfCurrentPlayerDamageShowTime() && getPlayerCount() == 1 && !portNoBondHitstun)
+#else
     if (bondviewGetIfCurrentPlayerDamageShowTime() && getPlayerCount() == 1)
+#endif
     {
         moveData.triggerOn = 0;
     }
@@ -9977,7 +9986,16 @@ void record_damage_kills(f32 damage_amount, f32 vectorx, f32 vectorz, s32 player
 #else
     #define ZERO_7F08991C 0
 #endif
+#ifdef PORT
+                /* D1207: Game.NoBondKnockback -- skip only the shove a hit gives
+                 * Bond (bullets and explosions both arrive here). Damage, health,
+                 * the hit display below are unchanged; no RNG draw involved.
+                 * Default 0 = original. */
+                extern s32 portNoBondKnockback;
+                if (g_CurrentPlayer->damageshowtime < ZERO_7F08991C && !portNoBondKnockback)
+#else
                 if (g_CurrentPlayer->damageshowtime < ZERO_7F08991C)
+#endif
                 {
                     g_CurrentPlayer->bondshotspeed.x = g_CurrentPlayer->bondshotspeed.x + 2.0f * vectorx;
                     g_CurrentPlayer->bondshotspeed.z = g_CurrentPlayer->bondshotspeed.z + 2.0f * vectorz;

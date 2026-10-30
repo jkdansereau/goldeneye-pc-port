@@ -29,6 +29,8 @@ void gfx_sdl_update_cached_size(void);
  * read anywhere. 0 = unknown. */
 void gfx_sdl_poll_refresh_rate(void);
 int gfx_sdl_get_refresh_rate(void);
+int gfx_sdl_get_refresh_mhz(void);   /* D1188: exact, mHz; 0 = unknown */
+float gfx_sdl_scanline_frac(void);   /* D1188: scanout phase in the refresh, 0..1 over all lines; -1 unknown */
 
 #ifdef __cplusplus
 }

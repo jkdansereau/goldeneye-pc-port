@@ -95,3 +95,14 @@ Output is `<texnum>.png` plus a `pack.json` (models and licences used). Copy
 `<pack-dir>` to `mods/<name>/textures/` and set `Video.TexturePack=<name>`.
 Judge results in game: AI models can invent detail on tiny 32x32 art, HUD
 elements and faces.
+
+### Filling the gaps under the community pack (D1204)
+
+`gehd_build.py --fill <upscale.py output>` adds the upscaled originals as a fill
+layer: every texture number the community join has no flat image for gets the
+upscaled one, and community art always wins (a fill file never replaces it, with
+`--force` or without). `--fill-nearest <list> --fill-vanilla <tex_export dir>`
+takes the listed numbers as a 4x nearest-neighbour copy instead, for 2D art (the
+HUD) that should keep its pixels; `GE_TEXRECT_CENSUS=1` logs the numbers drawn as
+2D rectangles in a run. The result is one `mods/gehd/textures/` folder; build it
+in your own game dir only (third-party art and model output, never in the repo).

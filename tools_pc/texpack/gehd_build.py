@@ -24,9 +24,19 @@ The GoldenEye-007-HD pack is third-party (intermissionfb, fonts by
 GhostlyDark) and is only ever copied into a local mods/ dir — it is never
 committed to the repo tree.
 
+Fill layer (D1204, ROADMAP "HD coverage for textures the community pack does
+not cover", route (a)): --fill <dir> takes an upscale.py output (<texnum>.png)
+and copies, as flat <NNNN>.png, every texture number the community pack has
+no flat image for. Community art always wins (a fill file never replaces one,
+--force or not). --fill-nearest <file> lists texture numbers (one per line or
+comma-separated, ranges a-b; e.g. the HUD) taken instead as a 4x nearest-
+neighbour copy of --fill-vanilla <dir> (the tex_export.py originals), so 2D
+art keeps its pixels rather than the model's look.
+
 Usage:
     python gehd_build.py --game <gamedir> [--packroot <packdir>]
                          [--join <join.csv>] [--maxdim N] [--force] [--dry-run]
+                         [--fill <upscaledir> [--fill-nearest <list> --fill-vanilla <dir>]]
     <gamedir>   a built game dir (data/ under it), e.g. .../build-pc
     <packdir>   the unpacked GoldenEye-007-HD pack root (the dir holding
                 Areas/ Effects/ Objects/ UI/); or set GE_TEXPACK_SRC
@@ -43,6 +53,55 @@ REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 DEFAULT_PACKROOT = os.environ.get("GE_TEXPACK_SRC", "")
 DEFAULT_JOIN = os.path.join(REPO, "tools_pc", "texpack", "gehd_join.csv")
 PACKNAME = "gehd"
+
+
+def parse_texnum_list(path):
+    out = set()
+    for line in open(path, encoding="utf-8"):
+        line = line.split("#", 1)[0]
+        for part in line.replace(",", " ").split():
+            if "-" in part:
+                lo, hi = (int(x) for x in part.split("-", 1))
+                out.update(range(min(lo, hi), max(lo, hi) + 1))
+            else:
+                out.add(int(part))
+    return out
+
+
+def fill_layer(a, dest_root, community_flat):
+    """D1204: copy <texnum>.png from a.fill for every texnum without a
+    community flat image; a.fill_nearest texnums come from a 4x nearest copy
+    of the original instead. Never replaces a community file."""
+    from PIL import Image
+    nearest = parse_texnum_list(a.fill_nearest) if a.fill_nearest else set()
+    written = kept = near = skipped_cov = 0
+    for fn in sorted(os.listdir(a.fill)):
+        stem, ext = os.path.splitext(fn)
+        if ext.lower() != ".png" or not stem.isdigit():
+            continue
+        tn = int(stem)
+        if tn in community_flat:
+            skipped_cov += 1
+            continue
+        dst = os.path.join(dest_root, "%04d.png" % tn)
+        if os.path.isfile(dst) and not a.force:
+            kept += 1
+            continue
+        os.makedirs(dest_root, exist_ok=True)
+        if tn in nearest:
+            src = os.path.join(a.fill_vanilla, fn)
+            if not os.path.isfile(src):
+                src = os.path.join(a.fill_vanilla, "%04d.png" % tn)
+            if os.path.isfile(src):
+                im = Image.open(src)
+                im.resize((im.width * 4, im.height * 4), Image.NEAREST).save(dst)
+                near += 1
+                written += 1
+                continue
+        cap_file(os.path.join(a.fill, fn), dst, a.maxdim)
+        written += 1
+    print("fill: %s -> %d PNGs (%d nearest-neighbour), %d texnums already have community art, "
+          "%d existing fill files kept" % (a.fill, written, near, skipped_cov, kept))
 
 
 def main():
@@ -69,7 +128,15 @@ def main():
                          "names, for fingerprint lookup of textures without a texture "
                          "number (D637; default: the font, UI/Letters). Pass --fp with "
                          "no folders to skip.")
+    ap.add_argument("--fill", default=None,
+                    help="D1204: upscale.py output dir; fills texnums with no community flat image")
+    ap.add_argument("--fill-nearest", default=None,
+                    help="D1204: file of texnums (e.g. HUD) filled as a 4x nearest copy of --fill-vanilla")
+    ap.add_argument("--fill-vanilla", default=None,
+                    help="D1204: tex_export.py originals (<texnum>.png), for --fill-nearest")
     a = ap.parse_args()
+    if a.fill_nearest and not a.fill_vanilla:
+        ap.error("--fill-nearest needs --fill-vanilla (the originals to scale)")
     if not a.packroot:
         ap.error("--packroot (or GE_TEXPACK_SRC) is required: the pack root "
                  "holding Areas/ Effects/ Objects/ UI/")
@@ -190,6 +257,10 @@ def main():
     if a.fp:
         print("wrote %d fingerprint-named PNGs under %s (from %s)"
               % (fp_written, os.path.join(dest_root, "fp"), ", ".join(a.fp)))
+    # --- D1204: fill layer under the community art
+    if a.fill:
+        fill_layer(a, dest_root, {tn for _s, _d, tn, _st, _m in flat})
+
     if skipped_existing:
         print("left %d existing files untouched (re-run --force to replace):"
               % len(skipped_existing))

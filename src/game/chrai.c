@@ -1211,6 +1211,33 @@ void                   ai(PropDefHeaderRecord *Entityp, PROP_TYPE EntityType)
                     AiIFChrDoesNotExistRecord *ai  = AiListp + Offset;
                     ChrRecord                 *chr = chrFindById(ChrEntityp, ai->CHR_NUM);
 
+#ifdef PORT
+                    /* D1193: Game.BodiesStay keeps a corpse past the original's
+                     * removal time (chraction.c chrlvTickDead), but level scripts
+                     * wait for that removal (Cradle's ending spawns the hanging
+                     * Trevelyan only once chr 0 is gone). A script asking about
+                     * such a body gets the original answer, and the body is
+                     * removed now, as the original already had it. Off = the
+                     * original test. */
+                    {
+                        extern s32 portBodiesStay;
+                        if (portBodiesStay && chr && chr->model && chr->actiontype == ACT_DEAD &&
+                            chr->act_init.padding[0] >= CHRLV_TICK_DEAD_CHECK)
+                        {
+                            /* D1206: detach the body from its id instead of
+                             * removing it. Removing it here deleted every corpse
+                             * a script polls (Cradle's respawn checks), so
+                             * "Bodies stay" stopped working. Renumbered past the
+                             * setup ids and the +10000 clone ids, the body stays
+                             * drawn while the script, and any chr it spawns with
+                             * that id, see the id free, as in the original. */
+                            extern void portBodiesStayDetached(s32 oldnum);
+                            portBodiesStayDetached(chr->chrnum);
+                            chr->chrnum = (s16)(30000 + (chr - g_ChrSlots));
+                            chr = NULL;
+                        }
+                    }
+#endif
                     if (!chr || !chr->model)
                     {
                         Offset = chraiGoToLabel(AiListp, Offset, ai->GOTOLABEL);

@@ -53,7 +53,7 @@ extern MENU current_menu;
 #include "video.h"
 #include "input.h"
 #include "front.h"   /* selected_folder_num (D356 stage probe) */
-#include "lv.h"   /* lvlGetCurrentMultiPlayerSec (D606 mission timer) */
+#include "lv.h"
 #include "bondtypes.h"   /* sImageTableEntry (D555 crosshair pointer: typed field reads) */
 #include "file.h"   /* save_data (D356 reset probe: second-file isolation) */
 #include "optionsoverlay.h"
@@ -447,26 +447,18 @@ static struct Row rows[] = {
     /* D629 (v0.7.0 step 5): opt-in gameplay toggles, all off by default and
      * forced off by the Original N64 preset. */
     { .key="Game.NoDamageSound", .label="No damage sound", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },
-    { .key="Game.NoKnockback", .label="No knockback", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },
-    { .key="Game.NoHitstun", .label="No flinching", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },
+    { .key="Game.NoBondKnockback", .label="No knockback (Bond)", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },   /* D1207 */
+    { .key="Game.NoBondHitstun", .label="No hitstun (Bond)", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },   /* D1208 */
+    { .key="Game.NoKnockback", .label="No knockback (enemies)", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },
+    { .key="Game.NoHitstun", .label="No flinching (enemies)", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },
     { .key="Game.BodiesStay", .label="Bodies stay", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },
     { .key="Game.EndlessDeathCam", .label="Endless death camera", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },
-    { .key="Game.ExtendedMpRoster", .label="Extended MP roster", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },
-    { .key="Game.CutContent", .label="Cut content", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },   /* D979 */
-    SEP(G2),
-    { .key="Video.CrosshairHide", .label="Show crosshair", .kind=ROW_TOGGLE, .step=1, .names=kOnOffRev },
-    { .key="Video.CrosshairPersistent", .label="Crosshair always on", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },   /* D436 */
-    { .key="Video.CrosshairColor", .label="Crosshair color", .kind=ROW_ENUM, .step=1, .names=kCrosshairColor },
-    { .key="Video.CrosshairRed", .label="Red", .kind=ROW_SLIDER, .step=5, .shownWhen="Video.CrosshairColor", .shownValue=8 },
-    { .key="Video.CrosshairGreen", .label="Green", .kind=ROW_SLIDER, .step=5, .shownWhen="Video.CrosshairColor", .shownValue=8 },
-    { .key="Video.CrosshairBlue", .label="Blue", .kind=ROW_SLIDER, .step=5, .shownWhen="Video.CrosshairColor", .shownValue=8 },
-    { .key="Video.CrosshairSize", .label="Crosshair size", .kind=ROW_SLIDER, .step=5, .unit="%" },
-    { .key="Video.CrosshairStyle", .label="Crosshair style", .kind=ROW_ENUM, .step=1, .names=kCrosshairStyle },
-    { .key="Video.CrosshairAlpha", .label="Crosshair opacity", .kind=ROW_SLIDER, .step=5, .unit="%" },   /* D511 */
-    { .key="Video.CrosshairHealthColor", .label="Crosshair color by health", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },   /* D511 */
-    /* D226: scales the ammo counter, pickup/status text and dialogue. */
-    { .key="Game.HudScale", .label="HUD scale", .kind=ROW_SLIDER, .step=5, .unit="%" },
-    SEP(G3),
+    { .key="Game.CutContent", .label="MP cut content", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },   /* D979; D1183: + the full roster */
+    /* D1201: opt-in fixes for original-game limits (Game.QoL*). */
+    { .key="Game.QoLExplosionLimit", .label="Raise explosion limit", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },
+    { .key="Game.QoLXluSort", .label="Sort see-through walls", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },
+    /* D1185: the convenience rows (skip intro, mod, all unlocked, mission timer)
+     * sit in the same group as the opt-in gameplay toggles (maintainer 2026-10-28). */
     /* D216/Game.SkipIntro: D408 -- with it on, a failed/aborted
      * mission skips the post-mission failure dossier (MENU_MISSION_FAILED). */
     { .key="Game.SkipIntro", .label="Skip intro", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },
@@ -500,6 +492,19 @@ static struct Row rows[] = {
     /* D606 (#144): PD-style always-visible mission timer; drawn top-right
      * (under the FPS readout when both are on) while a stage is active. */
     { .key="Game.MissionTimer", .label="Mission timer", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },
+    SEP(G2),
+    { .key="Video.CrosshairHide", .label="Show crosshair", .kind=ROW_TOGGLE, .step=1, .names=kOnOffRev },
+    { .key="Video.CrosshairPersistent", .label="Crosshair always on", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },   /* D436 */
+    { .key="Video.CrosshairColor", .label="Crosshair color", .kind=ROW_ENUM, .step=1, .names=kCrosshairColor },
+    { .key="Video.CrosshairRed", .label="Red", .kind=ROW_SLIDER, .step=5, .shownWhen="Video.CrosshairColor", .shownValue=8 },
+    { .key="Video.CrosshairGreen", .label="Green", .kind=ROW_SLIDER, .step=5, .shownWhen="Video.CrosshairColor", .shownValue=8 },
+    { .key="Video.CrosshairBlue", .label="Blue", .kind=ROW_SLIDER, .step=5, .shownWhen="Video.CrosshairColor", .shownValue=8 },
+    { .key="Video.CrosshairSize", .label="Crosshair size", .kind=ROW_SLIDER, .step=5, .unit="%" },
+    { .key="Video.CrosshairStyle", .label="Crosshair style", .kind=ROW_ENUM, .step=1, .names=kCrosshairStyle },
+    { .key="Video.CrosshairAlpha", .label="Crosshair opacity", .kind=ROW_SLIDER, .step=5, .unit="%" },   /* D511 */
+    { .key="Video.CrosshairHealthColor", .label="Crosshair color by health", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },   /* D511 */
+    /* D226: scales the ammo counter, pickup/status text and dialogue. */
+    { .key="Game.HudScale", .label="HUD scale", .kind=ROW_SLIDER, .step=5, .unit="%" },
     SEP(G4),
     /* D551: opt-in update check; the action row appears only once a newer release is known. */
     { .key="Game.CheckUpdates", .label="Check for updates", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },
@@ -895,10 +900,12 @@ static int      s_showFps = 0;
 static char     s_fpsText[16] = "";
 
 /* D606 (#144, v0.6.0): optional PD-style always-visible mission timer.
- * Reads the game's own mission clock (lvlGetCurrentMultiPlayerSec: the
- * D_80048394 accumulator scaled to region ticks -- the same source the
- * watch TIME page and the AI_IFMissionTime conditions use), so it is the
- * faithful N64 mission time, not a wall clock. Port-only: a text row like
+ * Reads the game's own mission clock (getMissiontimer: the 60ths that
+ * advance only while Bond has control, the source the mission report's
+ * TIME row divides by 60), so it is the faithful N64 mission time, not a
+ * wall clock. D1182: it read lvlGetCurrentMultiPlayerSec before, which also
+ * runs through the intro camera, and showed ~2 s more than the report
+ * (maintainer playtest: 14 s on screen, 12 s on the report). Port-only: a text row like
  * the D213 FPS readout; off by default, nothing appended when off, so
  * goldens are untouched. */
 static int      s_missionTimer = 0;
@@ -944,7 +951,8 @@ static void missionTimerTick(void)
         s_missionTimeText[0] = 0;
         return;
     }
-    int s = (int)lvlGetCurrentMultiPlayerSec();
+    extern s32 getMissiontimer(void);   /* bondview2.c; 60ths in every region (EU rescaled) */
+    int s = (int)(getMissiontimer() / 60);   /* front.c mission report: missiontimer / 60 */
     if (s < 0) s = 0;
     if (s >= 3600) {
         snprintf(s_missionTimeText, sizeof(s_missionTimeText), "TIME %d:%02d:%02d",
@@ -1721,12 +1729,6 @@ static void rowSetCommit(struct Row *r, double v, int commit)
         portAllUnlockedApply();
     }
 
-    /* D629: the extended MP roster is a RAM write, so it applies live too. */
-    if (strcmp(r->key, "Game.ExtendedMpRoster") == 0) {
-        extern void portExtendedMpRosterApply(void);
-        portExtendedMpRosterApply();
-    }
-
     /* D979: cut content folds the extended roster under it (main.c), so a
      * change here re-applies that RAM write too. The stage registry itself
      * rebuilds the next time the stage-select screen opens. */
@@ -1997,6 +1999,23 @@ static int    s_scWindow = 0, s_scQuit = 0;   /* _QUIT: orderly quit 2 s after t
 static int    s_scRow = -1, s_scSteps = 0, s_scChanged = 0, s_scDir = 1, s_scRestore = 0;
 static double s_scOrig = 0.0, s_scPrev = 0.0;
 static int    s_scRows = 0, s_scNoChange = 0, s_scBadRestore = 0;
+/* D1192: GE_SETTINGSCYCLE_SHOTS=<dir> -- a screenshot of the game image at each
+ * row's start (twice: the second is the scene-motion control) and after every
+ * step, each on its own tick before the next change, so
+ * tools_pc/settings_cycle_visual.py can tell a row that changes the picture
+ * from one whose value lands but shows nothing.
+ * GE_SETTINGSCYCLE_CHAOS=<seed>,<steps> -- instead of the ordered walk,
+ * <steps> random adjustments (random row and direction, 0.5-3 step intervals);
+ * every touched row is put back at the end and checked. */
+extern void videoShotTo(const char *path);
+static char     s_scShotDir[200];
+static int      s_scShotPhase = 0;   /* 0: base0 owed, 1: base1 owed, 2: steps */
+static int      s_scShotPending = 0;
+static int      s_scChaos = 0, s_scChaosLeft = 0, s_scEligN = -1;
+static unsigned s_scRng = 1;
+static int      s_scElig[NUM_ROWS];
+static double   s_scChaosOrig[NUM_ROWS];
+static unsigned char s_scChaosTouched[NUM_ROWS];
 
 static int scRowEligible(const struct Row *r)
 {
@@ -2016,9 +2035,83 @@ static int scRowEligible(const struct Row *r)
     return 1;
 }
 
+static void scShot(const char *label)
+{
+    char path[300];
+    snprintf(path, sizeof path, "%s/r%02d_%s_%s.ppm", s_scShotDir, s_scRow, rows[s_scRow].key, label);
+    videoShotTo(path);
+    sysLogPrintf(LOG_INFO, "SETCYCLE shot %s %s value %g frame %d", rows[s_scRow].key, path,
+                 rowGet(&rows[s_scRow]), portFramesRendered());
+}
+
+static unsigned scRand(void)
+{
+    s_scRng = s_scRng * 1103515245u + 12345u;
+    return (s_scRng >> 16) & 0x7fff;
+}
+
+static void settingsChaosStepLocked(void)
+{
+    if (s_scEligN < 0) {
+        s_scEligN = 0;
+        for (int i = 0; i < NUM_ROWS; i++)
+            if (scRowEligible(&rows[i])) s_scElig[s_scEligN++] = i;
+    }
+    if (s_scChaosLeft > 0 && s_scEligN > 0) {
+        const int i = s_scElig[scRand() % (unsigned)s_scEligN];
+        struct Row *r = &rows[i];
+        if (!s_scChaosTouched[i]) {
+            s_scChaosTouched[i] = 1;
+            s_scChaosOrig[i] = rowGet(r);
+        }
+        const double before = rowGet(r);
+        rowAdjust(r, (scRand() & 1) ? 1 : -1);
+        optionsAdjustCommitPending();
+        s_scChaosLeft--;
+        sysLogPrintf(LOG_INFO, "SETCYCLE chaos %s %g -> %g frame %d", r->key, before, rowGet(r), portFramesRendered());
+        s_scNext = SDL_GetTicks() + s_scStepMs / 2 + scRand() % (s_scStepMs * 5 / 2 + 1);
+        return;
+    }
+    /* Put every touched row back, and check it took. */
+    int n = 0, bad = 0;
+    for (int i = 0; i < NUM_ROWS; i++) {
+        if (!s_scChaosTouched[i]) continue;
+        rowSet(&rows[i], s_scChaosOrig[i]);
+        optionsAdjustCommitPending();
+        const double v = rowGet(&rows[i]);
+        n++;
+        if (v != s_scChaosOrig[i]) {
+            bad++;
+            sysLogPrintf(LOG_WARNING, "SETCYCLE chaos restore FAIL %s (orig %g now %g)", rows[i].key, s_scChaosOrig[i], v);
+        }
+    }
+    s_scState = 2;
+    s_scNext = SDL_GetTicks() + 2000;
+    sysLogPrintf(bad ? LOG_WARNING : LOG_INFO, "SETCYCLE done: %d rows, %d unchanged, %d restore failures, frame %d",
+                 n, 0, bad, portFramesRendered());
+}
+
 static void settingsCycleStepLocked(void)
 {
     if (s_scState == 2) return;
+    if (s_scChaos) {   /* D1192 */
+        settingsChaosStepLocked();
+        return;
+    }
+    if (s_scShotDir[0] && s_scRow >= 0) {   /* D1192: the shot owed for the current value */
+        if (s_scShotPhase < 2) {
+            scShot(s_scShotPhase == 0 ? "base0" : "base1");
+            s_scShotPhase++;
+            return;
+        }
+        if (s_scShotPending) {
+            char label[16];
+            snprintf(label, sizeof label, "s%d", s_scSteps);
+            scShot(label);
+            s_scShotPending = 0;
+            return;
+        }
+    }
     if (s_scRow >= 0 && !s_scRestore) {
         struct Row *r = &rows[s_scRow];
         const int maxSteps = (r->kind == ROW_SLIDER) ? 3 : 8;
@@ -2031,6 +2124,7 @@ static void settingsCycleStepLocked(void)
         s_scSteps++;
         sysLogPrintf(LOG_INFO, "SETCYCLE step %s = %g frame %d", r->key, v, portFramesRendered());
         s_scPrev = v;
+        s_scShotPending = 1;   /* D1192 */
         /* Enums / toggles stop once they wrap back to the start value. */
         if (s_scSteps >= maxSteps || (r->kind != ROW_SLIDER && v == s_scOrig && s_scSteps > 0))
             s_scRestore = 1;
@@ -2068,8 +2162,19 @@ static void settingsCycleStepLocked(void)
     }
     s_scRow = i;
     s_scSteps = 0; s_scChanged = 0; s_scDir = 1; s_scRestore = 0;
+    s_scShotPhase = 0; s_scShotPending = 0;   /* D1192 */
     s_scOrig = s_scPrev = rowGet(&rows[i]);
     sysLogPrintf(LOG_INFO, "SETCYCLE begin %s = %g frame %d", rows[i].key, s_scOrig, portFramesRendered());
+}
+
+/* D1192: lv.c holds the world still (as the pause does) while a screenshot
+ * walk runs, so its shots differ only by the setting. */
+int optionsSettingsCycleFreeze(void)
+{
+    /* Only once the walk has started (s_scRow leaves -1): frozen from the
+     * level's first frame, chrTick reaches model.c with no animation tick yet
+     * and crashes (measured) -- a state the N64 pause can never reach. */
+    return s_scState == 1 && s_scShotDir[0] && !s_scChaos && s_scRow != -1;
 }
 
 void optionsSettingsCycleTick(void)
@@ -2090,6 +2195,20 @@ void optionsSettingsCycleTick(void)
         if (st && atoi(st) > 0) s_scStepMs = (Uint32)atoi(st);
         s_scWindow = getenv("GE_SETTINGSCYCLE_WINDOW") != NULL;
         s_scQuit = getenv("GE_SETTINGSCYCLE_QUIT") != NULL;
+        {   /* D1192 */
+            const char *d = getenv("GE_SETTINGSCYCLE_SHOTS");
+            if (d && *d)   /* the directory must exist (settings_cycle.sh makes it) */
+                snprintf(s_scShotDir, sizeof s_scShotDir, "%s", d);
+            const char *c = getenv("GE_SETTINGSCYCLE_CHAOS");
+            unsigned seed = 0;
+            int steps = 0;
+            if (c && sscanf(c, "%u,%d", &seed, &steps) == 2 && steps > 0) {
+                s_scChaos = 1;
+                s_scChaosLeft = steps;
+                s_scRng = seed ? seed : 1;
+                sysLogPrintf(LOG_INFO, "SETCYCLE chaos: seed %u, %d steps", seed, steps);
+            }
+        }
         s_scState = 1;
         sysLogPrintf(LOG_INFO, "SETCYCLE armed: start %u ms, step %u ms, window rows %s",
                      (unsigned)s_scNext, (unsigned)s_scStepMs, s_scWindow ? "on" : "off");
@@ -2430,11 +2549,14 @@ static const struct { const char *key; double def; } kResetDefaults[] = {
     { "Game.NoHitFlash",  0 },   /* = 0 */
     { "Game.NoDamageSound", 0 },   /* = 0 (D629) */
     { "Game.NoKnockback",   0 },   /* = 0 (D629) */
+    { "Game.NoBondKnockback", 0 }, /* = 0 (D1207) */
+    { "Game.NoBondHitstun", 0 },   /* = 0 (D1208) */
     { "Game.NoHitstun",     0 },   /* = 0 (D629) */
     { "Game.BodiesStay",    0 },   /* = 0 (D629) */
     { "Game.EndlessDeathCam", 0 }, /* = 0 (D629) */
-    { "Game.ExtendedMpRoster", 0 }, /* = 0 (D629) */
     { "Game.CutContent", 0 },       /* = 0 (D979) */
+    { "Game.QoLExplosionLimit", 0 }, /* = 0 (D1201) */
+    { "Game.QoLXluSort", 0 },        /* = 0 (D1202) */
     { "Game.AllUnlocked", 0 },   /* = 0 -- D257's "default ON" note was stale */
     { "Game.HudScale",   100 },  /* = 100 (D226) */
     { "Game.ScreenShakeIntensity", 1 },   /* = portScreenShakeScale (1.0f), D181 */
@@ -4238,11 +4360,14 @@ static const struct { const char *key, *help; } kRowHelp[] = {
     { "Game.NoHitFlash", "Disables the white flash when you take damage." },
     { "Game.NoDamageSound", "Silences Bond's grunt and the guards' cries when hit." },
     { "Game.NoKnockback", "Shot enemies drop where they stand instead of being thrown." },
+    { "Game.NoBondKnockback", "Bond is not shoved when he is shot or caught in an explosion." },   /* D1207 */
+    { "Game.NoBondHitstun", "Bond can keep firing while he is being hit." },   /* D1208 */
     { "Game.NoHitstun", "Enemies keep acting when shot instead of flinching." },
     { "Game.BodiesStay", "Bodies never fade away. May cost performance in long levels." },
     { "Game.EndlessDeathCam", "The death camera holds until you press a button." },
-    { "Game.ExtendedMpRoster", "Offers every multiplayer character, not just the unlocked eight." },
-    { "Game.CutContent", "Restores the cut multiplayer maps (Statue Park, Cradle) on the stage select screen." },   /* D979 */
+    { "Game.CutContent", "Restores the cut MP maps (Statue Park, Cradle) and the full MP character roster." },   /* D979, D1183 */
+    { "Game.QoLExplosionLimit", "Explosions are no longer skipped in heavy firefights. Applies from the next level." },   /* D1201 */
+    { "Game.QoLXluSort", "Nearer see-through railings and grates draw over farther ones, fixing the original's overlap order." },   /* D1202 */
     { "Mod.XblaHd", "Experimental: HD art from your own XBLA dump." },   /* D1161 */
     { "Mod.XblaChars", "Experimental; needs XBLA HD textures on." },   /* D1161 */
     { "Mod.XblaGuns", "Experimental HD weapons; needs XBLA HD textures on." },   /* D1161 */
