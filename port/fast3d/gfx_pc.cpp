@@ -436,6 +436,21 @@ static unsigned s_qol_inv_batch = 0, s_qol_inv_room = 0, s_qol_dl_seq = 0;
 static float s_qol_near_w = 0.0f;
 static unsigned s_qol_near_dl = 0;
 static unsigned s_qol_log_bucket = 0;
+/* D1209: the qualifying batch's shader id, so gfx_flush can draw it in two
+ * passes (solid texels with a depth write, then the see-through rest without
+ * one). Order alone cannot settle a big near room against a small far one
+ * (D1205: room centre distance); depth can. GE_QOLXLU_SPLIT=0 = D1205 only. */
+static uint64_t s_qol_sid0 = 0;
+static uint32_t s_qol_sid1 = 0;
+static unsigned s_qol_cnt_split = 0;
+static int gfx_qol_split_enabled(void) {
+    static int on = -1;
+    if (on < 0) {
+        const char* e = getenv("GE_QOLXLU_SPLIT");
+        on = (e != nullptr && e[0] == '0') ? 0 : 1;
+    }
+    return on;
+}
 
 /* D1202 session-log line, every 600 frames while the option is on: room
  * lookups (vertex-segment changes) / rooms with translucent geometry / their
@@ -494,10 +509,12 @@ static void gfx_qol_xlu_log(void) {
     }
     s_qol_log_bucket = bucket;
     sysLogPrintf(LOG_INFO, "D1202 QoLXluSort: %u lookups, %u with xlu geometry, %u room xlu DLs, %u batches sorted (%u tris, %u moved); "
-                 "D1205 left misordered: %u batches after a nearer one in the same room, %u in another room",
+                 "D1205 left misordered: %u batches after a nearer one in the same room, %u in another room; "
+                 "D1209 drawn in two passes: %u",
                  s_qol_cnt_lookups, s_qol_cnt_found, s_qol_cnt_dls, s_qol_cnt_batches, s_qol_cnt_tris, s_qol_cnt_moved,
-                 s_qol_inv_batch, s_qol_inv_room);
+                 s_qol_inv_batch, s_qol_inv_room, s_qol_cnt_split);
     s_qol_cnt_lookups = s_qol_cnt_found = s_qol_cnt_dls = s_qol_cnt_batches = s_qol_cnt_tris = s_qol_cnt_moved = 0;
+    s_qol_cnt_split = 0;
     s_qol_inv_batch = s_qol_inv_room = 0;
 }
 
@@ -546,10 +563,45 @@ static void gfx_qol_sort_batch(void) {
     }
 }
 
+static struct ShaderProgram* gfx_lookup_or_create_shader_program(uint64_t shader_id0, uint32_t shader_id1);
+
+/* D1209: draw the buffered room translucent batch as solid texels (depth
+ * write on) then see-through texels (depth write off, the game's mode), and
+ * restore the batch's own shader and depth state. Returns false (caller draws
+ * normally) when the state does not allow it. */
+static bool gfx_qol_draw_split(void) {
+    const uint32_t dm = rendering_state.depth_mode;
+    struct ShaderProgram* base = rendering_state.shader_program;
+    if (!gfx_qol_split_enabled() || base == nullptr || (dm & 1) == 0 || (dm & 4) == 0 || s_qol_sid1 == 0) {
+        return false;
+    }
+    const uint16_t zmode = (uint16_t)((dm & 0x30) << 6);
+    const int16_t bias = (int16_t)(uint16_t)(dm >> 8);
+    const bool prim = (dm & 8) != 0;
+    struct ShaderProgram* solid = gfx_lookup_or_create_shader_program(s_qol_sid0, s_qol_sid1 | SHADER_OPT_QOL_SOLID);
+    struct ShaderProgram* fringe = gfx_lookup_or_create_shader_program(s_qol_sid0, s_qol_sid1 | SHADER_OPT_QOL_FRINGE);
+    /* a create above may have swapped the loaded program: load explicitly */
+    gfx_rapi->unload_shader(rendering_state.shader_program);
+    gfx_rapi->load_shader(solid);
+    gfx_rapi->set_depth_mode(true, true, true, prim, zmode, bias);
+    gfx_rapi->draw_triangles(buf_vbo, buf_vbo_len, buf_vbo_num_tris);
+    gfx_rapi->unload_shader(solid);
+    gfx_rapi->load_shader(fringe);
+    gfx_rapi->set_depth_mode(true, (dm & 2) != 0, true, prim, zmode, bias);
+    gfx_rapi->draw_triangles(buf_vbo, buf_vbo_len, buf_vbo_num_tris);
+    gfx_rapi->unload_shader(fringe);
+    gfx_rapi->load_shader(base);
+    rendering_state.shader_program = base;
+    s_qol_cnt_split++;
+    return true;
+}
+
 static void gfx_flush(void) {
     if (buf_vbo_len > 0) {
+        bool qol_split = false;
         if (s_qol_batch_sort && buf_vbo_num_tris >= 1) {
             gfx_qol_sort_batch();
+            qol_split = true;
         }
         s_qol_batch_sort = false;
         gfx_qol_note_flush();
@@ -557,7 +609,9 @@ static void gfx_flush(void) {
         s_perf_tris += buf_vbo_num_tris;
         s_tick_batches++;
         s_tick_tris += buf_vbo_num_tris;
-        gfx_rapi->draw_triangles(buf_vbo, buf_vbo_len, buf_vbo_num_tris);
+        if (!qol_split || !gfx_qol_draw_split()) {
+            gfx_rapi->draw_triangles(buf_vbo, buf_vbo_len, buf_vbo_num_tris);
+        }
         buf_vbo_len = 0;
         buf_vbo_num_tris = 0;
     }
@@ -5341,6 +5395,8 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
      * entry/exit flush, so the whole batch agrees. */
     if (s_qol_room_xlu_depth > 0 && !is_rect && use_alpha_blend && depth_compare && !depth_update) {
         s_qol_batch_sort = true;
+        s_qol_sid0 = comb->shader_id0;   /* D1209 */
+        s_qol_sid1 = comb->shader_id1 | (tm * SHADER_OPT_TEXEL0_CLAMP_S);
     }
     for (int i = 0; i < n_emit_verts; i++) {
         struct LoadedVertex* vi = emit_v[i];

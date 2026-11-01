@@ -1117,6 +1117,7 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D1206 | **Bodies stay broke on Cradle (D1193 removed every corpse a script polled; now detached from its id instead) and No knockback still threw bodies (now also swaps knockback death anims for unflagged ones)** | **FIXED 2026-10-30**; maintainer re-check owed |
 | D1207 | **`Game.NoBondKnockback`: no shove when Bond is shot or caught in an explosion (the one `bondshotspeed` site in `record_damage_kills`); enemy row relabelled** | **BUILT 2026-10-30**; by-eye owed |
 | D1208 | **007 Plus sanity pass: Plus's knockback/hitstun options are Bond-only; D1207 matches Plus; `Game.NoBondHitstun` added (Plus "Damage Hitstun" was missing); enemy toggles are port-only, relabelled** | **2026-10-30**; by-eye + minor-difference decisions owed |
+| D1209 | **Cradle railings at the maintainer's F11 spot: far truss painted over the near railing cables -- room translucent batches now drawn in two passes under `Game.QoLXluSort` (solid texels write depth, see-through texels blend), so order no longer decides** | **BUILT 2026-11-01**; by-eye owed |
 Phase 2 replaced the Phase-1 demo loop with the real `mainproc()` on real OS
 threads, compiled GE's real `src/sched.c`, and brought in PD's fast3d software
 RSP (`port/fast3d/`). The boot path now runs: ROM map → DRAM reserve → video
@@ -30444,3 +30445,23 @@ EndlessDeathCam only holds the camera (Plus also replays the death animation and
 co-op, per-player MP options, mirrored levels, Map Maker. **Not checked:** NoHitFlash body, Plus co-op/third-person
 code. **Verified:** ntsc/pal/jpn syntax; clean build; Bunker 60 s rc 0, `GE_PRESETPROBE: PASS`; kit exe `11b004ce`.
 **Owed:** maintainer by eye (get hit and keep firing with the key on); a decision on the minor differences.
+
+## D1209: Cradle railings at the F11 spot -- room translucent batches drawn in two passes (solid texels write depth) under `Game.QoLXluSort` -- 2026-11-01
+
+**Symptom (maintainer 2026-10-30, F11 bursts `dist/playtest-fix1/ppm/burst_01/02_*`):** with D1202 + D1205 on, at
+the crosshair spot the far truss's posts were drawn over the near railing's cables ("the foreground should overlap
+the background"). **Cause:** both are room secondary-DL triangles (`RM_AA_ZB_XLU_SURF`, no `Z_UPD`), so the result is
+pure draw order. D1205 orders rooms by the distance to the room-bounds centre; a large near room (the catwalk) can
+have a farther centre than a small far one (the truss), and no single per-room key can order every pair (the
+nearest-point variant was measured worse in D1205). **Fix (port only, `port/fast3d/`):** while the option is on, a
+batch that qualifies for the D1202 sort is drawn twice in `gfx_flush`: (1) shader variant `SHADER_OPT_QOL_SOLID`
+(discard combined alpha < 0.95) with the depth write on, (2) `SHADER_OPT_QOL_FRINGE` (discard alpha >= 0.95) in the
+game's own depth mode (no write). The batch's own shader/depth state is restored afterwards. A solid near texel
+now rejects a farther translucent draw whatever the order; genuinely translucent texels (glass, constant shade
+alpha) are pass 2 only, so they still blend as before; only bilinear fringe texels can still be overpainted by a
+farther batch drawn later (thin halo at worst). `GE_QOLXLU_SPLIT=0` keeps D1205 only (A/B). Option off = no change
+(the path is reached only through the D1202 qualifier). **Evidence:** Cradle 1300 frames, rc 0, log
+`D1209 drawn in two passes: 21016` / `18909` per 600 frames (every sorted batch), no shader errors; frames 1000/
+1200/1400 at 640x480 key on vs off show railings, cables and the far truss all intact (no vanished geometry; the
+runs diverge in gameplay so pixel counts are not a measure). Regions ntsc/pal/jpn clean on `gfx_pc.cpp`,
+`gfx_opengl.cpp`, `gfx_cc.cpp`; kit exe `d9449312`. **Owed:** maintainer by eye at the saved crosshair spot.
