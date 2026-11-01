@@ -643,11 +643,16 @@ const uint8_t *texpackFpReplacementPal(uint32_t crc, int fmt, int siz, uint32_t 
             hi = mid - 1;
         }
     }
+    /* D1212: the exact (texels, palette) file first, then one named without a
+     * palette; pal 0 sorts first, so a single pass let the generic file win. */
+    int generic = -1;
     for (int i = first; i >= 0 && i < g_nfp && g_fpidx[i].key == key; i++) {
-        if (g_fpidx[i].pal == pal || g_fpidx[i].pal == 0)
+        if (g_fpidx[i].pal == pal)
             return texpackFetch(g_fpidx[i].fi, outWidth, outHeight, outOpaque, &tag);
+        if (g_fpidx[i].pal == 0 && generic < 0)
+            generic = i;
     }
-    return NULL;
+    return generic >= 0 ? texpackFetch(g_fpidx[generic].fi, outWidth, outHeight, outOpaque, &tag) : NULL;
 }
 
 const uint8_t *texpackFpReplacement(uint32_t crc, int fmt, int siz,

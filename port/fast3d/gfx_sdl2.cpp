@@ -656,7 +656,10 @@ typedef struct { HDC hDc; UINT hAdapter; LUID AdapterLuid; UINT VidPnSourceId; }
 typedef struct { UINT hAdapter; UINT VidPnSourceId; BOOLEAN InVerticalBlank; UINT ScanLine; } GeKmtGetScanLine;
 typedef LONG(APIENTRY* GeKmtOpenFn)(GeKmtOpenFromHdc*);
 typedef LONG(APIENTRY* GeKmtScanFn)(GeKmtGetScanLine*);
+typedef struct { UINT hAdapter; } GeKmtCloseAdapter;
+typedef LONG(APIENTRY* GeKmtCloseFn)(GeKmtCloseAdapter*);
 static GeKmtScanFn s_kmtScan;
+static GeKmtCloseFn s_kmtClose;   /* D1212: one adapter handle per mode change was never closed */
 static SDL_atomic_t s_kmtAdapter, s_kmtSource;
 
 static void scanline_open(void) {
@@ -668,9 +671,17 @@ static void scanline_open(void) {
         if (g != nullptr) {
             openFn = (GeKmtOpenFn)(void*)GetProcAddress(g, "D3DKMTOpenAdapterFromHdc");
             s_kmtScan = (GeKmtScanFn)(void*)GetProcAddress(g, "D3DKMTGetScanLine");
+            s_kmtClose = (GeKmtCloseFn)(void*)GetProcAddress(g, "D3DKMTCloseAdapter");
         }
     }
-    SDL_AtomicSet(&s_kmtAdapter, 0);
+    {
+        /* hide it from the reader first; a scan on a closed handle only fails (-> -1) */
+        const int old = SDL_AtomicSet(&s_kmtAdapter, 0);
+        if (old != 0 && s_kmtClose != nullptr) {
+            GeKmtCloseAdapter c = { (UINT)old };
+            s_kmtClose(&c);
+        }
+    }
     SDL_SysWMinfo wi;
     SDL_VERSION(&wi.version);
     if (openFn == nullptr || s_kmtScan == nullptr || wnd == nullptr || !SDL_GetWindowWMInfo(wnd, &wi)) {

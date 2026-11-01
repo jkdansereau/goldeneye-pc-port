@@ -1143,15 +1143,24 @@ static std::map<const uint8_t*, std::vector<uint8_t> > s_c_array_tex_norms;
 // extent is the full image size incl. padded rows (ci8 reads up to it).
 static const uint8_t* gfx_tex_normalize_source(const uint8_t* addr, uint32_t extent) {
     if (!gfx_tex_source_is_c_array(addr)) return addr;
-    auto it = s_c_array_tex_norms.find(addr);
-    if (it != s_c_array_tex_norms.end()) return it->second.data();
-
     const uint32_t n = (extent + 3u) & ~3u;
+    /* D1212: the copy is keyed by address only, so it must cover the largest
+     * extent asked for: the fingerprint lookups (D637/D1203) and the D630
+     * opacity test run before the importer with a smaller extent, and a
+     * cached short copy made the importer read past its end. Grown on demand;
+     * every caller uses the pointer before the next call. */
+    auto it = s_c_array_tex_norms.find(addr);
+    if (it != s_c_array_tex_norms.end() && it->second.size() >= n) return it->second.data();
+
     std::vector<uint8_t> buf(n);
     const uint32_t* src = (const uint32_t*)addr;
     uint32_t* dst = (uint32_t*)buf.data();
     for (uint32_t i = 0; i < n / 4; i++)
         dst[i] = PD_BE32(src[i]);
+    if (it != s_c_array_tex_norms.end()) {
+        it->second = std::move(buf);
+        return it->second.data();
+    }
     return s_c_array_tex_norms.emplace(addr, std::move(buf)).first->second.data();
 }
 
@@ -1964,8 +1973,10 @@ static void import_texture(int i, int tile, bool importReplacement) {
         }
         if (h > 0) {
             const uint32_t span = stride * (h - 1) + ((rowbytes + 3) & ~3u);
-            const uint8_t* src = gfx_tex_normalize_source(orig_addr, std::min(span, have));
-            if (texpackCurrentTexNum() >= 0 && !windowed && stride % 8 == 0 && (uint64_t)stride * h <= have)
+            const bool reswap = texpackCurrentTexNum() >= 0 && !windowed && stride % 8 == 0 && (uint64_t)stride * h <= have;
+            /* D1212: the row swap below reads whole rows (stride * h), more than span */
+            const uint8_t* src = gfx_tex_normalize_source(orig_addr, reswap ? stride * h : std::min(span, have));
+            if (reswap)
                 src = gfx_texfp_reswap(src, stride, h, false);   /* see gfx_texfp_reswap */
             uint32_t cimax = 0;
             for (uint32_t y = 0; y < h; y++) {

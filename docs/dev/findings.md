@@ -1120,6 +1120,7 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D1209 | **Cradle railings at the maintainer's F11 spot: far truss painted over the near railing cables -- room translucent batches now drawn in two passes under `Game.QoLXluSort` (solid texels write depth, see-through texels blend), so order no longer decides** | **BUILT 2026-11-01**; by-eye owed |
 | D1210 | **007 Plus parity: `Game.NoDamageSound` now mutes only Bond's hit sound effect (guards' cries stay); `Game.EndlessDeathCam` now loops the death replay, exits on any button, and skips the title-screen fallback, as in Plus** | **BUILT 2026-11-01**; by-eye owed |
 | D1211 | **Enemy `Game.NoKnockback` / `Game.NoHitstun` F10 rows hidden (maintainer: not useful to most players); ini keys still work, rows self-gated to show only while on** | **DONE 2026-11-01** |
+| D1212 | **Code review of `fix/v070-playtest` (D1182-D1211): C-array texture copy served short to a larger request (pack-on over-read), CI fingerprint preferred the paletteless file over the exact one, a KMT adapter handle leaked per mode change -- fixed** | **FIXED 2026-11-01**; runtime with a pack owed |
 Phase 2 replaced the Phase-1 demo loop with the real `mainproc()` on real OS
 threads, compiled GE's real `src/sched.c`, and brought in PD's fast3d software
 RSP (`port/fast3d/`). The boot path now runs: ROM map → DRAM reserve → video
@@ -30496,3 +30497,27 @@ pattern: hidden at the default, shown while the ini key is on so it can be switc
 (0/0), reset rows and tips are unchanged, so the preset/reset selftests see the same tree. The Bond rows (D1207,
 D1208) stay visible. **Verified:** ntsc/pal/jpn syntax, clean build; no game run (box busy; menu-only change, the
 re-issue gates run the settings cycle).
+
+## D1212: code review of the v0.7.0 playtest branch (D1182-D1211) -- three fixes -- 2026-11-01
+
+**Scope:** every code change on `fix/v070-playtest` vs `main @ 2b999e88` (`src/`, `port/`; tools and docs skimmed).
+**Game code (rule 2), all clean:** D1201 pool lengths are set only at stage load and the stage-end cleanup walks the
+same lengths (a mid-stage F10 toggle cannot over-run); D1205 reorders the same room set the vanilla loop draws
+(b_min/b_max span every slot); D1183/D1206 use the vanilla dead clock (`act_init.padding[0]`, same transitions); the
+D1206 renumbered id (30000 + slot) collides with no id range (clones are +10000, the only other cache is D193a
+telemetry); D1207/D1208/D1210 take the original path when their key is 0.
+**Fixed:**
+1. `gfx_tex_normalize_source` (C-array textures, e.g. the font) cached the byte-swapped copy by address with the
+   FIRST caller's extent. The D637/D1203 fingerprint lookups and the D630 opacity test run before the importer with
+   smaller extents, so the importer could read past the cached vector (pack loaded only; older for D630 vs the
+   importer). Now grown when a larger extent is asked for. The CI fingerprint path also asks for `stride * h` when
+   it applies the row swap (which reads whole rows, more than its span).
+2. `texpackFpReplacementPal`: entries sort by (key, pal) and pal 0 (a file named without a palette) sorts first, so
+   the single pass returned the generic file even when the exact (texels, palette) file existed. Exact first, then
+   the generic one.
+3. `gfx_sdl2.cpp` `scanline_open` (D1188) opened a `D3DKMTOpenAdapterFromHdc` handle at every display-mode change and
+   never closed it; the old one is now hidden from the reader, then closed (`D3DKMTCloseAdapter`).
+**Noted, not changed:** `portGameUs` (D1196, `GE_REPLAYSPEED` only) publishes `s_ffSpeed` before its bases without a
+barrier (harmless: bases start equal); `boss.c` SKIPLOG / `GE_INTERPLOG_*` probes are env-gated scaffolding for the
+"remove temporary scaffolding" ROADMAP row. **Verified:** ntsc/pal/jpn syntax on the three files, clean build. No
+game run (box busy). **Owed:** one run with a fingerprint pack loaded (the font path) before the re-issue.
