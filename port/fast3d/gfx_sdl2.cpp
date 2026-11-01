@@ -597,6 +597,7 @@ static SDL_atomic_t s_refresh_vtotal;   /* D1188: lines per refresh incl. blanki
 
 static int exact_refresh_mhz(int hz) {
 #if defined(_WIN32)
+    SDL_AtomicSet(&s_refresh_vtotal, 0);   /* D1213: no stale line count if no path matches */
     SDL_SysWMinfo wi;
     SDL_VERSION(&wi.version);
     if (wnd == nullptr || !SDL_GetWindowWMInfo(wnd, &wi)) {
@@ -734,10 +735,15 @@ extern "C" void gfx_sdl_poll_refresh_rate(void) {
     const int idx = wnd ? SDL_GetWindowDisplayIndex(wnd) : -1;
     const int hz = (idx >= 0 && SDL_GetCurrentDisplayMode(idx, &mode) == 0) ? mode.refresh_rate : 0;
     SDL_AtomicSet(&s_refresh_hz, hz);
-    static int s_lastIdx = -2;
-    if (hz != s_lastHz || idx != s_lastIdx) {   /* D1188: the OS query only when the mode changes */
+    static int s_lastIdx = -2, s_lastW = -1, s_lastH = -1;
+    const int mw = hz > 0 ? mode.w : 0, mh = hz > 0 ? mode.h : 0;
+    /* D1188: the OS query only when the mode changes. D1213: a resolution
+     * change at the same Hz changes the line count too, so key on it. */
+    if (hz != s_lastHz || idx != s_lastIdx || mw != s_lastW || mh != s_lastH) {
         s_lastHz = hz;
         s_lastIdx = idx;
+        s_lastW = mw;
+        s_lastH = mh;
         SDL_AtomicSet(&s_refresh_mhz, hz > 0 ? exact_refresh_mhz(hz) : 0);
 #if defined(_WIN32)
         scanline_open();

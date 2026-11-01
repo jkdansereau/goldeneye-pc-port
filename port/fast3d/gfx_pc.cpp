@@ -527,7 +527,8 @@ static void gfx_qol_sort_batch(void) {
     keys.resize(ntris);
     for (size_t t = 0; t < ntris; t++) {
         const float* v = &buf_vbo[t * tri_floats];
-        keys[t].first = v[3] + v[vtx_floats + 3] + v[2 * vtx_floats + 3];
+        const float k = v[3] + v[vtx_floats + 3] + v[2 * vtx_floats + 3];
+        keys[t].first = std::isfinite(k) ? k : 0.0f;   /* D1213: a NaN key breaks the sort's strict weak order */
         keys[t].second = (uint32_t)t;
     }
     /* far (large w) first; stable so equal depths keep the game's order */

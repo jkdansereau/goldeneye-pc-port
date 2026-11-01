@@ -1121,6 +1121,7 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D1210 | **007 Plus parity: `Game.NoDamageSound` now mutes only Bond's hit sound effect (guards' cries stay); `Game.EndlessDeathCam` now loops the death replay, exits on any button, and skips the title-screen fallback, as in Plus** | **BUILT 2026-11-01**; by-eye owed |
 | D1211 | **Enemy `Game.NoKnockback` / `Game.NoHitstun` F10 rows hidden (maintainer: not useful to most players); ini keys still work, rows self-gated to show only while on** | **DONE 2026-11-01** |
 | D1212 | **Code review of `fix/v070-playtest` (D1182-D1211): C-array texture copy served short to a larger request (pack-on over-read), CI fingerprint preferred the paletteless file over the exact one, a KMT adapter handle leaked per mode change -- fixed** | **FIXED 2026-11-01**; runtime with a pack owed |
+| D1213 | **v0.7.0-wide review since v0.6.0 (five read-only Sonnet/Haiku lanes, lead-verified): BPS patch and mod texture-band copies could read/write out of bounds from a crafted file, per-frame getenv probes, a racy window-request slot, stale scanline geometry after a same-Hz resolution change, plus hardening -- fixed** | **FIXED 2026-11-01**; no game run (box busy) |
 Phase 2 replaced the Phase-1 demo loop with the real `mainproc()` on real OS
 threads, compiled GE's real `src/sched.c`, and brought in PD's fast3d software
 RSP (`port/fast3d/`). The boot path now runs: ROM map → DRAM reserve → video
@@ -30523,3 +30524,56 @@ telemetry); D1207/D1208/D1210 take the original path when their key is 0.
 barrier (harmless: bases start equal); `boss.c` SKIPLOG / `GE_INTERPLOG_*` probes are env-gated scaffolding for the
 "remove temporary scaffolding" ROADMAP row. **Verified:** ntsc/pal/jpn syntax on the three files, clean build. No
 game run (box busy). **Owed:** one run with a fingerprint pack loaded (the font path) before the re-issue.
+
+## D1213: v0.7.0-wide code review since v0.6.0 -- parser memory safety, hot-path probes, window-request race -- 2026-11-01
+
+**Scope:** `git diff b4a45ada..HEAD` (v0.6.0 to the playtest tip) over `src/` and `port/`, minus vendored code
+(enet, lzma), the generated `modheaders_gen.c` and `port/src/net/` (`GE_ONLINE` only; no netplay artifact in
+v0.7.0). Five sequential read-only subagent lanes (Haiku: hygiene sweep; Sonnet: file-format parsers, game-code
+fences, the XBLA HD layer, renderer/pacing/input). Every item below was re-read in the tree by the lead before a
+change; subagent claims that did not survive are listed as such.
+**Fixed:**
+1. `rompatch.c` `applyBps`: a TargetRead could push `outpos` past the ROM length, after which a SourceRead's
+   `romlen - outpos` wrapped and `memcpy(dst + outpos, rom + outpos, length)` read up to the 256 MiB output cap
+   past the ROM. A command varint ending inside the 12-byte footer left `pos > end` so `end - pos` wrapped for
+   TargetRead. `pos += metalen` could wrap. All three bounded (`outpos > romlen`, `pos > end` after every varint,
+   `metalen > patchlen - pos`). The patch and source CRCs do not stop a crafted file (both are attacker-known).
+2. `rommod.c` `rommodLoadExtension`: a `textures` section whose band was never loaded (no `band_file`, or
+   `band_off >= rom_size`) still reserved the band and kept the manifest's raw `band_off`, so `s_romSize -
+   s_texBandOff` underflowed and the band `memcpy` read and wrote far out of bounds. Now the same 64-bit clamp as the
+   pack step, `n = 0` when the offset is past the ROM, and never more than `s_texReserve`.
+3. `rompatch.c` `applyXdelta`: a valid header with zero windows returned success with a NULL/0-byte ROM; refused.
+4. `rommod.c` `rommodSafeRelPath`: a component ending in `.` or space (`.. `, `...`) is refused, as
+   `modarchive.c` `maNameIsSafe` already does (D1049) -- Win32 strips them, so `.. ` resolves to `..`.
+5. `xblaarchive.c` `archive7zStreamFolder`: the LZMA/LZMA2 dictionary the archive declares (up to 4 GiB) is capped
+   at 256 MiB before allocation.
+6. `xblamesh.c`: jump records 0x16/0x19 read their target word only when the record holds it (a size-4 record at the
+   stream end over-read); the triangle index buffer is freed on the `grow()` OOM exit.
+7. `libultra.c` `contSnapshotFromKeyboard`: `GE_FORCESTICK` / `GE_D1057PROBE` were `getenv`'d on every controller
+   read (1-2x a frame; the D302 class); cached. `xblalevelgame.c` `probeRooms` likewise (per camera tick).
+8. `video.c` window requests: one volatile slot, and the drain cleared the kind before reading A/B, so a post in
+   between ran the first kind with the second's arguments (e.g. a 1x0 window) and two posts before a drain lost one.
+   Now an 8-entry queue under an `SDL_SpinLock`, drained in order.
+9. `gfx_sdl2.cpp` `gfx_sdl_poll_refresh_rate` (D1188): the exact-rate / scanline query re-ran only on a whole-Hz or
+   display change, so a resolution change at the same Hz kept the old line total and the D1188 lattice read a wrong
+   phase until a refit; now also keyed on the mode's width/height, and `s_refresh_vtotal` is cleared when no
+   display path matches.
+10. `gfx_pc.cpp` `gfx_qol_sort_batch` (D1202): a non-finite w-sum key is treated as 0 (NaN breaks the comparator's
+    strict weak order, UB for `std::stable_sort`).
+**Reviewed clean:** game code since v0.6.0 -- every added line is inside a `PORT`/`GE_ONLINE` fence or a macro whose
+non-PORT arm is the original text; no `#else` arm differs; every gameplay option global is forced off by the
+Original N64 preset (`video.c` `kVideoPresets`), except `Input.GunSwivel`, which is the D642 sign-off and adds 0
+without a mouse. Zip extraction (traversal, caps), xdelta windows, IPS, `pngread.c`, the mod.json parser,
+`modvalidate.c`, the XBLA hooks' off state (return before any allocation or IO), the interpolation seqlock, the
+tick-thread atomics, the present ring bounds, and the D1209 state restore.
+**Subagent claims that did not survive:** the D1205 sorted path "draws slots outside [b_min, b_max]" (b_min/b_max are
+computed over every drawn slot, `bg.c:669-685`); `xblaLevelRouteWanted` "getenv on hot paths" (its callers size
+memory at stage load, not per frame).
+**Deferred (recorded in ROADMAP):** three `GE_ONLINE` co-op hooks run in plain split-screen MP (netplay row; the
+maintainer deferred netplay work); XBLA: `xblachr.c` bodies cached by model-header address with no stage-change reset,
+the 256 MiB arena grows per stage load (sky / picture stand-ins), option values cached until restart; the 7z SDK
+fallback path still allocates a whole folder's unpack size (memory DoS only, the allocation fails cleanly); a black
+present on resize while slots are queued (`gfx_opengl_interp_store`); gyro slots keyed by `id & 7`; `padTabGet`'s
+double buffer.
+**Verified:** ntsc/pal/jpn syntax on every touched file; clean 3-region build. **Owed:** no game run (box busy) --
+one boot + F10 fullscreen/resolution toggles and one mod import fold into the next playtest.

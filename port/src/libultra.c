@@ -1433,7 +1433,10 @@ static void contSnapshotFromKeyboard(void)
      * ORIGINAL D1057 probe harness (analog stick only) for the baseline
      * proof; any other value picks the channel by the seat's live style. */
     {
-        const char *fs = getenv("GE_FORCESTICK");
+        /* D1213: looked up once -- this runs on every controller read (D302 class). */
+        static int fsInit = 0;
+        static const char *fs = NULL;
+        if (!fsInit) { fs = getenv("GE_FORCESTICK"); fsInit = 1; }
         struct player *p0 = g_playerPointers[0];
         if (fs && p0 && p0->prop) {
             int stickOnly = (fs[0] == 's');   /* GE_FORCESTICK=stick: the original stick-only probe harness */
@@ -1461,7 +1464,9 @@ static void contSnapshotFromKeyboard(void)
     {
         static int d1057ProbeFrames = 0;
         struct player *p0 = g_playerPointers[0];
-        if (getenv("GE_D1057PROBE") && p0 && p0->prop) {
+        static int d1057Probe = -1;   /* D1213: cached, see GE_FORCESTICK above */
+        if (d1057Probe < 0) d1057Probe = getenv("GE_D1057PROBE") != NULL;
+        if (d1057Probe && p0 && p0->prop) {
             if (++d1057ProbeFrames % 30 == 1) {
                 /* D1057 step 3: headpos is the low-pass-filtered animated
                  * head delta in model space (bheadUpdatePos, bondhead.c) and

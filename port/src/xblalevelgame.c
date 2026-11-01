@@ -1385,8 +1385,9 @@ static int shellRay(const float *o, const float *d)
  * the rooms' live state (drawn, loaded, bounds, sizes) */
 static void probeRooms(void)
 {
-    static int ticks;
-    const char *e = getenv("GE_XBPROBEROOMS");
+    static int ticks, init;
+    static const char *e;   /* D1213: looked up once, not every camera tick */
+    if (!init) { e = getenv("GE_XBPROBEROOMS"); init = 1; }
     char buf[256], *tok;
     if (!e || ++ticks != 300)
         return;

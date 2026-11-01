@@ -1127,27 +1127,61 @@ void videoRequestLiveConfigForKey(const char *key)
  * SDL_SetWindowFullscreen pump the Win32 message loop and must run on the
  * window's creating thread. The overlay posts a request here; the host-thread
  * event pump drains it in videoDrainWindowRequests(). */
-static volatile int winReqKind = 0;          /* 0 none, 1 resize, 2 fullscreen, 3 centre (D511), 4 fullscreen mode (D511) */
-static volatile int winReqA = 0, winReqB = 0;
+/* D1213: a small locked queue, not one volatile slot -- the drain cleared
+ * the kind before reading A/B, so a second post in between ran the first
+ * kind with the second's arguments, and two posts before a drain lost one. */
+#define WINREQ_Q 8
+static struct { int kind, a, b; } winReqQ[WINREQ_Q];   /* kind: 1 resize, 2 fullscreen, 3 centre (D511), 4 fullscreen mode (D511) */
+static int winReqHead = 0, winReqLen = 0;
+static SDL_SpinLock winReqLock = 0;
+
+static void winReqPost(int kind, int a, int b)
+{
+    SDL_AtomicLock(&winReqLock);
+    if (winReqLen == WINREQ_Q) {   /* full: drop the oldest */
+        winReqHead = (winReqHead + 1) % WINREQ_Q;
+        winReqLen--;
+    }
+    {
+        const int i = (winReqHead + winReqLen) % WINREQ_Q;
+        winReqQ[i].kind = kind; winReqQ[i].a = a; winReqQ[i].b = b;
+        winReqLen++;
+    }
+    SDL_AtomicUnlock(&winReqLock);
+}
+
+static int winReqTake(int *kind, int *a, int *b)
+{
+    int got = 0;
+    SDL_AtomicLock(&winReqLock);
+    if (winReqLen) {
+        *kind = winReqQ[winReqHead].kind; *a = winReqQ[winReqHead].a; *b = winReqQ[winReqHead].b;
+        winReqHead = (winReqHead + 1) % WINREQ_Q;
+        winReqLen--;
+        got = 1;
+    }
+    SDL_AtomicUnlock(&winReqLock);
+    return got;
+}
 
 void videoRequestWindowSize(int w, int h)
 {
-    winReqA = w; winReqB = h; winReqKind = 1;
+    winReqPost(1, w, h);
 }
 
 void videoRequestFullscreen(int on)
 {
-    winReqA = on ? 1 : 0; winReqKind = 2;
+    winReqPost(2, on ? 1 : 0, 0);
 }
 
 void videoRequestFullscreenMode(int exclusive)
 {
-    winReqA = exclusive ? 1 : 0; winReqKind = 4;
+    winReqPost(4, exclusive ? 1 : 0, 0);
 }
 
 void videoRequestCenterWindow(void)
 {
-    winReqKind = 3;
+    winReqPost(3, 0, 0);
 }
 
 void videoGetOutputRectFrac(double *x0, double *y0, double *x1, double *y1)
@@ -1191,17 +1225,21 @@ int videoIsFullscreen(void)
          ? (wmAPI->get_fullscreen_state() ? 1 : 0) : 0;
 }
 
+static void videoDrainOneWindowRequest(int kind, int reqA, int reqB);
+
 static void videoDrainWindowRequests(void)
 {
-    int kind = winReqKind;
-    if (!kind || !wmAPI) {
-        winReqKind = 0;
-        return;
+    int kind, a, b;
+    while (winReqTake(&kind, &a, &b)) {
+        if (wmAPI)
+            videoDrainOneWindowRequest(kind, a, b);
     }
-    winReqKind = 0;
+}
 
+static void videoDrainOneWindowRequest(int kind, int reqA, int reqB)
+{
     if (kind == 1) {
-        int w = winReqA, h = winReqB;
+        int w = reqA, h = reqB;
         int32_t px = 100, py = 100;
         if (wmAPI->get_fullscreen_state && wmAPI->get_fullscreen_state()) {
             if (wmAPI->set_fullscreen) wmAPI->set_fullscreen(false);
@@ -1217,7 +1255,7 @@ static void videoDrainWindowRequests(void)
         cfgWinW = w; cfgWinH = h;
         sysLogPrintf(LOG_INFO, "video: window -> %dx%d", w, h);
     } else if (kind == 2) {
-        int on = winReqA;
+        int on = reqA;
         if (wmAPI->set_fullscreen) wmAPI->set_fullscreen(on != 0);
         gfx_sdl_update_cached_size();
         cfgFullscreen = on ? 1 : 0;
@@ -1236,7 +1274,7 @@ static void videoDrainWindowRequests(void)
         cfgWinX = px; cfgWinY = py;
         sysLogPrintf(LOG_INFO, "video: center window %ux%u: (%d,%d) -> (%d,%d)", ww, hh, cx, cy, px, py);
     } else if (kind == 4) {   /* D511: borderless vs exclusive; re-enters fullscreen when already on */
-        int ex = winReqA;
+        int ex = reqA;
         if (wmAPI->set_fullscreen_exclusive) wmAPI->set_fullscreen_exclusive(ex != 0);
         gfx_sdl_update_cached_size();
         cfgFullscreenMode = ex ? 1 : 0;
