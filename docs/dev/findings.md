@@ -1118,6 +1118,7 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D1207 | **`Game.NoBondKnockback`: no shove when Bond is shot or caught in an explosion (the one `bondshotspeed` site in `record_damage_kills`); enemy row relabelled** | **BUILT 2026-10-30**; by-eye owed |
 | D1208 | **007 Plus sanity pass: Plus's knockback/hitstun options are Bond-only; D1207 matches Plus; `Game.NoBondHitstun` added (Plus "Damage Hitstun" was missing); enemy toggles are port-only, relabelled** | **2026-10-30**; by-eye + minor-difference decisions owed |
 | D1209 | **Cradle railings at the maintainer's F11 spot: far truss painted over the near railing cables -- room translucent batches now drawn in two passes under `Game.QoLXluSort` (solid texels write depth, see-through texels blend), so order no longer decides** | **BUILT 2026-11-01**; by-eye owed |
+| D1210 | **007 Plus parity: `Game.NoDamageSound` now mutes only Bond's hit sound effect (guards' cries stay); `Game.EndlessDeathCam` now loops the death replay, exits on any button, and skips the title-screen fallback, as in Plus** | **BUILT 2026-11-01**; by-eye owed |
 Phase 2 replaced the Phase-1 demo loop with the real `mainproc()` on real OS
 threads, compiled GE's real `src/sched.c`, and brought in PD's fast3d software
 RSP (`port/fast3d/`). The boot path now runs: ROM map → DRAM reserve → video
@@ -30465,3 +30466,22 @@ farther batch drawn later (thin halo at worst). `GE_QOLXLU_SPLIT=0` keeps D1205 
 1200/1400 at 640x480 key on vs off show railings, cables and the far truss all intact (no vanished geometry; the
 runs diverge in gameplay so pixel counts are not a measure). Regions ntsc/pal/jpn clean on `gfx_pc.cpp`,
 `gfx_opengl.cpp`, `gfx_cc.cpp`; kit exe `d9449312`. **Owed:** maintainer by eye at the saved crosshair spot.
+
+## D1210: 007 Plus parity for No damage sound and Endless death cam -- 2026-11-01
+
+**Decision (maintainer 2026-11-01, on the D1208 minor differences):** match 007 Plus for both.
+**No damage sound:** Plus `MODOPT2_DISABLE_DAMAGE_SFX` (`options.c:702`, used at Plus `bondview2.c:11356/11361`)
+gates only Bond's hit sound effect (`BOND_GET_HIT1_SFX`; it is an effect, not a voice -- maintainer). The port's
+extra early return in `chraction.c` (the guards' shot cry) is removed; the Bond site is unchanged. F10 tip:
+"Mutes the sound effect when Bond is hit. Guards still cry out."
+**Endless death cam:** the D629 version held the single-player death camera on the last frame (suppressed the
+auto-advance). Replaced by Plus's three gates (single player, `camera_mode != FADESWIRL`), each fenced
+`#ifdef PORT` with the vanilla path byte-identical when the key is 0: (1) the no-angle fallback keeps the last
+camera instead of `bossRunTitleStage()` (Plus `bondview2.c:1320-1328`); (2) `bondviewAdvanceCameraMode` loops
+DEATH_CAM_MP -> DEATH_CAM_SP, stepping `camera_mode` NONE -> INTRO once so the death music (gated on
+`camera_mode == 0`) plays once (Plus 1427-1442); (3) in both death-cam modes any newly pressed button exits at
+once (Plus 1841-1846 / 1866-1871). The D629 hold is reverted to the vanilla auto-advance. Plus tests
+`gamemode != GAMEMODE_MULTI`; the port uses `getPlayerCount() == 1` (the file's own single-player test).
+**Verified:** ntsc/pal/jpn syntax on `bondview2.c`, `chraction.c`, `optionsoverlay.c`; clean build; Bunker 60 s
+rc 0 with both keys on, `GE_PRESETPROBE: PASS`. **Owed:** maintainer by eye -- die with the key on: the replay
+loops, music once, any button leaves; get shot with No damage sound on: no hit effect, guards still cry.

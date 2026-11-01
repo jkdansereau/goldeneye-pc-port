@@ -4358,13 +4358,13 @@ static const struct { const char *key, *help; } kRowHelp[] = {
     { "Video.FovScale", "Sets the vertical view angle in degrees. 60 is the original." },
     { "Game.AIWideView", "Extends guard behavior to any widescreen view." },
     { "Game.NoHitFlash", "Disables the white flash when you take damage." },
-    { "Game.NoDamageSound", "Silences Bond's grunt and the guards' cries when hit." },
+    { "Game.NoDamageSound", "Mutes the sound effect when Bond is hit. Guards still cry out." },
     { "Game.NoKnockback", "Shot enemies drop where they stand instead of being thrown." },
     { "Game.NoBondKnockback", "Bond is not shoved when he is shot or caught in an explosion." },   /* D1207 */
     { "Game.NoBondHitstun", "Bond can keep firing while he is being hit." },   /* D1208 */
     { "Game.NoHitstun", "Enemies keep acting when shot instead of flinching." },
     { "Game.BodiesStay", "Bodies never fade away. May cost performance in long levels." },
-    { "Game.EndlessDeathCam", "The death camera holds until you press a button." },
+    { "Game.EndlessDeathCam", "The death replay loops until you press any button." },
     { "Game.CutContent", "Restores the cut MP maps (Statue Park, Cradle) and the full MP character roster." },   /* D979, D1183 */
     { "Game.QoLExplosionLimit", "Explosions are no longer skipped in heavy firefights. Applies from the next level." },   /* D1201 */
     { "Game.QoLXluSort", "Nearer see-through railings and grates draw over farther ones, fixing the original's overlap order." },   /* D1202 */
