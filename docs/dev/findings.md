@@ -30331,8 +30331,10 @@ GLideN64 does, cimax from the texels, the texel CRC on re-swapped rows and the p
 1070 CI lookups, 0 hits; 11 distinct texel CRCs match pack names exactly, but no palette CRC does.** An offline
 brute force over the 54 logged palettes (N64 order vs entry-swapped, big- vs little-endian words, every prefix
 length) matched none, so the *contents* our TLUT holds differ from what the emulator hashed, not the order or the
-length. Candidates for the next pass: the TLUT source the emulator read (`lastLoadOpByTMEM` / the RDRAM at the
-TLUT load address) vs `rdp.palette` at import time (a later TLUT load, the D217 scratch-address reuse); the pack
+length. Candidates for the next pass: the TLUT source the emulator read (GLideN64 `gDP.TexFilterPalette`, filled
+in `gDPLoadTLUT` by a raw `memcpy` from RDRAM at `gDP.textureImage.address` -- no `uls`/`ult` offset, no word swap --
+and indexed `+ (palette << 4)` for CI4, `<< 5` with `txHresAltCRC`; corrected 2026-11-01, an earlier draft named a
+non-existent `lastLoadOpByTMEM`) vs `rdp.palette` at import time (a later TLUT load, the D217 scratch-address reuse); the pack
 dumped from another ROM revision. The CI branch is inert unless a pack has an `fp/` folder and costs a cimax scan
 and two CRCs per CI cache miss there.
 
