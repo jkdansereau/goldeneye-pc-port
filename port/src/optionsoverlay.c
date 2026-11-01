@@ -449,8 +449,13 @@ static struct Row rows[] = {
     { .key="Game.NoDamageSound", .label="No damage sound", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },
     { .key="Game.NoBondKnockback", .label="No knockback (Bond)", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },   /* D1207 */
     { .key="Game.NoBondHitstun", .label="No hitstun (Bond)", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },   /* D1208 */
-    { .key="Game.NoKnockback", .label="No knockback (enemies)", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },
-    { .key="Game.NoHitstun", .label="No flinching (enemies)", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },
+    /* D1211 (maintainer 2026-11-01): the enemy toggles are hidden -- port-only, no 007 Plus
+     * counterpart, little use to most players. Self-gated like the XBLA rows (D1161): the
+     * ini key still works, and the row appears only while it is on, so it can be turned off. */
+    { .key="Game.NoKnockback", .label="No knockback (enemies)", .kind=ROW_TOGGLE, .step=1, .names=kOnOff,
+      .shownWhen="Game.NoKnockback", .shownValue=1 },
+    { .key="Game.NoHitstun", .label="No flinching (enemies)", .kind=ROW_TOGGLE, .step=1, .names=kOnOff,
+      .shownWhen="Game.NoHitstun", .shownValue=1 },
     { .key="Game.BodiesStay", .label="Bodies stay", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },
     { .key="Game.EndlessDeathCam", .label="Endless death camera", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },
     { .key="Game.CutContent", .label="MP cut content", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },   /* D979; D1183: + the full roster */

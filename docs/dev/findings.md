@@ -1119,6 +1119,7 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D1208 | **007 Plus sanity pass: Plus's knockback/hitstun options are Bond-only; D1207 matches Plus; `Game.NoBondHitstun` added (Plus "Damage Hitstun" was missing); enemy toggles are port-only, relabelled** | **2026-10-30**; by-eye + minor-difference decisions owed |
 | D1209 | **Cradle railings at the maintainer's F11 spot: far truss painted over the near railing cables -- room translucent batches now drawn in two passes under `Game.QoLXluSort` (solid texels write depth, see-through texels blend), so order no longer decides** | **BUILT 2026-11-01**; by-eye owed |
 | D1210 | **007 Plus parity: `Game.NoDamageSound` now mutes only Bond's hit sound effect (guards' cries stay); `Game.EndlessDeathCam` now loops the death replay, exits on any button, and skips the title-screen fallback, as in Plus** | **BUILT 2026-11-01**; by-eye owed |
+| D1211 | **Enemy `Game.NoKnockback` / `Game.NoHitstun` F10 rows hidden (maintainer: not useful to most players); ini keys still work, rows self-gated to show only while on** | **DONE 2026-11-01** |
 Phase 2 replaced the Phase-1 demo loop with the real `mainproc()` on real OS
 threads, compiled GE's real `src/sched.c`, and brought in PD's fast3d software
 RSP (`port/fast3d/`). The boot path now runs: ROM map → DRAM reserve → video
@@ -30485,3 +30486,13 @@ once (Plus 1841-1846 / 1866-1871). The D629 hold is reverted to the vanilla auto
 **Verified:** ntsc/pal/jpn syntax on `bondview2.c`, `chraction.c`, `optionsoverlay.c`; clean build; Bunker 60 s
 rc 0 with both keys on, `GE_PRESETPROBE: PASS`. **Owed:** maintainer by eye -- die with the key on: the replay
 loops, music once, any button leaves; get shot with No damage sound on: no hit effect, guards still cry.
+
+## D1211: enemy knockback / flinching rows hidden from F10 -- 2026-11-01
+
+**Decision (maintainer 2026-11-01):** "you can hide I guess, IMO not very useful for most people" -- the D629 enemy
+toggles have no 007 Plus counterpart (D1208). The `Game.NoKnockback` / `Game.NoHitstun` rows in
+`port/src/optionsoverlay.c` are self-gated (`.shownWhen` = their own key, `.shownValue = 1`), the D1161 XBLA
+pattern: hidden at the default, shown while the ini key is on so it can be switched off. Registration, preset rows
+(0/0), reset rows and tips are unchanged, so the preset/reset selftests see the same tree. The Bond rows (D1207,
+D1208) stay visible. **Verified:** ntsc/pal/jpn syntax, clean build; no game run (box busy; menu-only change, the
+re-issue gates run the settings cycle).

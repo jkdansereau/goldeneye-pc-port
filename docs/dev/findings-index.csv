@@ -705,6 +705,7 @@ D1207,OPEN,Game.NoBondKnockback:,BUILT 2026-10-30; by-eye owed
 D1208,OPEN,007 Plus sanity pass:,2026-10-30; by-eye + minor-difference decisions owed
 D1209,OPEN,Cradle railings at the maintainer's F11 spot:,BUILT 2026-11-01; by-eye owed
 D1210,OPEN,"007 Plus parity: Game.NoDamageSound now mutes only Bond's hit sound effect (guards' cries stay); Game.EndlessDeathCam now loops the death replay, exits on any…",BUILT 2026-11-01; by-eye owed
+D1211,?,Enemy Game.NoKnockback / Game.NoHitstun F10 rows hidden (maintainer:,DONE 2026-11-01
 D607,OPEN,Address model unified into one header:,DONE 2026-10-07 (macos branch; Windows identity gate:
 D608,FIXED,D34 ANIM_DATA_x re-basing guard in assets/animationtable_data.h was __x86_64__-only:,"FIXED 2026-10-07 (macos branch; mechanical guard widening, arm64 link clean)"
 D609,FIXED,macOS arm64 SIGKILL at exec:,"FIXED 2026-10-07 (macos branch; probe-confirmed; arm64 keeps the 4 GiB pagezero, floor 11.0)"
