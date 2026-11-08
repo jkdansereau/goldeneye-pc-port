@@ -8364,7 +8364,13 @@ extern "C" void gfx_interp_present(int slot, int vsync) {
     if (s_gamescope < 0) {
         s_gamescope = videoIsGamescope();   /* D957 Q18: one detection, in video.c */
     }
-    if (vsync && !s_gamescope) {
+    /* D1214 probe (inert unless set): skip the per-present glFinish, which blocks
+     * the thread that also draws the next frame whenever the driver is late. */
+    static int s_noPresentFinish = -1;
+    if (s_noPresentFinish < 0) {
+        s_noPresentFinish = getenv("GE_NOPRESENTFINISH") != NULL;
+    }
+    if (vsync && !s_gamescope && !s_noPresentFinish) {
         gfx_opengl_interp_sync();
     }
 }

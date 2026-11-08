@@ -1619,6 +1619,12 @@ static void videoRenderPark(void)
     }
 }
 
+/* D1214: render worker, idle (no frame in flight) with a quit requested. */
+void videoRenderParkIdle(void)
+{
+    videoRenderPark();
+}
+
 /* D632: host thread, from the atexit handler (after the window state and
  * config are saved). Tears the GL context + window down only when the render
  * thread is parked: it then holds no context and never touches GL again. On a

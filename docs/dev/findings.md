@@ -1122,6 +1122,8 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D1211 | **Enemy `Game.NoKnockback` / `Game.NoHitstun` F10 rows hidden (maintainer: not useful to most players); ini keys still work, rows self-gated to show only while on** | **DONE 2026-11-01** |
 | D1212 | **Code review of `fix/v070-playtest` (D1182-D1211): C-array texture copy served short to a larger request (pack-on over-read), CI fingerprint preferred the paletteless file over the exact one, a KMT adapter handle leaked per mode change -- fixed** | **FIXED 2026-11-01**; runtime with a pack owed |
 | D1213 | **v0.7.0-wide review since v0.6.0 (five read-only Sonnet/Haiku lanes, lead-verified): BPS patch and mod texture-band copies could read/write out of bounds from a crafted file, per-frame getenv probes, a racy window-request slot, stale scanline geometry after a same-Hz resolution change, plus hardening -- fixed** | **FIXED 2026-11-01**; no game run (box busy) |
+| D1214 | **Window close during an idle render worker skipped the D632 GL teardown; shader seed 95 -> 106** | **FIXED 2026-11-08** (port-only; window close by-eye in a level) |
+| D1215 | **120 Hz camera feels sluggish / uneven although frames reach the screen evenly (maintainer playtest)** | **OPEN 2026-11-08** (cause unknown; ruled-out list in the entry) |
 Phase 2 replaced the Phase-1 demo loop with the real `mainproc()` on real OS
 threads, compiled GE's real `src/sched.c`, and brought in PD's fast3d software
 RSP (`port/fast3d/`). The boot path now runs: ROM map → DRAM reserve → video
@@ -30577,3 +30579,43 @@ present on resize while slots are queued (`gfx_opengl_interp_store`); gyro slots
 double buffer.
 **Verified:** ntsc/pal/jpn syntax on every touched file; clean 3-region build. **Owed:** no game run (box busy) --
 one boot + F10 fullscreen/resolution toggles and one mod import fold into the next playtest.
+
+## D1214: window close while the render worker was idle skipped the D632 GL teardown; 11 shaders added to the seed -- FIXED 2026-11-08 (port-only)
+
+**Report (log, maintainer playtest):** `video: exiting (render idle after 2000 ms)` then `video: render not parked; GL
+teardown skipped`, on 8 of about 27 logged window closes in the kit. That path leaves the GL context to the kernel's
+process-exit cleanup, the 0x119 bugcheck path D632 closed. **Cause:** `portRenderWorker` (`port/src/libultra.c`), on a
+quit seen while idle, slept forever without parking, so the context stayed bound and the host's wait for the park timed
+out. Its comment predated D632's follow-up (the host waits for the park itself). **Fix:** the idle branch calls
+`videoRenderParkIdle()` (`port/src/video.c`). **Verified:** real window closes, title screen and in a Facility level:
+`render parked after 0-7 ms`, `GL context and window destroyed`.
+
+**Shader seed (the D1190 class again):** `shaders 4 (91728 us)` on Surface 2's first frame, 2-shader compiles of 15-38 ms
+on later levels. `port/fast3d/shader_seed.inc` gained the 11 pairs in the union of the local v2 `ge007.shaders` lists
+that were missing from it (95 -> 106); prewarm stays ~17 ms. A combiner no playtest has reached can still hitch once.
+
+**Probe:** `GE_NOPRESENTFINISH=1` skips the per-present `glFinish` in `gfx_interp_present` (inert unless set; no
+completed A/B, see D1215). **Verified:** ntsc/pal/jpn syntax on every touched file; NTSC build.
+
+## D1215: 120 Hz camera feels sluggish and uneven though frames reach the screen evenly -- OPEN 2026-11-08 (cause unknown)
+
+**Report (maintainer, 3840x2160@120 G-Sync, exclusive, kit `dist/playtest-fix1`, Facility):** "frame timing still feels
+very inconsistent and like its slowing down randomly"; camera sluggish; "smooth in the vents ... slows down when you
+step out of the bathrooms"; the monitor appears to follow drops without tearing; other games are fine on this machine.
+Later: not only aiming; suspected interpolation / game timing. Maintainer expects a timing cause, with auto-aim as a symptom.
+
+**Measured:** game work ~1 ms avg, ~2.4 ms max per frame. DxgKrnl ETW, 29.5 s of play while the maintainer reports it
+feeling bad: 3536 on-screen flips, avg 8.34 ms, max 16.6 ms, 2 gaps over 12 ms, so **delivery was even in that window**.
+Separately, `D583 SLOW` lines show swap blocks of 15-30 ms in clusters and 100-190 ms next to focus changes, each followed
+by double ticks (`dS` 33 ms), and some `dS` 33-67 ms frames with no stall around them (unexplained; D475 boss.c gate is a
+candidate, `GE_SKIPLOG`). A logged window cannot be tied to a map position.
+
+**Ruled out by test (no felt change):** GPU P-states (NVCP max performance held P0 / 14001 MHz for 150 s; the earlier
+timing match with clock changes was coincidence); exact-frame fallbacks off (`GE_INTERPROOM_OFF`, `GE_INTERPREACH_OFF`,
+`GE_INTERPFALLBACK_OFF`, `GE_INTERP_FAST_TURN=1000`, `GE_INTERPFALLBACK_HARD=1000`); `Input.MouseDtDecouple=0`; latency-free
+presents as default (`GE_INTERP_EXTRAP`, confirmed active in the log; reverted). **Partial:** auto-aim off "feels better"
+and Centred aim feels better, overall sluggishness remains. **Not completed:** `GE_NOPRESENTFINISH` A/B (one blinded run,
+no comparison). **Not tried:** `Input.MouseRawInput=1` (kit has 0), 60 fps cap, frame interpolation off.
+
+**Next:** measure, do not tune: per tick and per present, mouse input vs applied camera yaw/pitch vs the projection
+actually drawn, including the game's own per-frame timing (`g_ClockTimer` class) in the bad area.

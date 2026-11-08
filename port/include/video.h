@@ -60,6 +60,7 @@ void videoPumpEvents(void);
  * could be inside the GL driver (the 0x119 bugchecks). */
 void videoRequestQuit(const char *why);
 int  videoQuitRequested(void);
+void videoRenderParkIdle(void);   /* D1214: render worker only; never returns */
 int  videoVSyncOn(void);   /* D600 */
 /* D443: orderly quit + relaunch (main.c atexit reads videoRestartRequested). */
 void videoRequestRestart(const char *why);

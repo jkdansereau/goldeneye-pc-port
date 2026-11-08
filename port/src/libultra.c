@@ -2729,14 +2729,13 @@ static void *portRenderWorker(void *arg)
         int presentDue = 0;
         pthread_mutex_lock(&s_rwLock);
         while (s_rwTask == NULL) {
-            /* Quit while idle: stop taking frames and never touch GL again.
-             * The host only waits for the renderer while it is inside a frame
-             * (video.c videoHostExitIfRequested), so an idle worker is already
-             * a safe exit point; a frame that is running parks itself at its
-             * boundary as before (D344). */
+            /* Quit while idle: park here, as a running frame does at its
+             * boundary (D344). The host waits for the park so it can delete
+             * the GL context this thread holds (D632); just sleeping left it
+             * bound, the wait timed out and the teardown was skipped (D1214). */
             if (videoQuitRequested()) {
                 pthread_mutex_unlock(&s_rwLock);
-                for (;;) sysSleep(100000);
+                videoRenderParkIdle();
             }
             /* D578: sleep until the next stored present is due, or a frame. */
             int64_t waitUs = 100 * 1000;

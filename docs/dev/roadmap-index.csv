@@ -207,6 +207,7 @@ S8a,Doc debt: `file:line` citations in the reference docs that no longer resolve
 S8a,Record debt: the labels `main`-side docs cited but `main` did not contain,OTHER,**RESOLVED 2026-10-25** (D1161 record-debt pass),"D1160, D1161, D1053, D1072, D613"
 S8a,"The netplay layer (`port/src/net/`, 13 files / 10 512 lines) review — it is compiled out of every shipped artifact",OTHER,"**gate OPEN; two lanes integrated 2026-10-25 (D1163, D1164); remaining scope named**","D1164, D1163, D1160, D1055, D1067"
 S8a,D1213 review (v0.6.0..v0.7.0 tip) -- deferred items,OTHER,**OPEN (none blocks v0.7.0)**,D1213
+S8a,120 Hz camera feels sluggish / uneven (maintainer playtest 2026-11-08),OTHER,"**OPEN, cause unknown; v0.7.0 by-eye outcome owed**","D1215, D1214"
 S8a,"`port/src/net` has no three-region syntax gate (it is `GE_ONLINE`-only, so ritual step 0 compiles none of it)",OTHER,**TOOL LANDED 2026-10-26 (D1165)** — `bash tools_pc/netcheck.sh net` = 39 PASS / 0 FAIL (13 files × 3 regions),"D1165, D1164, §D110"
 S8a,"The `GUARDST` guard census printed uninitialized stack bytes on a side with no live guards (`char nums[160];`, nothing written, then logged)",OTHER,**FIXED 2026-10-26 (D1165)** (initialized),"D1165, D1083"
 S8a,The D1164 netplay gates had no runtime proof,OTHER,**PROVEN ON THE WIRE 2026-10-26 (D1166)**: F1 hostile peer dropped and nothing applied; F2 honest-host level 200 clamped to 15 before `objDeform` (control run clean); F3 12 duplicate `RESPAWN_EVT` suppressed 24× with 6 deaths → 6 respawns both sides,"D1166, D1164"
