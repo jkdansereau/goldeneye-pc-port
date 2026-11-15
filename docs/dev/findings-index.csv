@@ -713,6 +713,7 @@ D1215,OPEN,120 Hz camera feels sluggish / uneven although frames reach the scree
 D1216,FIXED,120 Hz sight drawn at the 60 Hz tick; GE_CAMTRACE per-poll/tick/present camera trace,FIXED 2026-11-08 (port + one fenced draw hook)
 D1217,FIXED,"90+ fps first-person gun drawn at the 60 Hz tick pose (sway, bob, recoil, auto-aim pull)","FIXED 2026-11-15 (port only, gfx_pc.cpp)"
 D1218,FIXED,Exclusive fullscreen + VSync on a fixed-refresh 120 Hz panel ran at 59 presents/s (post-swap sync cost a second vblank),"FIXED 2026-11-15 (port only, runtime latch)"
+D1219,?,120 Hz room-change / REACH exact-present fallbacks at Facility start:,INVESTIGATED 2026-11-15 (attempt reverted)
 D607,OPEN,Address model unified into one header:,DONE 2026-10-07 (macos branch; Windows identity gate:
 D608,FIXED,D34 ANIM_DATA_x re-basing guard in assets/animationtable_data.h was __x86_64__-only:,"FIXED 2026-10-07 (macos branch; mechanical guard widening, arm64 link clean)"
 D609,FIXED,macOS arm64 SIGKILL at exec:,"FIXED 2026-10-07 (macos branch; probe-confirmed; arm64 keeps the 4 GiB pagezero, floor 11.0)"
