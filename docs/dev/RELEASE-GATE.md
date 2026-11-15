@@ -86,3 +86,42 @@ to `<out>/playtest.txt`: a gate table with no playtest record beside it is not a
 **Report shape per item:** `PASS`, `KNOWN (<Dxx>)`, or `NEW` — and for `NEW`: the level, the exe md5,
 the panel refresh, and every ini key you had set. `KNOWN` updates the existing ROADMAP row; `NEW` gets
 a new row. The filled `<out>/playtest.txt` is the record that the pass happened.
+
+## Cutting the artifacts on Windows: traps and the procedure that worked (2026-11-15)
+
+Recorded from the v0.7.0 re-issue (line `ae3d6c62`). Each trap cost a rebuild or produced a false gate row.
+
+**Builds (three regions, stamped):**
+- `build-pc.sh`'s native PowerShell re-exec has no `git` on PATH and ignores `BUILD_DIR`. So every region
+  builds into `build-pc/` (the bundler accepts that layout), and the stamp falls back to `unknown` (D1150).
+  Stamp through the CMake cache, per region, then clear it:
+  `cmake -S . -B build-pc -DROMID=<r>-final -DGE_BUILD_HASH=<line tip>`, `./build-pc.sh <r>-final`, and at the
+  end `cmake -S . -B build-pc -U GE_BUILD_HASH`. Stamp the **rebuilt release-line tip**, not the `main` sha:
+  run `artifact_gates.sh --tier identity,leak` from a clone checked out at that line tip.
+- Rename leftover `build-pc-{pal,jpn}/` exes from an older cut before bundling, so de-duplication by name
+  cannot pick a stale binary.
+- `artifact_gates.sh --exe <path>` assumes NTSC; add `--region pal|jpn`.
+- Linux: WSL **Ubuntu-24.04**, `gcc-14`, `RelWithDebInfo`, a fresh clone on WSL's own disk, one build dir per
+  region (`build-linux`, `build-linux-pal`, `build-linux-jpn`), `-DGE_BUILD_HASH=<line tip>`, then
+  `tools_pc/bundle-linux.sh 0.7.0-<tip>`. Check `strings <exe> | grep -oE 'GLIBC_2\.[0-9]+' | sort -V | tail -1`
+  is 2.38 or lower (Deck, D1135). From Git Bash, call WSL as `MSYS_NO_PATHCONV=1 wsl.exe -d Ubuntu-24.04 -- bash
+  /mnt/c/.../script.sh` with an LF script file; inline `bash -lc '...'` loses `$` expansions.
+- The frozen converters only need re-freezing when `tools_pc/dist/prepare-assets/` or
+  `tools_pc/build-convert-py38.sh` changed since the last freeze (D1146).
+
+**Game-running gates on a second Windows box (`<pc2>`), not the maintainer's desktop:**
+- The box needs its logged-on session attached to the console (`tscon 1 /dest:console`) to get a real display
+  mode, the panel at 120 Hz (the Windows goldens' regime, D1152), and every game run started from an
+  interactive scheduled task (`schtasks /Create ... /IT`, then `/Run`): an ssh-started process has no desktop.
+- No MSYS2 is needed: a portable Git for Windows (bash + coreutils) plus a plain CPython is enough
+  (the gate's Python helpers are stdlib-only). Stage a `git archive` of the tip, the repo's `data/` (three ROMs
+  + sidecars), `build-pc/`, `build-pc-pal/`, `build-pc-jpn/` with the five runtime DLLs next to each exe, and
+  `build-pc/data/` with the NTSC ROM, sidecars and `tools_pc/golden/ge007.eep`.
+- `release_gate.sh win` runs `verify.sh` without `--no-build`, so on a box with no CMake the sweep row reads
+  `BUILD FAILED`; run `verify.sh sweep --platform win -j 1 --require-refresh 120 --no-build` on its own.
+- A GPU other than the golden-capture one can move pixels: before calling a REGRESSION row real, rerun that
+  level with the **previous line's exe on the same box**. Same difference on both = the box, not the release.
+- Clean-machine smoke of the zip: unpack into an empty folder, put only the ROM in `data/`, PATH limited to
+  the system dirs (no MinGW), launch a level with `GE_QUITFRAME`; the first launch must generate
+  `pccg-*`/`pcmodels-*` itself.
+- Never commit that box's hostname or account name (rule 1): it is `<pc2>` in tracked text.
