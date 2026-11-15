@@ -22,6 +22,7 @@
 /* NOTE: no <sched.h> here — angle-bracket form would resolve to the game's
  * src/sched.h (it is on the include path), not MinGW's. osYieldThread uses a
  * short sleep instead of sched_yield(). */
+#include "camtrace.h"   /* D1216 */
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
@@ -216,6 +217,7 @@ u32 osGetCount(void)
  * not advance with wall time). */
 void portPaceFrameTicks(u32 since, s32 frames)
 {
+    portCamTrace('F', "%d %u", (int)frames, (unsigned)(osGetCount() - since));   /* D1216 */
     if (g_determEnabled || frames <= 0) {
         return;
     }
@@ -2435,6 +2437,11 @@ static void portRenderGfxTaskInterp(Gfx *dl, uint64_t viUs, int hz)
         sysLogPrintf(LOG_NOTE, "IPLOG tick S=%lld dS=%lld delay=%lld n=%d:%s", (long long)S,
                      (long long)(S - s_ipPrevS), (long long)(A - S), n, b);
     }
+    if (portCamTraceOn()) {   /* D1216 */
+        char ctb[120]; int cto = 0;
+        for (int i = 0; i < n && cto < (int)sizeof(ctb) - 16; i++) cto += snprintf(ctb + cto, sizeof(ctb) - cto, " %.3f", alphas[i]);
+        portCamTrace('I', "%lld %lld %lld %d%s", (long long)S, (long long)(S - s_ipPrevS), (long long)(A - S), n, ctb);
+    }
     videoStartFrame();
     videoSyncSplitScreen();
     const uint64_t t0 = sysGetMicroseconds();
@@ -2624,6 +2631,12 @@ static void portInterpPresentNext(void)
     }
     videoInterpPresent(k);
     const int64_t r = (int64_t)sysGetMicroseconds();
+    if (portCamTraceOn()) {   /* D1216 */
+        float ctYaw = 0.0f, ctPitch = 0.0f;
+        extern void gfx_camtrace_slot(int k, float *yaw, float *pitch);
+        gfx_camtrace_slot(k, &ctYaw, &ctPitch);
+        portCamTrace('D', "%d %lld %lld %.0f %.3f %.3f %d", k, (long long)(t0 - due), (long long)(r - t0), s_ipSim[k], ctYaw, ctPitch, (int)s_ipWhy[k]);
+    }
     if (portInterpLog())
         sysLogPrintf(LOG_NOTE, "IPLOG present k=%d at=%lld late=%lld swap=%lld sim=%.0f", k, (long long)t0,
                      (long long)(t0 - due), (long long)(r - t0), s_ipSim[k]);

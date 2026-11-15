@@ -29,6 +29,10 @@ Two classes:
 | `GE_INTERPROOM_OFF` | `port/fast3d/gfx_pc.cpp:6059` | D578: disable the room-change exact fallback. | live switch |
 | `GE_INTERPREACH_OFF` | `port/fast3d/gfx_pc.cpp:6128` | D583: disable the REACH exact fallback. | live switch |
 | `GE_INTERPOBJ_OFF` | `port/fast3d/gfx_pc.cpp:2626` | D955: in-between presents draw objects at their tick pose again (no per-joint motion blend; counters still run). A group whose joints step more than 120 units in a tick is drawn exact. | live switch |
+| `GE_INTERPGUN_OFF` | `port/fast3d/gfx_pc.cpp` (`interp_gun_off`) | D1217: in-between presents draw the first-person gun at its tick pose again (no eye-space joint blend; the `D1217 gun:` counters still run). | live switch |
+| `GE_INTERPXHAIR_OFF` | `port/fast3d/gfx_pc.cpp` (`gfx_xh_rect`) | D1216: in-between presents draw the sight at its tick position again. | live switch |
+| `GE_CAMTRACE=<file>` | `port/src/camtrace.c` (hooks in input.c, camview.c, libultra.c, boss.c `#ifdef PORT`, gfx_pc.cpp) | D1216/D1217: per-poll / per-tick / per-present camera, sight and gun trace; summarise with `tools_pc/camtrace_report.py`. Inert unset. | live probe (kept for 120 Hz feel work) |
+| `GE_NOPRESENTFINISH` | `port/fast3d/gfx_pc.cpp` (`gfx_interp_present`) | D1214 probe: never run the post-swap sync. D1218 now drops it automatically when it costs over half a refresh on a third of presents. | probe |
 | `GE_INTERPPROPCAM_OFF` | `port/fast3d/gfx_pc.cpp:2436` | D954: in-between presents draw props at the exact camera again (no room-camera blend on the plain perspective). | live switch |
 | `GE_PCDUMP_PRESENTS` | `port/src/video.c:1539` | With `GE_PCDUMP`: one capture per present instead of per game frame. | live tooling |
 | `GE_NOTICKLOCK` | `port/src/libultra.c:1321` | D600: disable the display-locked retrace tick. | live switch |

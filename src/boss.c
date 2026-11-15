@@ -667,6 +667,10 @@ void bossMainloop(void)
                     {
                         static int sk = -1;
                         if (sk < 0) sk = getenv("GE_SKIPLOG") != NULL;
+                        {   /* D1216: GE_CAMTRACE, every retrace */
+                            extern void portCamTrace(char kind, const char *fmt, ...);
+                            portCamTrace('R', "%u %u %u", (u32)mainTickElapsed, (u32)(MAIN_LOOP_TICK_INTERVAL), (u32)pendingGfx);
+                        }
                         if (sk && (mainTickElapsed < MAIN_LOOP_TICK_INTERVAL || !(g_MainStageNum < 0 && pendingGfx < 2U)))
                             fprintf(stderr, "SKIPLOG elapsed=%u (gate %u) pendingGfx=%u stage=%d\n",
                                     (u32)mainTickElapsed, (u32)(MAIN_LOOP_TICK_INTERVAL), (u32)pendingGfx, (int)g_MainStageNum);
