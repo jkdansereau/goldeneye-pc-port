@@ -2734,6 +2734,7 @@ extern "C" void viGetZRange(float* zrange);
 extern "C" u32 videoGetFrameCount(void);   /* port/src/video.c */
 extern "C" int videoIsGamescope(void);   /* port/src/video.c (D957 Q18) */
 extern "C" int gfx_sdl_get_refresh_rate(void);   /* gfx_sdl2.cpp (D1218) */
+extern "C" int portDisplayIsVrr(void);           /* port/src/libultra.c (D1218) */
 extern "C" int videoIsPal(void);         /* port/src/video.c (D957 Q12) */
 extern "C" float portNativeAspect(void);    /* port/src/video.c (D334) */
 extern "C" int current_menu;               /* game front-end state */
@@ -8521,25 +8522,41 @@ extern "C" void gfx_interp_present(int slot, int vsync) {
      * and 120 fps runs at 59 presents/s with the in-between frames shown
      * irregularly (alpha 0.5 or 1.0 by phase). Measured: kit settings 59/s,
      * same run without the sync 115/s; the maintainer's G-Sync panel pays
-     * ~0.2 ms. So the sync stays, but if a third of the presents in a 2 s
-     * window spend over half a refresh in it, it is dropped for the session
-     * (logged once). */
+     * ~0.2 ms. The sync stays unless, after a 10 s settle, three 2 s windows
+     * in a row have an eighth of their presents spending over half a refresh in
+     * it (<pc2> also settles at ~18% slow / ~100 presents/s, not only 59);
+     * then it is dropped for the session (logged once). Never on a display
+     * D1188 found to be VRR: the first version fired on the maintainer's
+     * G-Sync panel during the boot logos (mode switch, 144 of 240 slow) and
+     * the session lost the sync the VRR pacing needs (VRR flicker). */
     static bool s_pf_off = false;
-    static int s_pf_n = 0, s_pf_slow = 0;
+    static int s_pf_n = 0, s_pf_slow = 0, s_pf_run = 0;
+    static std::chrono::steady_clock::time_point s_pf_t0;
+    static bool s_pf_t0_set = false;
     if (vsync && !s_gamescope && !s_noPresentFinish && !s_pf_off) {
         const auto a = std::chrono::steady_clock::now();
         gfx_opengl_interp_sync();
-        const int us = (int)std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - a).count();
-        const int hz = gfx_sdl_get_refresh_rate();
-        const int half = hz > 0 ? 500000 / hz : 8333;
-        s_pf_slow += us > half;
-        if (++s_pf_n >= (hz > 0 ? 2 * hz : 120)) {
-            if (s_pf_slow * 3 >= s_pf_n) {
-                s_pf_off = true;
-                sysLogPrintf(LOG_NOTE, "D1218 present sync: %d of %d presents waited over half a refresh (%d us at %d Hz) -> post-swap sync off for this session",
-                             s_pf_slow, s_pf_n, half, hz);
+        const auto b = std::chrono::steady_clock::now();
+        if (!s_pf_t0_set) {
+            s_pf_t0 = a;
+            s_pf_t0_set = true;
+        }
+        if (portDisplayIsVrr() || b - s_pf_t0 < std::chrono::seconds(10)) {
+            s_pf_n = s_pf_slow = s_pf_run = 0;
+        } else {
+            const int us = (int)std::chrono::duration_cast<std::chrono::microseconds>(b - a).count();
+            const int hz = gfx_sdl_get_refresh_rate();
+            const int half = hz > 0 ? 500000 / hz : 8333;
+            s_pf_slow += us > half;
+            if (++s_pf_n >= (hz > 0 ? 2 * hz : 120)) {
+                s_pf_run = s_pf_slow * 8 >= s_pf_n ? s_pf_run + 1 : 0;
+                if (s_pf_run >= 3) {
+                    s_pf_off = true;
+                    sysLogPrintf(LOG_NOTE, "D1218 present sync: 3 windows of %d presents, last %d waited over half a refresh (%d us at %d Hz), fixed-refresh display -> post-swap sync off for this session",
+                                 s_pf_n, s_pf_slow, half, hz);
+                }
+                s_pf_n = s_pf_slow = 0;
             }
-            s_pf_n = s_pf_slow = 0;
         }
     }
 }

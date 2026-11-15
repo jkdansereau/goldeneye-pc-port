@@ -2078,6 +2078,7 @@ static unsigned s_latMissN;         /* presents that missed their refresh */
 static unsigned s_latJumps, s_latSamples;
 static int64_t s_latLastT;          /* time of the previous sample */
 static int s_latVrrEvid, s_latVrr;  /* phase restarts after a pause; VRR mode */
+int portDisplayIsVrr(void) { return s_latVrr; }   /* D1218: gfx_interp_present never drops its sync on VRR */
 static int s_latSkipNext;           /* the last present missed its refresh: drop the next one */
 
 static double portLatticeWrap(double x, double P)   /* to [-P/2, P/2) */
