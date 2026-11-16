@@ -121,6 +121,14 @@ Recorded from the v0.7.0 re-issue (line `ae3d6c62`). Each trap cost a rebuild or
   `BUILD FAILED`; run `verify.sh sweep --platform win -j 1 --require-refresh 120 --no-build` on its own.
 - A GPU other than the golden-capture one can move pixels: before calling a REGRESSION row real, rerun that
   level with the **previous line's exe on the same box**. Same difference on both = the box, not the release.
+- Read which frames fail before blaming the GPU. A rasterizer difference shows on every captured frame of a
+  level; a row that fails on its **last** frame only is more likely simulation or pacing drift on a slower box
+  (D966 class). The 2026-11-15 sweep on `<pc2>` flagged runway (frame 900), frigate (1400), streets (1000) and
+  depot (1400), each on that one frame; streets' coarse score already swung 1.88-6.48 between paired runs on
+  the golden box (2026-10-24). Unconfirmed reading, not a verdict: the previous-exe rerun above still decides.
+  If the previous exe is clean on the same box, look at tick pacing (D1213, D1218) before render code.
+- Run the pixel reruns and one soak on the **exes that are in the bundle**. A rebuild after a comment-only
+  change is a new binary; the 2026-11-15 gate ran on the build before the last hygiene commit.
 - Clean-machine smoke of the zip: unpack into an empty folder, put only the ROM in `data/`, PATH limited to
   the system dirs (no MinGW), launch a level with `GE_QUITFRAME`; the first launch must generate
   `pccg-*`/`pcmodels-*` itself.
