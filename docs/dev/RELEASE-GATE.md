@@ -127,6 +127,13 @@ Recorded from the v0.7.0 re-issue (line `ae3d6c62`). Each trap cost a rebuild or
   depot (1400), each on that one frame; streets' coarse score already swung 1.88-6.48 between paired runs on
   the golden box (2026-10-24). Unconfirmed reading, not a verdict: the previous-exe rerun above still decides.
   If the previous exe is clean on the same box, look at tick pacing (D1213, D1218) before render code.
+  **Result (2026-11-16, bundle exe `72c3def4` vs the `8b64e3fb` line exe, same box, 120 Hz, `-j 1`):** runway and
+  depot PASS on every run (4 + 4); frigate and streets land on the same few discrete states with either exe
+  (frigate 0.991875; streets 2.066875 / 6.47625) and each exe picks different ones run to run. The new exe failed
+  2 of 12 frigate+streets reruns (frigate 13.1% at frame 1000 once, streets 1.26% at frame 1400 once), the old exe
+  0 of 12: too few runs to tell apart, no rerun reproduced a row, and the alternate frames are simulation states, not
+  raster differences. Not a regression by the rerun rule; watch the rate at the next gate. Logs:
+  `scratch/out/relgate2/res/` (gitignored).
 - Run the pixel reruns and one soak on the **exes that are in the bundle**. A rebuild after a comment-only
   change is a new binary; the 2026-11-15 gate ran on the build before the last hygiene commit.
 - Clean-machine smoke of the zip: unpack into an empty folder, put only the ROM in `data/`, PATH limited to
