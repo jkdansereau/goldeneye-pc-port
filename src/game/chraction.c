@@ -2495,15 +2495,6 @@ void play_sound_for_shot_actor(ChrRecord *self)
     PropRecord *prop;
     bool male;
     ALSoundState *sndstate;
-#if defined(PORT)
-    /* D629: Game.NoDamageSound -- the guards' cry when hit. The yelp
-     * counters below are static and not RNG-driven, so returning early
-     * shifts nothing else. Default 0 = original. */
-    extern s32 portNoDamageSound;
-    if (portNoDamageSound) {
-        return;
-    }
-#endif
  
     static s32 male_guard_yelp_counter = 0;
     static s32 female_guard_yelp_counter = 0;

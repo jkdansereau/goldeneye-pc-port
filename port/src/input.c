@@ -69,6 +69,7 @@
  * ------------------------------------------------------------------------
  */
 
+#include "camtrace.h"   /* D1216 */
 #include "port_math.h"   /* real system math decls; see header for why */
 #include <stdio.h>
 #include <stdlib.h>
@@ -2852,6 +2853,7 @@ static unsigned inputComputePadSlot(int idx, signed char *stick_x, signed char *
             if (!mouseDtDecouple) lookDtScale = 1.0;
             if (s_replayActive && s_repCur.hasMouse) lookDtScale = s_repCur.lscale;   /* D1191 */
             s_recLookScale = lookDtScale;
+            portCamTrace('P', "%.2f %.2f %.4f", edx, dyLook, lookDtScale);   /* D1216 */
 
             if (configGetInputLog() && !menuMode && (aimHeld || fabs(edx) > 0.01 || fabs(dyLook) > 0.01)) {
                 sysLogPrintf(LOG_NOTE, "GE_INPUTLOG lookdt scale=%.3f raw=(%.2f,%.2f)",
@@ -4014,6 +4016,7 @@ static int hipDirectCompute(double dxPx, double dyLook)
     p->vv_verta -= (f32) (dyLook * 0.1 * sens * scale);
     if (p->vv_verta >  90.0f) p->vv_verta =  90.0f;
     if (p->vv_verta < -90.0f) p->vv_verta = -90.0f;
+    portCamTrace('H', "%.3f %.3f %.3f", s_hipThetaDegOut, (double)p->vv_theta, (double)p->vv_verta);   /* D1216 */
 
     if (configGetInputLog()) {
         sysLogPrintf(LOG_NOTE,

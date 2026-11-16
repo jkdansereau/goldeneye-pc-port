@@ -311,6 +311,20 @@ static int archive7zStreamFolder(struct archive7z *a, UInt32 fi, const char *pat
     else
         return -2;
 
+    /* D1213: the archive picks the decoder's dictionary size (up to 4 GiB);
+     * refuse anything past 256 MiB rather than let a crafted file allocate it. */
+    {
+        const Byte *pr = coder->Props.data;
+        unsigned long long dict;
+        if (islzma2)
+            dict = pr[0] > 40 ? ~0ull : (2ull | (pr[0] & 1)) << (pr[0] / 2 + 11);
+        else
+            dict = (unsigned long long)pr[1] | ((unsigned long long)pr[2] << 8) |
+                   ((unsigned long long)pr[3] << 16) | ((unsigned long long)pr[4] << 24);
+        if (dict > (256ull << 20))
+            return -1;
+    }
+
     packLeft = db->db.PackSizes[db->FolderStartPackStreamIndex[fi]];
     unpackLeft = SzFolder_GetUnpackSize(folder);
 

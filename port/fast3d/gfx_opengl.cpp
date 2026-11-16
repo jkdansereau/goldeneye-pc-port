@@ -603,6 +603,14 @@ static struct ShaderProgram* gfx_opengl_create_and_load_new_shader(uint64_t shad
         }
     }
 
+    /* D1209: QoLXluSort two-pass room translucency (gfx_pc.cpp gfx_flush). */
+    if (cc_features.opt_alpha && cc_features.opt_qol_solid) {
+        append_line(fs_buf, &fs_len, "    if (texel.a < 0.95) discard;");
+    }
+    if (cc_features.opt_alpha && cc_features.opt_qol_fringe) {
+        append_line(fs_buf, &fs_len, "    if (texel.a >= 0.95) discard;");
+    }
+
     if (cc_features.opt_alpha && cc_features.opt_noise && !cc_features.opt_texture_edge) {
         append_line(fs_buf, &fs_len,
                     "    texel.a *= floor(clamp(random(vec3(floor(gl_FragCoord.xy * noise_scale), float(frame_count))) + "

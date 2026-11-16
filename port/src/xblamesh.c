@@ -517,8 +517,10 @@ int xbmeshBuild(struct XbMesh *m, const struct XbCaff *c, double uvscale, int fl
         } else if (typ == 0x0c && size >= 12 && ub(st, pc + 4) == 0x60) {
             alphatest = ub(st, pc + 8) != 0; /* gebean.c:3424-3427 */
         }
-        if (typ == 0x16) { pc = ub(st, pc + 8); continue; }
-        if (typ == 0x19) { pc = ub(st, pc + 4); continue; }
+        /* D1213: the target word must lie inside the record (a size-4 record
+         * at the stream end read past it). */
+        if (typ == 0x16 && size >= 12) { pc = ub(st, pc + 8); continue; }
+        if (typ == 0x19 && size >= 8) { pc = ub(st, pc + 4); continue; }
         if (typ == 0x1d)
             break;
         if (typ == 0x17 && size >= 12 && ub(st, pc + 4) == 2) { pc = ub(st, pc + 8); continue; }
@@ -789,8 +791,10 @@ int xbmeshBuild(struct XbMesh *m, const struct XbCaff *c, double uvscale, int fl
                             }
                         }
                     }
-                    if (m->n == m->cap && !grow(m))
+                    if (m->n == m->cap && !grow(m)) {
+                        free(tri);   /* D1213: not leaked on the OOM exit */
                         goto out;
+                    }
                     for (v = 0; v < 3; v++) {
                         int16_t s, tt;
                         rec = gpu + voff + (size_t)tri[i][v] * stride;

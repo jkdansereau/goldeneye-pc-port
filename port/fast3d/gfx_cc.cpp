@@ -21,6 +21,8 @@ void gfx_cc_get_features(uint64_t shader_id0, uint32_t shader_id1, struct CCFeat
     cc_features->opt_grayscale = (shader_id1 & SHADER_OPT_GRAYSCALE) != 0;
     cc_features->opt_blur = (shader_id1 & SHADER_OPT_BLUR) != 0;
     cc_features->opt_zupd_edge = (shader_id1 & SHADER_OPT_ZUPD_EDGE) != 0;
+    cc_features->opt_qol_solid = (shader_id1 & SHADER_OPT_QOL_SOLID) != 0;
+    cc_features->opt_qol_fringe = (shader_id1 & SHADER_OPT_QOL_FRINGE) != 0;
 
     cc_features->clamp[0][0] = (shader_id1 & SHADER_OPT_TEXEL0_CLAMP_S);
     cc_features->clamp[0][1] = (shader_id1 & SHADER_OPT_TEXEL0_CLAMP_T);

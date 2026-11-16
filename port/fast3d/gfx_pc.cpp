@@ -1,5 +1,6 @@
 #define NOMINMAX
 
+#include "camtrace.h"   /* D1216 */
 #include "floatvtx.h" /* D245 */
 #include <cmath>
 #include <cstdint>
@@ -436,6 +437,21 @@ static unsigned s_qol_inv_batch = 0, s_qol_inv_room = 0, s_qol_dl_seq = 0;
 static float s_qol_near_w = 0.0f;
 static unsigned s_qol_near_dl = 0;
 static unsigned s_qol_log_bucket = 0;
+/* D1209: the qualifying batch's shader id, so gfx_flush can draw it in two
+ * passes (solid texels with a depth write, then the see-through rest without
+ * one). Order alone cannot settle a big near room against a small far one
+ * (D1205: room centre distance); depth can. GE_QOLXLU_SPLIT=0 = D1205 only. */
+static uint64_t s_qol_sid0 = 0;
+static uint32_t s_qol_sid1 = 0;
+static unsigned s_qol_cnt_split = 0;
+static int gfx_qol_split_enabled(void) {
+    static int on = -1;
+    if (on < 0) {
+        const char* e = getenv("GE_QOLXLU_SPLIT");
+        on = (e != nullptr && e[0] == '0') ? 0 : 1;
+    }
+    return on;
+}
 
 /* D1202 session-log line, every 600 frames while the option is on: room
  * lookups (vertex-segment changes) / rooms with translucent geometry / their
@@ -494,10 +510,12 @@ static void gfx_qol_xlu_log(void) {
     }
     s_qol_log_bucket = bucket;
     sysLogPrintf(LOG_INFO, "D1202 QoLXluSort: %u lookups, %u with xlu geometry, %u room xlu DLs, %u batches sorted (%u tris, %u moved); "
-                 "D1205 left misordered: %u batches after a nearer one in the same room, %u in another room",
+                 "D1205 left misordered: %u batches after a nearer one in the same room, %u in another room; "
+                 "D1209 drawn in two passes: %u",
                  s_qol_cnt_lookups, s_qol_cnt_found, s_qol_cnt_dls, s_qol_cnt_batches, s_qol_cnt_tris, s_qol_cnt_moved,
-                 s_qol_inv_batch, s_qol_inv_room);
+                 s_qol_inv_batch, s_qol_inv_room, s_qol_cnt_split);
     s_qol_cnt_lookups = s_qol_cnt_found = s_qol_cnt_dls = s_qol_cnt_batches = s_qol_cnt_tris = s_qol_cnt_moved = 0;
+    s_qol_cnt_split = 0;
     s_qol_inv_batch = s_qol_inv_room = 0;
 }
 
@@ -510,7 +528,8 @@ static void gfx_qol_sort_batch(void) {
     keys.resize(ntris);
     for (size_t t = 0; t < ntris; t++) {
         const float* v = &buf_vbo[t * tri_floats];
-        keys[t].first = v[3] + v[vtx_floats + 3] + v[2 * vtx_floats + 3];
+        const float k = v[3] + v[vtx_floats + 3] + v[2 * vtx_floats + 3];
+        keys[t].first = std::isfinite(k) ? k : 0.0f;   /* D1213: a NaN key breaks the sort's strict weak order */
         keys[t].second = (uint32_t)t;
     }
     /* far (large w) first; stable so equal depths keep the game's order */
@@ -546,10 +565,45 @@ static void gfx_qol_sort_batch(void) {
     }
 }
 
+static struct ShaderProgram* gfx_lookup_or_create_shader_program(uint64_t shader_id0, uint32_t shader_id1);
+
+/* D1209: draw the buffered room translucent batch as solid texels (depth
+ * write on) then see-through texels (depth write off, the game's mode), and
+ * restore the batch's own shader and depth state. Returns false (caller draws
+ * normally) when the state does not allow it. */
+static bool gfx_qol_draw_split(void) {
+    const uint32_t dm = rendering_state.depth_mode;
+    struct ShaderProgram* base = rendering_state.shader_program;
+    if (!gfx_qol_split_enabled() || base == nullptr || (dm & 1) == 0 || (dm & 4) == 0 || s_qol_sid1 == 0) {
+        return false;
+    }
+    const uint16_t zmode = (uint16_t)((dm & 0x30) << 6);
+    const int16_t bias = (int16_t)(uint16_t)(dm >> 8);
+    const bool prim = (dm & 8) != 0;
+    struct ShaderProgram* solid = gfx_lookup_or_create_shader_program(s_qol_sid0, s_qol_sid1 | SHADER_OPT_QOL_SOLID);
+    struct ShaderProgram* fringe = gfx_lookup_or_create_shader_program(s_qol_sid0, s_qol_sid1 | SHADER_OPT_QOL_FRINGE);
+    /* a create above may have swapped the loaded program: load explicitly */
+    gfx_rapi->unload_shader(rendering_state.shader_program);
+    gfx_rapi->load_shader(solid);
+    gfx_rapi->set_depth_mode(true, true, true, prim, zmode, bias);
+    gfx_rapi->draw_triangles(buf_vbo, buf_vbo_len, buf_vbo_num_tris);
+    gfx_rapi->unload_shader(solid);
+    gfx_rapi->load_shader(fringe);
+    gfx_rapi->set_depth_mode(true, (dm & 2) != 0, true, prim, zmode, bias);
+    gfx_rapi->draw_triangles(buf_vbo, buf_vbo_len, buf_vbo_num_tris);
+    gfx_rapi->unload_shader(fringe);
+    gfx_rapi->load_shader(base);
+    rendering_state.shader_program = base;
+    s_qol_cnt_split++;
+    return true;
+}
+
 static void gfx_flush(void) {
     if (buf_vbo_len > 0) {
+        bool qol_split = false;
         if (s_qol_batch_sort && buf_vbo_num_tris >= 1) {
             gfx_qol_sort_batch();
+            qol_split = true;
         }
         s_qol_batch_sort = false;
         gfx_qol_note_flush();
@@ -557,7 +611,9 @@ static void gfx_flush(void) {
         s_perf_tris += buf_vbo_num_tris;
         s_tick_batches++;
         s_tick_tris += buf_vbo_num_tris;
-        gfx_rapi->draw_triangles(buf_vbo, buf_vbo_len, buf_vbo_num_tris);
+        if (!qol_split || !gfx_qol_draw_split()) {
+            gfx_rapi->draw_triangles(buf_vbo, buf_vbo_len, buf_vbo_num_tris);
+        }
         buf_vbo_len = 0;
         buf_vbo_num_tris = 0;
     }
@@ -1089,15 +1145,24 @@ static std::map<const uint8_t*, std::vector<uint8_t> > s_c_array_tex_norms;
 // extent is the full image size incl. padded rows (ci8 reads up to it).
 static const uint8_t* gfx_tex_normalize_source(const uint8_t* addr, uint32_t extent) {
     if (!gfx_tex_source_is_c_array(addr)) return addr;
-    auto it = s_c_array_tex_norms.find(addr);
-    if (it != s_c_array_tex_norms.end()) return it->second.data();
-
     const uint32_t n = (extent + 3u) & ~3u;
+    /* D1212: the copy is keyed by address only, so it must cover the largest
+     * extent asked for: the fingerprint lookups (D637/D1203) and the D630
+     * opacity test run before the importer with a smaller extent, and a
+     * cached short copy made the importer read past its end. Grown on demand;
+     * every caller uses the pointer before the next call. */
+    auto it = s_c_array_tex_norms.find(addr);
+    if (it != s_c_array_tex_norms.end() && it->second.size() >= n) return it->second.data();
+
     std::vector<uint8_t> buf(n);
     const uint32_t* src = (const uint32_t*)addr;
     uint32_t* dst = (uint32_t*)buf.data();
     for (uint32_t i = 0; i < n / 4; i++)
         dst[i] = PD_BE32(src[i]);
+    if (it != s_c_array_tex_norms.end()) {
+        it->second = std::move(buf);
+        return it->second.data();
+    }
     return s_c_array_tex_norms.emplace(addr, std::move(buf)).first->second.data();
 }
 
@@ -1910,8 +1975,10 @@ static void import_texture(int i, int tile, bool importReplacement) {
         }
         if (h > 0) {
             const uint32_t span = stride * (h - 1) + ((rowbytes + 3) & ~3u);
-            const uint8_t* src = gfx_tex_normalize_source(orig_addr, std::min(span, have));
-            if (texpackCurrentTexNum() >= 0 && !windowed && stride % 8 == 0 && (uint64_t)stride * h <= have)
+            const bool reswap = texpackCurrentTexNum() >= 0 && !windowed && stride % 8 == 0 && (uint64_t)stride * h <= have;
+            /* D1212: the row swap below reads whole rows (stride * h), more than span */
+            const uint8_t* src = gfx_tex_normalize_source(orig_addr, reswap ? stride * h : std::min(span, have));
+            if (reswap)
                 src = gfx_texfp_reswap(src, stride, h, false);   /* see gfx_texfp_reswap */
             uint32_t cimax = 0;
             for (uint32_t y = 0; y < h; y++) {
@@ -2666,6 +2733,8 @@ extern "C" void viGetZRange(float* zrange);
 
 extern "C" u32 videoGetFrameCount(void);   /* port/src/video.c */
 extern "C" int videoIsGamescope(void);   /* port/src/video.c (D957 Q18) */
+extern "C" int gfx_sdl_get_refresh_rate(void);   /* gfx_sdl2.cpp (D1218) */
+extern "C" int portDisplayIsVrr(void);           /* port/src/libultra.c (D1218) */
 extern "C" int videoIsPal(void);         /* port/src/video.c (D957 Q12) */
 extern "C" float portNativeAspect(void);    /* port/src/video.c (D334) */
 extern "C" int current_menu;               /* game front-end state */
@@ -3013,7 +3082,68 @@ static int s_interp_pmemo_n = 0;
 static unsigned s_interp_pmemo_hit = 0, s_interp_pmemo_diff = 0;
 
 static void gfx_interp_matrix_body(float matrix[4][4], bool proj, bool load);
+/* D1217: the first-person gun at 90+ fps. gunfire.c draws each hand's weapon
+ * between gSPPerspNormalize(depth 0..300) and gSPPerspNormalize(viGetPerspNorm())
+ * with its joint matrices in eye space (render_pos before
+ * bondviewTransformManyPosToViewMatrix) under the plain perspective. In-between
+ * passes drew it at the tick-N pose (D578 keeps modelviews exact; it is outside
+ * the D954 window and the D955 snapshot), so sway, walk bob, recoil and the
+ * auto-aim pull stepped at the 60 Hz tick while the world moved per present.
+ * In the gun section a modelview LOAD pairs with last tick's by geometry (the
+ * D578 pairing) and is blended in eye space; the camera needs no rebase since
+ * the gun is camera-relative. Implausible pairs (weapon switch) draw exact.
+ * Section: the first gSPPerspNormalize after SPSEGMENT_BG_DL in a pass opens it
+ * and records its value; a later one with that value reopens it (second hand),
+ * any other value closes it. GE_INTERPGUN_OFF=1 disables. */
+static bool s_gun_world = false, s_gun_sec = false, s_gun_have_pn = false, s_gun_traced = false;
+static uint32_t s_gun_pn = 0;
+static unsigned s_gun_cnt_load = 0, s_gun_cnt_blend = 0;
+static bool interp_gun_off(void) {
+    static int off = -1;
+    if (off < 0) {
+        off = getenv("GE_INTERPGUN_OFF") != nullptr ? 1 : 0;
+    }
+    return off == 1;
+}
+static void gfx_gun_pass_begin(void) {
+    s_gun_world = s_gun_sec = s_gun_have_pn = s_gun_traced = false;
+}
+static void gfx_gun_perspnorm(uint32_t v) {
+    if (!s_gun_world) {
+        return;
+    }
+    if (!s_gun_have_pn) {
+        s_gun_have_pn = true;
+        s_gun_pn = v;
+        s_gun_sec = true;
+    } else {
+        s_gun_sec = v == s_gun_pn;
+    }
+}
+/* D1216 (GE_CAMTRACE): the camera a pass really drew, from its first
+ * perspective projection before the far-clip widening. World forward is
+ * column 3 of view * perspective. */
+static bool s_ct_have;
+static float s_ct_cur[2], s_ct_slot[GFX_INTERP_SLOTS][2];
+static void gfx_ct_note(bool proj, bool load) {
+    if (!proj || !load || s_ct_have || !portCamTraceOn()) return;
+    const float fx = s_interp_note_bl[0][3], fy = s_interp_note_bl[1][3], fz = s_interp_note_bl[2][3];
+    const float h = sqrtf(fx * fx + fz * fz);
+    if (fabsf(fx) < 1e-4f && fabsf(fy) < 1e-4f) return;   /* orthographic, or a camera-less projection (identity view) */
+    s_ct_cur[0] = atan2f(fx, fz) * 57.29578f;
+    s_ct_cur[1] = atan2f(fy, h) * 57.29578f;
+    s_ct_have = true;
+}
+extern "C" void gfx_camtrace_slot(int k, float *yaw, float *pitch) {
+    *yaw = s_ct_slot[k & (GFX_INTERP_SLOTS - 1)][0];
+    *pitch = s_ct_slot[k & (GFX_INTERP_SLOTS - 1)][1];
+}
+static void gfx_interp_matrix_inner(float matrix[4][4], bool proj, bool load);
 static void gfx_interp_matrix(float matrix[4][4], bool proj, bool load) {
+    gfx_interp_matrix_inner(matrix, proj, load);
+    gfx_ct_note(proj, load);
+}
+static void gfx_interp_matrix_inner(float matrix[4][4], bool proj, bool load) {
     if (!proj || !load || s_interp_mode != INTERP_BLEND || !interp_blend_t(s_interp_alpha)) {
         gfx_interp_matrix_body(matrix, proj, load);
         return;
@@ -3094,7 +3224,11 @@ static void gfx_interp_matrix_body(float matrix[4][4], bool proj, bool load) {
         return;
     }
     taken[best] = 1;
-    if (!proj) {
+    const bool gun = !proj && load && s_gun_sec && !interp_gun_off();   /* D1217 */
+    if (gun) {
+        s_gun_cnt_load++;
+    }
+    if (!proj && !gun) {
         /* D578 (Dam tunnel / gap flicker): in-between passes draw modelviews
          * exactly as the game loaded them; only the projection (which carries
          * the camera) is blended. Nearest-transform blending of modelviews
@@ -3138,7 +3272,15 @@ static void gfx_interp_matrix_body(float matrix[4][4], bool proj, bool load) {
             }
         }
     }
-    if (!proj && load) {
+    if (gun) {
+        s_gun_cnt_blend++;
+        if (!s_gun_traced) {   /* D1217: first gun joint of the pass, raw vs drawn (eye space) */
+            s_gun_traced = true;
+            portCamTrace('G', "%.3f %.3f %.3f %.3f %.3f %.3f %.3f", (double)t, (double)raw[3][0], (double)raw[3][1],
+                         (double)raw[3][2], (double)matrix[3][0], (double)matrix[3][1], (double)matrix[3][2]);
+        }
+    }
+    if (!proj && load && !gun) {
         float inv[4][4];
         if (gfx_interp_affine_inverse(raw, inv)) {
             gfx_matrix_mul(s_interp_corr, inv, matrix);
@@ -5341,6 +5483,8 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
      * entry/exit flush, so the whole batch agrees. */
     if (s_qol_room_xlu_depth > 0 && !is_rect && use_alpha_blend && depth_compare && !depth_update) {
         s_qol_batch_sort = true;
+        s_qol_sid0 = comb->shader_id0;   /* D1209 */
+        s_qol_sid1 = comb->shader_id1 | (tm * SHADER_OPT_TEXEL0_CLAMP_S);
     }
     for (int i = 0; i < n_emit_verts; i++) {
         struct LoadedVertex* vi = emit_v[i];
@@ -5918,6 +6062,7 @@ static void gfx_sp_moveword(uint8_t index, uint16_t offset, uintptr_t data) {
                 s_pcam_cnt_gun++;
                 gfx_pcam_disarm();   /* D954: the first-person gun follows */
             }
+            gfx_gun_perspnorm(data);   /* D1217 */
             break;
         case G_MW_SEGMENT: {
             // GE registers segment bases as OS_K0_TO_PHYSICAL(ptr); store the
@@ -5938,6 +6083,9 @@ static void gfx_sp_moveword(uint8_t index, uint16_t offset, uintptr_t data) {
             segmentPointers[(offset >> 2) & 0xff] = v;
             if (((offset >> 2) & 0xff) == 15 && s_interp_mode == INTERP_BLEND) {
                 gfx_pcam_arm();   /* D954: SPSEGMENT_BG_DL = bgLevelRender, the world part begins */
+            }
+            if (((offset >> 2) & 0xff) == 15 && s_interp_mode != INTERP_OFF) {
+                s_gun_world = true;   /* D1217 */
             }
             if (((offset >> 2) & 0xff) == 14) {
                 s_interp_seg14 = (uint32_t)data;
@@ -6644,6 +6792,53 @@ static inline void gfx_hud_scale_rect(int32_t& ulx, int32_t& uly, int32_t& lrx, 
     if (uly < 0) uly = 0;
 }
 
+/* D1216: the sight is a screen-space rectangle placed from game state, so it
+ * moved at the 60 Hz tick inside a 120 Hz picture and, on an in-between
+ * present, sat a half tick ahead of the blended world. Worst where the game
+ * drives it hard: auto-aim pulling it onto a guard. The markers the game adds
+ * around it (gunfire.c) let an in-between pass place it between last tick's
+ * position and this one's. Coordinates are U10.2. A sight that just appeared
+ * or jumped (> 60 canvas px) draws exact. GE_INTERPXHAIR_OFF=1 disables. */
+static bool s_xh_in, s_xh_new_tick, s_xh_have, s_xh_prev_ok, s_xh_drawn;
+static int32_t s_xh_cur[2], s_xh_prev[2];
+static int s_xh_pass_n;
+static void gfx_xh_tick_begin(void) {
+    s_xh_new_tick = true;
+    s_xh_prev_ok = s_xh_drawn && s_xh_have;
+    s_xh_drawn = false;
+}
+static void gfx_xh_rect(int32_t& ulx, int32_t& uly, int32_t& lrx, int32_t& lry) {
+    if (s_xh_pass_n++ != 0) {
+        return;   /* split-screen: the first sight only */
+    }
+    if (s_xh_new_tick) {
+        s_xh_new_tick = false;
+        s_xh_prev[0] = s_xh_cur[0];
+        s_xh_prev[1] = s_xh_cur[1];
+        s_xh_cur[0] = ulx;
+        s_xh_cur[1] = uly;
+        s_xh_have = true;
+    }
+    s_xh_drawn = true;
+    static int off = -1;
+    if (off < 0) {
+        off = getenv("GE_INTERPXHAIR_OFF") != nullptr ? 1 : 0;
+    }
+    int32_t dx = 0, dy = 0;
+    if (!off && s_xh_prev_ok && s_interp_mode == INTERP_BLEND && interp_blend_t(s_interp_alpha)) {
+        const int32_t sx = s_xh_prev[0] - s_xh_cur[0], sy = s_xh_prev[1] - s_xh_cur[1];
+        if (abs(sx) <= 240 && abs(sy) <= 240) {
+            dx = (int32_t)lroundf((float)sx * (1.0f - s_interp_alpha));
+            dy = (int32_t)lroundf((float)sy * (1.0f - s_interp_alpha));
+        }
+    }
+    portCamTrace('X', "%.3f %d %d %d %d", (double)s_interp_alpha, (int)ulx, (int)uly, (int)(ulx + dx), (int)(uly + dy));
+    ulx += dx;
+    lrx += dx;
+    uly += dy;
+    lry += dy;
+}
+
 static void gfx_dp_texture_rectangle(int32_t ulx, int32_t uly, int32_t lrx, int32_t lry, uint8_t tile, int16_t uls,
                                      int16_t ult, int16_t dsdx, int16_t dtdy, bool flip) {
     const float ov = (g_overlay_window_space && s_overlay_scale != 1.0f) ? s_overlay_scale : 1.0f;   /* D510 */
@@ -7043,6 +7238,11 @@ static void gfx_run_dl(Gfx* cmd) {
             case G_NOOP: /* 0xc0. GE's gbi_extension.h also names this slot
                              G_SETTEX (gsSPUseTexture); the game never emits it
                              (finding B1), so treating it as a no-op is safe. */
+                if (cmd->words.w1 == 0x47455848) {   /* D1216: sight rectangle markers */
+                    s_xh_in = true;
+                } else if (cmd->words.w1 == 0x47455845) {
+                    s_xh_in = false;
+                }
                 break;
             case G_MTX: {
                 if (s_interp_mode != INTERP_OFF) {
@@ -7267,6 +7467,9 @@ static void gfx_run_dl(Gfx* cmd) {
                 ++cmd;
                 dsdx = C1(16, 16);
                 dtdy = C1(0, 16);
+                if (s_xh_in) {
+                    gfx_xh_rect(ulx, uly, lrx, lry);   /* D1216 */
+                }
                 gfx_dp_texture_rectangle(ulx, uly, lrx, lry, tile, uls, ult, dsdx, dtdy, opcode == G_TEXRECTFLIP);
                 break;
             }
@@ -7966,6 +8169,7 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n, int ba
     }
     s_interp_turn_max = 0.0f;
     interpPortalPassBegin(commands);   /* D955: select this frame's snapshot before the passes */
+    gfx_xh_tick_begin();               /* D1216 */
     gfx_obj_frame_begin();
     int passes = 0;
     bool record = true;        /* D583: record this pass's raw matrices (the first drawn) */
@@ -7996,6 +8200,10 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n, int ba
         s_interp_unmatched = 0;
         s_interp_clamp_req = 0.0f;
         s_interp_rooms_pass.clear();
+        s_ct_have = false;      /* D1216 */
+        s_xh_in = false;
+        s_xh_pass_n = 0;
+        gfx_gun_pass_begin();   /* D1217 */
         s_pcam_armed = false;   /* D954 (rsp was restored from the snapshot above) */
         s_pcam_applied = false;
         s_sky_state = 0;        /* D955 (sky) */
@@ -8185,11 +8393,13 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n, int ba
             for (int k = 0; k < n; k++) {
                 gfx_opengl_interp_store((base + k) % GFX_INTERP_SLOTS, gfx_current_window_dimensions.width,
                                         gfx_current_window_dimensions.height);
+                memcpy(s_ct_slot[(base + k) % GFX_INTERP_SLOTS], s_ct_cur, sizeof(s_ct_cur));   /* D1216 */
             }
             break;
         }
         const int slot = (base + i) % GFX_INTERP_SLOTS;
         gfx_opengl_interp_store(slot, gfx_current_window_dimensions.width, gfx_current_window_dimensions.height);
+        memcpy(s_ct_slot[slot], s_ct_cur, sizeof(s_ct_cur));   /* D1216 */
     }
     {
         /* D578 diag: one summary line per ~10 s (own clock: the shared stats
@@ -8218,6 +8428,9 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n, int ba
             s_obj_cnt_frames = s_obj_cnt_noprev = s_obj_cnt_origin = s_obj_cnt_inst = s_obj_cnt_grp_blend = 0;
             s_obj_cnt_grp_exact = s_obj_cnt_loads = s_obj_cnt_loads_blend = s_obj_cnt_unkeyed = s_obj_cnt_gate = 0;
             s_obj_cnt_static = 0;
+            sysLogPrintf(LOG_NOTE, "D1217 gun%s: %u joint loads paired, %u blended", interp_gun_off() ? " (OFF)" : "",
+                         s_gun_cnt_load, s_gun_cnt_blend);
+            s_gun_cnt_load = s_gun_cnt_blend = 0;
             sysLogPrintf(LOG_NOTE, "D955 sky: %u passes re-projected", s_sky_cnt_pass);
             s_sky_cnt_pass = 0;
             s_obj_res_sum = s_obj_res_max = s_obj_step_max = 0.0f;
@@ -8233,7 +8446,8 @@ extern "C" int gfx_interp_tick(Gfx* commands, const float* alphas, int n, int ba
     s_interp_record = false;
     s_pcam_armed = false;   /* D954 */
     s_pcam_applied = false;
-    s_sky_state = -1;       /* D955 (sky): outside interpolation, never */
+    gfx_gun_pass_begin();   /* D1217: outside interpolation, never */
+    s_sky_state = -1;      /* D955 (sky): outside interpolation, never */
     gfx_obj_frame_end();    /* D955 */
     s_interp_prev.swap(s_interp_cur);
     s_interp_have_prev = true;
@@ -8296,8 +8510,54 @@ extern "C" void gfx_interp_present(int slot, int vsync) {
     if (s_gamescope < 0) {
         s_gamescope = videoIsGamescope();   /* D957 Q18: one detection, in video.c */
     }
-    if (vsync && !s_gamescope) {
+    /* D1214 probe (inert unless set): skip the per-present glFinish, which blocks
+     * the thread that also draws the next frame whenever the driver is late. */
+    static int s_noPresentFinish = -1;
+    if (s_noPresentFinish < 0) {
+        s_noPresentFinish = getenv("GE_NOPRESENTFINISH") != NULL;
+    }
+    /* D1218: on a fixed-refresh panel in exclusive fullscreen (NVIDIA, 1080p
+     * 120 Hz, <pc2>) the sync waits out the flip AND the next vblank, so a
+     * present costs ~10 ms of an 8.3 ms refresh: every second slot is dropped
+     * and 120 fps runs at 59 presents/s with the in-between frames shown
+     * irregularly (alpha 0.5 or 1.0 by phase). Measured: kit settings 59/s,
+     * same run without the sync 115/s; the maintainer's G-Sync panel pays
+     * ~0.2 ms. The sync stays unless, after a 10 s settle, three 2 s windows
+     * in a row have an eighth of their presents spending over half a refresh in
+     * it (<pc2> also settles at ~18% slow / ~100 presents/s, not only 59);
+     * then it is dropped for the session (logged once). Never on a display
+     * D1188 found to be VRR: the first version fired on the maintainer's
+     * G-Sync panel during the boot logos (mode switch, 144 of 240 slow) and
+     * the session lost the sync the VRR pacing needs (VRR flicker). */
+    static bool s_pf_off = false;
+    static int s_pf_n = 0, s_pf_slow = 0, s_pf_run = 0;
+    static std::chrono::steady_clock::time_point s_pf_t0;
+    static bool s_pf_t0_set = false;
+    if (vsync && !s_gamescope && !s_noPresentFinish && !s_pf_off) {
+        const auto a = std::chrono::steady_clock::now();
         gfx_opengl_interp_sync();
+        const auto b = std::chrono::steady_clock::now();
+        if (!s_pf_t0_set) {
+            s_pf_t0 = a;
+            s_pf_t0_set = true;
+        }
+        if (portDisplayIsVrr() || b - s_pf_t0 < std::chrono::seconds(10)) {
+            s_pf_n = s_pf_slow = s_pf_run = 0;
+        } else {
+            const int us = (int)std::chrono::duration_cast<std::chrono::microseconds>(b - a).count();
+            const int hz = gfx_sdl_get_refresh_rate();
+            const int half = hz > 0 ? 500000 / hz : 8333;
+            s_pf_slow += us > half;
+            if (++s_pf_n >= (hz > 0 ? 2 * hz : 120)) {
+                s_pf_run = s_pf_slow * 8 >= s_pf_n ? s_pf_run + 1 : 0;
+                if (s_pf_run >= 3) {
+                    s_pf_off = true;
+                    sysLogPrintf(LOG_NOTE, "D1218 present sync: 3 windows of %d presents, last %d waited over half a refresh (%d us at %d Hz), fixed-refresh display -> post-swap sync off for this session",
+                                 s_pf_n, s_pf_slow, half, hz);
+                }
+                s_pf_n = s_pf_slow = 0;
+            }
+        }
     }
 }
 

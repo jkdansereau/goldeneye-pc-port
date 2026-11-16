@@ -21,6 +21,7 @@ extern float sqrtf(float);   /* not <math.h>: the game header shadows it (portin
 #include "bondtypes.h"
 #include "game/player.h"
 #include "system.h"
+#include "camtrace.h"   /* D1216 */
 
 extern void currentPlayerSetCameraMode(s32 mode);
 extern void bondviewSetCurrentPlayerPosition(coord3d *pos, coord3d *pos2, coord3d *offset, StandTile *tile, coord3d *stan_walk_start);
@@ -36,6 +37,14 @@ static int s_from, s_frames, s_logged, s_room = -1;
  * camera: with GE_CAMVIEW set, the camera is the placed one. */
 void portCamViewTick(void)
 {
+    if (portCamTraceOn() && g_CurrentPlayer) {   /* D1216 */
+        const struct player *p = g_CurrentPlayer;
+        extern s32 g_ClockTimer;
+        portCamTrace('C', "%.3f %.3f %.3f %.3f %.3f %d %.0f %.0f %.0f %.4f %.4f %.4f %d", (double)p->vv_theta, (double)p->vv_verta,
+                     (double)p->autoaimx, (double)p->autoaimy, (double)p->speedtheta, (int)g_ClockTimer,
+                     p->prop ? (double)p->prop->pos.x : 0.0, p->prop ? (double)p->prop->pos.y : 0.0, p->prop ? (double)p->prop->pos.z : 0.0,
+                     (double)p->crosshair_x_pos, (double)p->crosshair_y_pos, (double)p->gun_azimuth_angle, p->autoaim_target_x != NULL);
+    }
     {   /* D1031: GE_SHOTLIST drives the camera view by view (spotcheck.c) */
         extern int portSpotTick(float eye[3], float at[3], int *room);
         static int s_spot;

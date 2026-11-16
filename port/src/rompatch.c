@@ -499,6 +499,13 @@ static s32 applyXdelta(const u8 *rom, u32 romlen, const u8 *patch, u32 patchlen,
 		return -1;
 	}
 
+	// D1213: a valid header with no windows produces no ROM at all.
+	if (!dst || dstlen == 0) {
+		seterr(err, errlen, "xdelta patch produces an empty ROM");
+		free(dst);
+		return -1;
+	}
+
 	*out = dst;
 	*outlen = dstlen;
 	return ROMPATCH_XDELTA;
@@ -549,12 +556,13 @@ static s32 applyBps(const u8 *rom, u32 romlen, const u8 *patch, u32 patchlen,
 	srclen = bpsVarint(patch, patchlen, &pos, &bad);
 	dstlen = bpsVarint(patch, patchlen, &pos, &bad);
 	metalen = bpsVarint(patch, patchlen, &pos, &bad);
-	pos += metalen;
 
-	if (bad || pos > patchlen) {
+	// D1213: test before adding, so a huge metadata length cannot wrap pos.
+	if (bad || pos > patchlen || metalen > patchlen - pos) {
 		seterr(err, errlen, "BPS header is corrupt");
 		return -1;
 	}
+	pos += metalen;
 
 	if (srclen != romlen) {
 		seterr(err, errlen, "BPS patch expects a source ROM of a different size");
@@ -589,8 +597,12 @@ static s32 applyBps(const u8 *rom, u32 romlen, const u8 *patch, u32 patchlen,
 			break;
 		}
 
+		// D1213: a command varint that ran into the 12-byte footer leaves
+		// pos > end; every `end - pos` / `romlen - outpos` below is unsigned.
+		if (pos > end) { bad = 1; break; }
+
 		if (action == 0) { // SourceRead
-			if (length > romlen - outpos) { bad = 1; break; }
+			if (outpos > romlen || length > romlen - outpos) { bad = 1; break; }
 			memcpy(dst + outpos, rom + outpos, length);
 			outpos += length;
 		} else if (action == 1) { // TargetRead
@@ -601,7 +613,7 @@ static s32 applyBps(const u8 *rom, u32 romlen, const u8 *patch, u32 patchlen,
 		} else {
 			const u32 raw = bpsVarint(patch, patchlen, &pos, &bad);
 			const s32 delta = (s32)(raw >> 1) * ((raw & 1) ? -1 : 1);
-			if (bad) { break; }
+			if (bad || pos > end) { bad = 1; break; }
 			if (action == 2) { // SourceCopy
 				srcpos += delta;
 				if (srcpos > romlen || length > romlen - srcpos) { bad = 1; break; }

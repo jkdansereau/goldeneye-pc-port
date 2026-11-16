@@ -581,7 +581,10 @@ static int rommodSafeRelPath(const struct jval *v, const char *field)
         const char *e = c;
         while (*e && *e != '/' && *e != '\\')
             e++;
-        if (e == c || (e - c == 2 && c[0] == '.' && c[1] == '.')) {
+        /* D1213: Win32 drops trailing dots and spaces, so ".. " or "..."
+         * would resolve to ".."; refuse them as maNameIsSafe does (D1049). */
+        if (e == c || (e - c == 2 && c[0] == '.' && c[1] == '.') ||
+            e[-1] == '.' || e[-1] == ' ') {
             rommodRefuse(field, v, "not a relative path inside the mod");
             return 0;
         }
@@ -2092,8 +2095,15 @@ int rommodLoadExtension(unsigned int base)
      * 16 MiB of it (the mod ROM copy itself is too far away). */
     if (s_texReserve) {
         u32 n = s_texBandSize + 0x20;
-        if (s_texBandOff + n > s_romSize)
+        /* D1213: the same clamp as the pack step, in 64 bits. A textures
+         * section whose band was never loaded keeps the manifest's raw
+         * band_off here, so off >= s_romSize must copy nothing, not wrap. */
+        if (s_texBandOff >= s_romSize)
+            n = 0;
+        else if ((unsigned long long)s_texBandOff + n > s_romSize)
             n = s_romSize - s_texBandOff;
+        if (n > s_texReserve)
+            n = s_texReserve;
         /* D971: `base` and the s_*Base values are N64 cart addresses (the
          * texture-band delta and rommodRedirectCartAddr need cart space);
          * memory is written through portN64ToHost, which is the identity on

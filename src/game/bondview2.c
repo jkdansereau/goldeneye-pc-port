@@ -1092,6 +1092,14 @@ void bondviewSetCameraMode(s32 arg0)
         {
             // pickDeathCameraAngles has returned 0. This happens when no possible angles were found
             // to place the camera at the requested distance or when the three death replays are finished.
+#if defined(PORT)
+            /* D1210: Game.EndlessDeathCam (007 Plus Endless Death Cam, Plus
+             * bondview2.c:1320-1328) -- keep the last camera and let the replay
+             * cycle start again instead of the finite/failure exit; the button
+             * exit (camera_mode == FADESWIRL) still ends it. */
+            extern s32 portEndlessDeathCam;
+            if (!(portEndlessDeathCam && getPlayerCount() == 1 && camera_mode != CAMERAMODE_FADESWIRL))
+#endif
             bossRunTitleStage();
         }
     }
@@ -1158,11 +1166,29 @@ void bondviewAdvanceCameraMode(void)
             }
             else if (mode == CAMERAMODE_DEATH_CAM_MP)
             {
+#if defined(PORT)
+                /* D1210: Game.EndlessDeathCam (Plus bondview2.c:1427-1442) --
+                 * loop the replay. camera_mode 0 is also the one-shot death-music
+                 * gate, so step it once and hold it; FADESWIRL (the button exit)
+                 * is never intercepted. */
+                extern s32 portEndlessDeathCam;
+                if (portEndlessDeathCam && getPlayerCount() == 1 && camera_mode != CAMERAMODE_FADESWIRL)
+                {
+                    if (camera_mode == CAMERAMODE_NONE)
+                    {
+                        camera_mode = CAMERAMODE_INTRO;
+                    }
+                    bondviewSetCameraMode(CAMERAMODE_DEATH_CAM_SP);
+                }
+                else
+#endif
+                {
                 camera_mode++;
 
                 if (camera_mode < CAMERAMODE_SWIRL)
                 {
                     bondviewSetCameraMode(CAMERAMODE_DEATH_CAM_SP);
+                }
                 }
             }
         }
@@ -1571,30 +1597,6 @@ void bondviewFrozenCameraTick(u16 buttons, u16 oldbuttons, struct coord3d *pos, 
         {
             camera_transition_timer += g_GlobalTimerDelta;
 
-#if defined(PORT)
-            /* D629: Game.EndlessDeathCam -- hold the single-player death
-             * camera instead of auto-advancing to the intro when the death
-             * animation ends (bodyModel path) or after 180 ticks (no body).
-             * The button-press exit below is untouched, so the player always
-             * has a way out, and the MP branch is untouched because respawn
-             * depends on it. Default 0 = original. */
-            extern s32 portEndlessDeathCam;
-            if (!portEndlessDeathCam)
-            {
-                if (g_CurrentPlayer->bodyModel != NULL)
-                {
-                    if (modelGetAnimFrame((Model *) g_CurrentPlayer->bodyModel)
-                        >= modelGetAnimEndFrame((Model *) g_CurrentPlayer->bodyModel))
-                    {
-                        g_CameraAfterCinema = CAMERAMODE_INTRO;
-                    }
-                }
-                else if (camera_transition_timer >= 180.0f)
-                {
-                    g_CameraAfterCinema = CAMERAMODE_INTRO;
-                }
-            }
-#else
             if (g_CurrentPlayer->bodyModel != NULL)
             {
                 if (modelGetAnimFrame((Model *) g_CurrentPlayer->bodyModel)
@@ -1607,12 +1609,22 @@ void bondviewFrozenCameraTick(u16 buttons, u16 oldbuttons, struct coord3d *pos, 
             {
                 g_CameraAfterCinema = CAMERAMODE_INTRO;
             }
-#endif
 
+#if defined(PORT)
+            /* D1210: Game.EndlessDeathCam (Plus bondview2.c:1841-1846) -- any
+             * newly pressed button leaves the endless replay at once. */
+            extern s32 portEndlessDeathCam;
+            if ((portEndlessDeathCam && getPlayerCount() == 1 && g_CurrentPlayer->bonddead && (buttons & ~oldbuttons))
+                || ((buttons & ~oldbuttons & (CONT_A | B_BUTTON | Z_TRIG | START_BUTTON))
+                && (g_CurrentPlayer->bonddead)
+                && (g_CurrentPlayer->redbloodfinished)
+                && (g_CurrentPlayer->deathanimfinished)))
+#else
             if ((buttons & ~oldbuttons & (CONT_A | B_BUTTON | Z_TRIG | START_BUTTON))
                 && (g_CurrentPlayer->bonddead)
                 && (g_CurrentPlayer->redbloodfinished)
                 && (g_CurrentPlayer->deathanimfinished))
+#endif
             {
                 g_CameraAfterCinema = CAMERAMODE_INTRO;
                 camera_mode = CAMERAMODE_FADESWIRL;
@@ -1627,10 +1639,20 @@ void bondviewFrozenCameraTick(u16 buttons, u16 oldbuttons, struct coord3d *pos, 
                 g_CameraAfterCinema = CAMERAMODE_INTRO;
             }
 
+#if defined(PORT)
+            /* D1210: Game.EndlessDeathCam -- as above (Plus bondview2.c:1866-1871). */
+            extern s32 portEndlessDeathCam;
+            if ((portEndlessDeathCam && getPlayerCount() == 1 && g_CurrentPlayer->bonddead && (buttons & ~oldbuttons))
+                || ((buttons & ~oldbuttons & (CONT_A | B_BUTTON | Z_TRIG | START_BUTTON))
+                && (g_CurrentPlayer->bonddead)
+                && (g_CurrentPlayer->redbloodfinished)
+                && (g_CurrentPlayer->deathanimfinished)))
+#else
             if ((buttons & ~oldbuttons & (CONT_A | B_BUTTON | Z_TRIG | START_BUTTON))
                 && (g_CurrentPlayer->bonddead)
                 && (g_CurrentPlayer->redbloodfinished)
                 && (g_CurrentPlayer->deathanimfinished))
+#endif
             {
                 camera_mode = CAMERAMODE_FADESWIRL;
             }
@@ -10007,9 +10029,9 @@ void record_damage_kills(f32 damage_amount, f32 vectorx, f32 vectorz, s32 player
 #undef ZERO_7F08991C
 
 #if defined(PORT)
-                /* D629: Game.NoDamageSound -- Bond's grunt when hurt (the
-                 * guards' cry is the counterpart in chraction.c
-                 * play_sound_for_shot_actor). Audio only: the damage state
+                /* D629/D1210: Game.NoDamageSound -- the hit sound effect when
+                 * Bond is hurt (BOND_GET_HIT1_SFX); guards' cries stay, as in
+                 * 007 Plus (MODOPT2_DISABLE_DAMAGE_SFX). Audio only: the damage state
                  * above is already committed, so nothing else changes.
                  * Default 0 = original. */
                 {

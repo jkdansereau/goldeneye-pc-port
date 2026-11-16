@@ -449,8 +449,13 @@ static struct Row rows[] = {
     { .key="Game.NoDamageSound", .label="No damage sound", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },
     { .key="Game.NoBondKnockback", .label="No knockback (Bond)", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },   /* D1207 */
     { .key="Game.NoBondHitstun", .label="No hitstun (Bond)", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },   /* D1208 */
-    { .key="Game.NoKnockback", .label="No knockback (enemies)", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },
-    { .key="Game.NoHitstun", .label="No flinching (enemies)", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },
+    /* D1211 (maintainer 2026-11-01): the enemy toggles are hidden -- port-only, no 007 Plus
+     * counterpart, little use to most players. Self-gated like the XBLA rows (D1161): the
+     * ini key still works, and the row appears only while it is on, so it can be turned off. */
+    { .key="Game.NoKnockback", .label="No knockback (enemies)", .kind=ROW_TOGGLE, .step=1, .names=kOnOff,
+      .shownWhen="Game.NoKnockback", .shownValue=1 },
+    { .key="Game.NoHitstun", .label="No flinching (enemies)", .kind=ROW_TOGGLE, .step=1, .names=kOnOff,
+      .shownWhen="Game.NoHitstun", .shownValue=1 },
     { .key="Game.BodiesStay", .label="Bodies stay", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },
     { .key="Game.EndlessDeathCam", .label="Endless death camera", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },
     { .key="Game.CutContent", .label="MP cut content", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },   /* D979; D1183: + the full roster */
@@ -4358,13 +4363,13 @@ static const struct { const char *key, *help; } kRowHelp[] = {
     { "Video.FovScale", "Sets the vertical view angle in degrees. 60 is the original." },
     { "Game.AIWideView", "Extends guard behavior to any widescreen view." },
     { "Game.NoHitFlash", "Disables the white flash when you take damage." },
-    { "Game.NoDamageSound", "Silences Bond's grunt and the guards' cries when hit." },
+    { "Game.NoDamageSound", "Mutes the sound effect when Bond is hit. Guards still cry out." },
     { "Game.NoKnockback", "Shot enemies drop where they stand instead of being thrown." },
     { "Game.NoBondKnockback", "Bond is not shoved when he is shot or caught in an explosion." },   /* D1207 */
     { "Game.NoBondHitstun", "Bond can keep firing while he is being hit." },   /* D1208 */
     { "Game.NoHitstun", "Enemies keep acting when shot instead of flinching." },
     { "Game.BodiesStay", "Bodies never fade away. May cost performance in long levels." },
-    { "Game.EndlessDeathCam", "The death camera holds until you press a button." },
+    { "Game.EndlessDeathCam", "The death replay loops until you press any button." },
     { "Game.CutContent", "Restores the cut MP maps (Statue Park, Cradle) and the full MP character roster." },   /* D979, D1183 */
     { "Game.QoLExplosionLimit", "Explosions are no longer skipped in heavy firefights. Applies from the next level." },   /* D1201 */
     { "Game.QoLXluSort", "Nearer see-through railings and grates draw over farther ones, fixing the original's overlap order." },   /* D1202 */

@@ -1117,6 +1117,17 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D1206 | **Bodies stay broke on Cradle (D1193 removed every corpse a script polled; now detached from its id instead) and No knockback still threw bodies (now also swaps knockback death anims for unflagged ones)** | **FIXED 2026-10-30**; maintainer re-check owed |
 | D1207 | **`Game.NoBondKnockback`: no shove when Bond is shot or caught in an explosion (the one `bondshotspeed` site in `record_damage_kills`); enemy row relabelled** | **BUILT 2026-10-30**; by-eye owed |
 | D1208 | **007 Plus sanity pass: Plus's knockback/hitstun options are Bond-only; D1207 matches Plus; `Game.NoBondHitstun` added (Plus "Damage Hitstun" was missing); enemy toggles are port-only, relabelled** | **2026-10-30**; by-eye + minor-difference decisions owed |
+| D1209 | **Cradle railings at the maintainer's F11 spot: far truss painted over the near railing cables -- room translucent batches now drawn in two passes under `Game.QoLXluSort` (solid texels write depth, see-through texels blend), so order no longer decides** | **BUILT 2026-11-01**; by-eye owed |
+| D1210 | **007 Plus parity: `Game.NoDamageSound` now mutes only Bond's hit sound effect (guards' cries stay); `Game.EndlessDeathCam` now loops the death replay, exits on any button, and skips the title-screen fallback, as in Plus** | **BUILT 2026-11-01**; by-eye owed |
+| D1211 | **Enemy `Game.NoKnockback` / `Game.NoHitstun` F10 rows hidden (maintainer: not useful to most players); ini keys still work, rows self-gated to show only while on** | **DONE 2026-11-01** |
+| D1212 | **Code review of `fix/v070-playtest` (D1182-D1211): C-array texture copy served short to a larger request (pack-on over-read), CI fingerprint preferred the paletteless file over the exact one, a KMT adapter handle leaked per mode change -- fixed** | **FIXED 2026-11-01**; runtime with a pack owed |
+| D1213 | **v0.7.0-wide review since v0.6.0 (five read-only Sonnet/Haiku lanes, lead-verified): BPS patch and mod texture-band copies could read/write out of bounds from a crafted file, per-frame getenv probes, a racy window-request slot, stale scanline geometry after a same-Hz resolution change, plus hardening -- fixed** | **FIXED 2026-11-01**; no game run (box busy) |
+| D1214 | **Window close during an idle render worker skipped the D632 GL teardown; shader seed 95 -> 106** | **FIXED 2026-11-08** (port-only; window close by-eye in a level) |
+| D1215 | **120 Hz camera feels sluggish / uneven although frames reach the screen evenly (maintainer playtest)** | **OPEN 2026-11-08** (cause unknown; ruled-out list in the entry) |
+| D1216 | 120 Hz sight drawn at the 60 Hz tick; `GE_CAMTRACE` per-poll/tick/present camera trace | FIXED 2026-11-08 (port + one fenced draw hook) |
+| D1217 | 90+ fps first-person gun drawn at the 60 Hz tick pose (sway, bob, recoil, auto-aim pull) | FIXED 2026-11-15 (port only, gfx_pc.cpp) |
+| D1218 | Exclusive fullscreen + VSync on a fixed-refresh 120 Hz panel ran at 59 presents/s (post-swap sync cost a second vblank) | FIXED 2026-11-15 (port only, runtime latch) |
+| D1219 | 120 Hz room-change / REACH exact-present fallbacks at Facility start: measured, no change made | INVESTIGATED 2026-11-15 (attempt reverted) |
 Phase 2 replaced the Phase-1 demo loop with the real `mainproc()` on real OS
 threads, compiled GE's real `src/sched.c`, and brought in PD's fast3d software
 RSP (`port/fast3d/`). The boot path now runs: ROM map → DRAM reserve → video
@@ -30327,8 +30338,10 @@ GLideN64 does, cimax from the texels, the texel CRC on re-swapped rows and the p
 1070 CI lookups, 0 hits; 11 distinct texel CRCs match pack names exactly, but no palette CRC does.** An offline
 brute force over the 54 logged palettes (N64 order vs entry-swapped, big- vs little-endian words, every prefix
 length) matched none, so the *contents* our TLUT holds differ from what the emulator hashed, not the order or the
-length. Candidates for the next pass: the TLUT source the emulator read (`lastLoadOpByTMEM` / the RDRAM at the
-TLUT load address) vs `rdp.palette` at import time (a later TLUT load, the D217 scratch-address reuse); the pack
+length. Candidates for the next pass: the TLUT source the emulator read (GLideN64 `gDP.TexFilterPalette`, filled
+in `gDPLoadTLUT` by a raw `memcpy` from RDRAM at `gDP.textureImage.address` -- no `uls`/`ult` offset, no word swap --
+and indexed `+ (palette << 4)` for CI4, `<< 5` with `txHresAltCRC`; corrected 2026-11-01, an earlier draft named a
+non-existent `lastLoadOpByTMEM`) vs `rdp.palette` at import time (a later TLUT load, the D217 scratch-address reuse); the pack
 dumped from another ROM revision. The CI branch is inert unless a pack has an `fp/` folder and costs a cimax scan
 and two CRCs per CI cache miss there.
 
@@ -30444,3 +30457,197 @@ EndlessDeathCam only holds the camera (Plus also replays the death animation and
 co-op, per-player MP options, mirrored levels, Map Maker. **Not checked:** NoHitFlash body, Plus co-op/third-person
 code. **Verified:** ntsc/pal/jpn syntax; clean build; Bunker 60 s rc 0, `GE_PRESETPROBE: PASS`; kit exe `11b004ce`.
 **Owed:** maintainer by eye (get hit and keep firing with the key on); a decision on the minor differences.
+
+## D1209: Cradle railings at the F11 spot -- room translucent batches drawn in two passes (solid texels write depth) under `Game.QoLXluSort` -- 2026-11-01
+
+**Symptom (maintainer 2026-10-30, F11 bursts `dist/playtest-fix1/ppm/burst_01/02_*`):** with D1202 + D1205 on, at
+the crosshair spot the far truss's posts were drawn over the near railing's cables ("the foreground should overlap
+the background"). **Cause:** both are room secondary-DL triangles (`RM_AA_ZB_XLU_SURF`, no `Z_UPD`), so the result is
+pure draw order. D1205 orders rooms by the distance to the room-bounds centre; a large near room (the catwalk) can
+have a farther centre than a small far one (the truss), and no single per-room key can order every pair (the
+nearest-point variant was measured worse in D1205). **Fix (port only, `port/fast3d/`):** while the option is on, a
+batch that qualifies for the D1202 sort is drawn twice in `gfx_flush`: (1) shader variant `SHADER_OPT_QOL_SOLID`
+(discard combined alpha < 0.95) with the depth write on, (2) `SHADER_OPT_QOL_FRINGE` (discard alpha >= 0.95) in the
+game's own depth mode (no write). The batch's own shader/depth state is restored afterwards. A solid near texel
+now rejects a farther translucent draw whatever the order; genuinely translucent texels (glass, constant shade
+alpha) are pass 2 only, so they still blend as before; only bilinear fringe texels can still be overpainted by a
+farther batch drawn later (thin halo at worst). `GE_QOLXLU_SPLIT=0` keeps D1205 only (A/B). Option off = no change
+(the path is reached only through the D1202 qualifier). **Evidence:** Cradle 1300 frames, rc 0, log
+`D1209 drawn in two passes: 21016` / `18909` per 600 frames (every sorted batch), no shader errors; frames 1000/
+1200/1400 at 640x480 key on vs off show railings, cables and the far truss all intact (no vanished geometry; the
+runs diverge in gameplay so pixel counts are not a measure). Regions ntsc/pal/jpn clean on `gfx_pc.cpp`,
+`gfx_opengl.cpp`, `gfx_cc.cpp`; kit exe `d9449312`. **Owed:** maintainer by eye at the saved crosshair spot.
+
+## D1210: 007 Plus parity for No damage sound and Endless death cam -- 2026-11-01
+
+**Decision (maintainer 2026-11-01, on the D1208 minor differences):** match 007 Plus for both.
+**No damage sound:** Plus `MODOPT2_DISABLE_DAMAGE_SFX` (`options.c:702`, used at Plus `bondview2.c:11356/11361`)
+gates only Bond's hit sound effect (`BOND_GET_HIT1_SFX`; it is an effect, not a voice -- maintainer). The port's
+extra early return in `chraction.c` (the guards' shot cry) is removed; the Bond site is unchanged. F10 tip:
+"Mutes the sound effect when Bond is hit. Guards still cry out."
+**Endless death cam:** the D629 version held the single-player death camera on the last frame (suppressed the
+auto-advance). Replaced by Plus's three gates (single player, `camera_mode != FADESWIRL`), each fenced
+`#ifdef PORT` with the vanilla path byte-identical when the key is 0: (1) the no-angle fallback keeps the last
+camera instead of `bossRunTitleStage()` (Plus `bondview2.c:1320-1328`); (2) `bondviewAdvanceCameraMode` loops
+DEATH_CAM_MP -> DEATH_CAM_SP, stepping `camera_mode` NONE -> INTRO once so the death music (gated on
+`camera_mode == 0`) plays once (Plus 1427-1442); (3) in both death-cam modes any newly pressed button exits at
+once (Plus 1841-1846 / 1866-1871). The D629 hold is reverted to the vanilla auto-advance. Plus tests
+`gamemode != GAMEMODE_MULTI`; the port uses `getPlayerCount() == 1` (the file's own single-player test).
+**Verified:** ntsc/pal/jpn syntax on `bondview2.c`, `chraction.c`, `optionsoverlay.c`; clean build; Bunker 60 s
+rc 0 with both keys on, `GE_PRESETPROBE: PASS`. **Owed:** maintainer by eye -- die with the key on: the replay
+loops, music once, any button leaves; get shot with No damage sound on: no hit effect, guards still cry.
+
+## D1211: enemy knockback / flinching rows hidden from F10 -- 2026-11-01
+
+**Decision (maintainer 2026-11-01):** "you can hide I guess, IMO not very useful for most people" -- the D629 enemy
+toggles have no 007 Plus counterpart (D1208). The `Game.NoKnockback` / `Game.NoHitstun` rows in
+`port/src/optionsoverlay.c` are self-gated (`.shownWhen` = their own key, `.shownValue = 1`), the D1161 XBLA
+pattern: hidden at the default, shown while the ini key is on so it can be switched off. Registration, preset rows
+(0/0), reset rows and tips are unchanged, so the preset/reset selftests see the same tree. The Bond rows (D1207,
+D1208) stay visible. **Verified:** ntsc/pal/jpn syntax, clean build; no game run (box busy; menu-only change, the
+re-issue gates run the settings cycle).
+
+## D1212: code review of the v0.7.0 playtest branch (D1182-D1211) -- three fixes -- 2026-11-01
+
+**Scope:** every code change on `fix/v070-playtest` vs `main @ 2b999e88` (`src/`, `port/`; tools and docs skimmed).
+**Game code (rule 2), all clean:** D1201 pool lengths are set only at stage load and the stage-end cleanup walks the
+same lengths (a mid-stage F10 toggle cannot over-run); D1205 reorders the same room set the vanilla loop draws
+(b_min/b_max span every slot); D1183/D1206 use the vanilla dead clock (`act_init.padding[0]`, same transitions); the
+D1206 renumbered id (30000 + slot) collides with no id range (clones are +10000, the only other cache is D193a
+telemetry); D1207/D1208/D1210 take the original path when their key is 0.
+**Fixed:**
+1. `gfx_tex_normalize_source` (C-array textures, e.g. the font) cached the byte-swapped copy by address with the
+   FIRST caller's extent. The D637/D1203 fingerprint lookups and the D630 opacity test run before the importer with
+   smaller extents, so the importer could read past the cached vector (pack loaded only; older for D630 vs the
+   importer). Now grown when a larger extent is asked for. The CI fingerprint path also asks for `stride * h` when
+   it applies the row swap (which reads whole rows, more than its span).
+2. `texpackFpReplacementPal`: entries sort by (key, pal) and pal 0 (a file named without a palette) sorts first, so
+   the single pass returned the generic file even when the exact (texels, palette) file existed. Exact first, then
+   the generic one.
+3. `gfx_sdl2.cpp` `scanline_open` (D1188) opened a `D3DKMTOpenAdapterFromHdc` handle at every display-mode change and
+   never closed it; the old one is now hidden from the reader, then closed (`D3DKMTCloseAdapter`).
+**Noted, not changed:** `portGameUs` (D1196, `GE_REPLAYSPEED` only) publishes `s_ffSpeed` before its bases without a
+barrier (harmless: bases start equal); `boss.c` SKIPLOG / `GE_INTERPLOG_*` probes are env-gated scaffolding for the
+"remove temporary scaffolding" ROADMAP row. **Verified:** ntsc/pal/jpn syntax on the three files, clean build. No
+game run (box busy). **Owed:** one run with a fingerprint pack loaded (the font path) before the re-issue.
+
+## D1213: v0.7.0-wide code review since v0.6.0 -- parser memory safety, hot-path probes, window-request race -- 2026-11-01
+
+**Scope:** `git diff b4a45ada..HEAD` (v0.6.0 to the playtest tip) over `src/` and `port/`, minus vendored code
+(enet, lzma), the generated `modheaders_gen.c` and `port/src/net/` (`GE_ONLINE` only; no netplay artifact in
+v0.7.0). Five sequential read-only subagent lanes (Haiku: hygiene sweep; Sonnet: file-format parsers, game-code
+fences, the XBLA HD layer, renderer/pacing/input). Every item below was re-read in the tree by the lead before a
+change; subagent claims that did not survive are listed as such.
+**Fixed:**
+1. `rompatch.c` `applyBps`: a TargetRead could push `outpos` past the ROM length, after which a SourceRead's
+   `romlen - outpos` wrapped and `memcpy(dst + outpos, rom + outpos, length)` read up to the 256 MiB output cap
+   past the ROM. A command varint ending inside the 12-byte footer left `pos > end` so `end - pos` wrapped for
+   TargetRead. `pos += metalen` could wrap. All three bounded (`outpos > romlen`, `pos > end` after every varint,
+   `metalen > patchlen - pos`). The patch and source CRCs do not stop a crafted file (both are attacker-known).
+2. `rommod.c` `rommodLoadExtension`: a `textures` section whose band was never loaded (no `band_file`, or
+   `band_off >= rom_size`) still reserved the band and kept the manifest's raw `band_off`, so `s_romSize -
+   s_texBandOff` underflowed and the band `memcpy` read and wrote far out of bounds. Now the same 64-bit clamp as the
+   pack step, `n = 0` when the offset is past the ROM, and never more than `s_texReserve`.
+3. `rompatch.c` `applyXdelta`: a valid header with zero windows returned success with a NULL/0-byte ROM; refused.
+4. `rommod.c` `rommodSafeRelPath`: a component ending in `.` or space (`.. `, `...`) is refused, as
+   `modarchive.c` `maNameIsSafe` already does (D1049) -- Win32 strips them, so `.. ` resolves to `..`.
+5. `xblaarchive.c` `archive7zStreamFolder`: the LZMA/LZMA2 dictionary the archive declares (up to 4 GiB) is capped
+   at 256 MiB before allocation.
+6. `xblamesh.c`: jump records 0x16/0x19 read their target word only when the record holds it (a size-4 record at the
+   stream end over-read); the triangle index buffer is freed on the `grow()` OOM exit.
+7. `libultra.c` `contSnapshotFromKeyboard`: `GE_FORCESTICK` / `GE_D1057PROBE` were `getenv`'d on every controller
+   read (1-2x a frame; the D302 class); cached. `xblalevelgame.c` `probeRooms` likewise (per camera tick).
+8. `video.c` window requests: one volatile slot, and the drain cleared the kind before reading A/B, so a post in
+   between ran the first kind with the second's arguments (e.g. a 1x0 window) and two posts before a drain lost one.
+   Now an 8-entry queue under an `SDL_SpinLock`, drained in order.
+9. `gfx_sdl2.cpp` `gfx_sdl_poll_refresh_rate` (D1188): the exact-rate / scanline query re-ran only on a whole-Hz or
+   display change, so a resolution change at the same Hz kept the old line total and the D1188 lattice read a wrong
+   phase until a refit; now also keyed on the mode's width/height, and `s_refresh_vtotal` is cleared when no
+   display path matches.
+10. `gfx_pc.cpp` `gfx_qol_sort_batch` (D1202): a non-finite w-sum key is treated as 0 (NaN breaks the comparator's
+    strict weak order, UB for `std::stable_sort`).
+**Reviewed clean:** game code since v0.6.0 -- every added line is inside a `PORT`/`GE_ONLINE` fence or a macro whose
+non-PORT arm is the original text; no `#else` arm differs; every gameplay option global is forced off by the
+Original N64 preset (`video.c` `kVideoPresets`), except `Input.GunSwivel`, which is the D642 sign-off and adds 0
+without a mouse. Zip extraction (traversal, caps), xdelta windows, IPS, `pngread.c`, the mod.json parser,
+`modvalidate.c`, the XBLA hooks' off state (return before any allocation or IO), the interpolation seqlock, the
+tick-thread atomics, the present ring bounds, and the D1209 state restore.
+**Subagent claims that did not survive:** the D1205 sorted path "draws slots outside [b_min, b_max]" (b_min/b_max are
+computed over every drawn slot, `bg.c:669-685`); `xblaLevelRouteWanted` "getenv on hot paths" (its callers size
+memory at stage load, not per frame).
+**Deferred (recorded in ROADMAP):** three `GE_ONLINE` co-op hooks run in plain split-screen MP (netplay row; the
+maintainer deferred netplay work); XBLA: `xblachr.c` bodies cached by model-header address with no stage-change reset,
+the 256 MiB arena grows per stage load (sky / picture stand-ins), option values cached until restart; the 7z SDK
+fallback path still allocates a whole folder's unpack size (memory DoS only, the allocation fails cleanly); a black
+present on resize while slots are queued (`gfx_opengl_interp_store`); gyro slots keyed by `id & 7`; `padTabGet`'s
+double buffer.
+**Verified:** ntsc/pal/jpn syntax on every touched file; clean 3-region build. **Owed:** no game run (box busy) --
+one boot + F10 fullscreen/resolution toggles and one mod import fold into the next playtest.
+
+## D1214: window close while the render worker was idle skipped the D632 GL teardown; 11 shaders added to the seed -- FIXED 2026-11-08 (port-only)
+
+**Report (log, maintainer playtest):** `video: exiting (render idle after 2000 ms)` then `video: render not parked; GL
+teardown skipped`, on 8 of about 27 logged window closes in the kit. That path leaves the GL context to the kernel's
+process-exit cleanup, the 0x119 bugcheck path D632 closed. **Cause:** `portRenderWorker` (`port/src/libultra.c`), on a
+quit seen while idle, slept forever without parking, so the context stayed bound and the host's wait for the park timed
+out. Its comment predated D632's follow-up (the host waits for the park itself). **Fix:** the idle branch calls
+`videoRenderParkIdle()` (`port/src/video.c`). **Verified:** real window closes, title screen and in a Facility level:
+`render parked after 0-7 ms`, `GL context and window destroyed`.
+
+**Shader seed (the D1190 class again):** `shaders 4 (91728 us)` on Surface 2's first frame, 2-shader compiles of 15-38 ms
+on later levels. `port/fast3d/shader_seed.inc` gained the 11 pairs in the union of the local v2 `ge007.shaders` lists
+that were missing from it (95 -> 106); prewarm stays ~17 ms. A combiner no playtest has reached can still hitch once.
+
+**Probe:** `GE_NOPRESENTFINISH=1` skips the per-present `glFinish` in `gfx_interp_present` (inert unless set; no
+completed A/B, see D1215). **Verified:** ntsc/pal/jpn syntax on every touched file; NTSC build.
+
+## D1215: 120 Hz camera feels sluggish and uneven though frames reach the screen evenly -- OPEN 2026-11-08 (cause unknown)
+
+**Report (maintainer, 3840x2160@120 G-Sync, exclusive, kit `dist/playtest-fix1`, Facility):** "frame timing still feels
+very inconsistent and like its slowing down randomly"; camera sluggish; "smooth in the vents ... slows down when you
+step out of the bathrooms"; the monitor appears to follow drops without tearing; other games are fine on this machine.
+Later: not only aiming; suspected interpolation / game timing. Maintainer expects a timing cause, with auto-aim as a symptom.
+
+**Measured:** game work ~1 ms avg, ~2.4 ms max per frame. DxgKrnl ETW, 29.5 s of play while the maintainer reports it
+feeling bad: 3536 on-screen flips, avg 8.34 ms, max 16.6 ms, 2 gaps over 12 ms, so **delivery was even in that window**.
+Separately, `D583 SLOW` lines show swap blocks of 15-30 ms in clusters and 100-190 ms next to focus changes, each followed
+by double ticks (`dS` 33 ms), and some `dS` 33-67 ms frames with no stall around them (unexplained; D475 boss.c gate is a
+candidate, `GE_SKIPLOG`). A logged window cannot be tied to a map position.
+
+**Ruled out by test (no felt change):** GPU P-states (NVCP max performance held P0 / 14001 MHz for 150 s; the earlier
+timing match with clock changes was coincidence); exact-frame fallbacks off (`GE_INTERPROOM_OFF`, `GE_INTERPREACH_OFF`,
+`GE_INTERPFALLBACK_OFF`, `GE_INTERP_FAST_TURN=1000`, `GE_INTERPFALLBACK_HARD=1000`); `Input.MouseDtDecouple=0`; latency-free
+presents as default (`GE_INTERP_EXTRAP`, confirmed active in the log; reverted). **Partial:** auto-aim off "feels better"
+and Centred aim feels better, overall sluggishness remains. **Not completed:** `GE_NOPRESENTFINISH` A/B (one blinded run,
+no comparison). **Not tried:** `Input.MouseRawInput=1` (kit has 0), 60 fps cap, frame interpolation off.
+
+**Next:** measure, do not tune: per tick and per present, mouse input vs applied camera yaw/pitch vs the projection
+actually drawn, including the game's own per-frame timing (`g_ClockTimer` class) in the bad area.
+
+## D1216: 120 Hz sight drawn at the 60 Hz tick (blended now); GE_CAMTRACE per-poll/tick/present camera trace (D1215 follow-up, 2026-11-08, port + one fenced draw hook)
+
+**Trace:** `GE_CAMTRACE=<file>` (`port/src/camtrace.c`, inert unset; `tools_pc/camtrace_report.py`) logs mouse polls, retraces, built frames, the game camera, interp ticks and the yaw drawn at each present. **Measured (Bunker 1, `GE_INPUTSCRIPT_MOUSERATE=1` constant turn, 14 s, exclusive 4K 120 Hz):** game yaw step 0.400 deg/tick (sd 0.0002); `g_ClockTimer` 1 on every frame, no retrace gated; alphas 0.5/1.0; present gaps 8.33 ms, cv 1.6%; drawn yaw 0.200 deg/present, about +-3% in ordinary stretches. So timing and camera interpolation are even in that scene. **Small real defect, not fixed:** within about 1 deg of each 90-degree heading the drawn yaw moves in 0.32-deg quanta (0, 0.64, 0). Poll/tick spacing is 15.1-18.0 ms (p1-p99) around 16.67.
+**Not measured:** a guard target lock (scripts could not bring Bond next to a guard; Facility grate not broken); real mouse deltas (one 2.5 s injected window only; injection stopped at the maintainer's request and goes to <pc2> only); `MouseRawInput=1`; frame interpolation off / 60 fps cap.
+**Code-verified:** auto-aim writes `autoaimx/y`, which feed only the crosshair and gun (`bondview2.c` ~6307-6339, `sub_GAME_7F067F58`), never `vv_theta`. The sight is a `G_TEXRECT` at `crosshair_angle`, set once per tick, and texture rectangles were not interpolated; the kit has `CrosshairPersistent = 1`, so it shows in hipfire. Consistent with the report (vents fine, worse near guards, better with auto-aim off or Centred aim), **but not proven to be the D1215 cause.** The first-person gun is not in the D955 snapshot (`interpportal.c` adds chrs/props), so it is also expected to step at the tick; its drawn motion was not measured and it is not changed here.
+**Fix:** the game brackets the sight with two `gDPNoOpTag` markers (`gunfire.c`, `#ifdef PORT`, draw-only, standing Rule-2 grant; G_NOOP has no effect on anything else); on an in-between pass `gfx_xh_rect` (`gfx_pc.cpp`) places the rectangle between last tick's position and this one's. A sight that just appeared or moved over 60 canvas px draws exact; split-screen blends only the first sight. `GE_INTERPXHAIR_OFF=1` disables. 60 fps has no in-between passes.
+**Verified:** scripted turn reversals: 970 blended passes, sight steps of up to 10 quarter-px, in-between positions at the midpoint (594 -> 596 draws 595); ntsc/pal/jpn `syntax_regions.py` pass; NTSC build. Run with `GE_RSEED` pinned, rc 0. **Owed:** whether this changes the feel near guards (maintainer); gun tick-step measurement and blend if it does not.
+
+## D1217: 90+ fps first-person gun drawn at the 60 Hz tick pose -- FIXED 2026-11-15 (port only, gfx_pc.cpp; D1215 follow-up)
+
+**Cause:** `gunfire.c` draws each hand's weapon between `gSPPerspNormalize(depth 0..300)` and `gSPPerspNormalize(viGetPerspNorm())`, joint matrices in eye space (`render_pos` before `bondviewTransformManyPosToViewMatrix`) under the plain perspective. In-between passes keep modelviews exact (D578), the gun is outside the D954 window (it disarms at that PerspNormalize) and outside the D955 snapshot, so sway, walk bob, recoil, the D642 mouse swivel and the auto-aim pull (`sub_GAME_7F067F58`, `autoaimx/y`) stepped every second present while the world moved every present.
+**Fix:** in the gun section (opened by the first PerspNormalize after `SPSEGMENT_BG_DL` in a pass, reopened by a later one with the same value, closed by any other value) a modelview LOAD pairs with last tick's by geometry (the D578 pairing) and is row-blended in eye space with the usual length rescale; implausible pairs (weapon switch) draw exact; gun loads never feed the camera correction `s_interp_corr`. `GE_INTERPGUN_OFF=1` disables; summary line `D1217 gun:` every ~10 s; `GE_CAMTRACE` `G` lines (alpha, raw xyz, drawn xyz of the pass's first gun joint).
+**Measured (<pc2>, 1080p 120 Hz, Facility, scripted walk + turn):** every gun load paired and blended (16188/16188 per window). Root joint on screen while walking: tick pose = 0 px on 417 of 833 presents and up to 7.9 px on the others; blended = 0.6 px p50 / 0.9 p90, 7 zero steps; every blended pose lies on the prev-to-cur segment (no ghost pairing). At 4K the stepping doubles. With no auto-aim target the sight and gun barely move on screen during a turn; they travel when auto-aim pulls them onto a guard, which matches the D1215 pattern (vents fine, near guards worse, auto-aim off / Centred better). Together with D1216 (sight) both layers are now blended. 3-region syntax pass, NTSC build.
+
+## D1218: exclusive fullscreen + VSync on a fixed-refresh 120 Hz panel ran at 59 presents/s -- FIXED 2026-11-15 (port only, gfx_pc.cpp `gfx_interp_present`)
+
+**Measured (<pc2>: GTX 1080 Ti, driver 581.57, 1920x1080 panel set to 120 Hz, kit `dist/playtest-fix1` ini, Facility):** presents/s and dropped slots per 10 s: windowed VSync 0 = 117 / 9; exclusive VSync 0 = 118 / 11; borderless VSync 1 = 113 / 70; **exclusive VSync 1 (kit) = 59 / ~575**; exclusive VSync 1 with `GE_NOPRESENTFINISH=1` = 115 / 34. Panel read 120 Hz (WMI) during every run. Present cost (`D578 cadence` present avg): ~10.3 ms in the bad case, 0.16 ms without the post-swap `glFinish`; the maintainer's G-Sync 4K kit logs pay 0.22 ms p50 over 483 windows (116-120 presents/s). So on a fixed-refresh panel in exclusive flip mode the post-swap sync waits out the flip and the next vblank: every second slot dropped, in-between frames shown at alpha 0.5 or 1.0 by phase (drawn yaw per present cv 54% vs 27% for the game's own per-tick yaw under a real-mouse turn). Onset is not immediate (about 80/s in the first 10 s, then 59).
+**Fix:** the sync stays (the VRR fix relies on it) but is timed; if a third of the presents in a 2 s window spend over half a refresh in it, it is dropped for the session with one `D1218 present sync:` NOTE. Kit-settings rerun: 60/s at seconds 8-11, latch at ~12 s, then 107-120/s to the quit. Not the maintainer's D1215 cause (their logs show no drops); it would hit players on fixed-refresh high-Hz panels in exclusive fullscreen.
+**Correction (same day, maintainer playtest):** the first latch (a third of one 2 s window) fired on the maintainer's G-Sync panel during the boot logos (mode switch: 144 of 240 slow) and the session ran without the sync the VRR pacing needs; the maintainer saw VRR flicker, black checkerboard flicker on the intro logo and file select, and haze. Now: never on a display D1188 finds VRR (`portDisplayIsVrr`, libultra.c), nothing in the first 10 s, and only after three 2 s windows in a row with an eighth of the presents over half a refresh (<pc2> also settles in a partial state, ~18% slow / ~100 presents/s, not only the 59/s collapse). <pc2> rerun: no latch through boot, latch at ~17 s, then 113-120 presents/s. The checkerboard flicker is attributed to the missing sync, pending the maintainer's re-check.
+**Maintainer re-check (kit `4bc97fc5`, G-Sync 4K120, Facility):** "seems alright"; log: no D1218 latch, VRR detected, 26 dropped presents over 7 windows.
+**Harness note:** the test box's logged-on session must be attached to the console (`tscon 1 /dest:console`) for a real display mode; the panel was switched to 120 Hz there with `ChangeDisplaySettings` from an `/IT` task. OS mouse injection works there with a 40-byte x64 `INPUT` struct (a 48-byte one fails with error 87 and injects nothing).
+
+## D1219: 120 Hz exact-present fallbacks on room changes (Facility start) -- INVESTIGATED 2026-11-15, no change
+
+**Maintainer log (kit `4bc97fc5`, G-Sync, LLM workload on the same GPU):** 80 s of Facility at 117-120 presents/s; one GPU/driver stall at frame 3547 (swaps 22.8 / 18.5 ms, game work < 1.5 ms, one double tick); level-load hitch in the first 10 s (4 dropped, 2 gaps > 20 ms); `D578 ROOMCHANGE` and `REACH` each hit their 12-line log cap, 4 fast-turn `FALLBACK` frames; "motion hold exact" 3/6/26/14/11/1/0/0 per 10 s window. Each event shows one tick on both presents (a 60 Hz step).
+**Tried:** run the portal replay on every world-part blend pass (`interpPortalEnsureReplay`), on the theory that ROOMCHANGE fired on passes no room scissor had asked to replay. **Result:** no effect -- Dam A/B on <pc2> (same scripted walk) 3 ROOMCHANGE either way. Code reading: a pass reports no replay when its camera equals the exact one (`s_cam.exact`: standing still or nearly), so those exact presents look the same and only moving objects step for that frame. Reverted.
+**Route on <pc2>:** Facility vent -> grate shot from the vent (`MDY20`, `ZHOLD` 400 reads, `MDY-20`) -> drop -> bathroom walk with `CUPHOLD` (`SUP` does not walk under the kit's control style): 1 ROOMCHANGE, 2 REACH, 2 exact presents in ~90 s. The maintainer's route (out past the guards) was not reproduced. Verdict 2026-11-15: "fairly well" under an extended stress test with a GPU workload; residual fallbacks are a few frames a minute.

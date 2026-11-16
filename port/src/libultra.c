@@ -22,6 +22,7 @@
 /* NOTE: no <sched.h> here — angle-bracket form would resolve to the game's
  * src/sched.h (it is on the include path), not MinGW's. osYieldThread uses a
  * short sleep instead of sched_yield(). */
+#include "camtrace.h"   /* D1216 */
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
@@ -216,6 +217,7 @@ u32 osGetCount(void)
  * not advance with wall time). */
 void portPaceFrameTicks(u32 since, s32 frames)
 {
+    portCamTrace('F', "%d %u", (int)frames, (unsigned)(osGetCount() - since));   /* D1216 */
     if (g_determEnabled || frames <= 0) {
         return;
     }
@@ -1433,7 +1435,10 @@ static void contSnapshotFromKeyboard(void)
      * ORIGINAL D1057 probe harness (analog stick only) for the baseline
      * proof; any other value picks the channel by the seat's live style. */
     {
-        const char *fs = getenv("GE_FORCESTICK");
+        /* D1213: looked up once -- this runs on every controller read (D302 class). */
+        static int fsInit = 0;
+        static const char *fs = NULL;
+        if (!fsInit) { fs = getenv("GE_FORCESTICK"); fsInit = 1; }
         struct player *p0 = g_playerPointers[0];
         if (fs && p0 && p0->prop) {
             int stickOnly = (fs[0] == 's');   /* GE_FORCESTICK=stick: the original stick-only probe harness */
@@ -1461,7 +1466,9 @@ static void contSnapshotFromKeyboard(void)
     {
         static int d1057ProbeFrames = 0;
         struct player *p0 = g_playerPointers[0];
-        if (getenv("GE_D1057PROBE") && p0 && p0->prop) {
+        static int d1057Probe = -1;   /* D1213: cached, see GE_FORCESTICK above */
+        if (d1057Probe < 0) d1057Probe = getenv("GE_D1057PROBE") != NULL;
+        if (d1057Probe && p0 && p0->prop) {
             if (++d1057ProbeFrames % 30 == 1) {
                 /* D1057 step 3: headpos is the low-pass-filtered animated
                  * head delta in model space (bheadUpdatePos, bondhead.c) and
@@ -2071,6 +2078,7 @@ static unsigned s_latMissN;         /* presents that missed their refresh */
 static unsigned s_latJumps, s_latSamples;
 static int64_t s_latLastT;          /* time of the previous sample */
 static int s_latVrrEvid, s_latVrr;  /* phase restarts after a pause; VRR mode */
+int portDisplayIsVrr(void) { return s_latVrr; }   /* D1218: gfx_interp_present never drops its sync on VRR */
 static int s_latSkipNext;           /* the last present missed its refresh: drop the next one */
 
 static double portLatticeWrap(double x, double P)   /* to [-P/2, P/2) */
@@ -2430,6 +2438,11 @@ static void portRenderGfxTaskInterp(Gfx *dl, uint64_t viUs, int hz)
         sysLogPrintf(LOG_NOTE, "IPLOG tick S=%lld dS=%lld delay=%lld n=%d:%s", (long long)S,
                      (long long)(S - s_ipPrevS), (long long)(A - S), n, b);
     }
+    if (portCamTraceOn()) {   /* D1216 */
+        char ctb[120]; int cto = 0;
+        for (int i = 0; i < n && cto < (int)sizeof(ctb) - 16; i++) cto += snprintf(ctb + cto, sizeof(ctb) - cto, " %.3f", alphas[i]);
+        portCamTrace('I', "%lld %lld %lld %d%s", (long long)S, (long long)(S - s_ipPrevS), (long long)(A - S), n, ctb);
+    }
     videoStartFrame();
     videoSyncSplitScreen();
     const uint64_t t0 = sysGetMicroseconds();
@@ -2619,6 +2632,12 @@ static void portInterpPresentNext(void)
     }
     videoInterpPresent(k);
     const int64_t r = (int64_t)sysGetMicroseconds();
+    if (portCamTraceOn()) {   /* D1216 */
+        float ctYaw = 0.0f, ctPitch = 0.0f;
+        extern void gfx_camtrace_slot(int k, float *yaw, float *pitch);
+        gfx_camtrace_slot(k, &ctYaw, &ctPitch);
+        portCamTrace('D', "%d %lld %lld %.0f %.3f %.3f %d", k, (long long)(t0 - due), (long long)(r - t0), s_ipSim[k], ctYaw, ctPitch, (int)s_ipWhy[k]);
+    }
     if (portInterpLog())
         sysLogPrintf(LOG_NOTE, "IPLOG present k=%d at=%lld late=%lld swap=%lld sim=%.0f", k, (long long)t0,
                      (long long)(t0 - due), (long long)(r - t0), s_ipSim[k]);
@@ -2724,14 +2743,13 @@ static void *portRenderWorker(void *arg)
         int presentDue = 0;
         pthread_mutex_lock(&s_rwLock);
         while (s_rwTask == NULL) {
-            /* Quit while idle: stop taking frames and never touch GL again.
-             * The host only waits for the renderer while it is inside a frame
-             * (video.c videoHostExitIfRequested), so an idle worker is already
-             * a safe exit point; a frame that is running parks itself at its
-             * boundary as before (D344). */
+            /* Quit while idle: park here, as a running frame does at its
+             * boundary (D344). The host waits for the park so it can delete
+             * the GL context this thread holds (D632); just sleeping left it
+             * bound, the wait timed out and the teardown was skipped (D1214). */
             if (videoQuitRequested()) {
                 pthread_mutex_unlock(&s_rwLock);
-                for (;;) sysSleep(100000);
+                videoRenderParkIdle();
             }
             /* D578: sleep until the next stored present is due, or a frame. */
             int64_t waitUs = 100 * 1000;

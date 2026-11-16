@@ -6695,11 +6695,13 @@ void gunDrawSight(s32 *gdl) {
         halfedxy[1] = halfedxy[1] * g_GunSightAspectRatio;
 #endif
 #ifdef PORT
+        gDPNoOpTag(sp54++, 0x47455848);   /* D1216: the sight's rectangle follows (gfx_pc.cpp blends it between ticks) */
         Gfx *envCommand = sp54;
         display_image_at_position(&sp54, &xypos, &halfedxy, 0x20, 0x20, 0, 0, 1, crosshair_r, crosshair_g, crosshair_b, 0x6E, (sightimage->level > 0), 0);
         /* D379: only recoloured reticles use the texture-alpha silhouette.
          * Original (the default) keeps the N64 G_CC_FADEA commands. */
         portCrosshairApplyTintCombine(envCommand);
+        gDPNoOpTag(sp54++, 0x47455845);   /* D1216: end of the sight */
 #else
         display_image_at_position(&sp54, &xypos, &halfedxy, 0x20, 0x20, 0, 0, 1, 0xFF, 0xFF, 0xFF, 0x6E, (crosshairimage->level > 0), 0);
 #endif

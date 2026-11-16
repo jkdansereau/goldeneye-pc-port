@@ -703,6 +703,17 @@ D1205,FIXED,"Cradle check: railings misorder is across rooms (QoLXluSort now als
 D1206,FIXED,Bodies stay broke on Cradle (D1193 removed every corpse a script polled; now detached from its id instead) and No knockback still threw bodies (now also swaps…,FIXED 2026-10-30; maintainer re-check owed
 D1207,OPEN,Game.NoBondKnockback:,BUILT 2026-10-30; by-eye owed
 D1208,OPEN,007 Plus sanity pass:,2026-10-30; by-eye + minor-difference decisions owed
+D1209,OPEN,Cradle railings at the maintainer's F11 spot:,BUILT 2026-11-01; by-eye owed
+D1210,OPEN,"007 Plus parity: Game.NoDamageSound now mutes only Bond's hit sound effect (guards' cries stay); Game.EndlessDeathCam now loops the death replay, exits on any…",BUILT 2026-11-01; by-eye owed
+D1211,?,Enemy Game.NoKnockback / Game.NoHitstun F10 rows hidden (maintainer:,DONE 2026-11-01
+D1212,FIXED,Code review of fix/v070-playtest (D1182-D1211):,FIXED 2026-11-01; runtime with a pack owed
+D1213,FIXED,"v0.7.0-wide review since v0.6.0 (five read-only Sonnet/Haiku lanes, lead-verified):",FIXED 2026-11-01; no game run (box busy)
+D1214,FIXED,Window close during an idle render worker skipped the D632 GL teardown; shader seed 95 -> 106,FIXED 2026-11-08 (port-only; window close by-eye in a level)
+D1215,OPEN,120 Hz camera feels sluggish / uneven although frames reach the screen evenly (maintainer playtest),OPEN 2026-11-08 (cause unknown; ruled-out list in the entry)
+D1216,FIXED,120 Hz sight drawn at the 60 Hz tick; GE_CAMTRACE per-poll/tick/present camera trace,FIXED 2026-11-08 (port + one fenced draw hook)
+D1217,FIXED,"90+ fps first-person gun drawn at the 60 Hz tick pose (sway, bob, recoil, auto-aim pull)","FIXED 2026-11-15 (port only, gfx_pc.cpp)"
+D1218,FIXED,Exclusive fullscreen + VSync on a fixed-refresh 120 Hz panel ran at 59 presents/s (post-swap sync cost a second vblank),"FIXED 2026-11-15 (port only, runtime latch)"
+D1219,?,120 Hz room-change / REACH exact-present fallbacks at Facility start:,INVESTIGATED 2026-11-15 (attempt reverted)
 D607,OPEN,Address model unified into one header:,DONE 2026-10-07 (macos branch; Windows identity gate:
 D608,FIXED,D34 ANIM_DATA_x re-basing guard in assets/animationtable_data.h was __x86_64__-only:,"FIXED 2026-10-07 (macos branch; mechanical guard widening, arm64 link clean)"
 D609,FIXED,macOS arm64 SIGKILL at exec:,"FIXED 2026-10-07 (macos branch; probe-confirmed; arm64 keeps the 4 GiB pagezero, floor 11.0)"
