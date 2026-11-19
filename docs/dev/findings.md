@@ -1150,6 +1150,7 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D1240 | Three gate-harness defects found while gating `fix/deck-pacing-spin`: `bundle-win.sh` could ship region siblings stamped from a *different* build (a `dab5605e` pal/jpn pair inside an `a47ce708`-named bundle — only the identity tier caught it); `artifact_gates.sh` resolved an absolute `--build-dir` against `$ROOT`, so the leak tier's ninja layer reported `skipped` forever on a box that had the log; `levelbench.sh` ran its body as a function, so the caller's `ENV=VAL` tail was dropped and an 8-run async-vs-sync A/B measured the same config twice | FIXED 2026-11-27 (tooling: `tools_pc/bundle-win.sh`, `tools_pc/artifact_gates.sh`, `tools_pc/levelbench.sh`; no `src/`/`port/` change) |
 | D1241 | Nine `docs/ROADMAP.md` delimiter rows were written with an empty last cell: GFM needs hyphens in every delimiter cell, so goldmark (Forgejo) and cmark-gfm (GitHub) refused those nine tables and rendered them as literal pipes for 34 days - including the player-facing Known-issues table that the README, the landing page, the release notes and every shipped bundle README link to. Measured on the live page (4 `<table>` elements in a 13-table document), fixed, and guarded by a new `tools_pc/check_md_tables.py` wired into CI - FIXED 2026-11-28 (docs + tooling only, no `src/`/`port/` change) |Phase 2 replaced the Phase-1 demo loop with the real `mainproc()` on real OS
 | D1242 | Guide/front-page media pass: four GIFs were displayed above their native pixel size (520->560, 448->560, 416->560, 560->640) and the README hero at 64 % of the page (~1.5x upscale), the site CSS stretched the same 416 px clip to 608 px, and modding.md had carried 21 MB of GIF footage of which two clips repeated what the hero already shows; rebuilt from the source frames at a uniform 560 px guide column and 480 px hero, 13.4 MB of duplicated showcase GIFs removed, 12 MB/page animated-media budget added with `tools_pc/check_docs_media.py` - FIXED 2026-11-28 (docs + media + tooling only, no `src/`/`port/` change) |threads, compiled GE's real `src/sched.c`, and brought in PD's fast3d software
+| D1243 | **Jungle: the crashed plane's left wing disappeared when facing it (the full-screen room list stopped after its first entry)** — full `## D1243` entry at file tail | FIXED 2026-11-20 (`bg.c`, `#ifdef PORT`, layout only; checked by eye on a fork build) |
 RSP (`port/fast3d/`). The boot path now runs: ROM map → DRAM reserve → video
 init → mainThread (real pthread) → bossEntry → bossInitMainthreadData through
 mempool init, VI init, rspInit, joyInit + controller-init timers, stanInit,
@@ -31679,3 +31680,23 @@ a 20 MB page.
 looks correct while the published page is soft, oversized or missing whole blocks. For anything a player
 reads, measure the render (fetch the page, count the structures) or measure the asset (file bytes and pixel
 size against the attribute) — the doc's own source proves neither.
+
+## D1243: Jungle: the crashed plane's left wing disappeared when facing it — FIXED 2026-11-20
+
+**Symptom.** At the start of Jungle, facing the crashed plane, the left wing is
+cut by a straight vertical line and disappears. The N64 (ares, same view) draws
+the whole plane.
+
+**Cause.** `sub_GAME_7F0B37EC` (`bg.c`) walks `specialportalarray`, the table of
+portals that get `PORTALFLAG_SPECIAL` (drawn full screen through that portal),
+and stops at `&g_BgCurrentRoom`, the variable the N64 linker put right after the
+table, comparing the pointers as `u32`. On PC the variable is somewhere else (and
+`u32` cuts a 64-bit pointer), so the walk stopped after the first entry (level
+0x03, Control). Jungle is the second entry (level 0x11, portals 0x00-0x3A): never
+read, so no Jungle portal was marked and every Jungle room was cut to its portal's
+screen box. Only these two levels have an entry, so only Jungle changed.
+
+**Fix.** `#ifdef PORT`: stop at the table's own end (`sizeof(specialportalarray)`)
+and compare full-width pointers. Layout only, no logic change (porting-notes D5).
+**Verified:** checked by eye in Jungle on a fork build (the plane stays whole);
+`bg.c` compiles with MinGW on this base. Not built or run in full on this base yet.
