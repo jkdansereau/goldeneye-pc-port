@@ -1150,6 +1150,7 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D1240 | Three gate-harness defects found while gating `fix/deck-pacing-spin`: `bundle-win.sh` could ship region siblings stamped from a *different* build (a `dab5605e` pal/jpn pair inside an `a47ce708`-named bundle — only the identity tier caught it); `artifact_gates.sh` resolved an absolute `--build-dir` against `$ROOT`, so the leak tier's ninja layer reported `skipped` forever on a box that had the log; `levelbench.sh` ran its body as a function, so the caller's `ENV=VAL` tail was dropped and an 8-run async-vs-sync A/B measured the same config twice | FIXED 2026-11-27 (tooling: `tools_pc/bundle-win.sh`, `tools_pc/artifact_gates.sh`, `tools_pc/levelbench.sh`; no `src/`/`port/` change) |
 | D1241 | Nine `docs/ROADMAP.md` delimiter rows were written with an empty last cell: GFM needs hyphens in every delimiter cell, so goldmark (Forgejo) and cmark-gfm (GitHub) refused those nine tables and rendered them as literal pipes for 34 days - including the player-facing Known-issues table that the README, the landing page, the release notes and every shipped bundle README link to. Measured on the live page (4 `<table>` elements in a 13-table document), fixed, and guarded by a new `tools_pc/check_md_tables.py` wired into CI - FIXED 2026-11-28 (docs + tooling only, no `src/`/`port/` change) |Phase 2 replaced the Phase-1 demo loop with the real `mainproc()` on real OS
 | D1242 | Guide/front-page media pass: four GIFs were displayed above their native pixel size (520->560, 448->560, 416->560, 560->640) and the README hero at 64 % of the page (~1.5x upscale), the site CSS stretched the same 416 px clip to 608 px, and modding.md had carried 21 MB of GIF footage of which two clips repeated what the hero already shows; rebuilt from the source frames at a uniform 560 px guide column and 480 px hero, 13.4 MB of duplicated showcase GIFs removed, 12 MB/page animated-media budget added with `tools_pc/check_docs_media.py` - FIXED 2026-11-28 (docs + media + tooling only, no `src/`/`port/` change) |threads, compiled GE's real `src/sched.c`, and brought in PD's fast3d software
+| D1244 | **Exploded crates turned blue and see-through in their lower half (fast3d blended `CVG_X_ALPHA` draws without `FORCE_BL`)** — full `## D1244` entry at file tail | FIXED 2026-11-21 (port only, `gfx_pc.cpp`; checked by eye on a fork build) |
 RSP (`port/fast3d/`). The boot path now runs: ROM map → DRAM reserve → video
 init → mainThread (real pthread) → bossEntry → bossInitMainthreadData through
 mempool init, VI init, rspInit, joyInit + controller-init timers, stanInit,
@@ -31679,3 +31680,35 @@ a 20 MB page.
 looks correct while the published page is soft, oversized or missing whole blocks. For anything a player
 reads, measure the render (fetch the page, count the structures) or measure the asset (file bytes and pixel
 size against the attribute) — the doc's own source proves neither.
+
+## D1244: Exploded crates turned blue and see-through in their lower half — FIXED 2026-11-21
+
+**Symptom.** A crate hit by an explosion turns dark (expected) but its lower half
+shows a blue gradient with a sharp horizontal edge, and at some angles it looks
+see-through (its inner faces, or a crate behind it, show through). Intact crates
+are fine. Every renderer, and v0.5.0. The N64 (ares, same ROM) draws it solid and
+dark.
+
+**Cause.** When an explosion damages an object, `propobj.c` copies its vertices,
+blackens some (rgb 0, alpha 255) and, for one explosion type, sets the alpha of
+the others to 0, mostly on the lower half. The object is then drawn with
+`G_RM_FOG_PRIM_A, G_RM_AA_ZB_TEX_EDGE2` (alpha = vertex alpha + env alpha
+`v * 50 + 100`). On the RDP, `CVG_X_ALPHA` multiplies the pixel coverage by that
+alpha; without `FORCE_BL` the inside of the triangle is written opaque. fast3d
+turned on alpha blending for every `CVG_X_ALPHA` draw, so the low-alpha part let
+through what was already in the framebuffer: the clear colour (blue in Dam).
+
+**Fix.** `port/fast3d/gfx_pc.cpp`: the blend state given to `set_use_alpha` is
+off for `CVG_X_ALPHA` without `FORCE_BL`. `use_alpha` stays set for the shader,
+so the texedge discard is unchanged. On top of D414 (`do_blend` gated on
+`FORCE_BL | CVG_X_ALPHA`), this drops the `CVG_X_ALPHA`-only case, so GL blends
+only when `FORCE_BL` is set; the D1018 additive path follows `do_blend`.
+**Verified:** checked by eye in Dam on a fork build (the exploded crate is solid
+and dark). Surface 1 tree strip and Jungle foliage and ferns: fix vs no fix, no
+visible change. Rebased 2026-12-04 onto the D414/D1018 code: not built or run
+on this base.
+
+**Ruled out (measured).** The fog colour (the game sends a near-black fog
+register for the crate, and fast3d receives it), distance fog, the `TRILERP` LOD
+blend, smoke sprites, and the vertex colours (the ones fast3d reads are the ones
+the game writes, alpha 0 on purpose).
