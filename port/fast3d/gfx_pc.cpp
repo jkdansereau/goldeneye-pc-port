@@ -5347,8 +5347,18 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
      * the framebuffer (it only feeds alpha-compare / coverage). Blend in GL
      * only in the cases the hardware would, else an RM with the XLU-style
      * blender inputs but no FORCE_BL and combiner alpha 0 (GF64 room walls)
-     * comes out fully transparent. Alpha stays in the shader for discards. */
-    const bool do_blend = use_alpha && (rdp.other_mode_l & (FORCE_BL | CVG_X_ALPHA)) != 0;
+     * comes out fully transparent. Alpha stays in the shader for discards.
+     * CVG_X_ALPHA without FORCE_BL is coverage, not blending: the RDP folds
+     * the alpha into the pixel coverage and writes the inside of the triangle
+     * opaque. Blending it made objects drawn in G_RM_AA_ZB_TEX_EDGE2
+     * translucent wherever their alpha is partial: an exploded crate
+     * (propobj.c zeroes some vertex alphas, env alpha 100..255) showed the
+     * background (Dam's blue clear colour) through its lower half; the N64
+     * draws it solid. The texedge discard still cuts the transparent texels
+     * (use_alpha stays set for the shader). */
+    const bool cvg_coverage_only =
+        (rdp.other_mode_l & CVG_X_ALPHA) == CVG_X_ALPHA && (rdp.other_mode_l & FORCE_BL) == 0;
+    const bool do_blend = use_alpha && (rdp.other_mode_l & (FORCE_BL | CVG_X_ALPHA)) != 0 && !cvg_coverage_only;
     const bool do_add = do_blend && use_additive;
     if (do_blend != rendering_state.alpha_blend || use_modulate != rendering_state.modulate || do_add != rendering_state.additive) {
         gfx_flush();
