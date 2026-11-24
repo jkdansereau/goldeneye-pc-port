@@ -77,7 +77,7 @@ to `<out>/playtest.txt`: a gate table with no playtest record beside it is not a
       not show black notches (D1200). Do NOT open F10 first: its overlay repaints the window and hides
       the D1200 class. Launch through the kit (`-level_41`) *and* once from the menus: the two paths
       differ in `current_menu` (porting-notes D114).
-- [ ] **Attract/demo pacing** (D634) and **ending credits** (D582, issue #152; the Cuba stage, `-level_54` -- normal missions end on the report screen, not credits): the attract
+- [ ] **Attract/demo pacing** (D634) and **ending credits** (D582, issue #152; normal missions end on the report screen, not credits. **Reach them by finishing Cradle** -- a direct `-level_54` boot plays only the Cuba cutscene and drops back to the title before frame 1200, because the credits are started by Cuba's stage script (`AI_CreditsRoll`), which a cold boot never reaches; `verify.sh` documents the same; found in the 2026-11-24 playtest): the attract
       loop paces like the N64, the credits roll without text glitches.
 - [ ] **Deck, if available**: 90 fps Bunker 1/2 firefight (known soft), and joystick vs mouse aim
       (D1117).
