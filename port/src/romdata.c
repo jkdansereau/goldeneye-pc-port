@@ -113,6 +113,17 @@ static const char *romFileCandidates(void)
 #endif
 }
 
+/* D1222 (chaos sign-off 2026-11-24): a player who starts the game with no
+ * usable ROM used to see the window vanish -- the reason was only in the log.
+ * romdataInit() fills this with a sentence for them; main.c shows it in a
+ * message box (unless the run is redirected, i.e. a harness or a gate). */
+static char s_userError[640];
+const char *romdataUserError(void) { return s_userError; }
+
+/* Every GoldenEye cart is 96 Mbit. A shorter file passes the header check and
+ * then dies in a DMA read with a FATAL (chaos matrix m04), so refuse it here. */
+#define GE_CART_BYTES 0xC00000u
+
 static int romHeaderValid(const u8 *h, char *err, size_t errsz)
 {
     static const u8 magic[4] = { 0x80, 0x37, 0x12, 0x40 };
@@ -354,6 +365,15 @@ static int rdReexecExe(const char *exePath)
     memset(&si, 0, sizeof(si));
     si.cb = sizeof(si);
     memset(&pi, 0, sizeof(pi));
+    /* D1222: the child inherits no handles, so its own stderr check would see
+     * an Explorer launch even when a harness or gate redirected ours, and its
+     * start-up message box would block that run. Pass the decision on. */
+    {
+        HANDLE eh = GetStdHandle(STD_ERROR_HANDLE);
+        DWORD et = (eh && eh != INVALID_HANDLE_VALUE) ? GetFileType(eh) : FILE_TYPE_UNKNOWN;
+        if (et == FILE_TYPE_DISK || et == FILE_TYPE_PIPE)
+            SetEnvironmentVariableA("GE_NOMSGBOX", "1");
+    }
     if (!CreateProcessW(NULL, wcmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi)) {
         sysLogPrintf(LOG_WARNING, "romdata: CreateProcessW failed (error %lu)",
                      (unsigned long)GetLastError());
@@ -646,6 +666,15 @@ int romdataInit(void)
     const char *siblingTag = NULL;
     char listBuf[512];
     strcpy(listBuf, list);
+    char firstName[64] = "";   /* D1222: the name the player should use */
+    char rejName[64] = "", rejWhy[160] = "";   /* D1222: first file found but refused */
+    s_userError[0] = 0;
+    {
+        const char *bar = strchr(list, '|');
+        size_t n = bar ? (size_t)(bar - list) : strlen(list);
+        if (n >= sizeof(firstName)) n = sizeof(firstName) - 1;
+        memcpy(firstName, list, n); firstName[n] = 0;
+    }
 
     /* D34: derive the PE image base (any symbol's address with its low 32
      * bits cleared) for the ANIM_DATA_* lvalues. Requires a 4GiB-aligned
@@ -689,9 +718,19 @@ int romdataInit(void)
             continue;
         }
 
-        if (romSize < 0x40 || !romHeaderValid(img, err, sizeof(err))) {
+        if (romSize < 0x40) {
+            snprintf(err, sizeof(err), "the file is only %u bytes", (unsigned)romSize);
+        }
+        if (romSize < 0x40 || !romHeaderValid(img, err, sizeof(err)) ||
+            (romSize < GE_CART_BYTES && !crossRegionRomTag(img) &&
+             snprintf(err, sizeof(err), "the file is %u bytes; a complete cart dump is %u "
+                      "(12 MiB) -- truncated or bad dump", (unsigned)romSize, GE_CART_BYTES) > 0)) {
             sysLogPrintf(LOG_WARNING, "romdataInit: %s rejected: %s",
                          tok, err);
+            if (!rejName[0]) {
+                snprintf(rejName, sizeof(rejName), "%s", tok);
+                snprintf(rejWhy, sizeof(rejWhy), "%s", err);
+            }
             /* Rejected because it is another region's ROM? Remember the
              * sibling exe instead of dead-ending on "no ROM found". */
             if (!siblingTag && romSize >= 0x40)
@@ -705,6 +744,10 @@ int romdataInit(void)
          * Without them the game crashes later in
          * modelPromoteNodeOffsetsToPointers (D179), so abort boot cleanly. */
         if (!romConvertEnsureSidecars(img, romRelPath)) {
+            snprintf(s_userError, sizeof(s_userError),
+                     "The game found your ROM (%s) but could not convert its assets.\n\n"
+                     "Make sure the game folder is writable (not inside Program Files), "
+                     "then start it again. Details are in data/ge007.log.", tok);
             free(img);
             return -1;
         }
@@ -762,6 +805,11 @@ int romdataInit(void)
                              "aborting boot (something in this process, often "
                              "an injected overlay/hook DLL, occupies that "
                              "address)", CART_BASE);
+                snprintf(s_userError, sizeof(s_userError),
+                         "The game could not reserve the memory it needs at start-up.\n\n"
+                         "This is usually an overlay or hook program injecting into games "
+                         "(recording, FPS counters, RGB tools). Close it and start the game "
+                         "again. Details are in data/ge007.log.");
                 free(img);
                 return -1;
             }
@@ -818,6 +866,23 @@ int romdataInit(void)
                      "executable is %s. Run %s instead.",
                      regionDisplayName(siblingTag),
                      regionDisplayName(ownRegionTag()), needExe);
+    if (needExe[0])
+        snprintf(s_userError, sizeof(s_userError),
+                 "Your ROM is the %s version, but this is the %s build of the game.\n\n"
+                 "Run %s instead.", regionDisplayName(siblingTag),
+                 regionDisplayName(ownRegionTag()), needExe);
+    else if (rejName[0])
+        snprintf(s_userError, sizeof(s_userError),
+                 "data/%s was found, but it can't be used: %s.\n\n"
+                 "Use an unmodified GoldenEye 007 (%s) dump in .z64 (big-endian) byte order "
+                 "and check its SHA-1 against the README (\"What's a ROM?\").",
+                 rejName, rejWhy, regionDisplayName(ownRegionTag()));
+    else
+        snprintf(s_userError, sizeof(s_userError),
+                 "No GoldenEye 007 ROM was found.\n\n"
+                 "Copy your %s ROM into the game's data folder, named exactly\n"
+                 "data/%s\nthen start the game again (see the README, \"What's a ROM?\").",
+                 regionDisplayName(ownRegionTag()), firstName);
     return -1;
 }
 

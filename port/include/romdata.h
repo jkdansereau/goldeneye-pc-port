@@ -22,6 +22,9 @@ extern "C" {
  * Returns 0 on success, non-zero on failure.
  */
 int romdataInit(void);
+/* D1222: after romdataInit() fails, a sentence for the player saying why
+ * (empty if there is none). */
+const char *romdataUserError(void);
 /*
  * Mod-loader M3: resolve the base ROM file on disk (the one romdataInit()
  * will load) without loading it, for the mod compat-stamp check that runs

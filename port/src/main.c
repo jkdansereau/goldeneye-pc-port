@@ -28,6 +28,12 @@
 #include "updatecheck.h"
 #include "fs.h"
 #include "romdata.h"
+#include <SDL.h>   /* D1222: SDL_ShowSimpleMessageBox */
+#if defined(PLATFORM_WINDOWS)
+#include <windows.h>   /* D1222: GetStdHandle / GetFileType */
+#else
+#include <sys/stat.h>  /* D1222: fstat */
+#endif
 #include "xbla.h"
 #include "rommod.h" /* mod-loader M1: --mod <name> */
 #include "dram.h"
@@ -90,6 +96,32 @@ static void portPrintHelp(const char *argv0)
     for (size_t i = 0; i < sizeof(kSoloLevels) / sizeof(kSoloLevels[0]); ++i) {
         printf("  %-10s -level_%s\n", kSoloLevels[i].name, kSoloLevels[i].num);
     }
+}
+
+/* D1222: a start-up failure a player can fix (no ROM, wrong ROM, bad dump)
+ * used to end with the window vanishing; say why in a message box. Skipped
+ * when stderr goes to a file or a pipe -- every harness, gate and CI run
+ * redirects, and a modal box would hang them -- or with GE_NOMSGBOX set. A
+ * double-click / desktop launch has no redirected stderr, so it gets the box. */
+static void portStartupErrorBox(const char *msg)
+{
+    if (!msg || !msg[0] || getenv("GE_NOMSGBOX"))
+        return;
+#if defined(PLATFORM_WINDOWS)
+    {
+        HANDLE h = GetStdHandle(STD_ERROR_HANDLE);
+        DWORD t = (h && h != INVALID_HANDLE_VALUE) ? GetFileType(h) : FILE_TYPE_UNKNOWN;
+        if (t == FILE_TYPE_DISK || t == FILE_TYPE_PIPE)
+            return;
+    }
+#else
+    {
+        struct stat st;
+        if (fstat(2, &st) == 0 && (S_ISREG(st.st_mode) || S_ISFIFO(st.st_mode)))
+            return;
+    }
+#endif
+    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "GoldenEye 007", msg, NULL);
 }
 
 static void portAtExit(void)
@@ -286,6 +318,7 @@ int main(int argc, char **argv)
         sysLogPrintf(LOG_ERROR, "Failed to load the ROM (no .z64 in the data/ dir, "
                     "asset conversion failed, or it could not be mapped): "
                     "see the earlier log lines for the cause");
+        portStartupErrorBox(romdataUserError());   /* D1222 */
         return 1;
     }
 

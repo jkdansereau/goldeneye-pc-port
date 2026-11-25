@@ -1129,6 +1129,8 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D1218 | Exclusive fullscreen + VSync on a fixed-refresh 120 Hz panel ran at 59 presents/s (post-swap sync cost a second vblank) | FIXED 2026-11-15 (port only, runtime latch) |
 | D1219 | 120 Hz room-change / REACH exact-present fallbacks at Facility start: measured, no change made | INVESTIGATED 2026-11-15 (attempt reverted) |
 | D1220 | after a `-level_NN` boot every later stage keeps the boot level's memory row: title menus / attract demos overflow the texture pool (garbage icons, rainbow Frigate water); no-arg launches unaffected | OPEN 2026-11-24 (root-caused, repro on <pc2>; fix not landed) |
+| D1221 | F12 screenshot after leaving a level crashed (camera log line read freed player data on the render thread) | FIXED 2026-11-24 (port only, camview.c; chaos sign-off) |
+| D1222 | missing/wrong/truncated ROM: window vanished with no message; truncated dump hit a FATAL | FIXED 2026-11-24 (port only, romdata.c + main.c message box; chaos sign-off) |
 Phase 2 replaced the Phase-1 demo loop with the real `mainproc()` on real OS
 threads, compiled GE's real `src/sched.c`, and brought in PD's fast3d software
 RSP (`port/fast3d/`). The boot path now runs: ROM map → DRAM reserve → video
@@ -30663,3 +30665,20 @@ actually drawn, including the game's own per-frame timing (`g_ClockTimer` class)
 **Fix direction (not landed; needs the Rule-2 fence like D121):** under `#ifdef PORT`, when the session booted with `-level_` and D121 injected a row, re-apply `memallocstringtable[]` for `g_StageNum` on each later stage load (the same lookup the flag-gated block does), without setting `g_DebugAndUpdateStageFlag` (D121: that reroutes boot through the title). The faithful no-arg path stays byte-identical. Verify with the repro above (expect `texpool bytes=661504` at stage 90, 0 pool-full) plus the dam golden.
 
 **Also explains:** the attract "wrong aspect" half is unconfirmed -- `-mgfx`/`-mvtx` are inherited too; re-check after the fix before opening anything separate.
+## D1221: F12 screenshot after leaving a level crashed the game -- the camera log line read the previous stage's freed player data from the render thread -- FIXED 2026-11-24 (port only, camview.c)
+
+**Found by:** the v0.7.0 chaos sign-off (player-realistic driver on <pc2>, `docs/dev/notes/CHAOS-SIGNOFF-v070.md`, local), persona P2 (returning player: the maintainer's own `ge007.eep` + `ge007.ini`): Dam on 00 Agent, random play died back to the title (`STAGE 90 at frame 6025`), the next F12 (the player screenshot key; Steam's default too) ended the process with `0xc0000005`. Release exe md5 `72c3def4c1185b60a6dc3bfd6c3f7aa2`.
+
+**Crash log (symbolized against the identical build):** `portCamViewDescribe` (`port/src/camview.c:133`) <- `videoPreSwapCapture` (`port/src/video.c:2030`, the F12 path, after the PNG was written) <- `gfx_sdl2.cpp:825` <- render worker (`libultra.c:1876/2868`). `Rax=fffefefe193a0200`, fault address non-canonical: a freed/poisoned pointer.
+
+**Cause:** D1004 (2026-10-19, not in v0.6.0) added the camera to the F12 log line. `portCamViewDescribe` runs on the render thread and followed `g_CurrentPlayer->cameratile` / `field_488.current_tile_ptr_for_portals` itself. After a level -> title change the title stage resets the stage pool, but `g_CurrentPlayer` still points at the level's player, so every F12 on the menus after a level read freed memory; it crashes only when that memory has been reused with the wrong bytes (the maintainer's own menu F12 earlier the same day logged `stage 90 room 0` from the same stale read and survived). Two exact reruns of P2 and two targeted attempts did not land an F12 in a crashing state -- it is content-dependent -- so the evidence is one player-path crash plus the code.
+
+**Fix (`port/src/camview.c`):** `portCamViewNote` (game thread, called from `bondviewUpdateCameraMatrices`, which itself writes through `g_CurrentPlayer`, so the player is valid there) snapshots the room and the stage; `portCamViewDescribe` only formats the snapshot, never touches `g_CurrentPlayer`, and prints no camera line once the stage has changed. No game-logic change; the F12 PNG is unchanged.
+
+## D1222: a missing / wrong / truncated ROM ended with the window vanishing (no message), and a truncated dump died with a FATAL -- FIXED 2026-11-24 (port only, romdata.c + main.c)
+
+**Found by:** the chaos sign-off file matrix (17 player file states on a fresh release unzip, launched Explorer-style). ROM missing, misnamed, PAL file under the NTSC name, `.v64` byte order: exit code 1, no window or dialog, the reason only in `data/ge007.log` -- while the user guide's troubleshooting says "the game says the ROM is missing or wrong". A 4 MiB truncated dump passed the header check and died with `[FATAL] D60: ROM-read target 0000000000000000 + 0x5BE90 not host-mapped`, exit 3. Not a regression: the port never had a message box.
+
+**Fix:** `romdata.c` records a player-facing sentence at each failure exit (`romdataUserError()`): no ROM (the exact `data/<name>` to use), a file found but refused (its reason, plus "unmodified .z64 dump, check the SHA-1"), another region's ROM ("run <exe> instead"), asset conversion failed (folder not writable), cart address not reservable (an injected overlay). Files under 12 MiB (every GoldenEye cart is 96 Mbit) are now refused with "truncated or bad dump" instead of reaching the DMA FATAL. `main.c` shows the sentence in an SDL message box **only when stderr is not redirected to a file or pipe** (an Explorer / desktop launch); every harness, gate and CI run redirects, so none can block on a modal box, and `GE_NOMSGBOX=1` turns it off explicitly.
+
+**Also observed (not changed):** a second double-click starts a second instance on the same `data/` (no single-instance guard); nothing broke in the run, noted as a possible save-clobber path.
