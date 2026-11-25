@@ -183,8 +183,14 @@ rungate "G7b identities in scope (from .mailmap, nothing hardcoded)" "cat '$MAIL
 # ---------------------------------------------------------------- rewrite ---
 say
 say "== rewrite (export limited to $BASE_SHA..refs/heads/$BRANCH) =="
+SCRUB_ARGS=()
+if [ -n "$REPLACE" ]; then
+  SCRUB_ARGS=(--replace-text "$REPLACE" --replace-message "$REPLACE")
+  say "content scrub: $(grep -c '==>' "$REPLACE") replacement rule(s) on blobs + messages"
+fi
 ( cd "$CLONE" && git filter-repo \
     --mailmap "$MAILMAP_MAP" \
+    "${SCRUB_ARGS[@]}" \
     --partial \
     --refs "${BASE_SHA}..refs/heads/${BRANCH}" \
     --prune-empty never \
