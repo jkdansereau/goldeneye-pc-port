@@ -1131,6 +1131,7 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D1220 | after a `-level_NN` boot every later stage keeps the boot level's memory row: title menus / attract demos overflow the texture pool (garbage icons, rainbow Frigate water); no-arg launches unaffected | OPEN 2026-11-24 (root-caused, repro on <pc2>; fix not landed) |
 | D1221 | F12 screenshot after leaving a level crashed (camera log line read freed player data on the render thread) | FIXED 2026-11-24 (port only, camview.c; chaos sign-off) |
 | D1222 | missing/wrong/truncated ROM: window vanished with no message; truncated dump hit a FATAL | FIXED 2026-11-24 (port only, romdata.c + main.c message box; chaos sign-off) |
+| D1223 | no-frame startup hang (D593 class): a re-armed one-shot osSetTimer was erased by the tick thread, so bossInitMainthreadData waited forever | FIXED 2026-11-25 (port only, libultra.c timer lock) |
 Phase 2 replaced the Phase-1 demo loop with the real `mainproc()` on real OS
 threads, compiled GE's real `src/sched.c`, and brought in PD's fast3d software
 RSP (`port/fast3d/`). The boot path now runs: ROM map → DRAM reserve → video
@@ -20525,6 +20526,8 @@ only look), D591 (the byte-order fix that removed the real symptom), D589
 
 ## D593: Windows x86_64 — an occasional render-thread stall fired the kernel's "no frame rendered for N ms" watchdog (observed 8001 ms) — OPEN 2026-10-08 (Windows; tracked from a single observation during the D591 verification; pre-existing, root-cause owed)
 
+**2026-11-25:** one cause found and fixed -- see `## D1223` (port timer-shim race; no-frame hang at `bossInitMainthreadData`).
+
 ### Observation
 During the D591 Windows verification (an `ntsc-final` build on an NVIDIA
 GeForce RTX 5090, GL 4.6), one run with the heavy-I/O debug probes enabled
@@ -30682,3 +30685,16 @@ actually drawn, including the game's own per-frame timing (`g_ClockTimer` class)
 **Fix:** `romdata.c` records a player-facing sentence at each failure exit (`romdataUserError()`): no ROM (the exact `data/<name>` to use), a file found but refused (its reason, plus "unmodified .z64 dump, check the SHA-1"), another region's ROM ("run <exe> instead"), asset conversion failed (folder not writable), cart address not reservable (an injected overlay). Files under 12 MiB (every GoldenEye cart is 96 Mbit) are now refused with "truncated or bad dump" instead of reaching the DMA FATAL. `main.c` shows the sentence in an SDL message box **only when stderr is not redirected to a file or pipe** (an Explorer / desktop launch); every harness, gate and CI run redirects, so none can block on a modal box, and `GE_NOMSGBOX=1` turns it off explicitly.
 
 **Also observed (not changed):** a second double-click starts a second instance on the same `data/` (no single-instance guard); nothing broke in the run, noted as a possible save-clobber path.
+
+## D1223: no-frame startup hang -- the tick thread erased a re-armed one-shot timer, so `bossInitMainthreadData` waited forever (a D593 cause) -- FIXED 2026-11-25 (port only, libultra.c)
+
+**Found by:** the v0.7.0 re-issue gates on `<pc2>`: the chaos file matrix hung on case m15 in three full runs (2026-11-24 x2 with the `ae3d6c62` exe, 2026-11-25 with the `cd2902bc` exe). Not the case's junk `ge007.shaders` (a 12-launch A/B and m14->m15 / m15-only reruns were all clean); the full runs also had five orphaned PAL exes idling at the title, i.e. load.
+
+**Evidence (11-25 hang, exe md5 `81231835`):** `kernel heartbeat: no frame rendered for 8000 ms (frames=0)`, repeating. Symbolized: `mainThread` blocked in `osRecvMesg` from `bossInitMainthreadData` (`src/boss.c:213`, the 100 ms `osSetTimer` + `osRecvMesg` controller-detect loop); `shedThread` idle in `__scMain`. The log shows `timer set` -> `timer fire` -> `timer set` and then no further fire.
+
+**Cause (`port/src/libultra.c`):** `osSetTimer` (game thread) and `portServiceTimers` (tick thread) wrote the same `PortTimer` slot without a lock. For a one-shot fire the tick thread called `osSendMesg` first and set `active = 0` after it. When the woken game thread re-armed the slot in that window (the next loop iteration), the late `active = 0` erased the new timer: it never fired and `osRecvMesg(OS_MESG_BLOCK)` waited forever before any frame. Timing-dependent, so rare and load-sensitive -- consistent with D593's history (debug I/O, another GPU app, sweeps, the 11-24 `settings_cycle` hang).
+
+**Fix:** one `s_timerLock` around every slot read/write (`osSetTimer`, `osStopTimer`, `portServiceTimers`, `portNextTimerUs`); `portServiceTimers` decides each slot's next state under the lock and posts the due messages after releasing it, so a re-arm can no longer be undone. Same timer semantics and messages; no game-code change.
+
+**Verification:** syntax under all three REGION_DEFS. Not reproducible on demand: the release exe ran 160 loop launches (80 with 12 busy processes on 8 cores) and three full 17-case matrices on `<pc2>` without a hang, so a release-vs-fix A/B cannot prove the fix; the fixed exe was clean on the same 80 stressed launches and three matrices. Confidence the race is the cause of this hang: high (the log sequence admits no other path); whether every D593 report shares it: unknown (the 10-08 observation had no stack).
+
