@@ -14,7 +14,7 @@
 # conventions (region table, staged work dir, pinned defaults-only ini, the
 # canonical save, GE_QUITFRAME, the §D95 log naming).
 #
-#   tools_pc/artifact_gates.sh [--out DIR] [--platform win|linux]
+#   tools_pc/artifact_gates.sh [--out DIR] [--platform win|linux|mac]
 #                              [--region ntsc|pal|jpn|all]
 #                              [--tier LIST] [--level NN] [--secs N]
 #                              [--exe PATH] [--build-dir DIR]
@@ -80,7 +80,7 @@ while [ $# -gt 0 ]; do
     esac
 done
 
-case "$PLATFORM" in win|linux) : ;; *) die "--platform must be win or linux" ;; esac
+case "$PLATFORM" in win|linux|mac) : ;; *) die "--platform must be win, linux or mac" ;; esac
 [ -n "$OUT" ] || OUT="$ROOT/scratch/artifact-gates-$(date +%Y%m%d-%H%M%S)"
 mkdir -p "$OUT" || die "cannot create --out $OUT"
 
@@ -231,7 +231,8 @@ tier_leak() {  # $1=region $2=exe $3=build dir (may be empty)
             *) "$nmtool" -an "$exe" > "$log.nm.all" 2>/dev/null ;;
         esac
         grep -a -E 'enet_|en_net|net(ent|play|probe)|coop(mode|door|ai)|sha256_' "$log.nm.all" > "$log.nm.match" 2>/dev/null
-        m=$(wc -l < "$log.nm.match"); t=$(wc -l < "$log.nm.all")
+        # tr: macOS wc pads its count ("       0"), which the = 0 string test reads as dirty (D1148 class).
+        m=$(wc -l < "$log.nm.match" | tr -d "[:space:]"); t=$(wc -l < "$log.nm.all" | tr -d "[:space:]")
         echo "-- symbols ($nmtool): $t symbol lines, $m net/coop matches (want 0) --" >> "$log"
         notes="$notes symbol_matches=$m/${t} via=$nmtool"
         [ "$m" = 0 ] || bad=$((bad+1))
@@ -240,7 +241,7 @@ tier_leak() {  # $1=region $2=exe $3=build dir (may be empty)
         notes="$notes symbols=SKIPPED(no symbol tool on PATH)"
     fi
     if [ -n "$bdir" ] && [ -f "$bdir/.ninja_log" ]; then
-        u=$(grep -icE 'port/src/net/|enet' "$bdir/.ninja_log"); tot=$(wc -l < "$bdir/.ninja_log")
+        u=$(grep -icE 'port/src/net/|enet' "$bdir/.ninja_log"); tot=$(wc -l < "$bdir/.ninja_log" | tr -d "[:space:]")
         echo "-- ninja units: $u net/enet units of $tot (want 0) --" >> "$log"
         notes="$notes net_units=$u/${tot}"
         [ "$u" = 0 ] || bad=$((bad+1))
@@ -281,7 +282,7 @@ tier_selftest() {  # $1=region $2=exe $3=romid $4=fps
     err=$(grep -a -c '\[ERROR' "$log" 2>/dev/null)
     warn=$(grep -a -c '\[WARN' "$log" 2>/dev/null)
     quit=$(grep -a -c 'quit requested' "$log" 2>/dev/null)
-    frames=$(ls "$dir"/ppm/*.ppm 2>/dev/null | wc -l)
+    frames=$(ls "$dir"/ppm/*.ppm 2>/dev/null | wc -l | tr -d "[:space:]")
     crash=$( [ -f "$dir/ge007.crash.log" ] && echo yes || echo no)
     notes="portAddr=${port:-0} optiontree=${tree:-0}/${tree_fail:-0} presetProbe=${preset_ok:-0}/${preset_fail:-0} (lines ${preset_n:-0}) wsresetprobe=${ws:-0} ERROR=${err:-0} WARN=${warn:-0} quit=${quit:-0} frames=${frames:-0} crash=$crash wall=${RUN_WALL}s rc=$rc state=$RUN_STATE"
     [ "${port:-0}" -ge 1 ] || bad=$((bad+1))
@@ -320,7 +321,7 @@ tier_wrongregion() {  # $1=region $2=exe $3=romid $4=fps
         RUN_WATCHDOG=60
         GE_QUITFRAME=40 GE_INPUTSCRIPT="20:START" GE_FAKE_DECK=0 run_staged "$dir" "$exe" "$romid" "$fps" 33
         total=$((total+1))
-        local tell frames; tell=""; frames=$(ls "$dir"/ppm/*.ppm 2>/dev/null | wc -l)
+        local tell frames; tell=""; frames=$(ls "$dir"/ppm/*.ppm 2>/dev/null | wc -l | tr -d "[:space:]")
         # run_staged writes the game log inside the staged work dir, which this
         # tier deletes after each probe: copy it out FIRST, or the tell greps read a
         # file that was never written and every probe reports "no tell" even though the
@@ -374,7 +375,14 @@ REGIONS=$REGION
 for reg in $REGIONS; do
     read_region_table "$reg" || die "no region table for '$reg' in tools_pc/verify.sh"
     if [ -n "$BUILD_DIR_OVERRIDE" ]; then BUILD_DIR=$BUILD_DIR_OVERRIDE; else BUILD_DIR=$WIN_BUILD; fi
-    if [ "$PLATFORM" = win ]; then EXE_DEFAULT="$ROOT/$BUILD_DIR/$WIN_EXE"; else EXE_DEFAULT="$ROOT/build-linux/ge007.x86_64"; fi
+    # mac: the arm64 build names follow CMake's BIN_NAME (ge007[.pal|.jpn].aarch64)
+    # in per-region build dirs build-mac / build-mac-pal / build-mac-jpn.
+    case "$PLATFORM" in
+        win) EXE_DEFAULT="$ROOT/$BUILD_DIR/$WIN_EXE" ;;
+        mac) case "$reg" in ntsc) EXE_DEFAULT="$ROOT/build-mac/ge007.aarch64" ;;
+                            *) EXE_DEFAULT="$ROOT/build-mac-$reg/ge007.$reg.aarch64" ;; esac ;;
+        *) EXE_DEFAULT="$ROOT/build-linux/ge007.x86_64" ;;
+    esac
     EXE=${EXE_OVERRIDE:-$EXE_DEFAULT}
     # D1178: canonicalize --exe against $ROOT. run_staged() cd's into the staging
     # dir before exec, so a relative --exe resolves there, not here: identity and

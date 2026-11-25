@@ -1180,6 +1180,19 @@ static void *gl_load_proc(const char *name) {
         }
     }
 
+    // The packed-attribute entry points of ARB_vertex_type_2_10_10_10_rev
+    // (glVertexP*, glTexCoordP*, ...) exist only in the compatibility profile; a
+    // core-profile driver (macOS) never exports them and the port never calls
+    // them, so their absence is a note, not an error. Anything else stays an ERROR.
+    static const char *compat_only[] = { "glVertexP", "glTexCoordP", "glMultiTexCoordP",
+                                         "glNormalP", "glColorP", "glSecondaryColorP" };
+    for (size_t i = 0; i < sizeof(compat_only) / sizeof(*compat_only); ++i) {
+        if (!strncmp(name, compat_only[i], strlen(compat_only[i]))) {
+            sysLogPrintf(LOG_NOTE, "GL: compatibility-profile function not exported (unused): %s", name);
+            return NULL;
+        }
+    }
+
     sysLogPrintf(LOG_ERROR, "GL: could not find function: %s", name);
 
     return NULL;

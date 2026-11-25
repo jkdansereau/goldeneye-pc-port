@@ -1132,6 +1132,7 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D1221 | F12 screenshot after leaving a level crashed (camera log line read freed player data on the render thread) | FIXED 2026-11-24 (port only, camview.c; chaos sign-off) |
 | D1222 | missing/wrong/truncated ROM: window vanished with no message; truncated dump hit a FATAL | FIXED 2026-11-24 (port only, romdata.c + main.c message box; chaos sign-off) |
 | D1223 | no-frame startup hang (D593 class): a re-armed one-shot osSetTimer was erased by the tick thread, so bossInitMainthreadData waited forever | FIXED 2026-11-25 (port only, libultra.c timer lock) |
+| D1224 | macOS parity pass: packager now ships all 3 region exes; legacy GL entry points logged at NOTE not ERROR; Mac sim not run-to-run reproducible, pixel tier opt-in | FIXED 2026-11-25 (port + tools; pixel tier opt-in by decision) |
 Phase 2 replaced the Phase-1 demo loop with the real `mainproc()` on real OS
 threads, compiled GE's real `src/sched.c`, and brought in PD's fast3d software
 RSP (`port/fast3d/`). The boot path now runs: ROM map → DRAM reserve → video
@@ -30698,3 +30699,18 @@ actually drawn, including the game's own per-frame timing (`g_ClockTimer` class)
 
 **Verification:** syntax under all three REGION_DEFS. Not reproducible on demand: the release exe ran 160 loop launches (80 with 12 busy processes on 8 cores) and three full 17-case matrices on `<pc2>` without a hang, so a release-vs-fix A/B cannot prove the fix; the fixed exe was clean on the same 80 stressed launches and three matrices. Confidence the race is the cause of this hang: high (the log sequence admits no other path); whether every D593 report shares it: unknown (the 10-08 observation had no stack).
 
+## D1224: macOS full-parity gate pass -- the packager shipped NTSC only, legacy GL entry points failed the selftest/soak tiers as ERRORs, and the Mac sim is not run-to-run reproducible (pixel tier opt-in) -- FIXED 2026-11-25 (port + tools)
+
+**Found by:** the v0.7.0 macOS parity pass (maintainer: "Mac needs full parity"), M3 MacBook Air, macOS 15.6.1, 60 Hz built-in panel, brew cmake 4.4.4 + GCC 16, dev artifacts stamped `c5e69623`.
+
+**(a) Packaging.** `scripts/package-macos.sh` bundled only `ge007.aarch64`. It now also picks up `ge007.pal.aarch64` / `ge007.jpn.aarch64` from `$BUILD_DIR` or `${BUILD_DIR}-pal` / `-jpn`, and runs dependency bundling, rpath stripping, codesign, the outside-bundle guard and the minos check over every exe.
+
+**(b) GL log noise failed two tiers.** The macOS core-profile driver does not export the compatibility-only packed-vertex entry points (`glVertexP*`, `glTexCoordP*`, `glMultiTexCoordP*`, `glNormalP*`, `glColorP*`, `glSecondaryColorP*`, 30 names); the port never calls them, but `gl_load_proc` (`port/fast3d/gfx_opengl.cpp`) logged each miss at ERROR, so `artifact_gates.sh` selftest and soak failed on `ERROR>0`. Those prefixes now log at NOTE; any other missing function is still an ERROR. No render change.
+
+**(c) Tooling.** `artifact_gates.sh --platform mac` (default exe `build-mac[-<reg>]/ge007[.<reg>].aarch64`); counts piped through `tr -d '[:space:]'` (BSD `wc` pads). `release_gate.sh` gains `gate_mac_pixel` (golden recipe over ssh, frames pulled back, framediff structural then the per-pixel tier).
+
+**Results (`c5e69623`, 3 regions):** artifact tiers (identity, netplay-leak, selftest, wrong-region, soak) 15/15 PASS; 21-level crash sweep + exact frame counts 21/21 PASS twice; clean unpack (ROM only, first launch converts) PASS; 15-case file-state matrix 15/15 (ROM missing / misnamed / wrong region / truncated / byte-swapped each log the D1222 rejection and then block in the modal until killed -- the box itself is inferred, `screencapture` over ssh has no Screen Recording grant; ini / save / generated / shaders / read-only / double launch all reach the title).
+
+**(d) Pixel tier: not reproducible.** A 21-level `mac` set captured with the golden recipe (`GE_MAC_PIXEL_CAPTURE=1`), then compared by the same exe on the same box: **20/21 FAIL against itself** -- 16 over the per-pixel tolerance, 4 structural (runway, statue, streets, cradle); only cuba passed. The frames differ in camera / gun pose, i.e. the two runs reach different game states at the same dump stem, not different renders. Same class as the Deck (D1143): Windows reproduces only in its pinned regime (120 Hz panel, `-j 1`, display-locked tick, D1152); the Mac's 60 Hz panel does not give that lock. **Decided (maintainer 2026-11-25, option A):** the Mac row gates on everything in the Results paragraph; `gate_mac_pixel` is opt-in (`GE_MAC_PIXEL=1`) and prints SKIPPED otherwise; the 63 captures were **not** committed (a set that cannot reproduce has no gate value, tree-hygiene rule 4). Making the sim timing reproducible off the 120 Hz regime is a post-release ROADMAP item.
+
+**Verification:** Windows build of `gfx_opengl.cpp` clean; `bash -n` on both scripts; `release_gate.sh --dry-run mac` prints the SKIPPED row. Mac runs above. Confidence: high for (a)-(c); (d) is a measured fact with the mechanism inferred from the frame content.
