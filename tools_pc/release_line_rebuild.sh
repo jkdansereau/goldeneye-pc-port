@@ -248,7 +248,11 @@ if [ -n "$REPLACE" ]; then
   # Literal (non-regex) left-hand sides of the replacements file, for G8.
   LITS="$OUT/scrub-literals.txt"
   grep '==>' "$REPLACE" | grep -v '^regex:' | sed 's/==>.*//' | sed 's/^literal[:]//' > "$LITS"
-  rungate "G8a no scrubbed literal in any commit tree of the new range (count of hits; 0 = clean)"     "for c in \$(git -C '$CLONE' rev-list '$RANGE'); do git -C '$CLONE' grep -F -f '$LITS' -c \$c -- . 2>/dev/null; done | wc -l"
+  # Blobs already reachable from the public base were published with it and are
+  # never exported by the range-limited rewrite; G8a counts only hits outside them.
+  BASE_OBJS="$OUT/base-objects.txt"
+  git -C "$CLONE" rev-list --objects "$BASE_SHA" | awk '{print $1}' | sort -u > "$BASE_OBJS"
+  rungate "G8a no scrubbed literal in any NEW blob of the new range (hits outside the public base's objects; 0 = clean)"     "for c in \$(git -C '$CLONE' rev-list '$RANGE'); do git -C '$CLONE' grep -l -F -f '$LITS' \$c -- . 2>/dev/null | sed 's/^[0-9a-f]*://' | while read -r f; do git -C '$CLONE' rev-parse \"\$c:\$f\"; done; done | sort -u | comm -23 - '$BASE_OBJS' | wc -l"
   rungate "G8b no scrubbed literal in any commit message of the new range (0 = clean)"     "git -C '$CLONE' log --format=%B '$RANGE' | grep -c -F -f '$LITS' || true"
   rungate "G8c patches changed by the scrub (patch-ids only in the old range; expected > 0)"     "comm -23 <(git -C '$CLONE' log -p --no-merges '$OLD_RANGE' | git patch-id --stable | awk '{print \$1}' | sort) <(git -C '$CLONE' log -p --no-merges '$RANGE' | git patch-id --stable | awk '{print \$1}' | sort) | wc -l"
 fi
