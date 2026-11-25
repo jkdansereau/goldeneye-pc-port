@@ -29,10 +29,17 @@
 #   tools_pc/release_line_rebuild.sh \
 #       --source <repo> --clone <fresh-clone-dir> \
 #       --base <public-base-rev> --tip <line-tip-rev> \
-#       --out <log-dir> [--branch <result-branch>]
+#       --out <log-dir> [--branch <result-branch>] [--replace-text <file>]
 #
 # --source/--clone/--base/--tip/--out are all required; there are no default
 # paths. --branch is a refname and defaults to release/v0.7.0.
+#
+# --replace-text (optional, AGENTS rules 6-7 content scrub): a git filter-repo
+# replacements file (`literal==>replacement`, `regex:...==>...`), applied to
+# blobs AND commit messages over <base>..<tip> only. Keep the file out of the
+# tree (it lists the values being scrubbed). The tip tree must come out
+# byte-identical (G1a/G1b): only history-only values may be listed. G8 then
+# checks that no listed literal survives in any commit's tree or message.
 
 set -euo pipefail
 
@@ -48,7 +55,7 @@ squash and no clustering, in a scratch clone. Writes <out>/GATES.txt.
 EOF
 }
 
-SOURCE="" CLONE="" BASE="" TIP="" OUT="" BRANCH="release/v0.7.0"
+SOURCE="" CLONE="" BASE="" TIP="" OUT="" BRANCH="release/v0.7.0" REPLACE=""
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -58,6 +65,7 @@ while [ $# -gt 0 ]; do
     --tip)    TIP="${2:-}";    shift 2 ;;
     --out)    OUT="${2:-}";    shift 2 ;;
     --branch) BRANCH="${2:-}"; shift 2 ;;
+    --replace-text) REPLACE="${2:-}"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     *) usage; die "unknown argument: $1" ;;
   esac
@@ -72,6 +80,10 @@ done
 [ -d "$SOURCE" ]        || die "no such source repo directory: $SOURCE"
 [ -d "$SOURCE/.git" ]   || die "$SOURCE is not a git repository"
 [ -e "$CLONE" ]         && die "clone dir already exists (refusing to reuse): $CLONE"
+if [ -n "$REPLACE" ]; then
+  [ -f "$REPLACE" ] || die "no such --replace-text file: $REPLACE"
+  REPLACE=$(cd "$(dirname "$REPLACE")" && pwd)/$(basename "$REPLACE")
+fi
 
 command -v git >/dev/null 2>&1 || die "git not found on PATH"
 git filter-repo --version >/dev/null 2>&1 \
@@ -171,8 +183,14 @@ rungate "G7b identities in scope (from .mailmap, nothing hardcoded)" "cat '$MAIL
 # ---------------------------------------------------------------- rewrite ---
 say
 say "== rewrite (export limited to $BASE_SHA..refs/heads/$BRANCH) =="
+SCRUB_ARGS=()
+if [ -n "$REPLACE" ]; then
+  SCRUB_ARGS=(--replace-text "$REPLACE" --replace-message "$REPLACE")
+  say "content scrub: $(grep -c '==>' "$REPLACE") replacement rule(s) on blobs + messages"
+fi
 ( cd "$CLONE" && git filter-repo \
     --mailmap "$MAILMAP_MAP" \
+    "${SCRUB_ARGS[@]}" \
     --partial \
     --refs "${BASE_SHA}..refs/heads/${BRANCH}" \
     --prune-empty never \
@@ -225,6 +243,19 @@ rungate "G5a all author+committer emails in the new range" \
   "git -C '$CLONE' log --format='%ae %ce' '$RANGE' | sort -u"
 rungate "G5b no stray identity left in author or committer (no output = clean)" \
   "git -C '$CLONE' log --format='%ae %ce' '$RANGE' | tr ' ' '\n' | sort -u | grep -F -x -f '$BAD_EMAILS' && echo 'FAIL: stray identity present' || echo 'clean'"
+
+if [ -n "$REPLACE" ]; then
+  # Literal (non-regex) left-hand sides of the replacements file, for G8.
+  LITS="$OUT/scrub-literals.txt"
+  grep '==>' "$REPLACE" | grep -v '^regex:' | sed 's/==>.*//' | sed 's/^literal[:]//' > "$LITS"
+  # Blobs already reachable from the public base were published with it and are
+  # never exported by the range-limited rewrite; G8a counts only hits outside them.
+  BASE_OBJS="$OUT/base-objects.txt"
+  git -C "$CLONE" rev-list --objects "$BASE_SHA" | awk '{print $1}' | sort -u > "$BASE_OBJS"
+  rungate "G8a no scrubbed literal in any NEW blob of the new range (hits outside the public base's objects; 0 = clean)"     "for c in \$(git -C '$CLONE' rev-list '$RANGE'); do git -C '$CLONE' grep -l -F -f '$LITS' \$c -- . 2>/dev/null | sed 's/^[0-9a-f]*://' | while read -r f; do git -C '$CLONE' rev-parse \"\$c:\$f\"; done; done | sort -u | comm -23 - '$BASE_OBJS' | wc -l"
+  rungate "G8b no scrubbed literal in any commit message of the new range (0 = clean)"     "git -C '$CLONE' log --format=%B '$RANGE' | grep -c -F -f '$LITS' || true"
+  rungate "G8c patches changed by the scrub (patch-ids only in the old range; expected > 0)"     "comm -23 <(git -C '$CLONE' log -p --no-merges '$OLD_RANGE' | git patch-id --stable | awk '{print \$1}' | sort) <(git -C '$CLONE' log -p --no-merges '$RANGE' | git patch-id --stable | awk '{print \$1}' | sort) | wc -l"
+fi
 
 rungate "G7c script hygiene (no absolute local paths, no identities in the script text)" \
   "grep -nE '[A-Za-z]:[\\\\/]|@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}' '$0' || echo 'clean'"

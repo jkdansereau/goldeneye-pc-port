@@ -53,6 +53,22 @@ rm -rf "$OUT"
 mkdir -p "$OUT/licenses"
 cp "$EXE" "$OUT/$EXE_NAME"
 chmod 755 "$OUT/$EXE_NAME"
+EXES=("$OUT/$EXE_NAME")
+
+# --- sibling-region executables ------------------------------------------
+# port/src/romdata.c relaunches the exe matching the ROM the user actually has
+# (region re-exec guard), so the bundle carries all three region builds, the
+# same as the Windows and Linux bundles. Looked up next to the NTSC exe and in
+# the per-region build dirs <BUILD_DIR>-pal / <BUILD_DIR>-jpn.
+for cand in "$BUILD_DIR"/ge007.pal.aarch64 "${BUILD_DIR}-pal"/ge007.pal.aarch64             "$BUILD_DIR"/ge007.jpn.aarch64 "${BUILD_DIR}-jpn"/ge007.jpn.aarch64; do
+  sib="$(basename "$cand")"
+  if [ -f "$cand" ] && [ -x "$cand" ] && [ "$sib" != "$EXE_NAME" ] && [ ! -f "$OUT/$sib" ]; then
+    file "$cand" | grep -q arm64 || { echo "error: $cand is not an arm64 Mach-O" >&2; exit 1; }
+    cp "$cand" "$OUT/$sib"; chmod 755 "$OUT/$sib"
+    EXES+=("$OUT/$sib")
+    echo "    + $sib  (sibling region, from $cand)"
+  fi
+done
 
 # --- dylib bundling ----------------------------------------------------
 is_system() { case "$1" in /usr/lib/*|/System/*) return 0 ;; *) return 1 ;; esac; }
@@ -128,19 +144,19 @@ bundle_sdl3_if_needed() {
   bundle_dep "$OUT/libSDL3.dylib" "@loader_path"
 }
 
-bundle_dep "$OUT/$EXE_NAME" "@executable_path"
+for x in "${EXES[@]}"; do bundle_dep "$x" "@executable_path"; done
 bundle_sdl3_if_needed
-strip_rpaths "$OUT/$EXE_NAME"
+for x in "${EXES[@]}"; do strip_rpaths "$x"; done
 for f in ${SIGN_LIST[@]+"${SIGN_LIST[@]}"}; do strip_rpaths "$f"; done
 
 # Ad-hoc sign everything we rewrote (libs first, exe last). Without this an
 # arm64 binary is killed on launch ("Killed: 9").
-for f in ${SIGN_LIST[@]+"${SIGN_LIST[@]}"} "$OUT/$EXE_NAME"; do
+for f in ${SIGN_LIST[@]+"${SIGN_LIST[@]}"} "${EXES[@]}"; do
   codesign --force -s - "$f" 2>&1 | sed 's/^/    /'
 done
 
 # Guard: nothing may still point into Homebrew / the build machine.
-for f in ${SIGN_LIST[@]+"${SIGN_LIST[@]}"} "$OUT/$EXE_NAME"; do
+for f in ${SIGN_LIST[@]+"${SIGN_LIST[@]}"} "${EXES[@]}"; do
   if otool -L "$f" | tail -n +2 | awk '{print $1}' | grep -Eq '^(/opt/|/usr/local/|/Users/|/private/|@rpath/)'; then
     echo "error: $f still references a non-system path:" >&2; otool -L "$f" >&2; exit 1
   fi
@@ -151,7 +167,7 @@ otool -L "$OUT/$EXE_NAME" | tail -n +2 | awk '{print "      " $1}' | grep -v '@e
 
 # --- docs + licenses ---------------------------------------------------
 DEPS_BLOCK=$'## macOS (Apple Silicon, experimental)\n\nThis is an experimental build for Macs with Apple Silicon (M1 or later,\nmacOS @MINOS@ or newer). SDL2 and the C++ runtime are bundled in this folder and\nfound automatically; nothing needs installing, and Homebrew is not required.\n\nThe app is not signed with an Apple Developer ID or notarized, so Gatekeeper\nblocks it when this folder came from a download. After unpacking, open Terminal\nin this folder and run, once:\n\n    xattr -dr com.apple.quarantine .\n\nThen run `./@EXE@` from Terminal.\n'
-MINOS="$(for f in ${SIGN_LIST[@]+"${SIGN_LIST[@]}"} "$OUT/$EXE_NAME"; do otool -l "$f" | awk '/LC_BUILD_VERSION/ {f=1} f && /minos/ {print $2; exit}'; done | sort -V | tail -1)"
+MINOS="$(for f in ${SIGN_LIST[@]+"${SIGN_LIST[@]}"} "${EXES[@]}"; do otool -l "$f" | awk '/LC_BUILD_VERSION/ {f=1} f && /minos/ {print $2; exit}'; done | sort -V | tail -1)"
 echo "    minimum macOS (highest minos of the bundled Mach-Os): $MINOS"
 DEPS_BLOCK="${DEPS_BLOCK//@EXE@/$EXE_NAME}"
 DEPS_BLOCK="${DEPS_BLOCK//@MINOS@/$MINOS}"

@@ -51,6 +51,8 @@
 #   GE_MAC_DIR     remote game dir on the Mac (binary + data/); required for mac
 #   GE_MAC_EXE     remote binary name inside GE_MAC_DIR (default: ge007)
 #   GE_MAC_BUILD_CMD  optional command run in GE_MAC_DIR before the sweep
+#   GE_MAC_PIXEL   set to 1 to run the mac pixel row (default OFF, D1224: the Mac
+#                  sim is not run-to-run reproducible, so no mac golden set exists)
 #   GE_GATE_SSH_OPTS  extra ssh/scp options
 #   GE_DECK_EXE       LOCAL path (repo-relative or absolute) to the prebuilt
 #                     bundled Linux artifact to stage on the Deck (built in the
@@ -308,7 +310,102 @@ gate_mac() {
     run ssh $SSHO "$h" "cd '$dir' && rm -rf levelbench.sh $macwd ppm ge007.crash.log; find . -maxdepth 1 -name 'gate-*' -exec rm -rf {} +"
     if [ $bad = 0 ]; then row mac "21-level crash-free + fire smoke + expected frame count" PASS "fresh dirs, verify.sh-pinned ini, quit-line tell (§D95)"
     else row mac "21-level crash-free + fire smoke + expected frame count" FAIL "$bad bad:$badl"; fi
-    row mac "pixel compare" SKIPPED "no mac goldens exist (capturing a set is a maintainer decision)"
+}
+
+# --- macOS pixel tier (v0.7.0 Mac parity) --------------------------------
+# The golden recipe on the Mac, spelled like the Deck tier (per-level fresh dir,
+# pinned ini + canonical eep, golden --dump window and --script, pinned seed,
+# GE_INPUTSCRIPT_MS=0) but launched over ssh, which macOS allows (D1148: the
+# ssh-launched sweep paces and captures normally). Frames come back and are
+# compared with framediff against tools_pc/golden/<lvl>/<set> (default set
+# `mac`). GE_MAC_PIXEL_CAPTURE=1 writes that set from the run instead (a
+# maintainer-approved capture; re-run without it to prove the set reproduces).
+# Opt-in: the row runs only with GE_MAC_PIXEL=1 (or a capture). D1224: on the
+# 60 Hz MacBook Air two runs of the same exe end in different sim states, so a
+# captured set failed 20/21 against itself; no mac set is committed.
+gate_mac_pixel() {
+    local h=${HOST:-${GE_MAC_HOST:-}} dir=${GE_MAC_DIR:-} exe=${GE_MAC_EXE:-ge007}
+    local gset=${GE_MAC_GOLDEN_SET:-mac} cap=${GE_MAC_PIXEL_CAPTURE:-0}
+    local romid=${GE_MAC_ROMID:-ntsc-final} fps absdir p name l dump script lo hi step last qf secs wd
+    local exp got v fd frc tolpct bad=0 badl= have=0 n=0 py=""
+    local chk="pixel compare vs $gset goldens (golden recipe over ssh + framediff)"
+    [ "$cap" = 1 ] && chk="CAPTURE $gset golden set (golden recipe over ssh)"
+    # D1224: two runs of one Mac exe diverge in sim state (60 Hz panel, no
+    # display-locked tick), so no golden set reproduces; the row is opt-in.
+    if [ "${GE_MAC_PIXEL:-0}" != 1 ] && [ "$cap" != 1 ]; then
+        row mac "$chk" SKIPPED "opt-in GE_MAC_PIXEL=1 (Mac sim not run-to-run reproducible, D1224)"; return; fi
+    if [ -z "$h" ] || [ -z "$dir" ]; then row mac "$chk" SKIPPED "no host (arg/GE_MAC_HOST) or GE_MAC_DIR"; return; fi
+    if [ "$cap" != 1 ]; then
+        for p in $LEVEL_PAIRS; do name=${p%%:*}
+            ls "$ROOT/tools_pc/golden/$name/$gset"/*.png >/dev/null 2>&1 && have=$((have + 1))
+        done
+        [ $have = 0 ] && { row mac "$chk" SKIPPED "no '$gset' goldens under tools_pc/golden/<lvl>/$gset"; return; }
+    else
+        for py in python3 python; do "$py" -c 'import PIL' >/dev/null 2>&1 && break; py=""; done
+        [ -n "$py" ] || { row mac "$chk" FAIL "no python with Pillow to write the PNGs"; return 0; }
+    fi
+    load_golden_recipe
+    case "$romid" in pal-final) fps=50 ;; *) fps=60 ;; esac
+    if [ $DRY = 1 ]; then absdir=$dir
+    else absdir=$(ssh $SSHO "$h" "cd '$dir' && pwd" 2>/dev/null); [ -n "$absdir" ] || absdir=$dir; fi
+    wd="$absdir/gpx"
+    echo "mac pixel artifact: $absdir/$exe set=$gset capture=$cap romid=$romid"
+    # shellcheck disable=SC2086
+    run scp $SSHO "$ROOT/tools_pc/levelbench.sh" "$h:$dir/levelbench.sh"
+    # shellcheck disable=SC2086
+    run ssh $SSHO "$h" "rm -rf '$wd' && mkdir -p '$wd/_seed/data' && cd '$dir' && cp -r data/ge007.$romid.z64 data/pccg-$romid data/pcmodels-$romid '$wd/_seed/data/' && printf '[Window]\nWidth = 640\nHeight = 480\n[Video]\nDeckPresetApplied = 1\nFpsCap = $fps\n' > '$wd/_seed/data/ge007.ini'"
+    # shellcheck disable=SC2086
+    run scp $SSHO "$ROOT/tools_pc/golden/ge007.eep" "$h:$wd/_seed/data/ge007.eep"
+    for p in $LEVEL_PAIRS; do
+        name=${p%%:*}; l=${p##*:}; n=$((n + 1))
+        dump=$(golden_dump_for "$name"); script=$(golden_script_for "$name")
+        IFS='-:' read -r lo hi step <<< "$dump"
+        last=$(( lo + step * ((hi - lo) / step) )); qf=$(( last + 2 )); secs=$(( (qf + 59) / 60 + 60 ))
+        # One fresh dir per level (D1137: a clean exit rewrites the ini; a shared ppm/
+        # mixes runs). levelbench's level goes BEFORE the env args (D1142) and --out is
+        # absolute (D1148).
+        # shellcheck disable=SC2086
+        run ssh $SSHO "$h" "cd '$dir' && rm -rf '$wd/$name' && mkdir -p '$wd/$name' && cp -r '$wd/_seed/data' '$wd/$name/data' && bash levelbench.sh --dir '$wd/$name' --exe '$absdir/$exe' --secs $secs --script 'raw:$script' --dump '$dump' --out '$wd/$name/out' $l GE_RSEED=$GOLDEN_SEED GE_FAKE_DECK=0 GE_INPUTSCRIPT_MS=0 >/dev/null 2>&1; cat '$wd/$name/out/summary.txt' 2>/dev/null || echo 'HARNESS ERROR: no summary.txt at $wd/$name/out'" > "$OUT/macpx-$name.txt" 2>&1
+        [ $DRY = 1 ] && continue
+        rm -rf "$OUT/mac-pixel/$name"; mkdir -p "$OUT/mac-pixel/$name"
+        # shellcheck disable=SC2086
+        scp $SSHO -r "$h:$wd/$name/out/ppm" "$OUT/mac-pixel/$name/" >/dev/null 2>&1
+        v=$(judge_summary "$OUT/macpx-$name.txt")
+        exp=$(expect_frames "$dump")
+        got=$(ls "$OUT/mac-pixel/$name/ppm"/*.ppm 2>/dev/null | wc -l | tr -d '[:space:]')
+        [ "$v" = PASS ] && [ "$got" != "$exp" ] && v="FAIL:frames=$got expected=$exp (window $dump, §D95)"
+        if [ "$v" = PASS ] && [ "$cap" = 1 ]; then
+            local g="$ROOT/tools_pc/golden/$name/$gset" f
+            rm -rf "$g"; mkdir -p "$g"
+            for f in "$OUT/mac-pixel/$name/ppm"/*.ppm; do
+                "$py" -c "import sys; from PIL import Image; Image.open(sys.argv[1]).save(sys.argv[2])" "$f" "$g/$(basename "$f" .ppm).png" || v="FAIL:png write"
+            done
+        elif [ "$v" = PASS ]; then
+            if ! ls "$ROOT/tools_pc/golden/$name/$gset"/*.png >/dev/null 2>&1; then v="FAIL:no $gset golden for $name"
+            else
+                fd=$(python3 "$ROOT/tools_pc/framediff.py" "$OUT/mac-pixel/$name/ppm" --golden "$ROOT/tools_pc/golden/$name/$gset" 2>&1); frc=$?
+                echo "$fd" > "$OUT/macpx-$name-framediff.txt"
+                if [ $frc = 3 ]; then v="FAIL:capture size != golden size"
+                elif [ $frc = 1 ]; then v="FAIL:framediff structural vs $gset"
+                elif [ $frc = 2 ]; then v="FAIL:framediff found no matching stems (window $dump)"
+                else
+                    # Same per-level tolerance table as verify.sh (empty = structural only, e.g. cuba).
+                    tolpct=$(golden_tolpct_for "$name")
+                    if [ -n "$tolpct" ]; then
+                        python3 "$ROOT/tools_pc/framediff.py" "$OUT/mac-pixel/$name/ppm" --golden "$ROOT/tools_pc/golden/$name/$gset" --exact --tol 2 --tol-pct "$tolpct" > "$OUT/macpx-$name-exact.txt" 2>&1 ||
+                            v="FAIL:per-pixel over tol 2 (limit ${tolpct}%)"
+                    fi
+                fi
+            fi
+        fi
+        echo "mac pixel $name: $v (frames $got/$exp)"
+        [ "$v" = PASS ] || { bad=$((bad + 1)); badl="$badl $name(${v#FAIL:})"; }
+    done
+    [ $DRY = 1 ] && { row mac "$chk" PASS "dry-run: nothing launched"; return; }
+    # shellcheck disable=SC2086
+    run ssh $SSHO "$h" "rm -rf '$wd' '$dir/levelbench.sh'"
+    if [ $bad = 0 ]; then row mac "$chk" PASS "$n/21 levels"
+    else row mac "$chk" FAIL "$bad bad:$badl"; fi
 }
 
 # --- Deck pixel gate (D1136) ----------------------------------------------
@@ -524,11 +621,11 @@ gate_deck() {
 case $MODE in
     win) gate_win;;
     deck) gate_deck;;
-    mac) gate_mac;;
+    mac) gate_mac; gate_mac_pixel;;
     # Print/write the by-eye checklist on its own, without burning a sweep: the record exists so
     # the maintainer can fill it before the gate is run (D1155).
     playtest) gate_playtest;;
-    all) gate_win; gate_deck; gate_mac;;
+    all) gate_win; gate_deck; gate_mac; gate_mac_pixel;;
 esac
 
 echo

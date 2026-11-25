@@ -99,12 +99,26 @@ void portCamViewTick(void)
  * builds the view from - every mode's (gameplay, intro, cutscene, death) */
 static float s_noteEye[3], s_noteLook[3];
 static int s_noted;
+/* D1221: the room and stage are snapshotted here, on the game thread, while
+ * the player that built this camera is valid. portCamViewDescribe runs on the
+ * render thread (F12) and used to read g_CurrentPlayer's tile pointers itself;
+ * after a level -> title change those point into the freed stage pool, and
+ * the read crashed (0xc0000005, chaos sign-off 2026-11-24). */
+static int s_noteRoom = -1, s_noteStage = -1;
 
 void portCamViewNote(const void *posv, const void *lookv)
 {
     const coord3d *pos = (const coord3d *)posv, *look = (const coord3d *)lookv;
     s_noteEye[0] = pos->x; s_noteEye[1] = pos->y; s_noteEye[2] = pos->z;
     s_noteLook[0] = look->x; s_noteLook[1] = look->y; s_noteLook[2] = look->z;
+    s_noteRoom = -1;
+    if (g_CurrentPlayer) {
+        if (g_CurrentPlayer->cameramode == 1 && g_CurrentPlayer->cameratile)
+            s_noteRoom = g_CurrentPlayer->cameratile->room;
+        else if (g_CurrentPlayer->field_488.current_tile_ptr_for_portals)
+            s_noteRoom = g_CurrentPlayer->field_488.current_tile_ptr_for_portals->room;
+    }
+    s_noteStage = (int)lvlGetCurrentStageToLoad();
     s_noted = 1;
 }
 
@@ -119,19 +133,17 @@ float portCamViewEyeY(void)
 void portCamViewDescribe(char *out, size_t n)
 {
     float len, k;
-    int room = -1;
+    const int room = s_noteRoom, stage = s_noteStage;
     if (!n)
         return;
     out[0] = 0;
-    if (!s_noted || !g_CurrentPlayer)
+    /* D1221: snapshot only; no camera line once the stage has changed (the
+     * menus after a level would otherwise report the level's last camera) */
+    if (!s_noted || stage != (int)lvlGetCurrentStageToLoad())
         return;
     len = sqrtf(s_noteLook[0] * s_noteLook[0] + s_noteLook[1] * s_noteLook[1] + s_noteLook[2] * s_noteLook[2]);
     k = len > 0.0f ? 1000.0f / len : 0.0f;
-    if (g_CurrentPlayer->cameramode == 1 && g_CurrentPlayer->cameratile)
-        room = g_CurrentPlayer->cameratile->room;
-    else if (g_CurrentPlayer->field_488.current_tile_ptr_for_portals)
-        room = g_CurrentPlayer->field_488.current_tile_ptr_for_portals->room;
-    snprintf(out, n, "stage %d room %d GE_CAMVIEW=\"%.0f,%.0f,%.0f,%.0f,%.0f,%.0f,0,%d\"", (int)lvlGetCurrentStageToLoad(), room,
+    snprintf(out, n, "stage %d room %d GE_CAMVIEW=\"%.0f,%.0f,%.0f,%.0f,%.0f,%.0f,0,%d\"", stage, room,
              s_noteEye[0], s_noteEye[1], s_noteEye[2],
              s_noteEye[0] + s_noteLook[0] * k, s_noteEye[1] + s_noteLook[1] * k, s_noteEye[2] + s_noteLook[2] * k, room);
 }

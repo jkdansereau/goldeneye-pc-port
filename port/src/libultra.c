@@ -3039,6 +3039,16 @@ typedef struct PortTimer {
 
 static PortTimer g_ptimers[PORT_MAX_TIMERS];
 
+/* D1223: osSetTimer() runs on the game thread and portServiceTimers() on the
+ * tick thread; both write the same slot. Unlocked, a one-shot fire posted its
+ * message first and cleared `active` after it, so a game thread woken by that
+ * message could re-arm the slot (bossInitMainthreadData's 100 ms set/recv
+ * loop) in between and have the late `active = 0` erase the new timer: it
+ * never fired and startup waited forever with no frame (the D593 no-frame
+ * hang). All slot state is now changed under this lock, and due messages are
+ * sent after the slot's next state is final. */
+static pthread_mutex_t s_timerLock = PTHREAD_MUTEX_INITIALIZER;
+
 /* cycles -> microseconds at the RSP counter rate. Inverse of
  * OS_USEC_TO_CYCLES(). */
 static uint64_t portCyclesToUs(OSTime cycles)
@@ -3050,8 +3060,10 @@ int osSetTimer(OSTimer *timer, OSTime start, OSTime period,
                OSMesgQueue *mq, OSMesg msg)
 {
     PortTimer *pt = NULL;
+    uint32_t periodUs;
     int i;
 
+    pthread_mutex_lock(&s_timerLock);
     timer->interval = period;
     timer->value = start;
     timer->mq = mq;
@@ -3061,44 +3073,65 @@ int osSetTimer(OSTimer *timer, OSTime start, OSTime period,
         if (g_ptimers[i].os == timer) { pt = &g_ptimers[i]; break; }
         if (!g_ptimers[i].active && !pt) pt = &g_ptimers[i];
     }
-    if (!pt) return -1;
+    if (!pt) {
+        pthread_mutex_unlock(&s_timerLock);
+        return -1;
+    }
 
     pt->os = timer;
-    pt->active = 1;
-    pt->periodUs = (uint32_t)portCyclesToUs(period);
+    pt->periodUs = periodUs = (uint32_t)portCyclesToUs(period);
     pt->fireUs = sysGetMicroseconds() + portCyclesToUs(start);
+    pt->active = 1;
+    pthread_mutex_unlock(&s_timerLock);
     sysLogPrintf(LOG_NOTE, "timer set: t=%p start=%lluus period=%uus mq=%p",
                  (void *)timer, (unsigned long long)portCyclesToUs(start),
-                 pt->periodUs, (void *)mq);
+                 periodUs, (void *)mq);
     return 0;
 }
 
 int osStopTimer(OSTimer *timer)
 {
-    int i;
+    int i, rc = -1;
+    pthread_mutex_lock(&s_timerLock);
     for (i = 0; i < PORT_MAX_TIMERS; ++i) {
         if (g_ptimers[i].os == timer) {
             g_ptimers[i].active = 0;
-            return 0;
+            rc = 0;
+            break;
         }
     }
-    return -1;
+    pthread_mutex_unlock(&s_timerLock);
+    return rc;
 }
 
 static void portServiceTimers(void)
 {
+    /* Collect due messages under the lock, send them after it (D1223). */
+    struct { OSTimer *t; OSMesgQueue *mq; OSMesg msg; } due[PORT_MAX_TIMERS * 4];
+    int ndue = 0, i, k;
     uint64_t now = sysGetMicroseconds();
-    int i;
+
+    pthread_mutex_lock(&s_timerLock);
     for (i = 0; i < PORT_MAX_TIMERS; ++i) {
         PortTimer *pt = &g_ptimers[i];
         if (!pt->active) continue;
         while (pt->fireUs <= now) {
-            sysLogPrintf(LOG_NOTE, "timer fire: t=%p mq=%p",
-                         (void *)pt->os, (void *)pt->os->mq);
-            osSendMesg(pt->os->mq, pt->os->msg, OS_MESG_NOBLOCK);
+            if (ndue < (int)(sizeof due / sizeof due[0])) {
+                due[ndue].t = pt->os;
+                due[ndue].mq = pt->os->mq;
+                due[ndue].msg = pt->os->msg;
+                ndue++;
+            }
             if (!pt->periodUs) { pt->active = 0; break; }
             pt->fireUs += pt->periodUs;
         }
+    }
+    pthread_mutex_unlock(&s_timerLock);
+
+    for (k = 0; k < ndue; ++k) {
+        sysLogPrintf(LOG_NOTE, "timer fire: t=%p mq=%p",
+                     (void *)due[k].t, (void *)due[k].mq);
+        osSendMesg(due[k].mq, due[k].msg, OS_MESG_NOBLOCK);
     }
 }
 
@@ -3107,10 +3140,12 @@ static uint64_t portNextTimerUs(void)
 {
     uint64_t earliest = ~0ull;
     int i;
+    pthread_mutex_lock(&s_timerLock);
     for (i = 0; i < PORT_MAX_TIMERS; ++i) {
         PortTimer *pt = &g_ptimers[i];
         if (pt->active && pt->fireUs < earliest) earliest = pt->fireUs;
     }
+    pthread_mutex_unlock(&s_timerLock);
     return earliest;
 }
 
