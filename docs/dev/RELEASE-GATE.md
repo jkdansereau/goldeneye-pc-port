@@ -152,3 +152,27 @@ Recorded from the v0.7.0 re-issue (line `ae3d6c62`). Each trap cost a rebuild or
   the system dirs (no MinGW), launch a level with `GE_QUITFRAME`; the first launch must generate
   `pccg-*`/`pcmodels-*` itself.
 - Never commit that box's hostname or account name (rule 1): it is `<pc2>` in tracked text.
+
+## Tag convention, and what CI itself gates (v0.7.0, 2026-11-26)
+
+**Tag grammar (CI enforces it; `ci.yml` `release` job).** A pushed tag must equal `v$(GE007_VERSION)` from
+`CMakeLists.txt` or the release job fails. A plain `vMAJOR.MINOR.PATCH` creates a **draft full release**; a
+suffixed tag (`v0.8.0-rc1`, `-beta2`) creates a **draft pre-release** -- that is the convention for anything
+meant to be tried and replaced, and it is what keeps `releases/latest` (the README download button and the
+`Game.CheckUpdates` endpoint, which ignores pre-releases) pointing at a real release (D1228). Publishing is
+always a maintainer act on GitHub; CI never publishes.
+
+**What CI gates on the binaries it publishes** (added pre-cut, D1229): the Linux job fails any published exe
+whose `PT_TLS` exceeds 16 KiB (the D1225 no-sound class); the macOS job builds all three regions on a tag and
+then fails unless the tarball contains exactly `ge007.aarch64`, `ge007.pal.aarch64`, `ge007.jpn.aarch64`;
+`bundle-win.sh` verifies the engine's PE import closure and refuses a bundle with a ROM or oversized blob.
+
+**What CI cannot gate:** every tier that *launches* the game (`artifact_gates.sh` selftest / wrong-region /
+soak, the menu sweep, chaos, the pixel sweep) needs a ROM, and no ROM may exist in a CI artifact job. Those
+tiers are what the four-box wave on the downloaded CI assets is for -- the published files have never been
+executed anywhere until that wave runs them.
+
+**Where the gates must run:** `artifact_gates.sh` compares each exe's embedded stamp against the HEAD of the
+checkout it is run from, so gating a line-tip artifact from a `main` checkout fails the identity tier by
+construction (D83 item 4). Run them from a worktree at the line tip, with `git` resolvable in that shell and
+the `data/` ROMs + `pccg-*` / `pcmodels-*` sidecars staged in that worktree.

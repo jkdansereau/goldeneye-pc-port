@@ -4,8 +4,9 @@ A native PC port of the original Nintendo 64 *GoldenEye 007*, compiled from the
 [GoldenEye 007 decompilation](https://github.com/n64decomp/007). No emulator.
 
 The full single-player campaign runs at 120 fps and beyond (up to 240, or Auto to match your
-monitor: F10 -> *Video*), or at a steady 60 fps on a 60 Hz display. 2-4 player split-screen multiplayer works on
-every multiplayer map. Mods and HD texture packs are supported as an opt-in
+monitor: F10 -> *Video*), or at a steady 60 fps on a 60 Hz display. 2-4 player split-screen multiplayer
+runs on every multiplayer map (2 and 3 player sessions are the ones playtested
+with real controllers; a four-pad session is still open). Mods and HD texture packs are supported as an opt-in
 (`data/mods/`, `mods/<name>/textures/`); the XBLA HD layer is experimental and
 off by default. This is a pre-1.0
 release: the known issues are listed at
@@ -129,4 +130,7 @@ endorsed by, or sponsored by Nintendo, Rare, Microsoft, MGM, Danjaq, or EON
 Productions. No ROM, game assets, or official logos are distributed.
 
 See `licenses/` for the port's MIT license, the upstream project `NOTICE`, and
-the third-party library licenses (SDL2, zlib@LICENSE_EXTRA@).
+the license texts for the third-party code this download carries@LICENSE_EXTRA@.
+The asset tool in `prepare-assets/` is a single-file Python bundle: it carries
+PyInstaller's bootloader and an embedded CPython, whose texts are in
+`licenses/` too.

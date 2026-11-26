@@ -18,21 +18,21 @@
 - **120 fps and beyond, at original speed.** 90, 120, 144, 165 or 240, or **Auto** to match your display (up to 240). The game still simulates at the N64's tick rate; the extra frames are blended between ticks — the camera, the level, the sky, and each guard, door and object along its own motion. A rework of f1zz1ec0ke's #137.
 - **A long smoothness pass on that path.** From the maintainer's playtest: the pace no longer drops its display lock on a single late frame (D1197), and the aim sight and the first-person gun now move between game ticks like the rest of the picture instead of jumping every second frame (D1216, D1217). On a fixed-refresh 120 Hz panel in exclusive fullscreen the game holds 120 presents a second (it had fallen to 59; D1218).
 - **All three regions ship in every download.** Each package carries the US, PAL and Japanese builds, and the engine starts the one that matches the ROM you actually put in `data/`. The US version is the supported one; **PAL and Japanese are included and experimental**.
-- **Sound on Linux.** On PulseAudio/ALSA systems (Fedora-class distros, Ubuntu) the v0.7.0 line ran silent — no audio device opened. Fixed; the release gate now fails any Linux build that could re-introduce it.
+- **Sound on Linux.** On PulseAudio/ALSA systems (Fedora-class distros, Ubuntu) the v0.7.0 line ran silent — no audio device opened. Fixed; the artifact gate now fails any Linux build whose thread-local data is big enough to re-introduce it, and CI runs that check on the binaries it publishes.
 - **Drop-in mods.** A mod patch, a mod `.z64`, or a `.zip`/`.7z` holding one of them can be dragged onto the running game or onto the executable and is imported in the background. `mods/<name>/` is read at boot; the options menu has a *Mod* row.
 - **HD texture packs (opt-in).** `Video.TexturePack = <name>` loads PNG replacements from `mods/<name>/textures/`. Off by default, so a fresh install looks exactly like the previous release.
 - **The XBLA HD layer, off by default.** The port can read HD level, character and weapon data from your own copy of the Xbox 360 release. It ships disabled and is ini-only (`Mod.XblaHd`); treat it as experimental.
 - **macOS on Apple Silicon (experimental), now on equal footing with the other builds.** The download ships all three region exes, and the macOS build passed the same artifact gates as Windows and Linux.
 - **Fewer crashes on the rough edges:** a missing or wrong ROM now says what is wrong instead of closing the window without a word, F12 on the menus after leaving a level no longer crashes, and a rare no-frame hang at launch is fixed.
 
-**Not in this release, so you can stop looking for it:** online co-op (no network code is compiled into any v<version> download), and a 4-pad split-screen session with real pads on every platform (one is still owed for 1.0).
+**Not in this release, so you can stop looking for it:** online co-op (no network code is compiled into any v<version> download). Split-screen is in, and 2-4 players work on every multiplayer map; what has not been verified since that work landed is a **four-pad** session with four real controllers on each platform, and that stays a 1.0 item.
 
 ## Downloads
 
 | File | Platform |
 |---|---|
 | `goldeneye-pc-port-<version>-win64.zip` | Windows 10/11, 64-bit. US, PAL and JP ROMs. |
-| `goldeneye-pc-port-<version>-linux-x86_64.tar.gz` | Linux x86-64 (glibc 2.31+), including Steam Deck. US, PAL and JP ROMs. |
+| `goldeneye-pc-port-<version>-linux-x86_64.tar.gz` | Linux x86-64 (glibc 2.29+), including Steam Deck. US, PAL and JP ROMs. |
 | `goldeneye-pc-port-<version>-macos-arm64.tar.gz` | macOS 14+ on Apple Silicon (experimental). US, PAL and JP ROMs. |
 
 Each download is ready to run: it carries its runtime libraries, a README, the license texts and the one-time asset tool. **No ROM and no game assets are included; you need your own GoldenEye 007 ROM.**
@@ -118,7 +118,7 @@ Without Terminal: after macOS blocks the first launch, open System Settings → 
 ## Changed
 
 - Windows: per-monitor DPI awareness, so fullscreen on a scaled 4K display is native resolution.
-- The Linux bundle is built in a pinned Steam Runtime "sniper" container, so it runs on glibc 2.31+ instead of the 2.38 the earlier Linux builds needed.
+- The Linux bundle is built in a pinned Steam Runtime "sniper" container, so it needs glibc 2.29 or newer (measured on the shipped builds) instead of the 2.38 the earlier Linux builds needed. SDL2 ships in the folder; zlib and OpenGL come from your system.
 - F10 dropdowns stay inside the settings box; slider labels fit at HUD scale 150; the crosshair look is no longer reset by the *Display mode* presets.
 - The old front-end *Velocity* pointer mode is removed; retired ini keys are ignored quietly.
 
@@ -144,15 +144,15 @@ The Dam guard-tower window/doorway artefact is the game's own portal-descent beh
 
 ## What was tested before publishing
 
-Each of the three files above was run from a fresh folder with only the ROM in `data/`, on four machines: a Windows 11 PC (120 Hz panel, NVIDIA GPU), an Apple Silicon MacBook (M3, macOS 15), an older Linux laptop (Fedora, Intel HD 3000 graphics — deliberately low-end) and a Steam Deck (SteamOS, Game Mode).
+Each of the three files above was run from a fresh folder with only the ROM in `data/`, on four machines: a Windows 10 PC (120 Hz panel, NVIDIA GPU), an Apple Silicon MacBook (M3, macOS 15), an older Linux laptop (Fedora, Intel HD 3000 graphics — deliberately low-end) and a Steam Deck (SteamOS, Game Mode).
 
-- **All three region builds in each package** were checked for identity (the stamp each exe reports), for the absence of any network or co-op code, for their options selftests, for rejecting a ROM of the wrong region, and for a 60–90 second soak: **9/9 on Windows, 15/15 on macOS, 15/15 on the Linux laptop** (3 regions x 5 checks).
+- **All three region builds in each package** were checked for identity (the stamp each exe reports), for the absence of any network or co-op code, for their options selftests, for rejecting a ROM of the wrong region, and for a 60–90 second soak: **15/15 on Windows, 15/15 on macOS, 15/15 on the Linux laptop** (3 regions x 5 checks).
 - **Every mission through the front end, with real OS input:** all 20 solo missions were started through the menus — no level launch commands, the mouse pointer and keyboard only — on Windows, macOS and the Linux laptop: **20/20 reached, 20/20 exited cleanly**, no crash logs, no error lines.
 - **Crash-free run through all 21 level loads** (the 20 missions plus the credits stage) on macOS and on the Steam Deck, with exact frame counts and an orderly exit: **21/21 PASS**.
 - **Chaos passes:** a scripted new-player run (menus, briefing, first level), a random-input "masher", screenshots taken across level transitions, and on macOS app-switching, minimize/restore, native fullscreen in and out, window resize and Cmd+Q — **no crashes, every exit code 0**.
 - **First-launch asset conversion** from the shipped archives themselves (ROM only, no pre-extracted files): **PASS on all four**, including sound on Linux.
 - **Pixel comparison against recorded reference frames:** the Windows build reproduces the committed reference captures (21-level sweep in its pinned pacing regime, plus the PAL and Japanese Dam frames against their own sets). On the Deck the gate runs its **structural** tier — every level renders as a real, correctly framed frame of the right size and content — and the Deck's per-pixel tier was not gated for this release: the Deck reference frames are from 2026-10-06 and the game state, not the render, drifts between runs on that hardware. Re-cutting the Deck reference frames is a post-release item. The macOS per-pixel tier is opt-in for the same reason (its 60 Hz panel does not give the pinned regime the Windows goldens were captured at).
-- A **human playtest pass** of the shipped files: campaign progress, movement and aim in a firefight, audio, split-screen, alt-tab, options changes, the credits.
+- A **human playtest pass by the maintainer on this code**: 120 Hz pacing feel on a 120 Hz panel, Cradle (the railing spot, Trevelyan, the watch, bodies staying), alt-tab behaviour, audio at level start, the explosion limits, the F10 option rows and the end credits — that pass is what surfaced D1220-D1223. The by-eye checklist in `docs/dev/RELEASE-GATE.md` is re-walked on the published files before this page goes up; the four-pad split-screen row on it is still open (see above).
 - PII scrub and legal/copyright review reports run clean on this tree before it was published.
 
 ## Thanks
@@ -177,7 +177,7 @@ gh attestation verify goldeneye-pc-port-<version>-win64.zip --repo jkdansereau/g
 
 ## License and rights
 
-MIT for this port's own code; the inherited decompilation is covered by [`NOTICE`](https://github.com/jkdansereau/goldeneye-pc-port/blob/v<version>/NOTICE). The downloads contain no ROM and no game assets — you supply your own. Nintendo, Rare, MGM, Danjaq and EON Productions hold the rights to GoldenEye 007 and its characters; the names are used here only to say which game this port runs. Vendored third-party components and their licenses are listed in `NOTICE` and travel in each download under `licenses/`.
+MIT for this port's own code; the inherited decompilation is covered by [`NOTICE`](https://github.com/jkdansereau/goldeneye-pc-port/blob/v<version>/NOTICE). The downloads contain no ROM and no game assets — you supply your own. Nintendo, Rare, MGM, Danjaq and EON Productions hold the rights to GoldenEye 007 and its characters, along with any other rights holder in GoldenEye or James Bond; the names are used here only to say which game this port runs. Vendored third-party components and their licenses are listed in `NOTICE` and travel in each download under `licenses/`.
 
 ---
 

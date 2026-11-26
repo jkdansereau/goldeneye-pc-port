@@ -1137,6 +1137,7 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D1226 | Kernel heartbeat fired a false "no frame rendered for 18446744073709551 ms" hang dump: the render thread could stamp g_lastFrameUs after the check sampled now and the unsigned gap wrapped; stamps now snapshotted, future stamp = 0 elapsed | FIXED 2026-11-26 (port) |
 | D1227 | Player-realistic menu-driven level sweep (tools_pc/playerdrive): every solo mission reached through the menus with real OS input on Windows/macOS/Linux X11, STAGE log line as evidence; plus CI's pinned get-pip.py checksum had drifted (the tag build would fail), now a versioned pip zipapp | DONE 2026-11-26 (tools + CI) |
 | D1228 | Release classification: the v0.7.0 notes say it is the first release not marked pre-release, but CI's release job passed `--prerelease` for **every** tag, so the GitHub Release would still have carried the pre-release badge and never become "latest" | FIXED 2026-11-26 (`.github/workflows/ci.yml` only; tag grammar decides, still always draft) |
+| D1229 | v0.7.0 pre-cut review pass (rule 6): CI's `macos-build` compiled NTSC only, so the published macOS asset would have carried one region exe while the release notes *and its own bundled README* claimed three; two of three bundles lacked the converter's CPython/PyInstaller license texts that NOTICE promises; five user-facing claims corrected against measurement (glibc floor 2.29, Windows tiers 15/15, Windows 10 not 11, 4-pad split-screen is a verification gap not a missing feature, the playtest row now names what was walked) | FIXED 2026-11-26 (CI + bundlers + docs; no `src/` or `port/` change) |
 Phase 2 replaced the Phase-1 demo loop with the real `mainproc()` on real OS
 threads, compiled GE's real `src/sched.c`, and brought in PD's fast3d software
 RSP (`port/fast3d/`). The boot path now runs: ROM map → DRAM reserve → video
@@ -30777,3 +30778,70 @@ So `releases/latest` -- the link the README download button uses, and the endpoi
 **Decision owed (maintainer, at the cut window):** the v0.6.0 **Draft** release -- publish it as a superseded point release, or discard it. v0.7.0's notes state plainly that v0.7.0 contains everything from v0.6.0 and that v0.6.0 was never published, so discarding loses nothing a player needs. Do not leave it as a draft forever: the ROADMAP's "no v0.6.0 release is published" ruling was about not publishing it *in the v0.7.0 window*, not about keeping a dangling draft.
 
 **Generalisable:** any tracker that reads GitHub's `releases/latest` (the update check, the README download link, a "latest" badge) is reading **published, non-pre-release** releases only. A release pipeline that marks stable tags as pre-releases makes its own update notifier blind to its newest build.
+
+## D1229: v0.7.0 pre-cut review pass -- CI's macOS asset would have shipped one region while the notes and its own README claimed three; two bundles lacked the converter's license texts; five published claims did not match measurement -- FIXED 2026-11-26 (CI + tools_pc + docs, no `src/`/`port/` change)
+
+**Why.** Rule 6: the 2026-11-26 docs rewrite (`2488be44`) added user-facing prose *after* the newest PII/legal
+reports (`2026-11-25`), so the text the tag publishes needed a fresh scrub + legal/factual pass before any cut.
+Scope: the delta `59fdf18d..58523ca0`, and every claim in the files CI publishes at the tag
+(`.github/release-notes.md`, `README.md`, `NOTICE`, `tools_pc/dist/README.md.in` as rendered into each bundle).
+
+**1. The macOS release asset was one region short (the real defect).** `ci.yml`'s `macos-build` configured and
+built `ntsc-final` only. `scripts/package-macos.sh` collects the other regions from sibling **build dirs**
+(`<BUILD_DIR>-pal/ge007.pal.aarch64`, `<BUILD_DIR>-jpn/...`) that CI never created, and its sibling loop is
+silent when they are absent -- so the tarball attached to the draft would have held one exe, nothing would have
+failed, and three documents would have been wrong at once: the release notes ("Every download ships `ge007`,
+`ge007.pal` and `ge007.jpn`" + the Downloads table), `tools_pc/dist/README.md.in` as the packager renders it
+("The executable is `ge007.aarch64`, **next to the PAL and Japanese builds** of the same version"), and the
+Known-issues row. The defect was invisible from here because the maintainer's local mac recipe
+(`scratch/out/mac/build.sh`) *does* build `build-mac-pal` / `build-mac-jpn`, so the locally gated bundle was
+correct. Fix: tag-only `Configure`/`Build (pal-final, jpn-final)` steps using the same sibling dir names (the
+Homebrew GCC probe moved into a `Resolve Homebrew GCC` step that exports `GCC`/`GXX`), plus a
+`Verify bundle regions (tag builds)` step that fails unless the tarball contains exactly the three
+`ge007*.aarch64` entries. A normal push build keeps its single-region mac cost.
+
+**2. NOTICE's license promise was untrue for two of three artifacts.** NOTICE says the converter's embedded
+parts ship their texts "in each download's `licenses/` folder". Measured against the built bundles: the win64
+`licenses/` carries `CPython-LICENSE.txt` + `PyInstaller-COPYING.txt` (the N1 block in `bundle-win.sh`), the
+Linux and macOS `licenses/` carried neither -- while both ship the same frozen `ge007-convert`. PyInstaller's
+bootloader is GPL-2.0-or-later (with the Bootloader Exception), so shipping the text is the licence's own
+requirement. Both bundlers now copy them, mirroring Windows. NOTICE's version parenthetical was also wrong:
+"CI's sibling 3.13" -- CI's Linux converter is frozen with the **sniper image's Python 3.9** (D1227 measured
+exactly that in the same container), the Windows CI job uses MSYS2's Python, and the local freezes are 3.8.20
+(the Win7 candidate) and 3.12.3. Rewritten as "the build environment's own".
+
+**3. Five published claims vs measurement.**
+
+| Claim | Ground truth | Corrected to |
+|---|---|---|
+| "Linux x86-64 (glibc 2.31+)" (notes, README) | `objdump -T` on the sniper-built bundle exes, all three regions: max `GLIBC_2.29`; `NEEDED` = bundled `libSDL2-2.0.so.0` + `libz/libpthread/libdl/libm/libc`; no `GLIBCXX_*`/`CXXABI_*` version requirement (the C++ runtime links statically) | "glibc 2.29 or newer (measured on the shipped builds); SDL2 bundled, zlib and OpenGL from your system" |
+| "9/9 on Windows ... (3 regions x 5 checks)" | 3 x 5 = 15, and the gate logs at the line tip read 5/5 per region | "15/15 on Windows" |
+| "a Windows 11 PC" | both Windows boxes in the matrix run `10.0.19045` | "a Windows 10 PC" |
+| "Not in this release ... a 4-pad split-screen session" | 2-4 player split-screen **is** in the release (D416-D423; maintainer 2P/3P real-pad playtest 2026-10-03). What is missing is the four-pad verification | reworded in the notes, and in the bundle README's "works on every multiplayer map" line |
+| "A human playtest pass of the shipped files: ... split-screen ..." | the by-eye passes recorded at this code are 120 Hz feel, Cradle, alt-tab, level-start audio, explosion limits, the F10 rows and the credits -- the pass that surfaced D1220-D1223; no split-screen playtest exists at this line | the bullet now names what was walked and states the open checklist row |
+
+**4. PII / identity scan: clean, no fix needed.** `git grep -F` with the scrub list
+(`docs/dev/notes/SCRUB-REPLACEMENTS-v070.txt`) at the line tip returns **0** tracked hits; the only IPv4-shaped
+literal in tracked text is `dxgkrnl 10.0.19041.7725` (a Windows driver version, not an address). The delta's
+added lines carry no LAN address, hostname, account name, home path or personal e-mail -- the only names are
+the public GitHub account inside URLs. The new `tools_pc/playerdrive/` scripts and `release_gate.sh` take hosts
+only from arguments/env (no baked hostname). Rule-8 shortlog over the line range is canonical-noreply + Julio C.
+Rocha's record merge.
+
+**5. The CI guard added with it.** The D1225 thread-local tripwire lived only in
+`tools_pc/artifact_gates.sh`'s identity tier, which CI cannot run (its tiers launch the game, which needs a ROM),
+so the notes' "the release gate now fails any Linux build" was a promise CI did not enforce on the binaries CI
+publishes. `linux-build` now runs the static half -- `readelf -lW` PT_TLS over 16 KiB fails the job -- and prints
+each exe's max `GLIBC_*` as evidence for the floor claim.
+
+**Verified:** `bash -n` on all three bundlers; `ci.yml` parses as YAML with the expected step lists; the region
+check's regex matches the `tar tzf` entry shape of a real packaged macOS bundle. **Not verified (owed at the
+cut window, only a runner can prove it):** that mac PAL/JP configure+build succeed on a `macos-14` runner --
+they mirror the local mac recipe that does build all three -- and that `Verify bundle regions` passes on the tag
+build. Check the tag's mac job log and the draft's asset file list.
+
+**Generalisable:** a packager that fulfils a claim by *scanning for sibling build dirs* has no failure mode when
+those dirs are absent; every downstream document then asserts something the artifact does not contain. Assert
+the bundle's contents in the job that produces the published file, not from a differently-configured local run.
+Same family as D1177 (a bundler whose sibling lookup is single-dir silently ships one region) and the
+"same family != identical build tree" rule.

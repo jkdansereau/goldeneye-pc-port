@@ -64,7 +64,8 @@ Runtime libraries bundled in the downloads (not in this repository) keep
 their own licenses; each license text ships in the download's licenses/ folder:
 
   * SDL2 (all platforms) and SDL3 (macOS, loaded by sdl2-compat) - zlib license.
-  * zlib - zlib license.
+  * zlib - zlib license. Bundled on Windows (zlib1.dll); on Linux and macOS the
+    system copy is used and nothing zlib-related is shipped in the archive.
   * Windows: the MinGW-w64 runtime (libwinpthread, libgcc, libstdc++).
   * macOS: the GCC runtime (libgcc_s, libstdc++) - GPL-3.0 with the GCC
     Runtime Library Exception 3.1. The GPL-3.0 text the macOS package ships
@@ -78,11 +79,13 @@ their own licenses; each license text ships in the download's licenses/ folder:
     whose own licensing stays the author's - text shipped in-tree as
     tools_pc/dist/PyInstaller-COPYING.txt and in each download's licenses/
     folder); the CPython interpreter embedded with it (Python Software
-    Foundation License - the Windows 7-capable freeze embeds CPython 3.8.20,
-    CI's sibling 3.13 - text shipped in-tree as tools_pc/dist/CPython-LICENSE.txt
-    and in each download's licenses/ folder); and the Microsoft Visual C++
-    runtime that CPython's Windows build links (vcruntime140.dll,
-    redistributed under Microsoft's redistributable terms). The converter
+    Foundation License; the interpreter is the build environment's own -
+    3.8.20 in the Windows 7-capable freeze built per docs/building.md, the
+    build image's system Python otherwise - text shipped in-tree as
+    tools_pc/dist/CPython-LICENSE.txt and in each download's licenses/
+    folder); and the Microsoft Visual C++ runtime that CPython's Windows build
+    links (vcruntime140.dll, redistributed under Microsoft's redistributable
+    terms; no separate copy of it is shipped in the archive). The converter
     carries no game content: it reads a ROM you own and writes the two asset
     directories the port needs.
 

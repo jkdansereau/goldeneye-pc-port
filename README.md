@@ -52,8 +52,9 @@ the PAL and Japanese builds (included, experimental).**
 
 - **Windows:** Windows 10 or 11, 64-bit. Nothing to install: the download
   carries its own runtime libraries and the one-time asset tool.
-- **Linux and Steam Deck:** 64-bit x86 Linux with glibc 2.31 or newer (Ubuntu
-  20.04+, Debian 11+, Fedora 32+, SteamOS). SDL2 is bundled.
+- **Linux and Steam Deck:** 64-bit x86 Linux with glibc 2.29 or newer (measured
+  on the shipped builds; Ubuntu 20.04+, Debian 11+, Fedora 30+, SteamOS). SDL2
+  is bundled in the download; zlib and OpenGL come from your system.
 - **macOS (experimental):** an Apple Silicon Mac (M1 or later) on macOS 14 or
   newer. Intel Macs and ARM Linux are not built.
 - **Graphics:** a GPU that supports OpenGL 3.0: Intel HD 3000 graphics (2011)
