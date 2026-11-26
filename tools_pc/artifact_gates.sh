@@ -193,7 +193,18 @@ tier_identity() {  # $1=region $2=exe $3=romid
            echo "  exe=$exe md5=$md5 stamp=$stamp rom=$romline tip=$TIP_SHA" >> "$log"; return ;;
     esac
     [ "$romline" = "$romid" ] || { row "$reg" identity FAIL "rom field says '$romline', expected $romid"; echo "  exe=$exe md5=$md5 stamp=$stamp" >> "$log"; return; }
-    row "$reg" identity PASS "stamp=$stamp rom=$romline md5=${md5:-?}"
+    # D1225: ELF static TLS comes out of every thread's stack on glibc; SDL2's
+    # audio thread has a 64 KiB stack, so a large _Thread_local silently kills
+    # Linux sound (pulseaudio/alsa). Fail an ELF whose PT_TLS exceeds 16 KiB.
+    local tls=""
+    if [ "$PLATFORM" = linux ] && command -v readelf >/dev/null 2>&1; then
+        tls=$(readelf -lW "$exe" 2>/dev/null | awk '$1=="TLS"{print $6}' | head -1)
+        if [ -n "$tls" ] && [ $((tls)) -gt 16384 ]; then
+            row "$reg" identity FAIL "PT_TLS memsz $((tls)) B > 16 KiB: small-stack threads (SDL audio) fail to start (D1225)"
+            echo "  exe=$exe md5=$md5 stamp=$stamp tls=$tls" >> "$log"; return
+        fi
+    fi
+    row "$reg" identity PASS "stamp=$stamp rom=$romline md5=${md5:-?}${tls:+ tls=$((tls))B}"
     echo "  exe=$exe md5=$md5 stamp=$stamp rom=$romline tip=$TIP_SHA tree=$DIRTY" >> "$log"
 }
 

@@ -1,8 +1,7 @@
 # Contributing
 
-Thanks for your interest. This is a small hobby project; issues and pull
-requests are welcome, but please read the ground rules first — they are what
-keep the port faithful to the original game.
+Issues and pull requests are welcome. Please read the ground rules first;
+they are what keep the port faithful to the original game.
 
 ## Ground rules
 
@@ -14,14 +13,14 @@ keep the port faithful to the original game.
 2. **One narrow exception: 32→64-bit fixes. Diagnosis is always allowed.**
    Trace a bug as deep into the decompiled game's state as the evidence
    leads; that is never restricted. Only the *fix* is constrained. The move
-   from 32-bit to 64-bit forces a small class of mechanical edits that don't
+   from 32-bit to 64-bit forces a small class of mechanical edits that do not
    change behavior: struct-layout or pointer-width misreads caused by the
    widening, in a ROM-serialized record or in a live runtime struct or union
    (see `docs/porting-notes.md` §A1 for the pattern). These are allowed if
    they are guarded with `#ifdef PORT`, change no behavior and are
    documented. A genuine behavioral difference from real N64 behavior is a
    separate and much rarer case. It needs the maintainer's sign-off first
-   (see the rule-2 sign-off procedure in `docs/dev-process.md`); you can't
+   (see the rule-2 sign-off procedure in `docs/dev-process.md`); you cannot
    self-approve it or infer it from this exception.
 
 3. **Region macros mirror the Makefile.** `CMakeLists.txt` `REGION_DEFS` must
@@ -59,7 +58,8 @@ with:
 
 ## Forks and derivative works
 
-Fork away — the code is MIT and the `port/` layer exists to be extended.
+Forks are welcome: the code is MIT-licensed and the `port/` layer is designed
+to be extended.
 Rebranding, localizing and extending are all welcome, and none of them need
 permission. If you carry the work forward under your own name, please keep
 two things:
@@ -71,9 +71,6 @@ two things:
 - **The record.** `docs/dev/` (the finding log, porting notes, per-level
   status) is the engineering record behind every fix. Derivative projects are
   asked to preserve or link to it rather than fork-and-forget.
-
-Stripping the attribution is the one thing that turns a fork into something
-we no longer recognize as a descendant of this project.
 
 ## Where to look
 

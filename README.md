@@ -5,418 +5,196 @@
 <h1 align="center">GoldenEye 007 PC Port</h1>
 
 <p align="center">
-  The 1997 Nintendo 64 classic, running natively on modern PCs: widescreen,
-  high frame rates and modern controls on Windows, Linux, Steam Deck and macOS
-  (Apple Silicon).
+  A native port of the Nintendo 64 game for Windows, Linux, Steam Deck and macOS.
 </p>
 
-The GoldenEye 007 PC Port is a native port built from the game's own
-reconstructed source code (the [GoldenEye 007 decompilation](https://github.com/n64decomp/007)),
-in the same family as the [Perfect Dark PC port](https://github.com/fgsfdsfgs/perfect_dark).
-It is not an emulator: the game is compiled for your PC and runs from your own
-ROM, with native widescreen, 120 fps and beyond (up to 240 on fast displays),
-mouse and keyboard or a modern controller, split-screen for up to 4 players,
-and an in-game options menu.
+<p align="center">
+  <a href="https://github.com/jkdansereau/goldeneye-pc-port/releases/latest"><b>Download</b></a> ·
+  <a href="docs/user-guide.md">User guide</a> ·
+  <a href="https://jkdansereau.github.io/goldeneye-pc-port/">Website</a> ·
+  <a href="docs/ROADMAP.md#known-issues">Known issues</a>
+</p>
 
-### [Download the latest release](https://github.com/jkdansereau/goldeneye-pc-port/releases/latest)
+The port is built from the [GoldenEye 007 decompilation](https://github.com/n64decomp/007)
+and follows the architecture of the [Perfect Dark PC port](https://github.com/fgsfdsfgs/perfect_dark).
+The game's own code is compiled for the host platform, with no emulation, and
+behaves as it does on the cartridge. Widescreen, high frame rates, mouse aim
+and modern controller support are added on top, and each can be switched back
+to the original behavior.
 
-**This repository and its downloads contain no ROM data and none of the
-original game assets. You need your own GoldenEye 007 ROM (US version) to play.**
+### **No ROM or game assets are included. You need your own copy of GoldenEye 007 to play.**
 
 <p align="center">
   <img src="docs/media/goldeneye-gh-preview.gif" width="64%"
        alt="GoldenEye 007 running natively on PC: the Facility, the Dam sniper rifle and split-screen multiplayer">
-  <br><em>Recorded in the port: the Facility intro, the Archives, the Dam
-  sniper rifle, Silo, a 2-player match and the Dam ending.</em>
 </p>
 
-## Table of contents
+## Contents
 
 - [Requirements](#requirements)
 - [Quick start](#quick-start)
 - [Controls](#controls)
-- [What this port offers](#what-this-port-offers)
-- [Modding](#modding)
+- [Features](#features)
+- [Mods and texture packs](#mods-and-texture-packs)
 - [FAQ](#faq)
-- [Status](#status)
-- [Roadmap](#roadmap)
+- [Status and roadmap](#status-and-roadmap)
 - [Building from source](#building-from-source)
-- [Documentation](#documentation)
-- [Contributing and forking](#contributing-and-forking)
 - [Credits](#credits)
 - [Legal](#legal)
+- [License](#license)
 
 ## Requirements
 
-- **Windows:** Windows 10 or 11, 64-bit. Nothing to install: the download
-  carries its own runtime libraries and the one-time asset tool.
-- **Linux and Steam Deck:** 64-bit x86 Linux with glibc 2.31 or newer (Ubuntu
-  20.04+, Debian 11+, Fedora 32+, SteamOS). SDL2 is bundled.
-- **macOS (experimental):** an Apple Silicon Mac (M1 or later) on macOS 14 or
-  newer.
-- **Graphics:** a GPU that supports OpenGL 3.0: Intel HD 3000 graphics (2011)
-  or better.
-- **Input:** keyboard and mouse, or an Xbox, PlayStation, Switch or other
-  SDL-supported controller; split-screen needs one controller per extra player.
+| | |
+|---|---|
+| **Windows** | Windows 10 or 11, 64-bit. Nothing to install. |
+| **Linux / Steam Deck** | x86-64 with glibc 2.29 or newer (Ubuntu 20.04+, Debian 11+, Fedora 30+, SteamOS). SDL2 is bundled. |
+| **macOS** (experimental) | Apple Silicon (M1 or later), macOS 14 or newer. |
+| **Graphics** | OpenGL 3.0: Intel HD 3000 (2011) or better. |
+| **ROM** | GoldenEye 007 in `.z64` form. The US version is supported; PAL and Japanese work but are experimental. |
 
 ## Quick start
 
 1. Download the build for your system from
    [Releases](https://github.com/jkdansereau/goldeneye-pc-port/releases/latest)
-   and extract it. On Windows, don't run the exe from inside the zip.
-2. Make a `data/` folder next to the executable and put your ROM in it as
-   `ge007.ntsc-final.z64` (US version; [check your ROM](docs/user-guide.md#whats-a-rom)).
-3. Launch the game. The first start takes a few extra seconds while it
-   prepares the game files from your ROM.
-   - **Windows:** if SmartScreen appears (the exe isn't code-signed), click
-     **More info**, then **Run anyway**.
-   - **Steam Deck:** add the executable as a non-Steam game. It starts in
-     native 1280x800 fullscreen.
-   - **macOS:** run `xattr -dr com.apple.quarantine <folder>` once in
-     Terminal, then start `./ge007.aarch64`
-     (see the [macOS setup details](docs/user-guide.md#macos-apple-silicon-experimental)).
-4. Play. **F10** (controller: **Select**) opens the options menu.
+   and extract it.
+2. Make a `data/` folder next to the executable and put your ROM in it, named
+   for its region:
+
+   | Region | File name |
+   |---|---|
+   | US | `ge007.ntsc-final.z64` |
+   | PAL | `ge007.pal-final.z64` |
+   | Japanese | `ge007.jpn-final.z64` |
+
+   To identify a ROM, see [checking your ROM](docs/user-guide.md#whats-a-rom).
+3. Start the game. The first launch takes a few seconds longer while it reads
+   your ROM.
+   - **Windows:** if SmartScreen appears, click **More info**, then **Run anyway**.
+     The download is not code-signed.
+   - **Steam Deck:** add the executable as a non-Steam game.
+   - **macOS:** run `xattr -dr com.apple.quarantine <folder>` once, then start
+     `./ge007.aarch64`. [More detail](docs/user-guide.md#macos-apple-silicon-experimental).
+4. Press **F10** (controller: **Select**) at any time for the options menu.
 
 ## Controls
 
-| Action              | Keyboard / mouse         | Controller    |
-|---------------------|--------------------------|---------------|
-| Move / strafe       | `W` `A` `S` `D`           | Left stick (or D-pad) |
-| Move / turn         | Arrow keys               | -             |
-| Aim / look          | Mouse                    | Right stick   |
-| Fire                | Left mouse               | Right trigger |
-| Aim mode            | Right mouse / `LShift`   | Left trigger / LB |
-| Use / interact      | `E`                       | A             |
-| Reload              | `R`                       | X             |
-| Crouch (toggles)    | `LCtrl`                   | Left or right stick click |
-| Cycle owned gadgets | Watch inventory          | B             |
-| Next weapon         | Mouse wheel down / `Q`   | Y             |
-| Previous weapon     | Mouse wheel up           | -             |
-| Start               | `Enter` / `Tab`          | Start         |
-| Options menu        | `F10`                    | Select        |
+| Action | Keyboard / mouse | Controller |
+|---|---|---|
+| Move / strafe | `W` `A` `S` `D` | Left stick |
+| Aim / look | Mouse | Right stick |
+| Fire | Left mouse | Right trigger |
+| Aim mode | Right mouse / `Left Shift` | Left trigger / LB |
+| Use | `E` | A |
+| Reload | `R` | X |
+| Crouch | `Left Ctrl` | Stick click |
+| Change weapon | Mouse wheel / `Q` | Y |
+| Gadgets | Watch menu | B |
+| Start | `Enter` / `Tab` | Start |
+| Options menu | `F10` | Select |
 
-**Gyro aim.** A pad with a motion sensor (DualSense, Switch Pro, the Steam
-Deck's built-in gyro) can turn the view and move the crosshair. It is off by
-default and the Original N64 display mode forces it off. Turn it on under
-Options > Controller > Gyro aim (Always, While aiming or Toggle). Sensitivity,
-deadzone and Calibrate are in the same list. The rows appear only when a pad
-with a gyro is connected.
+Everything can be rebound in the options menu. The Xbox release's control
+styles are built in as presets, and the **Original** control style turns your
+pad into an N64 controller. Gyro aim works on pads with a motion sensor
+(DualSense, Switch Pro, Steam Deck); it is off by default. The
+[user guide](docs/user-guide.md#controls) has the full details.
 
-Everything is rebindable in the options menu. Rare's Xbox control styles are
-presets, and the **Original** control style turns your pad into an N64
-controller. The [user guide](docs/user-guide.md#controls) covers control
-styles, rebinding and split-screen.
+## Features
 
-## What this port offers
+- Frame rates up to 240 fps with interpolation between game ticks; game logic,
+  physics and AI run at the original rate
+- Native widescreen at any aspect ratio, including ultrawide, with MSAA,
+  adjustable field of view and draw distance
+- Raw mouse input, dual-analog controller support, gyro aim, rumble and full
+  rebinding, with per-player settings in split-screen
+- A choice of centered-crosshair aiming or the original N64 aim model
+- The complete game: all missions and difficulties, 007 mode, cheats, and
+  split-screen multiplayer for up to four players
+- An *Original N64* display mode that disables every visual enhancement at once
+- US, PAL and Japanese builds in every download, selected automatically from
+  the ROM
+- Direct loading of 1964 and Project64 save files
+- Experimental support for mods and HD texture packs
 
-- **120 fps and up, at original speed.** The game counts time in 60 Hz
-  ticks. On the N64 it drew a frame only every 2 or 3 ticks (20 to 30 fps).
-  Here it draws every tick, so you get 60 fps while the game, physics and AI
-  run at the N64's speed. A few spots that behaved differently with one tick
-  per frame are fixed to match the N64. On a faster display (90 to 240 fps, or
-  Auto), the extra frames are blended between ticks, so 120 fps and beyond
-  look smooth, at the cost of one tick of latency. A 60 Hz display shows 60.
-- **Two aim styles.** *Aim style* (F10 → *Mouse*) applies to every aim input,
-  the mouse and the sticks alike. **Centered** keeps the crosshair in the
-  middle and turns the camera directly, like a modern shooter. **Original**
-  keeps the N64's crosshair, which moves a little before the camera follows;
-  *Aim range* sets how far it travels. The game's own *Auto-aim*, *Aim control*
-  and *Look ahead* options are still there, as on the N64.
-- **Mouse and keyboard.** Raw input, separate horizontal and vertical
-  sensitivity, smoothing, invert look and an optional crosshair pointer in the
-  menus. The aim curve and separate turn and aim-mode speeds are in
-  `ge007.ini`. Every action can be rebound under *Key Bindings*.
-- **Modern controller support.** A dual-stick layout with separate left and
-  right stick deadzones, horizontal and vertical look sensitivity, look
-  smoothing, southpaw, a trigger threshold, invert look and Rumble Pak
-  vibration. Xbox, PlayStation and Nintendo pads show their own button names.
-  In split-screen each player has their own pad settings and bindings.
-- **Control styles.** *Control style* decides how your pad maps to the game.
-  **Extended** (the default) is the port's own layout, with presets for the
-  Xbox release's styles (1.1 Jinx, 1.2 Christmas, 1.3 Frost, 1.4 Elektra) or
-  your own custom bindings. **Original** makes the pad a virtual N64
-  controller: you pick the game's own styles (1.1 Honey to 2.4 Goodhead, per
-  player) and every press reaches the game as the real N64 button. The
-  [user guide](docs/user-guide.md#controls) has the details.
-- **Single-player, multiplayer and cheats.** Every mission and difficulty,
-  007 mode, the cheats and split-screen for up to 4 players. Your emulator
-  saves (1964, Project64) load directly.
-- **Faithful to the N64 game.** It is the game's own reconstructed source
-  code, compiled natively: not an emulator and not a remake. Levels, guards and
-  weapons behave the way they do on the cartridge. The few changes to the game
-  code either keep N64 behavior where a PC would otherwise differ (frame rate,
-  widescreen, compiler) or are opt-in extras. The **Original N64** display
-  preset turns every visual improvement off at once.
-- **Display options:** native widescreen and ultrawide at any aspect ratio,
-  high resolutions, MSAA, adjustable FOV and draw distance, and HUD scaling.
-- **Windows, Linux, Steam Deck and (experimental) macOS** from one download
-  page, with an options menu on F10 or the pad's Select button.
+## Mods and texture packs
 
-Bots, online play and PAL/JP ROMs are on the
-[Roadmap](#roadmap). Mod support is in progress: the v0.7.0 development line
-already loads drop-in mod ROMs (experimental, not in the published v0.5.0 download; see
-[Modding](#modding)).
+Mod support is new and experimental, and the format may change.
 
-HD texture packs are available in the v0.7.0 development line as an opt-in:
-point `Video.TexturePack` at a folder of `<texnum>.png` files and the renderer
-substitutes them at texture import. The *Original N64* preset turns packs off.
-They are not in the published v0.5.0 download. How to use them: [Modding](#modding).
+- **Mods:** drag a mod patch (`.xdelta`, `.bps`, `.ips`), a mod `.z64`, or a
+  `.zip`/`.7z` holding one onto the game window. It imports in the background;
+  then pick it under **F10 → Game → Mod**.
+- **Texture packs:** put PNG replacements in `mods/<name>/textures/` and set
+  `Video.TexturePack=<name>` in `ge007.ini`. The community
+  [GoldenEye 007 HD pack](docs/modding.md#using-the-goldeneye-007-hd-pack)
+  can be converted to this layout with a bundled script.
+- **Gameplay tweaks:** a small `modconfig.txt` can change weapon magazines,
+  fire rates, ammo and damage without touching the ROM.
 
-The [user guide](docs/user-guide.md#feature-list) has the full feature list.
-
-## Modding
-
-Mod support is experimental and the format is expected to change. Nothing
-here ships game content: you supply your own ROM and any mod or pack files.
-
-### Texture packs
-
-Replacement textures load from `mods/<name>/textures/` beside the game's
-`data/` folder (the older `data/texpacks/<name>/` still works). Select one
-with `Video.TexturePack=<name>` in `ge007.ini`. Files are PNGs named by
-texture number; per-level overrides go in a two-digit `<stage>/` sub-folder.
-The *Original N64* preset turns the pack off.
-
-To make your own, export the original textures from your ROM with
-`python tools_pc/texpack/tex_export.py --out <dir> --index`, edit or upscale
-them, and drop the results into `mods/<name>/textures/`. The authoring guide,
-including the rules a replacement must follow (keep the original
-transparency; upscales must tile), is
-[`docs/dev/TEXPACK-AUTHORING.md`](docs/dev/TEXPACK-AUTHORING.md).
-
-### Using the GoldenEye 007 HD pack
-
-The community GoldenEye 007 HD pack (intermissionfb; fonts by GhostlyDark)
-was made for emulators and is keyed by emulator texture hashes. This repo
-ships only a join table that maps it onto the port's texture numbers; the
-pack art itself is not included, so you download it yourself:
-
-1. Download the pack from its own page and unpack it anywhere.
-2. Build the mod from it (it only copies and renames files):
-   `python tools_pc/texpack/gehd_build.py --game <game folder> --packroot <pack folder>`,
-   where `<pack folder>` is the unpacked folder holding `UI/`. This writes
-   `mods/gehd/textures/` beside the game's `data/`.
-3. Set `Video.TexturePack=gehd` in `ge007.ini`.
-
-### The XBLA HD layer (experimental, ini-only)
-
-If you own the GoldenEye 007 HD (Xbox 360) release, the port can read level and
-object data from your own copy of it. As of v0.7.0 this is **off by default** and
-has **no options-overlay row** — the keys are ini-only, and the loader short-circuits
-before it even searches for a dump unless you turn one of them on:
-
-```ini
-[Mod]
-XblaHd = 1        ; HD level + props (default 0 since v0.7.0)
-XblaChars = 0     ; HD characters (needs XblaHd)
-XblaGuns = 1      ; HD first-person guns; follows the HD layer, so it is inert while XblaHd is 0
-XblaDump =        ; your dump folder; empty = added-content/ beside the game
-```
-
-This is an **actively developed experimental route**: expect gaps and expect it to
-change between versions, and reports are welcome. It is not the texture-pack route
-above — `Video.TexturePack` selects a mod / texture pack, while the HD layer reads
-level and object data. Neither route ships any content: this repository includes no
-XBLA assets, and the HD release's own files have their own rights holders.
-
-### Starting a mod
-
-```
-python tools_pc/modprepare.py --name <name> --new-mod --out <mods folder>
-```
-
-writes `<mods folder>/<name>/` with a commented `modconfig.txt` (every line
-switched off, so it changes nothing until you edit it), a `textures/` folder
-and a README explaining which parts you author and which an import writes
-(`files/`, `segs/`, `.import/`). The template itself is
-[`tools_pc/mods-template/`](tools_pc/mods-template/).
-
-### Prepared ROM mods (experimental)
-
-The port can load a console GoldenEye mod, given as a patch (xdelta, BPS or IPS) or
-a full `.z64`, once it has been prepared against your own ROM:
-`python tools_pc/modprepare.py --name <name> --patch <mod patch>` (or
-`--rom <mod .z64>`). This writes `data/mods/<name>/mod.json` plus the mod ROM
-(`modrom.z64`, and `modside.bin` when needed); `--out` changes the folder.
-
-Pick it in the options menu (**F10** or Select, *GAME* section, *Mod*) or
-start with `--mod <name>`; the menu choice is saved as `Game.Mod` and applies
-on the next launch. One mod is active at a time. If a mod fails to load, the
-game starts unmodded and clears `Game.Mod`.
-
-### Dropping a mod in (experimental)
-
-You don't need to run `modprepare.py` yourself. Any of these works:
-
-- **Drag the file onto the game window while it runs.** That can be a patch
-  (`.xdelta`, `.vcdiff`, `.bps`, `.ips`), a mod `.z64`, a `.zip` or `.7z`
-  holding exactly one of those (or a prepared mod folder, at the top of the
-  archive or one folder inside it), or a prepared mod folder (one holding
-  `.import/mod.json`) directly. A folder holding exactly one patch also
-  works. The game keeps running. A notice in the top-left corner shows
-  the progress and the outcome. The file is copied into the mods folder and
-  imported in the background with the bundled converter. That takes a few
-  seconds for a small patch and longer for a big one. Drop several files and
-  they are imported one after another.
-- **Drag the file onto `ge007.exe`, or onto a shortcut to it.** It is copied
-  in and imported while the game starts.
-- **Copy it into `data/mods/` yourself.** It is imported at the next launch.
-
-When the import is done, pick the mod in **F10**, *GAME*, *Mod*. Nothing is
-selected for you. A mod that only replaces files applies at the next stage
-load. Every other mod applies at the next launch, and the row says
-`(restart)`.
-
-The game never overwrites anything. A drop whose mod name already exists in
-the mods folder is refused: delete or rename the old one first. A `.zip` or
-`.7z` is unpacked to find the one mod inside it and imported under the
-archive's own name (not the inner file's); if it holds none, or more than
-one, the drop is refused and the log names what was found. `.rar` is not
-read — unpack it by hand and drop the patch or the mod folder. A
-failed import is recorded in `data/mods/<name>/IMPORT.txt` and is not retried.
-Delete that folder to try again. If the converter (`prepare-assets/` beside
-the exe) or your base ROM is missing, nothing is recorded and the import is
-retried at the next launch. Mod names must be plain ASCII. Dropping a mod
-also imports anything else in the mods folder that is still waiting for an
-import.
-
-### Gameplay-config mods (`modconfig.txt`, experimental)
-
-A mod can carry a small `modconfig.txt` that tunes the game's own data —
-weapon magazines and fire rates, ammo limits, a global damage multiplier,
-ammo-pickup amounts, or an "all weapons unlocked" flag — with **no ROM
-bytes**: no patch, no textures, no models. It's a pure data-and-hook layer
-applied into the game's tables at level load, over the vanilla base. The
-weapon/ammo data tweaks are plain table writes; the damage / pickup / unlock
-hooks are the Rule-2 layer and are forced off by the **Original N64** preset
-(the data tweaks still apply, since they are vanilla-safe).
-
-A worked example (a tasteful M16 / rifle-ammo / damage retune, with the full
-Dab-grammar in comments) is
-[`tools_pc/mods-example/modconfig.txt`](tools_pc/mods-example/modconfig.txt).
-Import it with:
-
-```
-python tools_pc/modprepare.py --name <name> --config-only \
-    --modconfig tools_pc/mods-example/modconfig.txt
-```
-
-then pick it with `--mod <name>` (or F10 *Mod*). A `modconfig.txt` can also
-ride alongside a console ROM mod (`--rom` / `--patch` + `--modconfig`), so a
-single file can carry both the ROM patch and the gameplay tweaks.
-
-Weapons and ammo types are named by their id, and both enums have a zero slot
-you almost never want (`ITEM_UNARMED` is 0, so the PP7 is 4; `AMMO_NONE` is 0,
-so 9mm is 1 and rifle ammo is 3) — a wrong id is applied to some *other*
-weapon and the mod then looks as if it does nothing in game. Write the enum
-name instead of the number (`weapon ITEM_M16 { magSize 36 }`), and check the
-`modconfig: weapon 13 = ITEM_M16` lines the import prints.
-
-### If a mod is refused
-
-A mod file is untrusted input: the import and load path checks every number
-in its manifest and the shape of every file it carries before any of it
-reaches the game. A bad value, a corrupt or oversized compressed stream, a
-truncated file, a path that tries to escape the mod folder, or a text bank
-missing its terminator is refused with one line in the log naming the field
-or file and why — never a crash or a hang. `.rar` archives are refused
-outright (unpack them by hand first); a `.zip`/`.7z` with no mod inside it,
-or with more than one patch/`.z64`/mod folder, is refused with a list of what
-was found. A refused mod leaves the game running unmodded (or on the
-previous mod, for a live swap) and is not retried; fix the mod or re-import
-it to try again.
+[The modding guide](docs/modding.md) covers making mods and texture packs,
+the experimental Xbox 360 HD layer, and what to do if a mod is refused.
 
 ## FAQ
 
 **Is this an emulator?**
-No. The game's code is compiled natively for your PC, the same way the
-Perfect Dark PC port works. Graphics go through OpenGL, and the N64 hardware
-is replaced by a small port layer.
+No. The game's code is compiled for your PC, the same way the Perfect Dark PC
+port works.
 
-**Do I need the game?**
-Yes. You need a ROM of the US (NTSC-U) version, dumped from a cartridge you
-own. PAL and Japanese ROMs are planned.
+**How is this different from the GoldenEye XBLA recompilations?**
+Those recompile the Xbox 360 remaster, which is a different version of the
+game. This project ports the original N64 game from its source code.
+[More on that](docs/about.md#how-this-differs-from-the-other-goldeneye-pc-projects).
 
 **Does it play like the original?**
 Yes. Levels, guards and weapons run on the game's own logic at its original
-speed. The **Original N64** display preset and the **Original** control style
-give you the N64 look and controls whenever you want them.
+speed. The *Original N64* display mode and the *Original* control style give
+you the N64 look and feel.
 
-**Does it run on the Steam Deck?**
-Yes. The Linux download is the Deck build: add it as a non-Steam game and it
-starts in native 1280x800 fullscreen at up to 90 fps, with the options menu
-fully usable on the controller.
+**Is there online play or bots?**
+Not yet. Both are on the [roadmap](#status-and-roadmap) as optional extras.
 
-**Does it support ultrawide and high refresh rates?**
-Yes. Native widescreen works at any aspect ratio, including ultrawide, and the
-frame rate goes up to 240 fps on fast displays (Auto matches your monitor).
+**Where are saves stored?**
+In `data/ge007.eep`, next to your ROM. Copy it and `ge007.ini` into a new
+version's `data/` folder when you update.
 
-**Is there online play, bots or mod support?**
-LAN play and bots are on the [roadmap](#roadmap) as
-opt-in extras.
-
-**Can I use HD textures?**
-Not in the published v0.5.0 download. The v0.7.0 development line has an opt-in texture-pack
-loader (`Video.TexturePack`, off by default); the community-pack matching work
-is still open.
-
-**How is this different from the XBLA recompilation projects?**
-Those projects statically recompile the unreleased Xbox 360 remaster, a
-separate version of the game. This project ports the original N64 game from
-its source code. See [About the project](docs/about.md#how-this-differs-from-the-other-goldeneye-pc-projects).
-
-**Can I keep my saves?**
-Yes. Your progress is a plain file, `data/ge007.eep`. Saves from 1964 or
-Project64 load directly (see [using an emulator save](docs/user-guide.md#using-an-emulator-save)),
-and updating keeps your save and settings (see [updating](docs/user-guide.md#updating)).
-
-**Was AI used to build it?**
-Yes. The port was developed with AI coding agents directed by one maintainer.
-Releases are checked by comparing captured frames from all 21 solo levels on
-Windows, crash sweeps on four platforms, and play-testing.
+**Was AI used to make this?**
+Yes. The port was developed with AI coding agents under a single maintainer.
+Before each release is published, its download files are tested on Windows,
+macOS, a 2011 Linux laptop and a Steam Deck, including starting every mission
+through the menus with real input and crash checks across all 21 level loads.
 [How it was made](docs/about.md#how-it-was-made) has the full story.
 
-**Something went wrong.**
-See [Troubleshooting](docs/user-guide.md#troubleshooting), or
+**Where should bugs be reported?**
+See [troubleshooting](docs/user-guide.md#troubleshooting), then
 [open an issue](https://github.com/jkdansereau/goldeneye-pc-port/issues/new/choose)
-with `ge007.crash.log`, your OS and GPU. Never attach the ROM.
+with `ge007.crash.log`, your OS and your GPU. Do not attach ROM files.
 
-## Status
+## Status and roadmap
 
-**v0.5.0 is the latest published release.** The whole campaign, the end credits
-and split-screen multiplayer are playable on Windows, Linux, Steam Deck and
-macOS. v0.6.0 was built and gated (2026-10-13/14) but never published, and
-`main` is the v0.7.0 development line.
-The project is pre-1.0, so expect new features and the occasional change
-between versions. Known issues and workarounds are in the
-[known-issues table](docs/ROADMAP.md#known-issues);
-[About the project](docs/about.md#status-in-detail) has the testing details and
-the [release history](docs/about.md#release-history).
+**v0.7.0 is the current release.** The whole campaign, the end credits and
+split-screen multiplayer are playable on Windows, Linux, Steam Deck and macOS
+(experimental). v0.6.0 was built and tested but never published; everything in
+it is part of v0.7.0. The [release history](docs/about.md#release-history) and
+[testing details](docs/about.md#status-in-detail) are in About the project.
 
-## Roadmap
+The project is pre-1.0. The goal for 1.0 is a complete, faithful port of
+everything on the cartridge, with every modern option able to switch back to
+the original. Next up:
 
-The goal is a **feature-complete, faithful** port: every mode and region the
-N64 cartridge ships, with modern options on top that can always be switched
-back to the original look and feel. Next up:
-
-- **PAL and JP ROM support** in the release packages
+- A full campaign playthrough and a four-player split-screen session on every
+  supported platform.
+- PAL and Japanese moving from experimental to supported
   ([#85](https://github.com/jkdansereau/goldeneye-pc-port/issues/85)).
-- **A notarized macOS build**, Intel Macs and ARM Linux.
-- **HD texture packs** — the loader is in the v0.7.0 line; matching the
-  community pack to the game's texture numbers, and model packs, are still open.
-- **The 1.0 sign-off:** a full campaign playthrough and a split-screen session
-  on every platform that ships.
+- A notarized macOS build, plus Intel Macs and ARM Linux.
+- Better HD texture pack coverage, and model packs.
 
-After 1.0, opt-in extras that are always off by default: LAN play, bots,
-co-op and enhanced visuals. The full tracker is
-[`docs/ROADMAP.md`](docs/ROADMAP.md). If something matters to you, open an
-issue; it helps prioritize.
+After 1.0: LAN play, bots and co-op, always as opt-in extras. The full list
+is in [`docs/ROADMAP.md`](docs/ROADMAP.md). Feature requests are
+welcome as issues.
 
 ## Building from source
 
-You need CMake 3.16+, a C/C++ toolchain, SDL2, zlib, OpenGL and Python 3, plus
-a one-time asset extraction from your ROM. On Windows, build in the MSYS2
-MINGW64 shell; on macOS, use Homebrew's GNU `gcc`.
+You need CMake 3.16+, a C/C++ toolchain, SDL2, zlib, OpenGL and Python 3.
+On Windows, build in the MSYS2 MINGW64 shell.
 
 ```sh
 git clone https://github.com/jkdansereau/goldeneye-pc-port.git
@@ -425,166 +203,81 @@ cd goldeneye-pc-port
 ./build-pc.sh ntsc-final
 ```
 
-[`docs/building.md`](docs/building.md) has the full walkthrough for Windows,
-Linux and macOS.
+[`docs/building.md`](docs/building.md) has the full guide for Windows, Linux
+and macOS. Contributions and forks are welcome; please read
+[`CONTRIBUTING.md`](CONTRIBUTING.md) first.
 
-## Documentation
+### Further reading
 
-The docs are also published as a site:
-<https://jkdansereau.github.io/goldeneye-pc-port/>.
-
-| Doc | What's in it |
-|---|---|
-| [User guide](docs/user-guide.md) | Controls, settings and files, ROM check, macOS setup, updating, emulator saves, troubleshooting. |
-| [About the project](docs/about.md) | Release history, testing status, how it was made, how it works. |
-| [Roadmap](docs/ROADMAP.md) | Open work and the known-issues table. |
-| [Building](docs/building.md) | Full build and asset-extraction guide. |
-| [Internals](docs/internals.md) | Architecture and the software RSP. |
-| [Porting notes](docs/porting-notes.md) | The recurring N64-to-PC bug classes, with fixes. |
-| [Security](docs/security.md) and [Fidelity](docs/fidelity.md) | What a release installs, and how closely it tracks the original game's logic. |
-| [`docs/dev/`](docs/dev/) | The engineering record: the finding log and development process. |
-
-## Contributing and forking
-
-Issues and pull requests are welcome, and so are forks: the port layer, build
-system and `tools_pc/` are MIT-licensed and exist to be extended. Read
-[`CONTRIBUTING.md`](CONTRIBUTING.md) first: it has the ground rules that keep
-the port faithful, what to check before a pull request, and what a fork is
-asked to keep.
+- [User guide](docs/user-guide.md): settings, files, updating, troubleshooting
+- [Modding guide](docs/modding.md)
+- [About the project](docs/about.md): release history and how it was made
+- [Internals](docs/internals.md) and [porting notes](docs/porting-notes.md): how the port works
+- [Security](docs/security.md) and [fidelity](docs/fidelity.md)
 
 ## Credits
 
-This port is a thin layer on a large amount of other people's work.
+This port builds on the work of many other projects and people.
 
-**Prior work it is built on**
+- **[GoldenEye 007 decompilation](https://github.com/n64decomp/007)**: Larry
+  Ficken ("kholdfuzion") and contributors, building on zoinkity's GoldenEye
+  documentation. This repository is a fork of it.
+- **[Perfect Dark PC port](https://github.com/fgsfdsfgs/perfect_dark)**: Ryan
+  Dwyer and contributors. The reference design for this port, and the source of
+  its `fast3d` renderer, which descends from
+  [libultraship](https://github.com/HarbourMasters) (Emill, MaikelChan) and
+  [sm64-port](https://github.com/sm64-port/sm64-port).
+- **[Perfect Dark decompilation](https://github.com/n64decomp/perfect_dark)**,
+  which the PD port is built on.
+- **Dab** ([perfect-dark-dabs-mod](https://github.com/DabDavis/perfect-dark-dabs-mod)):
+  the XBLA HD rendering, the ROM patch decoder and the archive import.
+- **Carnivorous**, author of the 1964 *Mouse Injector*, whose GoldenEye mouse
+  aim the port's original aim mode is modeled on; and **Rice** and **schibo**
+  of the 1964 team.
+- **Contributors:** dolent (#120–#123), italoarruda (#106–#109), danturn
+  (#95 macOS, #96, #97), Julio C. Rocha (#88), f1zz1ec0ke (#137 frame
+  interpolation), JosephAHK (#133) and MST246 (#125), plus everyone who filed
+  an issue.
+- **f1zz1ec0ke**, for advice on agent tooling throughout development.
+- Chris Lewis's
+  [*Decompiling a Nintendo 64 Game in 84 Days*](https://blog.chrislewis.au/decompiling-a-nintendo-64-game-in-84-days/),
+  which the development process is adapted from.
 
-- The [GoldenEye 007 decompilation](https://github.com/n64decomp/007), years of
-  effort by Larry Ficken ("kholdfuzion") and the project's contributors; plus
-  zoinkity's GoldenEye documentation, which the decomp started from. This port
-  is a fork of that repository.
-- The [Perfect Dark PC port](https://github.com/fgsfdsfgs/perfect_dark)
-  (Ryan Dwyer and contributors), the reference architecture for this port and
-  the source of the `fast3d` software RSP.
-- The [Perfect Dark decompilation](https://github.com/n64decomp/perfect_dark),
-  the sibling decomp the PD port is built on.
-- **Carnivorous**: author of the *Mouse Injector* input plugin for 1964 (the
-  "GEPD Edition" bundle). Its mouse-aim behaviour for GoldenEye/Perfect Dark is
-  what the in-game GEPD-style aim mode is modelled on; the implementation here
-  is an independent reimplementation of that behaviour, not derived code.
-  Thanks also to **Rice** and **schibo** of the 1964 team for the emulator it
-  shipped with.
-
-**Vendored / adapted code**
-
-- `port/fast3d/`: the software RSP, adapted from the PD port. It originates
-  with the [Ship of Harkinian](https://github.com/HarbourMasters) /
-  libultraship fast3d (© Emill, MaikelChan; MIT, see `port/fast3d/LICENSE.txt`),
-  which itself descends from
-  [sm64-port](https://github.com/sm64-port/sm64-port)'s fast3d and audio mixer.
-- `port/fast3d/glad/`: OpenGL loader generated by
-  [glad](https://github.com/Dav1dde/glad) (David Herberth, MIT).
-- The decompilation toolchain: [`ido-static-recomp`](https://github.com/decompals/ido-static-recomp)
-  (Emill / decompals), [`qemu-irix`](https://github.com/n64decomp/qemu-irix) and
-  `rabbitizer` (n64decomp).
-- [SDL2](https://libsdl.org) and [zlib](https://zlib.net).
-- **Dab** ([perfect-dark-dabs-mod](https://github.com/DabDavis/perfect-dark-dabs-mod),
-  Ryan Dwyer, MIT): the XBLA HD draw passes (`port/src/xbla*`), the ROM patch
-  decoder (`port/src/rompatch.c`) and the archive-import reference
-  (`port/src/xblaarchive.c`). Each ported function names its upstream file and
-  line; the upstream license text ships as `port/src/LICENSE.dab.txt`. Named in
-  `NOTICE`.
-- [ENet v1.3.17](https://github.com/lsalzman/enet) (Lee Salzman), vendored
-  unmodified for the co-op netplay layer (`port/external/enet/`; not built into
-  the shipped faithful binary).
-- [LZMA SDK 9.20](https://7-zip.org/sdk.html) (Igor Pavlov, public domain), the
-  7z/LZMA2 reader behind the XBLA release import (`port/src/external/lzma/`).
-
-**Methodology**
-
-- Chris Lewis, [*"Decompiling a Nintendo 64 Game in 84 Days"*](https://blog.chrislewis.au/decompiling-a-nintendo-64-game-in-84-days/),
-  a write-up of the Snowboard Kids decompilation. The agent workflow in
-  [`docs/dev-process.md`](docs/dev-process.md) is adapted from it.
-
-**Contributors**
-
-- **dolent** (#120, #121, #122, #123), **italoarruda** (#106, #107, #108, #109),
-  **danturn** (#95 macOS, #96 aim-mode reticule, #97 independent confirmation of
-  the third-person body-model sizing bug), **Julio C. Rocha** (#88 macOS Intel
-  groundwork), **f1zz1ec0ke** (#137 frame interpolation), **JosephAHK** (#133),
-  and **MST246** (the #125 investigation), plus everyone who filed issues.
-
-**Consultation**
-
-- **f1zz1ec0ke** ([GitHub](https://github.com/f1zz1ec0ke)): advice on model
-  tuning, agent harnesses and agent strategy throughout the port's development
-  (and the author of the #137 frame-interpolation design noted above).
-
-The models and tools used to develop the port are listed in
-[About the project](docs/about.md#tools-and-models-used-to-develop-the-port).
+Also used: [SDL2](https://libsdl.org), [zlib](https://zlib.net),
+[glad](https://github.com/Dav1dde/glad), [ENet](https://github.com/lsalzman/enet),
+the [LZMA SDK](https://7-zip.org/sdk.html), and the decomp toolchain
+([ido-static-recomp](https://github.com/decompals/ido-static-recomp),
+[qemu-irix](https://github.com/n64decomp/qemu-irix), rabbitizer).
+[`NOTICE`](NOTICE) lists every third-party component and its license.
 
 ## Legal
 
-This is a non-commercial fan preservation/research project, in the same
-category as the many other N64 decompilation and native-port repositories on
-GitHub. It is **not affiliated with, endorsed by, or sponsored by** Nintendo,
-Rare, MGM, Danjaq, EON Productions, or any rights holder in GoldenEye or James
-Bond. "GoldenEye 007", "007", "James Bond" and related marks belong to their
-respective owners; they are used here only to say which game this port runs.
-No official logos, box art, or marketing assets are used. Platform vendors are
-named in this README only to say where the port runs; no endorsement by them is
-claimed or implied.
+This is a non-commercial fan project. It is **not affiliated with, endorsed by
+or sponsored by** Nintendo, Rare, MGM, Danjaq, EON Productions or any holder of
+rights in GoldenEye or James Bond. "GoldenEye 007", "007", "James Bond" and
+related marks belong to their owners and are used here only to name the game
+this port runs. No official logos, box art or marketing material are used.
 
-The optional **XBLA HD layer** (off in the shipped presets) is a
-re-implementation of the asset format used by the Xbox 360-era GoldenEye
-release, learned by reading that format. It reads an XBLA GoldenEye build **you
-legally own**; this repository and the downloads carry no Xbox 360 content, no
-HD textures and no Microsoft assets.
+**The downloads contain no ROM and no game assets.** They hold the engine, its
+runtime libraries (with their licenses) and a tool that reads your ROM on your
+own machine the first time you play. The optional Xbox 360 HD layer reads a
+copy of that release you own; no Xbox 360 or Microsoft content is included.
 
-### What the download contains
+**The game does not access the network** unless you turn on *Check for updates*
+(off by default). Then it makes one request per launch to GitHub to look for a
+newer release, and never downloads, installs or uploads anything.
 
-- **The engine:** the `port/` layer plus the compiled decompilation.
-- **Runtime libraries:** SDL2 (and SDL3 on macOS) and zlib under the zlib
-  license, the MinGW runtime on Windows, and the GCC C++ runtime on macOS
-  (GPL-3.0 with the GCC Runtime Library Exception); their licenses travel in
-  the download.
-- **The one-time asset tool**, which reads your ROM on your machine.
-
-It contains **no ROM and no game assets of any kind**. Any build, yours or a
-release, is useless without a ROM you supply.
-
-### What happens on your computer
-
-Textures, audio, models, level data and in-game text are extracted from a ROM
-*you already own*, on *your* machine, the first time you start the game. The
-port has no network access unless you turn on the *Check for updates* option
-(`Game.CheckUpdates`, off by default). When it is on, the game makes one HTTPS
-request per launch to GitHub's releases API to look for a newer release. GitHub
-sees the request and your IP address, as with any web request. The game never
-downloads or installs anything and never uploads anything.
-
-### This repository
-
-The repository is a fork of the public
-[GoldenEye 007 decompilation](https://github.com/n64decomp/007) and inherits
-its contents (see [`NOTICE`](NOTICE) for what that includes). The few
-port-specific edits inside the decompiled code are marked `#ifdef PORT`.
-
-### Your part
-
-- Only use a ROM that you dumped from a cartridge you own.
-- Never ask for, link to or share ROMs or extracted game files in issues,
-  discussions or pull requests.
-
-If you are a rights holder with a concern, open an issue and it will be
-addressed.
+Please only use a ROM dumped from a cartridge you own, and never share or ask
+for ROMs or extracted game files here. If you hold rights in the game and have
+a concern, please open an issue and it will be addressed.
 
 ## License
 
-The original work in this repository, the port layer (`port/`), the PC build
-system, `tools_pc/`, and the documentation, is released under the MIT License;
-see [`LICENSE`](LICENSE). Everything inherited from the upstream decompilation
-is covered by [`NOTICE`](NOTICE), not by that license.
+The original work in this repository (the `port/` layer, the PC build system,
+`tools_pc/` and the documentation) is released under the
+[MIT License](LICENSE). Everything inherited from the decompilation is covered
+by [`NOTICE`](NOTICE).
 
 ---
 
-*Latest published release: v0.5.0 · 2026-10-07 · <a href="https://github.com/jkdansereau/goldeneye-pc-port/releases">Releases</a>*
+<sub>Latest release: v0.7.0 · 2026-11-26</sub>

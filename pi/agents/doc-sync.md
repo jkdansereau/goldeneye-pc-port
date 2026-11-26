@@ -25,7 +25,7 @@ Scope per task (the task names the change and its evidence):
 
 House rules: edit files only and never commit or push (the lead batches
 all doc edits into one commit, not one per item); no local machine paths (placeholder legend
-in `docs/dev/HANDOFF-ARCHIVE.md`); no contributor emails in prose; pure
-site pages under `docs/` (index.md, fidelity.md, etc.) are a
+in `docs/dev/HANDOFF-ARCHIVE.md`); no contributor emails in prose; the
+one-page site (`docs/index.md`) is a
 presentation layer — do NOT edit them to match working docs and do not
 treat their staleness as a bug.

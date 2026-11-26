@@ -1,32 +1,38 @@
 # GoldenEye 007 PC Port - @VERSION@
 
 A native PC port of the original Nintendo 64 *GoldenEye 007*, compiled from the
-[GoldenEye 007 decompilation](https://github.com/n64decomp/007). No emulator.
+[GoldenEye 007 decompilation](https://github.com/n64decomp/007). It is not an emulator.
 
-The full single-player campaign runs at 120 fps and beyond (up to 240, or Auto to match your
-monitor: F10 -> *Video*), or at a steady 60 fps on a 60 Hz display. 2-4 player split-screen multiplayer works on
-every multiplayer map. This is a pre-1.0
-release: the known issues are listed at
-<https://github.com/jkdansereau/goldeneye-pc-port/blob/main/docs/ROADMAP.md#known-issues>.
-Feedback is very welcome.
+- The full campaign, at 60 fps or up to 240 fps on faster displays
+  (F10 -> *Video* -> *Frame rate cap*; *Auto* matches the monitor).
+- Split-screen multiplayer for 2-4 players on every multiplayer map.
+- Mods and HD texture packs, opt-in and experimental (`data/mods/`,
+  `mods/<name>/textures/`).
+
+This is a pre-1.0 release. Known issues:
+<https://github.com/jkdansereau/goldeneye-pc-port/blob/main/docs/ROADMAP.md#known-issues>
 
 Project & source: <https://github.com/jkdansereau/goldeneye-pc-port>
 
-This is the **@PLATFORM@** build. The executable is `@EXE@`.
+This is the **@PLATFORM@** build. Run `@EXE@`; it starts the US, PAL or
+Japanese build to match the ROM in `data/`.
 
 ---
 
 ## 1. You must supply your own ROM
 
 This package contains **no Nintendo code and no game data**. You need a
-*GoldenEye 007* Nintendo 64 ROM that **you legally own**, US (NTSC-U)
-version, big-endian `.z64`:
+*GoldenEye 007* Nintendo 64 ROM that **you legally own**, big-endian `.z64`:
 
-| Region | ROM filename | SHA-1 |
-|---|---|---|
-| NTSC-U (US) | `ge007.ntsc-final.z64` | `abe01e4aeb033b6c0836819f549c791b26cfde83` |
+| Region | ROM filename | SHA-1 | Status |
+|---|---|---|---|
+| NTSC-U (US) | `ge007.ntsc-final.z64` | `abe01e4aeb033b6c0836819f549c791b26cfde83` | supported |
+| PAL (EU) | `ge007.pal-final.z64` | `167c3c433dec1f1eb921736f7d53fac8cb45ee31` | included, experimental |
+| NTSC-J (JP) | `ge007.jpn-final.z64` | `2a5dade32f7fad6c73c659d2026994632c1b3174` | included, experimental |
 
-PAL (EU) and JP ROMs are not supported by this package yet.
+A ROM is rejected with a message naming the file it expects if it is missing,
+misnamed, byte-swapped, truncated, or from a region this package has no build
+for.
 
 To check your file: on Windows, `certutil -hashfile ge007.ntsc-final.z64 SHA1`;
 on Linux, `sha1sum ge007.ntsc-final.z64`; on macOS, `shasum ge007.ntsc-final.z64`.
@@ -36,11 +42,12 @@ on Linux, `sha1sum ge007.ntsc-final.z64`; on macOS, `shasum ge007.ntsc-final.z64
 
 1. Unpack this folder anywhere (on Windows, not inside the zip).
 2. Make a `data` folder next to `@EXE@`.
-3. Copy your ROM into it, named exactly: `data/ge007.ntsc-final.z64`
+3. Copy your ROM into it, named for its region from the table above — for the US
+   cart, `data/ge007.ntsc-final.z64`.
 
-That's all. On first launch the game generates its asset files from the ROM
-(`data/pcmodels-ntsc-final/` and `data/pccg-ntsc-final/`); that first run
-takes a few extra seconds. No Python, no compiler, nothing to install. If
+On first launch the game generates its asset files from the ROM
+(`data/pcmodels-<region>/` and `data/pccg-<region>/`); that first run
+takes a few extra seconds. No other software is required. If
 you replace the ROM later, delete those two folders and they are made again.
 
 ## 3. Run
@@ -88,30 +95,40 @@ Everything stays inside this folder; nothing is written anywhere else.
 |---|---|
 | `data/ge007.eep` | Your game progress. Copy it somewhere safe (with the game closed) to back it up. |
 | `tools/eep_convert.py` | Takes a save back to an N64 emulator: `python tools/eep_convert.py pc-to-n64 data/ge007.eep back-to-emulator.eep`. Saves from an emulator (1964, Project64, ...) need no tool: with the game closed, copy the `.eep` to `data/ge007.eep`; the first launch converts it and keeps the original as `data/ge007.eep.emulator.bak`. Needs Python 3. |
-| `data/ge007.ini` | Your settings. |
+| `data/ge007.ini` | Your settings. Edit it with the game closed; it is rewritten on a clean exit. |
 | `data/pcmodels-*/`, `data/pccg-*/`, `data/ge007.shaders` | Generated files. Safe to delete; they are made again. |
+| `data/ge007.log`, `data/ge007.prev.log` | The game's own log for this run and the previous one. Useful in a bug report. |
+| `mods/`, `data/mods/` | Only if you use mods or texture packs; a mod you drop in is imported here. |
 | `ge007.crash.log` | Written in the folder you launched from if the game crashes. |
 
 ## 6. Updating to a newer version
 
 Unpack the new version into a new folder, then copy your ROM, `ge007.eep`
-and `ge007.ini` into its `data` folder. Don't copy the generated
+and `ge007.ini` into its `data` folder. Do not copy the generated
 `pcmodels-*` / `pccg-*` folders: the new version makes its own.
 
-## 7. Problems?
+## 7. Troubleshooting
 
+- **A window that says the ROM is missing or wrong:** check the file is in
+  `data/`, named as in the table above, in `.z64` byte order, and that its
+  SHA-1 matches.
 - **Black screen or no window:** update your graphics driver (OpenGL 3.0 is
   needed).
+- **No sound:** the audio device SDL2 selected is recorded in `data/ge007.log`.
+  Include that line, your distribution and audio driver in an issue.
 - **The game crashes:** open an issue at
   <https://github.com/jkdansereau/goldeneye-pc-port/issues> and attach
-  `ge007.crash.log`, the output of `@EXE@ --version`, your OS, your GPU and
-  your ROM's SHA-1. **Never attach the ROM itself.**
+  `ge007.crash.log`, the tail of `data/ge007.log`, the output of `@EXE@ --version`,
+  your OS, your GPU and your ROM's SHA-1. **Never attach the ROM itself.**
 
 ## 8. Legal
 
-Non-commercial fan preservation / research project. **Not** affiliated with,
+A non-commercial fan preservation and research project. **Not** affiliated with,
 endorsed by, or sponsored by Nintendo, Rare, Microsoft, MGM, Danjaq, or EON
 Productions. No ROM, game assets, or official logos are distributed.
 
 See `licenses/` for the port's MIT license, the upstream project `NOTICE`, and
-the third-party library licenses (SDL2, zlib@LICENSE_EXTRA@).
+the license texts for the third-party code this download carries@LICENSE_EXTRA@.
+The asset tool in `prepare-assets/` is a single-file Python bundle: it carries
+PyInstaller's bootloader and an embedded CPython, whose texts are in
+`licenses/` too.

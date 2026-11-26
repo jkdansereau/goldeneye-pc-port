@@ -174,7 +174,7 @@ DEPS_BLOCK="${DEPS_BLOCK//@MINOS@/$MINOS}"
 sed -e "s|@VERSION@|${VERSION}|g" \
     -e "s|@PLATFORM@|macOS Apple Silicon (arm64, experimental)|g" \
     -e "s|@EXE@|${EXE_NAME}|g" \
-    -e "s|@LICENSE_EXTRA@||g" \
+    -e "s|@LICENSE_EXTRA@| (SDL2, SDL3 and the GCC runtime)|g" \
     tools_pc/dist/README.md.in > "$OUT/README.md.tmp"
 # BSD awk rejects newlines in -v; pass the block via the environment.
 DEPS_BLOCK="$DEPS_BLOCK" awk '{ if ($0 == "@DEPS@") print ENVIRON["DEPS_BLOCK"]; else if ($0 == "@DECK@") print ""; else print }' \
@@ -229,6 +229,20 @@ elif [ "${GE_ALLOW_NO_CONVERTER:-0}" = "1" ]; then
 else
   echo "error: $CV not found - freeze it with PyInstaller first (see ci.yml macos-build)" >&2; exit 1
 fi
+
+# Same as bundle-{win,linux}.sh (N1, v0.7.0 legal review): the frozen converter
+# carries PyInstaller's bootloader (GPL-2.0-or-later with the Bootloader
+# Exception) and an embedded CPython (PSF license), and NOTICE says both texts
+# travel in each download's licenses/ folder -- which the macOS bundle was not
+# doing (v0.7.0 pre-cut review, D1229).
+for lt in PyInstaller-COPYING.txt CPython-LICENSE.txt; do
+  if [ -f "tools_pc/dist/$lt" ]; then
+    cp "tools_pc/dist/$lt" "$OUT/licenses/$lt"
+    echo "    + licenses/$lt"
+  else
+    echo "WARNING: tools_pc/dist/$lt missing - the bundle ships PyInstaller's bootloader and an embedded CPython without their license texts" >&2
+  fi
+done
 
 # --- guards ------------------------------------------------------------
 if find "$OUT" -type f \( -iname '*.z64' -o -iname '*.n64' -o -iname '*.v64' \) | grep -q .; then

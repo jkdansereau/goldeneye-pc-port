@@ -395,13 +395,20 @@ static void portHeartbeatCheck(void)
      * dumps. Use a longer window and stop after a few reports. */
     static int fired = 0;
     uint64_t now = sysGetMicroseconds();
-    if (g_loadHoldSinceUs && now - g_loadHoldSinceUs < PORT_LOAD_HOLD_MAX_US) return;
-    if (fired < 3 && now - g_lastFrameUs > 8000000 && now - g_lastHeartbeatUs > 5000000) {
+    /* D1226: snapshot the cross-thread stamps once. The render/VI thread can
+     * write a stamp newer than `now` between the sample and the compare; the
+     * unsigned difference then wrapped to ~1.8e16 ms and fired a false "hang"
+     * dump (seen in the v0.7.0 menu-driven sweep at frame 1014 while frames
+     * were still rendering). A stamp from the future is zero elapsed. */
+    uint64_t hold = g_loadHoldSinceUs, last = g_lastFrameUs;
+    if (hold && (hold >= now || now - hold < PORT_LOAD_HOLD_MAX_US)) return;
+    uint64_t idle = (last >= now) ? 0 : now - last;
+    if (fired < 3 && idle > 8000000 && now - g_lastHeartbeatUs > 5000000) {
         fired++;
         g_lastHeartbeatUs = now;
         sysLogPrintf(LOG_ERROR,
             "kernel heartbeat: no frame rendered for %llu ms (frames=%d); state:",
-            (unsigned long long)(now - g_lastFrameUs) / 1000, g_framesRendered);
+            (unsigned long long)idle / 1000, g_framesRendered);
         for (int i = 0; i < PORT_MAX_THREADS; ++i) {
             PortThread *t = &g_pt[i];
             if (!t->os) continue;

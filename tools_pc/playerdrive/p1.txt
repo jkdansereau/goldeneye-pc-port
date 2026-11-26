@@ -1,0 +1,54 @@
+# P1 new player: boot -> new file -> Dam (Agent) -> play -> watch -> F10 -> Quit to Desktop
+launch
+wait 9000
+shot p1_boot
+key Return
+wait 3000
+shot p1_fileselect
+key Return
+wait 2500
+shot p1_modeselect
+key Return
+wait 2500
+shot p1_missionselect
+key Return
+wait 2500
+shot p1_after_dam
+key Return
+wait 3000
+shot p1_after_difficulty
+key Return
+wait 9000
+shot p1_level_or_intro
+key Return
+wait 6000
+shot p1_level
+hold W 2500
+move 500 0 25 10
+click left
+wait 400
+click left
+shot p1_moved
+hold W 3000
+move -900 60 40 10
+hold A 800
+hold D 800
+click left 400
+shot p1_fired
+rand 101 160 120 420 W,W,W,A,S,D,LMB,LMB,MOUSE,MOUSE,MOUSE,R,LShift,LCtrl,Q
+shot p1_after_play
+key Return
+wait 2000
+shot p1_watch
+key Return
+wait 1500
+shot p1_after_watch_return
+key F10
+wait 1200
+shot p1_f10
+key Escape
+wait 800
+# quit with the window close button: in a level the F10 hub remembers its cursor row, so a Down-count
+# to "Quit to Desktop" is not deterministic (it opened the Controller page on the X220, 2026-11-26)
+close
+expectexit 25

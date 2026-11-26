@@ -1,72 +1,55 @@
 ---
 title: Fidelity status
-description: How faithfully the port reproduces the N64 game: unmodified decompiled logic, Makefile-mirrored region macros, one game-logic-adjacent change, and PRNG notes.
+description: How closely the GoldenEye 007 PC port follows the original N64 game — unchanged decompiled logic, region builds that mirror the N64 Makefile, and the narrow, documented exceptions.
 date: '2026-10-05'
-modified_time: '2026-10-05'
+modified_time: '2026-11-26'
 ---
 
-## Fidelity status
+# Fidelity status
 
-This page answers one question plainly: *how faithfully does the port
-actually reproduce the original N64 game's logic*?
-The audit was run end-to-end on 2026-09-15 and re-verified for the v0.3.0
-release bundles on 2026-09-18.
+This page describes how closely the port follows the original Nintendo 64
+game's logic. The engineering record for each point is in the
+[finding log](https://github.com/jkdansereau/goldeneye-pc-port/blob/main/docs/dev/findings.md).
 
-**v0.5.0 update pass, 2026-10-05:** two of the checks were re-run
-directly against the current tree — the region build macros were
-compared line-by-line against the original N64 Makefile's macro sets
-(all three regions match exactly), and the library file classification
-(which original files compile versus get PC-shimmed) was re-checked
-against the project's own ground-truth manifest (the CMake build
-compiles the libultra and libultrare audio sets, the gu matrix helpers,
-and `io/vitbl.c` only — no silent gaps, no silent duplicates). The
-full game-logic audit was not re-run in this pass; recent `src/game`
-edits on the release branch are tied to the finding log (for example the D519
-front-end options work, and the removal of a scripted-camera clamp, which
-returned those files to the plain decompilation). The full engineering
-record behind each item is in the project's finding log
-([`docs/dev/findings.md`](https://github.com/jkdansereau/goldeneye-pc-port/blob/main/docs/dev/findings.md)).
+## The rule
 
-## The rule and what was checked
+The decompiled game logic in `src/` is the reference and is not changed.
+Hardware dependencies (graphics, audio, input, timers, storage) are replaced
+in the separate `port/` layer instead. Every exception inside `src/` is gated
+behind `#ifdef PORT` and documented, and falls into one of these categories:
 
-The port's non-negotiable rule is that decompiled game logic is never
-changed — only genuine N64-hardware dependencies get a PC-side
-replacement, in the `port/` layer. This was audited directly:
+- **64-bit layout corrections.** The original code assumes 32-bit pointers.
+  Where a struct or serialized record would be misread on a 64-bit host, the
+  field is stored or read at its original width. These changes preserve
+  behavior exactly.
+- **Timing corrections.** On the N64 the game drew a frame every two or
+  three ticks; the port draws every tick. A small number of per-frame
+  routines that ran too fast as a result (for example sniper zoom and turret
+  fire) are corrected to match N64 behavior.
+- **Capacity increases** for mod support, such as table sizes, where vanilla
+  behavior is provably identical without a mod.
+- **Optional features** such as *All unlocked*, *Skip intro* and the
+  gameplay settings added in v0.7.0. All are off by default, and the
+  *Original N64* preset forces them off.
 
-- **Region build macros** exactly mirror the original N64 Makefile's macro
-  sets for all three regions — verified line-by-line (re-run 2026-10-05).
-- **The audio/library file classification** (which original files compile
-  vs. get PC-shimmed) exactly matches the project's own ground-truth
-  manifest — no silent gaps, no silent duplicates (re-run 2026-10-05).
-- **The one shipped game-logic-adjacent change** (a portal-culling
-  float-precision fix, D271) is `#ifdef PORT`-gated, documented in the
-  finding log, and moves *toward* matching N64 behavior, not away from it.
-  Every other deviation from the decompiled source is one of the documented
-  32→64-bit pointer-width ABI corrections described above.
+## What was checked
 
-## One issue, found and fixed before v0.3.0 shipped
+- **Region builds.** The compiler macro sets for the US, PAL and Japanese
+  builds match the original N64 Makefile exactly (re-checked 2026-11-26).
+- **Library classification.** Which original libultra files are compiled and
+  which are replaced by PC shims matches the project's ground-truth manifest,
+  with no gaps or duplicates (last re-checked 2026-10-05).
+- **Random number generator.** `port/src/random.c` is a direct port of the
+  N64 assembly routine.
+- **Game-logic audit.** The full audit of `src/` changes was performed on
+  2026-09-15. Later changes are each tied to a finding-log entry.
 
-The port's random-number generator (`port/src/random.c`) was documented
-as a bit-exact port of the N64's PRNG, but wasn't — a shift-operation
-helper didn't match the real MIPS64 instruction semantics it was meant to
-mirror. This was independently confirmed by hand-tracing the assembly
-against the C port, tracked as finding D284, and fixed before the release
-(verified clean across a full level sweep — all 20 missions plus the
-ending sequence — no crashes). It affected loot placement, AI behavior
-variance, and replay-state determinism from the very first random draw,
-in every release before v0.3.0. Because of the fix, RNG-derived output —
-including the save-file CRC — changed, which meant existing save files
-and any previously recorded replays no longer validate; v0.3.0's release
-notes describe the automatic save migration that handles this. We'd
-rather say this plainly than let a "verified bit-exact" claim stand
-uncorrected, both when it was wrong and now that it's fixed.
+## A corrected claim
 
-Everything else checked (the documented ABI/pointer-width exceptions used
-for the 32-to-64-bit transition, a sample of the finding log's own claimed
-fixes against the actual current code) matched what's documented.
-
----
-
-*This page is kept current alongside future releases. Its source review is a
-manual, human-reviewed process today — see the project roadmap for plans to
-partially automate the mechanical parts of it.*
+Before v0.3.0, the random number generator was described as a bit-exact port
+of the N64 routine, but a shift helper did not match the MIPS64 instruction
+semantics it was meant to reproduce. The discrepancy was confirmed by tracing
+the original assembly against the C code, logged as finding D284, and fixed
+before v0.3.0. Because random output changed from the first draw, saves made
+with earlier builds no longer validated; v0.3.0 migrated them automatically.
+It is recorded here so the earlier claim does not stand uncorrected.

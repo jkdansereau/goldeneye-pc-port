@@ -450,7 +450,10 @@ gate_deck_pixel() {
         # failed spuriously. The flock (D1142) makes a real duplicate impossible,
         # so a count > 1 here means the detector is wrong - but it stays a FAIL,
         # because two shells claiming jobs is exactly the failure the flock guards.
-        runs=$(ssh $SSHO "$h" 'pgrep -c -f "bash [^ ]*deckrunner\.sh"' 2>/dev/null || echo 0)
+        # 2026-11-26: an idle runner's polling loop briefly forks subshells that
+        # carry the same cmdline, so a plain count read 2 at random. Count only
+        # runner shells whose parent is not itself a runner shell.
+        runs=$(ssh $SSHO "$h" 'R=$(pgrep -f "bash [^ ]*deckrunner\.sh"); n=0; for p in $R; do pp=$(ps -o ppid= -p $p 2>/dev/null | tr -d " "); [ -n "$pp" ] || continue; printf "%s\n" $R | grep -qx "$pp" || n=$((n+1)); done; echo $n' 2>/dev/null || echo 0)
         if [ "${runs:-0}" -lt 1 ]; then
             row deck "$chk" SKIPPED "no deckrunner.sh shell is running on the Deck (start the Steam shortcut); the gate never ssh-launches a game run (hidden + throttled)"; return
         fi

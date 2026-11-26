@@ -84,7 +84,7 @@ const GENERIC_SUMMARY_PROMPT = [
 // Port repo: a free endpoint (may train on the prompt), overridable per
 // machine via GE_COMPACT_MODEL_LEDGER. Every other repo: the session model
 // unless GE_COMPACT_MODEL names one, so nothing is sent off-box by default.
-const DEFAULT_LEDGER_COMPACT_MODEL = "openrouter/poolside/laguna-s-2.1:free";
+const DEFAULT_LEDGER_COMPACT_MODEL = "";  // 2026-11-26: session model (local basalt); OpenRouter removed from pi
 const DEFAULT_COMPACT_MODEL = "";
 
 const SUMMARY_SYSTEM = [

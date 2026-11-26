@@ -1,15 +1,15 @@
 ---
 title: GoldenEye 007 PC Port
-# v0.6.0: status bumped from v0.5.0. Description kept short (Bing's 160 limit).
+# Description kept short (Bing's 160-character limit).
 description: >-
   A native PC port of GoldenEye 007 (Nintendo 64, 1997), built from
-  decompiled source with a software RSP. v0.6.0 for Windows, Linux,
-  Steam Deck and macOS (experimental).
+  the decompiled source. v0.7.0 for Windows, Linux, Steam Deck and
+  macOS (experimental).
 # Freshness signals for jekyll-seo-tag (article:published_time / modified_time
 # and the WebPage JSON-LD dates). Keep these equal to the last real content
 # change of THIS page, not to the last release.
 date: '2026-10-05'
-modified_time: '2026-10-14'
+modified_time: '2026-11-26'
 locale: en_US
 # The masthead is this page's title, so its first content h2 must NOT get the
 # amber page-title look (double header). See the .flat-title rule in
@@ -17,14 +17,11 @@ locale: en_US
 flat_title: true
 ---
 
-A native PC port of _GoldenEye 007_ (Rare, 1997, Nintendo 64), compiled from
-the [GoldenEye 007 decompilation](https://github.com/n64decomp/007): the
-original N64 game running from reconstructed source, not the Xbox 360
-remaster. The N64's graphics coprocessor (RSP) is emulated in software; every
-other hardware surface (video, audio, input, timers, save storage) is shimmed
-in a dedicated `port/` layer, following the architecture of the
-[Perfect Dark PC port](https://github.com/fgsfdsfgs/perfect_dark), the same
-Rare "Indy" engine family, one hardware generation apart.
+A native PC port of _GoldenEye 007_ (Rare, 1997, Nintendo 64) for Windows,
+Linux, Steam Deck and macOS. The original game code, reconstructed by the
+[GoldenEye 007 decompilation](https://github.com/n64decomp/007), is compiled
+for the host platform; no emulator is involved. This is the N64 game, distinct
+from the later Xbox 360 remaster.
 
 [Status](#status) · [Download](#download) · [See it running](#see-it-running) · [Known issues](#known-issues) · [Documentation](#documentation)
 
@@ -32,77 +29,41 @@ Rare "Indy" engine family, one hardware generation apart.
 
 <div class="cblock" markdown="1">
 
-### v0.6.0 (2026-10-14) — 120 fps and up, experimental macOS, fixes.
-- **120 fps and up:** the frame cap offers 90, 120, 144, 165 and 240, and **Auto**
-  (the default on fresh installs) matches your display. Frames between game
-  ticks are blended, and the game still runs at its original speed. It costs
-  one game tick of latency, and a 60 Hz display shows 60. A rework of
-  f1zz1ec0ke's #137. See [framerate and pacing](framerate-and-pacing.md).
-- **Original control style as an N64 pad** (#145, #149), an optional mission
-  timer (#144), and the file-select crest fix (#146).
-- **macOS on Apple Silicon, experimental:** a `macos-arm64` download (not
-  notarized; run `xattr -dr com.apple.quarantine <folder>` once before the
-  first launch) or build from source. Based on danturn's #95.
-- **Fixes:** geometry vanishing against a wall (#150), the first launch opening
-  on the wrong monitor (#151), a Linux end-credits crash (#152), a hat-spawn
-  crash (#153), the Cradle catwalk shadow flicker, and stale pixels beside the
-  native-widescreen picture.
-- **Known issues:** on the Steam Deck at 90 fps, Bunker 1/2 centre firefights
-  can drop several fps and Jungle can feel slightly less smooth; Cradle's
-  turret explosions may draw wrongly (not yet investigated).
+### v0.7.0 (2026-11-26)
+- **All three regions in every download** (US, PAL, Japanese). The game starts
+  the build matching the ROM in `data/`. US is supported; PAL and Japanese are
+  experimental.
+- **Drop-in mods and HD texture packs**, opt-in and experimental.
+- **Smoother 120 Hz+ presentation:** the crosshair and first-person weapon are
+  now interpolated between game ticks, and frame pacing holds its lock to the
+  display.
+- **Gyro aim** on controllers with a motion sensor.
+- **Audio on Linux** fixed for PulseAudio and ALSA systems.
+- **Clear ROM errors:** a missing or incorrect ROM now names the expected file.
+- Tested before publishing on Windows, an Apple Silicon Mac, a 2011 Linux
+  laptop and a Steam Deck.
 </div>
 
-<details>
-<summary>v0.5.0 (2026-10-07) — split-screen multiplayer, one options menu, closer to the N64</summary>
-
-<div class="cblock" markdown="1">
-
-- **Split-screen multiplayer for up to 4 players**, each player with their
-  own pad, controls and aim settings.
-- **One options menu** for every setting, laid out like the Perfect Dark
-  port's, with the game's own crosshair as the mouse pointer. Pick the game's
-  own N64 control styles (1.1–2.4) per player, or the Xbox release's presets
-  with per-player pad rebinding; PlayStation and Nintendo pads show their own
-  button names.
-- **Closer to the N64:** fog and haze (Surface 2's ground fog, the sky at the
-  horizon), automatic-weapon fire rate, sniper and camera zoom, Dam and
-  Caverns water, the Jungle boss fight's timing, guard visibility in
-  widescreen, and the Dam ending camera.
-- **Fewer crashes and glitches:** a multiplayer crash with the crouched rifle,
-  rockets passing through the ground, and broken geometry around Aztec's
-  shuttle.
-- **Runs well on low-end GPUs**, with lighter first-launch defaults on
-  Atom/Celeron-class graphics.
-- **Emulator saves load directly:** copy a 1964 or Project64 save in as
-  `data/ge007.eep` and it is converted on first launch.
-- Also: more audio, video and control settings (master volume, audio device,
-  trilinear filtering, draw distance up to 800%, PC-friendly crouch and
-  look-ahead defaults), and controllers are picked up again when replugged.
-
-</div>
-</details>
-
-What remains is a short list, under [Known issues](#known-issues).
-
-**This is a pre-1.0 release, not a finished product.** v1.0 is the target
-for a polished, feature-complete build; expect missing features and the
-occasional breaking change until then. The [README's Roadmap
-section](https://github.com/jkdansereau/goldeneye-pc-port#roadmap) is the
-single tracker for what comes next.
+v0.7.0 includes everything from v0.6.0, which was built and tested but never
+published. The project is pre-1.0: expect new features and occasional
+changes between versions. The
+[roadmap](https://github.com/jkdansereau/goldeneye-pc-port#status-and-roadmap)
+lists what comes next.
 
 <details id="known-issues">
 <summary>Known issues</summary>
 
-<p>Full table in the <a href="https://github.com/jkdansereau/goldeneye-pc-port/blob/main/docs/ROADMAP.md#known-issues">roadmap's known-issues section</a>; root causes in the <a href="https://github.com/jkdansereau/goldeneye-pc-port/tree/main/docs/dev">finding log</a>.</p>
+<p>The full list is in the <a href="https://github.com/jkdansereau/goldeneye-pc-port/blob/main/docs/ROADMAP.md#known-issues">roadmap's known-issues table</a>.</p>
 
 <ul>
-<li><strong>NTSC-U ROMs only in the release packages.</strong> PAL and JP ROMs convert, build and run from source, but release packages ship the US (NTSC-U) ROM. On the roadmap.</li>
-<li><strong>Changing the aspect ratio in a level can briefly glitch the gun/hand model</strong> (cosmetic, one-off). Change the ratio from the front-end PC Options, or accept it.</li>
-<li><strong>No ARM Linux build; macOS is experimental.</strong> The release ships Windows, Linux and Steam Deck (keyboard, mouse and controller-button rebinding are all supported, defaults in the <a href="https://github.com/jkdansereau/goldeneye-pc-port#controls">README's Controls section</a>). macOS on Apple Silicon is an experimental, not-notarized download (run <code>xattr -dr com.apple.quarantine &lt;folder&gt;</code> before the first launch) or a source build; ARM Linux is on the roadmap.</li>
-<li><strong>Saves from v0.4.0 and earlier can hold fake unlocks from <code>All unlocked</code></strong> — <code>All unlocked</code> has not written your save since v0.5.0, but saves made while it was on in v0.4.0 and earlier can hold fake unlocks and are not repaired; back up <code>data/ge007.eep</code> if you used it on an older build.</li>
-<li><strong>The first frame of a level takes a little longer</strong> while its textures upload — a brief FPS-counter dip; nothing to fix.</li>
-<li><strong>In widescreen, far objects almost fully in fog can still show a faint distant building edge</strong> (4:3 matches the N64). Cosmetic.</li>
-<li><strong>On Windows, the picture can look hazy for a moment after alt-tabbing back.</strong> It settles on its own (D509).</li>
+<li><strong>PAL and Japanese builds are experimental.</strong> They pass the build checks on Windows, Linux and macOS but have not had the full playtest the US build receives.</li>
+<li><strong>Mods and texture packs are experimental</strong>, and the mod format may change.</li>
+<li><strong>macOS is experimental and not notarized.</strong> Run <code>xattr -dr com.apple.quarantine &lt;folder&gt;</code> before the first launch. There are no Intel Mac or ARM Linux builds.</li>
+<li><strong>Above 60 fps, camera responsiveness has an open report</strong> under investigation.</li>
+<li><strong>Changing the aspect ratio inside a level</strong> can briefly glitch the weapon model. Change it from the front-end options instead.</li>
+<li><strong>Saves from v0.4.0 and earlier</strong> may contain unlocks from <em>All unlocked</em>. Keep a backup of <code>data/ge007.eep</code>.</li>
+<li><strong>On Windows, the image can look hazy briefly after alt-tabbing.</strong> It recovers on its own.</li>
+<li><strong>In widescreen, a faint distant building edge can show through fog.</strong> 4:3 matches the N64.</li>
 </ul>
 
 </details>
@@ -110,13 +71,15 @@ single tracker for what comes next.
 <details>
 <summary>Release history</summary>
 
-<p class="warn"><strong>Warning:</strong> always use the latest release — earlier builds are kept in the release history for reference only; they lack the features and fixes of newer versions, so don't install an older release.</p>
+<p class="warn"><strong>Use the latest release.</strong> Older builds are listed for reference only.</p>
 
 <ul>
-<li><strong>2026-10-07 — v0.5.0</strong>: split-screen multiplayer, one options menu, closer-to-N64 fog and fidelity fixes, emulator save import. <a href="https://github.com/jkdansereau/goldeneye-pc-port/releases/tag/v0.5.0">Release notes</a>.</li>
-<li><strong>2026-09-28 — v0.4.0</strong>: native widescreen, a complete aim system for mouse and controller, in-game key rebinding, crosshair customization, rumble-pak haptics, a rebuilt options overlay, and a broad fidelity-fix pass. <a href="https://github.com/jkdansereau/goldeneye-pc-port/releases/tag/v0.4.0">Release notes</a>.</li>
-<li><strong>2026-09-20 — v0.3.0</strong>: the first release with the complete campaign playable end to end at 60 fps on Windows, Linux, and Steam Deck. <a href="https://github.com/jkdansereau/goldeneye-pc-port/releases/tag/v0.3.0">Release notes</a>.</li>
-<li><strong>2026-09-04 → 2026-09-16 — v0.1.0 – v0.2.2</strong>: the alpha and beta cycle — build chain, software RSP, first rendered frames, front end, and per-level stabilization across the campaign.</li>
+<li><strong>2026-11-26 — v0.7.0</strong>: all three regions in every download, drop-in mods and HD texture packs, smoother 120 fps, gyro aim, Linux audio fix.</li>
+<li><strong>2026-10-14 — v0.6.0</strong>: high frame rates up to 240 fps, experimental macOS on Apple Silicon, original control styles as an N64 controller. Built and tested, never published; included in v0.7.0. <a href="https://github.com/jkdansereau/goldeneye-pc-port/releases/tag/v0.6.0">Tag</a>.</li>
+<li><strong>2026-10-07 — v0.5.0</strong>: split-screen multiplayer, a unified options menu, fog and fidelity fixes, emulator save import. <a href="https://github.com/jkdansereau/goldeneye-pc-port/releases/tag/v0.5.0">Release notes</a>.</li>
+<li><strong>2026-09-28 — v0.4.0</strong>: native widescreen, mouse and controller aim, key rebinding, crosshair options, rumble, a rebuilt options overlay. <a href="https://github.com/jkdansereau/goldeneye-pc-port/releases/tag/v0.4.0">Release notes</a>.</li>
+<li><strong>2026-09-20 — v0.3.0</strong>: the complete campaign playable at 60 fps on Windows, Linux and Steam Deck. <a href="https://github.com/jkdansereau/goldeneye-pc-port/releases/tag/v0.3.0">Release notes</a>.</li>
+<li><strong>2026-09-04 to 2026-09-16 — v0.1.0 to v0.2.2</strong>: alpha and beta releases covering the build chain, software RSP, front end and per-level stabilization.</li>
 </ul>
 
 </details>
@@ -125,30 +88,27 @@ single tracker for what comes next.
 
 <div class="cblock" markdown="1">
 
-| Platform | Bundle | Notes |
+| Platform | Download | Notes |
 |---|---|---|
-| **Windows** (x86_64) | [win64.zip](https://github.com/jkdansereau/goldeneye-pc-port/releases) | Engine + runtime DLLs + the one-time asset tool. |
-| **Linux** (x86_64) / **Steam Deck** | [linux tarball](https://github.com/jkdansereau/goldeneye-pc-port/releases) | SDL2 is bundled, so it runs as-is on any distro, and sideloads onto a Deck with nothing installed. |
-| **macOS** (Apple Silicon, experimental) | [macos-arm64 tarball](https://github.com/jkdansereau/goldeneye-pc-port/releases) | SDL2 and the C++ runtime are bundled. Not notarized: run `xattr -dr com.apple.quarantine <folder>` once before the first launch. Tested on one Mac; reports welcome. |
-| ARM Linux | — | No download; on the roadmap. |
+| **Windows** (x86-64) | [win64.zip](https://github.com/jkdansereau/goldeneye-pc-port/releases/latest) | Windows 10/11. Runtime libraries included. |
+| **Linux** (x86-64) / **Steam Deck** | [linux tarball](https://github.com/jkdansereau/goldeneye-pc-port/releases/latest) | glibc 2.29+. SDL2 included. |
+| **macOS** (Apple Silicon, experimental) | [macos-arm64 tarball](https://github.com/jkdansereau/goldeneye-pc-port/releases/latest) | macOS 14+. Not notarized; see the [macOS setup](https://github.com/jkdansereau/goldeneye-pc-port/blob/main/docs/user-guide.md#macos-apple-silicon-experimental). |
 
-**Bring your own ROM.** The downloads contain no ROM and no game assets: you
-supply your own GoldenEye 007 N64 ROM (the
-[ROM table in the user guide](user-guide.md#whats-a-rom) has the region
-filenames and SHA-1s). This release supports the NTSC-U (US) ROM; PAL and JP
-are on the roadmap. Then unpack, drop the ROM in `data/` and launch. The first
-run generates the derived assets automatically, with no Python or other
-tooling needed. The full steps are in the
+Every download contains the US, PAL and Japanese builds and the asset
+conversion tool. **No ROM or game assets are included.** Place your own
+GoldenEye 007 ROM in `data/` (see the
+[ROM table](https://github.com/jkdansereau/goldeneye-pc-port/blob/main/docs/user-guide.md#whats-a-rom) for file names and SHA-1 hashes) and
+start the game; the first launch converts the assets automatically. Full
+steps are in the
 [Quick start](https://github.com/jkdansereau/goldeneye-pc-port#quick-start).
 
-The binaries are not code-signed. Each release artifact carries a GitHub
-build-provenance attestation you can verify with
-`gh attestation verify <file> --repo jkdansereau/goldeneye-pc-port`.
+The binaries are not code-signed. Each file carries a GitHub build-provenance
+attestation: `gh attestation verify <file> --repo jkdansereau/goldeneye-pc-port`.
 
 </div>
 
-What the release actually installs is covered on [Security status](security.md);
-how faithfully it tracks the N64 game, on [Fidelity status](fidelity.md).
+[Security status](https://github.com/jkdansereau/goldeneye-pc-port/blob/main/docs/security.md) covers what a release installs, and
+[Fidelity status](https://github.com/jkdansereau/goldeneye-pc-port/blob/main/docs/fidelity.md) covers how closely it tracks the N64 game.
 
 ## See it running
 
@@ -166,58 +126,52 @@ how faithfully it tracks the N64 game, on [Fidelity status](fidelity.md).
   <div class="vcap"><span id="vCap">2-player split-screen &mdash; v0.5.0</span></div>
 </div>
 
-## Play it, or take it apart
+## Contributing
 
-- **Try it yourself**: grab a bundle above, bring your own ROM, and play the
-  campaign. It's a pre-1.0 build for exactly this: if something breaks, an
-  [issue](https://github.com/jkdansereau/goldeneye-pc-port/issues) with what
-  you were doing is genuinely useful.
-- **Read the code**: the game logic in `src/` is unmodified decompilation;
-  every hardware surface (video, audio, input, save storage, and the
-  software-RSP renderer) is shimmed in the MIT-licensed `port/` layer.
-  [Internals](internals.md) is the map; [Porting notes](porting-notes.md) is
-  the catalogue of N64→PC bug classes hit along the way, a good read even if
-  you never touch the code.
-- **Mod it**: the port layer, build system and `tools_pc/` helpers are MIT
-  licensed and yours to extend: new video options, input tweaks, your own
-  asset sidecar. [CONTRIBUTING](https://github.com/jkdansereau/goldeneye-pc-port/blob/main/CONTRIBUTING.md)
-  has the ground rules that keep it faithful to the original game.
-- **AI disclosure**: development here used AI coding agents — Claude Code
-  plus a local open-weight model on a single RTX 5090, directed by one person
-  in their spare time. The project is as much a study of that process as it
-  is a port; the write-up records what happened and takes no position for or
-  against using LLMs on a project like this. See [the full
-  write-up](dev/agentic-development.md) — the setup, timeline, handoff
-  workflow, and an honest account of what did and didn't work.
+- **Bug reports:** [open an issue](https://github.com/jkdansereau/goldeneye-pc-port/issues)
+  with your platform, GPU and the steps to reproduce.
+- **Source:** the game logic in `src/` is the decompilation; all hardware
+  support is in the MIT-licensed `port/` layer.
+  [Internals](https://github.com/jkdansereau/goldeneye-pc-port/blob/main/docs/internals.md) describes the architecture, and
+  [Porting notes](https://github.com/jkdansereau/goldeneye-pc-port/blob/main/docs/porting-notes.md) catalogues the N64-to-PC bug classes
+  encountered along the way.
+- **Code:** the port layer, build system and `tools_pc/` are MIT-licensed.
+  [CONTRIBUTING](https://github.com/jkdansereau/goldeneye-pc-port/blob/main/CONTRIBUTING.md)
+  explains the rules that keep the port faithful to the original game.
+- **AI disclosure:** the port was developed with AI coding agents (Claude Code
+  and a locally hosted open-weight model) under a single maintainer. The
+  [development write-up](https://github.com/jkdansereau/goldeneye-pc-port/blob/main/docs/dev/agentic-development.md) documents the setup,
+  timeline and workflow, including what did not work.
 
 ## How it works
 
-The R4300 game code's logic and control flow are the decompilation's, and
-remain the reference we preserve. The port's changes inside `src/` are few in
-kind and each is gated behind `#ifdef PORT`: mechanical 32→64-bit
-pointer-width fixes, a couple of approved timing fixes, and the opt-in
-*All unlocked* and *Skip intro* hooks. The N64's Reality Signal Processor
-(RSP), the graphics coprocessor that builds and executes each frame's
-display list, is emulated in software: the port interprets the graphics
-command stream (GBI) the game emits and translates it to OpenGL, bypassing
-the RDP entirely. Everything else that would touch N64 hardware (video,
-audio, input, timers, save storage) is shimmed in a small dedicated layer,
-following the architecture of the Perfect Dark PC port from the same Rare
-engine family. Full detail: [Internals](internals.md); the bug
-catalogue: [Porting notes](porting-notes.md).
+The game code's logic and control flow come from the decompilation and are
+kept unchanged. The few changes inside `src/` are gated behind `#ifdef PORT`:
+mechanical 32-to-64-bit pointer-width fixes, a small number of approved timing
+fixes, and opt-in features such as *All unlocked* and *Skip intro*.
+
+The N64's Reality Signal Processor (RSP), the coprocessor that processes each
+frame's display list, is reimplemented in software. The port interprets the
+graphics commands (GBI) the game emits and translates them to OpenGL,
+bypassing the RDP entirely. Video, audio, input, timers and save storage are
+handled by a small dedicated layer that follows the architecture of the
+[Perfect Dark PC port](https://github.com/fgsfdsfgs/perfect_dark), which runs
+on the same Rare engine. See [Internals](https://github.com/jkdansereau/goldeneye-pc-port/blob/main/docs/internals.md) for details.
 
 ## Documentation
 
-The technical docs live on the [Documentation](documentation.md) page — the
-architecture, the N64→PC bug catalogue, and how the project is developed.
-[Building](building.md) covers building and running from source.
+- [User guide](https://github.com/jkdansereau/goldeneye-pc-port/blob/main/docs/user-guide.md): settings, files, updating and troubleshooting
+- [Modding guide](https://github.com/jkdansereau/goldeneye-pc-port/blob/main/docs/modding.md): mods, texture packs and the Xbox 360 HD layer
+- [Building from source](https://github.com/jkdansereau/goldeneye-pc-port/blob/main/docs/building.md)
+- [Internals](https://github.com/jkdansereau/goldeneye-pc-port/blob/main/docs/internals.md) and [porting notes](https://github.com/jkdansereau/goldeneye-pc-port/blob/main/docs/porting-notes.md): architecture and the N64-to-PC bug catalogue
+- [Roadmap and known issues](https://github.com/jkdansereau/goldeneye-pc-port/blob/main/docs/ROADMAP.md)
 
 <script>
   // console-viewer carousel: one media slot, cycle the captures. Vanilla JS.
   (function () {
     var slides = [
       { src:"img/shots/feature-splitscreen.jpg", cap:"2-player split-screen — v0.5.0" },
-      { src:"img/shots/feature-options.jpg", cap:"PC options menu, custom crosshair colour — v0.5.0" },
+      { src:"img/shots/feature-options.jpg", cap:"PC options menu, custom crosshair color — v0.5.0" },
       { src:"img/shots/shot-01.jpg", cap:"Dam — v0.5.0 intro attract, 4K" },
       { src:"img/shots/shot-03.jpg", cap:"Runway — v0.5.0 intro attract, 4K" },
       { src:"img/shots/shot-04.jpg", cap:"Surface — v0.5.0 intro attract, 4K" },
@@ -262,9 +216,9 @@ architecture, the N64→PC bug catalogue, and how the project is developed.
   "softwareName": "GoldenEye 007 PC Port",
   "category": "GameCategory",
   "description": "A native PC build of GoldenEye 007 (Rare, 1997, Nintendo 64), compiled from the n64decomp/007 decompilation with the N64's RSP emulated in software. Ships no ROM and no game assets; you supply your own.",
-  "softwareVersion": "0.6.0",
+  "softwareVersion": "0.7.0",
   "datePublished": "2026-10-05",
-  "dateModified": "2026-10-14",
+  "dateModified": "2026-11-26",
   "operatingSystem": ["Windows", "Linux", "Steam Deck", "macOS"],
   "downloadUrl": "https://github.com/jkdansereau/goldeneye-pc-port/releases",
   "distributionType": "Software-Offline",

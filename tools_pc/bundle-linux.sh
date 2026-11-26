@@ -104,7 +104,7 @@ DECK_BLOCK=$'## Steam Deck: in-game settings (options overlay)\n\nThe options ov
 sed -e "s|@VERSION@|${VERSION}|g" \
     -e "s|@PLATFORM@|Linux x86-64|g" \
     -e "s|@EXE@|${EXE_NAME}|g" \
-    -e "s|@LICENSE_EXTRA@||g" \
+    -e "s|@LICENSE_EXTRA@| (SDL2; zlib and OpenGL come from your system)|g" \
     tools_pc/dist/README.md.in > "$OUT/README.md.tmp"
 # @DEPS@ / @DECK@ are multi-line blocks — substitute them via awk, not sed.
 awk -v deps="$DEPS_BLOCK" -v deck="$DECK_BLOCK" \
@@ -170,6 +170,19 @@ CV="$REPO_ROOT/tools_pc/dist/prepare-assets/ge007-convert"
 cp "$CV" "$PREP/"
 chmod 755 "$PREP/ge007-convert"
 echo "    + prepare-assets/ge007-convert ($(du -h "$CV" | cut -f1))"
+# Same as bundle-win.sh (N1, v0.7.0 legal review): that onefile carries
+# PyInstaller's bootloader (GPL-2.0-or-later with the Bootloader Exception) and
+# an embedded CPython (PSF license), and NOTICE says both texts travel in each
+# download's licenses/ folder -- which the Linux and macOS bundles were not
+# doing (v0.7.0 pre-cut review, D1229).
+for lt in PyInstaller-COPYING.txt CPython-LICENSE.txt; do
+  if [ -f "tools_pc/dist/$lt" ]; then
+    cp "tools_pc/dist/$lt" "$OUT/licenses/$lt"
+    echo "    + licenses/$lt"
+  else
+    echo "WARNING: tools_pc/dist/$lt missing — the bundle ships PyInstaller's bootloader and an embedded CPython without their license texts" >&2
+  fi
+done
 
 # --- guard: no ROM / game data snuck in ------------------------------
 if find "$OUT" -type f \( -iname '*.z64' -o -iname '*.n64' -o -iname '*.v64' \) | grep -q .; then

@@ -1052,7 +1052,7 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D1141 | **the fixture finally dereferences: a raw-class row whose RZ stream is re-encoded (decoded bytes identical, encoded bytes different and shorter) makes the boot-time title-text load prove the repointed address was read** - `tools_pc/modfixture.py --profile deref` re-encodes `11 72` + raw-deflate streams and asserts, before writing anything, that the decode is byte-identical, the encoding differs, and the new stream fits the raw C1 counter-delta range (no later file moves; in-place zero pad). Target is chosen from the class rule the lane measured: only 169 raw-class RZ rows exist and **all level content** (`bg/*.seg`, `Tbg*`, `Usetup*`, models) is sidecar class, so the raw class in practice *is* the `L*` text banks - it picked `LtitleE` (compiled index 720), loaded every boot by `src/game/language.c:294` -> `load_resource`, which consumes both repointed fields (`hw_address`, `rom_size`). Measured on Windows at `5d7b9027` (exe md5 `268531df`): vanilla stream 2747 B -> mod 2660 B, decompressed 5024 B unchanged, encoded bytes differ from byte 2; game logs `mod 'd1141x' is restart-only: it replaces a text bank that is loaded once at boot`, `packed 2660 bytes from 1 files`, `table patched (1 entries, 0 model headers, for 'd1141x')`, `rc=0`, clean `GE_QUITFRAME` quit, 0 `[WARN]`/`[ERROR]`, **no `rzdecomp` corrupt/truncated line**. The loudness half is measured counterfactually: vanilla bytes read at the mod's `rom_size` 2660 inflate 4849 of 5024 B without reaching the stream end, i.e. the D1045 corrupt/truncated log fires - so a run that inflates cleanly at 2660 read the mod's copy through `portN64ToHost(s_romBase + r->off)`. Inertness half: a paired unmodded run at the pinned seed gave identical render statistics (372 batches / 4676 tris / 686 texture lookups / 79 misses / 87 shaders / 79 uploads), only wall-clock `D583 SLOW` jitter differs. `LdamE` cannot carry this test (already tight at every zlib setting) | **PARTIAL 2026-10-24** (dereference proven *inferentially* - no in-process assertion that `hw_address` was the mod's arena; a positive proof needs the proposed read-side canary in the `rzdecomp` served-range check. Owed: the same fixture on arm64 mac, which is now the cheap half of D971's write-verification) |
 | D1142 | **the Deck pixel gate is structurally sound: gamescope never scales the capture (every Deck frame is `P6 640 480 255` with the Deck preset pinned), the Deck reads back through the window path with zero fallback attributions, and the Dam band is staleness + cross-vendor spread (2.3–2.4 % vs its own goldens, 3.4–3.9 % vs Windows at the same frames)** – recipe audit + Dam A/B at one tip (1500/1600/1700, 2 repeats per side, `-j 1`, GPU idle): Windows exe `33ae257c` and Deck exe `2a087cc0` (WSL Ubuntu-24.04 build, GLIBC ceiling 2.38 < Deck 2.41, bundled libSDL2, `RUNPATH=$ORIGIN`) both stamping `0d24e429`; Windows noise floor 0.000 %, Deck noise 0.000–0.012 %; Windows-vs-`deck`-goldens reproduces D1137 §5 exactly (1.831/2.013/2.258 %); `GE_PCDUMP_AB=1` shows window read == window→FBO blit == game-FB (0/921 600) on radeon; the v050 binary that logged `glReadPixels err 0x506` produced byte-identical frames, so D1137's Deck numbers are not contaminated by the readback path; the Deck's own save vs the canonical eep = 0 pixels. Two `tools_pc` defects found and **fixed by the lead the same day**: the `gate_deck_pixel` job line put the level after the `ENV=VAL` tail (levelbench took `GE_RSEED=0x…` as the level, `env` tried to run `33`, `exit=127`, zero frames) and two live `deckrunner.sh` instances claimed the same job (loser runs empty-args and its `rm -rf` eats the winner's frames) – now flock-locked and pre-flight-checked (§D101, §D102). **Archives A/B follow-up the same day (2 runner jobs per side, tip `f13b5ade`): the 21–23 % is real and Deck-side** – Deck 21.622/17.219/16.779 % vs its own goldens and **23.697/19.288/18.844 % vs a Windows capture of identical code at the same frames**, while Windows sits 0.031/0.010/0.013 % from its own goldens and 2.553/2.488/2.634 % from the Deck's, so the 2026-10-06 `deck` golden lies on the Windows side of the vendor gap and the Deck is what moved; both boxes self-reproduce at 0.000 % and today's Deck captures are byte-identical to the 2026-10-23 ones (not noise, not the staleness band, not MSAA — worth 1.5–2.1 % – and not the readback path); signature is content-phase, not shading (`maxchan` 197–205, phash 12–19 vs 0 for the vendor-only pair); leading mechanism **pacer ownership** (`portOwnsPresentationCadence()` true on Windows' `VSync 1`, false on the Deck's default `VSync 0`) — **REFUTED the same day by the lead: `VSync = 1` on the Deck produced byte-identical captures and the same percentages, see D1143**; **`archives` may not enter a Deck re-baseline, the 17 Dam-class levels may** | **MEASURED 2026-10-24** (confidence high on the recipe audit and the Dam numbers, medium on generalising to the other 16 flagged levels, **Archives measured in the follow-up lane: Deck-side, outside the band**. Owed: the maintainer's Deck-golden decision – re-baseline the comparable levels at the release tip, or keep the Deck gate structural-only for v0.7.0 – and an Archives A/B before its 21–23 % class is folded into any baseline; the Deck runner must also be live Steam-side for `gate_deck_pixel` to run) |
 | D1143 | **the Archives Deck delta is a run-phase / state divergence, not rendering: VSync, `DeckPresetApplied`, script-timing mode and controller count are all eliminated, the Deck lags Windows by ~+60 frames early, and from frame 940 on no offset recovers the match** – knob ladder on one pair of binaries (win `33ae257c…`, Deck `2a087cc0…`, tip `f13b5ade`, Archives = level 24, `raw:20:START`, pinned seed, canonical eep, one flock-holding runner): `VSync = 1` on the Deck is honoured (`kernel VI tick is the sole pacer … VSync 1`) and yields **byte-identical captures** to `VSync 0` (`maxchan=0`), delta vs Windows unchanged 23.697/19.288/18.844 % (side finding: under `VSync 1` the Deck's D600 pacemaker cannot lock — `1.50 refresh periods per frame`, `lock disabled for the session` — yet the pixels do not care); `DeckPresetApplied = 0` identical; `levelbench.sh`'s forced `GE_INPUTSCRIPT_MS=1` **fixed** (a job's own `GE_INPUTSCRIPT_MS` now wins and `run.txt` records the effective env) and sim-frame runs give the same numbers; `GE_MPVIRT=1` on Windows reproduces the Deck's `mask=0x3, 2 controllers` and is **byte-identical** to plain Windows (19.3 % from the Deck) → pad count inert. Cross-offset sweep over `--dump 860-1100:20` on both sides: `win 860/880/900 ↔ deck 920/940/920` at 2.45–2.51 % (in band!) — the Deck lags by ~+60 frames early — while `win 920 ↔ deck 920` is also 2.51 % and from `win 940` onward every offset floors at 19.2–19.35 %: the states diverge. Caption metric + row profile: 84.4 % of the frame-900 difference sits in **rows 30–129** (the dialogue caption panel; rows 0–29 and 130+ match), per-channel median delta 0 with sd 18 and an affine fit that makes it worse → content, not colour or precision | **MEASURED 2026-10-24** (high on the eliminations and the phase picture; **medium** on the mechanism of the state divergence — best candidate present-rate coupling with the failed D600 lock, unconfirmed). Consequence: the Deck pixel gate is not state-comparable at stems inside a scripted sequence, `archives` may not be re-baselined, and **structural-only for the Deck is the honest v0.7.0 gate shape** unless the dump counter is made sim-locked first. Owed: a dump-side sim-tick instrument; a look at the `archives` stems (they sit mid-dialogue). §D103 |
-| D1144 | **the hygiene-rebuilt v0.7.0 line rehearses clean: six stray-identity commits re-authored with no squash and no clustering, base `v0.6.0` byte-untouched** — new tip `8115213e…`, tree `6c43cf5c…` identical to `af8bb0b9^{tree}`, 663 commits / 49 merges / 194 first-parent preserved, patch-id multiset identical, `84d8ed43` (Julio C. Rocha) kept its sha/author/date/patch, 564 of 663 shas churn because the first stray sits six commits into the range, and the recipe reproduces the same tip from two independent clones — **plus the two `git filter-repo` traps that make a naive full-history rewrite unsafe**: `git fast-export` silently drops `gpgsig`, so a whole-`main` run stripped the signature off a base commit and moved `v0.6.0` from `5b86a9bb` to `cd9de236` (fix: range-limited `--refs '<base-sha>..<ref>'`, and read `.git/filter-repo/first-changed-commits` after any run); and the `.mailmap` `=` form is inert in **both** git's mailmap engine and filter-repo's parser, which is why the file looked maintained while `shortlog` kept listing the strays | **REHEARSED + LEAD-REVERIFIED 2026-10-24** (recipe `tools_pc/release_line_rebuild.sh`, gates in `scratch/out/d1144-rehearsal/GATES.txt`; Trap 2 fixed the same day — `.mailmap` reformatted to `<good name> <good email> <bad email>`, `git check-mailmap` now maps `maintainer@`/`james@` and `git shortlog -sne 5b86a9bb..af8bb0b9` reads 662 canonical + 1 Julio). No mapping added for `dev@rocha.red` (contributor identity stays his). Owed: re-issue the line at the post-mailmap-fix main tip, then re-run the full RC matrix there. §D104 |
+| D1144 | **the hygiene-rebuilt v0.7.0 line rehearses clean: six stray-identity commits re-authored with no squash and no clustering, base `v0.6.0` byte-untouched** — new tip `8115213e…`, tree `6c43cf5c…` identical to `af8bb0b9^{tree}`, 663 commits / 49 merges / 194 first-parent preserved, patch-id multiset identical, `84d8ed43` (Julio C. Rocha) kept its sha/author/date/patch, 564 of 663 shas churn because the first stray sits six commits into the range, and the recipe reproduces the same tip from two independent clones — **plus the two `git filter-repo` traps that make a naive full-history rewrite unsafe**: `git fast-export` silently drops `gpgsig`, so a whole-`main` run stripped the signature off a base commit and moved `v0.6.0` from `5b86a9bb` to `cd9de236` (fix: range-limited `--refs '<base-sha>..<ref>'`, and read `.git/filter-repo/first-changed-commits` after any run); and the `.mailmap` `=` form is inert in **both** git's mailmap engine and filter-repo's parser, which is why the file looked maintained while `shortlog` kept listing the strays | **REHEARSED + LEAD-REVERIFIED 2026-10-24** (recipe `tools_pc/release_line_rebuild.sh`, gates in `scratch/out/d1144-rehearsal/GATES.txt`; Trap 2 fixed the same day — `.mailmap` reformatted to `<good name> <good email> <bad email>`, `git check-mailmap` now maps `maintainer@`/`james@` and `git shortlog -sne 5b86a9bb..af8bb0b9` reads 662 canonical + 1 Julio). No mapping added for `<contributor email>` (contributor identity stays his). Owed: re-issue the line at the post-mailmap-fix main tip, then re-run the full RC matrix there. §D104 |
 | D1145 | **the Deck gate row has never run end-to-end: `gate_deck_pixel` destroyed the seed dir it had just created (`mkdir -p '$wd/_seed/data' && rm -rf '$wd'/*` — `_seed/` matches `$wd/*/`) and scp'd the golden save into a `$wd/data` that the per-level fan-out never reads** — the first real `release_gate.sh deck` run queued 21 jobs into non-existent work dirs (the runner exits 0 on them), burned 3019 s, and reported the fake `0/21 jobs finished … (deckrunner stalled?)`; fixed by cleaning before staging and putting the eep in the seed. Same sweep: the duplicate-runner detector now counts runner **shells** (live proof: loose `pgrep -c -f deckrunner.sh` = 3 vs precise `… "bash [^ ]*deckrunner\.sh"` = 1 with the flock held by pid 1194530) and `verify.sh` names *why* it skipped the pixel tier instead of asserting black captures (the Linux lane's llvmpipe frames were fully rendered). Also recorded: the Deck and the second Windows host are named as `<deck>` / `<pc2>`, never by LAN address (scrubbed 2026-10-25) | **FIXED 2026-10-24** (tooling only — no game/port/golden change; `bash -n` + `--dry-run` plan verified). **The corrected Deck row has not run yet**: the Deck went unreachable mid-run and 21 bogus `gpx*` job dirs remain on it. Owed: rerun `release_gate.sh deck` (21-level crash + structural tier), clean those dirs, and settle the Linux bundle's converter freshness (`bundle-linux.sh` hard-requires a pre-frozen `ge007-convert`; the copy used is dated 2026-09-15, predating the D980 Python 3.8 work). §D105 |
 | D1146 | **both shipped asset-converter freezes were months stale**: the Linux (2026-09-15) and Windows (2026-09-13) onefiles predate PAL/JP ROM acceptance (`c02db177`), `--mod-import` (D985), `--mod-source` (D995) and the Python 3.8 recipe itself (D980) - re-frozen from the `release/v0.7.0` tip (PyInstaller 6.22.3; Linux CPython 3.12.3 md5 `cb974700…`, Windows **CPython 3.8.20** md5 `06586168…`, PE32+ subsystem 6.0, i.e. the first Win7-capable freeze ever shipped); both convert the real cart byte-identically to each other and to a native emitter run; bundles re-cut (Linux `7b8438bd…`, Windows `f5408c40…` - superseded, see D1147). Side finding: `data/pcmodels-ntsc-final` is not reproducible by the current converter (487/512 sidecars differ by +3,216 B) while the **decompressed payloads are identical** (`6ebbf5c4…`, 3,983,974 B) - a stale deflate baseline from an unnamed older encoder, harmless at runtime | **REBUILT 2026-10-24** (provenance `scratch/out/d1146-convert/PROVENANCE.txt`; high on the freezes/byte-identity/bundle hashes, medium on the deflate-delta attribution; **Windows-7 runnability untested** - the maintainer's Win7 VM run stays owed, ROADMAP §4) |
 | D1147 | **the Windows bundle guard was blind to the one DLL it existed to catch**: `bundle-win.sh` copied its allowlist from `$MINGW/bin` only and "verified" with `ldd`, flagging a dependency only when resolved under a `mingw64` path - `SDL2.dll` resolves from `build-pc/`, so the re-cut zip shipped with **none** of `SDL2.dll`/`zlib1.dll`/`libwinpthread-1.dll`/`libgcc_s_seh-1.dll` and exited 0 (the D969 class again). Fixed: DLLs resolve from `$MINGW/bin` **or** the build dir (source printed), and the check now reads the engine's **PE import table** (`tools_pc/pe_imports.py`, stdlib-only) and fails closed on any non-system import that is not bundled - proven both directions (counterfactual: `MISSING: SDL2.dll` x3 exes + exit 1; normal: 8 imported DLLs checked, exit 0, `SDL2.dll` 2,412,441 B in `unzip -l`). The "SDL2 is not installed on this box" report was a **wrong-shell** symptom: in real MSYS2 MINGW64 `/mingw64/bin/SDL2.dll` (SDL2 2.32.10, md5 `4e1049d0…`, the v0.6.0 file) and every runtime DLL are present; Git-Bash's own `/mingw64` has none of them (and no `objdump`/`strings`/`pacman`). Re-cut Windows bundle sha256 `3f0b602bd6e0f4f8842f72bb92e844b387f1a95c392b7e36c0a12d3dd0430215`. Tool tells: PE data directories sit at optional-header offset 112/96, not `SizeOfOptionalHeader` (using the latter yields *zero* imports and a vacuously passing check); Windows python pipes **CRLF**, which makes present DLLs look missing while the regex allowlist still matches them (§D106) | **FIXED 2026-10-24** (tooling only; high - import tables read directly, gate proven on the real bundle. Owed: cut the release Windows zip from the guard-verified bundle) |
@@ -1133,6 +1133,15 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D1222 | missing/wrong/truncated ROM: window vanished with no message; truncated dump hit a FATAL | FIXED 2026-11-24 (port only, romdata.c + main.c message box; chaos sign-off) |
 | D1223 | no-frame startup hang (D593 class): a re-armed one-shot osSetTimer was erased by the tick thread, so bossInitMainthreadData waited forever | FIXED 2026-11-25 (port only, libultra.c timer lock) |
 | D1224 | macOS parity pass: packager now ships all 3 region exes; legacy GL entry points logged at NOTE not ERROR; Mac sim not run-to-run reproducible, pixel tier opt-in | FIXED 2026-11-25 (port + tools; pixel tier opt-in by decision) |
+| D1225 | Linux: no sound on SDL's pulseaudio/alsa drivers -- a 64 KiB `_Thread_local` copy buffer (D1046 moddrop) pushed PT_TLS past SDL2's 64 KiB audio-thread stack, so the audio thread never started; buffer now heap; artifact_gates identity tier fails PT_TLS > 16 KiB | FIXED 2026-11-26 (port + tools) |
+| D1226 | Kernel heartbeat fired a false "no frame rendered for 18446744073709551 ms" hang dump: the render thread could stamp g_lastFrameUs after the check sampled now and the unsigned gap wrapped; stamps now snapshotted, future stamp = 0 elapsed | FIXED 2026-11-26 (port) |
+| D1227 | Player-realistic menu-driven level sweep (tools_pc/playerdrive): every solo mission reached through the menus with real OS input on Windows/macOS/Linux X11, STAGE log line as evidence; plus CI's pinned get-pip.py checksum had drifted (the tag build would fail), now a versioned pip zipapp | DONE 2026-11-26 (tools + CI) |
+| D1228 | Release classification: the v0.7.0 notes say it is the first release not marked pre-release, but CI's release job passed `--prerelease` for **every** tag, so the GitHub Release would still have carried the pre-release badge and never become "latest" | FIXED 2026-11-26 (`.github/workflows/ci.yml` only; tag grammar decides, still always draft) |
+| D1229 | v0.7.0 pre-cut review pass (rule 6): CI's `macos-build` compiled NTSC only, so the published macOS asset would have carried one region exe while the release notes *and its own bundled README* claimed three; two of three bundles lacked the converter's CPython/PyInstaller license texts that NOTICE promises; five user-facing claims corrected against measurement (glibc floor 2.29, Windows tiers 15/15, Windows 10 not 11, 4-pad split-screen is a verification gap not a missing feature, the playtest row now names what was walked) | FIXED 2026-11-26 (CI + bundlers + docs; no `src/` or `port/` change) |
+| D1231 | v0.7.0 re-cut at `994e939c` gated on four machines (Windows, Linux X220, Steam Deck, macOS M3: 15/15 artifact tiers, 20/20 menu sweeps wherever the desktop was usable, the new chaos2 hostile-state cases, settings walk and seeded chaos), the Dam crosshair rows closed as a shot-mode harness limitation with capture proof, Forgejo `main` merged, `validate` green on the new tip, tag `v0.7.0` and release #36 moved to the `994e939c` packages; traps banked (a Windows post-task pointed at a deleted repo checkout so two lanes silently never ran; `settings_cycle.sh` picks the Microsoft Store `python3` stub; a chaos case whose pre-kill state was already complete is not recovery coverage) | DONE 2026-11-26 (no `src/` or `port/` change) |
+| D1232 | First-launch asset-conversion failure is never reported: `romConvertEnsureSidecars` signals failure with −1 while its only caller tests `!ret`, so the D1222 clean-abort box is dead code for every case it was written for; on Windows `GetModuleFileNameA` codepage bytes are re-decoded as UTF-8 in `rcSpawn`, which returns −1 before `CreateProcessW`, so a bundle in a path containing non-ASCII characters converts nothing and the game boots and access-violates in `modelPromoteNodeOffsetsToPointers+0x30` (D179's tail); relatedly `--mod <name>` on a manifest with no `base_rom_size` exits rc 1 with nothing logged | OPEN 2026-11-26 (diagnosed on the published build; `port/`-only fix owed, rebuild plus re-gate needed) |
+| D1233 | Re-validation of the published v0.7.0 packages against Forgejo found the release *text* carrying claims that are true only on GitHub — "built by CI from this tag with a build-provenance attestation" (Forgejo's runner executes only `changes` + `validate`, so that release's assets are the locally built ones) and two header images at GitHub `raw/v0.7.0/…` URLs that return 404 until the tag lands there — plus the tagged tree's `.github/release-notes.md` lagging `main` by the D1232 known-issue row, and one contributor address surviving the 11-26 scrub in `docs/dev/HANDOFF-ARCHIVE.md`; every artifact tier re-run locally came back clean (identity 3/3 and leak 3/3 on the published Windows exes, stamps and md5s matched on all six exes, `verify.sh dam` PASS at worst cell 0.000625, selftest and a 60 s Bunker 1 soak PASS on the shipped exe, `changes` + `validate` green on both the branch and the tag) | FIXED 2026-11-26 (Forgejo release text + docs scrub; no `src/` or `port/` change) |
+| D1234 | A malformed `-level_XX` argument (one digit, or a number outside the 21-entry solo table) indexes outside the level table and dies with an access violation on a cart-relative address (`FAULT ADDR: 0x10000000e`, zero frames) instead of reporting an unknown level — Dam is `-level_33`, and `boss.c` decodes the two positional digits with no range check | OPEN 2026-11-26 (diagnosed while staging a playtest copy; port-only argv-validation fix shape named) |
 Phase 2 replaced the Phase-1 demo loop with the real `mainproc()` on real OS
 threads, compiled GE's real `src/sched.c`, and brought in PD's fast3d software
 RSP (`port/fast3d/`). The boot path now runs: ROM map → DRAM reserve → video
@@ -28206,7 +28215,7 @@ fast-import byte-identically and keep their shas (99 in-range commits and the si
 signed base commits prove it), so the only sha churn is the six re-authored commits and
 their descendants. Input facts confirmed: 663 commits / 49 merges / 194 first-parent;
 census 656 canonical + 4 `maintainer@users.noreply` + 2 `james@users.noreply` +
-1 `Julio C. Rocha <dev@rocha.red>`; base history carries no `maintainer@`/`james@`
+1 `Julio C. Rocha <<contributor email>>`; base history carries no `maintainer@`/`james@`
 identity, so an in-range-only rewrite is sufficient.
 
 **Result.** New tip `8115213e6fe7422f1e844a127f42ccd85d52bb92` (branch
@@ -28216,7 +28225,7 @@ identity, so an in-range-only rewrite is sufficient.
 `b67ab26e→88448d75`, `850ec9a0→6d63d3e4`; author **and** committer both canonical,
 author/committer dates, messages, trees and parent relationships preserved per commit.
 `84d8ed43` "Implement macOS (Intel) support" carried exactly as-is (decision 3A) — same
-sha, same `Julio C. Rocha <dev@rocha.red>` identity, same `Thu Sep 17 00:35:30 2026
+sha, same `Julio C. Rocha <<contributor email>>` identity, same `Thu Sep 17 00:35:30 2026
 -0700` date, patch-id `a7571d92…` identical.
 
 **Gates (all seven pass; commands + output in `scratch/out/d1144-rehearsal/GATES.txt`).**
@@ -28225,7 +28234,7 @@ G2 `merge-base --is-ancestor 5b86a9bb <newtip>` OK and `v0.6.0^{commit}` still
 `5b86a9bb…` (tag object `547738ca` untouched). G3 range census = 662 canonical +
 1 Julio (authors), 663 canonical (committers). G4 663/49/194 both sides and the
 patch-id multiset of every non-merge commit in the range is identical old vs new.
-G5 `%ae %ce` over the range yields only the canonical noreply plus `dev@rocha.red`.
+G5 `%ae %ce` over the range yields only the canonical noreply plus `<contributor email>`.
 G6 second clone + second run reproduces `8115213e…` exactly (deterministic, idempotent
 per fresh clone). G7 script contains no absolute local paths or identities, the clone
 has no push-capable remote, zero pushes performed, no ref/tag created in the source
@@ -28252,7 +28261,7 @@ unchanged (verified by importing `git_filter_repo.MailmapInfo` directly). Git's 
 mailmap engine on the same machine ignores `=`-form entries too (`git check-mailmap
 --mailmap-file`: `=` form → no mapping; plain two-identity form and email-only form →
 mapped), which is why `git shortlog -sne` still lists `maintainer@`/`james@`/
-`[personal email]` despite the file. So a hygiene rebuild must pass a normalized
+`<maintainer personal email>` despite the file. So a hygiene rebuild must pass a normalized
 copy of the mailmap (plain `Proper <proper@e> Bad <bad@e>`, generated from the tip blob
 by the script) rather than `--use-mailmap`. Whether to reformat `.mailmap` itself is an
 open lead decision (the file was out of this lane's scope, left untouched).
@@ -28262,8 +28271,8 @@ identity gate (`git shortlog -sne <range>` plus the `%cn <%ce>` committer census
 against the pushed tip) is the **only** protection for the public graph, and it must be
 re-run after promotion, alongside the rule-8 `git shortlog -sne origin/main..HEAD` gate.
 Two consequences this lane did not silently fix: (a) the public base below `v0.6.0`
-still carries `kholdfuzion@gmail.com`, `travisdolen@gmail.com`, `dan@getsona.com` and
-three `[personal email]` commits — unrewritable without moving a published tag;
+still carries `<contributor email>`, `<contributor email>`, `<contributor email>` and
+three `<maintainer personal email>` commits — unrewritable without moving a published tag;
 (b) several in-range commit *messages* quote the six old shas (`e0a2d4b9` appears three
 times) and are carried verbatim by design (`--preserve-commit-hashes`), so those
 references dangle once the rebuilt line is promoted — a follow-up docs/notes pass, not a
@@ -28277,15 +28286,15 @@ from independent clones. §A1-adjacent (identity/authorship hygiene, no game cod
 re-run from a third clone by the lead and reproduced the same tip
 `8115213e6fe7422f1e844a127f42ccd85d52bb92` with G1 (tree `6c43cf5c…` identical, diff
 empty), G2 (`v0.6.0^{commit}` still `5b86a9bb`, its tree unchanged), G3 (authors 662
-canonical + `Julio C. Rocha <dev@rocha.red>`; committers 663 canonical), G4 (663 / 49
+canonical + `Julio C. Rocha <<contributor email>>`; committers 663 canonical), G4 (663 / 49
 merges / 194 first-parent on both sides, patch-id multiset identical), G5 (exactly two
 author/committer email pairs in the range) and G7 (clone has no push-capable remote, no
 absolute local paths in the script text). **Trap 2 is resolved:** `.mailmap` is
 reformatted to git's canonical `<good name> <good email> <bad email>` form with the bad
 side email-only, and `git check-mailmap` now maps `maintainer@`/`james@` — so
 `git shortlog -sne 5b86a9bb..af8bb0b9` on the *unrebuilt* dev line already reads 662
-canonical + 1 Julio with no stray identities and no `[personal email]`. No mapping
-is added for `dev@rocha.red`: a contributor's identity stays theirs (maintainer decision).
+canonical + 1 Julio with no stray identities and no `<maintainer personal email>`. No mapping
+is added for `<contributor email>`: a contributor's identity stays theirs (maintainer decision).
 Because the mailmap fix is itself a commit, the release line is **re-issued from the
 post-fix tip** before the cut — the shas above are the rehearsal's, not the cut's.
 Landed with the same decision: `tools_pc/release_gate.sh` now runs the Deck row as the
@@ -28294,7 +28303,7 @@ diagnosis only (the D1142/D1143 disposition).
 
 **Issued the same day.** At main tip `559247be` the recipe produced **`c4d4dad2…`**
 (665 commits / 49 merges / 196 first-parent; tree `8c853ab3…` identical on both sides,
-empty diff; census 665 canonical + `Julio C. Rocha <dev@rocha.red>`; `v0.6.0` unmoved).
+empty diff; census 665 canonical + `Julio C. Rocha <<contributor email>>`; `v0.6.0` unmoved).
 Fetched into the repo as `release/v0.7.0` and pushed to Forgejo, which already held a
 **stale** `release/v0.7.0` at `a0d8571c` (2026-10-13, 0 ahead / 512 behind `main`, and it
 predates `v0.6.0` entirely) — archived as `archive/2026-10-24/release/v0.7.0-stale`
@@ -30714,3 +30723,507 @@ actually drawn, including the game's own per-frame timing (`g_ClockTimer` class)
 **(d) Pixel tier: not reproducible.** A 21-level `mac` set captured with the golden recipe (`GE_MAC_PIXEL_CAPTURE=1`), then compared by the same exe on the same box: **20/21 FAIL against itself** -- 16 over the per-pixel tolerance, 4 structural (runway, statue, streets, cradle); only cuba passed. The frames differ in camera / gun pose, i.e. the two runs reach different game states at the same dump stem, not different renders. Same class as the Deck (D1143): Windows reproduces only in its pinned regime (120 Hz panel, `-j 1`, display-locked tick, D1152); the Mac's 60 Hz panel does not give that lock. **Decided (maintainer 2026-11-25, option A):** the Mac row gates on everything in the Results paragraph; `gate_mac_pixel` is opt-in (`GE_MAC_PIXEL=1`) and prints SKIPPED otherwise; the 63 captures were **not** committed (a set that cannot reproduce has no gate value, tree-hygiene rule 4). Making the sim timing reproducible off the 120 Hz regime is a post-release ROADMAP item.
 
 **Verification:** Windows build of `gfx_opengl.cpp` clean; `bash -n` on both scripts; `release_gate.sh --dry-run mac` prints the SKIPPED row. Mac runs above. Confidence: high for (a)-(c); (d) is a measured fact with the mechanism inferred from the frame content.
+
+## D1225: Linux had no sound on SDL's pulseaudio/alsa drivers -- a 64 KiB `_Thread_local` buffer made the SDL audio thread fail to start -- FIXED 2026-11-26 (port + tools)
+
+**Found by:** the v0.7.0 Linux runtime pass on the X220 (Fedora 37, glibc 2.36, SDL2 2.26.3, PipeWire with pipewire-pulseaudio), a source build of the release line `87685b05` (the shipped tarball needs glibc 2.38 and cannot run on that box). Every launch logged `audioInit: SDL_OpenAudioDevice: Couldn't create audio thread` and the game ran silent; the device list showed only "Dummy Output". `SDL_AUDIODRIVER=pipewire` opened fine, `pulseaudio` and `alsa` both failed. The Oct-16 build (`f6ec2a7d9`) on the same box and session opened pulseaudio normally, so this was a regression.
+
+**Cause.** glibc allocates a thread's static TLS block out of that thread's own stack. SDL2 creates its audio thread (pulseaudio, alsa, and the other drivers that use SDL's thread) with an explicit 64 KiB stack; the pipewire driver uses PipeWire's own thread with a default stack, which is why it survived. D1046 (`015014ec`, 2026-10-20, mod drag-and-drop) added `static _Thread_local char buf[1 << 16]` in `mdCopyFile` (`port/src/moddrop.c`). `readelf -lW`: PT_TLS memsz `0x810` (2 KiB) in `f6ec2a7d9` -> `0x10820` (66.6 KiB) in `87685b05`, larger than the whole audio-thread stack, so `pthread_create` failed. The shipped `87685b05` Linux exes (all three regions) carry the same `0x10820`. Windows (mingw TLS) and macOS (dynamic TLS) do not take static TLS from the thread stack and were not affected. The Deck/SteamOS runs hid it because SDL picks pipewire there.
+
+**Fix.** `mdCopyFile` now `malloc`s its 64 KiB buffer and frees it after the copy loop (a failed allocation closes both files and returns 0, the same as any other copy failure). Port-layer only; no game code. PT_TLS is back to `0x820` (2080 B).
+
+**Tripwire.** `tools_pc/artifact_gates.sh` identity tier, `--platform linux`: FAIL when the ELF's PT_TLS memsz exceeds 16 KiB (needs `readelf`; the PASS row prints `tls=<n>B`). The remaining TLS users are small (`system.c` 2x1 KiB path buffers, `input.c` 16 B, `rzdecomp.c` 12 B).
+
+**Verification (X220, source build of `87685b05` + this change):** default driver -> `opened SDL audio device at 22050 Hz (driver pulseaudio)`; `SDL_AUDIODRIVER=pulseaudio` and `alsa` both open; GE_QUITFRAME runs exit rc 0. `gcc -fsyntax-only` of `moddrop.c` clean under the ntsc/pal/jpn REGION_DEFS. The identity tier PASSes the fixed build with `tls=2080B`. Confidence: high (mechanism measured on both binaries; the fix is confirmed on all three drivers).
+
+**Follow-up (macOS build).** The first fix used `malloc`/`free` from `<stdlib.h>`, but `port/shim/stdlib.h` routes C TUs to the N64 libc stub, which declares neither. Windows and Linux got the prototypes leaked through other headers; macOS GCC 16 (`-Werror=implicit-function-declaration`) failed the build in all three regions. Now `SDL_malloc`/`SDL_free` (`SDL.h` is already included). Lesson: a `port/` change is compile-checked on all three host OSes before the release line moves.
+
+**Generalisable:** never put a large `_Thread_local` (or `__thread`) object in the port. On glibc it shrinks every thread's usable stack, and threads created with a small explicit stack (SDL audio, some library helper threads) fail outright. Use the heap or a plain static under a lock.
+
+## D1226: the kernel heartbeat logged a false hang ("no frame rendered for 18446744073709551 ms") while frames were still rendering -- FIXED 2026-11-26 (port)
+
+**Found by:** the D1227 menu-driven sweep on `<pc2>` (Windows, `87685b05`): one launch logged `[ERROR] kernel heartbeat: no frame rendered for 18446744073709551 ms (frames=1014)` plus the full thread/queue dump, at frame 1014 in the front end, and frames 1200, 1500 ... kept rendering normally afterwards.
+
+**Cause.** `portHeartbeatCheck` (`port/src/libultra.c`) samples `now = sysGetMicroseconds()` and then reads `g_lastFrameUs`, which the render/VI path writes from another thread. If a frame lands between the two reads, `g_lastFrameUs > now` and `now - g_lastFrameUs` wraps (u64) to ~1.8e19 us = 18446744073709551 ms, which passes the 8 s test and fires the dump. `g_loadHoldSinceUs` had the same race. The ERROR lines are not cosmetic: the release gate's selftest/soak tiers fail on any ERROR, and the dump goes to the crash log a player would attach to a bug report.
+
+**Fix.** Both stamps are snapshotted once per check. A stamp at or after `now` counts as zero elapsed (and as an active load hold). The real-hang path is unchanged: a permanent stall still reports after 8 s. Port-only. Syntax clean under the ntsc/pal/jpn REGION_DEFS. Confidence: high (the logged figure is exactly 2^64/1000, i.e. a stamp less than 1.6 ms in the future).
+
+## D1227: player-realistic menu-driven level sweep on all three desktop platforms (tools_pc/playerdrive); CI's pinned get-pip.py checksum had drifted -- DONE 2026-11-26 (tools + CI)
+
+**Why.** Every existing level gate launches with `-level_NN` and injects input inside the game, so nothing proved a player can reach each mission through the front end on the shipped artifact. The maintainer asked for chaos testing plus "launch into every level ... via the menus, not the level launch commands" on `<pc2>` (Windows), the Mac, and the X220 (Linux, also the low-end box).
+
+**What.** `tools_pc/playerdrive/`: `pdrive.ps1` (Windows, SendInput) and `pdrive_posix.py` (macOS CGEventPost / Linux X11 XTest; system python3 + ctypes only) share one step language. New steps: `point gx gy` (front-end UI coords 440x330 mapped across the centred 4:3 client region: the menu crosshair follows the OS pointer, `port/src/input.c`), `waitlog` (regex on `data/ge007.log`), and `cmdtab`. Each launch's game log is kept on exit. `menu_levels.py` generates the sweep from the decomp's own tables: tile = `cursor_xpos/ypos_table_mission_select[i%5, i/5]` (front.c `set_cursor_to_stage_solo`), Agent at v < 211 (`interface_menu08_difficulty`), START tab at h > 390 / v <= 130.5 (front.h). Per level: fresh launch, Return x6 (four boot screens, file select, mode select), point+A on tile, Agent, START; pass = the game's `STAGE <id> at frame` line; then intro skip, F12, a seeded in-level input burst, F12, F10 open/close, window close button, `EXIT rc=0`. In-level the F10 hub remembers its cursor row, so a Down-count to "Quit to Desktop" is not deterministic: the close button is the quit. `stage_unlocked.py` makes the throwaway install with `Game.AllUnlocked = 1`. Also kept: `p1/p7/f12t/m1` chaos scripts.
+
+**Results (artifacts at `87685b05`/`30923e77`, 2026-11-26):** Windows `<pc2>` 20/20 levels reached via menus, 20/20 `EXIT rc=0`, no crash log. macOS and Linux X220 runs: see the handoff for the final-tip numbers. Mac window/focus chaos (m1): app switch, minimize/restore, native fullscreen in/out, resize, Cmd+Q all clean.
+
+**Environment traps:** the `<pc2>` screensaver (`Ribbons.scr`) eats SendInput (every focus restore fails): the job kills any `*.scr` first. The X220 needs a logged-in X11 desktop (GDM auto-login, `WaylandEnable=false`), `DISPLAY=:0`, `XAUTHORITY=/run/user/<uid>/gdm/Xauthority`. macOS needs Accessibility for `sshd-keygen-wrapper`.
+
+**CI (found while building the Linux bundle in the pinned sniper container locally).** `ci.yml` pinned `GET_PIP_SHA256` for `bootstrap.pypa.io/pip/3.9/get-pip.py`, a file upstream rewrites: today it hashes `93ac4b81...`, not the pinned `95c0ae79...`, so the tag-triggered Linux release job would have failed at its first step. Now it bootstraps from the immutable versioned zipapp `pip/zipapp/pip-24.0.pyz` (sha256 `1af14165...a411`), verified inside the same sniper image (`pip 24.0 ... python 3.9`). The locally built sniper bundle (`30923e77`, GLIBC_2.29, PT_TLS 0x830) runs on Fedora 37: first-launch convert, pulseaudio audio, clean quit.
+
+## D1228: release classification -- CI marked **every** tag as a draft *pre-release*, so a stable v0.7.0 could never become the repository's "latest release" -- FIXED 2026-11-26 (.github/workflows/ci.yml)
+
+**Found while** drafting the v0.7.0 notes and checking what the tag would actually produce. `gh release list` (2026-11-26) is the ground truth for the published line:
+
+| Tag | GitHub state |
+|---|---|
+| v0.6.0 | **Draft**, never published (built 2026-10-14) |
+| v0.5.0 | **Latest** |
+| v0.4.0, v0.3.0, v0.2.2 | published, normal |
+| v0.2.1, v0.2.0, v0.1.0 | **Pre-release** |
+
+So `releases/latest` -- the link the README download button uses, and the endpoint `Game.CheckUpdates` queries (`port/src/updatecheck.c`, which ignores pre-releases by design) -- currently resolves to **v0.5.0**, two releases behind the work.
+
+**Cause.** The `release` job's create step passed `--draft --prerelease` unconditionally (the v0.1.0-era alpha intent), so a stable `v0.7.0` tag would have been created as a pre-release and, when published, would not have been reported by `releases/latest` either. The same tag would then silently never prompt players on v0.5.0/v0.6.0-build installs.
+
+**Fix (CI only, no port code).** Tag grammar decides the class: a plain `vMAJOR.MINOR.PATCH` is created `--draft` with `--prerelease=false`; any suffixed tag (`v0.8.0-rc1`, `-beta2`) stays a pre-release. A re-run against an existing tag now re-stamps the class too (`gh release edit ... --prerelease="$PRERELEASE"`), because the earlier step left it whatever creation set. Still always **draft**: publishing stays a maintainer act (ROADMAP §7, the cut window).
+
+**Verified:** the workflow parses as YAML (six jobs intact), the step body passes `bash -n`. The effect itself is only observable on the real tag run, which is part of the cut window -- **owed at cut:** after CI creates the `v0.7.0` draft, check `gh release view v0.7.0` shows Draft and not Pre-release before publishing, and confirm `gh release view --repo ... $(gh api repos/.../releases/latest --jq .tag_name)` reports `v0.7.0` afterwards.
+
+**Decision owed (maintainer, at the cut window):** the v0.6.0 **Draft** release -- publish it as a superseded point release, or discard it. v0.7.0's notes state plainly that v0.7.0 contains everything from v0.6.0 and that v0.6.0 was never published, so discarding loses nothing a player needs. Do not leave it as a draft forever: the ROADMAP's "no v0.6.0 release is published" ruling was about not publishing it *in the v0.7.0 window*, not about keeping a dangling draft.
+
+**Generalisable:** any tracker that reads GitHub's `releases/latest` (the update check, the README download link, a "latest" badge) is reading **published, non-pre-release** releases only. A release pipeline that marks stable tags as pre-releases makes its own update notifier blind to its newest build.
+
+## D1229: v0.7.0 pre-cut review pass -- CI's macOS asset would have shipped one region while the notes and its own README claimed three; two bundles lacked the converter's license texts; five published claims did not match measurement -- FIXED 2026-11-26 (CI + tools_pc + docs, no `src/`/`port/` change)
+
+**Why.** Rule 6: the 2026-11-26 docs rewrite (`2488be44`) added user-facing prose *after* the newest PII/legal
+reports (`2026-11-25`), so the text the tag publishes needed a fresh scrub + legal/factual pass before any cut.
+Scope: the delta `59fdf18d..58523ca0`, and every claim in the files CI publishes at the tag
+(`.github/release-notes.md`, `README.md`, `NOTICE`, `tools_pc/dist/README.md.in` as rendered into each bundle).
+
+**1. The macOS release asset was one region short (the real defect).** `ci.yml`'s `macos-build` configured and
+built `ntsc-final` only. `scripts/package-macos.sh` collects the other regions from sibling **build dirs**
+(`<BUILD_DIR>-pal/ge007.pal.aarch64`, `<BUILD_DIR>-jpn/...`) that CI never created, and its sibling loop is
+silent when they are absent -- so the tarball attached to the draft would have held one exe, nothing would have
+failed, and three documents would have been wrong at once: the release notes ("Every download ships `ge007`,
+`ge007.pal` and `ge007.jpn`" + the Downloads table), `tools_pc/dist/README.md.in` as the packager renders it
+("The executable is `ge007.aarch64`, **next to the PAL and Japanese builds** of the same version"), and the
+Known-issues row. The defect was invisible from here because the maintainer's local mac recipe
+(`scratch/out/mac/build.sh`) *does* build `build-mac-pal` / `build-mac-jpn`, so the locally gated bundle was
+correct. Fix: tag-only `Configure`/`Build (pal-final, jpn-final)` steps using the same sibling dir names (the
+Homebrew GCC probe moved into a `Resolve Homebrew GCC` step that exports `GCC`/`GXX`), plus a
+`Verify bundle regions (tag builds)` step that fails unless the tarball contains exactly the three
+`ge007*.aarch64` entries. A normal push build keeps its single-region mac cost.
+
+**2. NOTICE's license promise was untrue for two of three artifacts.** NOTICE says the converter's embedded
+parts ship their texts "in each download's `licenses/` folder". Measured against the built bundles: the win64
+`licenses/` carries `CPython-LICENSE.txt` + `PyInstaller-COPYING.txt` (the N1 block in `bundle-win.sh`), the
+Linux and macOS `licenses/` carried neither -- while both ship the same frozen `ge007-convert`. PyInstaller's
+bootloader is GPL-2.0-or-later (with the Bootloader Exception), so shipping the text is the licence's own
+requirement. Both bundlers now copy them, mirroring Windows. NOTICE's version parenthetical was also wrong:
+"CI's sibling 3.13" -- CI's Linux converter is frozen with the **sniper image's Python 3.9** (D1227 measured
+exactly that in the same container), the Windows CI job uses MSYS2's Python, and the local freezes are 3.8.20
+(the Win7 candidate) and 3.12.3. Rewritten as "the build environment's own".
+
+**3. Five published claims vs measurement.**
+
+| Claim | Ground truth | Corrected to |
+|---|---|---|
+| "Linux x86-64 (glibc 2.31+)" (notes, README) | `objdump -T` on the sniper-built bundle exes, all three regions: max `GLIBC_2.29`; `NEEDED` = bundled `libSDL2-2.0.so.0` + `libz/libpthread/libdl/libm/libc`; no `GLIBCXX_*`/`CXXABI_*` version requirement (the C++ runtime links statically) | "glibc 2.29 or newer (measured on the shipped builds); SDL2 bundled, zlib and OpenGL from your system" |
+| "9/9 on Windows ... (3 regions x 5 checks)" | 3 x 5 = 15, and the gate logs at the line tip read 5/5 per region | "15/15 on Windows" |
+| "a Windows 11 PC" | both Windows boxes in the matrix run `10.0.19045` | "a Windows 10 PC" |
+| "Not in this release ... a 4-pad split-screen session" | 2-4 player split-screen **is** in the release (D416-D423; maintainer 2P/3P real-pad playtest 2026-10-03). What is missing is the four-pad verification | reworded in the notes, and in the bundle README's "works on every multiplayer map" line |
+| "A human playtest pass of the shipped files: ... split-screen ..." | the by-eye passes recorded at this code are 120 Hz feel, Cradle, alt-tab, level-start audio, explosion limits, the F10 rows and the credits -- the pass that surfaced D1220-D1223; no split-screen playtest exists at this line | the bullet now names what was walked and states the open checklist row |
+
+**4. PII / identity scan: clean, no fix needed.** `git grep -F` with the scrub list
+(`docs/dev/notes/SCRUB-REPLACEMENTS-v070.txt`) at the line tip returns **0** tracked hits; the only IPv4-shaped
+literal in tracked text is `dxgkrnl 10.0.19041.7725` (a Windows driver version, not an address). The delta's
+added lines carry no LAN address, hostname, account name, home path or personal e-mail -- the only names are
+the public GitHub account inside URLs. The new `tools_pc/playerdrive/` scripts and `release_gate.sh` take hosts
+only from arguments/env (no baked hostname). Rule-8 shortlog over the line range is canonical-noreply + Julio C.
+Rocha's record merge.
+
+**5. The CI guard added with it.** The D1225 thread-local tripwire lived only in
+`tools_pc/artifact_gates.sh`'s identity tier, which CI cannot run (its tiers launch the game, which needs a ROM),
+so the notes' "the release gate now fails any Linux build" was a promise CI did not enforce on the binaries CI
+publishes. `linux-build` now runs the static half -- `readelf -lW` PT_TLS over 16 KiB fails the job -- and prints
+each exe's max `GLIBC_*` as evidence for the floor claim.
+
+**Verified:** `bash -n` on all three bundlers; `ci.yml` parses as YAML with the expected step lists; the region
+check's regex matches the `tar tzf` entry shape of a real packaged macOS bundle. **Not verified (owed at the
+cut window, only a runner can prove it):** that mac PAL/JP configure+build succeed on a `macos-14` runner --
+they mirror the local mac recipe that does build all three -- and that `Verify bundle regions` passes on the tag
+build. Check the tag's mac job log and the draft's asset file list.
+
+**Generalisable:** a packager that fulfils a claim by *scanning for sibling build dirs* has no failure mode when
+those dirs are absent; every downstream document then asserts something the artifact does not contain. Assert
+the bundle's contents in the job that produces the published file, not from a differently-configured local run.
+Same family as D1177 (a bundler whose sibling lookup is single-dir silently ships one region) and the
+"same family != identical build tree" rule.
+
+## D1230: v0.7.0 local readiness pass at the tagged tip `2d3826a2` (all platforms + a Forgejo release rehearsal); two CI release-job defects; three cut-session traps -- DONE 2026-11-26 (CI only, no `src/`/`port/` change)
+
+**Why.** Maintainer direction 2026-11-26: no GitHub write until the release is proven locally on our own
+machines + Forgejo. This entry records that proof for the Forgejo-tagged line `2d3826a2` (tree `7884c1d6`,
+tag object `67d1918d`), and is written at the next `main` move rather than at the tip it gates (the D1144
+ordering rule).
+
+**1. Verdicts at `2d3826a2`** (logs: `scratch/out/{sniper/build-2d3826a2.log,sniper/prove-2d3826a2.log,
+mac2d38/,x220-2d38/,corpy-breadth-2d38/,deckgate-2d38/,forgejo-rel/}`, plus the earlier
+`relgate7/res/` + `2d38-idleak-*` Windows rows):
+
+| Platform | Artifact | Result |
+|---|---|---|
+| Windows (lead box + `<pc2>`) | `bundle-win.sh`, exes `cb3d46a6`/`f0a4ef14`/`f565ce9f` | artifact tiers 15/15; **menu-driven 20-mission sweep 20/20 `WAITLOG ok` + 20/20 `EXIT rc=0`, 0 `[ERROR]` exit logs**; p1/p7/f12t chaos all `EXIT rc=0`; no crash log |
+| Linux, built in CI's pinned sniper SDK image | `bundle-linux.sh`, exes ntsc `69375e51` | tarball sha256 OK; 3 region exes; `licenses/` carries CPython + PyInstaller texts (the D1229 fix, proven on a real tarball); RUNPATH `$ORIGIN`; PT_TLS 2096 B and max `GLIBC_2.29` on all three |
+| Linux runtime (X220, Fedora 37, HD 3000) | the same tarball | first launch per region clean (bundled converter, PulseAudio, ERROR 0); artifact tiers 15/15; menu sweep 20/20 + 20/20 rc 0, 0 `[ERROR]` logs; p1/p7/f12t rc 0 |
+| macOS (M3) | `scripts/package-macos.sh` from `build-mac{,-pal,-jpn}` | 3 region exes (CI's `Verify bundle regions` regex returns 3 on it); `licenses/` carries CPython + PyInstaller texts; artifact tiers 15/15 (soak max_frame 7147 / 5957 PAL / 7148) |
+| Steam Deck | the sniper-built ntsc exe via `release_gate.sh deck` | 21/21 crash-free + clean quit PASS; structural tier 3 levels differ (runway, statue, egypt) -- the run-to-run-varying drift class ACCEPTED for v0.7.0 in the review packet (previous waves 4-5 levels; runway + statue recur) |
+
+**2. Forgejo release rehearsal (the publish path without GitHub).** The three packages were re-cut with the
+plain version `0.7.0` (exes byte-identical to the gated md5s) and a **draft** release was created for the
+Forgejo tag `v0.7.0` with CI's title and CI's notes rendering (`sed s/<version>/0.7.0/`). Verified: tag
+dereferences to `2d3826a2`; draft = true, prerelease = false; stored body byte-identical to the rendering, 0
+placeholders; the 6 asset names the notes reference = the 6 attached, both directions; each asset downloads
+(HTTP 200), its sidecar passes `sha256sum -c`, and it is byte-identical to the upload; an anonymous request
+404s (draft is private). Not locally provable by nature: GitHub's runner toolchain, the provenance attestation,
+`gh release` itself.
+
+**3. CI release-job defects found by reviewing D1229 (fixed in `ci.yml`, inert for a plain `v0.7.0` tag).**
+(a) The new D1225 TLS guard globbed `build-linux/ge007*.x86_64`, but PAL/JP build into `build-linux-pal/` and
+`build-linux-jpn/` -- two of the three published Linux exes were never checked, and an empty glob passed. It
+now names all three and fails on a missing one; the corrected loop was run in the sniper image against the
+real build dirs (2096 B / `GLIBC_2.29` x3). (b) The release job classified tags with the case glob
+`v[0-9]*.[0-9]*.[0-9]*`; in a glob `*` matches `-rc1`, so **every suffixed tag became a full-release draft**,
+contradicting `docs/dev/RELEASE-GATE.md` (suffixed = pre-release) -- and a published one would have been
+offered to players by `Game.CheckUpdates` (which ignores only pre-releases). Now an anchored
+`^v[0-9]+\.[0-9]+\.[0-9]+$` regex; tested on `v0.7.0`, `v10.20.30` (release) and `v0.7.0-rc1`, `v1.2.3-beta2`
+(pre-release).
+
+**4. Traps from the cut session (banked).** (i) `GE_BUILD_HASH` pinned in the CMake cache as
+`GE_BUILD_HASH:UNINITIALIZED=<old sha>` wins over `$ENV{GE_BUILD_HASH}`: three "successful" builds kept the old
+stamp. Cure: `cmake -U GE_BUILD_HASH` (MSYS2's cmake), rebuild with the env set, then prove it on every exe
+(`grep -a -c <newtip8>` = 1, `<oldtip8>` = 0, and `--version`). Passing `-DGE_BUILD_HASH=` explicitly, as the
+sniper and mac recipes do, avoids it. (ii) `git tag -a NAME -m ...` with no commit argument tags `HEAD`; pass the
+line sha and verify the *dereferenced* commit (`%(*objectname)`), not the tag object. (iii) Remote harness
+hygiene: scp to a cmd.exe-default sshd needs `scp -O host:C:/path`; PowerShell `& tar.exe` can fail silently
+under `ErrorActionPreference=Continue`; a game run there needs an interactive scheduled task, deleted after the
+run (`/SC ONCE /ST 23:59` can re-fire that night). (iv) A digest-pinned docker image must be referenced by its
+full digest or image id; a short `@sha256:` prefix is "invalid reference format".
+
+**5. Correction: the tagged line fails CI's `validate` (found after this entry was first written).** Forgejo
+Actions had run `changes` + `validate` on every push since 2026-11-15 and `validate` had **never** passed --
+including run 196 on the `v0.7.0` tag itself: `python3 tools_pc/gen_env_probes.py --check` reported 112 `GE_*`
+probes read in `src/`/`port/` but absent from `docs/dev/GE-ENV-PROBES.md`. `release` needs `validate`, so a
+GitHub tag at `2d3826a2` would have built every platform and created no release. Fixed by documenting the probes
+(`7209e701`, 96 rows written from each read site, spot-checked against the code); a dispatched run (199) is the
+first green `validate` on Forgejo. Consequence: the line is re-issued from `main` before any GitHub tag. Forgejo
+cannot go further than `validate`: its runner has no `ubuntu-24.04`, `macos-14` or Windows label, so the build
+jobs wait and `release` is blocked -- the local proofs above stand in for those jobs. **Lesson:** "proven
+locally" must include the CI status of the exact commit being tagged; a green local gate table said nothing about
+a docs-drift check that only CI runs.
+
+**6. Re-issue + re-gate: the line is now `fb4952dc` (tag `v0.7.0` moved on Forgejo).** Rebuilt from `main` `943553b7` in
+two independent clones (identical tip `fb4952dc`, tree `0e4f56f3` = `main`; G2 base untouched; census 768 canonical + 1
+Julio record-merge; G8a 0 / G8b 0 / G8c 37; G4b diff identical to the accepted runs), a fast-forward over `2d3826a2`
+(backup tag `backup/release-v0.7.0-2d3826a2-precut-2026-11-26`). CI `validate` green on the identical tree (Forgejo run
+203). Artifacts stamped `fb4952dc` (stamp proven per exe: new sha 1, old sha 0): Windows `eb79e2b0`/`12c13ee9`/`d87a23a6`
+-- identity + leak 6/6 (lead box), selftest/wrong-region/soak 9/9 + menu sweep 20/20 (clean exits, no crash, no
+`[ERROR]`) on `<pc2>`; Linux (sniper image) `6755cbd4`/`3b2becc9`/`10cba4e4` -- tarball checks as in part 1, X220
+artifact tiers 15/15 + clean first launch x3 (its sweep/chaos stand from `2d3826a2`: the X220 session would not unlock
+remotely; no compiled change between the two tips); macOS 3-region bundle, tiers 15/15. Forgejo release #36 carries the
+re-cut `0.7.0` packages (exes byte-identical to the gated ones), round-trip verified again. Two staging traps on
+`<pc2>`: a `robocopy` inside the interactive task failed silently twice (stage the install over ssh first), and a
+sweep-only task needs the screensaver kill + keep-awake the combined runner had, or the screen-capture precheck aborts.
+
+**Generalisable:** a release-job guard is only as good as its file list -- name the exact published files and
+fail on absence instead of globbing; and classify version strings with anchored regexes, never shell globs,
+whose `*` swallows suffixes.
+
+## D1231: v0.7.0 re-cut at `994e939c` gated on four machines, chaos2 wave, settings lanes on Windows (which had silently never run), crosshair question closed; Forgejo tag + release #36 moved -- DONE 2026-11-26 (no `src/`/`port/` change)
+
+**Why.** The documentation pass (6525e0f8) moved the tree, so the release line was rebuilt as `994e939c`
+(tree `6019ee16`, fast-forward over `fb4952dc`, reproduced byte-identically from two fresh clones). Code
+identity proven before gating: `git diff fb4952dc 994e939c -- src port CMakeLists.txt` and
+`git diff 2d3826a2 994e939c -- src port CMakeLists.txt` are both **empty** — only docs/README/AGENTS/CI prose
+moved. This entry records the gate at `994e939c` and the Forgejo-side completion; GitHub was not touched
+(maintainer direction).
+
+**1. Platform verdicts at `994e939c`** (logs: `scratch/out/rel994/`, `scratch/out/forgejo-rel-994e/`,
+the `<pc2>` wave root `ge070-994e/{out,chaos2,breadth/out/ml}`, X220 `~/l13out/`, Mac
+`~/ge007/{macfinal-summary.txt,chaos2-994,sc994-summary.txt}`):
+
+| Machine | Result |
+|---|---|
+| Windows (`<pc2>`) | identity + leak census 6/6 PASS (run from the release-line checkout; the identity check FAILs against a non-release HEAD -- the known trap); build checks 15/15 in all three regions; selftest / wrong-region / 90 s soak rc 0 x3; **menu-driven 20-mission sweep 20/20 ok, 20/20 `EXIT rc=0`, no crash log**; chaos2 complete; **settings lanes: ordered walk with the fullscreen rows -- 77 rows, 0 unchanged, 0 restore failures, 0 slow frames, PASS; chaos 994,300 -- 300 random changes over 72 rows, 0 restore failures, PASS** |
+| Linux (X220, Fedora 37, HD 3000) | first launch clean in all three regions with PulseAudio, 0 `[ERROR]`; artifact tiers 15/15; settings walk `--window` PASS; settings chaos 994,300 PASS; chaos2 complete (rerun with clean data in `~/l13out/chaos2b/`); **menu sweep NOT run: the playerdrive harness aborts on `loginctl LockedHint=yes` -- the GNOME session needs the maintainer's own `loginctl unlock-sessions`** |
+| Steam Deck | 21/21 levels crash-free + orderly quit PASS; structural tier differs on runway / statue / streets -- the run-to-run drift class already accepted for v0.7.0 |
+| macOS (M3) | artifact tiers 15/15; clean unpack; file matrix 5 BOX / 10 TITLE; menu sweep 20/20 ok + 20/20 rc 0; p1 / p7 / f12t / m1 chaos all `EXIT rc=0`, no crash log; chaos2 complete; settings walk PASS, chaos 994,300 PASS |
+
+**2. chaos2 (new hostile-state cases, `scratch/out/rel994/chaos2.sh`) -- Windows + Linux + macOS.**
+- `c01` first-launch conversion interrupted (kill at 3 s / 8 s / 15 s, then relaunch): recovery proven only in
+  the 3 s case (0 sidecars → the converter re-runs → title). In the 8 s / 15 s cases the counts are already the
+  **complete** set (`pccg=2 pcm=3`), so those runs prove nothing about recovery -- they only show the converter
+  had finished. Recorded so a later reader does not count them as coverage.
+- `c02` 11 hostile files in `data/mods/`: **all refused with specific messages, 0 imported, 0 files escaped the
+  mods folder** on every platform (the harness's `refused-lines=4` counts its own regex matches, not refusals --
+  the log carries 11 `[ERROR] rommod:` lines plus the scan summary).
+- `c02b` select the malformed prepared mod folder at launch (`--mod badfolder`): the game **refuses and exits
+  rc 1** on all three platforms -- that is the intended `--mod` contract (main.c: an explicitly requested mod
+  must not silently fall back to vanilla; a `Game.Mod` that cannot load *does* fall back with a warning).
+  The refusal names nothing in the log; see D1232.
+- `c03` truncated/deleted generated assets + a level load: the converter re-runs, sidecars regenerate, 22 s of
+  level play, orderly quit, 0 `[ERROR]` (Windows, Linux, macOS).
+- `c04` bundle in a folder whose name contains non-ASCII characters: **works on Linux and macOS, crashes on
+  Windows** -- see D1232.
+- `c05` hard kill mid-level then relaunch: title reached, `ge007.eep` 2048 B before and after.
+
+**3. The Dam crosshair rows in the settings `--shots` walk are a harness limitation, not a regression.** The
+`Video.Crosshair*` rows read "NO VISIBLE CHANGE" because shot mode freezes the world (`g_ClockTimer` held at 0
+via `optionsSettingsCycleFreeze()`), and in that state Dam never leaves its intro camera: the capture has no
+player view, no HUD and no gun model, so there is no crosshair on screen to hide, recolour or resize. Proven
+at `994e939c` on the X220 (`~/xhprobe/`, four runs of `-level_33`, 1224x918 captures at frames 1300-2500,
+`GE_INPUTSCRIPT_MS=1 GE_INPUTSCRIPT=3000:RHOLD`):
+- aim held: the crosshair **is drawn** (sight visible in `p2-aim/ppm/frame_002500.ppm`);
+- `CrosshairHide = 1` vs the same aim baseline: **12-14%** of centre-region pixels change;
+- `CrosshairRed/Green/Blue = 0` + `CrosshairSize = 200`: **27-28%** of centre-region pixels change.
+So the rows work; the shot-mode scene can't show them. Owed (tooling): make `--shots` crosshair rows run in a
+state that reaches the player view (or drive aim through the overlay), and make `settings_cycle_report.py`
+attribute a coalesced restore mask to the right row (the Bunker 1 "FAIL Video.Anisotropy shader rebuild" was
+the TextureFilter+Anisotropy mask blamed on the wrong row).
+
+**4. Two harness traps found while finishing the wave.**
+- The `<pc2>` post-task ran the settings lanes with `Set-Location` pointing at that box's repo checkout from the
+  `2d3826a2` wave -- deleted after the previous wave -- so both lanes failed with `tools_pc/settings_cycle.sh: No
+  such file or directory` and the summary recorded nothing. A lane that never started must be visibly different
+  from a lane that ran and passed.
+- `settings_cycle.sh` picks the report interpreter with `command -v python3 || command -v python`; on that
+  Windows box `python3` is the Microsoft Store execution-alias stub, so the run exited 49 with
+  "Python was not found" **after** the game itself had completed cleanly (exit 0, work dir kept). Re-running
+  `settings_cycle_report.py` with the real `Python312` interpreter against the kept log gave the PASS verdicts
+  quoted above. Owed (tooling): probe candidates with `--version` instead of `command -v`, and let `--python`
+  name the report interpreter as well as the shot comparison.
+
+**5. Forgejo completion.** `docs/public-pass` (6525e0f8) fast-forwarded into `main` and pushed (the previous
+session's blocked push); shortlog `718cdafa..6525e0f8` = canonical identity only. Local pre-checks re-run at the
+tip: `gen_env_probes.py --check`, `gen_findings_index.py --check`, `gen_tracker_indexes.py --check` all rc 0.
+Actions `validate` on `release/v0.7.0` @ `994e939c` = **success** (job 163, run 207; read through
+`GET .../actions/tasks` -- this Forgejo has no `/runs/<id>/jobs` route, and act-style run ids differ from the
+`html_url` run numbers). Tag `v0.7.0` moved: `fb4952dc` → `994e939c`, annotated, tag object `dba32133`,
+`git ls-remote` verified `^{}` = `994e939c`; the old point kept as `backup/v0.7.0-tag-fb4952dc-2026-11-26`.
+Release #36: the six `fb49` assets deleted, the six `994e939c` assets uploaded (win zip 29418406, linux
+tar.gz 26829145, mac tar.gz 15398819 + `.sha256` each; all sidecars `sha256sum -c` OK), body replaced with the
+rendered release notes (`sed 's/<version>/0.7.0/g' .github/release-notes.md`), `draft=false`,
+`prerelease=false`. Asset stamp proof: every exe inside the three archives contains `994e939c` exactly once --
+win `dc5fcb4c`/`5c0c791b`/`3287d4e7`, linux `3050f657`/`83135037`/`1c5a661c`, mac `61e1885a`/`2ef5f5c4`/`56036826`
+(the mac package is the plain-`0.7.0` re-wrap of the tested `994e939c` bundle; `diff -rq` shows only README.md
+differing). The `ge994gates` / `ge994post` scheduled tasks on `<pc2>` deleted after the wave closed. GitHub
+untouched.
+
+**Generalisable:** (1) when a helper signals failure with a negative code and its caller tests `!ret`, the guard
+is dead code -- check that every "abort cleanly" branch is reachable with the codes the callee actually returns
+(D1232); (2) a re-cut of a release line is only safe to gate on prior results if the code diff against the old line is proven empty -- run that diff first, then re-run only what a docs-only change can invalidate;
+(3) prove what a chaos case actually exercised: a "recovery" run whose pre-kill state was already complete is not recovery coverage.
+
+## D1232: the "abort boot cleanly" guard for a failed asset conversion is dead code (`romConvertEnsureSidecars` returns −1, the caller tests `!ret`); on Windows the converter also never starts when the bundle sits in a path with non-ASCII characters -- OPEN 2026-11-26 (diagnosed, no fix applied; `port/`-layer fix owed)
+
+**Symptom (chaos2 `c04`, Windows only).** Unpack `goldeneye-pc-port-0.7.0-win64.zip` into a folder whose name
+contains characters outside ASCII (the test used `Gold Eye ünï 007 (test)`), put the ROM in `data/`, start it.
+The log reads:
+
+```
+[INFO ] romconvert: sidecars missing — running ...\Gold Eye <mojibake> 007 (test)\prepare-assets/ge007-convert.exe (one-time, a few seconds)…
+[ERROR] romconvert: ge007-convert exited with code -1 — see its output above (a non-retail or byte-swapped ROM will fail here)
+[ERROR] romconvert: data/pcmodels-ntsc-final/ and data/pccg-ntsc-final/ are still missing — cannot continue
+[WARN ] pcmodels: pcmodels-ntsc-final/pcmodels.bin not found — model loads will fail; run "python tools_pc/d43_emit.py"
+[WARN ] pccg: pccg-ntsc-final/pccg.bin not found -- stage loads will fault; run "python tools_pc/d69_emit.py"
+[INFO ] romdataInit: ge007.ntsc-final.z64 (12582912 bytes) mapped at 0x10000000 (cart base)
+... STAGE 90, three frames drawn ...
+[ERROR] FATAL: EXCEPTION: 0xc0000005 ... FAULT ADDR: ffffffffffffffff
+```
+
+and the game writes `ge007.crash.log` (in the `<pc2>` chaos2 work dir, case folder
+`Gold Eye ünï 007 (test)`;
+exe ntsc `dc5fcb4c` pal `5c0c791b` jpn `3287d4e7`, stamp `994e939c`). Same case on Linux (X220) and macOS: the
+converter runs, `pccg=2`, title reached, no crash. Reproduced on Windows with the release bundle, three regions
+share the path handling.
+
+**Mechanism (three separate defects in one chain).**
+
+1. **ACP bytes are re-decoded as UTF-8.** The Windows path helpers use the ANSI forms --
+   `port/src/system.c:378` and `port/src/romdata.c:264` call `GetModuleFileNameA`, and the log line above shows
+   the exe directory already carries the codepage bytes (the `ü` is a single byte that is not valid UTF-8).
+   `rcSpawn` (`port/src/romconvert.c:117-133`) then converts the whole command line with
+   `MultiByteToWideChar(CP_UTF8, 0, cmd, -1, NULL, 0)`; for those bytes it returns 0, `wlen <= 0`, and rcSpawn
+   returns **−1 before `CreateProcessW` is ever called**. "ge007-convert exited with code −1" is not the
+   converter failing -- the converter never ran. (The −1 is also what a too-long command line returns, so the
+   two are indistinguishable in the log.)
+2. **The failure never aborts the boot.** `romConvertEnsureSidecars` returns `1` for success, `1` for an unknown
+   region and **−1** for both failures (no converter found; converter failed / sidecars still missing) -- it has
+   no `return 0` path. Its only caller is `port/src/romdata.c:746`:
+   `if (!romConvertEnsureSidecars(img, romRelPath)) { s_userError = "The game found your ROM … could not convert
+   its assets. Make sure the game folder is writable …"; return -1; }`. `!(-1)` is false, so the user-facing box
+   (the D1222 promise: a bad first launch "says what is wrong instead of closing the window without a word")
+   is unreachable in exactly the cases it was written for: unwritable bundle folder, missing converter,
+   converter failure. The comment above it even names what follows: "Without them the game crashes later in
+   `modelPromoteNodeOffsetsToPointers` (D179), so abort boot cleanly."
+3. **So the predicted crash happens.** Symbolizing the crash log against the build (`nm build-pc/ge007.x86_64.exe`):
+   `#00 modelPromoteNodeOffsetsToPointers+0x30` (faulting instruction `mov 0x8(%rax),%r9`),
+   `#01 load_object_fill_header+0x76`, `#04 lvlManageMpGame+0x61a`, `#05 bossMainloop+0x766`,
+   `#06 bossEntry+0x1c`, `#07 init_menu00_legalscreen+0x6b` — the decomp's model-promotion pass running over a
+   sidecar image that is absent, reached through the stage-90 boot. Not a new fault class: it is D179's tail,
+   arriving through a guard that should have stopped it.
+
+**Secondary, from the same chaos case set (`c02b`).** `--mod <name>` on a mod whose `.import/mod.json` is
+malformed (the test manifest: a `files[].path` of `../../../escape.bin`, `size: -5`, `segs: 99999999`) is
+refused and the game exits rc 1 -- the intended contract in `port/src/main.c:291` (an explicitly requested mod
+must not silently fall back; a `Game.Mod` that cannot load *does* fall back, with a warning). But the refusal
+prints nothing: X220 repro (`~/xhprobe/c02b/`, `--mod badfolder`) exits 1 with a 26-line log containing no line
+that names `badfolder` or the reason. Cause: a manifest with no `base_rom_size` takes
+`port/src/rommod.c:837-841`'s `else { ok = 0; }`, which does not log, and because `ok` is already 0 the
+file/field validation loop -- the part that *does* log through `rommodRefuse` (it is what produced the eleven
+clear `c02` refusal lines) -- never runs. A user typing `--mod mymod` and getting a window that
+opens and closes with no message has no way to find out why. Nothing was imported and nothing escaped, so this
+is a diagnosability defect, not a security one.
+
+**Fix direction (all in `port/`, no game-logic change; nothing applied in the v0.7.0 cut).**
+- Give `romConvertEnsureSidecars` an unambiguous failure code the caller actually tests (return 0, or test
+  `<= 0` at `romdata.c:746`), and name the real cause in `s_userError` (the current text assumes "folder not
+  writable"; the measured causes here were path encoding and converter absence).
+- Make the Windows path helpers return UTF-8 (`GetModuleFileNameW` + `WideCharToMultiByte(CP_UTF8, …)`), or
+  build `rcSpawn`'s command line from wide strings end-to-end, so the encoding used to *produce* the path and
+  the encoding used to *consume* it are the same. `GetCommandLineA`/`sysArgAt` (`system.c:381`) carry the same
+  mismatch into the relaunch path.
+- Log every `rommodRequestOne` rejection with the mod name and the reason, so a `--mod` refusal is visible.
+
+**Status / decision owed.** OPEN, diagnosed on the released code (`src`/`port` identical across `2d3826a2`,
+`fb4952dc` and `994e939c` -- this is not introduced by the re-cut and is present in the published v0.7.0
+packages). A fix touches `port/` and therefore needs a rebuild and a re-gate; the maintainer decides whether it
+is a 0.7.1 patch or lands on the 0.8.0 line. Until it is fixed, the player-visible guidance is: keep the game
+folder on a path that is pure ASCII on Windows. Tracked in `docs/ROADMAP.md` (Known issues + §4 Platform).
+
+**Traps recorded.** (1) A helper that signals failure with a negative code and a caller that tests `!ret`: the
+guard is dead code and the "clean abort" story survives review because both sides *look* like they agree --
+check reachable return codes when reading any abort branch. (2) Windows ANSI-vs-UTF-8: any port layer that
+produces a path with an `…A` API and consumes it with a `CP_UTF8` conversion is a latent failure that only
+shows up in the folders real users actually have. (3) `nm`/`objdump` for symbolizing a shipped crash log live
+in `C:\msys64\mingw64\bin`, not in the default shell PATH; the release exe is not stripped, so crash-log RVAs
+map to function names + offsets directly. (4) Chaos cases must be written so the pre-condition is actually
+created: `c01` kills at 3/8/15 s, but the converter finishes before 8 s, so only the 3 s case tests recovery.
+
+## D1233: the published v0.7.0 release text claimed a CI build and a provenance attestation that exist only on GitHub, and its two header images 404 until the GitHub tag lands; the tagged tree's own release notes lag `main` by the D1232 row — FIXED 2026-11-26 (Forgejo release text + docs scrub; no `src/`/`port/` change)
+
+**Why this was re-run.** The v0.7.0 gate verdicts (D1230, D1231) came from four machines. This pass re-validated
+the *published* artifacts from the lead box against Forgejo only — no remote lane, no GitHub write — to confirm the
+published release is the gated one and that the rule-6 hygiene pass covers the tree that was actually tagged
+(`994e939c`, i.e. the `6525e0f8` docs-pass tree; the newest PII/legal report reviewed the earlier tip `b25a7eae`).
+
+**Re-validation (all clean).** Refs identical local ⇄ Forgejo: `main` `520b56a1`, `release/v0.7.0` = `994e939c`,
+tag `v0.7.0` → `994e939c` (annotated, tag object `dba32133`), backup `backup/v0.7.0-tag-fb4952dc-2026-11-26` present;
+GitHub `main` still `fda76b69` with no `v0.7.0` tag and `origin`'s push URL still the disabled placeholder.
+Release-line content: `994e939c^{tree}` = `6019ee16` = `forgejo/release/v0.7.0^{tree}` = `6525e0f8^{tree}`; `main` =
+that content + the D1231/D1232 record commit (5 doc files); `src`/`port` diffs vs `2d3826a2` and `fb4952dc` are empty,
+so the shipped code is the gated code on all three issued lines. Identity census (`718cdafa..994e939c`): the canonical
+noreply identity only; the full-line census still carries every contributor author unchanged from the pre-rebuild
+`fb4952dc` line. Published assets: Forgejo #36 `draft=false`, 6 assets, sizes equal to the local builds, and a fresh
+re-download re-hashes to the published sidecars (`win 0cc51d23…aee4274`, `linux 2b48f66d…0c746e2e`,
+`mac ec7ec09d…8481afd0`). Artifacts inside them: Windows `artifact_gates.sh` identity **3/3** (`stamp=994e939c
+(larkspur)`, rom fields correct) + leak **3/3** (0 netplay strings, 0 symbol matches of 26 257–26 278), md5s
+`dc5fcb4c` / `5c0c791b` / `3287d4e7`; Linux `3050f657` / `83135037` / `1c5a661c` with the stamp appearing exactly once
+each and `PT_TLS 0x830` = 2096 B (the D1225 ceiling); macOS `61e1885a` / `2ef5f5c4` / `56036826`, stamp once each, all
+markers clean — the six md5s are D1231's gated values. `licenses/NOTICE` is byte-identical to the repo `NOTICE` in all
+three bundles, GPL/MIT/CPython/PyInstaller/SDL texts present, and no machine path, account name or hostname appears in
+any shipped text. Runtime tiers run here: a fresh build at the tag (306/306, `--version will read 994e939c (git)`) with
+`tools_pc/verify.sh dam --platform win` **PASS** (`frames=3 worst_cell=0.000625`), plus selftest **PASS**
+(portAddr, option tree 1/0, preset 1/0, `wsresetprobe=8`, ERROR 0, crash-free clean quit) and a 60 s `-level_09` soak
+**PASS** (`max_frame=5430`, `clean-after-TERM`) against the *shipped* Windows exe. CI read live: run 207
+(`release/v0.7.0` @`994e939c`) and run 209 (tag `v0.7.0` @`994e939c`) both `changes` + `validate` success; run 210
+(`main` @`520b56a1`) `changes` success and `validate` **skipped** — the documented docs-only classification in
+`.github/workflows/ci.yml`, green for branch protection. Generators `--check` rc 0.
+
+**Defect 1 — build claims on a host that cannot build.** The published body states "All files are built by CI from
+this tag with a build-provenance attestation" and offers `gh attestation verify …` as the verification path. That is
+true of the GitHub release the CI `release` job drafts (`actions/attest-build-provenance` with `id-token: write` +
+`attestations: write`) and false on Forgejo, whose runner carries no `ubuntu-24.04` / `macos-14` / Windows label, so
+only `changes` and `validate` ever execute there and #36's six assets were uploaded from the locally built bundles with
+no attestation behind them. A player following the published instructions on that page would get a verification failure
+for packages that are otherwise byte-identical to the gated builds.
+
+**Defect 2 — header images 404.** Both `<img>` sources in the published body point at
+`github.com/…/raw/v0.7.0/docs/img/shots/…`, which return **404** because no `v0.7.0` tag exists on GitHub yet; the same
+two files resolve 200 from the tag on this server (`…/raw/tag/v0.7.0/docs/img/shots/…`). The images are in the tagged
+tree (`docs/img/shots/feature-splitscreen.jpg`, `feature-options.jpg`) — only the host they are fetched from is wrong.
+
+**Defect 3 — the tag's own notes are one row behind `main`.** `.github/release-notes.md` at `994e939c` lacks the
+known-issues row for D1232 (a bundle in a path containing non-ASCII characters fails its first-launch conversion on
+Windows); that row landed on `main` with the D1231/D1232 record commit `520b56a1`, one commit *after* the gated tree.
+The Forgejo body was published from `main`'s copy, so it carries the row; a GitHub draft generated by CI at the tag
+would not. Re-issuing the release line for a documentation row is not worth re-opening every artifact stamp, so the
+publishing step, not the tag, is the fix (recorded in the ROADMAP cut-protocol row).
+
+**Defect 4 — one address survived the scrub.** `docs/dev/HANDOFF-ARCHIVE.md` still carried a contributor's mail
+address inline in a 2026-10-25 census note; the 11-26 scrub pass covered `docs/ROADMAP.md` and `docs/dev/findings.md`
+but not the archive. Replaced with the `<contributor email>` placeholder. Rule-6 delta scan re-run at both `994e939c`
+and `520b56a1`: 0 scrub literals, 0 private-range IPv4, 0 local absolute paths, 0 account names or hostnames; the only
+remaining `…@…` shapes are upstream authors inside third-party license texts and vendored `tools/` headers, plus
+`ptr@0`-style struct notation.
+
+**Fixes applied.** Forgejo release #36's body re-published from `main`'s notes with the host-specific corrections:
+the build sentence now names the local build plus the SHA-256 sidecars for this server and keeps the CI + attestation
+wording for the GitHub release; and every tag-pinned link now resolves on the host that publishes it -- the two header
+images and the four document links (user guide, modding guide, about, `NOTICE`) fetch from this server's own
+`src/tag/v0.7.0` / `raw/tag/v0.7.0` URLs instead of GitHub `raw/v0.7.0` / `blob/v0.7.0` URLs that 404 until the tag
+lands there, and the known-issues link points at this server's `main`, which already carries the D1232 workaround row
+the GitHub copy does not. The `docs/dev/HANDOFF-ARCHIVE.md` address became a placeholder. Note that the *shipped*
+bundle READMEs still link GitHub `main` for the known-issues list; that becomes correct when GitHub `main` advances
+(see the ROADMAP row) and would otherwise need a bundle rebuild. Pre-patch body kept in the gitignored gate log
+(`<repo>/scratch/out/verify994/live-body.md`) alongside the re-validation record
+(`scratch/out/verify994/VALIDATION-2026-11-26-late.md`) and the gate outputs (`gates-{ntsc,pal,jpn}/`,
+`selftest-win-ntsc/`, `soak-win-ntsc-b09/`, `verify-dam-local.json`, `build-ntsc-local.log`,
+`fj-{tasks,releases}-live.json`).
+
+**Recorded for the GitHub cut window (the published final is github.com).** (1) The CI-built + attested claim belongs
+to GitHub and is honest there; do not copy the Forgejo-corrected body verbatim into the GitHub release, whose assets
+*are* CI-built. (2) The GitHub draft body must be replaced with `main`'s `.github/release-notes.md` at publish time, or
+the D1232 workaround row will be missing from the public notes. (3) The notes' header images resolve only once
+`v0.7.0` exists on GitHub, so the GitHub body needs no URL change — and if the Forgejo page is ever re-cut from the
+GitHub text, expect the two 404s to return. (4) `releases/latest` still serves v0.5.0, which is where the README and
+landing-page download links currently lead; the publish-or-discard decision on the v0.6.0 draft is part of the window.
+
+**Traps recorded.** (1) `artifact_gates.sh --exe` reports `identity FAIL — --version prints no build stamp` when an
+archive was unpacked selectively: the exe is missing its runtime DLLs, `--version` exits 127 printing nothing, and the
+tier reads that as a missing stamp rather than as a broken staging. Unpack the whole package before gating.
+(2) Rule-6 delta scans are cheap at a tag: `git grep -n -E '<shape>' <ref> -- ':!docs/dev/notes'` catches paths,
+addresses, hostnames and mail shapes in one pass, and `git grep -l -F <email>` per `.mailmap` entry names every
+surviving contributor address. (3) On this Forgejo instance, API auth from the git credential (basic) returns 200 on
+repository endpoints but 403 on `/user` and `/notifications` — a 403 there is not an auth failure for the endpoints
+that matter. (4) `validate` reading **skipped** on a docs-only `main` push is the workflow's own `changes` job
+reporting green for branch protection, not a missing check.
+
+## D1234: a malformed `-level_XX` argument crashes the game with an access violation instead of saying the level is unknown — OPEN 2026-11-26 (diagnosed while staging a playtest copy; no fix landed)
+
+**Symptom.** Running the shipped Windows artifact with `-level_0` (intending Dam) dies a few seconds in, before any frame
+is presented, with the port's own crash dump:
+
+```
+[INFO ] eeprom: no data\ge007.eep yet (fresh save)
+D318R: SETSEED OVERRIDDEN by GE_RSEED -> 0000000000000000
+[ERROR] FATAL: EXCEPTION: 0xc0000005
+PC: 00000001400a860f  Rax=000000010000000e …  FAULT ADDR: 000000010000000e
+BACKTRACE: #00 …+a860f  #01 …+7f6b2  #02 …+1a4b29  #03 …+1a54ac  #04 …+ffd65  (libwinpthread thread start)
+```
+
+`0x10000000e` is a **cart-relative address** (`0x10000000` cart base + `0xe`) being dereferenced as a host pointer — the
+signature of a level lookup that returned garbage rather than "no such level".
+
+**Cause.** `port/src/main.c` documents the CLI as `-level_XX` and `src/game/boss.c` decodes it positionally,
+`d0*10 + d1 - 0x210`: two characters, no range check. `-level_0` supplies one digit, the second read runs off the end of
+the argument, and the decoded value indexes outside the 21-entry solo-level table. Dam is `-level_33`; `-level_00` is
+not Dam either — the numbering is the mission-order byte, not an ordinal (`--help` prints the table). The port validates
+the ROM (D1222: missing, wrong and truncated carts are now named) and validates the region hand-off (D978), but not this
+argument.
+
+**Diagnostic tells.** (1) rc 139 on Windows with the crash dump above and zero frames presented; (2) the fault address
+sits in the cart window, not the heap or the image; (3) the same binary runs the level the caller *meant* cleanly — the
+report is about the argument, not the artifact. Repro: `ge007.x86_64.exe -level_0` (crash) versus `-level_33` (rc 0,
+clean `quit requested`) on the same staged directory, same ini, same save.
+
+**Fix shape (port only, not yet landed).** In `port/src/main.c`, before the game starts: require exactly two decimal
+digits after `-level_`, map them through `kSoloLevels`, and on failure print the level table and exit non-zero — the
+D1222 "say why" pattern applied to argv. No `src/game` change is needed to fix the CLI; the out-of-range index in
+`boss.c` is only reachable through that unvalidated argument.
+
+**Side evidence gained while diagnosing.** The *shipped* Windows artifact (`ge007.x86_64.exe`, md5 `dc5fcb4c…`, stamp
+`994e939c (larkspur)`) now has its own Dam pixel gate row: `verify.sh dam --platform win` **PASS**, frames = 3, worst
+cell 0.781% (the known Windows Dam band; the local rebuild at the same commit reads 0.000625 — run-to-run presentation
+divergence, D966 class, not a code difference). The shipped Linux artifact smoke-ran on the Deck over ssh: rc 0,
+`portAddr: selftest ALL PASS`, fresh save created, clean `quit requested`.

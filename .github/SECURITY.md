@@ -82,13 +82,13 @@ Please include:
 ## Scope
 
 In scope: memory-safety bugs in the `port/` layer and PC-port tooling,
-issues in the CI workflow or build scripts, and dependency problems we can
-act on.
+issues in the CI workflow or build scripts, and dependency problems the
+project can act on.
 
 Out of scope: bugs inherited unchanged from the upstream
 [GoldenEye 007 decompilation](https://github.com/n64decomp/007) that are not
 made worse by the port (report those upstream), missing-asset or wrong-ROM
-errors, and anything requiring a ROM or assets we do not distribute.
+errors, and anything requiring a ROM or assets the project does not distribute.
 
 ## Supported versions
 

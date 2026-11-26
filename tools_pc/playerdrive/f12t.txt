@@ -1,0 +1,446 @@
+# F12 across level->title transitions (player: aborts a mission while mashing the screenshot key)
+launch
+wait 9000
+key Return
+wait 3000
+key Return
+wait 2500
+key Return
+wait 2500
+log loop 0: into Dam
+key Return
+wait 2500
+key Return
+wait 3000
+key Return
+wait 9000
+key Return
+wait 6000
+shot l0_level
+hold W 1500
+key Return
+wait 2000
+shot l0_watch
+key Right
+wait 400
+shot l0_right
+click left
+wait 300
+key Space
+wait 300
+key Q
+wait 200
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+shot l0_after_mash
+wait 1500
+log loop 1: into Dam
+key Return
+wait 2500
+key Return
+wait 3000
+key Return
+wait 9000
+key Return
+wait 6000
+shot l1_level
+hold W 1500
+key Return
+wait 2000
+shot l1_watch
+key Right
+wait 400
+shot l1_right
+click left
+wait 300
+key Space
+wait 300
+key Q
+wait 200
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+shot l1_after_mash
+wait 1500
+log loop 2: into Dam
+key Return
+wait 2500
+key Return
+wait 3000
+key Return
+wait 9000
+key Return
+wait 6000
+shot l2_level
+hold W 1500
+key Return
+wait 2000
+shot l2_watch
+key Right
+wait 400
+shot l2_right
+click left
+wait 300
+key Space
+wait 300
+key Q
+wait 200
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+key F12 40
+wait 210
+shot l2_after_mash
+wait 1500
+close
+expectexit 25

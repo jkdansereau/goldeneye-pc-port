@@ -3315,3 +3315,14 @@ DL 0 times. **Tell:** a hook keyed on a game pointer that never fires, while a c
 does. **Rule:** compare in the game's domain: `(uint32_t)cmd->words.w1 == (uint32_t)OS_K0_TO_PHYSICAL(structPtr)`, the
 same convention `interpportal.c` uses for room vertex segments (`vphys`). And give every such hook a counter for each
 stage (lookup, hit, match), so an inert hook shows up in the session log.
+
+## D117 — a large `_Thread_local` shrinks every thread's stack on glibc; a small-stack thread (SDL audio) then fails to start (D1225)
+
+**The class.** On Linux, glibc allocates each thread's static TLS block from that thread's own stack. One big
+`_Thread_local`/`__thread` object therefore costs every thread its size, and a thread created with a small explicit
+stack can no longer be created at all. SDL2 starts its audio thread with a 64 KiB stack; D1046's 64 KiB
+`_Thread_local` copy buffer pushed PT_TLS to 66.6 KiB and Linux lost sound on the pulseaudio/alsa drivers ("Couldn't
+create audio thread"). Windows and macOS were unaffected, and so were Deck runs, where SDL picks pipewire, which uses its
+own thread. **Tell:** a thread-creation failure that is Linux-only and driver-dependent, and a jump in `readelf -lW
+<exe>` PT_TLS memsz between two builds. **Rule:** no large thread-local objects in the port. Use the heap, or a plain
+static under a lock. `artifact_gates.sh --platform linux` (identity tier) fails an ELF whose PT_TLS exceeds 16 KiB.

@@ -29,64 +29,30 @@ plugins:
   - jekyll-seo-tag
   - jekyll-sitemap
 
-# jekyll-relative-links (on by default for Pages) rewrites the .md links in
-# these docs to .html so cross-links work on the published site. Links that
-# must reach docs kept out of the site build point at the GitHub blob URL
-# instead, so they resolve from the published pages too.
-
 # ---------------------------------------------------------------------------
-# The site publishes a small curated set:
-#   index.md, documentation.md (the documentation hub), building.md, plus
-#   404.html (themed not-found page),
-#   the four docs grouped behind that hub: internals.md, porting-notes.md,
-#   dev-process.md, dev/agentic-development.md, and
-#   security-and-fidelity-status.md (split on review 2026-10-05 into
-#   security.md + fidelity.md, linked from index.md's Download section and
-#   the hub).
-# The five short topic notes (the-software-rsp.md, the-asset-pipeline.md,
-# framerate-and-pacing.md, input-and-aim.md, saves.md) were dropped from the
-# site on review 2026-10-05: the Perfect Dark port documents the same
-# subjects and nothing here was significantly new; they stay in the repo as
-# working material. Everything else under docs/ is working material - the
-# finding log, level status, backlogs, plans, session notes, inherited
-# decomp guides. It stays in the repo (and on GitHub) but is excluded from
-# the site build so it never shows up as a published page or in sitemap.xml.
-# NOTE: keep this list in sync as dev/ working docs are added; a new unlisted
-# .md under docs/ is silently published to the site + sitemap.xml.
+# The site is a single landing page (decided 2026-11-26): index.md plus the
+# themed 404.html, with img/ and media/ for its images. Every other document
+# lives in the repository and is linked from index.md by its GitHub URL.
+# Everything else under docs/ is excluded below. A new top-level .md under
+# docs/ is published unless it is added to this list; the dev/ folder is
+# excluded as a whole.
 exclude:
-  - the-software-rsp.md
-  - the-asset-pipeline.md
-  - framerate-and-pacing.md
-  - input-and-aim.md
-  - saves.md
+  - dev
   - HANDOFF.md
   - ROADMAP.md
   - SetupGuide.md
   - StyleGuide.md
-  - dev/ACCURACY-AUDIT-2026-09-20.md
-  - dev/AUDIO-PLAN.md
-  - dev/AUDIT-M6-player-offsets.md
-  - dev/CONTROLLER-INPUT-PLAN.md
-  - dev/CUT-CONTENT-BACKLOG.md
-  - dev/D176a-SKY-NOTES.md
-  - dev/D356-SETTINGS-REGROUP-PLAN.md
-  - dev/D357-SETTINGS-VALUES-PLAN.md
-  - dev/GE-ENV-PROBES.md
-  - dev/GEPD-INPUT-PLAN.md
-  - dev/HANDOFF-ARCHIVE.md
-  - dev/LEVEL-OBJECTIVES.md
-  - dev/LEVEL-PLAYTEST.md
-  - dev/LEVEL-STATUS.md
-  - dev/notes
-  - dev/OPTIONS-MENU-PLAN.md
-  - dev/preview-video.md
-  - dev/QOL-INVENTORY.md
-  - dev/RUMBLE-PLAN.md
-  - dev/TEXTURE-GLITCH-ANALYSIS.md
-  - dev/UNLOCKED-FPS-PLAN.md
-  - dev/VIEWMODEL-RESEARCH.md
-  - dev/WATCH-SETTINGS-PLAN.md
-  - dev/findings-index.csv
-  - dev/findings.md
-  - dev/game-behavior-reference.md
-  - dev/release-dropin-rom-plan.md
+  - about.md
+  - building.md
+  - dev-process.md
+  - fidelity.md
+  - framerate-and-pacing.md
+  - input-and-aim.md
+  - internals.md
+  - modding.md
+  - porting-notes.md
+  - saves.md
+  - security.md
+  - the-asset-pipeline.md
+  - the-software-rsp.md
+  - user-guide.md

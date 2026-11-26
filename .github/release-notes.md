@@ -2,181 +2,174 @@
 
 <p align="center">
   <img src="https://github.com/jkdansereau/goldeneye-pc-port/raw/v<version>/docs/img/shots/feature-splitscreen.jpg" width="340" alt="2-player split-screen multiplayer in the port">
-  <img src="https://github.com/jkdansereau/goldeneye-pc-port/raw/v<version>/docs/img/shots/feature-options.jpg" width="340" alt="The PC options menu: custom crosshair colour sliders">
+  <img src="https://github.com/jkdansereau/goldeneye-pc-port/raw/v<version>/docs/img/shots/feature-options.jpg" width="340" alt="The PC options menu: custom crosshair color sliders">
 </p>
 
-> [!NOTE]
-> **Updating?** Your progress and settings carry over. Unpack the new version into a new folder and copy your ROM, `ge007.eep` and `ge007.ini` into its `data/` folder. Leave the old `pcmodels-*` and `pccg-*` folders behind; the new version makes its own.
+This release includes everything from v0.6.0, which was built and tested but never published. Users upgrading from v0.5.0 therefore also get high-frame-rate support, the Apple Silicon build and the original control styles.
 
 > [!NOTE]
-> The downloads aren't code-signed. On Windows, if SmartScreen appears, click **More info**, then **Run anyway**. On macOS, see [Getting started](#getting-started).
+> **Upgrading:** unpack the new version into a new folder and copy your ROM, `ge007.eep` and `ge007.ini` into its `data/` folder. Progress and settings carry over. Do not copy the old `pcmodels-*` and `pccg-*` folders; they are regenerated.
+
+> [!NOTE]
+> The downloads are not code-signed. On Windows, if SmartScreen appears, select **More info**, then **Run anyway**. For macOS, see [Getting started](#getting-started).
 
 ## Highlights
 
-- **120 fps and beyond.** Pick 90, 120, 144, 165 or 240, or **Auto** to match your display (up to 240). The game still runs at its original speed; the extra frames are blended between its ticks, for the camera, the level, the sky, and the guards, doors and objects moving in it. A rework of f1zz1ec0ke's #137.
-- **Original control style (#145, #149).** With *Control style* set to Original, your pad behaves as an N64 controller, and *Invert look* works in every original style.
-- **macOS on Apple Silicon (experimental).** A new download for M1 and later Macs, based on danturn's #95. Tested on one M3 Mac so far; reports are welcome.
-- **HD texture packs (opt-in).** `Video.TexturePack` now takes a pack name under `mods/<name>/textures/` (the legacy `data/texpacks/` path still works); off by default, so a fresh install looks exactly like v0.6.0.
-- **Drop-in mod ROMs (experimental).** `--mod <name>` loads a prepared mod from `data/mods/<name>/` (prepared with `tools_pc/modprepare.py`). No flag = the vanilla baseline.
-- **Fixes:** geometry vanishing up close (#150), the first launch opening on the wrong monitor (#151), the end-credits crash on Linux and macOS (#152) and a crash when a guard spawns with a hat (#153, #156).
-- **Also:** an optional mission timer (#144), the file-select crest fixed (#146), and a fix for a Windows blue screen on exit.
+- **High frame rates at original speed.** Frame cap options of 90, 120, 144, 165 and 240, plus **Auto** to match the display. The simulation still runs at the N64's tick rate; additional frames are interpolated between ticks.
+- **Smoother 120 Hz+ presentation.** Frame pacing stays locked to the display after a single late frame, and the crosshair and first-person weapon are now interpolated like the rest of the scene. Exclusive fullscreen on a fixed-refresh 120 Hz panel holds 120 fps (previously it could fall to 59).
+- **All three regions in every download.** Each package contains the US, PAL and Japanese builds and starts the one matching the ROM in `data/`. The US version is supported; **PAL and Japanese are experimental**.
+- **Audio on Linux.** Builds using SDL's PulseAudio or ALSA drivers could run without sound. This is fixed, and the release checks now block any build that would reintroduce it.
+- **Drop-in mods.** A mod patch, modded `.z64`, or `.zip`/`.7z` containing one can be dragged onto the game window or executable and is imported in the background.
+- **HD texture packs (opt-in).** `Video.TexturePack = <name>` loads PNG replacements from `mods/<name>/textures/`. Off by default.
+- **Gyro aim.** Supported on controllers with a motion sensor (DualSense, Switch Pro, Steam Deck). Off by default.
+- **macOS on Apple Silicon (experimental)** now ships all three region builds and passes the same build checks as Windows and Linux.
+- **Clear ROM errors.** A missing or incorrect ROM now produces a message naming the expected file, instead of the window closing silently.
+
+**Not included:** online play. No network play code is compiled into any v<version> download. Split-screen for two to four players works on every multiplayer map; a session with four physical controllers has not yet been tested on every platform.
 
 ## Downloads
 
 | File | Platform |
 |---|---|
 | `goldeneye-pc-port-<version>-win64.zip` | Windows 10/11, 64-bit |
-| `goldeneye-pc-port-<version>-linux-x86_64.tar.gz` | Linux x86-64 (glibc 2.31+), including Steam Deck |
+| `goldeneye-pc-port-<version>-linux-x86_64.tar.gz` | Linux x86-64 (glibc 2.29+), including Steam Deck |
 | `goldeneye-pc-port-<version>-macos-arm64.tar.gz` | macOS 14+ on Apple Silicon (experimental) |
 
-Each download is ready to run: it carries its runtime libraries, a README, the license texts and the one-time asset tool. **No ROM and no game assets are included; you need your own US GoldenEye 007 ROM.**
+Each package contains the US, PAL and Japanese builds, runtime libraries, a README, license texts and the asset conversion tool. **No ROM or game assets are included.** All files are built by CI from this tag with a build-provenance attestation (see [Verifying the download](#verifying-the-download)).
 
-Platforms: **Windows x86-64** and **Linux x86-64 (including Steam Deck)**, plus an **experimental macOS Apple Silicon** download (not notarized; see [Getting started](#getting-started)). Region: **NTSC-U (US) only** — PAL and JP build and boot from source, but their release packages are not published yet. See [Known issues](#known-issues).
+## Getting started
 
-## What's new
+1. Unpack the download. On Windows, do not run the executable from inside the zip.
+2. Create a `data/` folder next to the executable and place your ROM in it, named for its region: `ge007.ntsc-final.z64` (US), `ge007.pal-final.z64` (PAL) or `ge007.jpn-final.z64` (Japanese). The [user guide](https://github.com/jkdansereau/goldeneye-pc-port/blob/v<version>/docs/user-guide.md#whats-a-rom) lists the expected SHA-1 hashes.
+3. Start the game. The first launch takes a few extra seconds while assets are converted from the ROM. **F10** (controller: **Select**) opens the options menu.
 
-### Frame rate
+**Steam Deck:** add the executable as a non-Steam game. The first run applies a 1280x800 fullscreen preset, and the options menu is fully controller-driven.
 
-- **Auto, 90, 120, 144, 165 and 240** join 30 and 60 in the F10 *Frame rate cap* row. Auto is the default on fresh installs; an existing `ge007.ini` keeps its value.
-- Above 60 the port draws extra frames between game ticks by blending the previous and current frame — the camera, the level and the sky, and each guard, door and object along its own motion. It only applies when the display is faster than 60 Hz; on a 60 Hz display nothing changes. It costs one game tick of extra latency, and the *Original N64* display mode keeps 60.
-- A fast camera turn, or a large change in what is on screen, falls back to a full frame instead of a blend.
-- The Steam Deck at 90 is good on most levels (see the known issues).
-
-### Controls
-
-- **Original control style as an N64 controller:** every press sends the real N64 button in levels, menus, the watch and the tank. Default layout: South = A, West = B, right trigger = Z, left trigger / RB = R, LB = L, right stick = C-buttons. Each button can be moved per player in `ge007.ini` (`Input.N64Pad.A = a`, ...), and `Input.N64StickFeel` picks the N64's linear stick range.
-- *Invert look* now works in every original control style and stays in sync with the watch's *Look up/down* (#145).
-
-### Content and mods
-
-- **HD texture packs** (D615 lineage): `Video.TexturePack` names a pack under `mods/<name>/textures/` (legacy `data/texpacks/<name>/`). Packs are opt-in and inert when unset; oversized pack images are downscaled to the GPU's maximum rather than dropped (D625).
-- **Drop-in mod ROMs** (experimental, mod-loader M1/C2): `--mod <name>` plays a prepared mod from `data/mods/<name>/`. `tools_pc/modprepare.py`, `modpatch.c` and the patch-table tools live under `tools_pc/`.
-- **DexDrive / GameFAQs `.n64` Controller-Pak dumps** can be imported as GoldenEye saves (D627).
-- **XBLA HD texture extraction** (experimental): the XBLA texture tooling and the `xbla` pack are in the tree; `Video.TexturePack = xbla` enables it. This is added content, not the N64 game — it stays experimental and off by default.
-
-### Settings and diagnostics
-
-- The old front-end **Velocity** pointer mode is removed; the retired ini keys are ignored quietly (D574).
-- The Linux/macOS **update check** no longer fails on a response over 64 KB (D575).
-- Every log line is also written to **`ge007.log`** next to the ini; the previous run is kept as `ge007.prev.log` (D576).
-- F10 slider labels no longer end in ".." at HUD scale 150 (D577).
-- The crosshair look (colour, size, style, alpha, health colour) is your preference and is no longer reset by the *Display mode* presets (D440).
-- The sound-effect and text-bank pointer guards check the real address range, so they work at any address base (D573, #108 with italoarruda).
-
-### macOS (Apple Silicon, experimental)
-
-- On arm64 macOS the N64 address window sits at a high host base (set automatically by CMake). The 64-bit address fixes this needed (textures, input, animation and multiplayer crashes) are in the shared code and have no effect at base 0 on Windows and Linux.
-- Build from source with Homebrew's GNU `gcc`; there is no download other than the experimental bundle. The x86_64 macOS code (Julio C. Rocha's #88) is in the tree but was never verified on Intel hardware.
-
-## Fixed
-
-- Geometry vanishing when you stand against a wall (#150).
-- With a wider *Field of view*, objects in fog (such as the windows on Surface) no longer flicker or vanish while you turn, and models keep their detail out to the normal distance.
-- The first launch opening on the wrong monitor (#151).
-- A crash during the end credits on Linux and macOS (#152).
-- A crash when a guard spawns wearing a hat (#153, #156).
-- The file-select crest drawing on a dark square (#146).
-- A Windows blue screen (0x119) when the game exits, seen on an NVIDIA GPU.
-- The Cradle catwalk shadow flicker, and stale pixels beside the widescreen picture on front-end screens.
-- Sound and text pointer checks that rejected valid pointers (#108, with italoarruda).
-- The Linux/macOS update check failing on a large response.
-- Importing an emulator save now confirms its backup was fully written before it replaces your save, and writes the converted save to a temporary file first, so a full disk can no longer leave you without a good copy.
-- If the audio device can't be reopened (a headset unplugged, for instance), the game keeps trying every two seconds instead of staying silent until restart.
-- F10 slider labels being cut off at HUD scale 150.
-
-## Changed
-
-- Windows: per-monitor DPI awareness, so fullscreen on a scaled 4K display is native resolution.
-- F10 dropdowns stay inside the settings box.
-- The crosshair look (colour, size, style) is no longer reset by the *Display mode* presets.
-- The old front-end *Velocity* pointer mode is removed.
-
-## Install and upgrade
-
-1. Unpack the download.
-2. Make a `data/` folder next to the executable and put your ROM in it as `ge007.ntsc-final.z64`.
-3. Start the game. The first start takes a few extra seconds while it prepares the game files from your ROM. **F10** (controller: **Select**) opens the options menu.
-
-The Windows bundle carries its runtime DLLs and the Linux bundle carries SDL2, so nothing needs to be installed first. The Linux bundle runs on glibc 2.31 or newer (Ubuntu 20.04+, Debian 11+, SteamOS). The macOS bundle carries SDL2 and the C++ runtime and needs an M1 or later Mac on macOS 14 or newer.
-
-**Steam Deck:** do the steps on the Deck, then add the executable as a non-Steam game. The options overlay opens with **Select** and is fully controller-driven.
-
-**macOS (experimental):** the app is not signed with a Developer ID or notarized, so Gatekeeper blocks a downloaded copy. After unpacking and before the first launch, run this once in Terminal, then start `./ge007.aarch64` from the folder:
+**macOS:** the build is not notarized, so Gatekeeper blocks it by default. Before the first launch, run the following once in Terminal, then start `./ge007.aarch64`:
 
 ```
 xattr -dr com.apple.quarantine goldeneye-pc-port-<version>-macos-arm64
 ```
 
-Or download it in Terminal, which skips that step:
+Alternatively, after the first launch is blocked, open **System Settings → Privacy & Security** and select **Open Anyway**.
 
-```
-curl -L https://github.com/jkdansereau/goldeneye-pc-port/releases/download/v<version>/goldeneye-pc-port-<version>-macos-arm64.tar.gz | tar xz
-```
+## What's new
 
-Without Terminal: after macOS blocks the first launch, open System Settings → Privacy & Security and click **Open Anyway** next to the `ge007.aarch64` message.
+### Frame rate
 
-The [user guide](https://github.com/jkdansereau/goldeneye-pc-port/blob/v<version>/docs/user-guide.md) covers controls, settings, emulator saves and troubleshooting.
+- Frame cap options: **Auto**, 30, 60, 90, 120, 144, 165 and 240. Auto is the default on new installs; existing `ge007.ini` files keep their value. Interpolation engages only on displays faster than 60 Hz and adds one game tick of latency. The *Original N64* preset keeps 60 fps.
+- Fixed at 120 Hz and above: the gun, Trevelyan and the watch blinking for one frame, and black notches in the top corners of a 16:9 image during fast turns.
+- Exclusive fullscreen with VSync on a fixed-refresh 120/144 Hz panel could drop to about 60 fps. The game now detects this and recovers within a few seconds. Variable-refresh (G-Sync/FreeSync) displays are not affected.
+- Starting in exclusive fullscreen no longer changes the monitor to the window size, and the shader compilation stutter on loading Surface 2 is removed.
+
+### Regions
+
+- Each download ships `ge007` (US), `ge007.pal` and `ge007.jpn`. The engine starts the build matching the inserted ROM. Misnamed, byte-swapped, truncated or wrong-region ROMs are rejected with a message naming the expected file.
+- PAL and Japanese builds have passed the build checks on Windows, Linux and macOS, but not the full playtest the US build receives. PAL runs at the console's 50 Hz simulation rate.
+
+### Mods and texture packs
+
+- **Drop-in import** of patches (`.xdelta`, `.vcdiff`, `.bps`, `.ips`), modded `.z64` files, archives and prepared mod folders. Existing files are never overwritten, and a rejected mod leaves the game unmodded.
+- **Gameplay-config mods** (`modconfig.txt`) adjust magazines, fire rates, ammo limits, damage, pickup amounts and weapon unlocks without modifying the ROM.
+- **Texture packs** load from `mods/<name>/textures/`. Oversized images are downscaled, invalid files are rejected, and the *Original N64* preset disables packs.
+- The community GoldenEye 007 HD pack can be converted with `tools_pc/texpack/gehd_build.py`. Palette-based textures are not matched yet. No pack content is included.
+- **Xbox 360 HD layer** (experimental, off by default, `ini` only): reads level, character and weapon data from your own copy of the Xbox 360 release.
+
+See the [modding guide](https://github.com/jkdansereau/goldeneye-pc-port/blob/v<version>/docs/modding.md) for details.
+
+### Options
+
+- New optional settings, all off by default and disabled by the *Original N64* preset: *Raise explosion limit*, *Sort see-through walls*, *No knockback (Bond)*, *No hitstun (Bond)*, *No damage sound*, *Endless death camera* and *Bodies stay*.
+- *Skip intro*, *Mod*, *All unlocked* and *Mission timer* are grouped with the gameplay settings. The mission timer now matches the mission report.
+- Crosshair color, size and opacity, widescreen FOV, camera speed-up and audio ducking are now available in the menu.
+
+### Controls
+
+- **Original control style:** the controller behaves as an N64 controller in levels, menus, the watch and the tank, with *Invert look* in every original style.
+- **Gyro aim:** sensitivity, deadzone and calibration are under **Options → Controller**, shown when a gyro-equipped controller is connected.
+
+### Saves and logs
+
+- DexDrive and Controller Pak `.n64` dumps can be imported as saves.
+- Emulator save import verifies the backup and writes to a temporary file first, so a full disk cannot corrupt the existing save.
+- All log output is written to `data/ge007.log`, with the previous session kept as `ge007.prev.log`.
+
+## Fixed
+
+- No audio on Linux with SDL's PulseAudio or ALSA drivers.
+- A false "hang" error and thread dump in the log while the game was running normally.
+- A crash when pressing F12 (screenshot) on the menus after leaving a level.
+- A rare hang at launch with a black window.
+- Audio not resuming after the output device was removed and reconnected.
+- Geometry disappearing when standing against a wall (#150), the first launch opening on the wrong monitor (#151), an end-credits crash on Linux and macOS (#152), a crash when a guard spawns wearing a hat (#153, #156), the file-select crest (#146), the Cradle catwalk shadow flicker, stale pixels beside the widescreen image on front-end screens, and a Windows stop error (0x119) on exit.
+- Spurious OpenGL errors in the macOS log.
+- Missing bounds checks when loading mod patches and texture pack files.
+
+## Changed
+
+- Windows: per-monitor DPI awareness, so fullscreen on a scaled 4K display uses native resolution.
+- Linux: built in the Steam Runtime "sniper" container, lowering the requirement from glibc 2.38 to 2.29. SDL2 is bundled; zlib and OpenGL come from the system.
+- Options menu layout fixes at large HUD scales. *Display mode* presets no longer reset the crosshair style.
+- The front-end *Velocity* pointer mode is removed. Retired `ini` keys are ignored.
 
 ## Known issues
 
-| Issue | Impact | Workaround |
-|---|---|---|
-| On the Steam Deck at 90 fps, firefights in the centre of Bunker 1 and 2 can drop several fps; Jungle can feel slightly less smooth | Performance, Deck only | Set the frame cap to 60 for those levels |
-| Cradle's turret explosions may draw wrongly | Cosmetic; reported, not yet investigated | None |
-| After alt-tabbing away, the picture can look hazy until it settles; fast repeated alt-tab is wonkier and takes longer | Cosmetic, Windows | It recovers on its own; alt-tab again or give it a couple of seconds |
-| macOS (Apple Silicon) is experimental, tested on one Mac, and not notarized | Platform | Run `xattr -dr com.apple.quarantine <folder>` before the first launch; reports welcome |
-| PAL and JP ROMs aren't supported in release packages | NTSC-U only | Use an NTSC-U ROM. Both regions convert, build and boot from source; packaging is still open |
-| Changing aspect ratio inside a level can briefly glitch the gun/hand model, rarely | Cosmetic, one-off | Change the ratio from the front-end PC Options, or accept it |
-| Saves from v0.4.0 and earlier can hold fake unlocks from `All unlocked` | Save data | Not repaired automatically. Since v0.5.0 the option never writes the save; keep a backup of `data/ge007.eep` from before you used it |
-| The first frame of a level takes a little longer while its textures upload | Brief FPS-counter dip | None needed |
-| Far objects almost fully in fog are now hidden as on the N64, except in widescreen where a faint distant building edge can still show (e.g. Surface's dish from the start area); 4:3 matches the N64 | Cosmetic | Higher Draw/LOD distance shows more |
+| Issue | Workaround |
+|---|---|
+| PAL and Japanese builds are experimental | Use a US ROM |
+| macOS is experimental, tested on one Mac, and not notarized | See [Getting started](#getting-started); reports welcome |
+| Steam Deck at 90 fps: frame drops in Bunker 1 and 2 firefights; Jungle slightly less smooth | Set the frame cap to 60 for those levels |
+| Windows: the image can look hazy briefly after alt-tabbing | Recovers on its own after a few seconds |
+| Windows: the game folder is in a path containing characters outside plain ASCII (an accented folder name, some non-Latin account names). The one-time first-launch asset conversion fails there, and the game closes at the title instead of reporting it | Unpack into a folder whose full path uses plain ASCII characters; a folder whose assets are already converted is unaffected |
+| A brief audio gap at the start of a level | Settles once the level is running |
+| Cradle's turret explosions may render incorrectly | Enable *Raise explosion limit* |
+| Above 60 fps, one or two non-interpolated frames during very fast turns or room changes | None needed |
+| Changing aspect ratio inside a level can briefly glitch the weapon model | Change it from the front-end options |
+| Saves from v0.4.0 and earlier may contain unlocks from *All unlocked* | Not repaired automatically; keep a backup of `data/ge007.eep` |
+| In widescreen, a faint distant building edge can show through fog | Cosmetic; 4:3 matches the N64 |
+| No Intel Mac or ARM Linux builds | On the roadmap |
 
-Faithful original-game quirks are not port bugs. The full list, with workarounds, is the
-[known-issues table](https://github.com/jkdansereau/goldeneye-pc-port/blob/main/docs/ROADMAP.md#known-issues).
+The full list is in the [known-issues table](https://github.com/jkdansereau/goldeneye-pc-port/blob/main/docs/ROADMAP.md#known-issues).
 
-## Fixes and changes, with finding labels
+## Testing
 
-- **Frame interpolation above 60 fps** (D578, rework of #137). 120 fps with VSync on G-Sync/VRR: black frames and OLED flicker fixed (D583). Steam Deck 90 Hz pacing (D583).
-- **#150 geometry disappearing when too close to a wall:** the near-plane clip now cuts at the camera plane (D579).
-- **Cradle catwalk shadow flicker:** a D579 regression, fixed (D584).
-- **Native-widescreen stale pixels** on front-end screens: the canvas sides are cleared (D579 follow-up).
-- **#151** the first launch opens on the primary monitor (D581).
-- **#152** Linux end-credits crash: a garbage text pointer is rejected (D582).
-- **#153** hat-spawn crash: the object record type was read from the wrong byte on a little-endian machine (D580).
-- **#146** the file-select emblem is decoded through the correct IA4 path (D644).
-- **#145 / #149** original-style N64 pad mapping and look-axis sign (D643, D645).
-- **#144** optional mission timer (D606).
-- **#108** SFX / text-bank pointer guards (D573).
-- Velocity removal, update-check fix, `ge007.log`, HUD-150 sliders, preset scope (D574-D577, D440).
-- **HD texture packs:** pack loading, mip policy and the GL-max downscale (D615-D625); N64 LOD model parity (D954-D965).
-- **Mod loader M1/C2:** cart-region extension, audio-band redirection, texture-cap and PERMANENT-bank growth (D409, D412, D573, D957).
-- **macOS arm64:** one address-model header, the 64-bit pointer fixes and a display-locked tick (D586, D591, D594, D595, D599-D604, D607-D613).
+The packages on this page were tested before publishing, each unpacked into a
+fresh folder with only the ROM added.
 
-## Verification
+| Platform | Results |
+|---|---|
+| Windows 10 | Build checks for all three regions (version stamp, no network code, options self-test, wrong-region rejection, soak). All 20 missions started through the menus with real keyboard and mouse input: 20/20 reached and exited cleanly. Stress runs (new-player session, random input, screenshots across level transitions) without crashes. |
+| Linux (2011 laptop, Fedora, Intel HD 3000) | Clean first launch and asset conversion for each region, with audio. Build checks 15/15. All 20 missions through the menus: 20/20. Stress runs without crashes. |
+| macOS (Apple Silicon M3) | All three region builds present. Build checks 15/15. |
+| Steam Deck | All 21 level loads (20 missions plus the credits) without crashes, and a clean exit. |
 
-The three-platform reference-frame gate (Windows, Linux, Steam Deck, 21 levels)
-runs on every release branch; see `tools_pc/verify.sh` and the golden captures
-under `tools_pc/golden/`. Frame-rate paths were additionally checked by playing
-on Windows at 120 Hz and on the Steam Deck at 90 fps; the macOS build with a
-21-level sweep and live sessions.
+The Linux package is built in the Steam Runtime "sniper" container and
+requires nothing newer than glibc 2.29. Image comparison against reference
+frames on the Steam Deck showed run-to-run variation on three levels; new Deck
+reference frames are planned.
 
-## Tested on
+## Credits
 
-Each download was tested from a fresh folder with only the ROM: a first launch, then all 21 solo levels, on Windows (120 fps), the Steam Deck (Desktop and Game Mode, 90 fps), macOS on Apple Silicon, and a Linux laptop with Intel HD 3000 graphics (60 fps).
+f1zz1ec0ke (#137 frame interpolation, and consultation throughout), danturn (#95 macOS, #96, #97), Julio C. Rocha (#88 macOS groundwork), italoarruda (#106–#109), dolent (#120–#123), JosephAHK (#133), MST246 (#125), Dab (the Perfect Dark mod several port-layer routines follow), and everyone who filed an issue.
 
-## Thanks
+## Verifying the download
 
-f1zz1ec0ke (#137, the frame-interpolation design this release reworks), danturn (#95, macOS), Julio C. Rocha (#88, the first macOS groundwork), italoarruda (#108), dolent (#120-#123, already in v0.5.0), plus reporter credits on the issue numbers named above.
-
-## Verify the download
+Each archive has a `.sha256` file:
 
 ```
 sha256sum -c goldeneye-pc-port-<version>-win64.zip.sha256
 sha256sum -c goldeneye-pc-port-<version>-linux-x86_64.tar.gz.sha256
 shasum -a 256 -c goldeneye-pc-port-<version>-macos-arm64.tar.gz.sha256   # macOS
-gh attestation verify <file> --repo jkdansereau/goldeneye-pc-port         # build provenance
 ```
 
----
+To verify which workflow and commit produced a file:
 
-Built on the [GoldenEye 007 decompilation](https://github.com/n64decomp/007) and modelled on the [Perfect Dark PC port](https://github.com/fgsfdsfgs/perfect_dark). A non-commercial fan project, not affiliated with any rights holder. Developed with AI coding agents directed by one maintainer; see [About the project](https://github.com/jkdansereau/goldeneye-pc-port/blob/v<version>/docs/about.md#how-it-was-made).
+```
+gh attestation verify goldeneye-pc-port-<version>-win64.zip --repo jkdansereau/goldeneye-pc-port
+```
+
+## License
+
+The port's original code is MIT-licensed; the inherited decompilation is covered by [`NOTICE`](https://github.com/jkdansereau/goldeneye-pc-port/blob/v<version>/NOTICE). Third-party licenses are included in each download under `licenses/`. The downloads contain no ROM or game assets.
+
+GoldenEye 007 and its characters belong to Nintendo, Rare, MGM, Danjaq, EON Productions and other rights holders in GoldenEye and James Bond. This is a non-commercial fan project, not affiliated with any of them. It was developed with AI coding agents under a single maintainer; see [About the project](https://github.com/jkdansereau/goldeneye-pc-port/blob/v<version>/docs/about.md#how-it-was-made).

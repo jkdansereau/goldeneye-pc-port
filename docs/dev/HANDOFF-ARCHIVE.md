@@ -6754,7 +6754,7 @@ tick marker after the stage entry's `lvlSetMpTime` clobber), and **the
 
 Working line: `release/v0.7.0` re-issued **`81a6f061` → `8ab621b0` → `1a6bb520`**, each time built in two
 independent scratch clones that produced the same tip sha and the same tree, base `5b86a9bb` (published
-`v0.6.0`) untouched, patch-ids identical, census = canonical identity + Julio C. Rocha (`dev@rocha.red`).
+`v0.6.0`) untouched, patch-ids identical, census = canonical identity + Julio C. Rocha (`<contributor email>`).
 Every push was a fast-forward to Forgejo (`main`, `release/v0.7.0`); no ref rewrite, no GitHub write, `origin`'s
 push URL still disabled. Superseded issued tips tagged locally (`backup/release-v0.7.0-issued-28a0c06a`,
 `…-issued-cbb0017d`).

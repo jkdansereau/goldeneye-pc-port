@@ -52,9 +52,11 @@ concurrency:
 #                   runtime-only), so CI builds but never runs the port.
 #
 #   release       — tags only (v*). Downloads the Windows + Linux bundles and
-#                   attaches both to a DRAFT pre-release for that tag. Draft, so
-#                   a human does the ROM smoke-test on each platform and hits
-#                   Publish. This is the only job granted contents: write.
+#                   attaches them to a DRAFT release for that tag: a plain
+#                   vX.Y.Z tag is a full release, a suffixed tag (v0.8.0-rc1)
+#                   is a pre-release. Draft either way, so a human does the ROM
+#                   smoke-test on each platform and hits Publish. This is the
+#                   only job granted contents: write.
 
 jobs:
   # Did this change touch anything outside docs / licenses? No workflow-level
@@ -201,7 +203,10 @@ jobs:
       CCACHE_MAXSIZE: 500M
       SDL2_VERSION: 2.30.0
       SDL2_SHA256: 36e2e41557e0fa4a1519315c0f5958a87ccb27e25c51776beb6f1239526447b0
-      GET_PIP_SHA256: 95c0ae79ccf9ac1e47e4187f49081d6ae1f45997afd4549e14f37337cbcfd766
+      # pip bootstrap: a VERSIONED zipapp (immutable), not get-pip.py, which is
+      # rewritten upstream and broke the pinned checksum (found 2026-11-26).
+      PIP_ZIPAPP_VERSION: "24.0"
+      PIP_ZIPAPP_SHA256: 1af141650f2b1e71bf9d856db74324042b4bfe3a36c37f8c2b3e2d8d6b3da411
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -212,9 +217,9 @@ jobs:
           echo "CCACHE_DIR=$GITHUB_WORKSPACE/.ccache" >> "$GITHUB_ENV"
           apt-get update
           apt-get install -y patchelf
-          curl -fsSL -o /tmp/get-pip.py https://bootstrap.pypa.io/pip/3.9/get-pip.py
-          echo "$GET_PIP_SHA256  /tmp/get-pip.py" | sha256sum -c
-          python3 /tmp/get-pip.py --quiet
+          curl -fsSL -o /tmp/pip.pyz "https://bootstrap.pypa.io/pip/zipapp/pip-$PIP_ZIPAPP_VERSION.pyz"
+          echo "$PIP_ZIPAPP_SHA256  /tmp/pip.pyz" | sha256sum -c
+          python3 /tmp/pip.pyz install --quiet --root-user-action=ignore "pip==$PIP_ZIPAPP_VERSION"
 
       - name: Build SDL2 ${{ env.SDL2_VERSION }} from source
         run: |
@@ -286,6 +291,26 @@ jobs:
         run: |
           ls -la build-linux/ge007* || true
           file build-linux/ge007* || true
+
+      # D1225 artifact guard, run on the binaries this job publishes: a PT_TLS
+      # segment over 16 KiB silently kills SDL's audio thread (64 KiB stack),
+      # which is how v0.7.0 nearly shipped with no sound on PulseAudio/ALSA.
+      # The same check lives in tools_pc/artifact_gates.sh identity tier; CI
+      # cannot run that whole gate (its tiers run the game, which needs a ROM),
+      # so the static half is enforced here and the runtime half locally.
+      # The GLIBC_* line is the evidence behind the "glibc 2.29 or newer" claim.
+      - name: Artifact guard (thread-local size, D1225)
+        run: |
+          # All three published region exes, named explicitly so a missing
+          # one fails instead of the loop matching nothing and passing.
+          for e in build-linux/ge007.x86_64 build-linux-pal/ge007.pal.x86_64 build-linux-jpn/ge007.jpn.x86_64; do
+            [ -f "$e" ] || { echo "$e: missing — the release tarball expects it"; exit 1; }
+            tls=$(readelf -lW "$e" | awk '$1=="TLS"{print $6}' | head -1)
+            if [ -n "$tls" ] && [ $((tls)) -gt 16384 ]; then
+              echo "$e: PT_TLS memsz $((tls)) B > 16 KiB — SDL audio would fail to start (D1225)"; exit 1
+            fi
+            echo "$e: PT_TLS $((tls)) B ok; max GLIBC required: $(readelf -V "$e" 2>/dev/null | grep -oE 'GLIBC_[0-9.]+' | sort -uV | tail -1)"
+          done
 
       # Package the Linux bundle on every run so the release path stays
       # exercised. SDL2 is bundled (patchelf sets the exe's rpath to $ORIGIN)
@@ -359,15 +384,41 @@ jobs:
           "$RUNNER_TEMP/venv/bin/python" -m PyInstaller --onefile --noconfirm --clean             --name ge007-convert             --distpath tools_pc/dist/prepare-assets             --workpath build-pyinst --specpath build-pyinst             tools_pc/dist/prepare-assets/prepare-assets.py
           ls -la tools_pc/dist/prepare-assets/ge007-convert
 
-      - name: Configure (ntsc-final)
+      - name: Resolve Homebrew GCC
         run: |
           GCC="$(ls "$(brew --prefix)"/bin/gcc-[0-9]* | sort -t- -k2 -n | tail -1)"
           GXX="$(ls "$(brew --prefix)"/bin/g++-[0-9]* | sort -t- -k2 -n | tail -1)"
+          echo "GCC=$GCC" >> "$GITHUB_ENV"
+          echo "GXX=$GXX" >> "$GITHUB_ENV"
           echo "using $GCC / $GXX"
-          cmake -S . -B build-mac -DROMID=ntsc-final -DCMAKE_BUILD_TYPE=RelWithDebInfo             -DCMAKE_C_COMPILER="$GCC" -DCMAKE_CXX_COMPILER="$GXX"
+
+      - name: Configure (ntsc-final)
+        run: cmake -S . -B build-mac -DROMID=ntsc-final -DCMAKE_BUILD_TYPE=RelWithDebInfo             -DCMAKE_C_COMPILER="$GCC" -DCMAKE_CXX_COMPILER="$GXX"
 
       - name: Build (ntsc-final)
         run: cmake --build build-mac -j"$(sysctl -n hw.ncpu)"
+
+      # Region coverage, same three regions the Windows and Linux jobs build and
+      # the same sibling build dirs the local mac recipe uses (build-mac-pal /
+      # build-mac-jpn): package-macos.sh picks PAL/JP up from those dirs, and a
+      # bundle that ships only ge007.aarch64 contradicts both its own README
+      # ("next to the PAL and Japanese builds") and the release notes. Tag-only
+      # so an ordinary push build keeps its single-region cost.
+      - name: Configure (pal-final)
+        if: github.ref_type == 'tag'
+        run: cmake -S . -B build-mac-pal -DROMID=pal-final -DCMAKE_BUILD_TYPE=RelWithDebInfo             -DCMAKE_C_COMPILER="$GCC" -DCMAKE_CXX_COMPILER="$GXX"
+
+      - name: Build (pal-final)
+        if: github.ref_type == 'tag'
+        run: cmake --build build-mac-pal -j"$(sysctl -n hw.ncpu)"
+
+      - name: Configure (jpn-final)
+        if: github.ref_type == 'tag'
+        run: cmake -S . -B build-mac-jpn -DROMID=jpn-final -DCMAKE_BUILD_TYPE=RelWithDebInfo             -DCMAKE_C_COMPILER="$GCC" -DCMAKE_CXX_COMPILER="$GXX"
+
+      - name: Build (jpn-final)
+        if: github.ref_type == 'tag'
+        run: cmake --build build-mac-jpn -j"$(sysctl -n hw.ncpu)"
 
       - name: ccache stats
         run: ccache -s
@@ -386,6 +437,18 @@ jobs:
             V="0.0.0-ci.${GITHUB_SHA::7}"
           fi
           bash scripts/package-macos.sh build-mac dist "$V"
+
+      # Fail closed if the published macOS asset is not the three-region bundle
+      # the release notes and the bundle's own README promise.
+      - name: Verify bundle regions (tag builds)
+        if: github.ref_type == 'tag'
+        run: |
+          tarball=$(ls dist/*macos-arm64.tar.gz)
+          n=$(tar tzf "$tarball" | grep -Ec '/ge007(\.(pal|jpn))?\.aarch64$')
+          if [ "$n" != 3 ]; then
+            echo "$tarball ships $n region executables, expected 3 (ntsc + pal + jpn)"; exit 1
+          fi
+          tar tzf "$tarball" | grep -E '/(ge007(\.(pal|jpn))?\.aarch64|licenses/.*|README\.md)$'
 
       - name: Upload bundle
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -627,11 +690,21 @@ jobs:
             dist/*.tar.gz
             dist/*.tar.gz.sha256
 
-      - name: Create or update draft pre-release
+      - name: Create or update draft release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="${GITHUB_REF_NAME}"
+          # A plain vMAJOR.MINOR.PATCH is a full release; a suffixed tag
+          # (-rc1, -beta2, ...) stays a pre-release. Draft either way -- the
+          # maintainer publishes.
+          # Anchored regex, not a case glob: in a glob `*` also matches
+          # "-rc1", which made every suffixed tag a full release.
+          if [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            PRERELEASE=false
+          else
+            PRERELEASE=true
+          fi
           ASSETS=(dist/*.zip dist/*.zip.sha256 dist/*.tar.gz dist/*.tar.gz.sha256)
           NOTES="$(mktemp)"
           # Asset names are built from the tag with the leading v stripped
@@ -644,10 +717,17 @@ jobs:
             gh release upload "$TAG" "${ASSETS[@]}" --clobber
             # Re-stamp the notes body too: it is only set at creation, and
             # release-notes.md may have moved since the draft was first cut.
-            gh release edit "$TAG" --notes-file "$NOTES"
+            gh release edit "$TAG" --notes-file "$NOTES" --prerelease="$PRERELEASE"
           else
-            gh release create "$TAG" "${ASSETS[@]}" \
-              --draft --prerelease \
-              --title "GoldenEye 007 PC Port $TAG" \
-              --notes-file "$NOTES"
+            if [ "$PRERELEASE" = true ]; then
+              gh release create "$TAG" "${ASSETS[@]}" \
+                --draft --prerelease \
+                --title "GoldenEye 007 PC Port $TAG" \
+                --notes-file "$NOTES"
+            else
+              gh release create "$TAG" "${ASSETS[@]}" \
+                --draft \
+                --title "GoldenEye 007 PC Port $TAG" \
+                --notes-file "$NOTES"
+            fi
           fi
