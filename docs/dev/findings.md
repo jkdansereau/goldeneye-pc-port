@@ -1136,6 +1136,7 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D1225 | Linux: no sound on SDL's pulseaudio/alsa drivers -- a 64 KiB `_Thread_local` copy buffer (D1046 moddrop) pushed PT_TLS past SDL2's 64 KiB audio-thread stack, so the audio thread never started; buffer now heap; artifact_gates identity tier fails PT_TLS > 16 KiB | FIXED 2026-11-26 (port + tools) |
 | D1226 | Kernel heartbeat fired a false "no frame rendered for 18446744073709551 ms" hang dump: the render thread could stamp g_lastFrameUs after the check sampled now and the unsigned gap wrapped; stamps now snapshotted, future stamp = 0 elapsed | FIXED 2026-11-26 (port) |
 | D1227 | Player-realistic menu-driven level sweep (tools_pc/playerdrive): every solo mission reached through the menus with real OS input on Windows/macOS/Linux X11, STAGE log line as evidence; plus CI's pinned get-pip.py checksum had drifted (the tag build would fail), now a versioned pip zipapp | DONE 2026-11-26 (tools + CI) |
+| D1228 | Release classification: the v0.7.0 notes say it is the first release not marked pre-release, but CI's release job passed `--prerelease` for **every** tag, so the GitHub Release would still have carried the pre-release badge and never become "latest" | FIXED 2026-11-26 (`.github/workflows/ci.yml` only; tag grammar decides, still always draft) |
 Phase 2 replaced the Phase-1 demo loop with the real `mainproc()` on real OS
 threads, compiled GE's real `src/sched.c`, and brought in PD's fast3d software
 RSP (`port/fast3d/`). The boot path now runs: ROM map → DRAM reserve → video
@@ -30753,3 +30754,26 @@ actually drawn, including the game's own per-frame timing (`g_ClockTimer` class)
 **Environment traps:** the `<pc2>` screensaver (`Ribbons.scr`) eats SendInput (every focus restore fails): the job kills any `*.scr` first. The X220 needs a logged-in X11 desktop (GDM auto-login, `WaylandEnable=false`), `DISPLAY=:0`, `XAUTHORITY=/run/user/<uid>/gdm/Xauthority`. macOS needs Accessibility for `sshd-keygen-wrapper`.
 
 **CI (found while building the Linux bundle in the pinned sniper container locally).** `ci.yml` pinned `GET_PIP_SHA256` for `bootstrap.pypa.io/pip/3.9/get-pip.py`, a file upstream rewrites: today it hashes `93ac4b81...`, not the pinned `95c0ae79...`, so the tag-triggered Linux release job would have failed at its first step. Now it bootstraps from the immutable versioned zipapp `pip/zipapp/pip-24.0.pyz` (sha256 `1af14165...a411`), verified inside the same sniper image (`pip 24.0 ... python 3.9`). The locally built sniper bundle (`30923e77`, GLIBC_2.29, PT_TLS 0x830) runs on Fedora 37: first-launch convert, pulseaudio audio, clean quit.
+
+## D1228: release classification -- CI marked **every** tag as a draft *pre-release*, so a stable v0.7.0 could never become the repository's "latest release" -- FIXED 2026-11-26 (.github/workflows/ci.yml)
+
+**Found while** drafting the v0.7.0 notes and checking what the tag would actually produce. `gh release list` (2026-11-26) is the ground truth for the published line:
+
+| Tag | GitHub state |
+|---|---|
+| v0.6.0 | **Draft**, never published (built 2026-10-14) |
+| v0.5.0 | **Latest** |
+| v0.4.0, v0.3.0, v0.2.2 | published, normal |
+| v0.2.1, v0.2.0, v0.1.0 | **Pre-release** |
+
+So `releases/latest` -- the link the README download button uses, and the endpoint `Game.CheckUpdates` queries (`port/src/updatecheck.c`, which ignores pre-releases by design) -- currently resolves to **v0.5.0**, two releases behind the work.
+
+**Cause.** The `release` job's create step passed `--draft --prerelease` unconditionally (the v0.1.0-era alpha intent), so a stable `v0.7.0` tag would have been created as a pre-release and, when published, would not have been reported by `releases/latest` either. The same tag would then silently never prompt players on v0.5.0/v0.6.0-build installs.
+
+**Fix (CI only, no port code).** Tag grammar decides the class: a plain `vMAJOR.MINOR.PATCH` is created `--draft` with `--prerelease=false`; any suffixed tag (`v0.8.0-rc1`, `-beta2`) stays a pre-release. A re-run against an existing tag now re-stamps the class too (`gh release edit ... --prerelease="$PRERELEASE"`), because the earlier step left it whatever creation set. Still always **draft**: publishing stays a maintainer act (ROADMAP §7, the cut window).
+
+**Verified:** the workflow parses as YAML (six jobs intact), the step body passes `bash -n`. The effect itself is only observable on the real tag run, which is part of the cut window -- **owed at cut:** after CI creates the `v0.7.0` draft, check `gh release view v0.7.0` shows Draft and not Pre-release before publishing, and confirm `gh release view --repo ... $(gh api repos/.../releases/latest --jq .tag_name)` reports `v0.7.0` afterwards.
+
+**Decision owed (maintainer, at the cut window):** the v0.6.0 **Draft** release -- publish it as a superseded point release, or discard it. v0.7.0's notes state plainly that v0.7.0 contains everything from v0.6.0 and that v0.6.0 was never published, so discarding loses nothing a player needs. Do not leave it as a draft forever: the ROADMAP's "no v0.6.0 release is published" ruling was about not publishing it *in the v0.7.0 window*, not about keeping a dangling draft.
+
+**Generalisable:** any tracker that reads GitHub's `releases/latest` (the update check, the README download link, a "latest" badge) is reading **published, non-pre-release** releases only. A release pipeline that marks stable tags as pre-releases makes its own update notifier blind to its newest build.

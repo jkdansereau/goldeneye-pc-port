@@ -722,6 +722,7 @@ D1224,FIXED,"macOS parity pass: packager now ships all 3 region exes; legacy GL 
 D1225,FIXED,"Linux: no sound on SDL's pulseaudio/alsa drivers -- a 64 KiB _Thread_local copy buffer (D1046 moddrop) pushed PT_TLS past SDL2's 64 KiB audio-thread stack, so…",FIXED 2026-11-26 (port + tools)
 D1226,FIXED,"Kernel heartbeat fired a false ""no frame rendered for 18446744073709551 ms"" hang dump:",FIXED 2026-11-26 (port)
 D1227,?,Player-realistic menu-driven level sweep (tools_pc/playerdrive):,DONE 2026-11-26 (tools + CI)
+D1228,FIXED,Release classification:,"FIXED 2026-11-26 (.github/workflows/ci.yml only; tag grammar decides, still always draft)"
 D607,OPEN,Address model unified into one header:,DONE 2026-10-07 (macos branch; Windows identity gate:
 D608,FIXED,D34 ANIM_DATA_x re-basing guard in assets/animationtable_data.h was __x86_64__-only:,"FIXED 2026-10-07 (macos branch; mechanical guard widening, arm64 link clean)"
 D609,FIXED,macOS arm64 SIGKILL at exec:,"FIXED 2026-10-07 (macos branch; probe-confirmed; arm64 keeps the 4 GiB pagezero, floor 11.0)"

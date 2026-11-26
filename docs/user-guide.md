@@ -119,6 +119,21 @@ again) closes. With a keyboard, use `F10`, the arrow keys, Enter and Backspace.
   its original rate), at the cost of one tick of latency. It has no effect on
   a 60 Hz display, and the *Original N64* preset keeps 60. See
   [framerate and pacing](framerate-and-pacing.md).
+- **Every region in every download:** each package carries the US, PAL and
+  Japanese builds, and the game starts the one matching the ROM in `data/`. The
+  US version is the supported one; **PAL and Japanese are included and
+  experimental** (they pass the release gates, but not the by-eye playtest the
+  US build gets). PAL runs the game at the console's 50 Hz simulation rate.
+- **Mods and texture packs (experimental):** a mod patch, a mod ROM or a
+  prepared mod folder can be dropped onto the running game or onto the
+  executable; `Video.TexturePack` selects a folder of replacement textures; a
+  `modconfig.txt` mod can retune weapons and ammo with no ROM bytes. See the
+  README's [Modding](../README.md#modding) section.
+- **Gyro aim:** a controller with a motion sensor (DualSense, Switch Pro, the
+  Steam Deck's own gyro) can turn the view. Off by default; *Gyro aim* offers
+  *Always*, *While aiming* and *Toggle* (with a chosen toggle button), plus
+  sensitivity, deadzone, invert and *Calibrate gyro (hold still 2 s)*. These
+  rows appear only while a seated pad reports a gyro.
 - **macOS (Apple Silicon), experimental:** a `macos-arm64` download, not
   notarized (one Terminal command to unblock it, see [macOS](#macos-apple-silicon-experimental)),
   or build from source. I'd like test reports.
@@ -142,8 +157,10 @@ again) closes. With a keyboard, use `F10`, the arrow keys, Enter and Backspace.
   each page has a *Reset to defaults* row.
 - **Faithful N64 progression by default.** Opt-in extras: *Skip intro* and
   *All unlocked* (every level, 007 mode and the full cheat menu, without
-  touching your save), and *Check for updates* (off
+  touching your save), an on-screen *Mission timer*, and *Check for updates* (off
   by default; one request to GitHub per launch when on, see [Security](security.md)).
+  A group of opt-in rows fixes limits and artefacts of the original game itself
+  (see [Settings and files](#settings-and-files)).
 - **Saves in a plain file** next to the game, so backing up is a file copy;
   1964 and Project64 saves load directly ([details](#using-an-emulator-save)).
 
@@ -164,11 +181,14 @@ never writes to `%APPDATA%`, the registry or any system location.
 
 | File | What it is |
 |---|---|
-| `data/ge007.ntsc-final.z64` | Your ROM (you put it there). |
+| `data/ge007.<region>-final.z64` | Your ROM (you put it there): `ntsc`, `pal` or `jpn`. |
 | `data/ge007.eep` | Your game progress (the N64 save). |
 | `data/ge007.ini` | Settings, written on first start. |
 | `data/pcmodels-<region>/`, `data/pccg-<region>/` | Asset files generated from your ROM on first start. Safe to delete: they are made again on the next start. |
 | `data/ge007.shaders` | A list of the graphics shaders the game used, compiled at startup to avoid stutter. Safe to delete. |
+| `data/ge007.log`, `data/ge007.prev.log` | This run's log and the previous one. Attach the tail to a bug report. |
+| `data/mods/<name>/`, `mods/<name>/` | Only if you use mods or texture packs; a mod you drop in is imported here. |
+| `tools/eep_convert.py` | Ships in the download folder: converts a port save back to emulator form. |
 | `ge007.crash.log` | Written in the folder you launched from if the game crashes. |
 
 **Removing ROM-derived content:** the only files on your machine that come
@@ -206,26 +226,35 @@ closed: it is rewritten on a clean exit, and comments are dropped.
 
 **Opt-in changes to the original game** live under `[Game]` and are **off by
 default** (the *Original N64* preset turns every one of them off). The options
-overlay (F10) shows them as rows; the ini is the same setting, and some of them
-have no row at all:
+overlay (F10) shows them as rows in the **GAME** section; the ini is the same
+setting, and some opt-in keys have no row at all:
 
 ```ini
 [Game]
-NoKnockback = 0
+NoDamageSound = 0
 NoBondKnockback = 0
 NoBondHitstun = 0
+BodiesStay = 0
+EndlessDeathCam = 0
 CutContent = 0
 QoLExplosionLimit = 0
 QoLXluSort = 0
 ```
 
-The `QoL*` keys fix limits and artefacts of the original game itself (1964 and
-real hardware show them too). `QoLExplosionLimit = 1` raises the game's
-6-explosion limit: in a heavy firefight your own bullet impacts fill it and the
-game silently skips turret and grenade explosions. It applies from the next
-level you load. `QoLXluSort = 1` draws see-through railings, grates and panes
-far to near, so a farther one no longer shows on top of a nearer one (Cradle's
-catwalks show it most).
+| Row (F10) | What it does |
+|---|---|
+| No damage sound | Mutes Bond's hit sound effect (guards still cry out). |
+| No knockback (Bond) / No hitstun (Bond) | Match 007 Plus's *Damage Knockback* / *Damage Hitstun* off. |
+| Bodies stay | Dead bodies remain in the level. |
+| Endless death camera | Loops the death replay like 007 Plus. |
+| MP cut content | Adds the two cut multiplayer maps the cartridge already has setups for (Statue Park and Cradle), the extended multiplayer roster, and a paged stage select. The other six cut maps are not in the build. |
+| Raise explosion limit | The original game has a pool of 6 simultaneous explosions; in a heavy firefight your own bullet impacts fill it and the game silently skips turret and grenade explosions. This raises it. Applies from the next level you load. |
+| Sort see-through walls | Draws railings, grates and panes far to near, so a farther one no longer shows on top of a nearer one (Cradle's catwalks show it most). |
+
+The `QoL*` rows fix limits and artefacts of the original game itself (1964 and
+real hardware show them too). The enemy knockback / flinching rows
+(`Game.NoKnockback`, `Game.NoHitstun`) are hidden from the menu; their ini keys
+still work, and a row appears only while its key is on.
 
 
 **Experimental, ini-only (no overlay row):** the XBLA HD layer
@@ -236,19 +265,31 @@ needs your own copy of the HD release, and is a different route from `Video.Text
 (which selects a mod / texture pack). See the README's "The XBLA HD layer" section.
 
 **Launch options:** `-fresh` wipes the save and settings before starting (a
-clean-slate run). `--version` prints the build id.
+clean-slate run). `--version` prints the build id. `--mod <name>` starts with
+the prepared mod `data/mods/<name>/` instead of the vanilla game. The developer
+argument `-level_NN` boots straight into a level; it is known to leave later
+menus and attract demos with too little texture memory (D1220), so don't use it
+for play.
 
 ## What's a ROM?
 
 A ROM is a copy of the game cartridge's data, made with a cartridge dumper
 from a cartridge you own. This project can't provide or link one. The port
-needs the big-endian `.z64` format, and supports the US version today:
+needs the big-endian `.z64` format, and every download carries a build for each
+of the three regions:
 
 | Region | ROM filename (in `data/`) | SHA-1 | Supported |
 |--------|---------------------------|-------|-----------|
 | NTSC-U (US) | `ge007.ntsc-final.z64` | `abe01e4aeb033b6c0836819f549c791b26cfde83` | yes |
-| PAL (EU)    | `ge007.pal-final.z64`  | `167c3c433dec1f1eb921736f7d53fac8cb45ee31` | not yet ([#85](https://github.com/jkdansereau/goldeneye-pc-port/issues/85)) |
-| NTSC-J (JP) | `ge007.jpn-final.z64`  | `2a5dade32f7fad6c73c659d2026994632c1b3174` | not yet ([#85](https://github.com/jkdansereau/goldeneye-pc-port/issues/85)) |
+| PAL (EU)    | `ge007.pal-final.z64`  | `167c3c433dec1f1eb921736f7d53fac8cb45ee31` | yes, experimental |
+| NTSC-J (JP) | `ge007.jpn-final.z64`  | `2a5dade32f7fad6c73c659d2026994632c1b3174` | yes, experimental |
+
+Every v0.7.0 download carries a build for all three regions and starts the one
+that matches the ROM in `data/` — a US build handed a PAL cart hands off to the
+PAL build in the same folder. "Experimental" means the region gates pass (asset
+conversion, boot, options selftests, per-level crash sweeps, golden frames) but
+the region has not had the by-eye campaign pass the US version has. PAL
+simulates at the console's 50 Hz rate.
 
 To check which file you have, compute its SHA-1: on Windows,
 `certutil -hashfile ge007.ntsc-final.z64 SHA1`; on Linux,
@@ -258,7 +299,8 @@ To check which file you have, compute its SHA-1: on Windows,
 
 **Download:** `goldeneye-pc-port-<version>-macos-arm64.tar.gz` from the release
 page, for Apple Silicon (M1 or later), macOS 14 or newer. It bundles SDL2 and the
-C++ runtime, so Homebrew is not needed. The build is experimental and **not
+C++ runtime, so Homebrew is not needed, and it carries all three region builds
+(`ge007.aarch64`, `ge007.pal.aarch64`, `ge007.jpn.aarch64`). The build is experimental and **not
 signed with an Apple Developer ID or notarized**, so Gatekeeper blocks it when
 it comes from a download. Unpack it, then run this once in Terminal before the
 first launch:
@@ -323,14 +365,18 @@ want to keep your progress.
 
 ## Troubleshooting
 
-- **The game says the ROM is missing or wrong:** check it is in `data/`, named
-  `ge007.ntsc-final.z64`, in `.z64` byte order, and that its SHA-1 matches the
-  US row in [What's a ROM?](#whats-a-rom). PAL and JP ROMs are not supported
-  yet.
+- **The game says the ROM is missing or wrong:** a message box names the file
+  it expects. Check the ROM is in `data/`, named for its region as in
+  [What's a ROM?](#whats-a-rom), in `.z64` byte order, and that its SHA-1
+  matches.
 - **Windows shows a SmartScreen warning:** the exe is not code-signed. Click
   **More info**, then **Run anyway**.
 - **Black screen or no window:** update your graphics driver; the port needs
   OpenGL 3.0.
+- **No sound on Linux:** tell us your distro and audio driver. The port opens
+  its audio device through SDL2 and logs which driver it chose in
+  `data/ge007.log`; `SDL_AUDIODRIVER=pulseaudio` / `alsa` / `pipewire` picks one
+  for a run.
 - **Wrong resolution on the Steam Deck:** F10 → *Video → Resolution*.
 - **Where are my saves?** `data/ge007.eep`. Copy it somewhere safe while the
   game is not running to back it up.

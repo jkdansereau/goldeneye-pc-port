@@ -16,12 +16,14 @@ in the same family as the [Perfect Dark PC port](https://github.com/fgsfdsfgs/pe
 It is not an emulator: the game is compiled for your PC and runs from your own
 ROM, with native widescreen, 120 fps and beyond (up to 240 on fast displays),
 mouse and keyboard or a modern controller, split-screen for up to 4 players,
-and an in-game options menu.
+an in-game options menu, and drop-in mod and texture-pack support.
 
 ### [Download the latest release](https://github.com/jkdansereau/goldeneye-pc-port/releases/latest)
 
 **This repository and its downloads contain no ROM data and none of the
-original game assets. You need your own GoldenEye 007 ROM (US version) to play.**
+original game assets. You need your own GoldenEye 007 ROM to play: the US
+(NTSC-U) version is the supported one, and every v0.7.0 download also carries
+the PAL and Japanese builds (included, experimental).**
 
 <p align="center">
   <img src="docs/media/goldeneye-gh-preview.gif" width="64%"
@@ -53,19 +55,25 @@ original game assets. You need your own GoldenEye 007 ROM (US version) to play.*
 - **Linux and Steam Deck:** 64-bit x86 Linux with glibc 2.31 or newer (Ubuntu
   20.04+, Debian 11+, Fedora 32+, SteamOS). SDL2 is bundled.
 - **macOS (experimental):** an Apple Silicon Mac (M1 or later) on macOS 14 or
-  newer.
+  newer. Intel Macs and ARM Linux are not built.
 - **Graphics:** a GPU that supports OpenGL 3.0: Intel HD 3000 graphics (2011)
   or better.
 - **Input:** keyboard and mouse, or an Xbox, PlayStation, Switch or other
   SDL-supported controller; split-screen needs one controller per extra player.
+- **ROM:** your own GoldenEye 007 ROM in `.z64` form. `data/` accepts
+  `ge007.ntsc-final.z64` (US), `ge007.pal-final.z64` (PAL) and
+  `ge007.jpn-final.z64` (Japanese); the US version is the supported one.
 
 ## Quick start
 
 1. Download the build for your system from
    [Releases](https://github.com/jkdansereau/goldeneye-pc-port/releases/latest)
    and extract it. On Windows, don't run the exe from inside the zip.
-2. Make a `data/` folder next to the executable and put your ROM in it as
-   `ge007.ntsc-final.z64` (US version; [check your ROM](docs/user-guide.md#whats-a-rom)).
+2. Make a `data/` folder next to the executable and put your ROM in it under
+   its region's name: `ge007.ntsc-final.z64` (US), `ge007.pal-final.z64` (PAL)
+   or `ge007.jpn-final.z64` (Japanese; [check your ROM](docs/user-guide.md#whats-a-rom)).
+   Each download carries all three region builds and starts the one that
+   matches the ROM you inserted.
 3. Launch the game. The first start takes a few extra seconds while it
    prepares the game files from your ROM.
    - **Windows:** if SmartScreen appears (the exe isn't code-signed), click
@@ -147,27 +155,29 @@ styles, rebinding and split-screen.
   code either keep N64 behavior where a PC would otherwise differ (frame rate,
   widescreen, compiler) or are opt-in extras. The **Original N64** display
   preset turns every visual improvement off at once.
+- **Drop-in content (experimental).** Mods and texture packs are loaded from
+  `mods/` and `data/mods/` beside your ROM: see [Modding](#modding).
 - **Display options:** native widescreen and ultrawide at any aspect ratio,
   high resolutions, MSAA, adjustable FOV and draw distance, and HUD scaling.
 - **Windows, Linux, Steam Deck and (experimental) macOS** from one download
-  page, with an options menu on F10 or the pad's Select button.
+  page, with an options menu on F10 or the pad's Select button, and a build for
+  each region in every download.
 
-Bots, online play and PAL/JP ROMs are on the
-[Roadmap](#roadmap). Mod support is in progress: the v0.7.0 development line
-already loads drop-in mod ROMs (experimental, not in the published v0.5.0 download; see
-[Modding](#modding)).
+Bots and online play are on the [Roadmap](#roadmap). PAL and Japanese ROMs ship
+in every v0.7.0 download and are **included, experimental**: they pass the
+release gates but have not had the full playtest the US version gets.
 
-HD texture packs are available in the v0.7.0 development line as an opt-in:
-point `Video.TexturePack` at a folder of `<texnum>.png` files and the renderer
-substitutes them at texture import. The *Original N64* preset turns packs off.
-They are not in the published v0.5.0 download. How to use them: [Modding](#modding).
+HD texture packs are opt-in: point `Video.TexturePack` at a mod name and the
+renderer substitutes that mod's `<texnum>.png` files at texture import. The
+*Original N64* preset turns packs off. How to use them: [Modding](#modding).
 
 The [user guide](docs/user-guide.md#feature-list) has the full feature list.
 
 ## Modding
 
-Mod support is experimental and the format is expected to change. Nothing
-here ships game content: you supply your own ROM and any mod or pack files.
+Mod support is experimental and the format is expected to change; it is shipped
+in v0.7.0 but is not what the release gates are deepest on. Nothing here ships
+game content: you supply your own ROM and any mod or pack files.
 
 ### Texture packs
 
@@ -334,8 +344,10 @@ Perfect Dark PC port works. Graphics go through OpenGL, and the N64 hardware
 is replaced by a small port layer.
 
 **Do I need the game?**
-Yes. You need a ROM of the US (NTSC-U) version, dumped from a cartridge you
-own. PAL and Japanese ROMs are planned.
+Yes. You need a ROM of GoldenEye 007, dumped from a cartridge you own, in
+big-endian `.z64` form. The US (NTSC-U) version is the supported one; PAL and
+Japanese ROMs run on the builds shipped in every v0.7.0 download and are marked
+experimental.
 
 **Does it play like the original?**
 Yes. Levels, guards and weapons run on the game's own logic at its original
@@ -352,13 +364,17 @@ Yes. Native widescreen works at any aspect ratio, including ultrawide, and the
 frame rate goes up to 240 fps on fast displays (Auto matches your monitor).
 
 **Is there online play, bots or mod support?**
-LAN play and bots are on the [roadmap](#roadmap) as
+Mods and texture packs are in v0.7.0 and experimental: a drop-in patch or mod
+ROM, a `mods/<name>/` folder, or a gameplay-config mod with no ROM bytes (see
+[Modding](#modding)). LAN play and bots are on the [roadmap](#roadmap) as
 opt-in extras.
 
 **Can I use HD textures?**
-Not in the published v0.5.0 download. The v0.7.0 development line has an opt-in texture-pack
-loader (`Video.TexturePack`, off by default); the community-pack matching work
-is still open.
+Yes, as an opt-in: `Video.TexturePack = <name>` loads `mods/<name>/textures/`,
+and the community GoldenEye 007 HD pack can be built into that layout with
+`tools_pc/texpack/gehd_build.py` from your own copy of the pack. Matching the
+pack's CI palette keys is still open, and no pack content ships here.
+How to use them: [Modding](#modding).
 
 **How is this different from the XBLA recompilation projects?**
 Those projects statically recompile the unreleased Xbox 360 remaster, a
@@ -372,8 +388,12 @@ and updating keeps your save and settings (see [updating](docs/user-guide.md#upd
 
 **Was AI used to build it?**
 Yes. The port was developed with AI coding agents directed by one maintainer.
-Releases are checked by comparing captured frames from all 21 solo levels on
-Windows, crash sweeps on four platforms, and play-testing.
+Before a release is published, its own download files are run on Windows,
+macOS, a low-end Linux laptop and a Steam Deck: per-build identity and
+no-network checks, every mission reached through the menus with real OS input,
+crash-free sweeps through all 21 level loads, scripted chaos (a new player, a
+random-input masher, screenshots across level transitions, alt-tab and window
+churn), and captured frames compared against recorded reference frames.
 [How it was made](docs/about.md#how-it-was-made) has the full story.
 
 **Something went wrong.**
@@ -383,10 +403,10 @@ with `ge007.crash.log`, your OS and GPU. Never attach the ROM.
 
 ## Status
 
-**v0.5.0 is the latest published release.** The whole campaign, the end credits
-and split-screen multiplayer are playable on Windows, Linux, Steam Deck and
-macOS. v0.6.0 was built and gated (2026-10-13/14) but never published, and
-`main` is the v0.7.0 development line.
+**v0.7.0 is the current release.** The whole campaign, the end credits and
+split-screen multiplayer are playable on Windows, Linux, Steam Deck and
+macOS (Apple Silicon, experimental). v0.6.0 was built and gated
+(2026-10-13/14) but never published; everything in it is in v0.7.0.
 The project is pre-1.0, so expect new features and the occasional change
 between versions. Known issues and workarounds are in the
 [known-issues table](docs/ROADMAP.md#known-issues);
@@ -399,13 +419,21 @@ The goal is a **feature-complete, faithful** port: every mode and region the
 N64 cartridge ships, with modern options on top that can always be switched
 back to the original look and feel. Next up:
 
-- **PAL and JP ROM support** in the release packages
-  ([#85](https://github.com/jkdansereau/goldeneye-pc-port/issues/85)).
+- **The 1.0 sign-off:** a full campaign playthrough and a 4-player split-screen
+  session on every platform that ships.
+- **PAL and Japanese playtest depth**
+  ([#85](https://github.com/jkdansereau/goldeneye-pc-port/issues/85)): both
+  regions now ship in every download; what is left is the by-eye pass per region
+  (menus, audio, saves, the 50 Hz feel) that would let them be called supported
+  rather than experimental.
+- **Re-cut the Deck reference frames** the pixel gate compares against, so the
+  Deck can be gated the way Windows is (v0.7.0 accepted the drift; the re-cut is
+  post-release work).
+- **Reproducible simulation timing off the 120 Hz regime** — the same class as
+  the Deck item, and what currently keeps the macOS pixel tier opt-in.
 - **A notarized macOS build**, Intel Macs and ARM Linux.
-- **HD texture packs** — the loader is in the v0.7.0 line; matching the
-  community pack to the game's texture numbers, and model packs, are still open.
-- **The 1.0 sign-off:** a full campaign playthrough and a split-screen session
-  on every platform that ships.
+- **HD texture packs** — matching the community pack's CI palette keys, and
+  model packs.
 
 After 1.0, opt-in extras that are always off by default: LAN play, bots,
 co-op and enhanced visuals. The full tracker is
@@ -587,4 +615,4 @@ is covered by [`NOTICE`](NOTICE), not by that license.
 
 ---
 
-*Latest published release: v0.5.0 · 2026-10-07 · <a href="https://github.com/jkdansereau/goldeneye-pc-port/releases">Releases</a>*
+*Latest release: v0.7.0 · 2026-11-26 · <a href="https://github.com/jkdansereau/goldeneye-pc-port/releases">Releases</a>*

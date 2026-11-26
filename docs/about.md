@@ -16,6 +16,34 @@ description: Release history, how the GoldenEye 007 PC port was made, how it wor
 
 The full notes for each version are on the [Releases page](https://github.com/jkdansereau/goldeneye-pc-port/releases).
 
+- **2026-11-26** — **v0.7.0** ([release notes](https://github.com/jkdansereau/goldeneye-pc-port/releases/tag/v0.7.0)):
+  - **All three regions in every download** (US supported, PAL and Japanese
+    experimental), with the game starting the build that matches your ROM and
+    handing off automatically when it does not match the one you launched.
+  - **Mods and texture packs reach the release artefacts** for the first time:
+    a mod patch, a mod ROM or a prepared mod folder can be dropped onto the
+    running game or onto the executable, and `Video.TexturePack` selects a
+    folder of replacement textures. The XBLA HD character and level-content
+    path is in the build, experimental and off by default.
+  - **A usability pass on the 90+ fps path** (D1215–D1219): the aim sight and
+    the first-person gun now follow the frame being drawn instead of the last
+    game tick, and exclusive fullscreen on a fixed-refresh 120 Hz panel holds
+    120 presents/s (it had dropped to 59).
+  - **A controller usability pass** (D1197): trigger curves, a selectable stick
+    response curve (*Linear*, *Original N64*, *Tight centre*, *Wide centre*,
+    *Smooth*), a stick response curve applied to aim while tracking a guard,
+    aim smoothing and deadzone options, and **gyro aim** for pads with a motion
+    sensor.
+  - **Fixed:** no sound on Linux with SDL's PulseAudio or ALSA drivers, a false
+    "hang" report from the frame watchdog, a crash when taking a screenshot on
+    the menus after leaving a level, a rare no-frame hang at launch, and a
+    missing or wrong ROM now produces a message naming the file it expects
+    instead of the window quietly vanishing.
+  - **Five-day gate pass** on Windows, Linux x86-64 and an Apple Silicon arm64
+    Mac: 21-level crash sweep, a player-realistic menu-driven run, the
+    render-thread stall watchdog, a ROM-less startup gate, options-menu and
+    asset-preparation selftests, with all three regions checked on each
+    platform.
 - **2026-10-14** — **v0.6.0** ([release notes](https://github.com/jkdansereau/goldeneye-pc-port/releases/tag/v0.6.0)):
   - **120 fps and up.** `Video.FpsCap` now offers 90, 120, 144, 165 and
     240, and an **Auto** setting (the new default on fresh installs) that
@@ -90,21 +118,29 @@ The full notes for each version are on the [Releases page](https://github.com/jk
 ## Status in detail
 
 **Fully playable, with a few known caveats.** All 20 solo missions and the
-end-of-campaign credits load, render and run without crashing. For v0.6.0 the
-release downloads themselves were tested on Windows, Steam Deck (Desktop and
-Game Mode), macOS on Apple Silicon and a 2011 Linux laptop, each from a fresh
-folder with only the ROM: a first launch, then all 21 solo levels. The new
-frame-rate path and the listed fixes were also checked by playing on Windows
-and the Steam Deck. The full campaign was last played end to end, at Agent
-difficulty on Windows, Linux and the Deck, for v0.4.0. Split-screen was played
-live in 2P on every multiplayer map and in 4P on Temple.
+end-of-campaign credits load, render and run without crashing, on the US build
+and (gate-tested, still experimental by play) on the PAL and Japanese builds.
+For v0.6.0 the release downloads themselves were tested on Windows, Steam Deck
+(Desktop and Game Mode), macOS on Apple Silicon and a 2011 Linux laptop, each
+from a fresh folder with only the ROM: a first launch, then all 21 solo levels.
+The new frame-rate path and the listed fixes were also checked by playing on
+Windows and the Steam Deck. The full campaign was last played end to end, at
+Agent difficulty on Windows, Linux and the Deck, for v0.4.0. Split-screen was
+played live in 2P on every multiplayer map and in 4P on Temple. For v0.7.0 the
+Windows, Linux and arm64 macOS gates all pass with 21/21 levels, a
+player-realistic menu-driven run on each platform, and options-menu and
+asset-preparation selftests; the Deck gate is held by the build provenance of
+the same Linux build.
 
 **Known issues:** see the **[known-issues table](ROADMAP.md#known-issues)**
-(what you'll notice, impact, workarounds). The short version: NTSC-U ROMs
-only in the release packages, and the Apple Silicon macOS download is
-experimental and not notarized. On the Steam Deck at 90 fps, Bunker 1/2
-centre firefights can drop several fps and Jungle can feel slightly less smooth
-than other levels.
+(what you'll notice, impact, workarounds). The short version: the PAL and
+Japanese builds ship in every download but are **experimental** — they pass the
+region gates, not the by-eye campaign pass the US build has; the Apple Silicon
+macOS download is experimental and not notarized; level and mission selection
+under *All unlocked* has two confirmed selection bugs; and the 90+ fps camera
+path still has an open sluggishness report (D1215). On the Steam Deck at 90 fps,
+Bunker 1/2 centre firefights can drop several fps and Jungle can feel slightly
+less smooth than other levels.
 
 > ***All unlocked* never changes your save** since v0.5.0: it unlocks every
 > level and cheat in memory only, and switching it off shows your real
@@ -133,7 +169,9 @@ the 21-level sweep, the ABI finding catalog, SDL input, front end. The two
 handed work back and forth through shared written notes. Up to v0.5.0: 51
 days (16 Aug – 6 Oct), 1,537 commits (the public history squashes the
 v0.4.1–v0.5.0 work into 17), and 419 findings root-caused and logged
-(`D1`–`D564`). Every change is checked by comparing captured frames from all
+(`D1`–`D564`). Since v0.6.0 the same pattern has carried the v0.7.0 line: 761
+commits and findings logged through `D1227`, with 798 entries in the findings
+index. Every change is checked by comparing captured frames from all
 21 solo levels against reference images, crash sweeps on Windows, Linux,
 Steam Deck and macOS, and play-testing; there is no unit-test suite.
 

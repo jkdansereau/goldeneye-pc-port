@@ -52,9 +52,11 @@ concurrency:
 #                   runtime-only), so CI builds but never runs the port.
 #
 #   release       — tags only (v*). Downloads the Windows + Linux bundles and
-#                   attaches both to a DRAFT pre-release for that tag. Draft, so
-#                   a human does the ROM smoke-test on each platform and hits
-#                   Publish. This is the only job granted contents: write.
+#                   attaches them to a DRAFT release for that tag: a plain
+#                   vX.Y.Z tag is a full release, a suffixed tag (v0.8.0-rc1)
+#                   is a pre-release. Draft either way, so a human does the ROM
+#                   smoke-test on each platform and hits Publish. This is the
+#                   only job granted contents: write.
 
 jobs:
   # Did this change touch anything outside docs / licenses? No workflow-level
@@ -630,11 +632,18 @@ jobs:
             dist/*.tar.gz
             dist/*.tar.gz.sha256
 
-      - name: Create or update draft pre-release
+      - name: Create or update draft release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="${GITHUB_REF_NAME}"
+          # A plain vMAJOR.MINOR.PATCH is a full release; a suffixed tag
+          # (-rc1, -beta2, ...) stays a pre-release. Draft either way -- the
+          # maintainer publishes.
+          case "$TAG" in
+            v[0-9]*.[0-9]*.[0-9]*) PRERELEASE=false ;;
+            *)                     PRERELEASE=true  ;;
+          esac
           ASSETS=(dist/*.zip dist/*.zip.sha256 dist/*.tar.gz dist/*.tar.gz.sha256)
           NOTES="$(mktemp)"
           # Asset names are built from the tag with the leading v stripped
@@ -647,10 +656,17 @@ jobs:
             gh release upload "$TAG" "${ASSETS[@]}" --clobber
             # Re-stamp the notes body too: it is only set at creation, and
             # release-notes.md may have moved since the draft was first cut.
-            gh release edit "$TAG" --notes-file "$NOTES"
+            gh release edit "$TAG" --notes-file "$NOTES" --prerelease="$PRERELEASE"
           else
-            gh release create "$TAG" "${ASSETS[@]}" \
-              --draft --prerelease \
-              --title "GoldenEye 007 PC Port $TAG" \
-              --notes-file "$NOTES"
+            if [ "$PRERELEASE" = true ]; then
+              gh release create "$TAG" "${ASSETS[@]}" \
+                --draft --prerelease \
+                --title "GoldenEye 007 PC Port $TAG" \
+                --notes-file "$NOTES"
+            else
+              gh release create "$TAG" "${ASSETS[@]}" \
+                --draft \
+                --title "GoldenEye 007 PC Port $TAG" \
+                --notes-file "$NOTES"
+            fi
           fi

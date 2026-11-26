@@ -1,15 +1,15 @@
 ---
 title: GoldenEye 007 PC Port
-# v0.6.0: status bumped from v0.5.0. Description kept short (Bing's 160 limit).
+# v0.7.0: status bumped from v0.6.0. Description kept short (Bing's 160 limit).
 description: >-
   A native PC port of GoldenEye 007 (Nintendo 64, 1997), built from
-  decompiled source with a software RSP. v0.6.0 for Windows, Linux,
+  decompiled source with a software RSP. v0.7.0 for Windows, Linux,
   Steam Deck and macOS (experimental).
 # Freshness signals for jekyll-seo-tag (article:published_time / modified_time
 # and the WebPage JSON-LD dates). Keep these equal to the last real content
 # change of THIS page, not to the last release.
 date: '2026-10-05'
-modified_time: '2026-10-14'
+modified_time: '2026-11-26'
 locale: en_US
 # The masthead is this page's title, so its first content h2 must NOT get the
 # amber page-title look (double header). See the .flat-title rule in
@@ -32,7 +32,37 @@ Rare "Indy" engine family, one hardware generation apart.
 
 <div class="cblock" markdown="1">
 
-### v0.6.0 (2026-10-14) — 120 fps and up, experimental macOS, fixes.
+### v0.7.0 (2026-11-26) — every region in every download, drop-in mods and texture packs, a smoother 120 fps, sound on Linux.
+- **All three regions ship in every download** (US, PAL, Japanese). The engine
+  starts the build that matches the ROM in `data/`. The US version is the
+  supported one; **PAL and Japanese are experimental**.
+- **Drop-in mods and HD texture packs:** a mod patch, mod ROM or archive
+  dropped on the running game or the executable is imported in the background;
+  `Video.TexturePack = <name>` loads a folder of replacement textures. Both are
+  opt-in and off by default.
+- **The 120 fps path is smoother:** the aim sight and the first-person gun now
+  blend between game ticks instead of jumping every second frame, the display
+  lock no longer drops on a single late frame, and exclusive fullscreen on a
+  fixed-refresh 120 Hz panel holds 120 presents/s.
+- **Sound on Linux:** PulseAudio/ALSA systems ran silent in this development
+  line; fixed, and the release gate now fails a build that could re-introduce
+  it.
+- **macOS is on equal footing:** the arm64 download carries all three region
+  builds and passed the same artifact, selftest and crash gates as Windows and
+  Linux.
+- **Fixed:** a missing or wrong ROM now says what is wrong instead of closing
+  the window without a word, plus a screenshot crash after leaving a level, a
+  rare no-frame hang at launch, and a false "hang" report in the log.
+- **Gated on four machines** before publishing: Windows, an Apple Silicon Mac,
+  a 2011 Linux laptop and a Steam Deck — every mission reached through the menus
+  with real OS input, 21-level crash sweeps, scripted chaos, and captured frames
+  compared against reference frames.
+</div>
+
+<details>
+<summary>v0.6.0 (2026-10-14) — 120 fps and up, experimental macOS, fixes</summary>
+
+<div class="cblock" markdown="1">
 - **120 fps and up:** the frame cap offers 90, 120, 144, 165 and 240, and **Auto**
   (the default on fresh installs) matches your display. Frames between game
   ticks are blended, and the game still runs at its original speed. It costs
@@ -51,6 +81,7 @@ Rare "Indy" engine family, one hardware generation apart.
   can drop several fps and Jungle can feel slightly less smooth; Cradle's
   turret explosions may draw wrongly (not yet investigated).
 </div>
+</details>
 
 <details>
 <summary>v0.5.0 (2026-10-07) — split-screen multiplayer, one options menu, closer to the N64</summary>
@@ -96,7 +127,9 @@ single tracker for what comes next.
 <p>Full table in the <a href="https://github.com/jkdansereau/goldeneye-pc-port/blob/main/docs/ROADMAP.md#known-issues">roadmap's known-issues section</a>; root causes in the <a href="https://github.com/jkdansereau/goldeneye-pc-port/tree/main/docs/dev">finding log</a>.</p>
 
 <ul>
-<li><strong>NTSC-U ROMs only in the release packages.</strong> PAL and JP ROMs convert, build and run from source, but release packages ship the US (NTSC-U) ROM. On the roadmap.</li>
+<li><strong>PAL and Japanese builds ship in every download but are experimental.</strong> They convert, build, boot and pass the per-level crash gates on all three desktop platforms; what they have not had is the by-eye campaign playtest the US build gets. The US (NTSC-U) ROM stays the supported one.</li>
+<li><strong>Mods and texture packs are experimental</strong> and the mod format is expected to change. Nothing here ships mod or game content.</li>
+<li><strong>The 90+ fps camera still has an open sluggishness report</strong> (D1215): frames reach the screen evenly, and the aim sight and gun are now blended, but the maintainer's 120 Hz report is not closed.</li>
 <li><strong>Changing the aspect ratio in a level can briefly glitch the gun/hand model</strong> (cosmetic, one-off). Change the ratio from the front-end PC Options, or accept it.</li>
 <li><strong>No ARM Linux build; macOS is experimental.</strong> The release ships Windows, Linux and Steam Deck (keyboard, mouse and controller-button rebinding are all supported, defaults in the <a href="https://github.com/jkdansereau/goldeneye-pc-port#controls">README's Controls section</a>). macOS on Apple Silicon is an experimental, not-notarized download (run <code>xattr -dr com.apple.quarantine &lt;folder&gt;</code> before the first launch) or a source build; ARM Linux is on the roadmap.</li>
 <li><strong>Saves from v0.4.0 and earlier can hold fake unlocks from <code>All unlocked</code></strong> — <code>All unlocked</code> has not written your save since v0.5.0, but saves made while it was on in v0.4.0 and earlier can hold fake unlocks and are not repaired; back up <code>data/ge007.eep</code> if you used it on an older build.</li>
@@ -113,6 +146,8 @@ single tracker for what comes next.
 <p class="warn"><strong>Warning:</strong> always use the latest release — earlier builds are kept in the release history for reference only; they lack the features and fixes of newer versions, so don't install an older release.</p>
 
 <ul>
+<li><strong>2026-11-26 — v0.7.0</strong>: all three regions in every download, drop-in mods and HD texture packs, the smoother 120 fps path, gyro aim, sound on Linux. Release notes ship with the release.</li>
+<li><strong>2026-10-14 — v0.6.0</strong>: 120 fps and up, experimental macOS on Apple Silicon, original control styles as an N64 pad, fixes. Built and gated, never published; everything in it is in v0.7.0. <a href="https://github.com/jkdansereau/goldeneye-pc-port/releases/tag/v0.6.0">Tag</a>.</li>
 <li><strong>2026-10-07 — v0.5.0</strong>: split-screen multiplayer, one options menu, closer-to-N64 fog and fidelity fixes, emulator save import. <a href="https://github.com/jkdansereau/goldeneye-pc-port/releases/tag/v0.5.0">Release notes</a>.</li>
 <li><strong>2026-09-28 — v0.4.0</strong>: native widescreen, a complete aim system for mouse and controller, in-game key rebinding, crosshair customization, rumble-pak haptics, a rebuilt options overlay, and a broad fidelity-fix pass. <a href="https://github.com/jkdansereau/goldeneye-pc-port/releases/tag/v0.4.0">Release notes</a>.</li>
 <li><strong>2026-09-20 — v0.3.0</strong>: the first release with the complete campaign playable end to end at 60 fps on Windows, Linux, and Steam Deck. <a href="https://github.com/jkdansereau/goldeneye-pc-port/releases/tag/v0.3.0">Release notes</a>.</li>
@@ -127,9 +162,9 @@ single tracker for what comes next.
 
 | Platform | Bundle | Notes |
 |---|---|---|
-| **Windows** (x86_64) | [win64.zip](https://github.com/jkdansereau/goldeneye-pc-port/releases) | Engine + runtime DLLs + the one-time asset tool. |
-| **Linux** (x86_64) / **Steam Deck** | [linux tarball](https://github.com/jkdansereau/goldeneye-pc-port/releases) | SDL2 is bundled, so it runs as-is on any distro, and sideloads onto a Deck with nothing installed. |
-| **macOS** (Apple Silicon, experimental) | [macos-arm64 tarball](https://github.com/jkdansereau/goldeneye-pc-port/releases) | SDL2 and the C++ runtime are bundled. Not notarized: run `xattr -dr com.apple.quarantine <folder>` once before the first launch. Tested on one Mac; reports welcome. |
+| **Windows** (x86_64) | [win64.zip](https://github.com/jkdansereau/goldeneye-pc-port/releases) | Three region builds + runtime DLLs + the one-time asset tool. |
+| **Linux** (x86_64) / **Steam Deck** | [linux tarball](https://github.com/jkdansereau/goldeneye-pc-port/releases) | SDL2 is bundled, so it runs as-is on any distro, and sideloads onto a Deck with nothing installed. Three region builds. |
+| **macOS** (Apple Silicon, experimental) | [macos-arm64 tarball](https://github.com/jkdansereau/goldeneye-pc-port/releases) | SDL2 and the C++ runtime are bundled. Not notarized: run `xattr -dr com.apple.quarantine <folder>` once before the first launch. Tested on one Mac; reports welcome. Three region builds. |
 | ARM Linux | — | No download; on the roadmap. |
 
 **Bring your own ROM.** The downloads contain no ROM and no game assets: you
