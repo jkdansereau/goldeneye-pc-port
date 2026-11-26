@@ -183,7 +183,10 @@ jobs:
   # which needs SDL3 at runtime. pip is bootstrapped from a hash-pinned
   # get-pip.py: Debian 11's security archive no longer serves python3-pip.
   linux-build:
-    runs-on: ubuntu-24.04
+    # The host only starts the container below, so its label changes nothing
+    # in the build. ubuntu-22.04 is the label both GitHub and the Forgejo
+    # mirror's runner serve, so the same job runs on both.
+    runs-on: ubuntu-22.04
     container:
       image: registry.gitlab.steamos.cloud/steamrt/sniper/sdk:3.0.20260805.254768@sha256:1c33c507bc75d012e77df5727f93b0d5b8c3f7c8d4142ba5f7a16882cc92e014
     # A container job's default `run` shell is sh, not bash (the packaging
