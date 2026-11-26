@@ -30897,6 +30897,18 @@ under `ErrorActionPreference=Continue`; a game run there needs an interactive sc
 run (`/SC ONCE /ST 23:59` can re-fire that night). (iv) A digest-pinned docker image must be referenced by its
 full digest or image id; a short `@sha256:` prefix is "invalid reference format".
 
+**5. Correction: the tagged line fails CI's `validate` (found after this entry was first written).** Forgejo
+Actions had run `changes` + `validate` on every push since 2026-11-15 and `validate` had **never** passed --
+including run 196 on the `v0.7.0` tag itself: `python3 tools_pc/gen_env_probes.py --check` reported 112 `GE_*`
+probes read in `src/`/`port/` but absent from `docs/dev/GE-ENV-PROBES.md`. `release` needs `validate`, so a
+GitHub tag at `2d3826a2` would have built every platform and created no release. Fixed by documenting the probes
+(`7209e701`, 96 rows written from each read site, spot-checked against the code); a dispatched run (199) is the
+first green `validate` on Forgejo. Consequence: the line is re-issued from `main` before any GitHub tag. Forgejo
+cannot go further than `validate`: its runner has no `ubuntu-24.04`, `macos-14` or Windows label, so the build
+jobs wait and `release` is blocked -- the local proofs above stand in for those jobs. **Lesson:** "proven
+locally" must include the CI status of the exact commit being tagged; a green local gate table said nothing about
+a docs-drift check that only CI runs.
+
 **Generalisable:** a release-job guard is only as good as its file list -- name the exact published files and
 fail on absence instead of globbing; and classify version strings with anchored regexes, never shell globs,
 whose `*` swallows suffixes.
