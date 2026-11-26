@@ -272,6 +272,13 @@ for raw in open(script):
     if proc is not None and not alive() and cmd not in ("launch", "expectexit", "log", "wait", "oshot"):
         log("SKIP '%s' (process exited rc=%s)" % (line, proc.returncode)); continue
     if cmd == "launch":
+        # F10 > Restart Game relaunches the game as a NEW process the driver does not own; close any
+        # instance of this exe still running so two games never share the desktop
+        exe_path = os.path.join(game, exe)
+        for op in subprocess.run(["pgrep", "-f", "^" + re.escape(exe_path)], capture_output=True, text=True).stdout.split():
+            if proc is None or int(op) != proc.pid:
+                log("closing a stray instance pid=%s (a self-relaunch via F10 Restart Game)" % op)
+                subprocess.run(["kill", op]); time.sleep(2); subprocess.run(["kill", "-9", op], capture_output=True)
         env = {k: v for k, v in os.environ.items() if not k.startswith("GE_")}
         proc = subprocess.Popen([os.path.join(game, exe)], cwd=game, env=env, stdin=subprocess.DEVNULL,
                                 stdout=open(os.path.join(out, "stdout.txt"), "a"), stderr=subprocess.STDOUT)
@@ -340,6 +347,10 @@ for raw in open(script):
     elif cmd == "log": log("NOTE " + " ".join(p[1:]))
     else: log("UNKNOWN STEP '%s'" % line)
 
+for op in subprocess.run(["pgrep", "-f", "^" + re.escape(os.path.join(game, exe))], capture_output=True, text=True).stdout.split():
+    if proc is None or int(op) != proc.pid or not alive():
+        if proc is not None and alive() and int(op) == proc.pid: continue
+        log("end: closing a stray instance pid=%s" % op); subprocess.run(["kill", op])
 for m in MODS:   # never leave a modifier logically held
     try: B.key(m, False)
     except Exception: pass

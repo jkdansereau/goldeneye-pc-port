@@ -172,6 +172,9 @@ foreach ($raw in Get-Content $Script) {
   }
   switch ($cmd) {
     'launch' {
+      # F10 > Restart Game relaunches the game as a NEW process this driver does not own: close strays
+      $exeFull = (Join-Path $Game $Exe)
+      Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exeFull -and (-not $script:proc -or $_.Id -ne $script:proc.Id) } | ForEach-Object { Log "closing a stray instance pid=$($_.Id) (a self-relaunch via F10 Restart Game)"; $_.Kill() }
       $psi = New-Object Diagnostics.ProcessStartInfo (Join-Path $Game $Exe)
       $psi.WorkingDirectory = $Game; $psi.UseShellExecute = $true   # Explorer-style: no stdio, no args
       $script:proc = [Diagnostics.Process]::Start($psi)
@@ -235,6 +238,7 @@ foreach ($raw in Get-Content $Script) {
     default  { Log "UNKNOWN STEP '$line'" }
   }
 }
+Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq (Join-Path $Game $Exe) -and (-not $script:proc -or $script:proc.HasExited -or $_.Id -ne $script:proc.Id) } | ForEach-Object { Log "end: closing a stray instance pid=$($_.Id)"; $_.Kill() }
 SampleMem $true
 # collect artefacts
 foreach ($f in @('data\ge007.log','data\ge007.ini','data\ge007.eep','data\ge007.eep.emulator.bak','ge007.crash.log')) {
