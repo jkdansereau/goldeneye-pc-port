@@ -67,7 +67,7 @@ reloads, as on the console. The default layout is below. You can remap it per
 player in the ini (`Input.N64Pad.<Button>`, and `Input.N64Pad2` to
 `Input.N64Pad4` for players 2 to 4, up to two pad buttons each).
 `Input.N64StickFeel` picks the stick range: 1 is a linear +/-80 range with a
-small dead centre, 0 uses the Extended deadzone.
+small dead center, 0 uses the Extended deadzone.
 
 | Pad | N64 | Pad | N64 |
 |---|---|---|---|
@@ -107,7 +107,7 @@ again) closes. With a keyboard, use `F10`, the arrow keys, Enter and Backspace.
   flow and per-player HUD.
 - **Native widescreen** at any aspect ratio: the world is undistorted, the HUD
   sits at the screen edges, and 4:3 menus are pillarboxed. FOV and draw/LOD
-  distance are adjustable, and AI behaviour stays as on the N64 whatever you
+  distance are adjustable, and AI behavior stays as on the N64 whatever you
   set them to.
 - **The original look in one click:** the *Display mode* row (F10 → *Video*) switches
   between *Modern* and *Original N64* (it reads *Custom* once you edit a setting it covers),

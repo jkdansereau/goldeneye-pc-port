@@ -5,8 +5,9 @@ description: Mods, texture packs, gameplay-config mods and the experimental Xbox
 
 # Modding guide
 
-Mod support is experimental and the format may still change. Nothing here
-ships game content: you supply your own ROM and any mod or pack files.
+Mod support is experimental, and the mod format may change between versions.
+The project ships no game content; the ROM and any mod or pack files must be
+supplied separately.
 
 - [Installing a mod](#installing-a-mod)
 - [Texture packs](#texture-packs)
@@ -20,7 +21,7 @@ ships game content: you supply your own ROM and any mod or pack files.
 
 The port loads console GoldenEye mods: a patch (`.xdelta`, `.vcdiff`, `.bps`,
 `.ips`), a modded `.z64`, or a `.zip`/`.7z` holding one of those or a prepared
-mod folder. Any of these works:
+mod folder. There are three ways to install one:
 
 - **Drag it onto the game window** while it runs. A notice in the top-left
   corner shows progress. Small patches take a few seconds; drop several files
@@ -34,7 +35,7 @@ is selected for you. A mod that only replaces files applies at the next level
 load; anything else applies at the next launch, and the row says `(restart)`.
 One mod is active at a time.
 
-A few rules:
+Import rules:
 
 - The game never overwrites anything. If a mod with the same name exists,
   delete or rename the old one first.
@@ -45,7 +46,7 @@ A few rules:
   retried. Delete that folder to try again.
 - If a mod fails to load, the game starts unmodded and clears `Game.Mod`.
 
-You can also prepare a mod by hand:
+A mod can also be prepared manually:
 `python tools_pc/modprepare.py --name <name> --patch <patch>` (or `--rom <mod.z64>`).
 This writes `data/mods/<name>/`; `--out` picks another folder.
 

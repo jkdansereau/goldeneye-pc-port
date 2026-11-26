@@ -2,10 +2,10 @@
 
 <p align="center">
   <img src="https://github.com/jkdansereau/goldeneye-pc-port/raw/v<version>/docs/img/shots/feature-splitscreen.jpg" width="340" alt="2-player split-screen multiplayer in the port">
-  <img src="https://github.com/jkdansereau/goldeneye-pc-port/raw/v<version>/docs/img/shots/feature-options.jpg" width="340" alt="The PC options menu: custom crosshair colour sliders">
+  <img src="https://github.com/jkdansereau/goldeneye-pc-port/raw/v<version>/docs/img/shots/feature-options.jpg" width="340" alt="The PC options menu: custom crosshair color sliders">
 </p>
 
-This release also includes everything from v0.6.0, which was built and tested but never published. Users upgrading from v0.5.0 also receive the high-frame-rate support, the Apple Silicon build and the original control styles.
+This release includes everything from v0.6.0, which was built and tested but never published. Users upgrading from v0.5.0 therefore also get high-frame-rate support, the Apple Silicon build and the original control styles.
 
 > [!NOTE]
 > **Upgrading:** unpack the new version into a new folder and copy your ROM, `ge007.eep` and `ge007.ini` into its `data/` folder. Progress and settings carry over. Do not copy the old `pcmodels-*` and `pccg-*` folders; they are regenerated.
@@ -22,10 +22,10 @@ This release also includes everything from v0.6.0, which was built and tested bu
 - **Drop-in mods.** A mod patch, modded `.z64`, or `.zip`/`.7z` containing one can be dragged onto the game window or executable and is imported in the background.
 - **HD texture packs (opt-in).** `Video.TexturePack = <name>` loads PNG replacements from `mods/<name>/textures/`. Off by default.
 - **Gyro aim.** Supported on controllers with a motion sensor (DualSense, Switch Pro, Steam Deck). Off by default.
-- **macOS on Apple Silicon (experimental)** now ships all three region builds and passes the same release checks as Windows and Linux.
+- **macOS on Apple Silicon (experimental)** now ships all three region builds and passes the same build checks as Windows and Linux.
 - **Clear ROM errors.** A missing or incorrect ROM now produces a message naming the expected file, instead of the window closing silently.
 
-**Not included:** online play. No network play code is compiled into any v<version> download. Split-screen for 2–4 players works on every multiplayer map; a session with four physical controllers on each platform remains a 1.0 verification item.
+**Not included:** online play. No network play code is compiled into any v<version> download. Split-screen for two to four players works on every multiplayer map; a session with four physical controllers has not yet been tested on every platform.
 
 ## Downloads
 
@@ -65,7 +65,7 @@ Alternatively, after the first launch is blocked, open **System Settings → Pri
 ### Regions
 
 - Each download ships `ge007` (US), `ge007.pal` and `ge007.jpn`. The engine starts the build matching the inserted ROM. Misnamed, byte-swapped, truncated or wrong-region ROMs are rejected with a message naming the expected file.
-- PAL and Japanese builds have passed the release checks on all platforms, but not the full playtest the US build receives. PAL runs at the console's 50 Hz simulation rate.
+- PAL and Japanese builds have passed the build checks on Windows, Linux and macOS, but not the full playtest the US build receives. PAL runs at the console's 50 Hz simulation rate.
 
 ### Mods and texture packs
 
@@ -81,7 +81,7 @@ See the [modding guide](https://github.com/jkdansereau/goldeneye-pc-port/blob/v<
 
 - New optional settings, all off by default and disabled by the *Original N64* preset: *Raise explosion limit*, *Sort see-through walls*, *No knockback (Bond)*, *No hitstun (Bond)*, *No damage sound*, *Endless death camera* and *Bodies stay*.
 - *Skip intro*, *Mod*, *All unlocked* and *Mission timer* are grouped with the gameplay settings. The mission timer now matches the mission report.
-- Crosshair colour, size and opacity, widescreen FOV, camera speed-up and audio ducking are now available in the menu.
+- Crosshair color, size and opacity, widescreen FOV, camera speed-up and audio ducking are now available in the menu.
 
 ### Controls
 
@@ -100,10 +100,10 @@ See the [modding guide](https://github.com/jkdansereau/goldeneye-pc-port/blob/v<
 - A false "hang" error and thread dump in the log while the game was running normally.
 - A crash when pressing F12 (screenshot) on the menus after leaving a level.
 - A rare hang at launch with a black window.
-- Audio now reconnects automatically if the output device is removed and restored.
+- Audio not resuming after the output device was removed and reconnected.
 - Geometry disappearing when standing against a wall (#150), the first launch opening on the wrong monitor (#151), an end-credits crash on Linux and macOS (#152), a crash when a guard spawns wearing a hat (#153, #156), the file-select crest (#146), the Cradle catwalk shadow flicker, stale pixels beside the widescreen image on front-end screens, and a Windows stop error (0x119) on exit.
 - Spurious OpenGL errors in the macOS log.
-- Additional validation of mod patches and texture pack files.
+- Missing bounds checks when loading mod patches and texture pack files.
 
 ## Changed
 
@@ -116,7 +116,7 @@ See the [modding guide](https://github.com/jkdansereau/goldeneye-pc-port/blob/v<
 
 | Issue | Workaround |
 |---|---|
-| PAL and Japanese builds are experimental | Use a US ROM for the supported experience |
+| PAL and Japanese builds are experimental | Use a US ROM |
 | macOS is experimental, tested on one Mac, and not notarized | See [Getting started](#getting-started); reports welcome |
 | Steam Deck at 90 fps: frame drops in Bunker 1 and 2 firefights; Jungle slightly less smooth | Set the frame cap to 60 for those levels |
 | Windows: the image can look hazy briefly after alt-tabbing | Recovers on its own after a few seconds |
@@ -132,15 +132,20 @@ The full list is in the [known-issues table](https://github.com/jkdansereau/gold
 
 ## Testing
 
-Each package was run from a fresh folder containing only the ROM, on four machines: a Windows 10 PC (120 Hz, NVIDIA), an Apple Silicon MacBook (M3, macOS 15), a 2011 Linux laptop (Fedora, Intel HD 3000) and a Steam Deck.
+The packages on this page were tested before publishing, each unpacked into a
+fresh folder with only the ROM added.
 
-- **Build checks** (version stamp, no network code, options self-test, wrong-region rejection, 60–90 second soak) for all three region builds: 15/15 on Windows, macOS and Linux.
-- **All 20 missions started through the menus** with real keyboard and mouse input on Windows, macOS and Linux: 20/20 reached and exited cleanly.
-- **All 21 level loads** (20 missions plus credits) on macOS and Steam Deck: 21/21 without crashes.
-- **Stress runs:** a scripted new-player session, random input, screenshots across level transitions, and on macOS window, fullscreen and app-switching changes. No crashes.
-- **First-launch asset conversion** from the shipped packages: passed on all four machines.
-- **Image comparison** against reference frames on Windows, including the PAL and Japanese builds. The Steam Deck was checked for correctly rendered frames on every level; its per-pixel comparison is pending new reference frames.
-- A manual playtest covering 120 Hz pacing, Cradle, alt-tab, level-start audio, the new options and the end credits.
+| Platform | Results |
+|---|---|
+| Windows 10 | Build checks for all three regions (version stamp, no network code, options self-test, wrong-region rejection, soak). All 20 missions started through the menus with real keyboard and mouse input: 20/20 reached and exited cleanly. Stress runs (new-player session, random input, screenshots across level transitions) without crashes. |
+| Linux (2011 laptop, Fedora, Intel HD 3000) | Clean first launch and asset conversion for each region, with audio. Build checks 15/15. All 20 missions through the menus: 20/20. Stress runs without crashes. |
+| macOS (Apple Silicon M3) | All three region builds present. Build checks 15/15. |
+| Steam Deck | All 21 level loads (20 missions plus the credits) without crashes, and a clean exit. |
+
+The Linux package is built in the Steam Runtime "sniper" container and
+requires nothing newer than glibc 2.29. Image comparison against reference
+frames on the Steam Deck showed run-to-run variation on three levels; new Deck
+reference frames are planned.
 
 ## Credits
 

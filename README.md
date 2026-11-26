@@ -5,7 +5,7 @@
 <h1 align="center">GoldenEye 007 PC Port</h1>
 
 <p align="center">
-  The 1997 Nintendo 64 classic, running natively on Windows, Linux, Steam Deck and macOS.
+  A native port of the Nintendo 64 game for Windows, Linux, Steam Deck and macOS.
 </p>
 
 <p align="center">
@@ -15,12 +15,12 @@
   <a href="docs/ROADMAP.md#known-issues">Known issues</a>
 </p>
 
-This is a native port of GoldenEye 007, built from the game's reconstructed
-source code (the [GoldenEye 007 decompilation](https://github.com/n64decomp/007))
-and modelled on the [Perfect Dark PC port](https://github.com/fgsfdsfgs/perfect_dark).
-It is not an emulator: the game is compiled for your PC and plays the way it
-does on the cartridge, with widescreen, high frame rates, mouse aim and modern
-controllers added on top.
+The port is built from the [GoldenEye 007 decompilation](https://github.com/n64decomp/007)
+and follows the architecture of the [Perfect Dark PC port](https://github.com/fgsfdsfgs/perfect_dark).
+The game's own code is compiled for the host platform, with no emulation, and
+behaves as it does on the cartridge. Widescreen, high frame rates, mouse aim
+and modern controller support are added on top, and each can be switched back
+to the original behavior.
 
 ### **No ROM or game assets are included. You need your own copy of GoldenEye 007 to play.**
 
@@ -41,6 +41,7 @@ controllers added on top.
 - [Building from source](#building-from-source)
 - [Credits](#credits)
 - [Legal](#legal)
+- [License](#license)
 
 ## Requirements
 
@@ -100,23 +101,20 @@ pad into an N64 controller. Gyro aim works on pads with a motion sensor
 
 ## Features
 
-- **High frame rates at the original speed.** 60 fps as standard, and up to
-  240 on fast displays. The game, physics and AI still run at the N64's speed;
-  above 60, the extra frames are blended between game ticks.
-- **Widescreen at any aspect ratio**, including ultrawide, with high
-  resolutions, MSAA, adjustable field of view and draw distance.
-- **Mouse aim and modern controllers.** Raw mouse input, separate sensitivities,
-  dual-stick controls with deadzones, rumble, gyro, and per-player settings in
-  split-screen. Pick a centred crosshair like a modern shooter, or the
-  original N64 aim.
-- **The whole game.** Every mission and difficulty, 007 mode, the cheats and
-  split-screen multiplayer for up to 4 players.
-- **Your old saves.** Saves from 1964 and Project64 load directly.
-- **The original look whenever you want it.** The *Original N64* display mode
-  switches every visual improvement off at once.
-- **All three regions in every download.** The game picks the build that
-  matches your ROM.
-- **Mods and texture packs** (experimental). See below.
+- Frame rates up to 240 fps with interpolation between game ticks; game logic,
+  physics and AI run at the original rate
+- Native widescreen at any aspect ratio, including ultrawide, with MSAA,
+  adjustable field of view and draw distance
+- Raw mouse input, dual-analog controller support, gyro aim, rumble and full
+  rebinding, with per-player settings in split-screen
+- A choice of centered-crosshair aiming or the original N64 aim model
+- The complete game: all missions and difficulties, 007 mode, cheats, and
+  split-screen multiplayer for up to four players
+- An *Original N64* display mode that disables every visual enhancement at once
+- US, PAL and Japanese builds in every download, selected automatically from
+  the ROM
+- Direct loading of 1964 and Project64 save files
+- Experimental support for mods and HD texture packs
 
 ## Mods and texture packs
 
@@ -160,12 +158,12 @@ version's `data/` folder when you update.
 
 **Was AI used to make this?**
 Yes. The port was developed with AI coding agents under a single maintainer.
-Before each release is published, its download files are run on Windows,
-macOS, a 2011 Linux laptop and a Steam Deck: every mission reached through the menus, crash checks on all 21
-levels, and captured frames compared against reference frames.
+Before each release is published, its download files are tested on Windows,
+macOS, a 2011 Linux laptop and a Steam Deck, including starting every mission
+through the menus with real input and crash checks across all 21 level loads.
 [How it was made](docs/about.md#how-it-was-made) has the full story.
 
-**Reporting a problem**
+**Where should bugs be reported?**
 See [troubleshooting](docs/user-guide.md#troubleshooting), then
 [open an issue](https://github.com/jkdansereau/goldeneye-pc-port/issues/new/choose)
 with `ge007.crash.log`, your OS and your GPU. Do not attach ROM files.
@@ -182,7 +180,8 @@ The project is pre-1.0. The goal for 1.0 is a complete, faithful port of
 everything on the cartridge, with every modern option able to switch back to
 the original. Next up:
 
-- A full campaign and 4-player playthrough on every platform (the 1.0 sign-off).
+- A full campaign playthrough and a four-player split-screen session on every
+  supported platform.
 - PAL and Japanese moving from experimental to supported
   ([#85](https://github.com/jkdansereau/goldeneye-pc-port/issues/85)).
 - A notarized macOS build, plus Intel Macs and ARM Linux.
@@ -233,7 +232,7 @@ This port builds on the work of many other projects and people.
 - **Dab** ([perfect-dark-dabs-mod](https://github.com/DabDavis/perfect-dark-dabs-mod)):
   the XBLA HD rendering, the ROM patch decoder and the archive import.
 - **Carnivorous**, author of the 1964 *Mouse Injector*, whose GoldenEye mouse
-  aim the port's original aim mode is modelled on; and **Rice** and **schibo**
+  aim the port's original aim mode is modeled on; and **Rice** and **schibo**
   of the 1964 team.
 - **Contributors:** dolent (#120–#123), italoarruda (#106–#109), danturn
   (#95 macOS, #96, #97), Julio C. Rocha (#88), f1zz1ec0ke (#137 frame
@@ -275,8 +274,9 @@ a concern, please open an issue and it will be addressed.
 ## License
 
 The original work in this repository (the `port/` layer, the PC build system,
-`tools_pc/` and the documentation) is released under the [MIT License](LICENSE). Everything inherited
-from the decompilation is covered by [`NOTICE`](NOTICE).
+`tools_pc/` and the documentation) is released under the
+[MIT License](LICENSE). Everything inherited from the decompilation is covered
+by [`NOTICE`](NOTICE).
 
 ---
 

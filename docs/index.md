@@ -17,16 +17,11 @@ locale: en_US
 flat_title: true
 ---
 
-A native PC port of _GoldenEye 007_ (Rare, 1997, Nintendo 64), compiled from
-the [GoldenEye 007 decompilation](https://github.com/n64decomp/007). It runs
-the original N64 game from reconstructed source code. It is not an emulator
-and not the Xbox 360 remaster.
-
-The game logic is unchanged. The N64's graphics coprocessor (RSP) is
-reimplemented in software, and every other hardware dependency (video, audio,
-input, timers, saves) is handled by a separate `port/` layer modelled on the
-[Perfect Dark PC port](https://github.com/fgsfdsfgs/perfect_dark), which uses
-the same Rare engine family.
+A native PC port of _GoldenEye 007_ (Rare, 1997, Nintendo 64) for Windows,
+Linux, Steam Deck and macOS. The original game code, reconstructed by the
+[GoldenEye 007 decompilation](https://github.com/n64decomp/007), is compiled
+for the host platform; no emulator is involved. This is the N64 game, distinct
+from the later Xbox 360 remaster.
 
 [Status](#status) · [Download](#download) · [See it running](#see-it-running) · [Known issues](#known-issues) · [Documentation](#documentation)
 
@@ -61,7 +56,7 @@ lists what comes next.
 <p>The full list is in the <a href="https://github.com/jkdansereau/goldeneye-pc-port/blob/main/docs/ROADMAP.md#known-issues">roadmap's known-issues table</a>.</p>
 
 <ul>
-<li><strong>PAL and Japanese builds are experimental.</strong> They pass the release checks on every desktop platform but have not had the full playtest the US build receives.</li>
+<li><strong>PAL and Japanese builds are experimental.</strong> They pass the build checks on Windows, Linux and macOS but have not had the full playtest the US build receives.</li>
 <li><strong>Mods and texture packs are experimental</strong>, and the mod format may change.</li>
 <li><strong>macOS is experimental and not notarized.</strong> Run <code>xattr -dr com.apple.quarantine &lt;folder&gt;</code> before the first launch. There are no Intel Mac or ARM Linux builds.</li>
 <li><strong>Above 60 fps, camera responsiveness has an open report</strong> under investigation.</li>
@@ -131,17 +126,16 @@ attestation: `gh attestation verify <file> --repo jkdansereau/goldeneye-pc-port`
   <div class="vcap"><span id="vCap">2-player split-screen &mdash; v0.5.0</span></div>
 </div>
 
-## Get involved
+## Contributing
 
-- **Play it:** download a build, supply your own ROM, and
-  [report issues](https://github.com/jkdansereau/goldeneye-pc-port/issues)
-  with a description of what happened.
-- **Read the code:** the game logic in `src/` is the decompilation; all
-  hardware support is in the MIT-licensed `port/` layer.
+- **Bug reports:** [open an issue](https://github.com/jkdansereau/goldeneye-pc-port/issues)
+  with your platform, GPU and the steps to reproduce.
+- **Source:** the game logic in `src/` is the decompilation; all hardware
+  support is in the MIT-licensed `port/` layer.
   [Internals](https://github.com/jkdansereau/goldeneye-pc-port/blob/main/docs/internals.md) describes the architecture, and
   [Porting notes](https://github.com/jkdansereau/goldeneye-pc-port/blob/main/docs/porting-notes.md) catalogues the N64-to-PC bug classes
   encountered along the way.
-- **Extend it:** the port layer, build system and `tools_pc/` are MIT-licensed.
+- **Code:** the port layer, build system and `tools_pc/` are MIT-licensed.
   [CONTRIBUTING](https://github.com/jkdansereau/goldeneye-pc-port/blob/main/CONTRIBUTING.md)
   explains the rules that keep the port faithful to the original game.
 - **AI disclosure:** the port was developed with AI coding agents (Claude Code
@@ -156,12 +150,13 @@ kept unchanged. The few changes inside `src/` are gated behind `#ifdef PORT`:
 mechanical 32-to-64-bit pointer-width fixes, a small number of approved timing
 fixes, and opt-in features such as *All unlocked* and *Skip intro*.
 
-The N64's Reality Signal Processor (RSP), the coprocessor that builds each
+The N64's Reality Signal Processor (RSP), the coprocessor that processes each
 frame's display list, is reimplemented in software. The port interprets the
 graphics commands (GBI) the game emits and translates them to OpenGL,
 bypassing the RDP entirely. Video, audio, input, timers and save storage are
-handled by a small dedicated layer following the Perfect Dark PC port's
-architecture. See [Internals](https://github.com/jkdansereau/goldeneye-pc-port/blob/main/docs/internals.md) for details.
+handled by a small dedicated layer that follows the architecture of the
+[Perfect Dark PC port](https://github.com/fgsfdsfgs/perfect_dark), which runs
+on the same Rare engine. See [Internals](https://github.com/jkdansereau/goldeneye-pc-port/blob/main/docs/internals.md) for details.
 
 ## Documentation
 
@@ -176,7 +171,7 @@ architecture. See [Internals](https://github.com/jkdansereau/goldeneye-pc-port/b
   (function () {
     var slides = [
       { src:"img/shots/feature-splitscreen.jpg", cap:"2-player split-screen — v0.5.0" },
-      { src:"img/shots/feature-options.jpg", cap:"PC options menu, custom crosshair colour — v0.5.0" },
+      { src:"img/shots/feature-options.jpg", cap:"PC options menu, custom crosshair color — v0.5.0" },
       { src:"img/shots/shot-01.jpg", cap:"Dam — v0.5.0 intro attract, 4K" },
       { src:"img/shots/shot-03.jpg", cap:"Runway — v0.5.0 intro attract, 4K" },
       { src:"img/shots/shot-04.jpg", cap:"Surface — v0.5.0 intro attract, 4K" },
