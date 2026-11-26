@@ -72,8 +72,8 @@ two things:
   status) is the engineering record behind every fix. Derivative projects are
   asked to preserve or link to it rather than fork-and-forget.
 
-Stripping the attribution is the one thing that turns a fork into something
-we no longer recognize as a descendant of this project.
+Removing the attribution is the one change that makes a fork no longer
+recognizable as a descendant of this project.
 
 ## Where to look
 

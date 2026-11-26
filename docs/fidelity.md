@@ -57,9 +57,9 @@ variance, and replay-state determinism from the very first random draw,
 in every release before v0.3.0. Because of the fix, RNG-derived output —
 including the save-file CRC — changed, which meant existing save files
 and any previously recorded replays no longer validate; v0.3.0's release
-notes describe the automatic save migration that handles this. We'd
-rather say this plainly than let a "verified bit-exact" claim stand
-uncorrected, both when it was wrong and now that it's fixed.
+notes describe the automatic save migration that handles this. It is
+recorded here so that the earlier "verified bit-exact" claim does not
+stand uncorrected.
 
 Everything else checked (the documented ABI/pointer-width exceptions used
 for the 32-to-64-bit transition, a sample of the finding log's own claimed

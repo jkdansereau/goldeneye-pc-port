@@ -1,23 +1,21 @@
 # GoldenEye 007 PC Port - @VERSION@
 
 A native PC port of the original Nintendo 64 *GoldenEye 007*, compiled from the
-[GoldenEye 007 decompilation](https://github.com/n64decomp/007). No emulator.
+[GoldenEye 007 decompilation](https://github.com/n64decomp/007). It is not an emulator.
 
-The full single-player campaign runs at 120 fps and beyond (up to 240, or Auto to match your
-monitor: F10 -> *Video*), or at a steady 60 fps on a 60 Hz display. 2-4 player split-screen multiplayer
-runs on every multiplayer map (2 and 3 player sessions are the ones playtested
-with real controllers; a four-pad session is still open). Mods and HD texture packs are supported as an opt-in
-(`data/mods/`, `mods/<name>/textures/`); the XBLA HD layer is experimental and
-off by default. This is a pre-1.0
-release: the known issues are listed at
-<https://github.com/jkdansereau/goldeneye-pc-port/blob/main/docs/ROADMAP.md#known-issues>.
-Feedback is very welcome.
+- The full campaign, at 60 fps or up to 240 fps on faster displays
+  (F10 -> *Video* -> *Frame rate cap*; *Auto* matches the monitor).
+- Split-screen multiplayer for 2-4 players on every multiplayer map.
+- Mods and HD texture packs, opt-in and experimental (`data/mods/`,
+  `mods/<name>/textures/`).
+
+This is a pre-1.0 release. Known issues:
+<https://github.com/jkdansereau/goldeneye-pc-port/blob/main/docs/ROADMAP.md#known-issues>
 
 Project & source: <https://github.com/jkdansereau/goldeneye-pc-port>
 
-This is the **@PLATFORM@** build. The executable is `@EXE@`, next to the PAL and
-Japanese builds of the same version. You run `@EXE@`; the game starts the build
-that matches the ROM you put in `data/`.
+This is the **@PLATFORM@** build. Run `@EXE@`; it starts the US, PAL or
+Japanese build to match the ROM in `data/`.
 
 ---
 
@@ -47,9 +45,9 @@ on Linux, `sha1sum ge007.ntsc-final.z64`; on macOS, `shasum ge007.ntsc-final.z64
 3. Copy your ROM into it, named for its region from the table above — for the US
    cart, `data/ge007.ntsc-final.z64`.
 
-That's all. On first launch the game generates its asset files from the ROM
+On first launch the game generates its asset files from the ROM
 (`data/pcmodels-<region>/` and `data/pccg-<region>/`); that first run
-takes a few extra seconds. No Python, no compiler, nothing to install. If
+takes a few extra seconds. No other software is required. If
 you replace the ROM later, delete those two folders and they are made again.
 
 ## 3. Run
@@ -106,18 +104,18 @@ Everything stays inside this folder; nothing is written anywhere else.
 ## 6. Updating to a newer version
 
 Unpack the new version into a new folder, then copy your ROM, `ge007.eep`
-and `ge007.ini` into its `data` folder. Don't copy the generated
+and `ge007.ini` into its `data` folder. Do not copy the generated
 `pcmodels-*` / `pccg-*` folders: the new version makes its own.
 
-## 7. Problems?
+## 7. Troubleshooting
 
 - **A window that says the ROM is missing or wrong:** check the file is in
   `data/`, named as in the table above, in `.z64` byte order, and that its
   SHA-1 matches.
 - **Black screen or no window:** update your graphics driver (OpenGL 3.0 is
   needed).
-- **No sound:** tell us your distro and audio driver; the port opens the device
-  through SDL2 and logs what it chose in `data/ge007.log`.
+- **No sound:** the audio device SDL2 selected is recorded in `data/ge007.log`.
+  Include that line, your distribution and audio driver in an issue.
 - **The game crashes:** open an issue at
   <https://github.com/jkdansereau/goldeneye-pc-port/issues> and attach
   `ge007.crash.log`, the tail of `data/ge007.log`, the output of `@EXE@ --version`,
@@ -125,7 +123,7 @@ and `ge007.ini` into its `data` folder. Don't copy the generated
 
 ## 8. Legal
 
-Non-commercial fan preservation / research project. **Not** affiliated with,
+A non-commercial fan preservation and research project. **Not** affiliated with,
 endorsed by, or sponsored by Nintendo, Rare, Microsoft, MGM, Danjaq, or EON
 Productions. No ROM, game assets, or official logos are distributed.
 

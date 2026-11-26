@@ -9,7 +9,7 @@ description: Architecture behind the PC port; the software RSP-emulation approac
 > architecture reference. Sections 1–9 describe the design; section 10 lists
 > external references. The phased plan in section 8 is largely done through
 > Phase 2; for current status see the
-> [README](https://github.com/jkdansereau/goldeneye-pc-port#status) and
+> [README](https://github.com/jkdansereau/goldeneye-pc-port#status-and-roadmap) and
 > [`ROADMAP.md`](https://github.com/jkdansereau/goldeneye-pc-port/blob/main/docs/ROADMAP.md);
 > for the blow-by-blow finding log see
 > [`dev/findings.md`](https://github.com/jkdansereau/goldeneye-pc-port/blob/main/docs/dev/findings.md).

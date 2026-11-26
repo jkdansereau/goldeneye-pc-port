@@ -128,7 +128,7 @@ again) closes. With a keyboard, use `F10`, the arrow keys, Enter and Backspace.
   prepared mod folder can be dropped onto the running game or onto the
   executable; `Video.TexturePack` selects a folder of replacement textures; a
   `modconfig.txt` mod can retune weapons and ammo with no ROM bytes. See the
-  README's [Modding](../README.md#modding) section.
+  [modding guide](modding.md).
 - **Gyro aim:** a controller with a motion sensor (DualSense, Switch Pro, the
   Steam Deck's own gyro) can turn the view. Off by default; *Gyro aim* offers
   *Always*, *While aiming* and *Toggle* (with a chosen toggle button), plus
@@ -136,7 +136,7 @@ again) closes. With a keyboard, use `F10`, the arrow keys, Enter and Backspace.
   rows appear only while a seated pad reports a gyro.
 - **macOS (Apple Silicon), experimental:** a `macos-arm64` download, not
   notarized (one Terminal command to unblock it, see [macOS](#macos-apple-silicon-experimental)),
-  or build from source. I'd like test reports.
+  or build from source. Test reports are welcome.
 - **Graphics options:** resolution, borderless or exclusive fullscreen,
   a Center window action while windowed, MSAA (up to 16×), anisotropic
   filtering, and nearest, bilinear, trilinear or the N64's own 3-point
@@ -268,7 +268,7 @@ needs your own copy of the HD release, and is a different route from `Video.Text
 clean-slate run). `--version` prints the build id. `--mod <name>` starts with
 the prepared mod `data/mods/<name>/` instead of the vanilla game. The developer
 argument `-level_NN` boots straight into a level; it is known to leave later
-menus and attract demos with too little texture memory (D1220), so don't use it
+menus and attract demos with too little texture memory, so do not use it
 for play.
 
 ## What's a ROM?
@@ -323,10 +323,10 @@ Privacy & Security, scroll down to the message about `ge007.aarch64` and click
 Then set up `data/` with your ROM as in the package README and run
 `./ge007.aarch64` from that folder in Terminal. If you launch it before
 clearing the quarantine flag, it can hang before a window appears (most likely
-Gatekeeper), and clearing the flag afterwards doesn't fix that copy. In that
-case, extract the archive again, clear the flag and then launch. I have run
-the package on one M3 Mac only, so test reports (what Mac, what macOS, what
-happened) are very welcome.
+Gatekeeper), and clearing the flag afterwards does not fix that copy. In that
+case, extract the archive again, clear the flag and then launch. The package
+has been tested on one M3 Mac only; reports (Mac model, macOS version, what
+happened) are welcome.
 
 ## Updating
 
@@ -373,12 +373,12 @@ want to keep your progress.
   **More info**, then **Run anyway**.
 - **Black screen or no window:** update your graphics driver; the port needs
   OpenGL 3.0.
-- **No sound on Linux:** tell us your distro and audio driver. The port opens
+- **No sound on Linux:** the port opens
   its audio device through SDL2 and logs which driver it chose in
   `data/ge007.log`; `SDL_AUDIODRIVER=pulseaudio` / `alsa` / `pipewire` picks one
-  for a run.
+  for a run. When reporting the problem, include your distribution and audio driver.
 - **Wrong resolution on the Steam Deck:** F10 → *Video → Resolution*.
-- **Where are my saves?** `data/ge007.eep`. Copy it somewhere safe while the
+- **Save location:** `data/ge007.eep`. Copy it somewhere safe while the
   game is not running to back it up.
 - **The game crashes:** open an
   [issue](https://github.com/jkdansereau/goldeneye-pc-port/issues/new/choose)

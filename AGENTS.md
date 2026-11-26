@@ -9,32 +9,29 @@
 - **Current status:** the README "Status" section (`docs/dev/LEVEL-STATUS.md` is a historical per-level sweep record). Current task + environment: `docs/HANDOFF.md` (a rolling local working file — may be absent in a fresh clone; fall back to the README "Status" section).
 - **Dispatching subagents?** `docs/dev-process.md` — task budgets/deadlines, file partitioning, pre-flight, the standard brief template. Every investigation subagent reads `docs/porting-notes.md` first and appends to it.
 
-## Public site pages (`docs/`) — presentation layer, not a source of truth
+## Public site (`docs/index.md`) — presentation layer, not a source of truth
 
-The repo's homepage and sub-pages are published by GitHub Pages; the local
-preview is `node scratch/build_preview.mjs site` → `scratch/_site/` (served
-with `node scratch/serve_preview.mjs 8777`). The site is a **presentation
-layer over the reference docs, kept in a separate area, and allowed to go
-stale** — never let it poison a work item:
+GitHub Pages publishes a **single landing page**, `docs/index.md` (plus the
+themed `docs/404.html` and the images under `docs/img/` and `docs/media/`);
+everything else under `docs/` is excluded in `docs/_config.yml` and is linked
+from the landing page by its GitHub URL (decided 2026-11-26, following the
+README-first layout of the reference ports such as Ship of Harkinian and
+Zelda 64: Recompiled). Local preview: `node scratch/build_preview.mjs`.
 
-- **Pure site pages** — `docs/index.md`, `documentation.md`,
-  `the-software-rsp.md`, `the-asset-pipeline.md`, `framerate-and-pacing.md`,
-  `input-and-aim.md`, `saves.md`, `security.md`, `fidelity.md` —
-  summarise the ROADMAP / README / finding log / release notes. **Do not
-  consult them as work information, cross-check against them, or treat a
-  mismatch with `docs/ROADMAP.md` or the finding log as a bug** (that is
-  the expected, independent-staleness case). Update them only when the task
-  says so, and source every fact from the ROADMAP / README / finding log —
-  never the other way round. The footer "last updated" date in
-  `docs/_layouts/default.html` is the same class of site-only detail.
-- **Shared files** — `docs/internals.md`, `porting-notes.md`,
-  `building.md`, `dev-process.md`, `dev/agentic-development.md` are
-  authoritative working docs that the site publishes verbatim; edit them
-  normally as part of dev work and the site picks up the change for free.
-
-Keep the split intact: no working notes migrate into pure site pages, and
-never edit a shared doc merely to make the site read better — if the site is
-stale, fix the site page (or the fact upstream, as its own task).
+- **The landing page summarises** the README, ROADMAP and release notes and
+  may go stale. Do not consult it as work information or treat a mismatch
+  with `docs/ROADMAP.md` or the finding log as a bug. Update it only when the
+  task says so, sourcing every fact from the ROADMAP / README / finding log.
+- **A new top-level `.md` under `docs/` is published unless added to the
+  `exclude:` list** in `docs/_config.yml` (`dev/` is excluded as a whole).
+- **Player and reference docs live in the repo:** `README.md`,
+  `docs/user-guide.md`, `docs/modding.md`, `docs/about.md`, `docs/building.md`,
+  `docs/security.md`, `docs/fidelity.md`, `docs/internals.md`,
+  `docs/porting-notes.md`, `docs/dev-process.md`. Edit them normally.
+- **Public text voice:** neutral, professional technical writing — no
+  "I/we", no contractions, no finding labels or internal process terms in
+  player-facing text (README, landing page, release notes, bundle README,
+  user and modding guides). The repository is a public portfolio piece.
 
 ## Non-negotiables
 
