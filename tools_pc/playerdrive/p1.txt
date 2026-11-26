@@ -46,13 +46,9 @@ shot p1_after_watch_return
 key F10
 wait 1200
 shot p1_f10
-key Down
-key Down
-key Down
-key Down
-key Down
-key Down
-wait 500
-shot p1_f10_quit_selected
-key Return
+key Escape
+wait 800
+# quit with the window close button: in a level the F10 hub remembers its cursor row, so a Down-count
+# to "Quit to Desktop" is not deterministic (it opened the Controller page on the X220, 2026-11-26)
+close
 expectexit 25
