@@ -228,7 +228,7 @@ def shot(name):
     global seq
     pngs = lambda: set(glob.glob(os.path.join(game, "**", "*.png"), recursive=True))
     before = pngs(); ensure_focus("shot " + name); tap("F12")
-    new = None; dl = time.monotonic() + 4
+    new = None; dl = time.monotonic() + 8   # 8 s: the X220 can take >4 s to write a PNG
     while time.monotonic() < dl and not new:
         time.sleep(0.2); n = pngs() - before
         if n: new = max(n, key=os.path.getmtime)

@@ -18,7 +18,6 @@
  */
 
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 #include <stdarg.h>
 
@@ -211,7 +210,9 @@ static int mdCopyFile(const char *a, const char *b)
      * for any thread with a small explicit stack -- SDL2's 64 KiB audio thread
      * ("Couldn't create audio thread": no sound on the pulseaudio/alsa drivers). */
     enum { MD_COPY_BUF = 1 << 16 };
-    char *buf = malloc(MD_COPY_BUF);
+    /* SDL_malloc: port/shim/stdlib.h routes C TUs to the N64 libc stub, which
+     * declares no malloc/free (macOS GCC then fails the build, D1225 follow-up). */
+    char *buf = SDL_malloc(MD_COPY_BUF);
     if (!buf) {
         fclose(in);
         fclose(out);
@@ -224,7 +225,7 @@ static int mdCopyFile(const char *a, const char *b)
             ok = 0;
             break;
         }
-    free(buf);
+    SDL_free(buf);
     if (ferror(in))
         ok = 0;
     fclose(in);

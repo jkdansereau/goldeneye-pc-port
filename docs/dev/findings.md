@@ -30730,6 +30730,8 @@ actually drawn, including the game's own per-frame timing (`g_ClockTimer` class)
 
 **Verification (X220, source build of `87685b05` + this change):** default driver -> `opened SDL audio device at 22050 Hz (driver pulseaudio)`; `SDL_AUDIODRIVER=pulseaudio` and `alsa` both open; GE_QUITFRAME runs exit rc 0. `gcc -fsyntax-only` of `moddrop.c` clean under the ntsc/pal/jpn REGION_DEFS. The identity tier PASSes the fixed build with `tls=2080B`. Confidence: high (mechanism measured on both binaries; the fix is confirmed on all three drivers).
 
+**Follow-up (macOS build).** The first fix used `malloc`/`free` from `<stdlib.h>`, but `port/shim/stdlib.h` routes C TUs to the N64 libc stub, which declares neither. Windows and Linux got the prototypes leaked through other headers; macOS GCC 16 (`-Werror=implicit-function-declaration`) failed the build in all three regions. Now `SDL_malloc`/`SDL_free` (`SDL.h` is already included). Lesson: a `port/` change is compile-checked on all three host OSes before the release line moves.
+
 **Generalisable:** never put a large `_Thread_local` (or `__thread`) object in the port. On glibc it shrinks every thread's usable stack, and threads created with a small explicit stack (SDL audio, some library helper threads) fail outright. Use the heap or a plain static under a lock.
 
 ## D1226: the kernel heartbeat logged a false hang ("no frame rendered for 18446744073709551 ms") while frames were still rendering -- FIXED 2026-11-26 (port)
