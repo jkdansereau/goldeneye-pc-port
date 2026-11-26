@@ -30909,6 +30909,19 @@ jobs wait and `release` is blocked -- the local proofs above stand in for those 
 locally" must include the CI status of the exact commit being tagged; a green local gate table said nothing about
 a docs-drift check that only CI runs.
 
+**6. Re-issue + re-gate: the line is now `fb4952dc` (tag `v0.7.0` moved on Forgejo).** Rebuilt from `main` `943553b7` in
+two independent clones (identical tip `fb4952dc`, tree `0e4f56f3` = `main`; G2 base untouched; census 768 canonical + 1
+Julio record-merge; G8a 0 / G8b 0 / G8c 37; G4b diff identical to the accepted runs), a fast-forward over `2d3826a2`
+(backup tag `backup/release-v0.7.0-2d3826a2-precut-2026-11-26`). CI `validate` green on the identical tree (Forgejo run
+203). Artifacts stamped `fb4952dc` (stamp proven per exe: new sha 1, old sha 0): Windows `eb79e2b0`/`12c13ee9`/`d87a23a6`
+-- identity + leak 6/6 (lead box), selftest/wrong-region/soak 9/9 + menu sweep 20/20 (clean exits, no crash, no
+`[ERROR]`) on `<pc2>`; Linux (sniper image) `6755cbd4`/`3b2becc9`/`10cba4e4` -- tarball checks as in part 1, X220
+artifact tiers 15/15 + clean first launch x3 (its sweep/chaos stand from `2d3826a2`: the X220 session would not unlock
+remotely; no compiled change between the two tips); macOS 3-region bundle, tiers 15/15. Forgejo release #36 carries the
+re-cut `0.7.0` packages (exes byte-identical to the gated ones), round-trip verified again. Two staging traps on
+`<pc2>`: a `robocopy` inside the interactive task failed silently twice (stage the install over ssh first), and a
+sweep-only task needs the screensaver kill + keep-awake the combined runner had, or the screen-capture precheck aborts.
+
 **Generalisable:** a release-job guard is only as good as its file list -- name the exact published files and
 fail on absence instead of globbing; and classify version strings with anchored regexes, never shell globs,
 whose `*` swallows suffixes.
