@@ -1138,7 +1138,8 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D1227 | Player-realistic menu-driven level sweep (tools_pc/playerdrive): every solo mission reached through the menus with real OS input on Windows/macOS/Linux X11, STAGE log line as evidence; plus CI's pinned get-pip.py checksum had drifted (the tag build would fail), now a versioned pip zipapp | DONE 2026-11-26 (tools + CI) |
 | D1228 | Release classification: the v0.7.0 notes say it is the first release not marked pre-release, but CI's release job passed `--prerelease` for **every** tag, so the GitHub Release would still have carried the pre-release badge and never become "latest" | FIXED 2026-11-26 (`.github/workflows/ci.yml` only; tag grammar decides, still always draft) |
 | D1229 | v0.7.0 pre-cut review pass (rule 6): CI's `macos-build` compiled NTSC only, so the published macOS asset would have carried one region exe while the release notes *and its own bundled README* claimed three; two of three bundles lacked the converter's CPython/PyInstaller license texts that NOTICE promises; five user-facing claims corrected against measurement (glibc floor 2.29, Windows tiers 15/15, Windows 10 not 11, 4-pad split-screen is a verification gap not a missing feature, the playtest row now names what was walked) | FIXED 2026-11-26 (CI + bundlers + docs; no `src/` or `port/` change) |
-| D1230 | v0.7.0 local readiness pass at the Forgejo-tagged tip `2d3826a2`: Windows 15/15 + 20/20 menu sweep + chaos, Linux built in CI's sniper image and run on the X220 (15/15 + 20/20 + chaos), macOS 3-region bundle 15/15, Deck 21/21 crash-free (accepted drift), Forgejo draft-release rehearsal of the notes/assets/sidecars; CI fixes: the TLS guard checked 1 of 3 Linux exes, and `-rc` tags were classified as full releases (case glob `*` swallowed the suffix); cut-session traps banked (stale `GE_BUILD_HASH` cache, `git tag -a` without a commit) | DONE 2026-11-26 (CI only; no `src/` or `port/` change) |
+| D1231 | v0.7.0 re-cut at `994e939c` gated on four machines (Windows, Linux X220, Steam Deck, macOS M3: 15/15 artifact tiers, 20/20 menu sweeps wherever the desktop was usable, the new chaos2 hostile-state cases, settings walk and seeded chaos), the Dam crosshair rows closed as a shot-mode harness limitation with capture proof, Forgejo `main` merged, `validate` green on the new tip, tag `v0.7.0` and release #36 moved to the `994e939c` packages; traps banked (a Windows post-task pointed at a deleted repo checkout so two lanes silently never ran; `settings_cycle.sh` picks the Microsoft Store `python3` stub; a chaos case whose pre-kill state was already complete is not recovery coverage) | DONE 2026-11-26 (no `src/` or `port/` change) |
+| D1232 | First-launch asset-conversion failure is never reported: `romConvertEnsureSidecars` signals failure with −1 while its only caller tests `!ret`, so the D1222 clean-abort box is dead code for every case it was written for; on Windows `GetModuleFileNameA` codepage bytes are re-decoded as UTF-8 in `rcSpawn`, which returns −1 before `CreateProcessW`, so a bundle in a path containing non-ASCII characters converts nothing and the game boots and access-violates in `modelPromoteNodeOffsetsToPointers+0x30` (D179's tail); relatedly `--mod <name>` on a manifest with no `base_rom_size` exits rc 1 with nothing logged | OPEN 2026-11-26 (diagnosed on the published build; `port/`-only fix owed, rebuild plus re-gate needed) |
 Phase 2 replaced the Phase-1 demo loop with the real `mainproc()` on real OS
 threads, compiled GE's real `src/sched.c`, and brought in PD's fast3d software
 RSP (`port/fast3d/`). The boot path now runs: ROM map → DRAM reserve → video
@@ -30925,3 +30926,174 @@ sweep-only task needs the screensaver kill + keep-awake the combined runner had,
 **Generalisable:** a release-job guard is only as good as its file list -- name the exact published files and
 fail on absence instead of globbing; and classify version strings with anchored regexes, never shell globs,
 whose `*` swallows suffixes.
+
+## D1231: v0.7.0 re-cut at `994e939c` gated on four machines, chaos2 wave, settings lanes on Windows (which had silently never run), crosshair question closed; Forgejo tag + release #36 moved -- DONE 2026-11-26 (no `src/`/`port/` change)
+
+**Why.** The documentation pass (6525e0f8) moved the tree, so the release line was rebuilt as `994e939c`
+(tree `6019ee16`, fast-forward over `fb4952dc`, reproduced byte-identically from two fresh clones). Code
+identity proven before gating: `git diff fb4952dc 994e939c -- src port CMakeLists.txt` and
+`git diff 2d3826a2 994e939c -- src port CMakeLists.txt` are both **empty** — only docs/README/AGENTS/CI prose
+moved. This entry records the gate at `994e939c` and the Forgejo-side completion; GitHub was not touched
+(maintainer direction).
+
+**1. Platform verdicts at `994e939c`** (logs: `scratch/out/rel994/`, `scratch/out/forgejo-rel-994e/`,
+the `<pc2>` wave root `ge070-994e/{out,chaos2,breadth/out/ml}`, X220 `~/l13out/`, Mac
+`~/ge007/{macfinal-summary.txt,chaos2-994,sc994-summary.txt}`):
+
+| Machine | Result |
+|---|---|
+| Windows (`<pc2>`) | identity + leak census 6/6 PASS (run from the release-line checkout; the identity check FAILs against a non-release HEAD -- the known trap); build checks 15/15 in all three regions; selftest / wrong-region / 90 s soak rc 0 x3; **menu-driven 20-mission sweep 20/20 ok, 20/20 `EXIT rc=0`, no crash log**; chaos2 complete; **settings lanes: ordered walk with the fullscreen rows -- 77 rows, 0 unchanged, 0 restore failures, 0 slow frames, PASS; chaos 994,300 -- 300 random changes over 72 rows, 0 restore failures, PASS** |
+| Linux (X220, Fedora 37, HD 3000) | first launch clean in all three regions with PulseAudio, 0 `[ERROR]`; artifact tiers 15/15; settings walk `--window` PASS; settings chaos 994,300 PASS; chaos2 complete (rerun with clean data in `~/l13out/chaos2b/`); **menu sweep NOT run: the playerdrive harness aborts on `loginctl LockedHint=yes` -- the GNOME session needs the maintainer's own `loginctl unlock-sessions`** |
+| Steam Deck | 21/21 levels crash-free + orderly quit PASS; structural tier differs on runway / statue / streets -- the run-to-run drift class already accepted for v0.7.0 |
+| macOS (M3) | artifact tiers 15/15; clean unpack; file matrix 5 BOX / 10 TITLE; menu sweep 20/20 ok + 20/20 rc 0; p1 / p7 / f12t / m1 chaos all `EXIT rc=0`, no crash log; chaos2 complete; settings walk PASS, chaos 994,300 PASS |
+
+**2. chaos2 (new hostile-state cases, `scratch/out/rel994/chaos2.sh`) -- Windows + Linux + macOS.**
+- `c01` first-launch conversion interrupted (kill at 3 s / 8 s / 15 s, then relaunch): recovery proven only in
+  the 3 s case (0 sidecars → the converter re-runs → title). In the 8 s / 15 s cases the counts are already the
+  **complete** set (`pccg=2 pcm=3`), so those runs prove nothing about recovery -- they only show the converter
+  had finished. Recorded so a later reader does not count them as coverage.
+- `c02` 11 hostile files in `data/mods/`: **all refused with specific messages, 0 imported, 0 files escaped the
+  mods folder** on every platform (the harness's `refused-lines=4` counts its own regex matches, not refusals --
+  the log carries 11 `[ERROR] rommod:` lines plus the scan summary).
+- `c02b` select the malformed prepared mod folder at launch (`--mod badfolder`): the game **refuses and exits
+  rc 1** on all three platforms -- that is the intended `--mod` contract (main.c: an explicitly requested mod
+  must not silently fall back to vanilla; a `Game.Mod` that cannot load *does* fall back with a warning).
+  The refusal names nothing in the log; see D1232.
+- `c03` truncated/deleted generated assets + a level load: the converter re-runs, sidecars regenerate, 22 s of
+  level play, orderly quit, 0 `[ERROR]` (Windows, Linux, macOS).
+- `c04` bundle in a folder whose name contains non-ASCII characters: **works on Linux and macOS, crashes on
+  Windows** -- see D1232.
+- `c05` hard kill mid-level then relaunch: title reached, `ge007.eep` 2048 B before and after.
+
+**3. The Dam crosshair rows in the settings `--shots` walk are a harness limitation, not a regression.** The
+`Video.Crosshair*` rows read "NO VISIBLE CHANGE" because shot mode freezes the world (`g_ClockTimer` held at 0
+via `optionsSettingsCycleFreeze()`), and in that state Dam never leaves its intro camera: the capture has no
+player view, no HUD and no gun model, so there is no crosshair on screen to hide, recolour or resize. Proven
+at `994e939c` on the X220 (`~/xhprobe/`, four runs of `-level_33`, 1224x918 captures at frames 1300-2500,
+`GE_INPUTSCRIPT_MS=1 GE_INPUTSCRIPT=3000:RHOLD`):
+- aim held: the crosshair **is drawn** (sight visible in `p2-aim/ppm/frame_002500.ppm`);
+- `CrosshairHide = 1` vs the same aim baseline: **12-14%** of centre-region pixels change;
+- `CrosshairRed/Green/Blue = 0` + `CrosshairSize = 200`: **27-28%** of centre-region pixels change.
+So the rows work; the shot-mode scene can't show them. Owed (tooling): make `--shots` crosshair rows run in a
+state that reaches the player view (or drive aim through the overlay), and make `settings_cycle_report.py`
+attribute a coalesced restore mask to the right row (the Bunker 1 "FAIL Video.Anisotropy shader rebuild" was
+the TextureFilter+Anisotropy mask blamed on the wrong row).
+
+**4. Two harness traps found while finishing the wave.**
+- The `<pc2>` post-task ran the settings lanes with `Set-Location` pointing at that box's repo checkout from the
+  `2d3826a2` wave -- deleted after the previous wave -- so both lanes failed with `tools_pc/settings_cycle.sh: No
+  such file or directory` and the summary recorded nothing. A lane that never started must be visibly different
+  from a lane that ran and passed.
+- `settings_cycle.sh` picks the report interpreter with `command -v python3 || command -v python`; on that
+  Windows box `python3` is the Microsoft Store execution-alias stub, so the run exited 49 with
+  "Python was not found" **after** the game itself had completed cleanly (exit 0, work dir kept). Re-running
+  `settings_cycle_report.py` with the real `Python312` interpreter against the kept log gave the PASS verdicts
+  quoted above. Owed (tooling): probe candidates with `--version` instead of `command -v`, and let `--python`
+  name the report interpreter as well as the shot comparison.
+
+**5. Forgejo completion.** `docs/public-pass` (6525e0f8) fast-forwarded into `main` and pushed (the previous
+session's blocked push); shortlog `718cdafa..6525e0f8` = canonical identity only. Local pre-checks re-run at the
+tip: `gen_env_probes.py --check`, `gen_findings_index.py --check`, `gen_tracker_indexes.py --check` all rc 0.
+Actions `validate` on `release/v0.7.0` @ `994e939c` = **success** (job 163, run 207; read through
+`GET .../actions/tasks` -- this Forgejo has no `/runs/<id>/jobs` route, and act-style run ids differ from the
+`html_url` run numbers). Tag `v0.7.0` moved: `fb4952dc` → `994e939c`, annotated, tag object `dba32133`,
+`git ls-remote` verified `^{}` = `994e939c`; the old point kept as `backup/v0.7.0-tag-fb4952dc-2026-11-26`.
+Release #36: the six `fb49` assets deleted, the six `994e939c` assets uploaded (win zip 29418406, linux
+tar.gz 26829145, mac tar.gz 15398819 + `.sha256` each; all sidecars `sha256sum -c` OK), body replaced with the
+rendered release notes (`sed 's/<version>/0.7.0/g' .github/release-notes.md`), `draft=false`,
+`prerelease=false`. Asset stamp proof: every exe inside the three archives contains `994e939c` exactly once --
+win `dc5fcb4c`/`5c0c791b`/`3287d4e7`, linux `3050f657`/`83135037`/`1c5a661c`, mac `61e1885a`/`2ef5f5c4`/`56036826`
+(the mac package is the plain-`0.7.0` re-wrap of the tested `994e939c` bundle; `diff -rq` shows only README.md
+differing). The `ge994gates` / `ge994post` scheduled tasks on `<pc2>` deleted after the wave closed. GitHub
+untouched.
+
+**Generalisable:** (1) when a helper signals failure with a negative code and its caller tests `!ret`, the guard
+is dead code -- check that every "abort cleanly" branch is reachable with the codes the callee actually returns
+(D1232); (2) a re-cut of a release line is only safe to gate on prior results if the code diff against the old line is proven empty -- run that diff first, then re-run only what a docs-only change can invalidate;
+(3) prove what a chaos case actually exercised: a "recovery" run whose pre-kill state was already complete is not recovery coverage.
+
+## D1232: the "abort boot cleanly" guard for a failed asset conversion is dead code (`romConvertEnsureSidecars` returns −1, the caller tests `!ret`); on Windows the converter also never starts when the bundle sits in a path with non-ASCII characters -- OPEN 2026-11-26 (diagnosed, no fix applied; `port/`-layer fix owed)
+
+**Symptom (chaos2 `c04`, Windows only).** Unpack `goldeneye-pc-port-0.7.0-win64.zip` into a folder whose name
+contains characters outside ASCII (the test used `Gold Eye ünï 007 (test)`), put the ROM in `data/`, start it.
+The log reads:
+
+```
+[INFO ] romconvert: sidecars missing — running ...\Gold Eye <mojibake> 007 (test)\prepare-assets/ge007-convert.exe (one-time, a few seconds)…
+[ERROR] romconvert: ge007-convert exited with code -1 — see its output above (a non-retail or byte-swapped ROM will fail here)
+[ERROR] romconvert: data/pcmodels-ntsc-final/ and data/pccg-ntsc-final/ are still missing — cannot continue
+[WARN ] pcmodels: pcmodels-ntsc-final/pcmodels.bin not found — model loads will fail; run "python tools_pc/d43_emit.py"
+[WARN ] pccg: pccg-ntsc-final/pccg.bin not found -- stage loads will fault; run "python tools_pc/d69_emit.py"
+[INFO ] romdataInit: ge007.ntsc-final.z64 (12582912 bytes) mapped at 0x10000000 (cart base)
+... STAGE 90, three frames drawn ...
+[ERROR] FATAL: EXCEPTION: 0xc0000005 ... FAULT ADDR: ffffffffffffffff
+```
+
+and the game writes `ge007.crash.log` (in the `<pc2>` chaos2 work dir, case folder
+`Gold Eye ünï 007 (test)`;
+exe ntsc `dc5fcb4c` pal `5c0c791b` jpn `3287d4e7`, stamp `994e939c`). Same case on Linux (X220) and macOS: the
+converter runs, `pccg=2`, title reached, no crash. Reproduced on Windows with the release bundle, three regions
+share the path handling.
+
+**Mechanism (three separate defects in one chain).**
+
+1. **ACP bytes are re-decoded as UTF-8.** The Windows path helpers use the ANSI forms --
+   `port/src/system.c:378` and `port/src/romdata.c:264` call `GetModuleFileNameA`, and the log line above shows
+   the exe directory already carries the codepage bytes (the `ü` is a single byte that is not valid UTF-8).
+   `rcSpawn` (`port/src/romconvert.c:117-133`) then converts the whole command line with
+   `MultiByteToWideChar(CP_UTF8, 0, cmd, -1, NULL, 0)`; for those bytes it returns 0, `wlen <= 0`, and rcSpawn
+   returns **−1 before `CreateProcessW` is ever called**. "ge007-convert exited with code −1" is not the
+   converter failing -- the converter never ran. (The −1 is also what a too-long command line returns, so the
+   two are indistinguishable in the log.)
+2. **The failure never aborts the boot.** `romConvertEnsureSidecars` returns `1` for success, `1` for an unknown
+   region and **−1** for both failures (no converter found; converter failed / sidecars still missing) -- it has
+   no `return 0` path. Its only caller is `port/src/romdata.c:746`:
+   `if (!romConvertEnsureSidecars(img, romRelPath)) { s_userError = "The game found your ROM … could not convert
+   its assets. Make sure the game folder is writable …"; return -1; }`. `!(-1)` is false, so the user-facing box
+   (the D1222 promise: a bad first launch "says what is wrong instead of closing the window without a word")
+   is unreachable in exactly the cases it was written for: unwritable bundle folder, missing converter,
+   converter failure. The comment above it even names what follows: "Without them the game crashes later in
+   `modelPromoteNodeOffsetsToPointers` (D179), so abort boot cleanly."
+3. **So the predicted crash happens.** Symbolizing the crash log against the build (`nm build-pc/ge007.x86_64.exe`):
+   `#00 modelPromoteNodeOffsetsToPointers+0x30` (faulting instruction `mov 0x8(%rax),%r9`),
+   `#01 load_object_fill_header+0x76`, `#04 lvlManageMpGame+0x61a`, `#05 bossMainloop+0x766`,
+   `#06 bossEntry+0x1c`, `#07 init_menu00_legalscreen+0x6b` — the decomp's model-promotion pass running over a
+   sidecar image that is absent, reached through the stage-90 boot. Not a new fault class: it is D179's tail,
+   arriving through a guard that should have stopped it.
+
+**Secondary, from the same chaos case set (`c02b`).** `--mod <name>` on a mod whose `.import/mod.json` is
+malformed (the test manifest: a `files[].path` of `../../../escape.bin`, `size: -5`, `segs: 99999999`) is
+refused and the game exits rc 1 -- the intended contract in `port/src/main.c:291` (an explicitly requested mod
+must not silently fall back; a `Game.Mod` that cannot load *does* fall back, with a warning). But the refusal
+prints nothing: X220 repro (`~/xhprobe/c02b/`, `--mod badfolder`) exits 1 with a 26-line log containing no line
+that names `badfolder` or the reason. Cause: a manifest with no `base_rom_size` takes
+`port/src/rommod.c:837-841`'s `else { ok = 0; }`, which does not log, and because `ok` is already 0 the
+file/field validation loop -- the part that *does* log through `rommodRefuse` (it is what produced the eleven
+clear `c02` refusal lines) -- never runs. A user typing `--mod mymod` and getting a window that
+opens and closes with no message has no way to find out why. Nothing was imported and nothing escaped, so this
+is a diagnosability defect, not a security one.
+
+**Fix direction (all in `port/`, no game-logic change; nothing applied in the v0.7.0 cut).**
+- Give `romConvertEnsureSidecars` an unambiguous failure code the caller actually tests (return 0, or test
+  `<= 0` at `romdata.c:746`), and name the real cause in `s_userError` (the current text assumes "folder not
+  writable"; the measured causes here were path encoding and converter absence).
+- Make the Windows path helpers return UTF-8 (`GetModuleFileNameW` + `WideCharToMultiByte(CP_UTF8, …)`), or
+  build `rcSpawn`'s command line from wide strings end-to-end, so the encoding used to *produce* the path and
+  the encoding used to *consume* it are the same. `GetCommandLineA`/`sysArgAt` (`system.c:381`) carry the same
+  mismatch into the relaunch path.
+- Log every `rommodRequestOne` rejection with the mod name and the reason, so a `--mod` refusal is visible.
+
+**Status / decision owed.** OPEN, diagnosed on the released code (`src`/`port` identical across `2d3826a2`,
+`fb4952dc` and `994e939c` -- this is not introduced by the re-cut and is present in the published v0.7.0
+packages). A fix touches `port/` and therefore needs a rebuild and a re-gate; the maintainer decides whether it
+is a 0.7.1 patch or lands on the 0.8.0 line. Until it is fixed, the player-visible guidance is: keep the game
+folder on a path that is pure ASCII on Windows. Tracked in `docs/ROADMAP.md` (Known issues + §4 Platform).
+
+**Traps recorded.** (1) A helper that signals failure with a negative code and a caller that tests `!ret`: the
+guard is dead code and the "clean abort" story survives review because both sides *look* like they agree --
+check reachable return codes when reading any abort branch. (2) Windows ANSI-vs-UTF-8: any port layer that
+produces a path with an `…A` API and consumes it with a `CP_UTF8` conversion is a latent failure that only
+shows up in the folders real users actually have. (3) `nm`/`objdump` for symbolizing a shipped crash log live
+in `C:\msys64\mingw64\bin`, not in the default shell PATH; the release exe is not stripped, so crash-log RVAs
+map to function names + offsets directly. (4) Chaos cases must be written so the pre-condition is actually
+created: `c01` kills at 3/8/15 s, but the converter finishes before 8 s, so only the 3 s case tests recovery.

@@ -120,6 +120,7 @@ See the [modding guide](https://github.com/jkdansereau/goldeneye-pc-port/blob/v<
 | macOS is experimental, tested on one Mac, and not notarized | See [Getting started](#getting-started); reports welcome |
 | Steam Deck at 90 fps: frame drops in Bunker 1 and 2 firefights; Jungle slightly less smooth | Set the frame cap to 60 for those levels |
 | Windows: the image can look hazy briefly after alt-tabbing | Recovers on its own after a few seconds |
+| Windows: the game folder is in a path containing characters outside plain ASCII (an accented folder name, some non-Latin account names). The one-time first-launch asset conversion fails there, and the game closes at the title instead of reporting it | Unpack into a folder whose full path uses plain ASCII characters; a folder whose assets are already converted is unaffected |
 | A brief audio gap at the start of a level | Settles once the level is running |
 | Cradle's turret explosions may render incorrectly | Enable *Raise explosion limit* |
 | Above 60 fps, one or two non-interpolated frames during very fast turns or room changes | None needed |
