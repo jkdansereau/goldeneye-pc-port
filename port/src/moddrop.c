@@ -18,6 +18,7 @@
  */
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <stdarg.h>
 
@@ -205,14 +206,25 @@ static int mdCopyFile(const char *a, const char *b)
         fclose(in);
         return 0;
     }
-    static _Thread_local char buf[1 << 16];
+    /* D1225: heap, never _Thread_local. On Linux glibc carves static TLS out of
+     * every new thread's stack, so a 64 KiB TLS buffer made pthread_create fail
+     * for any thread with a small explicit stack -- SDL2's 64 KiB audio thread
+     * ("Couldn't create audio thread": no sound on the pulseaudio/alsa drivers). */
+    enum { MD_COPY_BUF = 1 << 16 };
+    char *buf = malloc(MD_COPY_BUF);
+    if (!buf) {
+        fclose(in);
+        fclose(out);
+        return 0;
+    }
     size_t n;
     int ok = 1;
-    while ((n = fread(buf, 1, sizeof(buf), in)) > 0)
+    while ((n = fread(buf, 1, MD_COPY_BUF, in)) > 0)
         if (fwrite(buf, 1, n, out) != n) {
             ok = 0;
             break;
         }
+    free(buf);
     if (ferror(in))
         ok = 0;
     fclose(in);
