@@ -55,7 +55,7 @@ game's own controller style, the 1.1 to 1.4 selector on the watch.
 In Original, buttons are passed through as the N64's buttons, so 1.3 and 1.4
 move fire and aim the way the console does. The 2.x dual-controller styles work
 too, but the game reads their second stick from the next controller slot, which
-the port doesn't map yet. A second pad assigned to that slot should provide it
+the port does not map yet. A second pad assigned to that slot should provide it
 (untested), so with one pad pick a 1.x style. Saves made with earlier builds
 may hold style 1.2, because the port used to write its forced style back into
 the save. When you switch to Original, pick your style on the watch once.
@@ -83,9 +83,9 @@ controller under *Controller*: pick a player first, set *Layout presets* to
 *Custom*, select an action and press a pad button. Tap B or Esc to cancel, hold
 B to bind B itself, hold Back to clear, and Y clears the selected slot. Each
 action takes up to two buttons. Menus always keep A/X to accept and B/Y to
-cancel, so you can't lock yourself out. There is no warning yet when two
+cancel, so you cannot lock yourself out. There is no warning yet when two
 actions share a button. The Xbox release's "left stick aims the crosshair" and
-"D-pad copies the left stick" behaviors aren't reproduced: the right stick aims
+"D-pad copies the left stick" behaviors are not reproduced: the right stick aims
 and the D-pad strafes, as on the N64.
 
 **Split-screen:** pick Multiplayer from the main menu. With one controller,
@@ -274,7 +274,7 @@ for play.
 ## What's a ROM?
 
 A ROM is a copy of the game cartridge's data, made with a cartridge dumper
-from a cartridge you own. This project can't provide or link one. The port
+from a cartridge you own. This project cannot provide or link one. The port
 needs the big-endian `.z64` format, and every download carries a build for each
 of the three regions:
 
@@ -331,7 +331,7 @@ happened) are welcome.
 ## Updating
 
 Extract the new release into a new folder, then copy your ROM, `ge007.eep`
-and `ge007.ini` from the old `data/` folder into the new one. Don't copy the
+and `ge007.ini` from the old `data/` folder into the new one. Do not copy the
 generated `pcmodels-*` and `pccg-*` folders: the new version makes its own on first start, and
 stale ones from an older version can cause glitches.
 
