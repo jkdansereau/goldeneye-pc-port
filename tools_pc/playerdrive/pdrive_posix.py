@@ -83,6 +83,13 @@ class MacBackend:
             y -= self.TITLEBAR; h += self.TITLEBAR
         sx, sy = fit43(x, y, w, h, gx, gy)
         self._mouse(5, sx, sy); return True
+    def pointer_into(self, pid):   # a player's pointer is over their window before they click
+        r = self.osa('tell application "System Events" to get {position, size} of window 1 of (%s)' % self._p(pid))
+        try: x, y, w, h = [float(v) for v in r.split(",")]
+        except ValueError: return False
+        c = self._cursor()
+        if x + 8 < c.x < x + w - 8 and y + self.TITLEBAR + 4 < c.y < y + h - 8: return False
+        self._mouse(5, x + w / 2, y + self.TITLEBAR + (h - self.TITLEBAR) / 2); return True
     def _attr(self, pid, a, v): return self.osa('tell application "System Events" to set value of attribute "%s" of window 1 of (%s) to %s' % (a, self._p(pid), v))
     def minimize(self, pid): return self._attr(pid, "AXMinimized", "true")
     def restore(self, pid): return self._attr(pid, "AXMinimized", "false")
@@ -185,6 +192,15 @@ class X11Backend:
         if not g: return False
         sx, sy = fit43(*g, gx, gy)
         self.t.XTestFakeMotionEvent(self.d, -1, int(sx), int(sy), 0); self._f(); return True
+    def pointer_into(self, pid):
+        w = self.win(pid); g = w and self._geom(w)
+        if not g: return False
+        U, I = self.U, ctypes.c_int; r, c, rx, ry, wx, wy, m = U(), U(), I(), I(), I(), I(), ctypes.c_uint()
+        self.x.XQueryPointer.argtypes = [ctypes.c_void_p, U, ctypes.POINTER(U), ctypes.POINTER(U), ctypes.POINTER(I), ctypes.POINTER(I), ctypes.POINTER(I), ctypes.POINTER(I), ctypes.POINTER(ctypes.c_uint)]
+        self.x.XQueryPointer(self.d, self.root, ctypes.byref(r), ctypes.byref(c), ctypes.byref(rx), ctypes.byref(ry), ctypes.byref(wx), ctypes.byref(wy), ctypes.byref(m))
+        x, y, ww, hh = g
+        if x + 8 < rx.value < x + ww - 8 and y + 8 < ry.value < y + hh - 8: return False
+        self.t.XTestFakeMotionEvent(self.d, -1, int(x + ww / 2), int(y + hh / 2), 0); self._f(); return True
     def minimize(self, pid): w = self.win(pid); return "ok" if w and self.x.XIconifyWindow(self.d, w, 0) else "FAILED"
     def restore(self, pid): w = self.win(pid); w and self.x.XMapRaised(self.d, w); self._f(); return "ok" if w else "FAILED"
     def fullscreen(self, pid):
@@ -275,6 +291,7 @@ for raw in open(script):
         B.appswitch(); time.sleep(0.3); log("appswitch away -> game frontmost=%s" % B.is_front(proc.pid))
     elif cmd == "click":
         ensure_focus(line); right = len(p) > 1 and p[1] == "right"; hold = int(p[2]) if len(p) > 2 else 60
+        if B.pointer_into(proc.pid): log("pointer moved into the window")
         B.button(right, True); time.sleep(hold / 1000); B.button(right, False); log(line)
     elif cmd == "move":
         ensure_focus(line); n = int(p[3]) if len(p) > 3 else 20; st = int(p[4]) if len(p) > 4 else 8
@@ -316,7 +333,7 @@ for raw in open(script):
         for i in range(count):
             if not alive(): log("rand stopped at %d: process exited rc=%s" % (i, proc.returncode)); break
             k = rng.choice(keys); ensure_focus("rand %d" % i)
-            if k == "LMB": B.button(False, True); time.sleep(0.05); B.button(False, False)
+            if k == "LMB": B.pointer_into(proc.pid); B.button(False, True); time.sleep(0.05); B.button(False, False)
             elif k == "MOUSE": B.move_rel(rng.randint(-300, 300), rng.randint(-150, 150))
             else: tap(k, rng.randint(40, 160))
             steplog.write("%8d   rand[%d] %s\n" % (ms(), i, k)); time.sleep(rng.randint(lo, hi) / 1000); sample_mem()
