@@ -301,8 +301,10 @@ jobs:
       # The GLIBC_* line is the evidence behind the "glibc 2.29 or newer" claim.
       - name: Artifact guard (thread-local size, D1225)
         run: |
-          for e in build-linux/ge007*.x86_64; do
-            [ -f "$e" ] || continue
+          # All three published region exes, named explicitly so a missing
+          # one fails instead of the loop matching nothing and passing.
+          for e in build-linux/ge007.x86_64 build-linux-pal/ge007.pal.x86_64 build-linux-jpn/ge007.jpn.x86_64; do
+            [ -f "$e" ] || { echo "$e: missing — the release tarball expects it"; exit 1; }
             tls=$(readelf -lW "$e" | awk '$1=="TLS"{print $6}' | head -1)
             if [ -n "$tls" ] && [ $((tls)) -gt 16384 ]; then
               echo "$e: PT_TLS memsz $((tls)) B > 16 KiB — SDL audio would fail to start (D1225)"; exit 1
@@ -696,10 +698,13 @@ jobs:
           # A plain vMAJOR.MINOR.PATCH is a full release; a suffixed tag
           # (-rc1, -beta2, ...) stays a pre-release. Draft either way -- the
           # maintainer publishes.
-          case "$TAG" in
-            v[0-9]*.[0-9]*.[0-9]*) PRERELEASE=false ;;
-            *)                     PRERELEASE=true  ;;
-          esac
+          # Anchored regex, not a case glob: in a glob `*` also matches
+          # "-rc1", which made every suffixed tag a full release.
+          if [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            PRERELEASE=false
+          else
+            PRERELEASE=true
+          fi
           ASSETS=(dist/*.zip dist/*.zip.sha256 dist/*.tar.gz dist/*.tar.gz.sha256)
           NOTES="$(mktemp)"
           # Asset names are built from the tag with the leading v stripped

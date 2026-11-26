@@ -1138,6 +1138,7 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D1227 | Player-realistic menu-driven level sweep (tools_pc/playerdrive): every solo mission reached through the menus with real OS input on Windows/macOS/Linux X11, STAGE log line as evidence; plus CI's pinned get-pip.py checksum had drifted (the tag build would fail), now a versioned pip zipapp | DONE 2026-11-26 (tools + CI) |
 | D1228 | Release classification: the v0.7.0 notes say it is the first release not marked pre-release, but CI's release job passed `--prerelease` for **every** tag, so the GitHub Release would still have carried the pre-release badge and never become "latest" | FIXED 2026-11-26 (`.github/workflows/ci.yml` only; tag grammar decides, still always draft) |
 | D1229 | v0.7.0 pre-cut review pass (rule 6): CI's `macos-build` compiled NTSC only, so the published macOS asset would have carried one region exe while the release notes *and its own bundled README* claimed three; two of three bundles lacked the converter's CPython/PyInstaller license texts that NOTICE promises; five user-facing claims corrected against measurement (glibc floor 2.29, Windows tiers 15/15, Windows 10 not 11, 4-pad split-screen is a verification gap not a missing feature, the playtest row now names what was walked) | FIXED 2026-11-26 (CI + bundlers + docs; no `src/` or `port/` change) |
+| D1230 | v0.7.0 local readiness pass at the Forgejo-tagged tip `2d3826a2`: Windows 15/15 + 20/20 menu sweep + chaos, Linux built in CI's sniper image and run on the X220 (15/15 + 20/20 + chaos), macOS 3-region bundle 15/15, Deck 21/21 crash-free (accepted drift), Forgejo draft-release rehearsal of the notes/assets/sidecars; CI fixes: the TLS guard checked 1 of 3 Linux exes, and `-rc` tags were classified as full releases (case glob `*` swallowed the suffix); cut-session traps banked (stale `GE_BUILD_HASH` cache, `git tag -a` without a commit) | DONE 2026-11-26 (CI only; no `src/` or `port/` change) |
 Phase 2 replaced the Phase-1 demo loop with the real `mainproc()` on real OS
 threads, compiled GE's real `src/sched.c`, and brought in PD's fast3d software
 RSP (`port/fast3d/`). The boot path now runs: ROM map → DRAM reserve → video
@@ -30845,3 +30846,57 @@ those dirs are absent; every downstream document then asserts something the arti
 the bundle's contents in the job that produces the published file, not from a differently-configured local run.
 Same family as D1177 (a bundler whose sibling lookup is single-dir silently ships one region) and the
 "same family != identical build tree" rule.
+
+## D1230: v0.7.0 local readiness pass at the tagged tip `2d3826a2` (all platforms + a Forgejo release rehearsal); two CI release-job defects; three cut-session traps -- DONE 2026-11-26 (CI only, no `src/`/`port/` change)
+
+**Why.** Maintainer direction 2026-11-26: no GitHub write until the release is proven locally on our own
+machines + Forgejo. This entry records that proof for the Forgejo-tagged line `2d3826a2` (tree `7884c1d6`,
+tag object `67d1918d`), and is written at the next `main` move rather than at the tip it gates (the D1144
+ordering rule).
+
+**1. Verdicts at `2d3826a2`** (logs: `scratch/out/{sniper/build-2d3826a2.log,sniper/prove-2d3826a2.log,
+mac2d38/,x220-2d38/,corpy-breadth-2d38/,deckgate-2d38/,forgejo-rel/}`, plus the earlier
+`relgate7/res/` + `2d38-idleak-*` Windows rows):
+
+| Platform | Artifact | Result |
+|---|---|---|
+| Windows (lead box + `<pc2>`) | `bundle-win.sh`, exes `cb3d46a6`/`f0a4ef14`/`f565ce9f` | artifact tiers 15/15; **menu-driven 20-mission sweep 20/20 `WAITLOG ok` + 20/20 `EXIT rc=0`, 0 `[ERROR]` exit logs**; p1/p7/f12t chaos all `EXIT rc=0`; no crash log |
+| Linux, built in CI's pinned sniper SDK image | `bundle-linux.sh`, exes ntsc `69375e51` | tarball sha256 OK; 3 region exes; `licenses/` carries CPython + PyInstaller texts (the D1229 fix, proven on a real tarball); RUNPATH `$ORIGIN`; PT_TLS 2096 B and max `GLIBC_2.29` on all three |
+| Linux runtime (X220, Fedora 37, HD 3000) | the same tarball | first launch per region clean (bundled converter, PulseAudio, ERROR 0); artifact tiers 15/15; menu sweep 20/20 + 20/20 rc 0, 0 `[ERROR]` logs; p1/p7/f12t rc 0 |
+| macOS (M3) | `scripts/package-macos.sh` from `build-mac{,-pal,-jpn}` | 3 region exes (CI's `Verify bundle regions` regex returns 3 on it); `licenses/` carries CPython + PyInstaller texts; artifact tiers 15/15 (soak max_frame 7147 / 5957 PAL / 7148) |
+| Steam Deck | the sniper-built ntsc exe via `release_gate.sh deck` | 21/21 crash-free + clean quit PASS; structural tier 3 levels differ (runway, statue, egypt) -- the run-to-run-varying drift class ACCEPTED for v0.7.0 in the review packet (previous waves 4-5 levels; runway + statue recur) |
+
+**2. Forgejo release rehearsal (the publish path without GitHub).** The three packages were re-cut with the
+plain version `0.7.0` (exes byte-identical to the gated md5s) and a **draft** release was created for the
+Forgejo tag `v0.7.0` with CI's title and CI's notes rendering (`sed s/<version>/0.7.0/`). Verified: tag
+dereferences to `2d3826a2`; draft = true, prerelease = false; stored body byte-identical to the rendering, 0
+placeholders; the 6 asset names the notes reference = the 6 attached, both directions; each asset downloads
+(HTTP 200), its sidecar passes `sha256sum -c`, and it is byte-identical to the upload; an anonymous request
+404s (draft is private). Not locally provable by nature: GitHub's runner toolchain, the provenance attestation,
+`gh release` itself.
+
+**3. CI release-job defects found by reviewing D1229 (fixed in `ci.yml`, inert for a plain `v0.7.0` tag).**
+(a) The new D1225 TLS guard globbed `build-linux/ge007*.x86_64`, but PAL/JP build into `build-linux-pal/` and
+`build-linux-jpn/` -- two of the three published Linux exes were never checked, and an empty glob passed. It
+now names all three and fails on a missing one; the corrected loop was run in the sniper image against the
+real build dirs (2096 B / `GLIBC_2.29` x3). (b) The release job classified tags with the case glob
+`v[0-9]*.[0-9]*.[0-9]*`; in a glob `*` matches `-rc1`, so **every suffixed tag became a full-release draft**,
+contradicting `docs/dev/RELEASE-GATE.md` (suffixed = pre-release) -- and a published one would have been
+offered to players by `Game.CheckUpdates` (which ignores only pre-releases). Now an anchored
+`^v[0-9]+\.[0-9]+\.[0-9]+$` regex; tested on `v0.7.0`, `v10.20.30` (release) and `v0.7.0-rc1`, `v1.2.3-beta2`
+(pre-release).
+
+**4. Traps from the cut session (banked).** (i) `GE_BUILD_HASH` pinned in the CMake cache as
+`GE_BUILD_HASH:UNINITIALIZED=<old sha>` wins over `$ENV{GE_BUILD_HASH}`: three "successful" builds kept the old
+stamp. Cure: `cmake -U GE_BUILD_HASH` (MSYS2's cmake), rebuild with the env set, then prove it on every exe
+(`grep -a -c <newtip8>` = 1, `<oldtip8>` = 0, and `--version`). Passing `-DGE_BUILD_HASH=` explicitly, as the
+sniper and mac recipes do, avoids it. (ii) `git tag -a NAME -m ...` with no commit argument tags `HEAD`; pass the
+line sha and verify the *dereferenced* commit (`%(*objectname)`), not the tag object. (iii) Remote harness
+hygiene: scp to a cmd.exe-default sshd needs `scp -O host:C:/path`; PowerShell `& tar.exe` can fail silently
+under `ErrorActionPreference=Continue`; a game run there needs an interactive scheduled task, deleted after the
+run (`/SC ONCE /ST 23:59` can re-fire that night). (iv) A digest-pinned docker image must be referenced by its
+full digest or image id; a short `@sha256:` prefix is "invalid reference format".
+
+**Generalisable:** a release-job guard is only as good as its file list -- name the exact published files and
+fail on absence instead of globbing; and classify version strings with anchored regexes, never shell globs,
+whose `*` swallows suffixes.
