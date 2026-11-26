@@ -201,7 +201,10 @@ jobs:
       CCACHE_MAXSIZE: 500M
       SDL2_VERSION: 2.30.0
       SDL2_SHA256: 36e2e41557e0fa4a1519315c0f5958a87ccb27e25c51776beb6f1239526447b0
-      GET_PIP_SHA256: 95c0ae79ccf9ac1e47e4187f49081d6ae1f45997afd4549e14f37337cbcfd766
+      # pip bootstrap: a VERSIONED zipapp (immutable), not get-pip.py, which is
+      # rewritten upstream and broke the pinned checksum (found 2026-11-26).
+      PIP_ZIPAPP_VERSION: "24.0"
+      PIP_ZIPAPP_SHA256: 1af141650f2b1e71bf9d856db74324042b4bfe3a36c37f8c2b3e2d8d6b3da411
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -212,9 +215,9 @@ jobs:
           echo "CCACHE_DIR=$GITHUB_WORKSPACE/.ccache" >> "$GITHUB_ENV"
           apt-get update
           apt-get install -y patchelf
-          curl -fsSL -o /tmp/get-pip.py https://bootstrap.pypa.io/pip/3.9/get-pip.py
-          echo "$GET_PIP_SHA256  /tmp/get-pip.py" | sha256sum -c
-          python3 /tmp/get-pip.py --quiet
+          curl -fsSL -o /tmp/pip.pyz "https://bootstrap.pypa.io/pip/zipapp/pip-$PIP_ZIPAPP_VERSION.pyz"
+          echo "$PIP_ZIPAPP_SHA256  /tmp/pip.pyz" | sha256sum -c
+          python3 /tmp/pip.pyz install --quiet --root-user-action=ignore "pip==$PIP_ZIPAPP_VERSION"
 
       - name: Build SDL2 ${{ env.SDL2_VERSION }} from source
         run: |

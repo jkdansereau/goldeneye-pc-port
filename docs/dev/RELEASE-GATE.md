@@ -20,6 +20,18 @@ goldens vs 1280x800 dumps); Mac has no goldens, so it is crash-free only. The
 fire smoke is `GE_INPUTSCRIPT` `MLB1`/`MLB0` (D597, the D595 regression).
 Remote job, result and script files are deleted after the summaries are pulled.
 
+## Player-realistic tier: menu-driven level sweep + chaos (D1227)
+
+Run on the **shipped artifact** of each desktop platform, in parallel (the boxes are independent):
+Windows on `<pc2>` (`pdrive.ps1`, in a `schtasks /IT` job), macOS (`pdrive_posix.py`,
+Accessibility for `sshd-keygen-wrapper`), Linux on the X220 (`pdrive_posix.py`, logged-in X11
+desktop; also the low-end check). See `tools_pc/playerdrive/README.md`.
+
+1. `stage_unlocked.py <install> <scratch>` then `menu_levels.py > levels.txt`: every solo mission
+   reached through the menus. PASS = 20 `WAITLOG ok` + 20 `EXIT rc=0`, no crash log, no `[ERROR]` in
+   any `*_exit.ge007.log`.
+2. `p1.txt`, `p7.txt`, `f12t.txt` (+ `m1.txt` window/focus chaos): no crash, every run `EXIT rc=0`.
+
 ## Human playtest pass (maintainer, by hand)
 
 The table certifies **build identity, crash-freedom, clean exit, settings round-trip and pixel

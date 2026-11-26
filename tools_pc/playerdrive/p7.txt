@@ -1,0 +1,23 @@
+# P7 menu masher: seeded random presses from the documented keys (no F12), front end + game + F10.
+launch
+wait 7000
+rand 7001 150 80 260 Return,E,Up,Down,Left,Right,W,A,S,D,Tab,Space,Escape,LMB,MOUSE,R,Q,LShift,LCtrl,F10
+shot p7_block1
+relaunch
+wait 3000
+rand 7002 150 80 260 Return,E,Up,Down,Left,Right,W,A,S,D,Tab,Space,Escape,LMB,MOUSE,R,Q,LShift,LCtrl,F10
+shot p7_block2
+relaunch
+wait 3000
+rand 7003 150 80 260 Return,Return,E,Up,Down,W,W,A,D,LMB,LMB,MOUSE,MOUSE,R,Q,F10
+shot p7_block3
+relaunch
+wait 3000
+rand 7004 150 80 260 Return,E,Up,Down,Left,Right,W,A,S,D,Tab,Space,Escape,LMB,MOUSE,R,Q,LShift,LCtrl,F10
+shot p7_block4
+relaunch
+wait 3000
+rand 7005 150 80 260 Return,Return,E,Up,Down,W,W,A,D,LMB,LMB,MOUSE,MOUSE,R,Q,F10
+shot p7_block5
+close
+expectexit 25
