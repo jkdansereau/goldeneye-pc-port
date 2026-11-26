@@ -238,6 +238,14 @@ def shot(name):
     else: log("shot %s -> NO FILE (game not drawing / not focused / not running)" % name)
 
 log("pdrive_posix start platform=%s game=%s script=%s" % ("mac" if MAC else "x11", game, script))
+if not MAC:   # a locked GNOME/KDE session swallows every XTest event: fail loudly, never sweep a lock screen
+    try:
+        sid = subprocess.run(["loginctl", "show-user", str(os.getuid()), "-p", "Display", "--value"], capture_output=True, text=True).stdout.strip()
+        locked = sid and subprocess.run(["loginctl", "show-session", sid, "-p", "LockedHint", "--value"], capture_output=True, text=True).stdout.strip() == "yes"
+    except OSError: locked = False
+    if locked:
+        log("ABORT: the desktop session is LOCKED (loginctl LockedHint=yes); unlock it and disable the lock screen first")
+        sys.exit(3)
 for raw in open(script):
     line = raw.split("#", 1)[0].strip()
     if not line: continue
