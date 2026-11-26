@@ -1140,6 +1140,7 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D1229 | v0.7.0 pre-cut review pass (rule 6): CI's `macos-build` compiled NTSC only, so the published macOS asset would have carried one region exe while the release notes *and its own bundled README* claimed three; two of three bundles lacked the converter's CPython/PyInstaller license texts that NOTICE promises; five user-facing claims corrected against measurement (glibc floor 2.29, Windows tiers 15/15, Windows 10 not 11, 4-pad split-screen is a verification gap not a missing feature, the playtest row now names what was walked) | FIXED 2026-11-26 (CI + bundlers + docs; no `src/` or `port/` change) |
 | D1231 | v0.7.0 re-cut at `994e939c` gated on four machines (Windows, Linux X220, Steam Deck, macOS M3: 15/15 artifact tiers, 20/20 menu sweeps wherever the desktop was usable, the new chaos2 hostile-state cases, settings walk and seeded chaos), the Dam crosshair rows closed as a shot-mode harness limitation with capture proof, Forgejo `main` merged, `validate` green on the new tip, tag `v0.7.0` and release #36 moved to the `994e939c` packages; traps banked (a Windows post-task pointed at a deleted repo checkout so two lanes silently never ran; `settings_cycle.sh` picks the Microsoft Store `python3` stub; a chaos case whose pre-kill state was already complete is not recovery coverage) | DONE 2026-11-26 (no `src/` or `port/` change) |
 | D1232 | First-launch asset-conversion failure is never reported: `romConvertEnsureSidecars` signals failure with −1 while its only caller tests `!ret`, so the D1222 clean-abort box is dead code for every case it was written for; on Windows `GetModuleFileNameA` codepage bytes are re-decoded as UTF-8 in `rcSpawn`, which returns −1 before `CreateProcessW`, so a bundle in a path containing non-ASCII characters converts nothing and the game boots and access-violates in `modelPromoteNodeOffsetsToPointers+0x30` (D179's tail); relatedly `--mod <name>` on a manifest with no `base_rom_size` exits rc 1 with nothing logged | OPEN 2026-11-26 (diagnosed on the published build; `port/`-only fix owed, rebuild plus re-gate needed) |
+| D1233 | Re-validation of the published v0.7.0 packages against Forgejo found the release *text* carrying claims that are true only on GitHub — "built by CI from this tag with a build-provenance attestation" (Forgejo's runner executes only `changes` + `validate`, so that release's assets are the locally built ones) and two header images at GitHub `raw/v0.7.0/…` URLs that return 404 until the tag lands there — plus the tagged tree's `.github/release-notes.md` lagging `main` by the D1232 known-issue row, and one contributor address surviving the 11-26 scrub in `docs/dev/HANDOFF-ARCHIVE.md`; every artifact tier re-run locally came back clean (identity 3/3 and leak 3/3 on the published Windows exes, stamps and md5s matched on all six exes, `verify.sh dam` PASS at worst cell 0.000625, selftest and a 60 s Bunker 1 soak PASS on the shipped exe, `changes` + `validate` green on both the branch and the tag) | FIXED 2026-11-26 (Forgejo release text + docs scrub; no `src/` or `port/` change) |
 Phase 2 replaced the Phase-1 demo loop with the real `mainproc()` on real OS
 threads, compiled GE's real `src/sched.c`, and brought in PD's fast3d software
 RSP (`port/fast3d/`). The boot path now runs: ROM map → DRAM reserve → video
@@ -31097,3 +31098,87 @@ shows up in the folders real users actually have. (3) `nm`/`objdump` for symboli
 in `C:\msys64\mingw64\bin`, not in the default shell PATH; the release exe is not stripped, so crash-log RVAs
 map to function names + offsets directly. (4) Chaos cases must be written so the pre-condition is actually
 created: `c01` kills at 3/8/15 s, but the converter finishes before 8 s, so only the 3 s case tests recovery.
+
+## D1233: the published v0.7.0 release text claimed a CI build and a provenance attestation that exist only on GitHub, and its two header images 404 until the GitHub tag lands; the tagged tree's own release notes lag `main` by the D1232 row — FIXED 2026-11-26 (Forgejo release text + docs scrub; no `src/`/`port/` change)
+
+**Why this was re-run.** The v0.7.0 gate verdicts (D1230, D1231) came from four machines. This pass re-validated
+the *published* artifacts from the lead box against Forgejo only — no remote lane, no GitHub write — to confirm the
+published release is the gated one and that the rule-6 hygiene pass covers the tree that was actually tagged
+(`994e939c`, i.e. the `6525e0f8` docs-pass tree; the newest PII/legal report reviewed the earlier tip `b25a7eae`).
+
+**Re-validation (all clean).** Refs identical local ⇄ Forgejo: `main` `520b56a1`, `release/v0.7.0` = `994e939c`,
+tag `v0.7.0` → `994e939c` (annotated, tag object `dba32133`), backup `backup/v0.7.0-tag-fb4952dc-2026-11-26` present;
+GitHub `main` still `fda76b69` with no `v0.7.0` tag and `origin`'s push URL still the disabled placeholder.
+Release-line content: `994e939c^{tree}` = `6019ee16` = `forgejo/release/v0.7.0^{tree}` = `6525e0f8^{tree}`; `main` =
+that content + the D1231/D1232 record commit (5 doc files); `src`/`port` diffs vs `2d3826a2` and `fb4952dc` are empty,
+so the shipped code is the gated code on all three issued lines. Identity census (`718cdafa..994e939c`): the canonical
+noreply identity only; the full-line census still carries every contributor author unchanged from the pre-rebuild
+`fb4952dc` line. Published assets: Forgejo #36 `draft=false`, 6 assets, sizes equal to the local builds, and a fresh
+re-download re-hashes to the published sidecars (`win 0cc51d23…aee4274`, `linux 2b48f66d…0c746e2e`,
+`mac ec7ec09d…8481afd0`). Artifacts inside them: Windows `artifact_gates.sh` identity **3/3** (`stamp=994e939c
+(larkspur)`, rom fields correct) + leak **3/3** (0 netplay strings, 0 symbol matches of 26 257–26 278), md5s
+`dc5fcb4c` / `5c0c791b` / `3287d4e7`; Linux `3050f657` / `83135037` / `1c5a661c` with the stamp appearing exactly once
+each and `PT_TLS 0x830` = 2096 B (the D1225 ceiling); macOS `61e1885a` / `2ef5f5c4` / `56036826`, stamp once each, all
+markers clean — the six md5s are D1231's gated values. `licenses/NOTICE` is byte-identical to the repo `NOTICE` in all
+three bundles, GPL/MIT/CPython/PyInstaller/SDL texts present, and no machine path, account name or hostname appears in
+any shipped text. Runtime tiers run here: a fresh build at the tag (306/306, `--version will read 994e939c (git)`) with
+`tools_pc/verify.sh dam --platform win` **PASS** (`frames=3 worst_cell=0.000625`), plus selftest **PASS**
+(portAddr, option tree 1/0, preset 1/0, `wsresetprobe=8`, ERROR 0, crash-free clean quit) and a 60 s `-level_09` soak
+**PASS** (`max_frame=5430`, `clean-after-TERM`) against the *shipped* Windows exe. CI read live: run 207
+(`release/v0.7.0` @`994e939c`) and run 209 (tag `v0.7.0` @`994e939c`) both `changes` + `validate` success; run 210
+(`main` @`520b56a1`) `changes` success and `validate` **skipped** — the documented docs-only classification in
+`.github/workflows/ci.yml`, green for branch protection. Generators `--check` rc 0.
+
+**Defect 1 — build claims on a host that cannot build.** The published body states "All files are built by CI from
+this tag with a build-provenance attestation" and offers `gh attestation verify …` as the verification path. That is
+true of the GitHub release the CI `release` job drafts (`actions/attest-build-provenance` with `id-token: write` +
+`attestations: write`) and false on Forgejo, whose runner carries no `ubuntu-24.04` / `macos-14` / Windows label, so
+only `changes` and `validate` ever execute there and #36's six assets were uploaded from the locally built bundles with
+no attestation behind them. A player following the published instructions on that page would get a verification failure
+for packages that are otherwise byte-identical to the gated builds.
+
+**Defect 2 — header images 404.** Both `<img>` sources in the published body point at
+`github.com/…/raw/v0.7.0/docs/img/shots/…`, which return **404** because no `v0.7.0` tag exists on GitHub yet; the same
+two files resolve 200 from the tag on this server (`…/raw/tag/v0.7.0/docs/img/shots/…`). The images are in the tagged
+tree (`docs/img/shots/feature-splitscreen.jpg`, `feature-options.jpg`) — only the host they are fetched from is wrong.
+
+**Defect 3 — the tag's own notes are one row behind `main`.** `.github/release-notes.md` at `994e939c` lacks the
+known-issues row for D1232 (a bundle in a path containing non-ASCII characters fails its first-launch conversion on
+Windows); that row landed on `main` with the D1231/D1232 record commit `520b56a1`, one commit *after* the gated tree.
+The Forgejo body was published from `main`'s copy, so it carries the row; a GitHub draft generated by CI at the tag
+would not. Re-issuing the release line for a documentation row is not worth re-opening every artifact stamp, so the
+publishing step, not the tag, is the fix (recorded in the ROADMAP cut-protocol row).
+
+**Defect 4 — one address survived the scrub.** `docs/dev/HANDOFF-ARCHIVE.md` still carried a contributor's mail
+address inline in a 2026-10-25 census note; the 11-26 scrub pass covered `docs/ROADMAP.md` and `docs/dev/findings.md`
+but not the archive. Replaced with the `<contributor email>` placeholder. Rule-6 delta scan re-run at both `994e939c`
+and `520b56a1`: 0 scrub literals, 0 private-range IPv4, 0 local absolute paths, 0 account names or hostnames; the only
+remaining `…@…` shapes are upstream authors inside third-party license texts and vendored `tools/` headers, plus
+`ptr@0`-style struct notation.
+
+**Fixes applied.** Forgejo release #36's body re-published from `main`'s notes with the two host-specific
+corrections: the build sentence now names the local build + SHA-256 sidecars for this server and keeps the CI +
+attestation wording for the GitHub release, and both header images fetch from this server's own tag-raw URL. The
+`docs/dev/HANDOFF-ARCHIVE.md` address became a placeholder. Pre-patch body kept in the gitignored gate log
+(`<repo>/scratch/out/verify994/live-body.md`) alongside the re-validation record
+(`scratch/out/verify994/VALIDATION-2026-11-26-late.md`) and the gate outputs (`gates-{ntsc,pal,jpn}/`,
+`selftest-win-ntsc/`, `soak-win-ntsc-b09/`, `verify-dam-local.json`, `build-ntsc-local.log`,
+`fj-{tasks,releases}-live.json`).
+
+**Recorded for the GitHub cut window (the published final is github.com).** (1) The CI-built + attested claim belongs
+to GitHub and is honest there; do not copy the Forgejo-corrected body verbatim into the GitHub release, whose assets
+*are* CI-built. (2) The GitHub draft body must be replaced with `main`'s `.github/release-notes.md` at publish time, or
+the D1232 workaround row will be missing from the public notes. (3) The notes' header images resolve only once
+`v0.7.0` exists on GitHub, so the GitHub body needs no URL change — and if the Forgejo page is ever re-cut from the
+GitHub text, expect the two 404s to return. (4) `releases/latest` still serves v0.5.0, which is where the README and
+landing-page download links currently lead; the publish-or-discard decision on the v0.6.0 draft is part of the window.
+
+**Traps recorded.** (1) `artifact_gates.sh --exe` reports `identity FAIL — --version prints no build stamp` when an
+archive was unpacked selectively: the exe is missing its runtime DLLs, `--version` exits 127 printing nothing, and the
+tier reads that as a missing stamp rather than as a broken staging. Unpack the whole package before gating.
+(2) Rule-6 delta scans are cheap at a tag: `git grep -n -E '<shape>' <ref> -- ':!docs/dev/notes'` catches paths,
+addresses, hostnames and mail shapes in one pass, and `git grep -l -F <email>` per `.mailmap` entry names every
+surviving contributor address. (3) On this Forgejo instance, API auth from the git credential (basic) returns 200 on
+repository endpoints but 403 on `/user` and `/notifications` — a 403 there is not an auth failure for the endpoints
+that matter. (4) `validate` reading **skipped** on a docs-only `main` push is the workflow's own `changes` job
+reporting green for branch protection, not a missing check.
