@@ -1141,6 +1141,7 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D1231 | v0.7.0 re-cut at `994e939c` gated on four machines (Windows, Linux X220, Steam Deck, macOS M3: 15/15 artifact tiers, 20/20 menu sweeps wherever the desktop was usable, the new chaos2 hostile-state cases, settings walk and seeded chaos), the Dam crosshair rows closed as a shot-mode harness limitation with capture proof, Forgejo `main` merged, `validate` green on the new tip, tag `v0.7.0` and release #36 moved to the `994e939c` packages; traps banked (a Windows post-task pointed at a deleted repo checkout so two lanes silently never ran; `settings_cycle.sh` picks the Microsoft Store `python3` stub; a chaos case whose pre-kill state was already complete is not recovery coverage) | DONE 2026-11-26 (no `src/` or `port/` change) |
 | D1232 | First-launch asset-conversion failure is never reported: `romConvertEnsureSidecars` signals failure with −1 while its only caller tests `!ret`, so the D1222 clean-abort box is dead code for every case it was written for; on Windows `GetModuleFileNameA` codepage bytes are re-decoded as UTF-8 in `rcSpawn`, which returns −1 before `CreateProcessW`, so a bundle in a path containing non-ASCII characters converts nothing and the game boots and access-violates in `modelPromoteNodeOffsetsToPointers+0x30` (D179's tail); relatedly `--mod <name>` on a manifest with no `base_rom_size` exits rc 1 with nothing logged | OPEN 2026-11-26 (diagnosed on the published build; `port/`-only fix owed, rebuild plus re-gate needed) |
 | D1233 | Re-validation of the published v0.7.0 packages against Forgejo found the release *text* carrying claims that are true only on GitHub — "built by CI from this tag with a build-provenance attestation" (Forgejo's runner executes only `changes` + `validate`, so that release's assets are the locally built ones) and two header images at GitHub `raw/v0.7.0/…` URLs that return 404 until the tag lands there — plus the tagged tree's `.github/release-notes.md` lagging `main` by the D1232 known-issue row, and one contributor address surviving the 11-26 scrub in `docs/dev/HANDOFF-ARCHIVE.md`; every artifact tier re-run locally came back clean (identity 3/3 and leak 3/3 on the published Windows exes, stamps and md5s matched on all six exes, `verify.sh dam` PASS at worst cell 0.000625, selftest and a 60 s Bunker 1 soak PASS on the shipped exe, `changes` + `validate` green on both the branch and the tag) | FIXED 2026-11-26 (Forgejo release text + docs scrub; no `src/` or `port/` change) |
+| D1234 | A malformed `-level_XX` argument (one digit, or a number outside the 21-entry solo table) indexes outside the level table and dies with an access violation on a cart-relative address (`FAULT ADDR: 0x10000000e`, zero frames) instead of reporting an unknown level — Dam is `-level_33`, and `boss.c` decodes the two positional digits with no range check | OPEN 2026-11-26 (diagnosed while staging a playtest copy; port-only argv-validation fix shape named) |
 Phase 2 replaced the Phase-1 demo loop with the real `mainproc()` on real OS
 threads, compiled GE's real `src/sched.c`, and brought in PD's fast3d software
 RSP (`port/fast3d/`). The boot path now runs: ROM map → DRAM reserve → video
@@ -31187,3 +31188,42 @@ surviving contributor address. (3) On this Forgejo instance, API auth from the g
 repository endpoints but 403 on `/user` and `/notifications` — a 403 there is not an auth failure for the endpoints
 that matter. (4) `validate` reading **skipped** on a docs-only `main` push is the workflow's own `changes` job
 reporting green for branch protection, not a missing check.
+
+## D1234: a malformed `-level_XX` argument crashes the game with an access violation instead of saying the level is unknown — OPEN 2026-11-26 (diagnosed while staging a playtest copy; no fix landed)
+
+**Symptom.** Running the shipped Windows artifact with `-level_0` (intending Dam) dies a few seconds in, before any frame
+is presented, with the port's own crash dump:
+
+```
+[INFO ] eeprom: no data\ge007.eep yet (fresh save)
+D318R: SETSEED OVERRIDDEN by GE_RSEED -> 0000000000000000
+[ERROR] FATAL: EXCEPTION: 0xc0000005
+PC: 00000001400a860f  Rax=000000010000000e …  FAULT ADDR: 000000010000000e
+BACKTRACE: #00 …+a860f  #01 …+7f6b2  #02 …+1a4b29  #03 …+1a54ac  #04 …+ffd65  (libwinpthread thread start)
+```
+
+`0x10000000e` is a **cart-relative address** (`0x10000000` cart base + `0xe`) being dereferenced as a host pointer — the
+signature of a level lookup that returned garbage rather than "no such level".
+
+**Cause.** `port/src/main.c` documents the CLI as `-level_XX` and `src/game/boss.c` decodes it positionally,
+`d0*10 + d1 - 0x210`: two characters, no range check. `-level_0` supplies one digit, the second read runs off the end of
+the argument, and the decoded value indexes outside the 21-entry solo-level table. Dam is `-level_33`; `-level_00` is
+not Dam either — the numbering is the mission-order byte, not an ordinal (`--help` prints the table). The port validates
+the ROM (D1222: missing, wrong and truncated carts are now named) and validates the region hand-off (D978), but not this
+argument.
+
+**Diagnostic tells.** (1) rc 139 on Windows with the crash dump above and zero frames presented; (2) the fault address
+sits in the cart window, not the heap or the image; (3) the same binary runs the level the caller *meant* cleanly — the
+report is about the argument, not the artifact. Repro: `ge007.x86_64.exe -level_0` (crash) versus `-level_33` (rc 0,
+clean `quit requested`) on the same staged directory, same ini, same save.
+
+**Fix shape (port only, not yet landed).** In `port/src/main.c`, before the game starts: require exactly two decimal
+digits after `-level_`, map them through `kSoloLevels`, and on failure print the level table and exit non-zero — the
+D1222 "say why" pattern applied to argv. No `src/game` change is needed to fix the CLI; the out-of-range index in
+`boss.c` is only reachable through that unvalidated argument.
+
+**Side evidence gained while diagnosing.** The *shipped* Windows artifact (`ge007.x86_64.exe`, md5 `dc5fcb4c…`, stamp
+`994e939c (larkspur)`) now has its own Dam pixel gate row: `verify.sh dam --platform win` **PASS**, frames = 3, worst
+cell 0.781% (the known Windows Dam band; the local rebuild at the same commit reads 0.000625 — run-to-run presentation
+divergence, D966 class, not a code difference). The shipped Linux artifact smoke-ran on the Deck over ssh: rc 0,
+`portAddr: selftest ALL PASS`, fresh save created, clean `quit requested`.
