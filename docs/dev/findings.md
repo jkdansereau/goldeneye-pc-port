@@ -31156,10 +31156,15 @@ and `520b56a1`: 0 scrub literals, 0 private-range IPv4, 0 local absolute paths, 
 remaining `…@…` shapes are upstream authors inside third-party license texts and vendored `tools/` headers, plus
 `ptr@0`-style struct notation.
 
-**Fixes applied.** Forgejo release #36's body re-published from `main`'s notes with the two host-specific
-corrections: the build sentence now names the local build + SHA-256 sidecars for this server and keeps the CI +
-attestation wording for the GitHub release, and both header images fetch from this server's own tag-raw URL. The
-`docs/dev/HANDOFF-ARCHIVE.md` address became a placeholder. Pre-patch body kept in the gitignored gate log
+**Fixes applied.** Forgejo release #36's body re-published from `main`'s notes with the host-specific corrections:
+the build sentence now names the local build plus the SHA-256 sidecars for this server and keeps the CI + attestation
+wording for the GitHub release; and every tag-pinned link now resolves on the host that publishes it -- the two header
+images and the four document links (user guide, modding guide, about, `NOTICE`) fetch from this server's own
+`src/tag/v0.7.0` / `raw/tag/v0.7.0` URLs instead of GitHub `raw/v0.7.0` / `blob/v0.7.0` URLs that 404 until the tag
+lands there, and the known-issues link points at this server's `main`, which already carries the D1232 workaround row
+the GitHub copy does not. The `docs/dev/HANDOFF-ARCHIVE.md` address became a placeholder. Note that the *shipped*
+bundle READMEs still link GitHub `main` for the known-issues list; that becomes correct when GitHub `main` advances
+(see the ROADMAP row) and would otherwise need a bundle rebuild. Pre-patch body kept in the gitignored gate log
 (`<repo>/scratch/out/verify994/live-body.md`) alongside the re-validation record
 (`scratch/out/verify994/VALIDATION-2026-11-26-late.md`) and the gate outputs (`gates-{ntsc,pal,jpn}/`,
 `selftest-win-ntsc/`, `soak-win-ntsc-b09/`, `verify-dam-local.json`, `build-ntsc-local.log`,
