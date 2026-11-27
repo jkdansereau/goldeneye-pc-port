@@ -50,6 +50,9 @@ void sysFatalError(const char *fmt, ...)
  * cannot be opened, logging continues on stderr only.
  */
 void sysLogOpenFile(void);
+/* D1239: append `text` to `path` on the background log writer (synchronous
+ * before it starts or if its queue is full); for small writes from hot threads. */
+void sysAppendFileAsync(const char *path, const char *text);
 
 /* --- Paths -------------------------------------------------------------- */
 

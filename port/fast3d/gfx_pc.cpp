@@ -687,10 +687,10 @@ static void gfx_shader_list_record(uint64_t shader_id0, uint32_t shader_id1) {
     if (!s_shader_list_known.insert(std::make_pair(shader_id0, shader_id1)).second) {
         return;
     }
-    if (FILE* f = fopen(s_shader_list_path.c_str(), "a")) {
-        fprintf(f, "%016llx %08x\n", (unsigned long long)shader_id0, (unsigned int)shader_id1);
-        fclose(f);
-    }
+    /* D1239: the append runs on the background log writer, not the render thread. */
+    char line[40];
+    snprintf(line, sizeof line, "%016llx %08x\n", (unsigned long long)shader_id0, (unsigned int)shader_id1);
+    sysAppendFileAsync(s_shader_list_path.c_str(), line);
 }
 
 static void gfx_shader_prewarm(void) {

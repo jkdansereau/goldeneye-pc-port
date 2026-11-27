@@ -4,6 +4,7 @@
  * Modelled on the PD port's port/src/system.c.
  */
 
+#include <pthread.h>   /* D1239: async log writer */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -226,11 +227,127 @@ static size_t g_logFileBytes = 0;
 static int    g_logFileCapped = 0;
 static int    g_logFileTried  = 0;
 
+/* D1239: asynchronous log writer. Every sysLogPrintf used to fputs to stderr
+ * and fwrite+fflush the log file on the calling thread. On the Steam Deck a
+ * render-worker log line (portInterpPresentNext) blocked for up to ~35 ms in
+ * ext4's journal (perf: write -> ext4_dirty_inode -> jbd2 wait_transaction_
+ * locked / io_schedule), i.e. a present missed its refresh because of a log
+ * write; any OS/filesystem can stall a synchronous write+flush. Lines below
+ * LOG_ERROR now go into a ring buffer that one background thread drains (one
+ * flush per batch); callers never block on I/O and a full ring drops lines
+ * (counted, reported) rather than waiting. LOG_ERROR lines, sysFatalError and
+ * exit stay synchronous after draining the ring, so crash/fatal output keeps
+ * its order and always reaches the file. GE_LOGSYNC=1 restores the old path. */
+#define SYS_LOG_RING_LINES 2048
+#define SYS_LOG_LINE_MAX   1024
+static char            s_logRing[SYS_LOG_RING_LINES][SYS_LOG_LINE_MAX];
+static unsigned        s_logHead = 0, s_logCount = 0, s_logDropped = 0;
+static pthread_mutex_t s_logMu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t s_logIoMu = PTHREAD_MUTEX_INITIALIZER;   /* serialises the actual writes */
+static pthread_cond_t  s_logCv = PTHREAD_COND_INITIALIZER;
+static int             s_logAsync = 0;   /* writer thread running */
+/* D1239: small file appends handed to the same writer (e.g. the shader warm
+ * list), so no render/game thread pays an open/write/close either. */
+#define SYS_APPEND_SLOTS 256
+static struct { char path[512]; char text[160]; } s_appendRing[SYS_APPEND_SLOTS];
+static unsigned        s_appendHead = 0, s_appendCount = 0;
+
+static void sysLogWriteFile(const char *line);
+static void sysLogEmit(const char *line)   /* caller holds s_logIoMu */
+{
+    fputs(line, stderr);
+    sysLogWriteFile(line);
+}
+
+/* Write out everything queued, in order. Takes the ring lock only to copy. */
+static void sysLogDrain(int flush)
+{
+    static char batch[64][SYS_LOG_LINE_MAX];
+    pthread_mutex_lock(&s_logIoMu);
+    for (;;) {
+        unsigned n = 0, dropped = 0;
+        pthread_mutex_lock(&s_logMu);
+        while (s_logCount > 0 && n < 64) {
+            memcpy(batch[n++], s_logRing[s_logHead], SYS_LOG_LINE_MAX);
+            s_logHead = (s_logHead + 1) % SYS_LOG_RING_LINES;
+            s_logCount--;
+        }
+        dropped = s_logDropped; s_logDropped = 0;
+        static char apath[16][512], atext[16][160];
+        unsigned na = 0;
+        while (s_appendCount > 0 && na < 16) {
+            memcpy(apath[na], s_appendRing[s_appendHead].path, sizeof(apath[0]));
+            memcpy(atext[na], s_appendRing[s_appendHead].text, sizeof(atext[0]));
+            na++;
+            s_appendHead = (s_appendHead + 1) % SYS_APPEND_SLOTS;
+            s_appendCount--;
+        }
+        pthread_mutex_unlock(&s_logMu);
+        for (unsigned i = 0; i < na; i++) {
+            FILE *af = fopen(apath[i], "a");
+            if (af) { fputs(atext[i], af); fclose(af); }
+        }
+        if (dropped) {
+            char note[96];
+            snprintf(note, sizeof(note), "[WARN ] log: %u line(s) dropped (ring full)\n", dropped);
+            sysLogEmit(note);
+        }
+        for (unsigned i = 0; i < n; i++) sysLogEmit(batch[i]);
+        if (n < 64 && na < 16) break;
+    }
+    if (flush && g_logFile) fflush(g_logFile);
+    pthread_mutex_unlock(&s_logIoMu);
+}
+
+static void *sysLogThread(void *arg)
+{
+    (void)arg;
+    for (;;) {
+        pthread_mutex_lock(&s_logMu);
+        while (s_logCount == 0 && s_logDropped == 0 && s_appendCount == 0) pthread_cond_wait(&s_logCv, &s_logMu);
+        pthread_mutex_unlock(&s_logMu);
+        sysLogDrain(1);
+    }
+    return NULL;
+}
+
+void sysAppendFileAsync(const char *path, const char *text)
+{
+    if (!path || !text) return;
+    if (s_logAsync) {
+        pthread_mutex_lock(&s_logMu);
+        if (s_appendCount < SYS_APPEND_SLOTS) {
+            const unsigned slot = (s_appendHead + s_appendCount) % SYS_APPEND_SLOTS;
+            snprintf(s_appendRing[slot].path, sizeof(s_appendRing[slot].path), "%s", path);
+            snprintf(s_appendRing[slot].text, sizeof(s_appendRing[slot].text), "%s", text);
+            s_appendCount++;
+            pthread_cond_signal(&s_logCv);
+            pthread_mutex_unlock(&s_logMu);
+            return;
+        }
+        pthread_mutex_unlock(&s_logMu);   /* full: fall through and write here */
+    }
+    FILE *f = fopen(path, "a");
+    if (f) { fputs(text, f); fclose(f); }
+}
+
+static void sysLogStartAsync(void)
+{
+    const char *e = getenv("GE_LOGSYNC");
+    pthread_t th;
+    if (e && *e && *e != '0') return;
+    if (pthread_create(&th, NULL, sysLogThread, NULL) == 0) {
+        pthread_detach(th);
+        s_logAsync = 1;
+    }
+}
+
 static void sysLogCloseFile(void)
 {
     /* D957 R20c: flush only. Another thread may still be logging while exit()
      * runs the atexit handlers; closing the FILE and NULLing the global under
      * it is a use-after-free. libc closes the stream itself at process end. */
+    sysLogDrain(1);   /* D1239: queued lines first */
     if (g_logFile) {
         fflush(g_logFile);
     }
@@ -253,7 +370,7 @@ static void sysLogWriteFile(const char *line)
               g_logFile);
         g_logFileCapped = 1;
     }
-    fflush(g_logFile);
+    if (!s_logAsync) fflush(g_logFile);   /* D1239: the async writer flushes per batch */
 }
 
 void sysLogOpenFile(void)
@@ -282,6 +399,7 @@ void sysLogOpenFile(void)
     g_logFileBytes = 0;
     g_logFileCapped = 0;
     atexit(sysLogCloseFile);
+    sysLogStartAsync();   /* D1239 */
 }
 
 void sysLogPrintf(enum LogLevel level, const char *fmt, ...)
@@ -306,8 +424,26 @@ void sysLogPrintf(enum LogLevel level, const char *fmt, ...)
     buf[off++] = '\n';
     buf[off] = 0;
 
-    fputs(buf, stderr);
-    sysLogWriteFile(buf);
+    if (s_logAsync && level != LOG_ERROR) {
+        pthread_mutex_lock(&s_logMu);
+        if (s_logCount < SYS_LOG_RING_LINES) {
+            const unsigned slot = (s_logHead + s_logCount) % SYS_LOG_RING_LINES;
+            memcpy(s_logRing[slot], buf, (size_t)off + 1);
+            s_logCount++;
+        } else {
+            s_logDropped++;
+        }
+        pthread_cond_signal(&s_logCv);
+        pthread_mutex_unlock(&s_logMu);
+        return;
+    }
+    /* Synchronous: before the writer exists, GE_LOGSYNC=1, or an error line
+     * (crash/fatal reports must reach the file even if the process dies next). */
+    sysLogDrain(0);
+    pthread_mutex_lock(&s_logIoMu);
+    sysLogEmit(buf);
+    if (g_logFile) fflush(g_logFile);
+    pthread_mutex_unlock(&s_logIoMu);
 }
 
 void sysFatalError(const char *fmt, ...)
@@ -330,6 +466,7 @@ void sysFatalError(const char *fmt, ...)
     buf[off++] = '\n';
     buf[off] = 0;
 
+    sysLogDrain(1);   /* D1239: queued lines before the fatal one */
     fflush(stdout);
     fflush(stderr);
     fputs(buf, stderr);
