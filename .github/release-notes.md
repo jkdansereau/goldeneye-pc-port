@@ -70,10 +70,18 @@ Alternatively, after the first launch is blocked, open **System Settings → Pri
 ### Mods and texture packs
 
 - **Drop-in import** of patches (`.xdelta`, `.vcdiff`, `.bps`, `.ips`), modded `.z64` files, archives and prepared mod folders. Existing files are never overwritten, and a rejected mod leaves the game unmodded.
+- **Tested with community campaign mods:** *Goldfinger 64* and *Tomorrow Never Dies 64* import from their published patches and play their own levels, characters and weapons (both are distributed by their authors; no mod content is included). A mod's changes to the game code itself are not applied; in *Tomorrow Never Dies 64* this makes Bond's models in the intro too small.
 - **Gameplay-config mods** (`modconfig.txt`) adjust magazines, fire rates, ammo limits, damage, pickup amounts and weapon unlocks without modifying the ROM.
 - **Texture packs** load from `mods/<name>/textures/`. Oversized images are downscaled, invalid files are rejected, and the *Original N64* preset disables packs.
 - The community GoldenEye 007 HD pack can be converted with `tools_pc/texpack/gehd_build.py`. Palette-based textures are not matched yet. No pack content is included.
 - **Xbox 360 HD layer** (experimental, off by default, `ini` only): reads level, character and weapon data from your own copy of the Xbox 360 release.
+
+<p align="center">
+  <img src="https://github.com/jkdansereau/goldeneye-pc-port/raw/v<version>/docs/img/shots/mods-showcase.gif" width="420" alt="Goldfinger 64 and Tomorrow Never Dies 64 levels running in the port">
+</p>
+<p align="center">
+  <img src="https://github.com/jkdansereau/goldeneye-pc-port/raw/v<version>/docs/img/shots/xbla-dam-compare.jpg" width="700" alt="Dam with the original textures and with the experimental Xbox 360 HD layer">
+</p>
 
 See the [modding guide](https://github.com/jkdansereau/goldeneye-pc-port/blob/v<version>/docs/modding.md) for details.
 

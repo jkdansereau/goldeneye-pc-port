@@ -1143,6 +1143,8 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D1233 | Re-validation of the published v0.7.0 packages against Forgejo found the release *text* carrying claims that are true only on GitHub — "built by CI from this tag with a build-provenance attestation" (Forgejo's runner executes only `changes` + `validate`, so that release's assets are the locally built ones) and two header images at GitHub `raw/v0.7.0/…` URLs that return 404 until the tag lands there — plus the tagged tree's `.github/release-notes.md` lagging `main` by the D1232 known-issue row, and one contributor address surviving the 11-26 scrub in `docs/dev/HANDOFF-ARCHIVE.md`; every artifact tier re-run locally came back clean (identity 3/3 and leak 3/3 on the published Windows exes, stamps and md5s matched on all six exes, `verify.sh dam` PASS at worst cell 0.000625, selftest and a 60 s Bunker 1 soak PASS on the shipped exe, `changes` + `validate` green on both the branch and the tag) | FIXED 2026-11-26 (Forgejo release text + docs scrub; no `src/` or `port/` change) |
 | D1234 | A malformed `-level_XX` argument (one digit, or a number outside the 21-entry solo table) indexes outside the level table and dies with an access violation on a cart-relative address (`FAULT ADDR: 0x10000000e`, zero frames) instead of reporting an unknown level — Dam is `-level_33`, and `boss.c` decodes the two positional digits with no range check | OPEN 2026-11-26 (diagnosed while staging a playtest copy; port-only argv-validation fix shape named) |
 | D1235 | The pre-cut PII gap sat on `main`'s history, not the release line's: the tip tree is clean, but `5b86a9bb..main` *adds* 36 lines across 26 commits carrying the second host's ssh alias, two private IPv4 literals, an ssh username and a home path — never published on GitHub, so advancing GitHub `main` would have published them for the first time; scrubbed with `release_line_rebuild.sh --replace-text` (tip tree byte-identical, base `5b86a9bb` and its tree unmoved, 780/49/311 structure preserved, 37 patches deliberately changed, G8a/G8b 0, committer census now canonical-only with the six 2026-10-20 strays gone), deterministic across two clones at `1aa179ca`, and the rewrite **converged `main` onto the tagged line** — `994e939c` is now an ancestor of `main` with 5 docs-only commits above it — so the cut window needs no merge commit | DONE 2026-11-27 (history + docs only; no `src/`/`port/` change) |
+| D1236 | Mod import fails in every v0.7.0 package: the frozen converter's module graph starts at `prepare-assets.py`, so the loose importer scripts' `json`/`csv`/`tempfile`/`glob` were never bundled (`No module named 'json'`, Windows + Linux measured); the macOS packager also shipped no importer and only the US filelist (PAL/JP first-run conversion impossible there); fixed with a freeze anchor, a `--check-imports` gate run by all three bundlers, and the macOS file list | FIXED 2026-11-27 (tooling + packagers; needs a new release commit) |
+| D1237 | arm64 macOS: every mod load kept the vanilla texture table (bad DMAs, then SIGBUS in `texInflateNonZlib`) because `rommodPatchTextures` compared the host-space `_imagesSegmentRomStart` with the cart-space band address; compared in cart space via `portHostToN64` (identity on Windows/Linux); GF64 + TND64 verified on the M3 | FIXED 2026-11-27 (port only, `rommod.c`) |
 Phase 2 replaced the Phase-1 demo loop with the real `mainproc()` on real OS
 threads, compiled GE's real `src/sched.c`, and brought in PD's fast3d software
 RSP (`port/fast3d/`). The boot path now runs: ROM map → DRAM reserve → video
@@ -31299,3 +31301,89 @@ unmoved in the same `ls-remote` read.
 5. **Out of scope, by design:** the pre-scrub commits remain reachable on Forgejo through older
    feature branches and `backup/*` refs. They were never published on GitHub and are not part of the
    GitHub publication set (`main`, `release/v0.7.0`, `v0.7.0`).
+
+## D1236: mod import is broken in every v0.7.0 package — the frozen converter lacks the stdlib modules its loose importer scripts use (`json`, `csv`, `tempfile`, `glob`), and the macOS package ships no importer at all and only the US filelist — FIXED 2026-11-27 (tooling + packagers; no `src/`/`port/` change)
+
+**Found** while staging mod screenshots for the release notes from the shipped Windows package at `994e939c`
+(exe md5 `dc5fcb4c…`, converter md5 `06586168…`) on the second test host: the drop-in
+import of *Goldfinger 64* and *Tomorrow Never Dies 64* (`data/mods/<name>.xdelta`, boot scan) ended with
+`romconvert: ge007-convert --mod-import '<name>' exited with code 1` and `import scan done (0 of 2 imported)`.
+Run by hand, the shipped converter prints
+`File "prepare-assets\modprepare.py", line 56 … import json` → `ModuleNotFoundError: No module named 'json'`.
+
+**Root cause.** PyInstaller's module graph starts at the entry script `tools_pc/dist/prepare-assets/prepare-assets.py`.
+The mod importer (`modprepare.py`, `modtable.py`, `modtextures.py`, `modprops.py`, `vendor/scripts/gen_romassets.py`)
+and the emit scripts are loose `.py` files beside the onefile, imported or `runpy`-run from its folder at run time,
+so their imports never enter the graph. The entry script itself imports only `argparse hashlib os runpy shutil
+subprocess sys pathlib`; everything else the helpers need is present only if one of those happens to pull it in.
+`json`, `csv`, `tempfile` and `glob` are not. The first-run sidecar conversion survives only because the emit
+scripts' module-level imports are covered; `d43_emit.py`'s `json` and `d88_propdefs.py`'s `glob` sit on paths the
+first-run conversion does not execute. Every earlier mod-import verification (D985, D995, D1030, D1049) ran
+`modprepare.py` under a real Python, never through the frozen exe — the chaos lane's hostile-mod class passed
+because a refused import and a crashing importer look the same from the engine.
+
+**Scope (measured).** Windows: the shipped `ge007-convert.exe` fails as above. Linux: the published tarball's
+`ge007-convert` fails identically (`No module named 'json'`, run under WSL Ubuntu 24.04). macOS: the freeze is the
+same command, and additionally `scripts/package-macos.sh` never copied the importer (`modprepare.py` + helpers,
+`gen_romassets.py`, `romassets_{u,e,j}.s`) — the published package's `prepare-assets/` holds only the emit scripts —
+and copied only `filelist.u.csv`, so a **PAL or JP ROM cannot do its first-run conversion on macOS** either
+(the emit scripts read `filelist.<u|e|j>.csv` by region). macOS is inferred from the package contents and the
+shared freeze command, not run on a Mac.
+
+**Fix.** (1) `prepare-assets.py` names every stdlib module the loose scripts use (`ast csv glob importlib json re
+struct tempfile traceback zlib`) as a freeze anchor. (2) New `--check-imports` mode: parses every `.py` beside the
+program and under `vendor/`, imports each non-local module they name, prints `N files, M modules, K missing` and
+exits non-zero on any miss — frozen, this runs inside the onefile. (3) `bundle-win.sh`, `bundle-linux.sh` and
+`package-macos.sh` run it on the copied converter and fail the bundle on a miss. (4) `package-macos.sh` now copies
+all three filelists and the importer files, as the Linux bundler does.
+
+**Verification.** Gate proven in both directions: a freeze of the fixed source without the anchor block reports
+`MISSING d43_emit.py: import json`, `d88_propdefs.py: import glob`, `modprepare.py: import tempfile` (rc 1); the fixed
+freeze reports `10 files, 18 modules, 0 missing` (rc 0) — Windows (CPython 3.8.20 recipe `build-convert-py38.sh`,
+PyInstaller 6.22.3), Linux (WSL Ubuntu 24.04 CPython 3.12.3, PyInstaller 6.22.3) and natively on the X220
+(Fedora 37, CPython 3.11.6). Imports through the fixed frozen converter: *Goldfinger 64* v1.0 → 47 files / 609
+sidecars (identical to D995's gate), *Tomorrow Never Dies 64* Expanded 11-24 → 60 files / 243 sidecars (D1030's
+raw 60). In-game, the shipped Windows exe with only the converter swapped imports both at boot
+(`import scan done (2 of 2 imported)`) and plays GF64's own Dam (`texture table patched (3915 textures)`,
+`item table rebuilt (416 props …)`, `level table patched (38/38 rows)`).
+On the X220 (Fedora 37, real desktop), the published Linux package with only the converter swapped for a
+native freeze ran a clean install end to end: `sidecars generated — continuing boot`, `import scan done (2 of 2
+imported)`, then `--mod goldfinger64 -level_33` reached gameplay (`gameplay began at tick 705`) and quit rc 0.
+
+**Regression gate.** `tools_pc/artifact_gates.sh` gains two package tiers: `firstrun` (a clean install of the
+package with only the ROM: the shipped converter must generate the sidecars, boot with 0 `[ERROR]`) and `mods`
+(`--mods DIR`: every patch imported at boot, then each mod must reach gameplay with its texture table patched, a
+still per mod saved for review). Every earlier tier staged pre-converted sidecars, so none ever ran the converter.
+
+**macOS, measured after the Mac woke.** Published package: `--mod-import` dies with `missing …/modprepare.py`,
+and a PAL first-run conversion fails at `d43_emit.py pal-final`. With the fixed packager layout and a native freeze
+(CPython 3.9.6): gate 0 missing, GF64 import 47/609, PAL first-run conversion writes `pcmodels-pal-final` +
+`pccg-pal-final`, and the published game imports both mods at boot. Playing a mod then exposed **D1237**.
+
+**Release consequence.** The converter is part of every package, so the fix needs a new release commit and fresh
+artifacts; the published Forgejo v0.7.0 packages keep the defect.
+
+## D1237: on arm64 macOS every mod load kept the vanilla texture table — `rommodPatchTextures` compared a host-space segment marker with a cart-space band address — FIXED 2026-11-27 (port only, `port/src/rommod.c`)
+
+**Symptom** (found by the D1236 macOS run, the first time any Mac build could import a mod): `--mod goldfinger64
+-level_33` logged dozens of `osPiStartDma: ROM read out of range` and `D412 mod bad-texnum DMA` /
+`D412b implausible texture bitstream` lines, then `FATAL: Crashed … SIGNAL=10` (SIGBUS) in `texInflateNonZlib` ←
+`texLoad` ← `makeonebody` ← `proplvreset2`. The same mod folder (byte-identical, 50 files) on Windows and on the X220
+logs none of those lines and plays. The tell in the Mac log: `rommod: texture band copy out of 24-bit reach (delta
+0x7C791A + 0x3F360C); keeping vanilla textures` — a delta+size of `0xBBAF26` is well inside 24 bits.
+
+**Cause.** `s_texBase` is a cart (N64) address (D971: the band copy is written through `portN64ToHost`). The guard
+compared it with `(uintptr_t)&_imagesSegmentRomStart`, the linked marker's **host** address. On Windows and Linux
+`PORT_ADDR_BASE` is 0 and the two spaces coincide; on arm64 macOS the marker sits `PORT_ADDR_BASE` higher, so
+`marker > s_texBase` was always true and the printed delta was the 32-bit truncation. The mod's textures were then
+decoded through the vanilla table.
+
+**Fix.** Convert the marker with `portHostToN64()` (the identity where `PORT_ADDR_BASE` is 0, so Windows and Linux are
+unchanged) and compare/subtract in cart space. `texLoad`'s own `marker + offset` arithmetic was already consistent
+(it lands on `portN64ToHost(s_texBase)`), so nothing downstream changes. Port layer only; no game code.
+
+**Verification.** Three-region `-fsyntax-only` clean (ntsc/pal/jpn flag sets). macOS M3, Homebrew GCC RelWithDebInfo
+build of the fix inside the published package: GF64 `texture table patched (3915 textures, band copy at 0x110BF70A,
+delta 0x7C791A)`, 0 bad-DMA/D412 lines, `gameplay began at tick 704`, rc 0; TND64 `texture table patched (3100
+textures …)`, `gameplay began at tick 589`, rc 0. Before the fix, GF64 died with SIGBUS at the same point.
+

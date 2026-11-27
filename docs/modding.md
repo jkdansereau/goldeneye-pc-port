@@ -35,6 +35,24 @@ is selected for you. A mod that only replaces files applies at the next level
 load; anything else applies at the next launch, and the row says `(restart)`.
 One mod is active at a time.
 
+**Tested campaign mods.** *Goldfinger 64* (v1.0) and *Tomorrow Never Dies 64*
+(Expanded Edition, November 2024 patch) import from their published `.xdelta`
+patches and play their own levels, characters and weapons. The port runs its own
+copy of the game code with the mod's data, so a mod's changes to the game code
+itself do not apply. In *Tomorrow Never Dies 64* this shows in the intro: Bond's
+models in the gun-barrel and cast scenes are drawn too small. The levels are
+unaffected. Both mods are community projects distributed by their authors; the port
+includes none of their content.
+
+<p align="center">
+  <img src="img/shots/mod-goldfinger64-1.jpg" width="400" alt="A Goldfinger 64 interior level">
+  <img src="img/shots/mod-goldfinger64-2.jpg" width="400" alt="A Goldfinger 64 level with one of its own characters">
+</p>
+<p align="center">
+  <img src="img/shots/mod-tnd64-1.jpg" width="400" alt="A Tomorrow Never Dies 64 snow level">
+  <img src="img/shots/mod-tnd64-2.jpg" width="400" alt="A Tomorrow Never Dies 64 hotel level">
+</p>
+
 Import rules:
 
 - The game never overwrites anything. If a mod with the same name exists,
@@ -146,6 +164,10 @@ XblaChars = 0   ; HD characters (needs XblaHd)
 XblaGuns = 1    ; HD first-person guns (needs XblaHd)
 XblaDump =      ; your dump folder; empty = added-content/ next to the game
 ```
+
+<p align="center">
+  <img src="img/shots/xbla-dam-toggle.gif" width="560" alt="Dam switching between the original textures and the Xbox 360 HD layer">
+</p>
 
 This is separate from texture packs, and expect it to change between versions.
 No Xbox 360 content is included.

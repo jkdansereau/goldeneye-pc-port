@@ -280,4 +280,4 @@ by [`NOTICE`](NOTICE).
 
 ---
 
-<sub>Latest release: v0.7.0 · 2026-11-26</sub>
+<sub>Latest release: v0.7.0 · 2026-11-27</sub>
