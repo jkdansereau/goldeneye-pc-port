@@ -2583,6 +2583,38 @@ double portInterpSlotSim(int k)   /* D1188: the sim time a present slot shows (G
 }
 
 /* Show the next waiting slot; called once it is due. */
+
+/* D1239: one step of a present-pacing wait, `left` = microseconds to the deadline.
+ * The waits used to sleep 1 ms at a time to 2 ms before the deadline, then spin.
+ * At 90 presents/s that spin is up to ~18% of a core, and on the Steam Deck it
+ * measured 30-40% of the process's samples in clock_gettime/_mm_pause (perf,
+ * Bunker 2 / Streets): a core taken from the Mesa driver threads and, on an APU
+ * with one shared power budget, watts taken from the GPU. POSIX sysSleep is a
+ * microsecond nanosleep, so sleep to GE_SPINUS (default 500) before the deadline
+ * and spin only that last part. Windows keeps the 2 ms margin: its sleep rounds
+ * to whole milliseconds (see sysSleep), the reason the margin exists. */
+static inline void portPaceWaitStep(int64_t left)
+{
+#if defined(PLATFORM_WINDOWS)
+    if (left > 2000) sysSleep(1000);
+    else sysCpuRelax();
+#else
+    static int spinUs = -1;
+    if (spinUs < 0) {
+        const char *e = getenv("GE_SPINUS");
+        spinUs = (e && *e) ? atoi(e) : 500;
+        if (spinUs < 0) spinUs = 0;
+        if (spinUs > 2000) spinUs = 2000;
+    }
+    if (left > spinUs) {
+        const int64_t s = left - spinUs;
+        sysSleep((uint32_t)(s > 1000 ? 1000 : s));
+    } else {
+        sysCpuRelax();
+    }
+#endif
+}
+
 static void portInterpPresentNext(void)
 {
     /* D583: a present whose successor is already due is skipped: the display
@@ -2624,8 +2656,7 @@ static void portInterpPresentNext(void)
         for (;;) {
             const int64_t left = s_vbLast + minGap - (int64_t)sysGetMicroseconds();
             if (left <= 0) break;
-            if (left > 2000) sysSleep(1000);
-            else sysCpuRelax();
+            portPaceWaitStep(left);
         }
     }
     const int64_t t0 = (int64_t)sysGetMicroseconds();
@@ -2734,8 +2765,7 @@ static void portInterpPresentBeforeDraw(uint64_t viUs)
         const int64_t wait = due > now ? due - now : 0;
         if ((double)(now - (int64_t)viUs + wait) + s_ipSwapEma + drawEst > 0.6 * (double)tick) break;
         while ((int64_t)sysGetMicroseconds() < due) {
-            if (due - (int64_t)sysGetMicroseconds() > 2000) sysSleep(1000);
-            else sysCpuRelax();
+            portPaceWaitStep(due - (int64_t)sysGetMicroseconds());
         }
         portInterpPresentNext();
     }
@@ -2786,8 +2816,7 @@ static void *portRenderWorker(void *arg)
                 for (;;) {
                     const int64_t left = due - (int64_t)sysGetMicroseconds();
                     if (left <= 0 || __atomic_load_n(&s_rwTask, __ATOMIC_ACQUIRE) != NULL) break;
-                    if (left > 2000) sysSleep(1000);
-                    else sysCpuRelax();
+                    portPaceWaitStep(left);
                 }
                 pthread_mutex_lock(&s_rwLock);
                 continue;
