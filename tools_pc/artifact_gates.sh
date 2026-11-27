@@ -18,6 +18,8 @@
 #                              [--region ntsc|pal|jpn|all]
 #                              [--tier LIST] [--level NN] [--secs N]
 #                              [--exe PATH] [--build-dir DIR] [--mods DIR]
+#                              [--tip SHA]   (expected stamp when $ROOT is not a git checkout,
+#                                             e.g. a test box's archive snapshot)
 #
 #   --tier LIST  comma-separated subset of:
 #                  identity      exe --version must stamp the current tip
@@ -71,7 +73,7 @@ set -u
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 OUT=""; PLATFORM=win; REGION=ntsc; TIERS="identity,leak,selftest"; LEVEL=33
-SECS=60; EXE_OVERRIDE=""; BUILD_DIR_OVERRIDE=""; MODS_DIR=""
+SECS=60; EXE_OVERRIDE=""; BUILD_DIR_OVERRIDE=""; MODS_DIR=""; TIP_OVERRIDE=""
 
 die() { echo "artifact_gates: $1" >&2; exit 2; }
 
@@ -86,6 +88,7 @@ while [ $# -gt 0 ]; do
         --exe) EXE_OVERRIDE=${2:-}; shift 2 ;;
         --build-dir) BUILD_DIR_OVERRIDE=${2:-}; shift 2 ;;
         --mods) MODS_DIR=${2:-}; shift 2 ;;
+        --tip) TIP_OVERRIDE=${2:-}; shift 2 ;;
         -h|--help) awk 'NR>1 && /^#/{print; next} NR>1{exit}' "$0"; exit 0 ;;
         *) die "unknown argument: $1" ;;
     esac
@@ -104,6 +107,7 @@ md5_of() {
     else echo ""; fi
 }
 TIP_SHA=$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo '?')
+[ -n "$TIP_OVERRIDE" ] && TIP_SHA=$TIP_OVERRIDE
 TIP_FULL=$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || echo '?')
 TIP_BRANCH=$(git -C "$ROOT" rev-parse --abbrev-ref HEAD 2>/dev/null || echo '?')
 DIRTY=$( [ -n "$(git -C "$ROOT" status --porcelain 2>/dev/null)" ] && echo dirty || echo clean)

@@ -731,6 +731,7 @@ D1234,OPEN,"A malformed -level_XX argument (one digit, or a number outside the 2
 D1235,?,"The pre-cut PII gap sat on main's history, not the release line's:",DONE 2026-11-27 (history + docs only; no src//port/ change)
 D1236,FIXED,Mod import fails in every v0.7.0 package:,FIXED 2026-11-27 (tooling + packagers; needs a new release commit)
 D1237,FIXED,"arm64 macOS: every mod load kept the vanilla texture table (bad DMAs, then SIGBUS in texInflateNonZlib) because rommodPatchTextures compared the host-space _im…","FIXED 2026-11-27 (port only, rommod.c)"
+D1238,FIXED,"arm64 macOS PAL/JP builds crashed (SIGSEGV, raw 0x70… pointer) in hudmsgBottomRender on the first bottom HUD message:","FIXED 2026-11-27 (ABI/pointer-width, bondview2.c)"
 D607,OPEN,Address model unified into one header:,DONE 2026-10-07 (macos branch; Windows identity gate:
 D608,FIXED,D34 ANIM_DATA_x re-basing guard in assets/animationtable_data.h was __x86_64__-only:,"FIXED 2026-10-07 (macos branch; mechanical guard widening, arm64 link clean)"
 D609,FIXED,macOS arm64 SIGKILL at exec:,"FIXED 2026-10-07 (macos branch; probe-confirmed; arm64 keeps the 4 GiB pagezero, floor 11.0)"

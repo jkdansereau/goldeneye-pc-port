@@ -1145,6 +1145,7 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D1235 | The pre-cut PII gap sat on `main`'s history, not the release line's: the tip tree is clean, but `5b86a9bb..main` *adds* 36 lines across 26 commits carrying the second host's ssh alias, two private IPv4 literals, an ssh username and a home path — never published on GitHub, so advancing GitHub `main` would have published them for the first time; scrubbed with `release_line_rebuild.sh --replace-text` (tip tree byte-identical, base `5b86a9bb` and its tree unmoved, 780/49/311 structure preserved, 37 patches deliberately changed, G8a/G8b 0, committer census now canonical-only with the six 2026-10-20 strays gone), deterministic across two clones at `1aa179ca`, and the rewrite **converged `main` onto the tagged line** — `994e939c` is now an ancestor of `main` with 5 docs-only commits above it — so the cut window needs no merge commit | DONE 2026-11-27 (history + docs only; no `src/`/`port/` change) |
 | D1236 | Mod import fails in every v0.7.0 package: the frozen converter's module graph starts at `prepare-assets.py`, so the loose importer scripts' `json`/`csv`/`tempfile`/`glob` were never bundled (`No module named 'json'`, Windows + Linux measured); the macOS packager also shipped no importer and only the US filelist (PAL/JP first-run conversion impossible there); fixed with a freeze anchor, a `--check-imports` gate run by all three bundlers, and the macOS file list | FIXED 2026-11-27 (tooling + packagers; needs a new release commit) |
 | D1237 | arm64 macOS: every mod load kept the vanilla texture table (bad DMAs, then SIGBUS in `texInflateNonZlib`) because `rommodPatchTextures` compared the host-space `_imagesSegmentRomStart` with the cart-space band address; compared in cart space via `portHostToN64` (identity on Windows/Linux); GF64 + TND64 verified on the M3 | FIXED 2026-11-27 (port only, `rommod.c`) |
+| D1238 | arm64 macOS PAL/JP builds crashed (SIGSEGV, raw `0x70…` pointer) in `hudmsgBottomRender` on the first bottom HUD message: the EU/JP arm of the `BONDVIEW_*_FONTTABLE` macros never got the US arm's `PORT_N64PTR` re-base; same wrap added under `#ifdef PORT` (identity on Windows/Linux); found by the new `firstrun` tier | FIXED 2026-11-27 (ABI/pointer-width, `bondview2.c`) |
 Phase 2 replaced the Phase-1 demo loop with the real `mainproc()` on real OS
 threads, compiled GE's real `src/sched.c`, and brought in PD's fast3d software
 RSP (`port/fast3d/`). The boot path now runs: ROM map → DRAM reserve → video
@@ -31386,4 +31387,25 @@ unchanged) and compare/subtract in cart space. `texLoad`'s own `marker + offset`
 build of the fix inside the published package: GF64 `texture table patched (3915 textures, band copy at 0x110BF70A,
 delta 0x7C791A)`, 0 bad-DMA/D412 lines, `gameplay began at tick 704`, rc 0; TND64 `texture table patched (3100
 textures …)`, `gameplay began at tick 589`, rc 0. Before the fix, GF64 died with SIGBUS at the same point.
+
+## D1238: arm64 macOS PAL/JP builds crash on the first bottom-of-screen HUD message — the EU/JP font-table pointers were never re-based — FIXED 2026-11-27 (ABI/pointer-width exception, `src/game/bondview2.c`, `#ifdef PORT`)
+
+**Found** by the new `firstrun` tier (D1236) on the macOS M3 — the first run of a PAL/JP Mac build that could
+convert its own sidecars (the 994e939c Mac package shipped no PAL/JP filelists). `ge007.pal.aarch64 -level_33` on a
+clean install: frame 5, `FATAL: Crashed … SIGNAL=11`, `FAULT ADDR: 0x701b3ddc`, backtrace `hudmsgBottomRender` ←
+`maybe_mp_interface` ← `lvlRender`. Same exe with the canonical save copied in: rc 0 (no bottom message is posted in
+that window). JPN identical. Windows and Linux PAL/JPN `firstrun` PASS.
+
+**Cause.** `bondview2.c` keeps the bottom-message font tables as `s32` truncated pointers (D88 class). The US arm of
+`BONDVIEW_{1ST,2ND}_FONTTABLE` re-bases them with `PORT_N64PTR` (the macOS address-window work, "M2"); the EU/JP arm
+(`dword_CODE_bss_jp80079Cd8/CEC[_param]`) was missed, so it hands the raw `0x70xxxxxx` value to `textMeasure` /
+`textRenderOutlined`. With `PORT_ADDR_BASE == 0` that value is a valid host pointer, which is why only macOS crashes.
+Any bottom HUD message (item pickups among them) takes this path, so Mac players on a PAL or JP ROM would crash on the
+first one.
+
+**Fix.** Under `#ifdef PORT`, the EU/JP arm wraps the same two reads in `PORT_N64PTR(void, …)`, exactly as the US arm
+does. No logic change; identity on Windows/Linux. Rule-2 narrow exception (pointer-width), §A1 class.
+
+**Verification.** Three-region `-fsyntax-only` clean; macOS PAL/JPN rebuild + `firstrun` rerun recorded with the
+re-cut wave.
 
