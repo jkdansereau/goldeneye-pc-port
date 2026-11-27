@@ -66,7 +66,31 @@ void sysThreadRaisePriority(const char *role, int level)
         sysLogPrintf(LOG_WARNING, "D959: %s thread QoS not raised (%d)", role, rc);
     }
 #else
-    const int nice = level >= 2 ? -10 : -5;
+    int nice = level >= 2 ? -10 : -5;
+    /* D1239: an unprivileged process may raise its own RLIMIT_NICE soft limit
+     * up to the hard one. SteamOS ships `* hard nice -8`
+     * (/etc/security/limits.d/15-proton-nice.conf, the limit Proton uses), so
+     * the Deck allows nice -8 once the soft limit is lifted; clamp the request
+     * to what the limit allows instead of being refused outright. */
+    {
+        static int s_rlimDone = 0;
+        static int s_floor = 0;   /* most negative nice the limit allows */
+        if (!s_rlimDone) {
+            struct rlimit rl;
+            s_rlimDone = 1;
+            if (getrlimit(RLIMIT_NICE, &rl) == 0) {
+                if (rl.rlim_cur < rl.rlim_max) {
+                    struct rlimit nr = rl;
+                    nr.rlim_cur = rl.rlim_max;
+                    if (setrlimit(RLIMIT_NICE, &nr) == 0) rl = nr;
+                }
+                s_floor = rl.rlim_cur == RLIM_INFINITY ? -20 : 20 - (int)rl.rlim_cur;
+                if (s_floor > 0) s_floor = 0;
+                if (s_floor < -20) s_floor = -20;
+            }
+        }
+        if (nice < s_floor) nice = s_floor;
+    }
     const pid_t tid = (pid_t)syscall(SYS_gettid);
     if (setpriority(PRIO_PROCESS, (id_t)tid, nice) == 0) {
         sysLogPrintf(LOG_NOTE, "D959: %s thread nice %d", role, nice);
