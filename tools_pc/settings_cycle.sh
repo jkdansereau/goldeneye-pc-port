@@ -21,8 +21,9 @@
 #                      rows visibly change the picture (settings_cycle_visual.py);
 #                      step default 150 ms; the work dir is kept; the world is
 #                      held still while it runs
-#     --python PY      interpreter with numpy + Pillow for the shot comparison
-#                      (default: the first of python/python3/py that has both)
+#     --python PY      interpreter used for the report AND the shot comparison
+#                      (default: the first of python/python3/py that actually
+#                      runs; the shot comparison additionally needs numpy + Pillow)
 #     --chaos SEED,N   D1192: N random adjustments (random row, direction and
 #                      interval) instead of the ordered walk; every touched row
 #                      is restored and checked; same SEED = same sequence
@@ -41,6 +42,7 @@ while [ $# -gt 0 ]; do
         --shots) SHOTS=1; KEEP=1; shift;;
         --chaos) CHAOS=$2; shift 2;;
         --python) VPY=$2; shift 2;;
+
         -h|--help) sed -n '2,30p' "$0"; exit 0;;
         *=*) XENV+=("$1"); shift;;
         *) LVL=$1; shift;;
@@ -52,7 +54,24 @@ if [ -z "$EXE" ]; then
     for c in ge007.x86_64.exe ge007.x86_64 ge007.aarch64 ge007.arm64; do [ -f "$DIR/$c" ] && { EXE=$c; break; }; done
 fi
 [ -n "$EXE" ] && [ -f "$DIR/$EXE" ] || { echo "no game binary in $DIR"; exit 2; }
-PY=$(command -v python3 || command -v python) || { echo "python not found"; exit 2; }
+
+# D1231 §4: the report step needs a REAL interpreter. `command -v python3` happily
+# resolves the Microsoft Store execution alias on a Windows box, which answers
+# "Python was not found" and exits 49 -- after the whole walk has run, so a PASS is
+# computed and never recorded. Probe with --version instead, and let --python name
+# the interpreter for both steps.
+is_python() { "$1" --version 2>&1 | head -1 | grep -qi '^Python [0-9]'; }
+PY=""
+if [ -n "${VPY:-}" ]; then
+    command -v "$VPY" >/dev/null 2>&1 && is_python "$VPY" && PY=$VPY
+fi
+if [ -z "$PY" ]; then
+    for c in python python3 py python3.12 python3.13 python3.14; do
+        command -v "$c" >/dev/null 2>&1 && is_python "$c" && { PY=$c; break; }
+    done
+fi
+[ -n "$PY" ] || { echo "settings_cycle: no real python interpreter found (a Store/venv stub does not count; name one with --python)"; exit 2; }
+
 
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/ge007-setcycle.XXXXXX") || exit 2
 cp "$DIR/$EXE" "$WORK/" || exit 2
