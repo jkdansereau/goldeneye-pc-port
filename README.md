@@ -253,7 +253,7 @@ the [LZMA SDK](https://7-zip.org/sdk.html), and the decomp toolchain
 ## Legal
 
 This is a non-commercial fan project. It is **not affiliated with, endorsed by
-or sponsored by** Nintendo, Rare, MGM, Danjaq, EON Productions or any holder of
+or sponsored by** Nintendo, Rare, Microsoft, MGM, Danjaq, EON Productions or any holder of
 rights in GoldenEye or James Bond. "GoldenEye 007", "007", "James Bond" and
 related marks belong to their owners and are used here only to name the game
 this port runs. No official logos, box art or marketing material are used.
