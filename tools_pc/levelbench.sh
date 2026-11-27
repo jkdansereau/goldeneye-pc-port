@@ -67,6 +67,12 @@ while [ $# -gt 0 ]; do
 done
 [ $# -ge 1 ] || { echo "usage: $0 [options] <level> [ENV=VAL ...]" >&2; exit 2; }
 LVL=$1; shift
+# D1240: the ENV=VAL tail belongs to the SCRIPT, but the run body lives in the
+# run_once() FUNCTION, where "$@" is the function's own two arguments. Every caller
+# env pair was therefore silently dropped: the summary printed "extra env:" empty,
+# and an A/B meant to compare GE_LOGSYNC=1 against the async logger ran the same
+# default configuration twice. Capture the tail once, globally, and read it by name.
+CALLER_ENV=("$@")
 # D957 R16: stock macOS ships neither md5sum nor timeout. Fall back to md5 /
 # shasum, and to gtimeout or no wrapper (GE_QUITFRAME still ends the run).
 _md5() {
@@ -174,7 +180,7 @@ fi
 {
     echo "level=$LVL secs=$SECS script=$SCRIPT gamescope=$GSCOPE exe=$EXE"
     echo "binary md5=$(_md5 "$EXE")"
-    echo "extra env: $*"
+    echo "extra env: ${CALLER_ENV[*]:-}"
     echo "GE_INPUTSCRIPT=$INPUT"
     echo "branch=$branch tip=$tip"
 } > "$RUN_OUT/run.txt"
@@ -186,13 +192,13 @@ IENV=(GE_INPUTSCRIPT_MS=1 "GE_INPUTSCRIPT=$INPUT")
 # moment, which then reads as a cross-platform rendering delta when it is a harness
 # difference. The effective value is recorded in run.txt so a comparison is never
 # ambiguous about which timing mode produced a frame.
-for _kv in "$@"; do
+for _kv in ${CALLER_ENV[@]+"${CALLER_ENV[@]}"}; do
     case $_kv in
         GE_INPUTSCRIPT_MS=*) IENV=("GE_INPUTSCRIPT=$INPUT"); break;;
     esac
 done
 [ "$SCRIPT" = none ] && IENV=("GE_RSEED=${GE_RSEED:-0123456789abcdef}")
-{ echo "input env (effective): ${IENV[*]}"; echo "caller env tail: $*"; } >> "$RUN_OUT/run.txt"
+{ echo "input env (effective): ${IENV[*]}"; echo "caller env tail: ${CALLER_ENV[*]:-}"; } >> "$RUN_OUT/run.txt"
 [ -n "$REC" ] && IENV+=("GE_INPUTRECORD=$REC")
 [ -n "$REP" ] && IENV+=("GE_INPUTREPLAY=$REP")
 if [ -n "$REC" ]; then
@@ -211,7 +217,7 @@ if [ -n "$DUMP" ]; then
 fi
 echo "input env: ${IENV[*]}" >> "$RUN_OUT/run.txt"
 T0=$(date +%s)
-env GE_QUITFRAME=$((SECS * 60)) "${IENV[@]}" "$@" \
+env GE_QUITFRAME=$((SECS * 60)) "${IENV[@]}" ${CALLER_ENV[@]+"${CALLER_ENV[@]}"} \
     ${TMO[@]+"${TMO[@]}"} "${CMD[@]}" > "$RUN_OUT/stdout.txt" 2>&1
 RUN_RC=$?
 RUN_WALL=$(( $(date +%s) - T0 ))

@@ -3326,3 +3326,38 @@ create audio thread"). Windows and macOS were unaffected, and so were Deck runs,
 own thread. **Tell:** a thread-creation failure that is Linux-only and driver-dependent, and a jump in `readelf -lW
 <exe>` PT_TLS memsz between two builds. **Rule:** no large thread-local objects in the port. Use the heap, or a plain
 static under a lock. `artifact_gates.sh --platform linux` (identity tier) fails an ELF whose PT_TLS exceeds 16 KiB.
+
+## D118 — a synchronous file write on the present thread is a pacing stall, and a context-switch trace names the thread that actually waits (D1239)
+
+**The class.** Any log line written + flushed on the render/present thread can miss a refresh: the kernel may hold
+the write for a filesystem journal commit (ext4 `jbd2` measured at ~35 ms on the Deck, inside
+`ext4_dirty_inode → wait_transaction_locked / io_schedule` — the same shape any journaling FS can produce).
+Nothing in the game code is wrong, `perf report` shows nothing interesting (the thread is *off CPU*), and the
+game-side suspects — prediction, priority, vblank model — are all innocent.
+**Tell:** cadence gaps cluster where the code logs (level entry, area first-sight, shader warm, warm lists), and a
+context-switch trace shows *voluntary* blocks with preemption counts near zero.
+**Rule:** logging is queued I/O, never a synchronous write on a timing-sensitive thread; error/fatal paths drain the
+queue and then write synchronously so ordering survives. Keep an env switch for the synchronous path
+(`GE_LOGSYNC=1`) so an A/B stays possible.
+**Diagnostic recipe (works unprivileged with the runner's own tooling):** `perf record -e context-switches -c 1 -g
+--switch-events`, then `perf script --show-switch-events -F comm,pid,tid,time,event,ip,sym` and pair SWITCH OUT/IN per
+tid: a thread with tens of thousands of 1 ms sleeps and only a handful over 8 ms is *not* the culprit, and the long
+waits usually belong to driver worker threads (Mesa `gdrv0`/`gl0`/`cs0`) or the game's message-wait threads — which
+means the remaining stutter is on-CPU work, not a block. Thread names matter here: the game's threads are unnamed,
+so attribution by LWP order is a guess (ROADMAP P19).
+
+## D119 — a gate that selects artifacts by existence, or a runner that loses the caller's `argv` tail, produces confident readings of the wrong thing (D1240)
+
+**The class.** Three shapes of the same mistake, all found gating one branch. (1) *Selection by existence:*
+`bundle-win.sh` packed whatever region binaries lay in the build directories, so an `a47ce708`-named bundle carried
+`dab5605e` pal/jpn exes — and `leak`/`selftest`/`soak` all happily passed against them. Only the identity tier, which
+reads the embedded stamp, could see it. **Rule:** a packager selects by *provenance* (stamp match), refuses with the
+culprit named, and documents a skip instead of shipping an old file. (2) *Path canonicalization:* an absolute
+`--build-dir` was prefixed to the repo root, so a tier printed `skipped` forever on a machine that had the file — a
+tier that reports nothing looks like a tier that checked something. (3) *`argv` scope:* `levelbench.sh` runs its body
+as `run_once()`, and inside a function `"$@"` is the *function's* arguments; the caller's `ENV=VAL` tail was silently
+dropped, `extra env:` printed empty, and an 8-run A/B measured the same configuration twice. **Tells:** a summary
+line that always prints empty; a harness that claims success while its arms are identical; a bundle whose name and
+contents disagree. **Rule:** capture the caller tail once into a named global (`CALLER_ENV=("$@")`, expanded as
+`${CALLER_ENV[@]+"${CALLER_ENV[@]}"}` for stock macOS bash 3.2 + `set -u`), and make every A/B record the arm's
+environment plus one line from the game log that could only exist if the knob reached the game.

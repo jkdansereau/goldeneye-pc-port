@@ -520,8 +520,17 @@ for reg in $REGIONS; do
         *) EXE="$ROOT/$EXE" ;;
     esac
     echo "-- region $reg: exe=$EXE build-dir=$BUILD_DIR romid=$REGION_ROMID fpscap=$REGION_FPS"
+    # D1240: --build-dir is documented as the way to feed the leak tier's ninja
+    # layer for a prebuilt --exe, but the call prefixed $ROOT unconditionally, so an
+    # absolute --build-dir resolved to garbage and the layer read `skipped` on a box
+    # that had the log right there. Same canonicalization rule as --exe above.
+    case "$BUILD_DIR" in
+        /*|?:*) BDIR=$BUILD_DIR ;;
+        *) BDIR=$ROOT/$BUILD_DIR ;;
+    esac
+    echo "-- region $reg: exe=$EXE build-dir=$BDIR romid=$REGION_ROMID fpscap=$REGION_FPS"
     have_tier identity && tier_identity "$reg" "$EXE" "$REGION_ROMID"
-    have_tier leak && tier_leak "$reg" "$EXE" "$ROOT/$BUILD_DIR"
+    have_tier leak && tier_leak "$reg" "$EXE" "$BDIR"
     have_tier selftest && tier_selftest "$reg" "$EXE" "$REGION_ROMID" "$REGION_FPS"
     have_tier wrong-region && tier_wrongregion "$reg" "$EXE" "$REGION_ROMID" "$REGION_FPS"
     have_tier firstrun && tier_firstrun "$reg" "$EXE" "$REGION_ROMID" "$REGION_FPS"

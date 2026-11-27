@@ -202,6 +202,10 @@ S8,P13: launch-time 81-86 ms stall at frame 2 (first interpolated present),OPEN,
 S8,P14: `GE_QUITFRAME` headless runs stopped self-quitting (timeouts) late on 2026-10-16,CLOSED,"CLOSED 2026-10-16, not a game bug (D963)","D961, D963"
 S8,P16: grenade / explosion particles visible through tree billboards (Surface 1 at least),OTHER,"diagnosed, not confirmed (maintainer A/B owed)","D958 (P4), D266, D236"
 S8,"P17: on some launches the game feels bad / unresponsive when first tabbed into, until alt-tabbed out and back (Windows)",VERIFY,verify (D974: pacing reset + timer re-assert on focus; cold-launch A/B owed),"D961, D578, D600, D974"
+S8,P18: Deck judder: a log file write blocked the render thread for up to ~35 ms in ext4's journal,OTHER,"**FIXED 2026-11-27** (`fix/deck-pacing-spin`, async log writer)","D1239, D1240, D578, D583, D1154"
+S8,"P19: the Deck's *residual* uneven gaps are on-CPU, not an off-CPU block",OPEN,open,D1239
+S8,P20: `GE_TEXPBO` pacing win is n=2 and its per-upload cost is not measured,OPEN,open,D1239
+S8,P21: the async log writer's crash/error ordering has no runtime check,VERIFY,verify (human),D1239
 S8,Q1-Q20: code-quality items,OPEN,open (low),D957
 S8a,"A1: `Video.TexturePack` name validation was commented out (`texpack.c` comment closed with one star, so the length cap, the separator refusal and the `..` refusal never compiled; 2026-10-10 → 2026-10-25)",OTHER,"**FIXED 2026-10-25** (guard restored; three refusal strings now present in the built exe, proven by `grep -a` against a control string)","D1160, §D109, D1045, D1049"
 S8a,A2: `rompatch.c` xdelta growth loop could wrap its capacity to 0 → import hangs,OTHER,"**FIXED 2026-10-25** (total capped at the BPS bar, growth widened)",D1160

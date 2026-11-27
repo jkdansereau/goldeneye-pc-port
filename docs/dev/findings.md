@@ -1146,6 +1146,8 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D1236 | Mod import fails in every v0.7.0 package: the frozen converter's module graph starts at `prepare-assets.py`, so the loose importer scripts' `json`/`csv`/`tempfile`/`glob` were never bundled (`No module named 'json'`, Windows + Linux measured); the macOS packager also shipped no importer and only the US filelist (PAL/JP first-run conversion impossible there); fixed with a freeze anchor, a `--check-imports` gate run by all three bundlers, and the macOS file list | FIXED 2026-11-27 (tooling + packagers; needs a new release commit) |
 | D1237 | arm64 macOS: every mod load kept the vanilla texture table (bad DMAs, then SIGBUS in `texInflateNonZlib`) because `rommodPatchTextures` compared the host-space `_imagesSegmentRomStart` with the cart-space band address; compared in cart space via `portHostToN64` (identity on Windows/Linux); GF64 + TND64 verified on the M3 | FIXED 2026-11-27 (port only, `rommod.c`) |
 | D1238 | arm64 macOS PAL/JP builds crashed (SIGSEGV, raw `0x70…` pointer) in `hudmsgBottomRender` on the first bottom HUD message: the EU/JP arm of the `BONDVIEW_*_FONTTABLE` macros never got the US arm's `PORT_N64PTR` re-base; same wrap added under `#ifdef PORT` (identity on Windows/Linux); found by the new `firstrun` tier | FIXED 2026-11-27 (ABI/pointer-width, `bondview2.c`) |
+| D1239 | Deck judder: a log file write blocked the render thread for up to ~35 ms in ext4's journal (`perf` context-switch trace: voluntary blocks, 0 preemptions); the log path now queues to one writer thread (`LOG_ERROR`/`sysFatalError` drain then write synchronously, `GE_LOGSYNC=1` restores), Deck A/B 22→20 slow / 27→24 dropped / 45→39 gaps 12-20 ms over 4 runs per arm, **no Windows win** (3 runs per arm, medians 14 vs 23 slow); `GE_SPINUS` 2000→500 µs cuts pacing clock reads 34%→15% of CPU samples (unloaded judder unchanged, big win under load 32/14/10/21→3/6/2/8); `GE_TEXPBO` PBO uploads 13/16/11/17→10/12/7/16 at n=2; **refuted:** VSync off, `GE_NOLATTICE`, `GE_THREADPRIO`; residual Deck gaps are on-CPU, not off-CPU | FIXED 2026-11-27 (port only: `port/src/system.c`, `port/src/libultra.c`, `port/fast3d/gfx_opengl.cpp`, `port/src/threadprio.c`); follow-ups as ROADMAP P19-P21 |
+| D1240 | Three gate-harness defects found while gating `fix/deck-pacing-spin`: `bundle-win.sh` could ship region siblings stamped from a *different* build (a `dab5605e` pal/jpn pair inside an `a47ce708`-named bundle — only the identity tier caught it); `artifact_gates.sh` resolved an absolute `--build-dir` against `$ROOT`, so the leak tier's ninja layer reported `skipped` forever on a box that had the log; `levelbench.sh` ran its body as a function, so the caller's `ENV=VAL` tail was dropped and an 8-run async-vs-sync A/B measured the same config twice | FIXED 2026-11-27 (tooling: `tools_pc/bundle-win.sh`, `tools_pc/artifact_gates.sh`, `tools_pc/levelbench.sh`; no `src/`/`port/` change) |
 Phase 2 replaced the Phase-1 demo loop with the real `mainproc()` on real OS
 threads, compiled GE's real `src/sched.c`, and brought in PD's fast3d software
 RSP (`port/fast3d/`). The boot path now runs: ROM map → DRAM reserve → video
@@ -31408,4 +31410,131 @@ does. No logic change; identity on Windows/Linux. Rule-2 narrow exception (point
 
 **Verification.** Three-region `-fsyntax-only` clean; macOS PAL/JPN rebuild + `firstrun` rerun recorded with the
 re-cut wave.
+
+## D1239: present-cadence stalls on the Steam Deck — the log file write blocked the render thread for up to ~35 ms in ext4's journal; async log writer fixes it, `GE_SPINUS`/`GE_TEXPBO` change cost but not the grid, and three pacing hypotheses are refuted — FIXED 2026-11-27 (port only: `port/src/system.c`, `port/src/libultra.c`, `port/fast3d/gfx_opengl.cpp`, `port/src/threadprio.c`)
+
+**Symptom.** Deck play (DeckPreset, 90 Hz panel, `Video.FpsCap = -1` → 90 presents/s, VSync on, swap-driven
+interp) produced visible judder: the D578 cadence lines reported dropped presents and `12-20 ms` / `>20 ms`
+inter-present gaps every window, concentrated in Bunker 2 (level 27) and Streets (29), with D583 SLOW frames
+clustering where a new area first appeared.
+
+**Cause (validated).** A `perf record -e context-switches -c 1 -g --switch-events` trace paired SWITCH OUT/IN per
+thread: the long off-CPU intervals on the render/present path were **voluntary blocks, not preemptions** (0
+preemptions in the window), and their stacks ended in the log write — `sysLogPrintf` → file write + `fflush` →
+`write` → `ext4_dirty_inode` → `jbd2` `wait_transaction_locked` / `io_schedule`: up to **~35 ms** with the
+ext4 journal committing, on the render worker's own line (`portInterpPresentNext`). One log line therefore moved a
+present past its refresh. Any filesystem can stall a synchronous write+flush; ext4 on the Deck did it at the
+frequency the interpolated path logs.
+
+**Fix.** `sysLogStartAsync`: non-error lines go into a 2048-line ring drained by one writer thread (one flush per
+batch); callers never block on log I/O and a full ring *drops* lines (counted and reported) instead of waiting.
+`LOG_ERROR`, `sysFatalError` and exit drain the ring first and then write synchronously, so crash/fatal output keeps
+its order. `sysAppendFileAsync` does the same for the shader-warm list. `GE_LOGSYNC=1` restores the pre-D1239
+synchronous path (documented in `docs/dev/GE-ENV-PROBES.md`). No game code touched.
+
+**Deck A/B — async vs synchronous logger** (jobs 800–807, 4 runs per arm, level 27/29 × 2 each; per-run
+`slow / dropped / gaps12-20 / gaps>20`): sync 800 `5/6/7/9`, 804 `7/9/6/11`, 802 `4/5/11/9`, 806 `6/7/21/8` →
+**22 / 27 / 45 / 37**; async 801 `3/6/2/9`, 805 `4/6/7/8`, 803 `9/6/17/12`, 807 `4/6/13/9` → **20 / 24 / 39 / 38**.
+Directionally better on three of four metrics; the improvement is small because only some windows contain a log
+write on the present path.
+
+**Windows A/B — the same knob does *not* reproduce there** (`<pc2>`, 1920x1080 panel, `Video.FpsCap = 120`,
+`D578 interp start: target 120 Hz, refresh 120 Hz, swap interval 1, swap-driven`, 1280x720 windowed, level 27,
+60 s, `GE_INTERPLOG=20000` in both arms, n=3): async `14/927/1022/17`, `14/913/1090/15`, `229/1096/1429/58`
+→ medians 14 slow, mean 979 dropped, 1180 gaps12-20, 30 gaps>20; sync (`GE_LOGSYNC=1`)
+`16/961/1130/18`, `161/927/1148/31`, `23/934/1083/21` → medians 23 slow, mean 941 dropped, 1120 gaps12-20, 23
+gaps>20. **Verdict: no Windows win — the arms overlap and the outliers (async-r3 `slow=229`, sync-r2 `slow=161`)
+dominate the means.** The Deck cause is filesystem-specific (ext4 journal on the play device); Windows NTFS writes
+did not block the present path at this log volume. The async writer is kept (it cannot make the Windows case worse
+and removes a documented Deck stall), `GE_LOGSYNC=1` stays the documented A/B switch, and no further Windows
+logging work is warranted.
+
+**`GE_SPINUS` (POSIX pacing spin, 2000 µs tail → 500 µs).** The pacing wait slept 1 ms at a time to 2 ms before
+the deadline and spun after that; `perf record -e cycles:u -F 997 -g` at the tip (Bunker 2, 60 s) attributes
+**33.96 %** of samples to `sysGetMicroseconds` (incl.; 4.79 % self), **30.73 %** to `clock_gettime`, **29.44 %**
+self to `__vdso_clock_gettime` at `GE_SPINUS=2000`, versus **14.83 %** (2.09 % self), **14.16 %**, **13.54 %** at
+the default 500 — about two thirds of the pacing spin's clock reads gone. Pacing in the *unloaded* case is a wash
+(`GE_SPINUS=2000` 810 `3/7/6/8`, 812 `6/7/7/8` → 9/14/13/16; default 811 `6/7/7/8`, 813 `9/7/5/8` → 15/14/12/16),
+but **under CPU load the shorter spin measurably protects the grid**: the two perf-instrumented runs (same binary,
+same level, sampler as the load) gave `GE_SPINUS=2000` 820 `32/14/10/21` vs default 821 `3/6/2/8`. Verdict:
+validated as a CPU-cost fix that helps under load, **not** a judder fix in the unloaded case. Windows is unaffected
+(the 2 ms margin exists because `sysSleep` rounds to whole milliseconds).
+
+**`GE_TEXPBO` (Linux: stage texture uploads through a pixel-unpack buffer).** Rationale measured earlier on the
+Deck: with Mesa glthread a `glTexImage2D` from client memory made the app thread wait on the GL worker queue —
+~67 µs per first-sight texture, 5–13 ms frames when a new area brought 50–140 at once. Pacing A/B at the tip,
+n=2 (level 27): direct upload 814 `6/9/6/10`, 816 `7/7/5/7` → **13/16/11/17**; PBO (default) 815 `7/6/2/9`,
+817 `3/6/5/7` → **10/12/7/16** — better on all four counts, consistent with the mechanism, but n=2 so recorded as
+probable rather than established. `GE_TEXPBO=0` remains the A/B switch; other platforms unchanged.
+
+**Refuted (each measured, do not re-litigate).** (1) *VSync off is better* — false; jobs 750-vs1 / 752-vs0 /
+754-nolat. (2) *Turning vblank prediction off helps ~30 %* (`GE_NOLATTICE`) — false in the same runs. (3) *Thread
+priority makes a measurable difference* — `GE_THREADPRIO=1` vs 0, 8 runs (jobs 740–747, levels 27/29 × 2): no
+measurable difference; the knob stays opt-in (its Linux `RLIMIT_NICE` soft→hard fix is kept because SteamOS allows
+nice −10 only after raising the soft limit).
+
+**What remains open (the residual gaps).** The off-CPU trace *at the tip* (job 818, `GE_INTERPLOG=30000`, 60 s,
+33 threads, 78 323 switch-outs, 2207 intervals ≥ 8 ms) says the remaining uneven gaps are **not** the present path
+being blocked off-CPU: the main LWP has 61 461 switch-outs but only **14** intervals ≥ 8 ms (worst **15.4 ms**, and
+several are ordinary 10.1–10.2 ms `clock_nanosleep` pacing sleeps), and the render worker candidate (last-created
+unnamed LWP, 3281 switch-outs) has **4** (worst 20.4 ms, one 20.4 ms `poll`). The long waits belong elsewhere: the
+parked N64 idle thread (`port/src/libultra.c` `for (;;) sysSleep(1000000)`) contributes four 1000 ms sleeps, Mesa's
+`gdrv0` / `gl0` / `cs0` driver threads contribute 233 / 233 / 161 intervals with worst cases ~1.0 s, 0.97 s and
+0.84 s (idle driver threads waiting for work), and the game's message-waiting threads contribute **1106**
+`futex_do_wait` intervals totalling 14 948 ms (worst 172 ms) — normal `osRecvMsg`-style waits. So the residual
+judder is **on-CPU** (draw/glthread work in the present window), not a lock or a log write. Follow-up owed: name
+the game threads (`pthread_setname_np`) so a trace like this attributes per-thread work without guessing by LWP
+order, and profile the Mesa sync path in the present window (`GE_TEXPBO=0` vs 1 under load, plus level 29).
+
+**Verification.** Three-region `-fsyntax-only` clean for all five touched port files (ntsc/pal/jpn flag sets, msys2
+gcc 16.2.0). Branch tip `a47ce708` built for all three regions with the correct stamps (`876076bd…` ntsc,
+`cefd7749…` pal, `f9553604…` jpn) and gated on the Windows test box: identity / leak (string markers, `nm` symbol
+layer 0 matches of 26 289, ninja unit layer 0 of 615) / selftest / wrong-region / soak / firstrun **PASS ×3**,
+dam pixel gate **PASS ×3** (worst cell ntsc 0.000625, pal 0.0, jpn 0.40125). Deck measurements are the levelbench
+jobs named above (regime `VSync = 1`, `FpsCap = -1` → 90 presents/s, DeckPreset, 1280x800, binary md5
+`97a989b2e475b6618ac301a47e4e9248` built from the tip with `-DGE_BUILD_HASH=a47ce708`). Windows measurements are
+the pace2/pace3 runs named above (exe md5 `876076bd90f9711440d92a07cc994d6b`). Runtime verification of the async
+writer's crash ordering (`LOG_ERROR` after drain) was not exercised on the Deck; a human should confirm a fatal path
+still writes its lines (any `-level_99`-style crash run prints the crash block last).
+
+## D1240: three gate-harness defects — a Windows bundle could carry region siblings from a different build,
+`artifact_gates --build-dir` never reached the leak tier's ninja layer, and `levelbench.sh` silently dropped the
+caller's `ENV=VAL` tail — FIXED 2026-11-27 (tooling only, no `src/`/`port/` change)
+
+**How found.** While gating `fix/deck-pacing-spin` on the Windows test box, the `identity` tier rejected the
+`bundle-win.sh` output: the tarball was named for `a47ce708` but its `ge007.pal.x86_64.exe` and
+`ge007.jpn.x86_64.exe` siblings were stamped `dab5605e` — the packager took *whatever region binaries were lying in
+the build directories*. Only the identity tier caught it; `leak`/`selftest`/`soak` all passed against the wrong
+binaries.
+
+**Cause 1 — `tools_pc/bundle-win.sh`.** Region siblings were selected by existence, not by build provenance, so a
+partial rebuild of one region silently shipped stale artifacts of the others under the current tip's name.
+**Fix 1.** Select a candidate only if its embedded stamp matches the tip being bundled; if a candidate stamps a
+different build, **fail with the culprit named** (`rc=1`); if a region binary is absent, skip it *and say so in the
+bundle notes* rather than shipping an old one.
+
+**Cause 2 — `tools_pc/artifact_gates.sh`.** `tier_leak` is called with `$ROOT/$BUILD_DIR`, so an *absolute*
+`--build-dir` (the documented form when gating a prebuilt `--exe` on another machine) resolved to
+`<root>//c/Users/…/build-pc-pal` and the ninja-unit layer printed `ninja_log=skipped` forever, on boxes where the
+log was sitting right there — a tier reporting a clean leak gate while one of its three layers did nothing.
+**Fix 2.** Canonicalize `--build-dir` exactly like `--exe` (absolute POSIX `/*` and Windows `?:*` forms pass
+through; relative forms resolve against `$ROOT`) and print the resolved directory in the per-region header.
+
+**Cause 3 — `tools_pc/levelbench.sh`.** The run body is the `run_once()` *function*, so after its `shift 2` the
+body's `"$@"` is the function's own two arguments, not the script's caller tail: every `ENV=VAL` pair a caller
+passed was dropped, `extra env:` printed empty, and the game ran with defaults. The D1154 fix that introduced
+`shift 2` removed one bug (env received the run directories) and created this one. Cost: an 8-run async-vs-sync
+A/B measured the same default configuration in both arms and had to be re-run.
+**Fix 3.** Capture the tail once, globally (`CALLER_ENV=("$@")` after `LVL=$1; shift`) and read it by name in the
+`env` line, the `GE_INPUTSCRIPT_MS` scan and both summary prints, using the guarded expansion
+`${CALLER_ENV[@]+"${CALLER_ENV[@]}"}` so `set -u` on stock macOS bash 3.2 does not trip on an empty array.
+
+**Verification.** `bundle-win.sh` exercised on three paths: fresh three-region build (bundles all three, stamps
+match), stale region siblings (**refuses, `rc=1`, names the stale file and its stamp**), and absent region binaries
+(documented skip). `artifact_gates.sh`: the leak tier now reports `net_units=0/615` (ntsc) and `0/609` (pal, jpn)
+with `--build-dir`, and `symbol_matches=0/26 289 via nm` when `GATES_NM` names the tool; all three regions PASS with
+all three layers live. `levelbench.sh`: `bash -n` clean, and the re-run arms record `extra env:
+GE_INTERPLOG=20000` / `GE_INTERPLOG=20000 GE_LOGSYNC=1` in `run.txt` with `D578 interp start` and `IPLOG` lines in
+the game log — the proof-of-arm gate every D1239 Windows row now depends on. All three files also re-verified in the
+fixed-tool runs listed under D1239 (jobs 800–821, pace2/pace3).
 

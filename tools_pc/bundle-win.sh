@@ -65,19 +65,60 @@ SIBLING_EXES=()
 # bundle would silently ship the region it built and drop the other two — which is
 # the region re-exec path (port/src/romdata.c) failing for a PAL or JP ROM user.
 # CI's single-dir layout still works; a missing sibling is still reported.
-SEEN_SIB=""
-for sib in build-pc/ge007.pal.x86_64.exe build-pc-pal/ge007.pal.x86_64.exe \
-           build-pc/ge007.jpn.x86_64.exe build-pc-jpn/ge007.jpn.x86_64.exe; do
-  case " $SEEN_SIB " in *" $(basename "$sib") "*) continue;; esac
-  if [ -f "$sib" ]; then
-    SEEN_SIB="$SEEN_SIB $(basename "$sib")"
-    cp "$sib" "$OUT/"
-    SIBLING_EXES+=("$sib")
-    echo "    + $(basename "$sib") (region re-exec)"
+#
+# D1240: listing candidates in order was not a safe tie-break. build-pc/ keeps the
+# pal/jpn exes of whatever region was last built *there*, so after a ntsc-only
+# rebuild of a new tip the stale siblings won and the bundle shipped an older build
+# with no word about it (2026-11-27: a bundle named for a47ce708 carried the
+# previous tip's pal/jpn exes; only the identity tier on the test box caught it).
+# Selection is now by the stamp each exe reports: a sibling must stamp the same
+# build as the primary engine, the newest match wins, and a region whose only
+# candidates stamp a different build fails the bundle instead of shipping a
+# mismatched artifact. A region with no candidate at all is still a skip.
+exe_stamp() {   # what an exe says it was built from (--version; the identity tier's read)
+  [ -f "$1" ] || return 0
+  "$1" --version 2>&1 | sed -n 's/^[[:space:]]*build[[:space:]]*:[[:space:]]*//p' | head -1
+}
+file_age() { find "$1" -printf '%T@\n' 2>/dev/null | cut -d. -f1; }
+PRIMARY_STAMP=$(exe_stamp "$EXE")
+STAMP_MATCHES=1
+case "${PRIMARY_STAMP:-unknown}" in unknown|"unknown (unknown)"|"") STAMP_MATCHES=0 ;; esac
+echo "    primary engine stamp: ${PRIMARY_STAMP:-<none reported>}$([ "$STAMP_MATCHES" = 0 ] && echo ' — sibling selection falls back to mtime')"
+
+SIBLING_EXES=()
+SIB_BAD=0
+for reg in pal jpn; do
+  cands=("build-pc/ge007.$reg.x86_64.exe" "build-pc-$reg/ge007.$reg.x86_64.exe")
+  have=0; for c in "${cands[@]}"; do [ -f "$c" ] && have=1; done
+  if [ "$have" = 0 ]; then
+    echo "    . ge007.$reg.x86_64.exe not built — skipped (run ./build-pc.sh $reg-final to include it)"
+    continue
+  fi
+  best=""; best_stamp=""; best_age=-1
+  for c in "${cands[@]}"; do
+    [ -f "$c" ] || continue
+    st=$(exe_stamp "$c")
+    if [ "$STAMP_MATCHES" = 1 ] && [ "$st" != "$PRIMARY_STAMP" ]; then continue; fi
+    age=$(file_age "$c"); [ -n "$age" ] || age=0
+    if [ -z "$best" ] || [ "$age" -gt "$best_age" ]; then best="$c"; best_stamp="$st"; best_age="$age"; fi
+  done
+  if [ -n "$best" ]; then
+    cp "$best" "$OUT/"
+    SIBLING_EXES+=("$best")
+    echo "    + $(basename "$best") (region re-exec, from $(dirname "$best"), stamp ${best_stamp:-<none>})"
   else
-    echo "    . $(basename "$sib") not built — skipped (run ./build-pc.sh pal-final / jpn-final to include it)"
+    SIB_BAD=$((SIB_BAD+1))
+    echo "    X ge007.$reg.x86_64.exe: every candidate stamps a DIFFERENT build than the primary (${PRIMARY_STAMP})" >&2
+    for c in "${cands[@]}"; do
+      [ -f "$c" ] && echo "        $c stamps $(exe_stamp "$c" || echo '<none>')" >&2
+    done
+    echo "      cure: ./build-pc.sh $reg-final (in build-pc or BUILD_DIR=build-pc-$reg), or delete the stale copy" >&2
   fi
 done
+if [ "$SIB_BAD" -gt 0 ]; then
+  echo "error: $SIB_BAD region sibling(s) could not be bundled at the primary build — a bundle must not mix builds (D1240)" >&2
+  exit 1
+fi
 
 # --- runtime DLLs ---------------------------------------------------------
 # Explicit allowlist; the import-closure check below fails the bundle if the exe
