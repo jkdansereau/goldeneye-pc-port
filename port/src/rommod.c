@@ -2211,8 +2211,16 @@ static void rommodPatchTextures(void)
 
     if (!s_texCount || !s_texBase)
         return;
-    delta = (u32)(s_texBase - (uintptr_t)&_imagesSegmentRomStart);
-    if ((uintptr_t)&_imagesSegmentRomStart > s_texBase ||
+    /* D1237: s_texBase is a cart (N64) address (D971), but the linked
+     * segment marker's address is a host address -- identical on
+     * Windows/Linux, PORT_ADDR_BASE higher on arm64 macOS. Compare in cart
+     * space; comparing the raw host address made the guard fire on every
+     * macOS mod load and kept the vanilla texture table under mod textures
+     * (bad DMAs, then SIGBUS in texInflateNonZlib). portHostToN64 is the
+     * identity where PORT_ADDR_BASE is 0. */
+    const uintptr_t imagesStart = (uintptr_t)portHostToN64(&_imagesSegmentRomStart);
+    delta = (u32)(s_texBase - imagesStart);
+    if (imagesStart > s_texBase ||
             delta + s_texBandSize > 0xFFFFFFu) {
         sysLogPrintf(LOG_ERROR,
                      "rommod: texture band copy out of 24-bit reach "

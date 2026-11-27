@@ -32,6 +32,24 @@ import subprocess
 import sys
 from pathlib import Path
 
+# Freeze anchor (D1236). PyInstaller bundles only the stdlib modules this entry
+# script imports. The mod importer (modprepare, modtable, modtextures,
+# modprops, gen_romassets) and the emit scripts are loose .py files loaded
+# from the exe's folder at run time, so their own imports are invisible to the
+# freeze: the v0.7.0 onefile shipped without json/csv and every mod import
+# died with "No module named 'json'". Name every stdlib module those files
+# use here; `--check-imports` (run by the bundle scripts) proves the set.
+import ast  # noqa: F401,E402  (used by --check-imports)
+import csv  # noqa: F401,E402
+import glob  # noqa: F401,E402
+import importlib  # noqa: F401,E402
+import json  # noqa: F401,E402
+import re  # noqa: F401,E402
+import struct  # noqa: F401,E402
+import tempfile  # noqa: F401,E402
+import traceback  # noqa: F401,E402
+import zlib  # noqa: F401,E402
+
 # When frozen (PyInstaller --onefile, shipped as ge007-convert in the release
 # bundle) __file__ is not the install location — the exe lives inside the
 # prepare-assets/ folder next to vendor/, so use the executable's directory.
@@ -128,6 +146,43 @@ def run_emit(script, argv_tail, cwd):
     return rc
 
 
+def check_imports():
+    """D1236 gate: parse every .py beside this program (and under vendor/) and
+    import each module they name that is not one of those files. Frozen, this
+    runs inside the onefile, so a stdlib module missing from the freeze fails
+    here instead of at a player's first mod import. Nothing is executed beyond
+    the imports themselves."""
+    files = sorted(HERE.glob("*.py")) + sorted(VENDOR.rglob("*.py"))
+    local = {p.stem for p in files}
+    missing, checked = [], set()
+    for p in files:
+        try:
+            tree = ast.parse(p.read_text(encoding="utf-8"), filename=str(p))
+        except (OSError, SyntaxError, UnicodeDecodeError) as e:
+            missing.append(f"{p.name}: unreadable ({e})")
+            continue
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                names = [a.name for a in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+                names = [node.module]
+            else:
+                continue
+            for name in names:
+                if name.split(".")[0] in local or name in checked:
+                    continue
+                checked.add(name)
+                try:
+                    importlib.import_module(name)
+                except ImportError as e:
+                    missing.append(f"{p.name}: import {name} ({e})")
+    for m in missing:
+        print(f"prepare-assets: check-imports: MISSING {m}", file=sys.stderr)
+    print(f"prepare-assets: check-imports: {len(files)} files, {len(checked)} modules, "
+          f"{len(missing)} missing{' (frozen)' if FROZEN else ''}")
+    return 1 if missing else 0
+
+
 def main():
     ap = argparse.ArgumentParser(description="Generate the GoldenEye PC port's ROM-derived asset dirs.")
     ap.add_argument("--rom", help="path to your .z64 ROM (default: auto-detect near the bundle); "
@@ -146,7 +201,13 @@ def main():
                          "base ROM and stages the result as a temp .z64, so "
                          "without this the stamp names the temp file (D995).")
     ap.add_argument("--keep-temp", action="store_true", help="keep the temporary ROM copy under vendor/data/")
+    ap.add_argument("--check-imports", action="store_true",
+                    help="build gate (D1236): confirm every module the loose .py files beside this "
+                         "program import is available to it, then exit (0 = all present)")
     args = ap.parse_args()
+
+    if args.check_imports:
+        sys.exit(check_imports())
 
     if args.mod_import:
         if not VENDOR.is_dir():

@@ -263,6 +263,8 @@ CV="$REPO_ROOT/tools_pc/dist/prepare-assets/ge007-convert.exe"
 [ -f "$CV" ] || { echo "error: $CV not found — freeze it with PyInstaller first (see above)" >&2; exit 1; }
 cp "$CV" "$PREP/"
 echo "    + prepare-assets/ge007-convert.exe ($(du -h "$CV" | cut -f1))"
+# D1236 gate: every module the loose .py files import must be inside the onefile.
+"$PREP/ge007-convert.exe" --check-imports || { echo "error: the frozen converter is missing modules its scripts import (D1236) - add them to the freeze anchor in prepare-assets.py" >&2; exit 1; }
 # N1 (v0.7.0 legal review, maintainer-approved 2026-10-25): that onefile carries
 # PyInstaller's bootloader (GPL-2.0-or-later with the Bootloader Exception) and an
 # embedded CPython (PSF license), so their texts travel with the download rather
