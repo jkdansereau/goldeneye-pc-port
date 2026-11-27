@@ -1142,6 +1142,7 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D1232 | First-launch asset-conversion failure is never reported: `romConvertEnsureSidecars` signals failure with −1 while its only caller tests `!ret`, so the D1222 clean-abort box is dead code for every case it was written for; on Windows `GetModuleFileNameA` codepage bytes are re-decoded as UTF-8 in `rcSpawn`, which returns −1 before `CreateProcessW`, so a bundle in a path containing non-ASCII characters converts nothing and the game boots and access-violates in `modelPromoteNodeOffsetsToPointers+0x30` (D179's tail); relatedly `--mod <name>` on a manifest with no `base_rom_size` exits rc 1 with nothing logged | OPEN 2026-11-26 (diagnosed on the published build; `port/`-only fix owed, rebuild plus re-gate needed) |
 | D1233 | Re-validation of the published v0.7.0 packages against Forgejo found the release *text* carrying claims that are true only on GitHub — "built by CI from this tag with a build-provenance attestation" (Forgejo's runner executes only `changes` + `validate`, so that release's assets are the locally built ones) and two header images at GitHub `raw/v0.7.0/…` URLs that return 404 until the tag lands there — plus the tagged tree's `.github/release-notes.md` lagging `main` by the D1232 known-issue row, and one contributor address surviving the 11-26 scrub in `docs/dev/HANDOFF-ARCHIVE.md`; every artifact tier re-run locally came back clean (identity 3/3 and leak 3/3 on the published Windows exes, stamps and md5s matched on all six exes, `verify.sh dam` PASS at worst cell 0.000625, selftest and a 60 s Bunker 1 soak PASS on the shipped exe, `changes` + `validate` green on both the branch and the tag) | FIXED 2026-11-26 (Forgejo release text + docs scrub; no `src/` or `port/` change) |
 | D1234 | A malformed `-level_XX` argument (one digit, or a number outside the 21-entry solo table) indexes outside the level table and dies with an access violation on a cart-relative address (`FAULT ADDR: 0x10000000e`, zero frames) instead of reporting an unknown level — Dam is `-level_33`, and `boss.c` decodes the two positional digits with no range check | OPEN 2026-11-26 (diagnosed while staging a playtest copy; port-only argv-validation fix shape named) |
+| D1235 | The pre-cut PII gap sat on `main`'s history, not the release line's: the tip tree is clean, but `5b86a9bb..main` *adds* 36 lines across 26 commits carrying the second host's ssh alias, two private IPv4 literals, an ssh username and a home path — never published on GitHub, so advancing GitHub `main` would have published them for the first time; scrubbed with `release_line_rebuild.sh --replace-text` (tip tree byte-identical, base `5b86a9bb` and its tree unmoved, 780/49/311 structure preserved, 37 patches deliberately changed, G8a/G8b 0, committer census now canonical-only with the six 2026-10-20 strays gone), deterministic across two clones at `1aa179ca`, and the rewrite **converged `main` onto the tagged line** — `994e939c` is now an ancestor of `main` with 5 docs-only commits above it — so the cut window needs no merge commit | DONE 2026-11-27 (history + docs only; no `src/`/`port/` change) |
 Phase 2 replaced the Phase-1 demo loop with the real `mainproc()` on real OS
 threads, compiled GE's real `src/sched.c`, and brought in PD's fast3d software
 RSP (`port/fast3d/`). The boot path now runs: ROM map → DRAM reserve → video
@@ -31227,3 +31228,74 @@ D1222 "say why" pattern applied to argv. No `src/game` change is needed to fix t
 cell 0.781% (the known Windows Dam band; the local rebuild at the same commit reads 0.000625 — run-to-run presentation
 divergence, D966 class, not a code difference). The shipped Linux artifact smoke-ran on the Deck over ssh: rc 0,
 `portAddr: selftest ALL PASS`, fresh save created, clean `quit requested`.
+
+## D1235: the pre-cut history exposure was on `main`, not on the release line — 26 commits carry machine-only literals GitHub had never published; scrubbing `main` with the standing rebuild recipe converged it onto the tagged line, which retires the planned merge-commit step in the cut window — DONE 2026-11-27 (history + docs only, no `src/`/`port/` change)
+
+**What was actually exposed.** The tip tree is clean of every machine-only literal
+(`git grep` over `main` for the ssh alias, the two private IPv4 literals, the second host's ssh
+username, and the home path: 0 hits), but the **range** GitHub had never received adds them back:
+`5b86a9bb..main` (the published `v0.6.0` tip forward) contains **36 added lines across 26 commits**
+carrying the second host's ssh alias (38 occurrences in the range's diffs), the Deck and second-host
+private IPv4 literals (2 each), the ssh username (2), and a `/Users/<name>` home path (1); one commit
+message carried an alias too. `git log -S'192.168'` flags 9 of them. Those commits are already public
+on Forgejo through `main`; GitHub's `main` (`fda76b69`) sits below the rebuild base, so **pushing
+GitHub `main` would have published them there for the first time**. The released line was already
+scrubbed (`5b86a9bb..994e939c`: 0 added hits, 0 message hits) — the gap was purely on `main`'s side,
+which is the half the decided cut window advances.
+
+**Action.** `tools_pc/release_line_rebuild.sh --source . --clone <temp>/mainscrub-{a,b} --base 5b86a9bb
+--tip main --branch main-scrub --replace-text docs/dev/notes/SCRUB-REPLACEMENTS-v070.txt` — the same
+range-limited recipe, the same 11-rule replacement map and the same normalized `.mailmap` that produced
+the release line. Base commit and base tree unchanged (`5b86a9bb` / `c2e183f7`), so the published
+`v0.6.0` tag and everything below it are byte-for-byte put; only `5b86a9bb..main` is exported.
+
+**Gates (two independent clones, `scratch/out/main-scrub-{a,b}/GATES.txt`).** Determinism: both clones
+produced the same tip **`1aa179ca…`** (G6). G1a/G1b tip tree identical (`bdd000da…`) and `git diff`
+between the old and new tip **empty** — the scrub changed history only, never the shipped content.
+G2a/G2b base ancestor + base tree unchanged. G4a structure preserved: 780 commits / 49 merges / 311
+first-parent in both. G4b/G8c: patch-ids identical except **37 patches the scrub deliberately changed**.
+G8a 0 (no scrubbed literal survives in any new blob outside the public base's objects), G8b 0 (no
+scrubbed literal in any commit message). 685 of 780 shas changed, rewrite roots `97fda74f…` and
+`e297d8eb…`. Rule-8: author census unchanged (`779` canonical + `1` Julio C. Rocha record); committer
+census now **780 canonical only** — the six stray identities in `5b86a9bb..main` (4 `maintainer@…`,
+2 `james@…`, the 2026-10-20 class) are gone, which GitHub's graph reads.
+
+**The surprise that simplifies the cut window.** After the scrub, **`994e939c` is an ancestor of
+`main`**: `git merge-base main 994e939c` = `994e939c`, `main..994e939c` = 0 commits,
+`994e939c..main` = **5 commits, all docs-only** (`.github/release-notes.md`, `docs/ROADMAP.md`,
+`docs/dev/HANDOFF-ARCHIVE.md`, `docs/dev/findings.md`, the two index CSVs — `git diff --name-only`
+shows nothing compiled). Reason: the rewrite is deterministic and the release line was produced by
+**this same recipe with the same base, the same replacement map and the same `.mailmap`**, so the
+re-authored copies of `main`'s commits became byte-identical objects and the two lineages merged into
+one. Consequence: the decided "advance GitHub `main`, then merge the release line as a merge commit"
+needs no merge — a **fast-forward of GitHub `main` onto the scrubbed tip already carries the tagged
+line**, so pushing `v0.7.0` afterwards lands a tag that is reachable from `main` by construction. The
+`release/v0.7.0` branch ref is still worth pushing to name the gated tip explicitly, but it needs no
+PR.
+
+**Restores taken before the rewrite (rules 6–7).** Forgejo annotated tag
+`backup/main-pre-scrub-2026-11-27` → `aebf13ee…` (verified dereferenced), pushed first; local
+full-refs bundle `--branches --tags`, 396 172 352 B, `git bundle verify` = "complete history".
+`git push --force-with-lease=refs/heads/main:aebf13ee… forgejo refs/heads/main` → `1aa179ca`;
+`release/v0.7.0` (`994e939c`), `v0.7.0` (`dba32133` → `994e939c`) and `v0.6.0` (`5b86a9bb`) verified
+unmoved in the same `ls-remote` read.
+
+**Tells and traps for the next cut.**
+1. **A clean tip tree is not a clean range.** Before any GitHub `main` advance, measure the range:
+   `git log -p <published-base>..main | grep '^+' | grep -cE '<alias>|<user>|<ip>|<home>'`. The
+   G1a/G1b tree gate only works *because* the tip was already clean; if the tip carried a mapped
+   literal, the scrub would change the tip tree and the byte-identical-tree gate could not hold.
+2. **`release_line_rebuild.sh --branch main` aborts in the clone.** `git clone` already creates
+   `main`, and the script's `git branch "$BRANCH" "$TIP_SHA"` then dies under `set -e`
+   ("a branch named 'main' already exists"). Give the result a non-colliding name
+   (`--branch main-scrub`) and update `refs/heads/main` from it after the gates pass.
+3. **Rewriting `main` re-converges it with any line built from the same recipe.** Verify the topology
+   after the fact (`merge-base`, the `..` counts in both directions, and `git diff --name-only`)
+   instead of assuming the merge-commit step is still needed — and note that a convergence makes the
+   tag reachable from `main` without a merge commit.
+4. **The identity tier stays honest.** `artifact_gates.sh` compares an exe's stamp to the HEAD of the
+   checkout it runs from, so with `main` now five commits past the tagged tip the artifact gates must
+   keep running from a worktree at `994e939c` (`scratch/relwork`), not from `main`.
+5. **Out of scope, by design:** the pre-scrub commits remain reachable on Forgejo through older
+   feature branches and `backup/*` refs. They were never published on GitHub and are not part of the
+   GitHub publication set (`main`, `release/v0.7.0`, `v0.7.0`).
