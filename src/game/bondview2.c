@@ -113,8 +113,17 @@
     #define BONDVIEW_1ST_FONTTABLE(_param) copy_1stfonttable
 #endif
 #elif defined(VERSION_JP) || defined(VERSION_EU)
+#if defined(PORT)
+    /* D1238: the EU/JP per-message font tables are the same s32 truncated pointers
+     * as the US globals above (D88 class) and need the same re-base on use; without
+     * it arm64 macOS dereferenced a raw 0x70xxxxxx address in hudmsgBottomRender.
+     * Identity at PORT_ADDR_BASE == 0 (Windows, Linux). ABI/layout only (rule 2). */
+    #define BONDVIEW_2ND_FONTTABLE(_param) PORT_N64PTR(void, dword_CODE_bss_jp80079CEC[_param])
+    #define BONDVIEW_1ST_FONTTABLE(_param) PORT_N64PTR(void, dword_CODE_bss_jp80079Cd8[_param])
+#else
     #define BONDVIEW_2ND_FONTTABLE(_param) dword_CODE_bss_jp80079CEC[_param]
     #define BONDVIEW_1ST_FONTTABLE(_param) dword_CODE_bss_jp80079Cd8[_param]
+#endif
 #endif
 
 

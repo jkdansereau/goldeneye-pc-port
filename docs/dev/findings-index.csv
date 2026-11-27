@@ -728,6 +728,12 @@ D1231,?,"v0.7.0 re-cut at 994e939c gated on four machines (Windows, Linux X220, 
 D1232,OPEN,First-launch asset-conversion failure is never reported:,"OPEN 2026-11-26 (diagnosed on the published build; port/-only fix owed, rebuild plus re-gate needed)"
 D1233,FIXED,Re-validation of the published v0.7.0 packages against Forgejo found the release *text* carrying claims that are true only on GitHub —,FIXED 2026-11-26 (Forgejo release text + docs scrub; no src/ or port/ change)
 D1234,OPEN,"A malformed -level_XX argument (one digit, or a number outside the 21-entry solo table) indexes outside the level table and dies with an access violation on a…",OPEN 2026-11-26 (diagnosed while staging a playtest copy; port-only argv-validation fix shape named)
+D1235,?,"The pre-cut PII gap sat on main's history, not the release line's:",DONE 2026-11-27 (history + docs only; no src//port/ change)
+D1236,FIXED,Mod import fails in every v0.7.0 package:,FIXED 2026-11-27 (tooling + packagers; needs a new release commit)
+D1237,FIXED,"arm64 macOS: every mod load kept the vanilla texture table (bad DMAs, then SIGBUS in texInflateNonZlib) because rommodPatchTextures compared the host-space _im…","FIXED 2026-11-27 (port only, rommod.c)"
+D1238,FIXED,"arm64 macOS PAL/JP builds crashed (SIGSEGV, raw 0x70… pointer) in hudmsgBottomRender on the first bottom HUD message:","FIXED 2026-11-27 (ABI/pointer-width, bondview2.c)"
+D1239,FIXED,Deck judder: a log file write blocked the render thread for up to ~35 ms in ext4's journal (perf context-switch trace:,FIXED 2026-11-27 (port only:
+D1240,FIXED,Three gate-harness defects found while gating fix/deck-pacing-spin:,FIXED 2026-11-27 (tooling:
 D607,OPEN,Address model unified into one header:,DONE 2026-10-07 (macos branch; Windows identity gate:
 D608,FIXED,D34 ANIM_DATA_x re-basing guard in assets/animationtable_data.h was __x86_64__-only:,"FIXED 2026-10-07 (macos branch; mechanical guard widening, arm64 link clean)"
 D609,FIXED,macOS arm64 SIGKILL at exec:,"FIXED 2026-10-07 (macos branch; probe-confirmed; arm64 keeps the 4 GiB pagezero, floor 11.0)"

@@ -170,6 +170,8 @@ CV="$REPO_ROOT/tools_pc/dist/prepare-assets/ge007-convert"
 cp "$CV" "$PREP/"
 chmod 755 "$PREP/ge007-convert"
 echo "    + prepare-assets/ge007-convert ($(du -h "$CV" | cut -f1))"
+# D1236 gate: every module the loose .py files import must be inside the onefile.
+"$PREP/ge007-convert" --check-imports || { echo "error: the frozen converter is missing modules its scripts import (D1236) - add them to the freeze anchor in prepare-assets.py" >&2; exit 1; }
 # Same as bundle-win.sh (N1, v0.7.0 legal review): that onefile carries
 # PyInstaller's bootloader (GPL-2.0-or-later with the Bootloader Exception) and
 # an embedded CPython (PSF license), and NOTICE says both texts travel in each

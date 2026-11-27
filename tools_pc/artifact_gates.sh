@@ -17,7 +17,9 @@
 #   tools_pc/artifact_gates.sh [--out DIR] [--platform win|linux|mac]
 #                              [--region ntsc|pal|jpn|all]
 #                              [--tier LIST] [--level NN] [--secs N]
-#                              [--exe PATH] [--build-dir DIR]
+#                              [--exe PATH] [--build-dir DIR] [--mods DIR]
+#                              [--tip SHA]   (expected stamp when $ROOT is not a git checkout,
+#                                             e.g. a test box's archive snapshot)
 #
 #   --tier LIST  comma-separated subset of:
 #                  identity      exe --version must stamp the current tip
@@ -33,6 +35,16 @@
 #                                and require an explicit rejection (or the
 #                                documented sibling-exe handoff) -- never a
 #                                silent accept (D981 class)
+#                  firstrun      D1236: a clean install of the PACKAGE (the
+#                                --exe's folder, prepare-assets/ included) with
+#                                only the ROM in data/: the shipped converter
+#                                must generate the sidecars and the game boot
+#                                with 0 [ERROR] and no crash
+#                  mods          D1236/D1237: every patch in --mods DIR is put in
+#                                data/mods/ of a package copy; the first launch
+#                                must import all of them, then each mod must
+#                                reach gameplay on --level with its texture table
+#                                patched; a still per mod lands in --out
 #                  soak          --secs N (default 60) crash-free run of --level
 #                                (default 33 = Dam; pass --level 09 for Bunker 1), ended by TERM -> the
 #                                port's orderly exit path (D534)
@@ -61,7 +73,7 @@ set -u
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 OUT=""; PLATFORM=win; REGION=ntsc; TIERS="identity,leak,selftest"; LEVEL=33
-SECS=60; EXE_OVERRIDE=""; BUILD_DIR_OVERRIDE=""
+SECS=60; EXE_OVERRIDE=""; BUILD_DIR_OVERRIDE=""; MODS_DIR=""; TIP_OVERRIDE=""
 
 die() { echo "artifact_gates: $1" >&2; exit 2; }
 
@@ -75,6 +87,8 @@ while [ $# -gt 0 ]; do
         --secs) SECS=${2:-}; shift 2 ;;
         --exe) EXE_OVERRIDE=${2:-}; shift 2 ;;
         --build-dir) BUILD_DIR_OVERRIDE=${2:-}; shift 2 ;;
+        --mods) MODS_DIR=${2:-}; shift 2 ;;
+        --tip) TIP_OVERRIDE=${2:-}; shift 2 ;;
         -h|--help) awk 'NR>1 && /^#/{print; next} NR>1{exit}' "$0"; exit 0 ;;
         *) die "unknown argument: $1" ;;
     esac
@@ -93,6 +107,7 @@ md5_of() {
     else echo ""; fi
 }
 TIP_SHA=$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo '?')
+[ -n "$TIP_OVERRIDE" ] && TIP_SHA=$TIP_OVERRIDE
 TIP_FULL=$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || echo '?')
 TIP_BRANCH=$(git -C "$ROOT" rev-parse --abbrev-ref HEAD 2>/dev/null || echo '?')
 DIRTY=$( [ -n "$(git -C "$ROOT" status --porcelain 2>/dev/null)" ] && echo dirty || echo clean)
@@ -380,6 +395,105 @@ tier_soak() {  # $1=region $2=exe $3=romid $4=fps
     rm -rf "$dir"
 }
 
+# --- package tiers (D1236): they run the PACKAGE as a player gets it -- the
+#     exe's folder with prepare-assets/ beside it -- because the frozen
+#     converter is only ever exercised there. Every other tier stages
+#     pre-converted sidecars and never runs it, which is how a converter that
+#     could not import a single mod shipped in v0.7.0.
+stage_package() {  # $1 = dir, $2 = exe -> copies the package (minus data/) into dir
+    local d=$1 pkg f
+    pkg=$(dirname "$2")
+    [ -d "$pkg/prepare-assets" ] || return 1
+    mkdir -p "$d/data" || return 1
+    for f in "$pkg"/*; do
+        [ "$(basename "$f")" = data ] && continue
+        cp -R "$f" "$d/" || return 1
+    done
+    return 0
+}
+
+tier_firstrun() {  # $1=region $2=exe $3=romid $4=fps
+    local reg=$1 exe=$2 romid=$3 fps=$4 dir bad=0 notes log err crash
+    if [ ! -f "$exe" ]; then row "$reg" firstrun SKIP "no artifact at $exe"; return; fi
+    [ -e "$ROOT/data/ge007.$romid.z64" ] || { row "$reg" firstrun SKIP "data/ge007.$romid.z64 missing"; return; }
+    dir=$(mktemp -d "${TMPDIR:-/tmp}/gegates-first-$reg-XXXX") || { row "$reg" firstrun SKIP "cannot make a work dir"; return; }
+    if ! stage_package "$dir" "$exe"; then
+        row "$reg" firstrun SKIP "no prepare-assets/ beside $exe (not a package)"; rm -rf "$dir"; return
+    fi
+    cp "$ROOT/data/ge007.$romid.z64" "$dir/data/"
+    printf '[Window]\nWidth = 640\nHeight = 480\n[Video]\nDeckPresetApplied = 1\nFpsCap = %s\n' "$fps" > "$dir/data/ge007.ini"
+    RUN_WATCHDOG=300
+    GE_QUITFRAME=200 GE_INPUTSCRIPT="20:START" GE_FAKE_DECK=0 GE_NOMSGBOX=1 \
+    run_staged "$dir" "$dir/$(basename "$exe")" "$romid" "$fps" 33
+    log="$OUT/firstrun-$reg.log"
+    cp "$dir/data/ge007.log" "$log" 2>/dev/null || cp "$dir/run.log" "$log"
+    err=$(grep -a -c '\[ERROR' "$log" 2>/dev/null)
+    crash=$( [ -f "$dir/ge007.crash.log" ] && echo yes || echo no)
+    grep -a -q 'sidecars generated' "$log" || bad=$((bad+1))
+    { [ -f "$dir/data/pcmodels-$romid/pcmodels.bin" ] && [ -f "$dir/data/pccg-$romid/pccg.bin" ]; } || bad=$((bad+1))
+    [ "${err:-1}" = 0 ] || bad=$((bad+1))
+    [ "$crash" = no ] || bad=$((bad+1))
+    [ "$RUN_STATE" = exited ] || bad=$((bad+1))
+    notes="pcmodels=$(md5_of "$dir/data/pcmodels-$romid/pcmodels.bin" | cut -c1-8) pccg=$(md5_of "$dir/data/pccg-$romid/pccg.bin" | cut -c1-8) ERROR=${err:-?} crash=$crash state=$RUN_STATE rc=$RC wall=${RUN_WALL}s"
+    if [ "$bad" = 0 ]; then row "$reg" firstrun PASS "$notes"; else row "$reg" firstrun FAIL "$bad check(s) failed: $notes"; fi
+    rm -rf "$dir"
+}
+
+tier_mods() {  # $1=region $2=exe $3=romid $4=fps
+    local reg=$1 exe=$2 romid=$3 fps=$4 dir stg n=0 ok=0 bad=0 notes="" m name log why imp
+    if [ ! -f "$exe" ]; then row "$reg" mods SKIP "no artifact at $exe"; return; fi
+    if [ -z "$MODS_DIR" ] || [ ! -d "$MODS_DIR" ]; then row "$reg" mods SKIP "no --mods DIR (patches to import)"; return; fi
+    dir=$(mktemp -d "${TMPDIR:-/tmp}/gegates-mods-$reg-XXXX") || { row "$reg" mods SKIP "cannot make a work dir"; return; }
+    if ! stage_package "$dir" "$exe"; then
+        row "$reg" mods SKIP "no prepare-assets/ beside $exe (not a package)"; rm -rf "$dir"; return
+    fi
+    stg=$(mktemp -d "${TMPDIR:-/tmp}/gegates-modsd-XXXX")
+    if ! stage_workdir "$stg" "$romid" "$fps" ""; then
+        row "$reg" mods SKIP "could not stage ROM + sidecars"; rm -rf "$dir" "$stg"; return
+    fi
+    cp -R "$stg/data/." "$dir/data/"
+    rm -rf "$stg"
+    mkdir -p "$dir/data/mods"
+    for m in "$MODS_DIR"/*; do
+        case "$m" in
+            *.xdelta|*.vcdiff|*.bps|*.ips|*.z64|*.zip|*.7z) cp "$m" "$dir/data/mods/" && n=$((n+1)) ;;
+        esac
+    done
+    if [ "$n" = 0 ]; then row "$reg" mods SKIP "no patch files in $MODS_DIR"; rm -rf "$dir"; return; fi
+    RUN_WATCHDOG=600
+    GE_QUITFRAME=100 GE_INPUTSCRIPT="20:START" GE_FAKE_DECK=0 GE_NOMSGBOX=1 \
+    run_staged "$dir" "$dir/$(basename "$exe")" "$romid" "$fps" 33
+    log="$OUT/mods-$reg-import.log"
+    cp "$dir/data/ge007.log" "$log" 2>/dev/null
+    if ! grep -a -q "import scan done ($n of $n imported)" "$log"; then
+        imp=$(grep -a -o 'import scan done ([0-9]* of [0-9]* imported)' "$log" | tail -1)
+        row "$reg" mods FAIL "import: '${imp:-no import scan line}', expected $n of $n; see $log"
+        rm -rf "$dir"; return
+    fi
+    for name in $(ls "$dir/data/mods"); do
+        [ -f "$dir/data/mods/$name/IMPORT.txt" ] || continue
+        mkdir -p "$OUT/mods-$reg-$name"
+        RUN_WATCHDOG=300
+        GE_SHOTGAME=1 GE_SHOTHUD=120 GE_SHOTGAMEMAX=6000 GE_QUITFRAME=9000 GE_SHOTOUT="$OUT/mods-$reg-$name" \
+        GE_FAKE_DECK=0 GE_NOMSGBOX=1 \
+        run_staged "$dir" "$dir/$(basename "$exe")" "$romid" "$fps" "$LEVEL" --mod "$name"
+        log="$OUT/mods-$reg-$name.log"
+        cp "$dir/data/ge007.log" "$log" 2>/dev/null
+        why=""
+        grep -a -q 'gameplay began' "$log" || why="$why no-gameplay"
+        [ -f "$OUT/mods-$reg-$name/hud.png" ] || why="$why no-still"
+        grep -a -q -E 'FATAL|Crashed' "$log" && why="$why crash"
+        if grep -q '^textures: yes' "$dir/data/mods/$name/IMPORT.txt" && ! grep -a -q 'texture table patched' "$log"; then
+            why="$why textures-not-patched"
+        fi
+        [ "$RUN_STATE" = exited ] || why="$why state=$RUN_STATE"
+        if [ -z "$why" ]; then ok=$((ok+1)); notes="$notes $name:ok"; else bad=$((bad+1)); notes="$notes $name:FAIL($why)"; fi
+    done
+    if [ "$bad" = 0 ] && [ "$ok" -gt 0 ]; then row "$reg" mods PASS "imported $n/$n; level $LEVEL:$notes"
+    else row "$reg" mods FAIL "imported $n/$n; level $LEVEL:$notes"; fi
+    rm -rf "$dir"
+}
+
 # --- drive ------------------------------------------------------------------
 REGIONS=$REGION
 [ "$REGION" = all ] && REGIONS="ntsc pal jpn"
@@ -406,10 +520,21 @@ for reg in $REGIONS; do
         *) EXE="$ROOT/$EXE" ;;
     esac
     echo "-- region $reg: exe=$EXE build-dir=$BUILD_DIR romid=$REGION_ROMID fpscap=$REGION_FPS"
+    # D1240: --build-dir is documented as the way to feed the leak tier's ninja
+    # layer for a prebuilt --exe, but the call prefixed $ROOT unconditionally, so an
+    # absolute --build-dir resolved to garbage and the layer read `skipped` on a box
+    # that had the log right there. Same canonicalization rule as --exe above.
+    case "$BUILD_DIR" in
+        /*|?:*) BDIR=$BUILD_DIR ;;
+        *) BDIR=$ROOT/$BUILD_DIR ;;
+    esac
+    echo "-- region $reg: exe=$EXE build-dir=$BDIR romid=$REGION_ROMID fpscap=$REGION_FPS"
     have_tier identity && tier_identity "$reg" "$EXE" "$REGION_ROMID"
-    have_tier leak && tier_leak "$reg" "$EXE" "$ROOT/$BUILD_DIR"
+    have_tier leak && tier_leak "$reg" "$EXE" "$BDIR"
     have_tier selftest && tier_selftest "$reg" "$EXE" "$REGION_ROMID" "$REGION_FPS"
     have_tier wrong-region && tier_wrongregion "$reg" "$EXE" "$REGION_ROMID" "$REGION_FPS"
+    have_tier firstrun && tier_firstrun "$reg" "$EXE" "$REGION_ROMID" "$REGION_FPS"
+    have_tier mods && tier_mods "$reg" "$EXE" "$REGION_ROMID" "$REGION_FPS"
     have_tier soak && tier_soak "$reg" "$EXE" "$REGION_ROMID" "$REGION_FPS"
 done
 

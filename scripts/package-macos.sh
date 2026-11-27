@@ -210,7 +210,9 @@ PREP="$OUT/prepare-assets"
 mkdir -p "$PREP/vendor/scripts" "$PREP/vendor/assets/obseg"
 cp tools_pc/dist/prepare-assets/prepare-assets.py "$PREP/"
 cp tools_pc/d43_emit.py tools_pc/d69_emit.py tools_pc/d88_emit.py tools_pc/d88_propdefs.py "$PREP/"
-cp scripts/filelist.u.csv "$PREP/vendor/scripts/"
+# D1236: all three regions' filelists (the bundle ships all three region builds, and the emit scripts
+# read filelist.<u|e|j>.csv by region); this packager carried only the US one.
+cp scripts/filelist.u.csv scripts/filelist.e.csv scripts/filelist.j.csv "$PREP/vendor/scripts/"
 cp assets/obseg/file_resource_table.inc.c "$PREP/vendor/assets/obseg/"
 # BSD cp has no --parents; cpio -pdm recreates the relative paths.
 # D957: cpio refuses to extract through a symlinked destination (/tmp -> /private/tmp on macOS), so hand it the physical path.
@@ -218,12 +220,21 @@ find assets -iname 'modelfileheader.inc.c' -print | cpio -pdm "$(cd "$PREP/vendo
 nmh="$(find "$PREP/vendor/assets" -iname 'modelfileheader.inc.c' | wc -l | tr -d ' ')"
 echo "    + prepare-assets/ (emit scripts + $nmh model headers)"
 [ "$nmh" -gt 400 ] || { echo "error: prepare-assets vendored only $nmh model headers - expected ~512" >&2; exit 1; }
+# Mod import at boot (mod-loader M2), same files as bundle-{win,linux}.sh. D1236: this packager never
+# copied them, so a mod dropped into the macOS build was refused ("missing modprepare.py").
+cp tools_pc/modprepare.py tools_pc/modtable.py tools_pc/modtextures.py tools_pc/modprops.py "$PREP/"
+cp scripts/gen_romassets.py "$PREP/vendor/scripts/"
+mkdir -p "$PREP/vendor/port/src"
+cp port/src/romassets_u.s port/src/romassets_e.s port/src/romassets_j.s "$PREP/vendor/port/src/"
+echo "    + prepare-assets/ (mod importer: modprepare + helpers + vendor port/src)"
 
 CV="$REPO_ROOT/tools_pc/dist/prepare-assets/ge007-convert"
 if [ -f "$CV" ]; then
   cp "$CV" "$PREP/"; chmod 755 "$PREP/ge007-convert"
   codesign --force -s - "$PREP/ge007-convert" 2>&1 | sed 's/^/    /' || true
   echo "    + prepare-assets/ge007-convert ($(du -h "$CV" | cut -f1))"
+  # D1236 gate: every module the loose .py files import must be inside the onefile.
+  "$PREP/ge007-convert" --check-imports || { echo "error: the frozen converter is missing modules its scripts import (D1236) - add them to the freeze anchor in prepare-assets.py" >&2; exit 1; }
 elif [ "${GE_ALLOW_NO_CONVERTER:-0}" = "1" ]; then
   echo "    ! ge007-convert missing (allowed by GE_ALLOW_NO_CONVERTER=1)"
 else

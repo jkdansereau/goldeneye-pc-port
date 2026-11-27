@@ -915,6 +915,28 @@ static void gfx_opengl_upload_texture(const uint8_t* rgba32_buf, uint32_t width,
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 1000);
     }
 #endif
+#if defined(PORT) && defined(__linux__)
+    /* D1239: on Mesa with glthread (the Steam Deck default) a glTexImage2D from
+     * client memory makes the app thread wait for the GL worker queue to drain;
+     * the Deck measured ~67 us per first-sight texture and 5-13 ms frames when a
+     * new area brings 50-140 of them at once. Through a pixel-unpack buffer the
+     * upload is queued like any other command. Same pixels, same texture state.
+     * GE_TEXPBO=0 restores the direct upload (A/B); other platforms unchanged. */
+    static int s_tex_pbo_on = -1;
+    static GLuint s_tex_pbo[4];
+    static unsigned s_tex_pbo_i = 0;
+    if (s_tex_pbo_on < 0) {
+        const char* e = getenv("GE_TEXPBO");
+        s_tex_pbo_on = (e && *e) ? (atoi(e) != 0) : 1;
+        if (s_tex_pbo_on) glGenBuffers(4, s_tex_pbo);
+    }
+    if (s_tex_pbo_on) {
+        glBindBuffer(GL_PIXEL_UNPACK_BUFFER, s_tex_pbo[s_tex_pbo_i++ & 3u]);
+        glBufferData(GL_PIXEL_UNPACK_BUFFER, (GLsizeiptr)width * height * 4, rgba32_buf, GL_STREAM_DRAW);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, (const void*)0);
+        glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+    } else
+#endif
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba32_buf);
 	/* Trilinear option (playtest 2026-10-03): force mips for TRILINEAR too. */
 	if (gen_mipmaps || current_filter_mode == FILTER_THREE_POINT || current_filter_mode == FILTER_TRILINEAR) {

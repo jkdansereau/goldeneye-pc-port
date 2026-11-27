@@ -1142,6 +1142,12 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D1232 | First-launch asset-conversion failure is never reported: `romConvertEnsureSidecars` signals failure with −1 while its only caller tests `!ret`, so the D1222 clean-abort box is dead code for every case it was written for; on Windows `GetModuleFileNameA` codepage bytes are re-decoded as UTF-8 in `rcSpawn`, which returns −1 before `CreateProcessW`, so a bundle in a path containing non-ASCII characters converts nothing and the game boots and access-violates in `modelPromoteNodeOffsetsToPointers+0x30` (D179's tail); relatedly `--mod <name>` on a manifest with no `base_rom_size` exits rc 1 with nothing logged | OPEN 2026-11-26 (diagnosed on the published build; `port/`-only fix owed, rebuild plus re-gate needed) |
 | D1233 | Re-validation of the published v0.7.0 packages against Forgejo found the release *text* carrying claims that are true only on GitHub — "built by CI from this tag with a build-provenance attestation" (Forgejo's runner executes only `changes` + `validate`, so that release's assets are the locally built ones) and two header images at GitHub `raw/v0.7.0/…` URLs that return 404 until the tag lands there — plus the tagged tree's `.github/release-notes.md` lagging `main` by the D1232 known-issue row, and one contributor address surviving the 11-26 scrub in `docs/dev/HANDOFF-ARCHIVE.md`; every artifact tier re-run locally came back clean (identity 3/3 and leak 3/3 on the published Windows exes, stamps and md5s matched on all six exes, `verify.sh dam` PASS at worst cell 0.000625, selftest and a 60 s Bunker 1 soak PASS on the shipped exe, `changes` + `validate` green on both the branch and the tag) | FIXED 2026-11-26 (Forgejo release text + docs scrub; no `src/` or `port/` change) |
 | D1234 | A malformed `-level_XX` argument (one digit, or a number outside the 21-entry solo table) indexes outside the level table and dies with an access violation on a cart-relative address (`FAULT ADDR: 0x10000000e`, zero frames) instead of reporting an unknown level — Dam is `-level_33`, and `boss.c` decodes the two positional digits with no range check | OPEN 2026-11-26 (diagnosed while staging a playtest copy; port-only argv-validation fix shape named) |
+| D1235 | The pre-cut PII gap sat on `main`'s history, not the release line's: the tip tree is clean, but `5b86a9bb..main` *adds* 36 lines across 26 commits carrying the second host's ssh alias, two private IPv4 literals, an ssh username and a home path — never published on GitHub, so advancing GitHub `main` would have published them for the first time; scrubbed with `release_line_rebuild.sh --replace-text` (tip tree byte-identical, base `5b86a9bb` and its tree unmoved, 780/49/311 structure preserved, 37 patches deliberately changed, G8a/G8b 0, committer census now canonical-only with the six 2026-10-20 strays gone), deterministic across two clones at `1aa179ca`, and the rewrite **converged `main` onto the tagged line** — `994e939c` is now an ancestor of `main` with 5 docs-only commits above it — so the cut window needs no merge commit | DONE 2026-11-27 (history + docs only; no `src/`/`port/` change) |
+| D1236 | Mod import fails in every v0.7.0 package: the frozen converter's module graph starts at `prepare-assets.py`, so the loose importer scripts' `json`/`csv`/`tempfile`/`glob` were never bundled (`No module named 'json'`, Windows + Linux measured); the macOS packager also shipped no importer and only the US filelist (PAL/JP first-run conversion impossible there); fixed with a freeze anchor, a `--check-imports` gate run by all three bundlers, and the macOS file list | FIXED 2026-11-27 (tooling + packagers; needs a new release commit) |
+| D1237 | arm64 macOS: every mod load kept the vanilla texture table (bad DMAs, then SIGBUS in `texInflateNonZlib`) because `rommodPatchTextures` compared the host-space `_imagesSegmentRomStart` with the cart-space band address; compared in cart space via `portHostToN64` (identity on Windows/Linux); GF64 + TND64 verified on the M3 | FIXED 2026-11-27 (port only, `rommod.c`) |
+| D1238 | arm64 macOS PAL/JP builds crashed (SIGSEGV, raw `0x70…` pointer) in `hudmsgBottomRender` on the first bottom HUD message: the EU/JP arm of the `BONDVIEW_*_FONTTABLE` macros never got the US arm's `PORT_N64PTR` re-base; same wrap added under `#ifdef PORT` (identity on Windows/Linux); found by the new `firstrun` tier | FIXED 2026-11-27 (ABI/pointer-width, `bondview2.c`) |
+| D1239 | Deck judder: a log file write blocked the render thread for up to ~35 ms in ext4's journal (`perf` context-switch trace: voluntary blocks, 0 preemptions); the log path now queues to one writer thread (`LOG_ERROR`/`sysFatalError` drain then write synchronously, `GE_LOGSYNC=1` restores), Deck A/B 22→20 slow / 27→24 dropped / 45→39 gaps 12-20 ms over 4 runs per arm, **no Windows win** (3 runs per arm, medians 14 vs 23 slow); `GE_SPINUS` 2000→500 µs cuts pacing clock reads 34%→15% of CPU samples (unloaded judder unchanged, big win under load 32/14/10/21→3/6/2/8); `GE_TEXPBO` PBO uploads 13/16/11/17→10/12/7/16 at n=2; **refuted:** VSync off, `GE_NOLATTICE`, `GE_THREADPRIO`; residual Deck gaps are on-CPU, not off-CPU | FIXED 2026-11-27 (port only: `port/src/system.c`, `port/src/libultra.c`, `port/fast3d/gfx_opengl.cpp`, `port/src/threadprio.c`); follow-ups as ROADMAP P19-P21 |
+| D1240 | Three gate-harness defects found while gating `fix/deck-pacing-spin`: `bundle-win.sh` could ship region siblings stamped from a *different* build (a `dab5605e` pal/jpn pair inside an `a47ce708`-named bundle — only the identity tier caught it); `artifact_gates.sh` resolved an absolute `--build-dir` against `$ROOT`, so the leak tier's ninja layer reported `skipped` forever on a box that had the log; `levelbench.sh` ran its body as a function, so the caller's `ENV=VAL` tail was dropped and an 8-run async-vs-sync A/B measured the same config twice | FIXED 2026-11-27 (tooling: `tools_pc/bundle-win.sh`, `tools_pc/artifact_gates.sh`, `tools_pc/levelbench.sh`; no `src/`/`port/` change) |
 Phase 2 replaced the Phase-1 demo loop with the real `mainproc()` on real OS
 threads, compiled GE's real `src/sched.c`, and brought in PD's fast3d software
 RSP (`port/fast3d/`). The boot path now runs: ROM map → DRAM reserve → video
@@ -31227,3 +31233,308 @@ D1222 "say why" pattern applied to argv. No `src/game` change is needed to fix t
 cell 0.781% (the known Windows Dam band; the local rebuild at the same commit reads 0.000625 — run-to-run presentation
 divergence, D966 class, not a code difference). The shipped Linux artifact smoke-ran on the Deck over ssh: rc 0,
 `portAddr: selftest ALL PASS`, fresh save created, clean `quit requested`.
+
+## D1235: the pre-cut history exposure was on `main`, not on the release line — 26 commits carry machine-only literals GitHub had never published; scrubbing `main` with the standing rebuild recipe converged it onto the tagged line, which retires the planned merge-commit step in the cut window — DONE 2026-11-27 (history + docs only, no `src/`/`port/` change)
+
+**What was actually exposed.** The tip tree is clean of every machine-only literal
+(`git grep` over `main` for the ssh alias, the two private IPv4 literals, the second host's ssh
+username, and the home path: 0 hits), but the **range** GitHub had never received adds them back:
+`5b86a9bb..main` (the published `v0.6.0` tip forward) contains **36 added lines across 26 commits**
+carrying the second host's ssh alias (38 occurrences in the range's diffs), the Deck and second-host
+private IPv4 literals (2 each), the ssh username (2), and a `/Users/<name>` home path (1); one commit
+message carried an alias too. `git log -S'192.168'` flags 9 of them. Those commits are already public
+on Forgejo through `main`; GitHub's `main` (`fda76b69`) sits below the rebuild base, so **pushing
+GitHub `main` would have published them there for the first time**. The released line was already
+scrubbed (`5b86a9bb..994e939c`: 0 added hits, 0 message hits) — the gap was purely on `main`'s side,
+which is the half the decided cut window advances.
+
+**Action.** `tools_pc/release_line_rebuild.sh --source . --clone <temp>/mainscrub-{a,b} --base 5b86a9bb
+--tip main --branch main-scrub --replace-text docs/dev/notes/SCRUB-REPLACEMENTS-v070.txt` — the same
+range-limited recipe, the same 11-rule replacement map and the same normalized `.mailmap` that produced
+the release line. Base commit and base tree unchanged (`5b86a9bb` / `c2e183f7`), so the published
+`v0.6.0` tag and everything below it are byte-for-byte put; only `5b86a9bb..main` is exported.
+
+**Gates (two independent clones, `scratch/out/main-scrub-{a,b}/GATES.txt`).** Determinism: both clones
+produced the same tip **`1aa179ca…`** (G6). G1a/G1b tip tree identical (`bdd000da…`) and `git diff`
+between the old and new tip **empty** — the scrub changed history only, never the shipped content.
+G2a/G2b base ancestor + base tree unchanged. G4a structure preserved: 780 commits / 49 merges / 311
+first-parent in both. G4b/G8c: patch-ids identical except **37 patches the scrub deliberately changed**.
+G8a 0 (no scrubbed literal survives in any new blob outside the public base's objects), G8b 0 (no
+scrubbed literal in any commit message). 685 of 780 shas changed, rewrite roots `97fda74f…` and
+`e297d8eb…`. Rule-8: author census unchanged (`779` canonical + `1` Julio C. Rocha record); committer
+census now **780 canonical only** — the six stray identities in `5b86a9bb..main` (4 `maintainer@…`,
+2 `james@…`, the 2026-10-20 class) are gone, which GitHub's graph reads.
+
+**The surprise that simplifies the cut window.** After the scrub, **`994e939c` is an ancestor of
+`main`**: `git merge-base main 994e939c` = `994e939c`, `main..994e939c` = 0 commits,
+`994e939c..main` = **5 commits, all docs-only** (`.github/release-notes.md`, `docs/ROADMAP.md`,
+`docs/dev/HANDOFF-ARCHIVE.md`, `docs/dev/findings.md`, the two index CSVs — `git diff --name-only`
+shows nothing compiled). Reason: the rewrite is deterministic and the release line was produced by
+**this same recipe with the same base, the same replacement map and the same `.mailmap`**, so the
+re-authored copies of `main`'s commits became byte-identical objects and the two lineages merged into
+one. Consequence: the decided "advance GitHub `main`, then merge the release line as a merge commit"
+needs no merge — a **fast-forward of GitHub `main` onto the scrubbed tip already carries the tagged
+line**, so pushing `v0.7.0` afterwards lands a tag that is reachable from `main` by construction. The
+`release/v0.7.0` branch ref is still worth pushing to name the gated tip explicitly, but it needs no
+PR.
+
+**Restores taken before the rewrite (rules 6–7).** Forgejo annotated tag
+`backup/main-pre-scrub-2026-11-27` → `aebf13ee…` (verified dereferenced), pushed first; local
+full-refs bundle `--branches --tags`, 396 172 352 B, `git bundle verify` = "complete history".
+`git push --force-with-lease=refs/heads/main:aebf13ee… forgejo refs/heads/main` → `1aa179ca`;
+`release/v0.7.0` (`994e939c`), `v0.7.0` (`dba32133` → `994e939c`) and `v0.6.0` (`5b86a9bb`) verified
+unmoved in the same `ls-remote` read.
+
+**Tells and traps for the next cut.**
+1. **A clean tip tree is not a clean range.** Before any GitHub `main` advance, measure the range:
+   `git log -p <published-base>..main | grep '^+' | grep -cE '<alias>|<user>|<ip>|<home>'`. The
+   G1a/G1b tree gate only works *because* the tip was already clean; if the tip carried a mapped
+   literal, the scrub would change the tip tree and the byte-identical-tree gate could not hold.
+2. **`release_line_rebuild.sh --branch main` aborts in the clone.** `git clone` already creates
+   `main`, and the script's `git branch "$BRANCH" "$TIP_SHA"` then dies under `set -e`
+   ("a branch named 'main' already exists"). Give the result a non-colliding name
+   (`--branch main-scrub`) and update `refs/heads/main` from it after the gates pass.
+3. **Rewriting `main` re-converges it with any line built from the same recipe.** Verify the topology
+   after the fact (`merge-base`, the `..` counts in both directions, and `git diff --name-only`)
+   instead of assuming the merge-commit step is still needed — and note that a convergence makes the
+   tag reachable from `main` without a merge commit.
+4. **The identity tier stays honest.** `artifact_gates.sh` compares an exe's stamp to the HEAD of the
+   checkout it runs from, so with `main` now five commits past the tagged tip the artifact gates must
+   keep running from a worktree at `994e939c` (`scratch/relwork`), not from `main`.
+5. **Out of scope, by design:** the pre-scrub commits remain reachable on Forgejo through older
+   feature branches and `backup/*` refs. They were never published on GitHub and are not part of the
+   GitHub publication set (`main`, `release/v0.7.0`, `v0.7.0`).
+
+## D1236: mod import is broken in every v0.7.0 package — the frozen converter lacks the stdlib modules its loose importer scripts use (`json`, `csv`, `tempfile`, `glob`), and the macOS package ships no importer at all and only the US filelist — FIXED 2026-11-27 (tooling + packagers; no `src/`/`port/` change)
+
+**Found** while staging mod screenshots for the release notes from the shipped Windows package at `994e939c`
+(exe md5 `dc5fcb4c…`, converter md5 `06586168…`) on the second test host: the drop-in
+import of *Goldfinger 64* and *Tomorrow Never Dies 64* (`data/mods/<name>.xdelta`, boot scan) ended with
+`romconvert: ge007-convert --mod-import '<name>' exited with code 1` and `import scan done (0 of 2 imported)`.
+Run by hand, the shipped converter prints
+`File "prepare-assets\modprepare.py", line 56 … import json` → `ModuleNotFoundError: No module named 'json'`.
+
+**Root cause.** PyInstaller's module graph starts at the entry script `tools_pc/dist/prepare-assets/prepare-assets.py`.
+The mod importer (`modprepare.py`, `modtable.py`, `modtextures.py`, `modprops.py`, `vendor/scripts/gen_romassets.py`)
+and the emit scripts are loose `.py` files beside the onefile, imported or `runpy`-run from its folder at run time,
+so their imports never enter the graph. The entry script itself imports only `argparse hashlib os runpy shutil
+subprocess sys pathlib`; everything else the helpers need is present only if one of those happens to pull it in.
+`json`, `csv`, `tempfile` and `glob` are not. The first-run sidecar conversion survives only because the emit
+scripts' module-level imports are covered; `d43_emit.py`'s `json` and `d88_propdefs.py`'s `glob` sit on paths the
+first-run conversion does not execute. Every earlier mod-import verification (D985, D995, D1030, D1049) ran
+`modprepare.py` under a real Python, never through the frozen exe — the chaos lane's hostile-mod class passed
+because a refused import and a crashing importer look the same from the engine.
+
+**Scope (measured).** Windows: the shipped `ge007-convert.exe` fails as above. Linux: the published tarball's
+`ge007-convert` fails identically (`No module named 'json'`, run under WSL Ubuntu 24.04). macOS: the freeze is the
+same command, and additionally `scripts/package-macos.sh` never copied the importer (`modprepare.py` + helpers,
+`gen_romassets.py`, `romassets_{u,e,j}.s`) — the published package's `prepare-assets/` holds only the emit scripts —
+and copied only `filelist.u.csv`, so a **PAL or JP ROM cannot do its first-run conversion on macOS** either
+(the emit scripts read `filelist.<u|e|j>.csv` by region). macOS is inferred from the package contents and the
+shared freeze command, not run on a Mac.
+
+**Fix.** (1) `prepare-assets.py` names every stdlib module the loose scripts use (`ast csv glob importlib json re
+struct tempfile traceback zlib`) as a freeze anchor. (2) New `--check-imports` mode: parses every `.py` beside the
+program and under `vendor/`, imports each non-local module they name, prints `N files, M modules, K missing` and
+exits non-zero on any miss — frozen, this runs inside the onefile. (3) `bundle-win.sh`, `bundle-linux.sh` and
+`package-macos.sh` run it on the copied converter and fail the bundle on a miss. (4) `package-macos.sh` now copies
+all three filelists and the importer files, as the Linux bundler does.
+
+**Verification.** Gate proven in both directions: a freeze of the fixed source without the anchor block reports
+`MISSING d43_emit.py: import json`, `d88_propdefs.py: import glob`, `modprepare.py: import tempfile` (rc 1); the fixed
+freeze reports `10 files, 18 modules, 0 missing` (rc 0) — Windows (CPython 3.8.20 recipe `build-convert-py38.sh`,
+PyInstaller 6.22.3), Linux (WSL Ubuntu 24.04 CPython 3.12.3, PyInstaller 6.22.3) and natively on the X220
+(Fedora 37, CPython 3.11.6). Imports through the fixed frozen converter: *Goldfinger 64* v1.0 → 47 files / 609
+sidecars (identical to D995's gate), *Tomorrow Never Dies 64* Expanded 11-24 → 60 files / 243 sidecars (D1030's
+raw 60). In-game, the shipped Windows exe with only the converter swapped imports both at boot
+(`import scan done (2 of 2 imported)`) and plays GF64's own Dam (`texture table patched (3915 textures)`,
+`item table rebuilt (416 props …)`, `level table patched (38/38 rows)`).
+On the X220 (Fedora 37, real desktop), the published Linux package with only the converter swapped for a
+native freeze ran a clean install end to end: `sidecars generated — continuing boot`, `import scan done (2 of 2
+imported)`, then `--mod goldfinger64 -level_33` reached gameplay (`gameplay began at tick 705`) and quit rc 0.
+
+**Regression gate.** `tools_pc/artifact_gates.sh` gains two package tiers: `firstrun` (a clean install of the
+package with only the ROM: the shipped converter must generate the sidecars, boot with 0 `[ERROR]`) and `mods`
+(`--mods DIR`: every patch imported at boot, then each mod must reach gameplay with its texture table patched, a
+still per mod saved for review). Every earlier tier staged pre-converted sidecars, so none ever ran the converter.
+
+**macOS, measured after the Mac woke.** Published package: `--mod-import` dies with `missing …/modprepare.py`,
+and a PAL first-run conversion fails at `d43_emit.py pal-final`. With the fixed packager layout and a native freeze
+(CPython 3.9.6): gate 0 missing, GF64 import 47/609, PAL first-run conversion writes `pcmodels-pal-final` +
+`pccg-pal-final`, and the published game imports both mods at boot. Playing a mod then exposed **D1237**.
+
+**Release consequence.** The converter is part of every package, so the fix needs a new release commit and fresh
+artifacts; the published Forgejo v0.7.0 packages keep the defect.
+
+## D1237: on arm64 macOS every mod load kept the vanilla texture table — `rommodPatchTextures` compared a host-space segment marker with a cart-space band address — FIXED 2026-11-27 (port only, `port/src/rommod.c`)
+
+**Symptom** (found by the D1236 macOS run, the first time any Mac build could import a mod): `--mod goldfinger64
+-level_33` logged dozens of `osPiStartDma: ROM read out of range` and `D412 mod bad-texnum DMA` /
+`D412b implausible texture bitstream` lines, then `FATAL: Crashed … SIGNAL=10` (SIGBUS) in `texInflateNonZlib` ←
+`texLoad` ← `makeonebody` ← `proplvreset2`. The same mod folder (byte-identical, 50 files) on Windows and on the X220
+logs none of those lines and plays. The tell in the Mac log: `rommod: texture band copy out of 24-bit reach (delta
+0x7C791A + 0x3F360C); keeping vanilla textures` — a delta+size of `0xBBAF26` is well inside 24 bits.
+
+**Cause.** `s_texBase` is a cart (N64) address (D971: the band copy is written through `portN64ToHost`). The guard
+compared it with `(uintptr_t)&_imagesSegmentRomStart`, the linked marker's **host** address. On Windows and Linux
+`PORT_ADDR_BASE` is 0 and the two spaces coincide; on arm64 macOS the marker sits `PORT_ADDR_BASE` higher, so
+`marker > s_texBase` was always true and the printed delta was the 32-bit truncation. The mod's textures were then
+decoded through the vanilla table.
+
+**Fix.** Convert the marker with `portHostToN64()` (the identity where `PORT_ADDR_BASE` is 0, so Windows and Linux are
+unchanged) and compare/subtract in cart space. `texLoad`'s own `marker + offset` arithmetic was already consistent
+(it lands on `portN64ToHost(s_texBase)`), so nothing downstream changes. Port layer only; no game code.
+
+**Verification.** Three-region `-fsyntax-only` clean (ntsc/pal/jpn flag sets). macOS M3, Homebrew GCC RelWithDebInfo
+build of the fix inside the published package: GF64 `texture table patched (3915 textures, band copy at 0x110BF70A,
+delta 0x7C791A)`, 0 bad-DMA/D412 lines, `gameplay began at tick 704`, rc 0; TND64 `texture table patched (3100
+textures …)`, `gameplay began at tick 589`, rc 0. Before the fix, GF64 died with SIGBUS at the same point.
+
+## D1238: arm64 macOS PAL/JP builds crash on the first bottom-of-screen HUD message — the EU/JP font-table pointers were never re-based — FIXED 2026-11-27 (ABI/pointer-width exception, `src/game/bondview2.c`, `#ifdef PORT`)
+
+**Found** by the new `firstrun` tier (D1236) on the macOS M3 — the first run of a PAL/JP Mac build that could
+convert its own sidecars (the 994e939c Mac package shipped no PAL/JP filelists). `ge007.pal.aarch64 -level_33` on a
+clean install: frame 5, `FATAL: Crashed … SIGNAL=11`, `FAULT ADDR: 0x701b3ddc`, backtrace `hudmsgBottomRender` ←
+`maybe_mp_interface` ← `lvlRender`. Same exe with the canonical save copied in: rc 0 (no bottom message is posted in
+that window). JPN identical. Windows and Linux PAL/JPN `firstrun` PASS.
+
+**Cause.** `bondview2.c` keeps the bottom-message font tables as `s32` truncated pointers (D88 class). The US arm of
+`BONDVIEW_{1ST,2ND}_FONTTABLE` re-bases them with `PORT_N64PTR` (the macOS address-window work, "M2"); the EU/JP arm
+(`dword_CODE_bss_jp80079Cd8/CEC[_param]`) was missed, so it hands the raw `0x70xxxxxx` value to `textMeasure` /
+`textRenderOutlined`. With `PORT_ADDR_BASE == 0` that value is a valid host pointer, which is why only macOS crashes.
+Any bottom HUD message (item pickups among them) takes this path, so Mac players on a PAL or JP ROM would crash on the
+first one.
+
+**Fix.** Under `#ifdef PORT`, the EU/JP arm wraps the same two reads in `PORT_N64PTR(void, …)`, exactly as the US arm
+does. No logic change; identity on Windows/Linux. Rule-2 narrow exception (pointer-width), §A1 class.
+
+**Verification.** Three-region `-fsyntax-only` clean; macOS PAL/JPN rebuild + `firstrun` rerun recorded with the
+re-cut wave.
+
+## D1239: present-cadence stalls on the Steam Deck — the log file write blocked the render thread for up to ~35 ms in ext4's journal; async log writer fixes it, `GE_SPINUS`/`GE_TEXPBO` change cost but not the grid, and three pacing hypotheses are refuted — FIXED 2026-11-27 (port only: `port/src/system.c`, `port/src/libultra.c`, `port/fast3d/gfx_opengl.cpp`, `port/src/threadprio.c`)
+
+**Symptom.** Deck play (DeckPreset, 90 Hz panel, `Video.FpsCap = -1` → 90 presents/s, VSync on, swap-driven
+interp) produced visible judder: the D578 cadence lines reported dropped presents and `12-20 ms` / `>20 ms`
+inter-present gaps every window, concentrated in Bunker 2 (level 27) and Streets (29), with D583 SLOW frames
+clustering where a new area first appeared.
+
+**Cause (validated).** A `perf record -e context-switches -c 1 -g --switch-events` trace paired SWITCH OUT/IN per
+thread: the long off-CPU intervals on the render/present path were **voluntary blocks, not preemptions** (0
+preemptions in the window), and their stacks ended in the log write — `sysLogPrintf` → file write + `fflush` →
+`write` → `ext4_dirty_inode` → `jbd2` `wait_transaction_locked` / `io_schedule`: up to **~35 ms** with the
+ext4 journal committing, on the render worker's own line (`portInterpPresentNext`). One log line therefore moved a
+present past its refresh. Any filesystem can stall a synchronous write+flush; ext4 on the Deck did it at the
+frequency the interpolated path logs.
+
+**Fix.** `sysLogStartAsync`: non-error lines go into a 2048-line ring drained by one writer thread (one flush per
+batch); callers never block on log I/O and a full ring *drops* lines (counted and reported) instead of waiting.
+`LOG_ERROR`, `sysFatalError` and exit drain the ring first and then write synchronously, so crash/fatal output keeps
+its order. `sysAppendFileAsync` does the same for the shader-warm list. `GE_LOGSYNC=1` restores the pre-D1239
+synchronous path (documented in `docs/dev/GE-ENV-PROBES.md`). No game code touched.
+
+**Deck A/B — async vs synchronous logger** (jobs 800–807, 4 runs per arm, level 27/29 × 2 each; per-run
+`slow / dropped / gaps12-20 / gaps>20`): sync 800 `5/6/7/9`, 804 `7/9/6/11`, 802 `4/5/11/9`, 806 `6/7/21/8` →
+**22 / 27 / 45 / 37**; async 801 `3/6/2/9`, 805 `4/6/7/8`, 803 `9/6/17/12`, 807 `4/6/13/9` → **20 / 24 / 39 / 38**.
+Directionally better on three of four metrics; the improvement is small because only some windows contain a log
+write on the present path.
+
+**Windows A/B — the same knob does *not* reproduce there** (`<pc2>`, 1920x1080 panel, `Video.FpsCap = 120`,
+`D578 interp start: target 120 Hz, refresh 120 Hz, swap interval 1, swap-driven`, 1280x720 windowed, level 27,
+60 s, `GE_INTERPLOG=20000` in both arms, n=3): async `14/927/1022/17`, `14/913/1090/15`, `229/1096/1429/58`
+→ medians 14 slow, mean 979 dropped, 1180 gaps12-20, 30 gaps>20; sync (`GE_LOGSYNC=1`)
+`16/961/1130/18`, `161/927/1148/31`, `23/934/1083/21` → medians 23 slow, mean 941 dropped, 1120 gaps12-20, 23
+gaps>20. **Verdict: no Windows win — the arms overlap and the outliers (async-r3 `slow=229`, sync-r2 `slow=161`)
+dominate the means.** The Deck cause is filesystem-specific (ext4 journal on the play device); Windows NTFS writes
+did not block the present path at this log volume. The async writer is kept (it cannot make the Windows case worse
+and removes a documented Deck stall), `GE_LOGSYNC=1` stays the documented A/B switch, and no further Windows
+logging work is warranted.
+
+**`GE_SPINUS` (POSIX pacing spin, 2000 µs tail → 500 µs).** The pacing wait slept 1 ms at a time to 2 ms before
+the deadline and spun after that; `perf record -e cycles:u -F 997 -g` at the tip (Bunker 2, 60 s) attributes
+**33.96 %** of samples to `sysGetMicroseconds` (incl.; 4.79 % self), **30.73 %** to `clock_gettime`, **29.44 %**
+self to `__vdso_clock_gettime` at `GE_SPINUS=2000`, versus **14.83 %** (2.09 % self), **14.16 %**, **13.54 %** at
+the default 500 — about two thirds of the pacing spin's clock reads gone. Pacing in the *unloaded* case is a wash
+(`GE_SPINUS=2000` 810 `3/7/6/8`, 812 `6/7/7/8` → 9/14/13/16; default 811 `6/7/7/8`, 813 `9/7/5/8` → 15/14/12/16),
+but **under CPU load the shorter spin measurably protects the grid**: the two perf-instrumented runs (same binary,
+same level, sampler as the load) gave `GE_SPINUS=2000` 820 `32/14/10/21` vs default 821 `3/6/2/8`. Verdict:
+validated as a CPU-cost fix that helps under load, **not** a judder fix in the unloaded case. Windows is unaffected
+(the 2 ms margin exists because `sysSleep` rounds to whole milliseconds).
+
+**`GE_TEXPBO` (Linux: stage texture uploads through a pixel-unpack buffer).** Rationale measured earlier on the
+Deck: with Mesa glthread a `glTexImage2D` from client memory made the app thread wait on the GL worker queue —
+~67 µs per first-sight texture, 5–13 ms frames when a new area brought 50–140 at once. Pacing A/B at the tip,
+n=2 (level 27): direct upload 814 `6/9/6/10`, 816 `7/7/5/7` → **13/16/11/17**; PBO (default) 815 `7/6/2/9`,
+817 `3/6/5/7` → **10/12/7/16** — better on all four counts, consistent with the mechanism, but n=2 so recorded as
+probable rather than established. `GE_TEXPBO=0` remains the A/B switch; other platforms unchanged.
+
+**Refuted (each measured, do not re-litigate).** (1) *VSync off is better* — false; jobs 750-vs1 / 752-vs0 /
+754-nolat. (2) *Turning vblank prediction off helps ~30 %* (`GE_NOLATTICE`) — false in the same runs. (3) *Thread
+priority makes a measurable difference* — `GE_THREADPRIO=1` vs 0, 8 runs (jobs 740–747, levels 27/29 × 2): no
+measurable difference; the knob stays opt-in (its Linux `RLIMIT_NICE` soft→hard fix is kept because SteamOS allows
+nice −10 only after raising the soft limit).
+
+**What remains open (the residual gaps).** The off-CPU trace *at the tip* (job 818, `GE_INTERPLOG=30000`, 60 s,
+33 threads, 78 323 switch-outs, 2207 intervals ≥ 8 ms) says the remaining uneven gaps are **not** the present path
+being blocked off-CPU: the main LWP has 61 461 switch-outs but only **14** intervals ≥ 8 ms (worst **15.4 ms**, and
+several are ordinary 10.1–10.2 ms `clock_nanosleep` pacing sleeps), and the render worker candidate (last-created
+unnamed LWP, 3281 switch-outs) has **4** (worst 20.4 ms, one 20.4 ms `poll`). The long waits belong elsewhere: the
+parked N64 idle thread (`port/src/libultra.c` `for (;;) sysSleep(1000000)`) contributes four 1000 ms sleeps, Mesa's
+`gdrv0` / `gl0` / `cs0` driver threads contribute 233 / 233 / 161 intervals with worst cases ~1.0 s, 0.97 s and
+0.84 s (idle driver threads waiting for work), and the game's message-waiting threads contribute **1106**
+`futex_do_wait` intervals totalling 14 948 ms (worst 172 ms) — normal `osRecvMsg`-style waits. So the residual
+judder is **on-CPU** (draw/glthread work in the present window), not a lock or a log write. Follow-up owed: name
+the game threads (`pthread_setname_np`) so a trace like this attributes per-thread work without guessing by LWP
+order, and profile the Mesa sync path in the present window (`GE_TEXPBO=0` vs 1 under load, plus level 29).
+
+**Verification.** Three-region `-fsyntax-only` clean for all five touched port files (ntsc/pal/jpn flag sets, msys2
+gcc 16.2.0). Branch tip `a47ce708` built for all three regions with the correct stamps (`876076bd…` ntsc,
+`cefd7749…` pal, `f9553604…` jpn) and gated on the Windows test box: identity / leak (string markers, `nm` symbol
+layer 0 matches of 26 289, ninja unit layer 0 of 615) / selftest / wrong-region / soak / firstrun **PASS ×3**,
+dam pixel gate **PASS ×3** (worst cell ntsc 0.000625, pal 0.0, jpn 0.40125). Deck measurements are the levelbench
+jobs named above (regime `VSync = 1`, `FpsCap = -1` → 90 presents/s, DeckPreset, 1280x800, binary md5
+`97a989b2e475b6618ac301a47e4e9248` built from the tip with `-DGE_BUILD_HASH=a47ce708`). Windows measurements are
+the pace2/pace3 runs named above (exe md5 `876076bd90f9711440d92a07cc994d6b`). Runtime verification of the async
+writer's crash ordering (`LOG_ERROR` after drain) was not exercised on the Deck; a human should confirm a fatal path
+still writes its lines (any `-level_99`-style crash run prints the crash block last).
+
+## D1240: three gate-harness defects — a Windows bundle could carry region siblings from a different build,
+`artifact_gates --build-dir` never reached the leak tier's ninja layer, and `levelbench.sh` silently dropped the
+caller's `ENV=VAL` tail — FIXED 2026-11-27 (tooling only, no `src/`/`port/` change)
+
+**How found.** While gating `fix/deck-pacing-spin` on the Windows test box, the `identity` tier rejected the
+`bundle-win.sh` output: the tarball was named for `a47ce708` but its `ge007.pal.x86_64.exe` and
+`ge007.jpn.x86_64.exe` siblings were stamped `dab5605e` — the packager took *whatever region binaries were lying in
+the build directories*. Only the identity tier caught it; `leak`/`selftest`/`soak` all passed against the wrong
+binaries.
+
+**Cause 1 — `tools_pc/bundle-win.sh`.** Region siblings were selected by existence, not by build provenance, so a
+partial rebuild of one region silently shipped stale artifacts of the others under the current tip's name.
+**Fix 1.** Select a candidate only if its embedded stamp matches the tip being bundled; if a candidate stamps a
+different build, **fail with the culprit named** (`rc=1`); if a region binary is absent, skip it *and say so in the
+bundle notes* rather than shipping an old one.
+
+**Cause 2 — `tools_pc/artifact_gates.sh`.** `tier_leak` is called with `$ROOT/$BUILD_DIR`, so an *absolute*
+`--build-dir` (the documented form when gating a prebuilt `--exe` on another machine) resolved to
+`<root>//c/Users/…/build-pc-pal` and the ninja-unit layer printed `ninja_log=skipped` forever, on boxes where the
+log was sitting right there — a tier reporting a clean leak gate while one of its three layers did nothing.
+**Fix 2.** Canonicalize `--build-dir` exactly like `--exe` (absolute POSIX `/*` and Windows `?:*` forms pass
+through; relative forms resolve against `$ROOT`) and print the resolved directory in the per-region header.
+
+**Cause 3 — `tools_pc/levelbench.sh`.** The run body is the `run_once()` *function*, so after its `shift 2` the
+body's `"$@"` is the function's own two arguments, not the script's caller tail: every `ENV=VAL` pair a caller
+passed was dropped, `extra env:` printed empty, and the game ran with defaults. The D1154 fix that introduced
+`shift 2` removed one bug (env received the run directories) and created this one. Cost: an 8-run async-vs-sync
+A/B measured the same default configuration in both arms and had to be re-run.
+**Fix 3.** Capture the tail once, globally (`CALLER_ENV=("$@")` after `LVL=$1; shift`) and read it by name in the
+`env` line, the `GE_INPUTSCRIPT_MS` scan and both summary prints, using the guarded expansion
+`${CALLER_ENV[@]+"${CALLER_ENV[@]}"}` so `set -u` on stock macOS bash 3.2 does not trip on an empty array.
+
+**Verification.** `bundle-win.sh` exercised on three paths: fresh three-region build (bundles all three, stamps
+match), stale region siblings (**refuses, `rc=1`, names the stale file and its stamp**), and absent region binaries
+(documented skip). `artifact_gates.sh`: the leak tier now reports `net_units=0/615` (ntsc) and `0/609` (pal, jpn)
+with `--build-dir`, and `symbol_matches=0/26 289 via nm` when `GATES_NM` names the tool; all three regions PASS with
+all three layers live. `levelbench.sh`: `bash -n` clean, and the re-run arms record `extra env:
+GE_INTERPLOG=20000` / `GE_INTERPLOG=20000 GE_LOGSYNC=1` in `run.txt` with `D578 interp start` and `IPLOG` lines in
+the game log — the proof-of-arm gate every D1239 Windows row now depends on. All three files also re-verified in the
+fixed-tool runs listed under D1239 (jobs 800–821, pace2/pace3).
+
