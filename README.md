@@ -156,7 +156,7 @@ Mod support is new and experimental, and the format may change.
 
 [The modding guide](docs/modding.md) covers making mods and texture packs,
 the experimental Xbox 360 HD layer, and what to do if a mod is refused, with
-footage of each.
+a clip of drag-and-drop import.
 
 ### Xbox 360 HD layer (experimental)
 

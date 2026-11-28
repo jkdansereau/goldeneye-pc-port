@@ -13,7 +13,7 @@ Stages:
    a plain `git clone` already has what the PC build compiles.)*
 2. **Build the port** (§3): a CMake build compiling the game sources plus the
    `port/` layer into a native executable. Needs no ROM.
-3. **Generate the PC asset sidecars** (§4): two pure-Python converters turn
+3. **Generate the PC asset sidecars** (§4): three pure-Python converters turn
    ROM model / stage data into the PC-layout `data/pcmodels-*` / `data/pccg-*`
    files the port loads at runtime. **Required to run.**
 
@@ -227,8 +227,9 @@ install location). Re-exec logs:
    before building.
 
 
-For PAL/JP you must first generate that region's ROM-asset symbol file
-(the US one is committed):
+The ROM-asset symbol files for all three regions are committed
+(`port/src/romassets_{u,e,j}.s`). Regenerate one only if its extraction inputs
+change:
 
 ```sh
 python3 scripts/gen_romassets.py e     # PAL   -> port/src/romassets_e.s
@@ -236,7 +237,7 @@ python3 scripts/gen_romassets.py j     # JP    -> port/src/romassets_j.s
 ```
 
 The executable lands at `build-pc/ge007.x86_64` (`.exe` on Windows). PAL/JP
-builds are named `ge007.pal-final.x86_64` / `ge007.jpn-final.x86_64`.
+builds are named `ge007.pal.x86_64` / `ge007.jpn.x86_64`.
 
 ---
 
@@ -269,8 +270,8 @@ python3 tools_pc/d88_emit.py ntsc-final --regen  #    appends the 21 solo Usetup
 D258, fixed 2026-10-02; D487/D488 fixed the PAL frame height and TV type).
 Run the three emit passes with `pal-final` or `jpn-final`, and build into a
 separate directory, for example `BUILD_DIR=build-pal ./build-pc.sh pal-final`.
-Release packages are still NTSC-U only until per-region packaging lands
-(issue #85).
+Release downloads carry all three regions; the game starts the build that
+matches the ROM in `data/`.
 
 These are **pure-stdlib Python 3** (no MIPS toolchain, independent of the
 step-2 asset extraction) and read only the ROM plus files already committed to

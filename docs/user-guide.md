@@ -373,6 +373,10 @@ want to keep your progress.
   it expects. Check the ROM is in `data/`, named for its region as in
   [What's a ROM?](#whats-a-rom), in `.z64` byte order, and that its SHA-1
   matches.
+- **Windows: the game crashes at the title on the first launch:** the game
+  folder's path probably contains characters outside plain ASCII (an accented
+  folder name, some non-Latin account names), and the one-time asset
+  conversion cannot start there. Move the folder to a plain-ASCII path.
 - **Windows shows a SmartScreen warning:** the exe is not code-signed. Click
   **More info**, then **Run anyway**.
 - **Black screen or no window:** update your graphics driver; the port needs

@@ -45,18 +45,6 @@ unaffected. Both mods are community projects distributed by their authors; the p
 includes none of their content.
 
 <p align="center">
-  <img src="img/shots/mods-showcase.gif" width="560" alt="Level intros from Goldfinger 64 and Tomorrow Never Dies 64 running in the port"><br>
-  <em>Goldfinger 64 and Tomorrow Never Dies 64: level intros as the port runs them.</em>
-</p>
-<p align="center">
-  <img src="img/shots/mod-gf64-hotel.jpg" width="400" alt="Goldfinger 64: the Bodega Hotel intro"><br>
-  <em>Goldfinger 64: the Bodega Hotel intro.</em>
-</p>
-<p align="center">
-  <img src="img/shots/mod-tnd64-bazaar.jpg" width="400" alt="Tomorrow Never Dies 64: the arms bazaar intro"><br>
-  <em>Tomorrow Never Dies 64: the arms bazaar intro.</em>
-</p>
-<p align="center">
   <img src="img/shots/mod-dropin.gif" width="560" alt="Dragging the Goldfinger 64 patch onto the game window, selecting it under F10, and playing its first level after a restart"><br>
   <em>Drag-and-drop import: the patch is dropped on the window, selected under F10, and played after a restart.</em>
 </p>
@@ -120,11 +108,6 @@ port's texture numbers, but not the pack itself.
 Some palette-based textures are not matched yet. Coverage is highest in the
 early missions (Dam, Facility, Runway, Surface).
 
-<p align="center">
-  <img src="img/shots/compare-dam.jpg" width="720" alt="The Dam start in four modes: Original N64 look, PC port default, the GoldenEye 007 HD texture pack, and the Xbox 360 HD layer"><br>
-  <em>The Dam start in four looks: Original N64 preset, port defaults, the community HD texture pack, and the Xbox 360 HD layer.</em>
-</p>
-
 ## Gameplay-config mods
 
 A `modconfig.txt` changes the game's own data with no ROM changes at all:
@@ -178,14 +161,6 @@ XblaChars = 0   ; HD characters (needs XblaHd)
 XblaGuns = 1    ; HD first-person guns (needs XblaHd)
 XblaDump =      ; your dump folder; empty = added-content/ next to the game
 ```
-
-<p align="center">
-  <img src="img/shots/xbla-dam-toggle.gif" width="560" alt="Dam switching between the original textures and the Xbox 360 HD layer"><br>
-  <em>Dam with the Xbox 360 HD layer off and on.</em>
-</p>
-<p align="center">
-  <img src="img/shots/xbla-dam-wide.jpg" width="560" alt="Dam with the Xbox 360 HD layer enabled">
-</p>
 
 This is separate from texture packs, and expect it to change between versions.
 No Xbox 360 content is included.

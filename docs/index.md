@@ -119,7 +119,7 @@ attestation: `gh attestation verify <file> --repo jkdansereau/goldeneye-pc-port`
 
 <p class="clip"><img src="media/goldeneye-gh-preview.gif" alt="GoldenEye 007 running natively on PC: Dam and Facility in widescreen, the Runway intro dissolving from the Original N64 preset to max settings with the HD texture pack to the Xbox 360 HD layer, Xbox 360 HD gameplay, and two community campaign mods"></p>
 
-Stills, captured in-engine. The [modding guide](https://github.com/jkdansereau/goldeneye-pc-port/blob/main/docs/modding.md) has footage of mod import, the campaign mods and the Xbox 360 HD layer.
+Stills, captured in-engine. The [modding guide](https://github.com/jkdansereau/goldeneye-pc-port/blob/main/docs/modding.md) shows drag-and-drop mod import.
 
 <div class="viewer" id="viewer">
   <div class="vbar">

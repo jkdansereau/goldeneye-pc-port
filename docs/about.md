@@ -66,7 +66,7 @@ with contributions from the people credited in the README and release notes.
   collaborative phase: the 21-level stabilization sweep, the 64-bit ABI
   findings, input, the front end and the release process. The agents handed
   work to each other through shared written notes.
-- **Every bug is root-caused and logged** in a findings log; the index has 801
+- **Every bug is root-caused and logged** in a findings log; the index has more than 800
   entries. Changes are verified by comparing captured frames from all 21 solo
   levels against reference images, by crash sweeps on every platform, and by
   manual play. There is no unit-test suite.

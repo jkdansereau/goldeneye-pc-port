@@ -124,6 +124,9 @@ See the [modding guide](https://github.com/jkdansereau/goldeneye-pc-port/blob/v<
 | PAL and Japanese builds are experimental | Use a US ROM |
 | macOS is experimental, tested on one Mac, and not notarized | See [Getting started](#getting-started); reports welcome |
 | Steam Deck at 90 fps: frame drops in Bunker 1 and 2 firefights; Jungle slightly less smooth | Set the frame cap to 60 for those levels |
+| Steam Deck at 90 Hz: occasional missed-refresh hitches on every level, felt as judder | Set the frame cap to 60 |
+| Depot: part of one mid-level building can blink in and out | None yet |
+| Surface 1: visible glitches along the treeline | None yet |
 | Windows: the image can look hazy briefly after alt-tabbing | Recovers on its own after a few seconds |
 | Windows: the game folder is in a path containing characters outside plain ASCII (an accented folder name, some non-Latin account names). The one-time first-launch asset conversion fails there, and the game closes at the title instead of reporting it | Unpack into a folder whose full path uses plain ASCII characters; a folder whose assets are already converted is unaffected |
 | Split-screen with a keyboard and mouse plus a single controller stops at the multiplayer character select: player 2 cannot confirm a character | Use two controllers for split-screen |
