@@ -26,7 +26,7 @@ to the original behavior.
 > No ROM or game assets are included. You need your own copy of GoldenEye 007 to play.
 
 <p align="center">
-  <img src="docs/media/goldeneye-gh-preview.gif" width="416"
+  <img src="docs/media/goldeneye-gh-preview.gif" width="480"
        alt="GoldenEye 007 running natively on PC: Dam and Facility in widescreen, the Runway intro dissolving from the Original N64 preset to max settings with the HD texture pack to the Xbox 360 HD layer, Xbox 360 HD gameplay, and two community campaign mods">
 </p>
 

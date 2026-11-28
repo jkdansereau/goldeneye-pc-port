@@ -1149,7 +1149,7 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D1239 | Deck judder: a log file write blocked the render thread for up to ~35 ms in ext4's journal (`perf` context-switch trace: voluntary blocks, 0 preemptions); the log path now queues to one writer thread (`LOG_ERROR`/`sysFatalError` drain then write synchronously, `GE_LOGSYNC=1` restores), Deck A/B 22→20 slow / 27→24 dropped / 45→39 gaps 12-20 ms over 4 runs per arm, **no Windows win** (3 runs per arm, medians 14 vs 23 slow); `GE_SPINUS` 2000→500 µs cuts pacing clock reads 34%→15% of CPU samples (unloaded judder unchanged, big win under load 32/14/10/21→3/6/2/8); `GE_TEXPBO` PBO uploads 13/16/11/17→10/12/7/16 at n=2; **refuted:** VSync off, `GE_NOLATTICE`, `GE_THREADPRIO`; residual Deck gaps are on-CPU, not off-CPU | FIXED 2026-11-27 (port only: `port/src/system.c`, `port/src/libultra.c`, `port/fast3d/gfx_opengl.cpp`, `port/src/threadprio.c`); follow-ups as ROADMAP P19-P21 |
 | D1240 | Three gate-harness defects found while gating `fix/deck-pacing-spin`: `bundle-win.sh` could ship region siblings stamped from a *different* build (a `dab5605e` pal/jpn pair inside an `a47ce708`-named bundle — only the identity tier caught it); `artifact_gates.sh` resolved an absolute `--build-dir` against `$ROOT`, so the leak tier's ninja layer reported `skipped` forever on a box that had the log; `levelbench.sh` ran its body as a function, so the caller's `ENV=VAL` tail was dropped and an 8-run async-vs-sync A/B measured the same config twice | FIXED 2026-11-27 (tooling: `tools_pc/bundle-win.sh`, `tools_pc/artifact_gates.sh`, `tools_pc/levelbench.sh`; no `src/`/`port/` change) |
 | D1241 | Nine `docs/ROADMAP.md` delimiter rows were written with an empty last cell: GFM needs hyphens in every delimiter cell, so goldmark (Forgejo) and cmark-gfm (GitHub) refused those nine tables and rendered them as literal pipes for 34 days - including the player-facing Known-issues table that the README, the landing page, the release notes and every shipped bundle README link to. Measured on the live page (4 `<table>` elements in a 13-table document), fixed, and guarded by a new `tools_pc/check_md_tables.py` wired into CI - FIXED 2026-11-28 (docs + tooling only, no `src/`/`port/` change) |Phase 2 replaced the Phase-1 demo loop with the real `mainproc()` on real OS
-threads, compiled GE's real `src/sched.c`, and brought in PD's fast3d software
+| D1242 | Guide/front-page media pass: four GIFs were displayed above their native pixel size (520->560, 448->560, 416->560, 560->640) and the README hero at 64 % of the page (~1.5x upscale), the site CSS stretched the same 416 px clip to 608 px, and modding.md had carried 21 MB of GIF footage of which two clips repeated what the hero already shows; rebuilt from the source frames at a uniform 560 px guide column and 480 px hero, 13.4 MB of duplicated showcase GIFs removed, 12 MB/page animated-media budget added with `tools_pc/check_docs_media.py` - FIXED 2026-11-28 (docs + media + tooling only, no `src/`/`port/` change) |threads, compiled GE's real `src/sched.c`, and brought in PD's fast3d software
 RSP (`port/fast3d/`). The boot path now runs: ROM map → DRAM reserve → video
 init → mainThread (real pthread) → bossEntry → bossInitMainthreadData through
 mempool init, VI init, rspInit, joyInit + controller-init timers, stanInit,
@@ -31616,3 +31616,66 @@ docs are read by grep-and-offset almost always. For any change to a player-facin
 fetch the rendered page and count the structures it should contain, or run the lint. Also: **silent cell
 dropping** is the nastier half of this class — a wrong pipe count does not just look bad, it removes text
 from the published page while the source still shows it.
+
+## D1242: the guide and front-page GIFs were being displayed larger than the files themselves,
+and one page carried 21 MB of duplicated footage — FIXED 2026-11-28 (docs + media + tooling, no
+`src/`/`port/` change, no artifact moved)
+
+**How found.** The maintainer read `docs/modding.md` at the v0.7.0 tag and objected to the media run:
+"the gifs are all there in a line and there's so many and then the last one is bigger than the rest for
+some reason, looks bad." Measured rather than guessed: every tracked doc's `<img>` was paired with the
+referenced file's real pixel size and byte size.
+
+**Cause 1 — display width above native.** Four guide GIFs were upscaled by their own `width=` attribute:
+`mods-showcase.gif` (520 px shown at 560), `mod-dropin.gif` (448 at 560), `xbla-showcase.gif` (416 at 560),
+`modes-runway.gif` (560 at 640). The README hero had the worse version of the same mistake:
+`goldeneye-gh-preview.gif` is 416x261 and was set to `width="64%"`, which on a GitHub README column is
+~650 px — the front page's single most-visible asset was being stretched 1.56x. Cause of the "last one
+bigger than the rest": the widths were chosen per block, and two blocks were upscaling while their
+neighbours were not.
+
+**Cause 2 — the site CSS stretched the same clip.** `docs/_includes/head-custom.html` had
+`p.clip { max-width: 38rem }` + `p.clip img { width: 100% }`, so the landing page rendered the 416 px hero
+at 608 px regardless of the file. A `max-width` cap on the image (not the paragraph) is what pins a clip to
+its native size.
+
+**Cause 3 — page weight and duplication.** `docs/modding.md` referenced 10 files, of which four GIFs were
+20.4 MB, and two of those (`xbla-showcase.gif` 7.97 MB, `modes-runway.gif` 5.38 MB) re-show exactly the
+material the README hero already shows — a *how-to* page carrying *showcase* footage.
+
+**Fixes.**
+- Re-encode, never rescale: the guide clips were rebuilt from their source frames, not from the committed
+  GIFs. `mods-showcase.gif` from `scratch/out/showcase/hero/build3.py mods 560` (128 frames off the seeded
+  `GE_PCDUMP` intro dumps in `scratch/out/showcase/foot/`), `mod-dropin.gif` from the documented OBS recipe
+  (`crop=820:600:240:90, setpts=PTS/3.5, fps=15, scale=560:-2`, 180 frames — recipe kept in
+  `scratch/out/showcase/dropin/rebuild560.sh`). Both now native 560 px, so the guide column is uniform
+  because the *assets* agree, not because an attribute pretends they do.
+- Hero: `build3.py hero 512` measured 12.7 MB and was rejected by the budget below; `hero 480` measured
+  **11.3 MB** and is what ships. README `width="480"`, site cap `max-width: 480px`.
+- Removed from the guide *and the tree*: `xbla-showcase.gif`, `modes-runway.gif` (13.4 MB). The XBLA section
+  keeps the 2-frame on/off toggle (368 KB — the one clip that demonstrates a setting) plus a 1280x720 Dam
+  still at 560.
+- One mod still per mod in the guide (`mod-gf64-hotel.jpg`, `mod-tnd64-bazaar.jpg`); `mod-gf64-pool.jpg` and
+  `mod-tnd64-party.jpg` stay in the tree because the landing-page gallery uses them.
+- Every remaining `<img>` sits at or below its native width; the four 400 px stills are 1280x720 downscales
+  (fine) and `compare-dam.jpg` is 1600x900 shown at 720 because a four-panel strip needs the width to be
+  readable.
+- Repo media payload: **37.0 MB → 28.8 MB** (46 files → 44) even with the clips enlarged.
+
+**Decision recorded (maintainer 2026-11-28):** published pages stay under **12 MB of animated media** each,
+and no image may be displayed above its native pixel width. The README hero at 11.3 MB is at that limit by
+design; a bigger hero is only allowed with a matching cut elsewhere on the page.
+
+**Guard.** `tools_pc/check_docs_media.py` (stdlib + optional Pillow): per tracked doc it resolves every image
+reference, reports a reference to a file that is not in the tree (the dangling-ref class created by the two
+deletions above), flags any numeric `width=` above the file's native width with the upscale factor, and sums
+the GIF bytes per page against the budget. Image size comes from PIL when present and from the
+GIF/PNG/JPEG headers when it is not, so the check is meaningful on a CI runner with no Pillow — it is wired
+into the `changes` job for the same reason as D1241's table lint: `validate` is skipped on docs-only pushes.
+Proven in both directions: 0 problems on the fixed tree, and against a probe page it names a 1.43x upscale and
+a 20 MB page.
+
+**§H lesson.** Image attributes and table delimiters are *render-time* facts. A markdown file read as text
+looks correct while the published page is soft, oversized or missing whole blocks. For anything a player
+reads, measure the render (fetch the page, count the structures) or measure the asset (file bytes and pixel
+size against the attribute) — the doc's own source proves neither.

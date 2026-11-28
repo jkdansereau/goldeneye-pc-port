@@ -164,10 +164,12 @@ claim success while the exe was not rebuilt.
 2. **Duplicates.** No symbol defined twice across the compiled set (watch `sp_*` stacks, `rmon*`, `os*` shims, segment markers).
 3. **Syntax.** Every touched file must parse; `./build-pc.sh` is the final word.
 4. **Docs render.** After any change to a tracked `.md`, run
-   `python tools_pc/check_md_tables.py` (D1241). A markdown table is verified by
-   its rendered structure, not by reading the file: an empty delimiter cell makes
-   the whole table disappear from the published page, and a raw `|` inside a code
-   span silently drops the tail of that cell.
+   `python tools_pc/check_md_tables.py` and `python tools_pc/check_docs_media.py`
+   (D1241/D1242). A markdown doc is verified by its *rendered* structure, not by
+   reading the file: an empty table-delimiter cell makes a whole table disappear
+   from the published page, a raw `|` inside a code span silently drops the tail
+   of that cell, and an `width=` above an image's native pixel size renders it
+   upscaled. Published pages stay under 12 MB of GIF footage each.
 
 Run `/linkcheck` for this sweep. Record new findings in `docs/dev/findings.md` §F/§H style (next `Dxx` label after the last used) and add the label to the §F index.
 

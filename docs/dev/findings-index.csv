@@ -735,6 +735,7 @@ D1238,FIXED,"arm64 macOS PAL/JP builds crashed (SIGSEGV, raw 0x70… pointer) in
 D1239,FIXED,Deck judder: a log file write blocked the render thread for up to ~35 ms in ext4's journal (perf context-switch trace:,FIXED 2026-11-27 (port only:
 D1240,FIXED,Three gate-harness defects found while gating fix/deck-pacing-spin:,FIXED 2026-11-27 (tooling:
 D1241,?,Nine docs/ROADMAP.md delimiter rows were written with an empty last cell:,Phase 2 replaced the Phase-1 demo loop with the real mainproc() on real OS
+D1242,?,Guide/front-page media pass:,"threads, compiled GE's real src/sched.c, and brought in PD's fast3d software"
 D607,OPEN,Address model unified into one header:,DONE 2026-10-07 (macos branch; Windows identity gate:
 D608,FIXED,D34 ANIM_DATA_x re-basing guard in assets/animationtable_data.h was __x86_64__-only:,"FIXED 2026-10-07 (macos branch; mechanical guard widening, arm64 link clean)"
 D609,FIXED,macOS arm64 SIGKILL at exec:,"FIXED 2026-10-07 (macos branch; probe-confirmed; arm64 keeps the 4 GiB pagezero, floor 11.0)"
