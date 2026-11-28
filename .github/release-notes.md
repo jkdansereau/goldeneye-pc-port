@@ -1,7 +1,7 @@
 # GoldenEye 007 PC Port — v<version>
 
 <p align="center">
-  <img src="https://github.com/jkdansereau/goldeneye-pc-port/raw/v<version>/docs/media/goldeneye-gh-preview.gif" width="560" alt="GoldenEye 007 running natively on PC: Dam and Facility in widescreen, the Runway intro in the Original N64 preset, at max settings with the HD texture pack and with the Xbox 360 HD layer, Xbox 360 HD gameplay, and two community campaign mods">
+  <img src="https://github.com/jkdansereau/goldeneye-pc-port/raw/v<version>/docs/media/goldeneye-gh-preview.gif" width="480" alt="GoldenEye 007 running natively on PC: Dam and Facility in widescreen, the Runway intro in the Original N64 preset, at max settings with the HD texture pack and with the Xbox 360 HD layer, Xbox 360 HD gameplay, and two community campaign mods">
 </p>
 
 This release includes everything from v0.6.0, which was built and tested but never published. Users upgrading from v0.5.0 therefore also get high-frame-rate support, the Apple Silicon build and the original control styles.

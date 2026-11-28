@@ -59,7 +59,13 @@ except Exception:
 def resolve(ref: str, doc: Path) -> Path | None:
     """Resolve a markdown image reference the way GitHub/Forgejo would."""
     ref = ref.split("?")[0]
-    if re.match(r"^[a-z]+://", ref):          # absolute external URL
+    if re.match(r"^[a-z]+://", ref):
+        # A raw/<tag>/docs/... link (the release notes header images) is the same
+        # asset served inline by GitHub, so budget it against the local file.
+        m = re.match(r"^https?://[^/]+/[^/]+/[^/]+/raw/[^/]+/(.+)$", ref)
+        if m:
+            cand = ROOT / m.group(1)
+            return cand if cand.exists() else cand
         return None
     if ref.startswith("/"):
         cand = ROOT / ref.lstrip("/")
@@ -116,8 +122,8 @@ def lint_doc(doc: Path) -> list[str]:
     for m in IMG_RX.finditer(text):
         ref = m.group(1) or m.group(2)
         tag = m.group(0)
-        if re.match(r"^[a-z]+://", ref):
-            continue                       # cross-repo link (raw/<tag>/...)
+        if re.match(r"^[a-z]+://", ref) and resolve(ref, doc) is None:
+            continue                       # external link, not our asset
         p = resolve(ref, doc)
         if p is None or not p.exists():
             problems.append(f"{doc}: referenced media not in the tree: {ref}")
@@ -146,10 +152,12 @@ def lint_doc(doc: Path) -> list[str]:
 
 
 def main() -> int:
-    args = [a for a in sys.argv[1:] if not a.startswith("--")]
-    for i, a in enumerate(sys.argv[1:]):
-        if a == "--budget-mb":
-            globals()["ANIMATED_BUDGET"] = int(float(sys.argv[i + 2]) * 1024 * 1024)
+    argv = sys.argv[1:]
+    for i, a in enumerate(argv):
+        if a == "--budget-mb" and i + 1 < len(argv):
+            globals()["ANIMATED_BUDGET"] = int(float(argv[i + 1]) * 1024 * 1024)
+    args = [a for i, a in enumerate(argv)
+            if not a.startswith("--") and argv[i - 1] != "--budget-mb"]
     names = args if args else DEFAULT_FILES
     problems: list[str] = []
     checked = 0
