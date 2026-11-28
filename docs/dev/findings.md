@@ -1148,7 +1148,7 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D1238 | arm64 macOS PAL/JP builds crashed (SIGSEGV, raw `0x70…` pointer) in `hudmsgBottomRender` on the first bottom HUD message: the EU/JP arm of the `BONDVIEW_*_FONTTABLE` macros never got the US arm's `PORT_N64PTR` re-base; same wrap added under `#ifdef PORT` (identity on Windows/Linux); found by the new `firstrun` tier | FIXED 2026-11-27 (ABI/pointer-width, `bondview2.c`) |
 | D1239 | Deck judder: a log file write blocked the render thread for up to ~35 ms in ext4's journal (`perf` context-switch trace: voluntary blocks, 0 preemptions); the log path now queues to one writer thread (`LOG_ERROR`/`sysFatalError` drain then write synchronously, `GE_LOGSYNC=1` restores), Deck A/B 22→20 slow / 27→24 dropped / 45→39 gaps 12-20 ms over 4 runs per arm, **no Windows win** (3 runs per arm, medians 14 vs 23 slow); `GE_SPINUS` 2000→500 µs cuts pacing clock reads 34%→15% of CPU samples (unloaded judder unchanged, big win under load 32/14/10/21→3/6/2/8); `GE_TEXPBO` PBO uploads 13/16/11/17→10/12/7/16 at n=2; **refuted:** VSync off, `GE_NOLATTICE`, `GE_THREADPRIO`; residual Deck gaps are on-CPU, not off-CPU | FIXED 2026-11-27 (port only: `port/src/system.c`, `port/src/libultra.c`, `port/fast3d/gfx_opengl.cpp`, `port/src/threadprio.c`); follow-ups as ROADMAP P19-P21 |
 | D1240 | Three gate-harness defects found while gating `fix/deck-pacing-spin`: `bundle-win.sh` could ship region siblings stamped from a *different* build (a `dab5605e` pal/jpn pair inside an `a47ce708`-named bundle — only the identity tier caught it); `artifact_gates.sh` resolved an absolute `--build-dir` against `$ROOT`, so the leak tier's ninja layer reported `skipped` forever on a box that had the log; `levelbench.sh` ran its body as a function, so the caller's `ENV=VAL` tail was dropped and an 8-run async-vs-sync A/B measured the same config twice | FIXED 2026-11-27 (tooling: `tools_pc/bundle-win.sh`, `tools_pc/artifact_gates.sh`, `tools_pc/levelbench.sh`; no `src/`/`port/` change) |
-Phase 2 replaced the Phase-1 demo loop with the real `mainproc()` on real OS
+| D1241 | Nine `docs/ROADMAP.md` delimiter rows were written with an empty last cell: GFM needs hyphens in every delimiter cell, so goldmark (Forgejo) and cmark-gfm (GitHub) refused those nine tables and rendered them as literal pipes for 34 days - including the player-facing Known-issues table that the README, the landing page, the release notes and every shipped bundle README link to. Measured on the live page (4 `<table>` elements in a 13-table document), fixed, and guarded by a new `tools_pc/check_md_tables.py` wired into CI - FIXED 2026-11-28 (docs + tooling only, no `src/`/`port/` change) |Phase 2 replaced the Phase-1 demo loop with the real `mainproc()` on real OS
 threads, compiled GE's real `src/sched.c`, and brought in PD's fast3d software
 RSP (`port/fast3d/`). The boot path now runs: ROM map → DRAM reserve → video
 init → mainThread (real pthread) → bossEntry → bossInitMainthreadData through
@@ -31538,3 +31538,81 @@ GE_INTERPLOG=20000` / `GE_INTERPLOG=20000 GE_LOGSYNC=1` in `run.txt` with `D578 
 the game log — the proof-of-arm gate every D1239 Windows row now depends on. All three files also re-verified in the
 fixed-tool runs listed under D1239 (jobs 800–821, pace2/pace3).
 
+
+## D1241: nine ROADMAP tables rendered as literal pipes because one delimiter cell was empty —
+the Known-issues table the README, the landing page, the release notes and every shipped bundle README
+link to has been unreadable on Forgejo since 2026-10-25; fixed, plus a standing lint — FIXED 2026-11-28
+(docs + tooling only, no `src/`/`port/` change, no artifact moved)
+
+**How found.** The maintainer opened
+`https://git.dansereau.dev/james/goldeneye-pc-port/src/tag/v0.7.0/docs/ROADMAP.md#known-issues`
+on the freshly retagged v0.7.0 and asked whether the known-issues table was *supposed* to look like a
+wall of text. It was not. Measured against the live page (392 KB of HTML fetched, not read from the
+working tree): the document contains **13 tables and renders 4 `<table>` elements** — §3, §5c, §8a and
+Community forks — and the Known-issues block appears in the HTML as literal markdown, pipes and all, at
+offset 47605.
+
+**Cause.** Nine delimiter rows in `docs/ROADMAP.md` are written
+
+```
+| --- | --- | --- |  |
+```
+
+four header cells over three hyphen runs plus **one empty cell**. GFM defines a delimiter row as cells
+whose *only* content is hyphens with optional alignment colons; an empty cell makes the row invalid, and
+an invalid delimiter row means the block is **not a table at all** — goldmark (Forgejo) and cmark-gfm
+(GitHub) both fall back to a paragraph. The four tables that still render are the four whose delimiter
+rows are complete (`|---|---|---|`). The correlation is exact across all 13 tables, which is how the
+cause was pinned rather than guessed: within one document, same renderer, same file.
+
+**Introduced.** 2026-10-25, the D1160 range-audit commit (`8a1616d8` family): a bulk reformat turned
+`|---|---|---|---|` into the spaced form and dropped the last `---`. `git log -G'\| --- \|'` over
+`docs/ROADMAP.md` finds no earlier instance, and GitHub's `main` (`fda76b69`, the only state GitHub has)
+still holds the compact form — so **the defect would have shipped to GitHub with the v0.7.0 cut**, which
+is what makes it a release item rather than a cosmetics item. `docs/ROADMAP.md` is the only affected file
+in the tracked tree; README, the landing page, the user guide, modding guide, about, fidelity, security
+and the release notes all use valid delimiter rows (checked with the new lint over the whole set).
+
+**Blast radius.** Five public entry points link to `docs/ROADMAP.md#known-issues`: the README masthead
+and its Status section, `docs/about.md`, `docs/index.md`, `.github/release-notes.md`, and
+`tools_pc/dist/README.md.in` — the README inside every download. The anchor works (the `##` heading is
+there); only the table is unreadable.
+
+**Same family, found while auditing (all fixed here).**
+1. **Raw pipes inside inline code spans in a table row are cell separators.** Five rows
+   (`:410` `` `(==1 || netCoopSoloSetup())` ``, `:419` `` `command -v python3 || command -v python` ``,
+   `:425` `` `verify.sh --region pal|jpn` ``, `:532` `` `netCoopActive() || netCoopRunScope()` ``,
+   `:534` `` `NETSEATVIEW stage=… hidden=0|1` ``, plus `:281` `` `GE_PCDUMP_SRC=back|front|…` `` and
+   `:495` `` `|m[3][i]| < 20000` ``) gave their rows a phantom column. GFM drops cells beyond the header
+   count, so **the tail of those cells is silently missing from the rendered page** — confirmed by
+   reading the `<tr>` cells out of the fetched HTML (a 4-cell source row rendered as 3, ending at
+   `#100`; another ending mid-code-span at `hidden=0`). Fix: escape as `\|`.
+2. **§5c's header names three columns, eight of its rows carry four** (`Item | Status | Refs | Notes`):
+   the header gained the `Refs` column and the 3-cell rows got an empty `Refs` cell, so nothing is
+   dropped in either direction.
+3. **§6 `Co-op netplay`**: a stray cell break put its closing
+   "Shipped-in-v0.7.0 decision" paragraph in a phantom fifth column — merged back into Notes.
+4. **§7 RC-build-matrix row had 289 backticks** (odd): one log-line code span had been truncated to
+   `` …mapped at 0x10D42560`-sidecars path` ``, which threw the whole row's code/prose pairing off by
+   one and rendered several hundred characters as code. Restored from the shipped format string in
+   `port/src/romdata.c:573` — `romdataInit: %s (%u bytes) mapped at 0x%08X (cart base)%s%s` — as
+   `` `romdataInit: ge007.jpn-final.z64 (12582912 bytes) mapped at 0x10D42560 (cart base), + model
+   sidecars, + bg/stan sidecars` ``. Text content otherwise unchanged.
+
+**Fix shape.** Delimiter rows to `| --- | --- | --- | --- |`; the seven code-span pipes escaped; the two
+structural repairs above. 26 lines changed, no wording changed, no compiled file touched, so the
+`f9657c76`-stamped artifacts and every gate verdict stay valid (rule: a docs-only move does not re-open
+the artifact matrix).
+
+**Guard.** New `tools_pc/check_md_tables.py` (stdlib only, MIT, ours): lints the default doc set for
+empty delimiter cells, delimiter/header/body arity mismatch and unbalanced code fences in table rows,
+with each message naming the GFM consequence. Regression-proven both ways — it reports **23 problems
+against `HEAD`'s `docs/ROADMAP.md`** and **0 against the fixed tree**. Wired into CI's `changes` job
+rather than `validate`, because `validate` is skipped on docs-only pushes — the exact case this guards.
+
+**§H lesson (generalisable).** A markdown edit verified by reading the file is not verified. Tables are
+the case where a one-character defect is invisible in source and total in the render, and this repo's
+docs are read by grep-and-offset almost always. For any change to a player-facing doc, at least one of:
+fetch the rendered page and count the structures it should contain, or run the lint. Also: **silent cell
+dropping** is the nastier half of this class — a wrong pipe count does not just look bad, it removes text
+from the published page while the source still shows it.

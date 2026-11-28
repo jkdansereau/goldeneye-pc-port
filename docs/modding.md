@@ -45,7 +45,7 @@ unaffected. Both mods are community projects distributed by their authors; the p
 includes none of their content.
 
 <p align="center">
-  <img src="img/shots/mods-showcase.gif" width="560" alt="Level intros from Goldfinger 64 and Tomorrow Never Dies 64 running in the port">
+  <img src="img/shots/mods-showcase.gif" width="520" alt="Level intros from Goldfinger 64 and Tomorrow Never Dies 64 running in the port">
 </p>
 <p align="center">
   <img src="img/shots/mod-gf64-hotel.jpg" width="400" alt="Goldfinger 64: the Bodega Hotel intro">
@@ -56,7 +56,7 @@ includes none of their content.
   <img src="img/shots/mod-tnd64-party.jpg" width="400" alt="Tomorrow Never Dies 64: the launch party intro">
 </p>
 <p align="center">
-  <img src="img/shots/mod-dropin.gif" width="560" alt="Dragging the Goldfinger 64 patch onto the game window, selecting it under F10, and playing its first level after a restart">
+  <img src="img/shots/mod-dropin.gif" width="448" alt="Dragging the Goldfinger 64 patch onto the game window, selecting it under F10, and playing its first level after a restart">
 </p>
 
 Import rules:
@@ -180,10 +180,10 @@ XblaDump =      ; your dump folder; empty = added-content/ next to the game
   <img src="img/shots/xbla-dam-toggle.gif" width="560" alt="Dam switching between the original textures and the Xbox 360 HD layer">
 </p>
 <p align="center">
-  <img src="img/shots/xbla-showcase.gif" width="560" alt="Gameplay with the Xbox 360 HD layer on Dam, Runway, Surface and Cradle, and the HD characters in Facility (XblaChars = 1)">
+  <img src="img/shots/xbla-showcase.gif" width="416" alt="Gameplay with the Xbox 360 HD layer on Dam, Runway, Surface and Cradle, and the HD characters in Facility (XblaChars = 1)">
 </p>
 <p align="center">
-  <img src="img/shots/modes-runway.gif" width="640" alt="Two Runway intro shots, each dissolving from the Original N64 preset to max settings with the HD texture pack to the Xbox 360 HD layer, framed identically in all three">
+  <img src="img/shots/modes-runway.gif" width="560" alt="Two Runway intro shots, each dissolving from the Original N64 preset to max settings with the HD texture pack to the Xbox 360 HD layer, framed identically in all three">
 </p>
 
 This is separate from texture packs, and expect it to change between versions.
