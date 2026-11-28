@@ -139,7 +139,7 @@ Before dispatching an investigation agent:
 - run the existing env-gated probes for the area and attach their output;
 - capture a baseline frame dump;
 - grep the finding log for a prior instance of the same bug class;
-- check the [Perfect Dark port](https://github.com/fgsfdsfgs/perfect_dark) for
+- check the [Perfect Dark port](https://github.com/perfect-dark-pc-port/perfect_dark) for
   the analogous code; same engine family.
 
 Then hand the agent the *findings*, not just the problem.

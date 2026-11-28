@@ -150,4 +150,4 @@ approaches share no code.
 |---|---|---|
 | **Source game** | Nintendo 64 (1997) | Xbox 360 remaster |
 | **Method** | Decompilation-based source port, compiled for the host | Static recompilation of the Xbox 360 executable |
-| **Lineage** | [GoldenEye 007 decompilation](https://github.com/n64decomp/007) and the [Perfect Dark PC port](https://github.com/fgsfdsfgs/perfect_dark) | Xbox 360 static recompilation |
+| **Lineage** | [GoldenEye 007 decompilation](https://github.com/n64decomp/007) and the [Perfect Dark PC port](https://github.com/perfect-dark-pc-port/perfect_dark) | Xbox 360 static recompilation |

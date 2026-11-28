@@ -1528,7 +1528,7 @@ Frame interpolation (D578) draws each game DL several times. Everything a fresh 
   `tools_pc/pixcount.py` vs `docs/reference/n64-footage-*`).
 - gdb **launch** mode is too slow for timing-dependent faults; gdb
   **attach** to an already-running process is fine and fast.
-- Check the [Perfect Dark port](https://github.com/fgsfdsfgs/perfect_dark) for the PD analogue before
+- Check the [Perfect Dark port](https://github.com/perfect-dark-pc-port/perfect_dark) for the PD analogue before
   writing anything new; same Rare engine family.
 - Don't re-investigate a closed §F finding or re-derive a format spec
   that already has a converter.

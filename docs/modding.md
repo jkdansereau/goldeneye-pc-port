@@ -45,12 +45,18 @@ unaffected. Both mods are community projects distributed by their authors; the p
 includes none of their content.
 
 <p align="center">
-  <img src="img/shots/mod-goldfinger64-1.jpg" width="400" alt="A Goldfinger 64 interior level">
-  <img src="img/shots/mod-goldfinger64-2.jpg" width="400" alt="A Goldfinger 64 level with one of its own characters">
+  <img src="img/shots/mods-showcase.gif" width="560" alt="Level intros from Goldfinger 64 and Tomorrow Never Dies 64 running in the port">
 </p>
 <p align="center">
-  <img src="img/shots/mod-tnd64-1.jpg" width="400" alt="A Tomorrow Never Dies 64 snow level">
-  <img src="img/shots/mod-tnd64-2.jpg" width="400" alt="A Tomorrow Never Dies 64 hotel level">
+  <img src="img/shots/mod-gf64-hotel.jpg" width="400" alt="Goldfinger 64: the Bodega Hotel intro">
+  <img src="img/shots/mod-gf64-pool.jpg" width="400" alt="Goldfinger 64: a level with one of its own characters">
+</p>
+<p align="center">
+  <img src="img/shots/mod-tnd64-bazaar.jpg" width="400" alt="Tomorrow Never Dies 64: the arms bazaar intro">
+  <img src="img/shots/mod-tnd64-party.jpg" width="400" alt="Tomorrow Never Dies 64: the launch party intro">
+</p>
+<p align="center">
+  <img src="img/shots/mod-dropin.gif" width="560" alt="Dragging the Goldfinger 64 patch onto the game window, selecting it under F10, and playing its first level after a restart">
 </p>
 
 Import rules:
@@ -109,7 +115,12 @@ port's texture numbers, but not the pack itself.
    `mods/gehd/textures/`.
 3. Set `Video.TexturePack = gehd` in `ge007.ini`.
 
-Some palette-based textures are not matched yet.
+Some palette-based textures are not matched yet. Coverage is highest in the
+early missions (Dam, Facility, Runway, Surface).
+
+<p align="center">
+  <img src="img/shots/compare-dam.jpg" width="720" alt="The Dam start in four modes: Original N64 look, PC port default, the GoldenEye 007 HD texture pack, and the Xbox 360 HD layer">
+</p>
 
 ## Gameplay-config mods
 
@@ -167,6 +178,12 @@ XblaDump =      ; your dump folder; empty = added-content/ next to the game
 
 <p align="center">
   <img src="img/shots/xbla-dam-toggle.gif" width="560" alt="Dam switching between the original textures and the Xbox 360 HD layer">
+</p>
+<p align="center">
+  <img src="img/shots/xbla-showcase.gif" width="560" alt="Gameplay with the Xbox 360 HD layer on Dam, Runway, Surface and Cradle, and the HD characters in Facility (XblaChars = 1)">
+</p>
+<p align="center">
+  <img src="img/shots/modes-runway.gif" width="640" alt="Two Runway intro shots, each dissolving from the Original N64 preset to max settings with the HD texture pack to the Xbox 360 HD layer, framed identically in all three">
 </p>
 
 This is separate from texture packs, and expect it to change between versions.
