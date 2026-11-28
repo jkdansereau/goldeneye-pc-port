@@ -103,7 +103,7 @@ to the original behavior.
 | Start | `Enter` / `Tab` | Start |
 | Options menu | `F10` | Select |
 
-Everything can be rebound in the options menu. The Xbox release's control
+Everything can be rebound in the options menu. The Xbox 360 version's control
 styles are built in as presets, and the **Original** control style turns your
 pad into an N64 controller. Gyro aim works on pads with a motion sensor
 (DualSense, Switch Pro, Steam Deck); it is off by default. The
@@ -160,8 +160,8 @@ a clip of drag-and-drop import.
 
 ### Xbox 360 HD layer (experimental)
 
-With a dump of the Xbox 360 release that you own, the port can draw that
-release's HD levels, props, weapons and characters in place of the originals.
+With your own dump of the Xbox 360 version, the port can draw its HD levels,
+props, weapons and characters in place of the originals.
 It is off by default and set in `ge007.ini`; the
 [modding guide](docs/modding.md#the-xbox-360-hd-layer) has the settings.
 No Xbox 360 content is included.
@@ -233,12 +233,9 @@ The project is pre-1.0. The goal for 1.0 is a complete, faithful port of the
 US version on Windows, Linux, Steam Deck and Apple Silicon macOS, with every
 modern option able to switch back to the original. Next up:
 
-- Complete mapping of the community GoldenEye 007 HD pack onto the game's
-  textures, including the palette-based ones not matched yet.
-- Fixing every known issue, including the remaining third-person model offset
-  in the game's own camera shots.
-- Automated verification of the port's features, so each release is checked
-  the same way.
+- Fixing the remaining known issues.
+- Fuller texture pack support.
+- Automated testing for every release.
 
 After 1.0, as opt-in extras: PAL and Japanese builds moving from experimental
 to supported through automated testing
@@ -316,8 +313,8 @@ this port runs. No official logos, box art or marketing material are used.
 
 **The downloads contain no ROM and no game assets.** They hold the engine, its
 runtime libraries (with their licenses) and a tool that reads your ROM on your
-own machine the first time you play. The optional Xbox 360 HD layer reads a
-copy of that release you own; no Xbox 360 or Microsoft content is included.
+own machine the first time you play. The optional Xbox 360 HD layer reads your
+own dump of that version; no Xbox 360 or Microsoft content is included.
 
 **The game does not access the network** unless you turn on *Check for updates*
 (off by default). Then it makes one request per launch to GitHub to look for a

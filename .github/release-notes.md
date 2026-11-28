@@ -73,7 +73,7 @@ Alternatively, after the first launch is blocked, open **System Settings → Pri
 - **Gameplay-config mods** (`modconfig.txt`) adjust magazines, fire rates, ammo limits, damage, pickup amounts and weapon unlocks without modifying the ROM.
 - **Texture packs** load from `mods/<name>/textures/`. Oversized images are downscaled, invalid files are rejected, and the *Original N64* preset disables packs.
 - The community GoldenEye 007 HD pack can be converted with `tools_pc/texpack/gehd_build.py`. Palette-based textures are not matched yet. No pack content is included.
-- **Xbox 360 HD layer** (experimental, off by default, `ini` only): reads level, character and weapon data from your own copy of the Xbox 360 release.
+- **Xbox 360 HD layer** (experimental, off by default, `ini` only): reads level, character and weapon data from your own dump of the Xbox 360 version.
 
 <p align="center">
   <img src="https://github.com/jkdansereau/goldeneye-pc-port/raw/v<version>/docs/img/shots/compare-runway.jpg" width="700" alt="The Runway intro in four modes: the Original N64 preset, the PC port default, the GoldenEye 007 HD texture pack and the Xbox 360 HD layer">

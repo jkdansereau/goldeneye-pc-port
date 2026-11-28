@@ -84,7 +84,7 @@ controller under *Controller*: pick a player first, set *Layout presets* to
 B to bind B itself, hold Back to clear, and Y clears the selected slot. Each
 action takes up to two buttons. Menus always keep A/X to accept and B/Y to
 cancel, so you cannot lock yourself out. There is no warning yet when two
-actions share a button. The Xbox release's "left stick aims the crosshair" and
+actions share a button. The Xbox 360 version's "left stick aims the crosshair" and
 "D-pad copies the left stick" behaviors are not reproduced: the right stick aims
 and the D-pad strafes, as on the N64.
 

@@ -150,8 +150,8 @@ is [`tools_pc/mods-template/`](https://github.com/jkdansereau/goldeneye-pc-port/
 
 ## The Xbox 360 HD layer
 
-If you own the GoldenEye 007 Xbox 360 release, the port can read its HD level
-and object data from your copy. This is experimental, off by default, and set
+With your own dump of the GoldenEye 007 Xbox 360 version, the port can read
+its HD level and object data. This is experimental, off by default, and set
 only in `ge007.ini`:
 
 ```ini

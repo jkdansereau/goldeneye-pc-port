@@ -36,7 +36,7 @@ from the later Xbox 360 remaster.
 - **Drop-in mods and HD texture packs**, opt-in and experimental. The community
   campaign mods *Goldfinger 64* and *Tomorrow Never Dies 64* are tested.
 - **Xbox 360 HD layer** (experimental): HD levels, props, weapons and
-  characters read from your own copy of the Xbox 360 release.
+  characters read from your own dump of the Xbox 360 version.
 - **Restored multiplayer content**, off by default: the cut Statue Park and
   Cradle maps and the extended character roster.
 - **Smoother 120 Hz+ presentation:** the crosshair and first-person weapon are
