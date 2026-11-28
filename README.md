@@ -16,17 +16,18 @@
 </p>
 
 The port is built from the [GoldenEye 007 decompilation](https://github.com/n64decomp/007)
-and follows the architecture of the [Perfect Dark PC port](https://github.com/fgsfdsfgs/perfect_dark).
+and follows the architecture of the [Perfect Dark PC port](https://github.com/perfect-dark-pc-port/perfect_dark).
 The game's own code is compiled for the host platform, with no emulation, and
 behaves as it does on the cartridge. Widescreen, high frame rates, mouse aim
 and modern controller support are added on top, and each can be switched back
 to the original behavior.
 
-### **No ROM or game assets are included. You need your own copy of GoldenEye 007 to play.**
+> [!IMPORTANT]
+> No ROM or game assets are included. You need your own copy of GoldenEye 007 to play.
 
 <p align="center">
-  <img src="docs/media/goldeneye-gh-preview.gif" width="64%"
-       alt="GoldenEye 007 running natively on PC: the Facility, the Dam sniper rifle and split-screen multiplayer">
+  <img src="docs/media/goldeneye-gh-preview.gif" width="480"
+       alt="GoldenEye 007 running natively on PC: Dam and Facility in widescreen, the Runway intro dissolving from the Original N64 preset to max settings with the HD texture pack to the Xbox 360 HD layer, Xbox 360 HD gameplay, and two community campaign mods">
 </p>
 
 ## Contents
@@ -35,8 +36,17 @@ to the original behavior.
 - [Quick start](#quick-start)
 - [Controls](#controls)
 - [Features](#features)
+  - [High frame rates](#high-frame-rates-at-the-original-speed)
+  - [Native widescreen](#native-widescreen-and-high-resolutions)
+  - [The original look](#the-original-look-in-one-click)
+  - [Modern controls](#modern-controls)
+  - [The complete game](#the-complete-game)
+  - [Restored multiplayer content](#restored-multiplayer-content)
 - [Mods and texture packs](#mods-and-texture-packs)
+  - [Xbox 360 HD layer](#xbox-360-hd-layer-experimental)
+  - [Community campaign mods](#community-campaign-mods)
 - [FAQ](#faq)
+- [Known issues](#known-issues)
 - [Status and roadmap](#status-and-roadmap)
 - [Building from source](#building-from-source)
 - [Credits](#credits)
@@ -93,7 +103,7 @@ to the original behavior.
 | Start | `Enter` / `Tab` | Start |
 | Options menu | `F10` | Select |
 
-Everything can be rebound in the options menu. The Xbox release's control
+Everything can be rebound in the options menu. The Xbox 360 version's control
 styles are built in as presets, and the **Original** control style turns your
 pad into an N64 controller. Gyro aim works on pads with a motion sensor
 (DualSense, Switch Pro, Steam Deck); it is off by default. The
@@ -101,20 +111,34 @@ pad into an N64 controller. Gyro aim works on pads with a motion sensor
 
 ## Features
 
-- Frame rates up to 240 fps with interpolation between game ticks; game logic,
-  physics and AI run at the original rate
-- Native widescreen at any aspect ratio, including ultrawide, with MSAA,
-  adjustable field of view and draw distance
-- Raw mouse input, dual-analog controller support, gyro aim, rumble and full
-  rebinding, with per-player settings in split-screen
-- A choice of centered-crosshair aiming or the original N64 aim model
-- The complete game: all missions and difficulties, 007 mode, cheats, and
-  split-screen multiplayer for up to four players
-- An *Original N64* display mode that disables every visual enhancement at once
-- US, PAL and Japanese builds in every download, selected automatically from
-  the ROM
-- Direct loading of 1964 and Project64 save files
-- Experimental support for mods and HD texture packs
+#### High frame rates at the original speed
+Frame caps of 90, 120, 144, 165 and 240 fps, or **Auto** to match the display.
+The game logic, physics and AI still run at the N64's tick rate; the extra
+frames are interpolated between ticks.
+
+#### Native widescreen and high resolutions
+Any aspect ratio, including ultrawide, with an undistorted world and the HUD at
+the screen edges. MSAA, anisotropic filtering, field of view and draw distance
+are adjustable.
+
+#### The original look in one click
+The *Original N64* display mode switches every visual enhancement off at once:
+the 4:3 frame, the N64's texture filtering and the original draw distances.
+
+#### Modern controls
+Raw mouse input, dual-analog controllers, gyro aim, rumble and full rebinding,
+with per-player settings in split-screen. Aim with a centered crosshair or with
+the original N64 aim model.
+
+#### The complete game
+All missions and difficulties, 007 mode, cheats, the end credits, and
+split-screen multiplayer for up to four players. US, PAL and Japanese builds
+ship in every download and are selected automatically from the ROM, and 1964
+and Project64 save files load directly.
+
+#### Restored multiplayer content
+Off by default: the two cut multiplayer maps the cartridge still has setups for
+(Statue Park and Cradle) and the extended character roster.
 
 ## Mods and texture packs
 
@@ -131,7 +155,23 @@ Mod support is new and experimental, and the format may change.
   fire rates, ammo and damage without touching the ROM.
 
 [The modding guide](docs/modding.md) covers making mods and texture packs,
-the experimental Xbox 360 HD layer, and what to do if a mod is refused.
+the experimental Xbox 360 HD layer, and what to do if a mod is refused, with
+a clip of drag-and-drop import.
+
+### Xbox 360 HD layer (experimental)
+
+With your own dump of the Xbox 360 version, the port can draw its HD levels,
+props, weapons and characters in place of the originals.
+It is off by default and set in `ge007.ini`; the
+[modding guide](docs/modding.md#the-xbox-360-hd-layer) has the settings.
+No Xbox 360 content is included.
+
+### Community campaign mods
+
+*Goldfinger 64* and *Tomorrow Never Dies 64* import from their published
+patches and play their own levels, characters and weapons. A mod's changes to
+the game code itself are not applied. Both mods are distributed by their
+authors; no mod content is included.
 
 ## FAQ
 
@@ -168,6 +208,19 @@ See [troubleshooting](docs/user-guide.md#troubleshooting), then
 [open an issue](https://github.com/jkdansereau/goldeneye-pc-port/issues/new/choose)
 with `ge007.crash.log`, your OS and your GPU. Do not attach ROM files.
 
+## Known issues
+
+- PAL and Japanese builds are experimental; the US build is the supported one.
+- macOS is experimental and not notarized.
+- On Windows, the one-time first-launch conversion fails if the game folder's
+  path contains characters outside plain ASCII. Unpack into a plain-ASCII path.
+- Split-screen with a keyboard and mouse plus a single controller stops at the
+  multiplayer character select. Use two controllers for split-screen.
+- Mods and texture packs are experimental, and the mod format may change.
+
+The full list, with workarounds, is in the
+[known-issues table](docs/ROADMAP.md#known-issues).
+
 ## Status and roadmap
 
 **v0.7.0 is the current release.** The whole campaign, the end credits and
@@ -176,20 +229,20 @@ split-screen multiplayer are playable on Windows, Linux, Steam Deck and macOS
 it is part of v0.7.0. The [release history](docs/about.md#release-history) and
 [testing details](docs/about.md#status-in-detail) are in About the project.
 
-The project is pre-1.0. The goal for 1.0 is a complete, faithful port of
-everything on the cartridge, with every modern option able to switch back to
-the original. Next up:
+The project is pre-1.0. The goal for 1.0 is a complete, faithful port of the
+US version on Windows, Linux, Steam Deck and Apple Silicon macOS, with every
+modern option able to switch back to the original. Next up:
 
-- A full campaign playthrough and a four-player split-screen session on every
-  supported platform.
-- PAL and Japanese moving from experimental to supported
-  ([#85](https://github.com/jkdansereau/goldeneye-pc-port/issues/85)).
-- A notarized macOS build, plus Intel Macs and ARM Linux.
-- Better HD texture pack coverage, and model packs.
+- Fixing the remaining known issues.
+- Fuller texture pack support.
+- Automated testing for every release.
 
-After 1.0: LAN play, bots and co-op, always as opt-in extras. The full list
-is in [`docs/ROADMAP.md`](docs/ROADMAP.md). Feature requests are
-welcome as issues.
+After 1.0, as opt-in extras: PAL and Japanese builds moving from experimental
+to supported through automated testing
+([#85](https://github.com/jkdansereau/goldeneye-pc-port/issues/85)), automated
+four-player split-screen checks, documented support for model packs, a
+third-person camera, online play, bots and co-op. The full list is in
+[`docs/ROADMAP.md`](docs/ROADMAP.md). Feature requests are welcome as issues.
 
 ## Building from source
 
@@ -222,7 +275,7 @@ This port builds on the work of many other projects and people.
 - **[GoldenEye 007 decompilation](https://github.com/n64decomp/007)**: Larry
   Ficken ("kholdfuzion") and contributors, building on zoinkity's GoldenEye
   documentation. This repository is a fork of it.
-- **[Perfect Dark PC port](https://github.com/fgsfdsfgs/perfect_dark)**: Ryan
+- **[Perfect Dark PC port](https://github.com/perfect-dark-pc-port/perfect_dark)**: Ryan
   Dwyer and contributors. The reference design for this port, and the source of
   its `fast3d` renderer, which descends from
   [libultraship](https://github.com/HarbourMasters) (Emill, MaikelChan) and
@@ -260,8 +313,8 @@ this port runs. No official logos, box art or marketing material are used.
 
 **The downloads contain no ROM and no game assets.** They hold the engine, its
 runtime libraries (with their licenses) and a tool that reads your ROM on your
-own machine the first time you play. The optional Xbox 360 HD layer reads a
-copy of that release you own; no Xbox 360 or Microsoft content is included.
+own machine the first time you play. The optional Xbox 360 HD layer reads your
+own dump of that version; no Xbox 360 or Microsoft content is included.
 
 **The game does not access the network** unless you turn on *Check for updates*
 (off by default). Then it makes one request per launch to GitHub to look for a
@@ -280,4 +333,4 @@ by [`NOTICE`](NOTICE).
 
 ---
 
-<sub>Latest release: v0.7.0 · 2026-11-27</sub>
+<sub>Latest release: v0.7.0 · 2026-11-28</sub>

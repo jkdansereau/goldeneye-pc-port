@@ -14,9 +14,9 @@ copy to back it up (or move to another machine).
 
 A few details:
 
-- The **PFS / Memory-Pak and motor (Rumble Pak) code** is only for accessory
-  detection and is stubbed to report "no accessory," so the game proceeds
-  without a Memory Pak.
+- The **Memory Pak (PFS)** is stubbed to report none, so the game proceeds
+  without one. The **Rumble Pak** path is routed to the controller's
+  vibration motor.
 - **Emulator saves load directly** — an emulator-format `ge007.eep` placed
   in `data/` is converted on first launch, so a Project64, mupen or 1964
   save continues in the port (see [Using an emulator save](user-guide.md#using-an-emulator-save)).

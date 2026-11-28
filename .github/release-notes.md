@@ -1,8 +1,7 @@
 # GoldenEye 007 PC Port — v<version>
 
 <p align="center">
-  <img src="https://github.com/jkdansereau/goldeneye-pc-port/raw/v<version>/docs/img/shots/feature-splitscreen.jpg" width="340" alt="2-player split-screen multiplayer in the port">
-  <img src="https://github.com/jkdansereau/goldeneye-pc-port/raw/v<version>/docs/img/shots/feature-options.jpg" width="340" alt="The PC options menu: custom crosshair color sliders">
+  <img src="https://github.com/jkdansereau/goldeneye-pc-port/raw/v<version>/docs/media/goldeneye-gh-preview.gif" width="480" alt="GoldenEye 007 running natively on PC: Dam and Facility in widescreen, the Runway intro in the Original N64 preset, at max settings with the HD texture pack and with the Xbox 360 HD layer, Xbox 360 HD gameplay, and two community campaign mods">
 </p>
 
 This release includes everything from v0.6.0, which was built and tested but never published. Users upgrading from v0.5.0 therefore also get high-frame-rate support, the Apple Silicon build and the original control styles.
@@ -74,13 +73,10 @@ Alternatively, after the first launch is blocked, open **System Settings → Pri
 - **Gameplay-config mods** (`modconfig.txt`) adjust magazines, fire rates, ammo limits, damage, pickup amounts and weapon unlocks without modifying the ROM.
 - **Texture packs** load from `mods/<name>/textures/`. Oversized images are downscaled, invalid files are rejected, and the *Original N64* preset disables packs.
 - The community GoldenEye 007 HD pack can be converted with `tools_pc/texpack/gehd_build.py`. Palette-based textures are not matched yet. No pack content is included.
-- **Xbox 360 HD layer** (experimental, off by default, `ini` only): reads level, character and weapon data from your own copy of the Xbox 360 release.
+- **Xbox 360 HD layer** (experimental, off by default, `ini` only): reads level, character and weapon data from your own dump of the Xbox 360 version.
 
 <p align="center">
-  <img src="https://github.com/jkdansereau/goldeneye-pc-port/raw/v<version>/docs/img/shots/mods-showcase.gif" width="420" alt="Goldfinger 64 and Tomorrow Never Dies 64 levels running in the port">
-</p>
-<p align="center">
-  <img src="https://github.com/jkdansereau/goldeneye-pc-port/raw/v<version>/docs/img/shots/xbla-dam-compare.jpg" width="700" alt="Dam with the original textures and with the experimental Xbox 360 HD layer">
+  <img src="https://github.com/jkdansereau/goldeneye-pc-port/raw/v<version>/docs/img/shots/compare-runway.jpg" width="700" alt="The Runway intro in four modes: the Original N64 preset, the PC port default, the GoldenEye 007 HD texture pack and the Xbox 360 HD layer">
 </p>
 
 See the [modding guide](https://github.com/jkdansereau/goldeneye-pc-port/blob/v<version>/docs/modding.md) for details.
@@ -88,6 +84,7 @@ See the [modding guide](https://github.com/jkdansereau/goldeneye-pc-port/blob/v<
 ### Options
 
 - New optional settings, all off by default and disabled by the *Original N64* preset: *Raise explosion limit*, *Sort see-through walls*, *No knockback (Bond)*, *No hitstun (Bond)*, *No damage sound*, *Endless death camera* and *Bodies stay*.
+- **Restored multiplayer content** (*MP cut content*, off by default): the two cut maps the cartridge still has setups for, Statue Park and Cradle, on a second stage-select page, plus the extended character roster.
 - *Skip intro*, *Mod*, *All unlocked* and *Mission timer* are grouped with the gameplay settings. The mission timer now matches the mission report.
 - Crosshair color, size and opacity, widescreen FOV, camera speed-up and audio ducking are now available in the menu.
 
@@ -127,15 +124,18 @@ See the [modding guide](https://github.com/jkdansereau/goldeneye-pc-port/blob/v<
 | PAL and Japanese builds are experimental | Use a US ROM |
 | macOS is experimental, tested on one Mac, and not notarized | See [Getting started](#getting-started); reports welcome |
 | Steam Deck at 90 fps: frame drops in Bunker 1 and 2 firefights; Jungle slightly less smooth | Set the frame cap to 60 for those levels |
+| Steam Deck at 90 Hz: occasional missed-refresh hitches on every level, felt as judder | Set the frame cap to 60 |
+| Depot: part of one mid-level building can blink in and out | None yet |
+| Surface 1: visible glitches along the treeline | None yet |
 | Windows: the image can look hazy briefly after alt-tabbing | Recovers on its own after a few seconds |
 | Windows: the game folder is in a path containing characters outside plain ASCII (an accented folder name, some non-Latin account names). The one-time first-launch asset conversion fails there, and the game closes at the title instead of reporting it | Unpack into a folder whose full path uses plain ASCII characters; a folder whose assets are already converted is unaffected |
+| Split-screen with a keyboard and mouse plus a single controller stops at the multiplayer character select: player 2 cannot confirm a character | Use two controllers for split-screen |
 | A brief audio gap at the start of a level | Settles once the level is running |
 | Cradle's turret explosions may render incorrectly | Enable *Raise explosion limit* |
 | Above 60 fps, one or two non-interpolated frames during very fast turns or room changes | None needed |
 | Changing aspect ratio inside a level can briefly glitch the weapon model | Change it from the front-end options |
 | Saves from v0.4.0 and earlier may contain unlocks from *All unlocked* | Not repaired automatically; keep a backup of `data/ge007.eep` |
 | In widescreen, a faint distant building edge can show through fog | Cosmetic; 4:3 matches the N64 |
-| No Intel Mac or ARM Linux builds | On the roadmap |
 
 The full list is in the [known-issues table](https://github.com/jkdansereau/goldeneye-pc-port/blob/main/docs/ROADMAP.md#known-issues).
 

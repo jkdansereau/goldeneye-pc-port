@@ -84,7 +84,7 @@ controller under *Controller*: pick a player first, set *Layout presets* to
 B to bind B itself, hold Back to clear, and Y clears the selected slot. Each
 action takes up to two buttons. Menus always keep A/X to accept and B/Y to
 cancel, so you cannot lock yourself out. There is no warning yet when two
-actions share a button. The Xbox release's "left stick aims the crosshair" and
+actions share a button. The Xbox 360 version's "left stick aims the crosshair" and
 "D-pad copies the left stick" behaviors are not reproduced: the right stick aims
 and the D-pad strafes, as on the N64.
 
@@ -92,7 +92,9 @@ and the D-pad strafes, as on the N64.
 keyboard/mouse is player 1 and the controller is player 2; with two or more
 controllers, the controllers take players 1–4 (`Input.MPMode` in `ge007.ini`
 changes this). A controller unplugged mid-match keeps its player when
-plugged back in.
+plugged back in. In v0.7.0, keyboard/mouse plus a single controller cannot
+get past the multiplayer character select, because player 2 cannot confirm
+a character there; use two controllers for split-screen until this is fixed.
 
 **Options overlay with a controller** (also how it works on the Deck):
 **Select** opens it. The D-pad or left stick moves between rows, and
@@ -371,6 +373,10 @@ want to keep your progress.
   it expects. Check the ROM is in `data/`, named for its region as in
   [What's a ROM?](#whats-a-rom), in `.z64` byte order, and that its SHA-1
   matches.
+- **Windows: the game crashes at the title on the first launch:** the game
+  folder's path probably contains characters outside plain ASCII (an accented
+  folder name, some non-Latin account names), and the one-time asset
+  conversion cannot start there. Move the folder to a plain-ASCII path.
 - **Windows shows a SmartScreen warning:** the exe is not code-signed. Click
   **More info**, then **Run anyway**.
 - **Black screen or no window:** update your graphics driver; the port needs

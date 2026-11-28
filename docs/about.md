@@ -18,7 +18,7 @@ Full notes for each version are on the
 
 | Date | Version | Summary |
 |---|---|---|
-| 2026-11-27 | **v0.7.0** | All three regions in every download; drop-in mods and HD texture packs; smoother 120 Hz+ presentation; controller response curves and gyro aim; Linux audio fix; clear errors for a missing or incorrect ROM. |
+| 2026-11-28 | **v0.7.0** | All three regions in every download; drop-in mods and HD texture packs; smoother 120 Hz+ presentation; controller response curves and gyro aim; Linux audio fix; clear errors for a missing or incorrect ROM. |
 | 2026-10-14 | v0.6.0 | Frame rates up to 240 fps with interpolation (a rework of f1zz1ec0ke's #137); experimental macOS on Apple Silicon (based on danturn's #95 and Julio C. Rocha's #88); original control styles as an N64 controller (#145, #149); mission timer (#144); fixes #146 and #150–#153. Built and tested but not published; included in v0.7.0. |
 | 2026-10-07 | v0.5.0 | Split-screen multiplayer for up to 4 players; a unified options menu; N64-accurate fog, fire rates, zoom and water; lighter defaults for low-end GPUs; emulator save import. |
 | 2026-09-28 | v0.4.0 | Native widescreen, mouse and controller aim, key rebinding, crosshair options, rumble, a rebuilt options overlay, and a broad fidelity pass. |
@@ -66,7 +66,7 @@ with contributions from the people credited in the README and release notes.
   collaborative phase: the 21-level stabilization sweep, the 64-bit ABI
   findings, input, the front end and the release process. The agents handed
   work to each other through shared written notes.
-- **Every bug is root-caused and logged** in a findings log; the index has 801
+- **Every bug is root-caused and logged** in a findings log; the index has more than 800
   entries. Changes are verified by comparing captured frames from all 21 solo
   levels against reference images, by crash sweeps on every platform, and by
   manual play. There is no unit-test suite.
@@ -150,4 +150,4 @@ approaches share no code.
 |---|---|---|
 | **Source game** | Nintendo 64 (1997) | Xbox 360 remaster |
 | **Method** | Decompilation-based source port, compiled for the host | Static recompilation of the Xbox 360 executable |
-| **Lineage** | [GoldenEye 007 decompilation](https://github.com/n64decomp/007) and the [Perfect Dark PC port](https://github.com/fgsfdsfgs/perfect_dark) | Xbox 360 static recompilation |
+| **Lineage** | [GoldenEye 007 decompilation](https://github.com/n64decomp/007) and the [Perfect Dark PC port](https://github.com/perfect-dark-pc-port/perfect_dark) | Xbox 360 static recompilation |

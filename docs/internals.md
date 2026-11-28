@@ -18,7 +18,7 @@ This document captures the research done to plan a PC port of
 GoldenEye 007, based on the decompilation this repository is forked from
 ([`n64decomp/007`](https://github.com/n64decomp/007)). It is modeled on the
 approach used by the
-[Perfect Dark PC port](https://github.com/fgsfdsfgs/perfect_dark),
+[Perfect Dark PC port](https://github.com/perfect-dark-pc-port/perfect_dark),
 which ports the same Rare "Indy" engine (a later revision) to modern
 platforms.
 
@@ -171,7 +171,7 @@ the boot/TLB assembly, and the RSP microcode (`.s` under `rsp/`).
 
 ### 2.4 PD-port copy-candidate audit (session 2026-08-22)
 
-The [Perfect Dark port](https://github.com/fgsfdsfgs/perfect_dark) is a **standing reference**
+The [Perfect Dark port](https://github.com/perfect-dark-pc-port/perfect_dark) is a **standing reference**
 for this project (see CONTRIBUTING.md): same Rare "Indy"/Bond engine family, and its
 port layer solves the same problem classes we are currently hitting. Audited
 against our remaining work items:
@@ -498,7 +498,7 @@ sync/flush) is shared.
 
 ## 10. References
 
-* PD port: https://github.com/fgsfdsfgs/perfect_dark
+* PD port: https://github.com/perfect-dark-pc-port/perfect_dark
 * PD decomp: https://github.com/n64decomp/perfect_dark
 * GE decomp (this repo): https://github.com/n64decomp/007
 * GE docs: https://github.com/kholdfuzion/goldeneye_docs

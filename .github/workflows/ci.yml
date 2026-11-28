@@ -117,6 +117,14 @@ jobs:
             echo "code=false" >> "$GITHUB_OUTPUT"
           fi
 
+      # D1241: docs-only pushes skip `validate`, which is exactly when a broken
+      # markdown table ships. GFM table lint over the tracked docs (empty
+      # delimiter cells, arity mismatch, unbalanced code fences in table rows).
+      - name: Check markdown table structure
+        run: python3 tools_pc/check_md_tables.py
+      - name: Check docs media sizing and page weight
+        run: python3 tools_pc/check_docs_media.py
+
   validate:
     needs: changes
     if: needs.changes.outputs.code == 'true'

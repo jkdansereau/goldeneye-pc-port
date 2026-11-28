@@ -303,6 +303,12 @@
     height: auto;                 /* no squashed stills when a width= is set */
   }
 
+  /* ---- footage clips (home page): one centred column, never upscaled ---- */
+  /* The hero GIF is 480x301 natively; the old 38rem column stretched it to
+     608 px and the front-page footage looked soft (D1241 media pass). */
+  .doc-content p.clip { max-width: 38rem; margin: 1rem auto; text-align: center; }
+  .doc-content p.clip img { width: 100%; max-width: 480px; display: block; margin: 0 auto; }
+
   /* ---- console-viewer carousel (home page media) --------------------- */
   .viewer {
     max-width: 38rem; margin: 1rem auto;

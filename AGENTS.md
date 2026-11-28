@@ -163,6 +163,13 @@ claim success while the exe was not rebuilt.
 1. **Undefined symbols.** Every symbol referenced by the compiled set (see `CMakeLists.txt`: `SRC_GAME`, `SRC_ENGINE`, `SRC_LIBAUDIO`, `SRC_LIBULTRARE_AUDIO`, `SRC_LIBULTRARE_DATA`, `SRC_GU`, `SRC_PORT*`) must be defined exactly once in the compiled set or in `port/`. Symbols that live in EXCLUDED files (`libultra/io/*`, `libultrare/io/*` except `vitbl.c`, `libultra/os/*`, `libultrare/os/*`, `sched.c`, `rmon.c`, `vi.c`, `src/*.s`) must be provided by `port/src/libultra.c`, `n64stubs.c`, `random.c`, or `ucode.c`.
 2. **Duplicates.** No symbol defined twice across the compiled set (watch `sp_*` stacks, `rmon*`, `os*` shims, segment markers).
 3. **Syntax.** Every touched file must parse; `./build-pc.sh` is the final word.
+4. **Docs render.** After any change to a tracked `.md`, run
+   `python tools_pc/check_md_tables.py` and `python tools_pc/check_docs_media.py`
+   (D1241/D1242). A markdown doc is verified by its *rendered* structure, not by
+   reading the file: an empty table-delimiter cell makes a whole table disappear
+   from the published page, a raw `|` inside a code span silently drops the tail
+   of that cell, and an `width=` above an image's native pixel size renders it
+   upscaled. Published pages stay under 12 MB of GIF footage each.
 
 Run `/linkcheck` for this sweep. Record new findings in `docs/dev/findings.md` §F/§H style (next `Dxx` label after the last used) and add the label to the §F index.
 

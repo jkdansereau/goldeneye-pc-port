@@ -45,12 +45,8 @@ unaffected. Both mods are community projects distributed by their authors; the p
 includes none of their content.
 
 <p align="center">
-  <img src="img/shots/mod-goldfinger64-1.jpg" width="400" alt="A Goldfinger 64 interior level">
-  <img src="img/shots/mod-goldfinger64-2.jpg" width="400" alt="A Goldfinger 64 level with one of its own characters">
-</p>
-<p align="center">
-  <img src="img/shots/mod-tnd64-1.jpg" width="400" alt="A Tomorrow Never Dies 64 snow level">
-  <img src="img/shots/mod-tnd64-2.jpg" width="400" alt="A Tomorrow Never Dies 64 hotel level">
+  <img src="img/shots/mod-dropin.gif" width="560" alt="Dragging the Goldfinger 64 patch onto the game window, selecting it under F10, and playing its first level after a restart"><br>
+  <em>Drag-and-drop import: the patch is dropped on the window, selected under F10, and played after a restart.</em>
 </p>
 
 Import rules:
@@ -109,7 +105,8 @@ port's texture numbers, but not the pack itself.
    `mods/gehd/textures/`.
 3. Set `Video.TexturePack = gehd` in `ge007.ini`.
 
-Some palette-based textures are not matched yet.
+Some palette-based textures are not matched yet. Coverage is highest in the
+early missions (Dam, Facility, Runway, Surface).
 
 ## Gameplay-config mods
 
@@ -153,8 +150,8 @@ is [`tools_pc/mods-template/`](https://github.com/jkdansereau/goldeneye-pc-port/
 
 ## The Xbox 360 HD layer
 
-If you own the GoldenEye 007 Xbox 360 release, the port can read its HD level
-and object data from your copy. This is experimental, off by default, and set
+With your own dump of the GoldenEye 007 Xbox 360 version, the port can read
+its HD level and object data. This is experimental, off by default, and set
 only in `ge007.ini`:
 
 ```ini
@@ -164,10 +161,6 @@ XblaChars = 0   ; HD characters (needs XblaHd)
 XblaGuns = 1    ; HD first-person guns (needs XblaHd)
 XblaDump =      ; your dump folder; empty = added-content/ next to the game
 ```
-
-<p align="center">
-  <img src="img/shots/xbla-dam-toggle.gif" width="560" alt="Dam switching between the original textures and the Xbox 360 HD layer">
-</p>
 
 This is separate from texture packs, and expect it to change between versions.
 No Xbox 360 content is included.
