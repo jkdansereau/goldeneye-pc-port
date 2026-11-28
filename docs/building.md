@@ -40,7 +40,7 @@ for accepted versions and hashes.
 >
 > A download's minimum macOS version is the highest `minos` among the
 > libraries it bundles; `package-macos.sh` measures it and writes it into the
-> download's README. CI builds on macOS 14, so releases say "macOS 14 or
+> download's README. CI builds on macOS 15, so releases say "macOS 15 or
 > newer". A local build on a newer macOS reports that version instead.
 
 | Need | Windows (MSYS2 MINGW64) | Debian/Ubuntu | macOS (Homebrew) |

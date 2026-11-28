@@ -64,7 +64,7 @@ Runtime libraries bundled in the downloads (not in this repository) keep
 their own licenses; each license text ships in the download's licenses/ folder:
 
   * SDL2 (all platforms) and SDL3 (macOS, loaded by sdl2-compat) - zlib license.
-  * zlib - zlib license. Bundled on Windows (zlib1.dll); on Linux and macOS the
+  * zlib - zlib license. Bundled on Windows (zlib1.dll, or libz-1.dll from newer MSYS2); on Linux and macOS the
     system copy is used and nothing zlib-related is shipped in the archive.
   * Windows: the MinGW-w64 runtime (libwinpthread, libgcc, libstdc++).
   * macOS: the GCC runtime (libgcc_s, libstdc++) - GPL-3.0 with the GCC

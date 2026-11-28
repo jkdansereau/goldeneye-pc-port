@@ -59,7 +59,7 @@ to the original behavior.
 |---|---|
 | **Windows** | Windows 10 or 11, 64-bit. Nothing to install. |
 | **Linux / Steam Deck** | x86-64 with glibc 2.29 or newer (Ubuntu 20.04+, Debian 11+, Fedora 30+, SteamOS). SDL2 is bundled. |
-| **macOS** (experimental) | Apple Silicon (M1 or later), macOS 14 or newer. |
+| **macOS** (experimental) | Apple Silicon (M1 or later), macOS 15 or newer. |
 | **Graphics** | OpenGL 3.0: Intel HD 3000 (2011) or better. |
 | **ROM** | GoldenEye 007 in `.z64` form. The US version is supported; PAL and Japanese work but are experimental. |
 

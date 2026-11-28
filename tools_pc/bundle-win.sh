@@ -130,6 +130,7 @@ fi
 DLLS=(
   SDL2.dll
   zlib1.dll
+  libz-1.dll   # newer MSYS2 zlib names its DLL libz-1.dll; whichever exists ships
   libwinpthread-1.dll
   libstdc++-6.dll
   libgcc_s_seh-1.dll
@@ -154,6 +155,13 @@ for d in "${DLLS[@]}"; do
     # MINGW_PREFIX pointing at the MSYS2 prefix.
   fi
 done
+
+# sdl2-compat (MSYS2's SDL2 package since late 2026) loads SDL3.dll at run time,
+# which no import table shows: without it the game blocks at startup.
+if grep -aq sdl2-compat "$OUT/SDL2.dll" 2>/dev/null && [ ! -f "$OUT/SDL3.dll" ]; then
+  echo "error: SDL2.dll is sdl2-compat but SDL3.dll is not bundled (pin the real SDL2 package; see ci.yml)" >&2
+  exit 1
+fi
 
 # --- verify the import closure ------------------------------------------
 # Ground truth is the engine's PE import table, not ldd's path resolution: an

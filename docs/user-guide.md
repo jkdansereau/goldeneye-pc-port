@@ -302,7 +302,7 @@ To check which file you have, compute its SHA-1: on Windows,
 ## macOS (Apple Silicon, experimental)
 
 **Download:** `goldeneye-pc-port-<version>-macos-arm64.tar.gz` from the release
-page, for Apple Silicon (M1 or later), macOS 14 or newer. It bundles SDL2 and the
+page, for Apple Silicon (M1 or later), macOS 15 or newer. It bundles SDL2 and the
 C++ runtime, so Homebrew is not needed, and it carries all three region builds
 (`ge007.aarch64`, `ge007.pal.aarch64`, `ge007.jpn.aarch64`). The build is experimental and **not
 signed with an Apple Developer ID or notarized**, so Gatekeeper blocks it when

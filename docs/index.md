@@ -97,7 +97,7 @@ lists what comes next.
 |---|---|---|
 | **Windows** (x86-64) | [win64.zip](https://github.com/jkdansereau/goldeneye-pc-port/releases/latest) | Windows 10/11. Runtime libraries included. |
 | **Linux** (x86-64) / **Steam Deck** | [linux tarball](https://github.com/jkdansereau/goldeneye-pc-port/releases/latest) | glibc 2.29+. SDL2 included. |
-| **macOS** (Apple Silicon, experimental) | [macos-arm64 tarball](https://github.com/jkdansereau/goldeneye-pc-port/releases/latest) | macOS 14+. Not notarized; see the [macOS setup](https://github.com/jkdansereau/goldeneye-pc-port/blob/main/docs/user-guide.md#macos-apple-silicon-experimental). |
+| **macOS** (Apple Silicon, experimental) | [macos-arm64 tarball](https://github.com/jkdansereau/goldeneye-pc-port/releases/latest) | macOS 15+. Not notarized; see the [macOS setup](https://github.com/jkdansereau/goldeneye-pc-port/blob/main/docs/user-guide.md#macos-apple-silicon-experimental). |
 
 Every download contains the US, PAL and Japanese builds and the asset
 conversion tool. **No ROM or game assets are included.** Place your own

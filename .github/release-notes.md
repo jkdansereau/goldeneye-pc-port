@@ -32,7 +32,7 @@ This release includes everything from v0.6.0, which was built and tested but nev
 |---|---|
 | `goldeneye-pc-port-<version>-win64.zip` | Windows 10/11, 64-bit |
 | `goldeneye-pc-port-<version>-linux-x86_64.tar.gz` | Linux x86-64 (glibc 2.29+), including Steam Deck |
-| `goldeneye-pc-port-<version>-macos-arm64.tar.gz` | macOS 14+ on Apple Silicon (experimental) |
+| `goldeneye-pc-port-<version>-macos-arm64.tar.gz` | macOS 15+ on Apple Silicon (experimental) |
 
 Each package contains the US, PAL and Japanese builds, runtime libraries, a README, license texts and the asset conversion tool. **No ROM or game assets are included.** All files are built by CI from this tag with a build-provenance attestation (see [Verifying the download](#verifying-the-download)).
 
