@@ -4711,8 +4711,9 @@ void modelRenderNodeDl(ModelRenderData *renderdata, Model *model, ModelNode *nod
                  * matrices, collision and animation stay the model's own. */
                 {
                     /* D944: an HD character body (port/src/xblachr.c) first */
-                    extern void *xblaChrNodeGdl(const void *model, const void *node, const void *orig, const void *base);
-                    Gfx *hd = (Gfx *)xblaChrNodeGdl(model, node, rwdata->DisplayListCollisions.gdl, rodata->DisplayListCollisions.BaseAddr);
+                    Gfx *hd = (Gfx *)xblaChrNodeGdl(model, node, rwdata->DisplayListCollisions.gdl,
+                        rodata->DisplayListCollisions.BaseAddr, &renderdata->gdl,
+                        renderdata->PropType == PROP_TYPE_EXPLOSION+1);
                     if (!hd)
                         hd = (Gfx *)xblapropsNodeGdl(model->obj, node, rwdata->DisplayListCollisions.gdl, rodata->DisplayListCollisions.BaseAddr);
                     gSPDisplayList(renderdata->gdl++, hd ? hd : rwdata->DisplayListCollisions.gdl);

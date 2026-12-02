@@ -55,6 +55,9 @@
 extern void mainproc(void *args);
 extern OSThread mainThread; /* src/init.c:75 */
 
+/* Boot-only decision consumed by the title stage; keep a CLI override out of the saved settings. */
+s32 portSkipIntro;
+
 /* name:number pairs for the 21 solo levels (matches tools_pc/level_sweep.sh
  * and playtest.sh --list). boss.c decodes -level_XX as d0*10 + d1 - 0x210. */
 static const struct { const char *name; const char *num; } kSoloLevels[] = {
@@ -83,11 +86,15 @@ static void portPrintHelp(const char *argv0)
     printf("\nusage: %s [options] [-level_XX]\n\n"
            "  --help            this message\n"
            "  --version         build id only\n"
+           "  --print-config-defaults  print the default INI without starting the game\n"
+           "  --skip-intro      skip the opening and start at agent file selection\n"
            "  -fresh            wipe playtest data + config before starting\n"
            "                    (removes ge007.eep save and ge007.ini; the\n"
            "                    ini is re-written with defaults on exit)\n"
            "  -level_XX         boot straight into a solo level (per-level\n"
            "                    memory pools are auto-injected)\n"
+           "  --hd-textures     use the gehd texture pack for this launch\n"
+           "  --original-textures  use original textures for this launch\n"
            "  --mod <name>      play a prepared drop-in mod from\n"
            "                    data/mods/<name>/ (tools_pc/modprepare.py;\n"
            "                    no flag = the F10 Game > Mod choice)\n\n"
@@ -203,6 +210,7 @@ int main(int argc, char **argv)
     sysSetArgs(argc, argv);
 
     if (sysArgCheck("--version")) { portPrintVersion(); return 0; }
+    if (sysArgCheck("--print-config-defaults")) { configPrintDefaults(); return 0; }
     if (sysArgCheck("--help") || sysArgCheck("-h")) {
         portPrintHelp(argv[0]);
         return 0;
@@ -248,6 +256,9 @@ int main(int argc, char **argv)
      * keys are untouched), so a first launch from Desktop Mode no longer
      * skips it for good. */
     configLoad();
+    double skipIntro = 0;
+    configGetValue("Game.SkipIntro", &skipIntro);
+    portSkipIntro = skipIntro != 0 || sysArgCheck("--skip-intro");
     videoApplySteamDeckPreset();
     updateCheckStart();   /* opt-in (Game.CheckUpdates, default off); no-op otherwise */
     xblaInit();           /* XBLA HD textures: added-content/ -> mods/xbla/textures (only if Video.TexturePack=xbla) */

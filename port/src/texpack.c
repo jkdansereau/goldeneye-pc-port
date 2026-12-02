@@ -19,6 +19,7 @@
 #include <string.h>
 #include <pthread.h>
 #include <dirent.h>
+#include <SDL_cpuinfo.h>
 
 #include "portaddr.h"
 #include "system.h"
@@ -205,6 +206,9 @@ static int                  g_nfiles;
 static int                  g_noverrides;   /* count of stage >= 0 entries */
 
 static size_t               g_cache_bytes;
+static size_t               g_cache_limit = TEXPACK_CACHE_BYTES;
+static char                 g_level_list[640];
+static int                  g_preloaded_stage = -1;
 static uint64_t             g_use_clock;
 static int                  g_maxdim;       /* D630 decode-side cap; 0 = off */
 
@@ -320,8 +324,9 @@ static uint8_t *texpackHalve(uint8_t *src, int w, int h, int *ow, int *oh)
     return dst;
 }
 
-/* Caller holds g_lock. Decodes f into its record (f->px) and returns it. */
-static const uint8_t *texpackDecodeLocked(struct texpack_file *f)
+/* Called before threads start, or with g_lock held. A non-NULL limitHit
+ * requests preloading without evicting any previously decoded images. */
+static const uint8_t *texpackDecodeLocked(struct texpack_file *f, int *limitHit)
 {
     s32 w, h;
     int sw, sh;
@@ -363,7 +368,13 @@ static const uint8_t *texpackDecodeLocked(struct texpack_file *f)
     /* Make room, least-recently-used first. A single image over the whole
      * budget is still kept (alone) rather than refused. */
     bytes = (size_t)w * (size_t)h * 4;
-    while (g_cache_bytes + bytes > TEXPACK_CACHE_BYTES && texpackCacheEvictOne(f))
+    if (limitHit && bytes > g_cache_limit - g_cache_bytes) {
+        *limitHit = 1;
+        free(px);
+        return NULL;
+    }
+    while ((g_cache_bytes > g_cache_limit || bytes > g_cache_limit - g_cache_bytes)
+           && texpackCacheEvictOne(f))
         ;
 
     f->px = px;
@@ -372,6 +383,8 @@ static const uint8_t *texpackDecodeLocked(struct texpack_file *f)
     f->bytes = bytes;
     f->used = ++g_use_clock;
     g_cache_bytes += bytes;
+    if (limitHit)
+        return px;
 
     /* A5 (D625): stall counters + a flushed summary line (force-killed
      * measurement runs must not lose it to stdio buffering, D622 class).
@@ -395,6 +408,53 @@ static const uint8_t *texpackDecodeLocked(struct texpack_file *f)
     return px;
 }
 
+static int texpackStageWants(const struct texpack_file *f, int stage, const uint8_t *wanted, int fonts)
+{
+    if (f->stage == TEXPACK_STAGE_FP)
+        return fonts && strstr(f->path, "/fp/UI/Letters/") != NULL;
+    return f->stage == stage || (f->stage == -1 && wanted[f->texnum] &&
+                                 texpackFindFile(stage, f->texnum) < 0);
+}
+
+/* Run at a render-frame boundary, before any pixels are borrowed for upload. */
+static void texpackPreloadStage(int stage)
+{
+    uint8_t wanted[TEXPACK_MAX_TEXNUM] = {0};
+    FILE *list = fopen(g_level_list, "rb");
+    char line[128];
+    int fonts = 0;
+    if (list) {
+        while (fgets(line, sizeof(line), list)) {
+            int st, tn;
+            if (strncmp(line, "shared-fonts", 12) == 0 && strchr("\r\n", line[12]))
+                fonts = 1;
+            if (sscanf(line, "%d %d", &st, &tn) == 2 && (st == stage || st == -1) &&
+                tn >= 0 && tn < TEXPACK_MAX_TEXNUM)
+                wanted[tn] = 1;
+        }
+        fclose(list);
+    }
+
+    int count = 0, limitHit = 0;
+    for (int i = 0; i < g_nfiles; i++) {
+        struct texpack_file *f = &g_files[i];
+        if (!f->px || texpackStageWants(f, stage, wanted, fonts))
+            continue;
+        free(f->px);
+        f->px = NULL;
+        g_cache_bytes -= f->bytes;
+        f->bytes = 0;
+    }
+    for (int i = 0; i < g_nfiles && !limitHit; i++) {
+        struct texpack_file *f = &g_files[i];
+        if (!texpackStageWants(f, stage, wanted, fonts))
+            continue;
+        if (f->px || texpackDecodeLocked(f, &limitHit)) count++;
+    }
+    sysLogPrintf(LOG_INFO, "texpack: stage %d ready: %d textures, %.0f MiB resident",
+                 stage, count, (double)g_cache_bytes / (1024 * 1024));
+}
+
 /* A5 (D625): frame boundary hook, called once per rendered frame from
  * gfx_start_frame (gfx_pc.cpp) so the worst-frame stall is attributable.
  * Render thread only; the counters are render-thread-owned. Inert (and
@@ -403,6 +463,13 @@ void texpackFrameStart(void)
 {
     if (!g_enabled)
         return;
+    if (g_level_list[0]) {
+        int stage = lvlGetCurrentStageToLoad();
+        if (stage >= 0 && stage != g_preloaded_stage) {
+            texpackPreloadStage(stage);
+            g_preloaded_stage = stage;
+        }
+    }
     if (g_stat_frame_ms > g_stat_worst_frame_ms)
         g_stat_worst_frame_ms = g_stat_frame_ms;
     g_stat_frame_ms = 0.0;
@@ -456,11 +523,11 @@ static int texpackResolve(int texnum)
  * them unchanged. Independent of pack selection. The pixels stay owned by
  * the caller and must outlive their use. */
 #define TEXPACK_HOST_MAX 4096
-struct texpack_host { const uint8_t *px; int w, h, opaque; };
+struct texpack_host { const uint8_t *px; int w, h, opaque, native_uv; };
 static struct texpack_host g_host[TEXPACK_HOST_MAX];
 static int g_nhost;
 
-int texpackHostAdd(const uint8_t *rgba, int w, int h)
+int texpackHostAdd(const uint8_t *rgba, int w, int h, int native_uv)
 {
     int n, opaque = 1;
     size_t k;
@@ -476,6 +543,7 @@ int texpackHostAdd(const uint8_t *rgba, int w, int h)
         g_host[n].w = w;
         g_host[n].h = h;
         g_host[n].opaque = opaque;
+        g_host[n].native_uv = native_uv;
     }
     pthread_mutex_unlock(&g_lock);
     return n < 0 ? -1 : TEXPACK_HOST_BASE + n;
@@ -492,6 +560,12 @@ static const struct texpack_host *texpackHost(int texnum)
 {
     const int n = texnum - TEXPACK_HOST_BASE;
     return (n >= 0 && n < g_nhost && g_host[n].px) ? &g_host[n] : NULL;
+}
+
+int texpackHostUsesNativeUv(int texnum)
+{
+    const struct texpack_host *host = texpackHost(texnum);
+    return host && host->native_uv;
 }
 
 int texpackLookup(int texnum, uint32_t *outSrcTag)
@@ -521,7 +595,7 @@ static const uint8_t *texpackFetch(int fi, int *outWidth, int *outHeight,
         f->used = ++g_use_clock;
         px = f->px;
     } else {
-        px = texpackDecodeLocked(f);
+        px = texpackDecodeLocked(f, NULL);
     }
     if (px) {
         *outWidth = f->w;
@@ -982,4 +1056,39 @@ void texpackInit(const char *packName)
     sysLogPrintf(LOG_INFO, "texpack: pack '%s' selected (%d replacement%s under %s, %d per-level override%s, %d fingerprint key%s, decode cap %d)",
                  packName, n - g_nfp, n - g_nfp == 1 ? "" : "s", dirpath, g_noverrides, g_noverrides == 1 ? "" : "s",
                  g_nfp, g_nfp == 1 ? "" : "s", g_maxdim);
+
+    char marker[640];
+    snprintf(marker, sizeof(marker), "%s/preload-levels.txt", dirpath);
+    FILE *request = fopen(marker, "rb");
+    if (request) {
+        snprintf(g_level_list, sizeof(g_level_list), "%s", marker);
+    } else {
+        snprintf(marker, sizeof(marker), "%s/preload.txt", dirpath);
+        request = fopen(marker, "rb");
+    }
+    if (request) {
+        fclose(request);
+        /* Opt-in per pack. Never evict earlier preloads to fit later ones.
+         * Keep the original cache policy when no marker is present. */
+        int mib = SDL_GetSystemRAM() / 8;
+        const int max_mib = sizeof(size_t) > 4 ? 4096 : 512;
+        if (mib > max_mib) mib = max_mib;
+        if (mib <= 0) {
+            g_level_list[0] = '\0';
+            return;
+        }
+        const size_t budget = (size_t)mib * 1024 * 1024;
+        g_cache_limit = budget;
+        if (g_level_list[0]) return;
+        const uint64_t start = sysGetMicroseconds();
+        int count = 0, limitHit = 0;
+        for (int i = 0; i < n && !limitHit; i++)
+            if (texpackDecodeLocked(&g_files[i], &limitHit))
+                count++;
+        if (g_cache_limit < TEXPACK_CACHE_BYTES)
+            g_cache_limit = TEXPACK_CACHE_BYTES;
+        sysLogPrintf(LOG_INFO, "texpack: preloaded %d/%d files (%.0f MiB) in %.1f s; remaining files load on demand",
+                     count, n, (double)g_cache_bytes / (1024 * 1024),
+                     (double)(sysGetMicroseconds() - start) / 1000000.0);
+    }
 }

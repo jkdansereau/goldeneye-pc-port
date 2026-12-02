@@ -65,6 +65,9 @@
  * what is there (glBlendFunc SRC_ALPHA, ONE). The XBLA reflection pass (a gas tank's sky and landscape, over its lit
  * picture) is drawn this way. */
 #define G_ADDITIVE_EXT             0x00000400
+/* XBLA character atlases: signed normalized UVs in 1/16384 units, without
+ * the N64 texture scale or half-texel correction of the 32x32 stand-in. */
+#define G_XBLA_ATLAS_UV_EXT        0x00000800
 #define G_TF_BLUR_EXT              (1 << G_MDSFT_TEXTFILT)
 
 /* Big-endian read helpers (pd_port/src/include/platform.h). The host is

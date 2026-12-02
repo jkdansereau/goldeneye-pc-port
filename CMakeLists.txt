@@ -476,8 +476,10 @@ elseif(APPLE)
   if(TARGET_ARCH MATCHES "^aarch64$")
     message(STATUS "arm64 macOS: keeping the default 4 GiB __PAGEZERO (arena is at PORT_ADDR_BASE)")
   else()
+    # Keep compiled display lists outside both the N64 segment range and
+    # the fixed ROM mapping, as on Linux. Keep __PAGEZERO below the ROM.
     set(CMAKE_EXE_LINKER_FLAGS
-      "${CMAKE_EXE_LINKER_FLAGS} -Wl,-pagezero_size,0x10000")
+      "${CMAKE_EXE_LINKER_FLAGS} -Wl,-pagezero_size,0x10000,-segaddr,__TEXT,0x20000000,-no_pie")
   endif()
 endif()
 
@@ -645,10 +647,9 @@ endif()
 # Apple: the two absolute-symbol files are converted to Mach-O spelling
 # (scripts/gen_macho_syms.py: .global -> .globl with a leading underscore,
 # ELF-style directives dropped). dram_syms.S is C-preprocessed first: it
-# pulls the arena bases from portaddr.h (PORT_ADDR_BASE + offset; the header
-# self-detects the 16 TiB arm64 base from its own __ASSEMBLER__ branch, no
-# -D needed), and the Mach-O assembler does not run the C preprocessor on
-# .s input. Only the high-arena test flavour passes a -D override.
+# pulls the arena bases from portaddr.h. Pass the configured target base
+# explicitly: a standalone host compiler invocation does not inherit the
+# target architecture when cross-compiling from Intel for Apple Silicon.
 if(APPLE)
   find_package(Python3 REQUIRED COMPONENTS Interpreter)
   # The generated .s files land in a build-dir subdir; CMake creates dirs for
@@ -678,6 +679,7 @@ if(APPLE)
   add_custom_command(
     OUTPUT "${SRC_DRAM_SYMS_EXPANDED}"
     COMMAND "${CMAKE_C_COMPILER}" "-E"
+            "-DPORT_ADDR_BASE=${PORT_ADDR_BASE}"
             "-I${CMAKE_SOURCE_DIR}/port/include"
             ${_dram_syms_pp_def}
             "${SRC_DRAM_SYMS_INPUT}"
@@ -891,6 +893,11 @@ set(BIN_NAME "ge007${BIN_REGION}.${TARGET_ARCH}")
 # D905: lv.c calls skyRender(); route that one call through port/src/xblabackdrop.c
 # (which calls the real skyRender, then draws an XBLA level backdrop if one is installed)
 set_source_files_properties("${CMAKE_SOURCE_DIR}/src/game/lv.c" PROPERTIES COMPILE_DEFINITIONS "skyRender=portSkyRenderHook")
+if(APPLE AND TARGET_ARCH STREQUAL "aarch64" AND CMAKE_C_COMPILER_ID MATCHES "Clang")
+  # D1247: Clang folds the pistol casing's uninitialized frac * 0 to NaN.
+  set_property(SOURCE "${CMAKE_SOURCE_DIR}/src/game/gunfire.c" APPEND PROPERTY
+    COMPILE_OPTIONS -ftrivial-auto-var-init=zero)
+endif()
 
 add_executable(ge007 ${SRC})
 target_link_libraries(ge007 ${LIBS})

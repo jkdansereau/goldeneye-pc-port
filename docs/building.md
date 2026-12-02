@@ -5,6 +5,8 @@ description: Full build and asset-extraction guide for the GoldenEye 007 PC port
 
 ## Building the PC port
 
+Building a Mac Finder app? Skip to the [macOS app TL;DR](#macos-app-tldr).
+
 Stages:
 
 1. **Extract assets from your ROM** (§2): a one-time step using the
@@ -299,6 +301,84 @@ deterministic function of the ROM. Re-run after any change to `d43_emit.py` /
 
 The ROM in `data/` (from step 4) and the sidecars are both required at
 runtime. `ge007.ini` is written under `data/` on first launch.
+
+### macOS app TL;DR
+
+Run these commands from the repository root in a native Terminal on the
+target Mac. The builder makes an Intel app on Intel or an Apple Silicon app
+on Apple Silicon; it does not make a universal app. Install the
+[macOS build dependencies](#1-dependencies) first.
+
+1. **N64 ROM:** Place your own US `.z64` ROM at `data/ge007.ntsc-final.z64`.
+   Generate the two required asset folders next to it:
+
+   ```sh
+   python3 tools_pc/d43_emit.py ntsc-final
+   python3 tools_pc/d69_emit.py ntsc-final
+   python3 tools_pc/d88_emit.py ntsc-final --regen
+   ```
+
+2. **HD textures (required by the app builder):** Put the converted numbered
+   PNGs in `build-pc/mods/gehd/textures/`. To convert the unpacked community
+   pack yourself, point `--packroot` at the folder containing `UI/`. The
+   converter requires Pillow:
+
+   ```sh
+   python3 -m venv build-pc/.venv-gehd
+   build-pc/.venv-gehd/bin/python -m pip install Pillow
+   build-pc/.venv-gehd/bin/python tools_pc/texpack/gehd_build.py --game build-pc --packroot "/path/to/HD pack"
+   ```
+
+3. **Xbox 360 (XBLA) dump (optional):** Keep your extracted dump anywhere.
+   Pass the folder containing `files/new/` and `files/original/`, not the
+   Xbox package itself.
+4. **Compile and open:** The script compiles, packages, and signs the app.
+   Remove `--xbla-dump "/path/to/XBLA dump"` to build without XBLA assets.
+
+   ```sh
+   python3 scripts/build-macos-app.py --data-dir data --xbla-dump "/path/to/XBLA dump"
+   open "build-pc/GoldenEye 007.app"
+   ```
+
+### Personal macOS app settings
+
+Leave `Mod.XblaDump` blank to use the bundled copy after moving the app; a
+valid external dump path takes precedence. New configurations enable HD
+characters and levels when the dump is bundled. Existing settings and saves
+are kept.
+
+The Finder launcher opens at the main menu by default. To bypass the opening
+logos and choose a saved agent, set **Start at** to **Agent selection (skip
+opening)**. This sets the game's `Game.SkipIntro` option. **Textures** reads
+`Video.TexturePack`; a new personal configuration starts with the bundled
+HD pack. Applying the **Original N64** preset switches to original textures.
+Presets apply once, so they do not overwrite later edits on every launch.
+
+Choose **All settings...** to search the region's `ge007.ini` by section
+or option name. Double-click a value, edit it and choose **Apply**, then
+**Play** to save. Cancelling the launcher discards pending edits. Search
+`xbla` for the experimental Xbox 360 options: character replacements
+require `Mod.XblaHd = 1`, `Mod.XblaChars = 1` and a compatible personal
+dump (see [Modding](modding.md#the-xbox-360-hd-layer)).
+
+**Other arguments** accepts one command-line argument per line, including paths
+with spaces; do not add shell quotes. **Game help** displays the bundled
+engine's options and version. Launch-only mission, difficulty and arguments
+are remembered in the INI's `[Launcher]` section. Erasing progress requires
+confirmation and is never remembered.
+Passing explicit arguments (for example, `open "build-pc/GoldenEye 007.app"
+--args -level_09`) skips the panel without changing its saved choices.
+
+The app can be moved to Applications and opened from Finder without the
+checkout. It contains the supplied game assets and is **for personal use
+only; do not redistribute it**. The regular build and release packages are
+unchanged. For a different asset location or ROM region, see
+`python3 scripts/build-macos-app.py --help`.
+
+The app keeps settings and saves outside the bundle, under
+`~/Library/Application Support/GoldenEye 007/<region>/data/`. To continue a
+command-line save, quit the game and copy `ge007.eep` from the original
+`data/` folder to that location. Rebuilding the app does not replace saves.
 
 ### Useful flags / env
 

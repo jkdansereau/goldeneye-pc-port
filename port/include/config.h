@@ -21,6 +21,7 @@ int  configUnknownKeyCount(void);          /* D472: unknown ini keys in the last
 const char *configUnknownKeyFirst(void);   /* D472: first such dotted key */
 /* Save the current values back to the config file. */
 void configSave(void);
+void configPrintDefaults(void);
 
 /* Register an integer option. min==max disables clamping. */
 void configRegisterInt(const char *key, int *value, int min, int max);

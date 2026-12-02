@@ -736,6 +736,19 @@ D1239,FIXED,Deck judder: a log file write blocked the render thread for up to ~3
 D1240,FIXED,Three gate-harness defects found while gating fix/deck-pacing-spin:,FIXED 2026-11-27 (tooling:
 D1241,?,Nine docs/ROADMAP.md delimiter rows were written with an empty last cell:,Phase 2 replaced the Phase-1 demo loop with the real mainproc() on real OS
 D1242,?,Guide/front-page media pass:,"threads, compiled GE's real src/sched.c, and brought in PD's fast3d software"
+D1243,FIXED,Intel macOS loaded compiled display lists inside the N64 segmented address range.,FIXED: link the Intel image at 0x20000000; Bunker 1 renders with HD textures.
+D1244,FIXED,HD pack PNG decoding stalled gameplay on Intel macOS.,FIXED for packs that fit the opt-in startup preload budget.
+D1245,FIXED,Full-pack preloading decoded other missions' scenery before reaching the menu.,FIXED: optional mission lists warm scenery at stage entry instead.
+D1246,FIXED,Intel-to-ARM macOS cross-build emitted Intel framebuffer and pool addresses.,FIXED in linked binary:
+D1247,FIXED,Apple Clang gave ejected pistol casings a NaN velocity.,FIXED in ARM code generation; on-device visual confirmation pending.
+D1248,FIXED,The XBLA scenery matrix shrank original room-local effects.,FIXED: the fireball reappears in an Intel macOS capture.
+D1249,FIXED,XBLA character atlases sampled outside their UV islands.,FIXED: Bunker II close-ups show the seams gone on Natalya.
+D1250,FIXED,XBLA character bodies and heads ignored the game's fade alpha.,FIXED: restored the gradual fade in Bunker II on Intel macOS.
+D1251,FIXED,XBLA scenery and object pictures also inherited the N64 half-texel offset.,FIXED: imported XBLA images use native sampling alignment.
+D1252,FIXED,XBLA shot collision read precision-scaled room vertices as ordinary positions.,FIXED: solid surfaces register at their rendered position.
+D1253,FIXED,XBLA collar filler covered the nape of Facility scientists and soldiers.,FIXED: the overlapping rear filler is hidden only when an HD head supplies the neck ring.
+D1254,FIXED,Duplicate XBLA body neck skin also crossed the jaw on both Facility characters.,FIXED: suppress overlapping skin without hiding the clothing collar.
+D1255,FIXED,Facility door status screens could sit behind XBLA walls.,FIXED: lift the draw-only quads in front of their walls.
 D607,OPEN,Address model unified into one header:,DONE 2026-10-07 (macos branch; Windows identity gate:
 D608,FIXED,D34 ANIM_DATA_x re-basing guard in assets/animationtable_data.h was __x86_64__-only:,"FIXED 2026-10-07 (macos branch; mechanical guard widening, arm64 link clean)"
 D609,FIXED,macOS arm64 SIGKILL at exec:,"FIXED 2026-10-07 (macos branch; probe-confirmed; arm64 keeps the 4 GiB pagezero, floor 11.0)"

@@ -68,10 +68,13 @@ void texpackMarkVanilla(int texnum);
 
 /* Host images (XBLA HD mesh layer): serve caller-owned RGBA32 (top row
  * first) under a synthetic texnum >= TEXPACK_HOST_BASE; register a stand-in
- * tile's address to it with texpackRegister(). Works with packs off.
+ * tile's address to it with texpackRegister(). Set native_uv for images
+ * sampled using authored XBLA UVs instead of N64 texel coordinates.
+ * Works with packs off.
  * Returns -1 when full. texpackHostReset forgets them all (level change). */
 #define TEXPACK_HOST_BASE 0x10000
-int texpackHostAdd(const uint8_t *rgba, int w, int h);
+int texpackHostAdd(const uint8_t *rgba, int w, int h, int native_uv);
+int texpackHostUsesNativeUv(int texnum);
 void texpackHostReset(void);
 
 /* A5 (D625): frame-boundary hook for first-use stall metering -- called

@@ -31,6 +31,7 @@
 #include "xbla.h"
 #include "game/model.h"
 #include "game/chr.h"
+#include "port/fast3d/gbiex.h"
 
 extern float fabsf(float);
 extern int snprintf(char *, size_t, const char *, ...);
@@ -235,6 +236,32 @@ static int16_t xbcFine(float v)
 {
     v = roundf(v * XBC_UNIT);
     return (int16_t)(v < -32768.0f ? -32768.0f : v > 32767.0f ? 32767.0f : v);
+}
+
+static int16_t xbcAtlasCoord(float uv)
+{
+    return (int16_t)roundf(uv * 16384.0f);
+}
+
+static void xbcAtlasMode(Gfx *cmd, int enabled)
+{
+    cmd->words.w0 = ((uintptr_t)G_EXTRAGEOMETRYMODE_EXT << 24) |
+                    (enabled ? 0x00ffffffu : (0x00ffffffu & ~G_XBLA_ATLAS_UV_EXT));
+    cmd->words.w1 = enabled ? G_XBLA_ATLAS_UV_EXT : 0;
+}
+
+static void xbcCombine(Gfx **gdl, int fading)
+{
+    Gfx *g = *gdl;
+    gDPPipeSync(g++);
+    if (fading) {
+        /* The translucent character pass supplies its opacity in ENVIRONMENT alpha. */
+        gDPSetCombineLERP(g++, TEXEL0, 0, SHADE, 0, TEXEL0, 0, ENVIRONMENT, 0,
+                           0, 0, 0, COMBINED, 0, 0, 0, COMBINED);
+    } else {
+        gDPSetCombineMode(g++, G_CC_MODULATERGBA, G_CC_PASS2);
+    }
+    *gdl = g;
 }
 
 /* the joint each bone's segment runs to; -1 for the ends of the chains */
@@ -626,6 +653,8 @@ struct XbcBody {
     const char *name;
     int logged;
     int fillOn;                /* D1016: the neck's fill is in the list and the N64 neck is blanked */
+    int *neckSkinCmds;
+    int nNeckSkinCmds;
     int ishead;                /* D945: a separate head, rigid */
     int nu;                    /* D948: unique vertices (skinned once a draw) */
     int32_t *bsrc;             /* each batch vertex's unique vertex */
@@ -644,6 +673,24 @@ static int s_nbodies;
 static uint8_t *s_ring;
 static size_t s_ringAt;
 static int s_charsOn = -1;
+
+/* The body and grafted head can be visited in either order. Only suppress
+ * the overlapping skin in this draw's list once the HD head is drawn. */
+static struct {
+    const Model *model;
+    uintptr_t key;
+    const struct XbcBody *body;
+    Gfx *list;
+    int headHasNeckRing;
+} s_neckDraw;
+
+static void xbcHideNeckSkin(void)
+{
+    if (s_neckDraw.list && s_neckDraw.headHasNeckRing) {
+        for (int i = 0; i < s_neckDraw.body->nNeckSkinCmds; i++)
+            gDPNoOp(&s_neckDraw.list[s_neckDraw.body->neckSkinCmds[i]]);
+    }
+}
 
 static int charsWanted(void)
 {
@@ -1079,7 +1126,7 @@ static int buildBody(struct XbcBody *e, const char *filename, Gfx mtxcmd)
     struct XbMesh m;
     float bind[XBC_SK_COUNT][3];
     int havebind[XBC_SK_COUNT], b, k, ntri = 0, keep, *tsk = NULL, sk[64];
-    int bondhead = -1, nseam = 0, npinned = 0, pass, xluOn = 0;
+    int bondhead = -1, overlapTex = -1, nseam = 0, npinned = 0, pass, xluOn = 0;
     int dropPic = 0, dropNeck = 0, dropBone = 0, dropNoDom = 0, nPh = 0, nBlend = 0;   /* D1013 audit */
     float (*seam)[3] = NULL;
     uint32_t t;
@@ -1091,7 +1138,8 @@ static int buildBody(struct XbcBody *e, const char *filename, Gfx mtxcmd)
     struct XbTex texs[64];
     int ntex = 0, alphaOn = 0;
     struct XbcNeck neck;   /* D1016 */
-    int fillOn = 0, nfill = 0, nclamped = 0, nsmooth = 0, npins = 0;
+    enum { NECK_FILL = 1, NECK_SKIN = 2 };
+    int fillOn = 0, nfill = 0, nClash = 0, nclamped = 0, nsmooth = 0, npins = 0;
     uint8_t *tfill = NULL, *vkeep = NULL;
     int *pins = NULL;
 
@@ -1149,6 +1197,10 @@ static int buildBody(struct XbcBody *e, const char *filename, Gfx mtxcmd)
     tsk = (int *)malloc(sizeof(int) * (m.n + 1));
     if (!tsk)
         goto fail;
+    /* These bodies' own neck skin overlaps a grafted HD head. Use the
+     * face picture to distinguish it from the clothing at the collar. */
+    if (!strcmp(dir, "oliveguard") || !strcmp(dir, "techman"))
+        overlapTex = xbcHeadTex(&m, sk, tsk);
     /* D1003, Dab hoodsplit + the neck seam: a Bond body's Brosnan head is cut
      * off this file (its neck triangles on the face picture), so the neck's
      * triangles on any other picture - the parka's hood - stay the body's, and
@@ -1209,9 +1261,15 @@ static int buildBody(struct XbcBody *e, const char *filename, Gfx mtxcmd)
             keep = any;
         }
         tsk[t] = keep ? dom : -1;
-        if (keep && collar && tfill) {
-            tfill[t] = 1;
-            nfill++;
+        if (keep && tfill) {
+            if (collar) {
+                tfill[t] |= NECK_FILL;
+                nfill++;
+            }
+            if (overlapTex == m.tex[t] && total[XBC_SK_NECK] > 0.0f) {
+                tfill[t] |= NECK_SKIN;
+                nClash++;
+            }
         }
         ntri += keep;
     }
@@ -1223,7 +1281,7 @@ static int buildBody(struct XbcBody *e, const char *filename, Gfx mtxcmd)
         int32_t *hval = (int32_t *)malloc(sizeof(int32_t) * hcap);
         float (*uvU)[2] = (float (*)[2])malloc(sizeof(*uvU) * ((size_t)ntri * 3 + 1));
         int32_t (*tu)[3] = (int32_t (*)[3])malloc(sizeof(*tu) * ((size_t)ntri + 1));
-        int32_t *tpic = (int32_t *)malloc(sizeof(int32_t) * ((size_t)ntri + 1));
+        struct { int pic, neckSkin; } *tmat = malloc(sizeof(*tmat) * ((size_t)ntri + 1));
         int nt = 0;
         e->sb = (float (*)[3])malloc(sizeof(*e->sb) * ((size_t)ntri * 3 + 1));
         e->vm = (uint8_t (*)[3])malloc(sizeof(*e->vm) * ((size_t)ntri * 3 + 1));
@@ -1231,14 +1289,14 @@ static int buildBody(struct XbcBody *e, const char *filename, Gfx mtxcmd)
         e->bsrc = (int32_t *)malloc(sizeof(int32_t) * ((size_t)ntri * 3 + 1));
         vkeep = (uint8_t *)calloc((size_t)ntri * 3 + 1, 1);
         pins = (int *)malloc(sizeof(int) * ((size_t)ntri * 3 + 1));
-        if (!hkey || !hval || !uvU || !tu || !tpic || !e->sb || !e->vm || !e->vw || !e->bsrc || !vkeep || !pins) {
-            free(hkey); free(hval); free(uvU); free(tu); free(tpic);
+        if (!hkey || !hval || !uvU || !tu || !tmat || !e->sb || !e->vm || !e->vw || !e->bsrc || !vkeep || !pins) {
+            free(hkey); free(hval); free(uvU); free(tu); free(tmat);
             goto fail;
         }
         memset(hval, 0xff, sizeof(int32_t) * hcap);
         e->nu = 0;
         if ((uint32_t)ntri * 3 >= hcap / 2) {
-            free(hkey); free(hval); free(uvU); free(tu); free(tpic);
+            free(hkey); free(hval); free(uvU); free(tu); free(tmat);
             goto fail;
         }
         for (t = 0; t < m.n; t++) {
@@ -1268,7 +1326,7 @@ static int buildBody(struct XbcBody *e, const char *filename, Gfx mtxcmd)
                      * direction, a little under it so the edge tucks under a jaw resting on it) is brought down to it
                      * rather than its triangle dropped, which opened a hole in the throat, and drawn in to the N64
                      * neck's width there, or a neck wider than the head's flares round its jaw. */
-                    if (tfill && tfill[t] && neck.ok && havebind[XBC_SK_NECK]) {
+                    if (tfill && (tfill[t] & NECK_FILL) && neck.ok && havebind[XBC_SK_NECK]) {
                         const float bx = bind[XBC_SK_NECK][0] * e->rig.scale, by = bind[XBC_SK_NECK][1] * e->rig.scale,
                                     bz = bind[XBC_SK_NECK][2] * e->rig.scale;
                         if (e->sb[n][2] - bz > 0.0f) {
@@ -1345,7 +1403,8 @@ static int buildBody(struct XbcBody *e, const char *filename, Gfx mtxcmd)
                 if (bondhead >= 0 && tsk[t] == XBC_SK_NECK && m.tex[t] != bondhead)
                     vkeep[hval[h]] = 1;
             }
-            tpic[nt++] = m.tex[t];
+            tmat[nt].pic = m.tex[t];
+            tmat[nt++].neckSkin = tfill && (tfill[t] & NECK_SKIN);
         }
         /* D1016, Dab :10629: the neck/back share, smoothed; then the seam's and the filler's pins again */
         if (!GE_ENVFLAG("GE_XBNOSMOOTH") && e->rig.have[XBC_SK_NECK] && e->rig.have[XBC_SK_BACK]) {
@@ -1366,29 +1425,30 @@ static int buildBody(struct XbcBody *e, const char *filename, Gfx mtxcmd)
             int nb = 0, pic, ncmd = 0, cap = 32 + ntri * 2 + ntex * 12, i2;
             Gfx *g = (Gfx *)malloc(sizeof(Gfx) * (size_t)cap);
             if (!g) {
-                free(hkey); free(hval); free(uvU); free(tu); free(tpic);
+                free(hkey); free(hval); free(uvU); free(tu); free(tmat);
                 goto fail;
             }
+            if (nClash)
+                e->neckSkinCmds = malloc(sizeof(*e->neckSkinCmds) * (size_t)nClash);
             g[ncmd++] = mtxcmd;
             /* the base matrix: the node's own G_MTX with the base's slot */
             g[0].words.w1 = (g[0].words.w1 & ~(uintptr_t)0xffffff) | (uintptr_t)(e->basemtx * 64);
             if (!xbcUnitMtx()) {
-                free(hkey); free(hval); free(uvU); free(tu); free(tpic);
+                free(hkey); free(hval); free(uvU); free(tu); free(tmat);
                 free(g);
                 goto fail;
             }
             gSPMatrix(&g[ncmd++], xbcUnitMtx(), G_MTX_MODELVIEW | G_MTX_MUL | G_MTX_PUSH | G_MTX_FLOATS);   /* D1013 */
-            gDPPipeSync(&g[ncmd++]);
-            gDPSetCombineMode(&g[ncmd++], G_CC_MODULATERGBA, G_CC_PASS2);
             gDPSetTextureLOD(&g[ncmd++], G_TL_TILE);
             gSPTexture(&g[ncmd++], 0xFFFF, 0xFFFF, 0, G_TX_RENDERTILE, G_ON);
+            xbcAtlasMode(&g[ncmd++], 1);
             for (pass = 0; pass < 2; pass++)
             for (pic = 0; pic < ntex; pic++) {
                 int any = 0, i;
                 if ((pcls[pic] == XBLAPIC_BLEND) != pass)   /* D1013: the soft pictures last, blended */
                     continue;
                 for (i = 0; i < nt && !any; i++)
-                    any = tpic[i] == pic;
+                    any = tmat[i].pic == pic;
                 if (!any)
                     continue;
                 if (pass && !xluOn) {
@@ -1419,10 +1479,11 @@ static int buildBody(struct XbcBody *e, const char *filename, Gfx mtxcmd)
                 /* greedy loads: a batch's own vertices (up to 16), then its triangles */
                 i = 0;
                 while (i < nt) {
-                    int slot[16], nslot = 0, start = nb, ttri[64][3], ntt = 0, v;
+                    int slot[16], nslot = 0, start = nb, ntt = 0, v;
+                    struct { int v[3], neckSkin; } ttri[64];
                     for (; i < nt; i++) {
                         int need = 0, at[3];
-                        if (tpic[i] != pic)
+                        if (tmat[i].pic != pic)
                             continue;
                         for (v = 0; v < 3; v++) {
                             int s2;
@@ -1450,9 +1511,9 @@ static int buildBody(struct XbcBody *e, const char *filename, Gfx mtxcmd)
                                 at[v] = nslot++;
                             }
                         }
-                        ttri[ntt][0] = at[0];
-                        ttri[ntt][1] = at[1];
-                        ttri[ntt][2] = at[2];
+                        for (v = 0; v < 3; v++)
+                            ttri[ntt].v[v] = at[v];
+                        ttri[ntt].neckSkin = tmat[i].neckSkin;
                         ntt++;
                     }
                     if (!ntt)
@@ -1461,12 +1522,16 @@ static int buildBody(struct XbcBody *e, const char *filename, Gfx mtxcmd)
                     gSPVertex(&g[ncmd], (uintptr_t)start, nslot, 0);
                     g[ncmd].words.w1 = (uintptr_t)start;
                     ncmd++;
-                    for (i2 = 0; i2 < ntt; i2++)
-                        gSP1Triangle(&g[ncmd++], ttri[i2][0], ttri[i2][1], ttri[i2][2], 0);
+                    for (i2 = 0; i2 < ntt; i2++) {
+                        if (ttri[i2].neckSkin && e->neckSkinCmds)
+                            e->neckSkinCmds[e->nNeckSkinCmds++] = ncmd;
+                        gSP1Triangle(&g[ncmd++], ttri[i2].v[0], ttri[i2].v[1], ttri[i2].v[2], 0);
+                    }
                 }
             }
             if (alphaOn)
                 gDPSetAlphaCompare(&g[ncmd++], G_AC_NONE);
+            xbcAtlasMode(&g[ncmd++], 0);
             gSPPopMatrix(&g[ncmd++], G_MTX_MODELVIEW);   /* D1013 */
             gSPEndDisplayList(&g[ncmd++]);
             e->list = g;
@@ -1475,18 +1540,17 @@ static int buildBody(struct XbcBody *e, const char *filename, Gfx mtxcmd)
             e->tmpl = (Vtx *)calloc((size_t)nb + 1, sizeof(Vtx));
             e->skinned = (float (*)[3])malloc(sizeof(*e->skinned) * ((size_t)e->nu + 1));
             if (!e->tmpl || !e->skinned) {
-                free(hkey); free(hval); free(uvU); free(tu); free(tpic);
+                free(hkey); free(hval); free(uvU); free(tu); free(tmat);
                 goto fail;
             }
             for (i2 = 0; i2 < nb; i2++) {
                 Vtx *o = &e->tmpl[i2];
-                const float su = uvU[e->bsrc[i2]][0] * 1024.0f, sv = uvU[e->bsrc[i2]][1] * 1024.0f;
-                o->v.tc[0] = (int16_t)(su < -32768.0f ? -32768.0f : su > 32767.0f ? 32767.0f : su);
-                o->v.tc[1] = (int16_t)(sv < -32768.0f ? -32768.0f : sv > 32767.0f ? 32767.0f : sv);
+                o->v.tc[0] = xbcAtlasCoord(uvU[e->bsrc[i2]][0]);
+                o->v.tc[1] = xbcAtlasCoord(uvU[e->bsrc[i2]][1]);
                 o->v.cn[0] = o->v.cn[1] = o->v.cn[2] = o->v.cn[3] = 0xff;   /* white: the pictures carry the colour */
             }
         }
-        free(hkey); free(hval); free(uvU); free(tu); free(tpic);
+        free(hkey); free(hval); free(uvU); free(tu); free(tmat);
     }
     {
         int pi;
@@ -1518,6 +1582,8 @@ static int buildBody(struct XbcBody *e, const char *filename, Gfx mtxcmd)
     xbcaffFree(&c);
     return 1;
 fail:
+    free(e->neckSkinCmds);
+    e->neckSkinCmds = NULL;
     free(seam);
     free(tsk);
     free(tfill);
@@ -1816,10 +1882,9 @@ static Gfx *buildHead(const char *filename, Gfx mtxcmd, int *outtris, struct Xbc
     }
     g[ncmd++] = mtxcmd;
     gSPMatrix(&g[ncmd++], xbcUnitMtx(), G_MTX_MODELVIEW | G_MTX_MUL | G_MTX_PUSH | G_MTX_FLOATS);   /* D1013 */
-    gDPPipeSync(&g[ncmd++]);
-    gDPSetCombineMode(&g[ncmd++], G_CC_MODULATERGBA, G_CC_PASS2);
     gDPSetTextureLOD(&g[ncmd++], G_TL_TILE);
     gSPTexture(&g[ncmd++], 0xFFFF, 0xFFFF, 0, G_TX_RENDERTILE, G_ON);
+    xbcAtlasMode(&g[ncmd++], 1);
     for (pass = 0; pass < 2; pass++)
     for (pic = 0; pic < ntex; pic++) {
         int first = n, s;
@@ -1831,7 +1896,6 @@ static Gfx *buildHead(const char *filename, Gfx mtxcmd, int *outtris, struct Xbc
                 continue;
             for (v = 0; v < 3; v++, n++) {
                 Vtx *o = &vtx[n];
-                const float su = (float)(m.uv[t][v][0] / uvs) * 1024.0f, sv = (float)(m.uv[t][v][1] / uvs) * 1024.0f;
                 for (k = 0; k < 3; k++)
                     o->v.ob[k] = xbcFine((m.pos[t][v][k] - neck[k]) * XBC_HEAD_SCALE);
                 {
@@ -1851,8 +1915,8 @@ static Gfx *buildHead(const char *filename, Gfx mtxcmd, int *outtris, struct Xbc
                     nback += wb[n] > 0.0f;
                 }
                 o->v.flag = 0;
-                o->v.tc[0] = (int16_t)(su < -32768.0f ? -32768.0f : su > 32767.0f ? 32767.0f : su);
-                o->v.tc[1] = (int16_t)(sv < -32768.0f ? -32768.0f : sv > 32767.0f ? 32767.0f : sv);
+                o->v.tc[0] = xbcAtlasCoord((float)(m.uv[t][v][0] / uvs));
+                o->v.tc[1] = xbcAtlasCoord((float)(m.uv[t][v][1] / uvs));
                 o->v.cn[0] = o->v.cn[1] = o->v.cn[2] = o->v.cn[3] = 0xff;
             }
         }
@@ -1888,6 +1952,7 @@ static Gfx *buildHead(const char *filename, Gfx mtxcmd, int *outtris, struct Xbc
     }
     if (alphaOn)
         gDPSetAlphaCompare(&g[ncmd++], G_AC_NONE);
+    xbcAtlasMode(&g[ncmd++], 0);
     gSPPopMatrix(&g[ncmd++], G_MTX_MODELVIEW);   /* D1013 */
     gSPEndDisplayList(&g[ncmd++]);
     *outtris = ntri;
@@ -2041,7 +2106,8 @@ static Gfx *drawHeadBack(const struct XbcBody *e, const Model *model)
 /* D945: a grafted head's node - Bean's head (rigid) on the first head node
  * drawn of each draw, nothing on the head's others; NULL (GoldenEye's own
  * head) when the head has no Bean file */
-static void *headNodeGdl(const Model *model, const void *hh, const void *origv, const void *base, Gfx *empty)
+static void *headNodeGdl(const Model *model, const void *hh, const void *origv, const void *base,
+                         Gfx *empty, Gfx **gdl, int fading)
 {
     struct XbcBody *e = NULL;
     static const void *lastHead;
@@ -2082,8 +2148,12 @@ static void *headNodeGdl(const Model *model, const void *hh, const void *origv, 
         Gfx *g = NULL;
         lastHead = model;
         lastHeadKey = key;
-        if (e->hback)
+        if (e->hback) {
             g = drawHeadBack(e, model);
+            s_neckDraw.headHasNeckRing = 1;
+            xbcHideNeckSkin();
+        }
+        xbcCombine(gdl, fading);
         return g ? g : e->headlist;
     }
     return empty;
@@ -2209,7 +2279,8 @@ static void xbcCensus(const Model *model)
         }
 }
 
-void *xblaChrNodeGdl(const void *modelv, const void *nodev, const void *origv, const void *base)
+void *xblaChrNodeGdl(const void *modelv, const void *nodev, const void *origv, const void *base,
+                     Gfx **gdl, int fading)
 {
     const Model *model = (const Model *)modelv;
     const ModelNode *node = (const ModelNode *)nodev;
@@ -2219,11 +2290,17 @@ void *xblaChrNodeGdl(const void *modelv, const void *nodev, const void *origv, c
     const void *key;
     Gfx cmd;
     int i, bi, mtx;
+    const uintptr_t drawKey = ((uintptr_t)g_GfxActiveBufferIndex << 1) ^ (uintptr_t)g_CurrentPlayer;
 
     if (model && model->obj && GE_ENVFLAG("GE_XBCHRCENSUS"))   /* counts in every mode, HD or not */
         xbcCensus(model);
     if (!model || !model->obj || !charsWanted())
         return NULL;
+    if (model != s_neckDraw.model || drawKey != s_neckDraw.key) {
+        memset(&s_neckDraw, 0, sizeof(s_neckDraw));
+        s_neckDraw.model = model;
+        s_neckDraw.key = drawKey;
+    }
     key = xbcCanon(model->obj);
     gSPEndDisplayList(&empty[0]);   /* always the same command; a body the self-test built never passed the build below */
     xbcBuildAllOnce();
@@ -2237,7 +2314,7 @@ void *xblaChrNodeGdl(const void *modelv, const void *nodev, const void *origv, c
                 break;
         if (up)
             return headNodeGdl(model, (const void *)((union ModelRwData *)modelGetNodeRwData((Model *)model, (ModelNode *)up))->HeadPlaceholder.ModelFileHeader,
-                               origv, base, empty);
+                               origv, base, empty, gdl, fading);
     }
     for (i = 0; i < s_nbodies; i++)
         if (s_bodies[i].obj == key) {
@@ -2279,11 +2356,10 @@ void *xblaChrNodeGdl(const void *modelv, const void *nodev, const void *origv, c
     {
         static const void *lastModel;
         static uintptr_t lastKey;
-        const uintptr_t key = ((uintptr_t)g_GfxActiveBufferIndex << 1) ^ (uintptr_t)g_CurrentPlayer;
-        if (model != lastModel || key != lastKey) {
+        if (model != lastModel || drawKey != lastKey) {
             Gfx *g;
             lastModel = model;
-            lastKey = key;
+            lastKey = drawKey;
             if (GE_ENVFLAG("GE_XBCHRRIG")) {
                 /* D944 cost: microseconds a skinned draw takes, every 600 draws */
                 static uint64_t total;
@@ -2300,6 +2376,14 @@ void *xblaChrNodeGdl(const void *modelv, const void *nodev, const void *origv, c
                 }
             } else
                 g = drawBody(e, model);
+            if (g) {
+                if (e->nNeckSkinCmds) {
+                    s_neckDraw.body = e;
+                    s_neckDraw.list = g;
+                    xbcHideNeckSkin();
+                }
+                xbcCombine(gdl, fading);
+            }
             return g ? (void *)g : (void *)origv;
         }
     }

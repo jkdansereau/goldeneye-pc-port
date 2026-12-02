@@ -87,6 +87,9 @@ to the original behavior.
      `./ge007.aarch64`. [More detail](docs/user-guide.md#macos-apple-silicon-experimental).
 4. Press **F10** (controller: **Select**) at any time for the options menu.
 
+**Building a Mac Finder app from source?** See the [macOS app TL;DR](docs/building.md#macos-app-tldr)
+for the ROM, HD texture pack, optional Xbox 360 dump, and build commands.
+
 ## Controls
 
 | Action | Keyboard / mouse | Controller |

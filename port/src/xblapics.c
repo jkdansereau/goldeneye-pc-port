@@ -22,7 +22,7 @@ extern void *xblaArenaAlloc(size_t n);   /* xblaarena.c: >= 4 GiB, GBI-safe */
 
 static int picFrom(const struct XbTex *t, const struct XbTex *src, int32_t paint, int blendedOnly, int flip,
                    int glass, struct XblaPic *out);
-static int standFromPixels(uint8_t *px, int w, int h, struct XblaPic *out);
+static int standFromPixels(uint8_t *px, int w, int h, int native_uv, struct XblaPic *out);
 
 int xblaPicFromTex(const struct XbTex *t, int blendedOnly, int flip, struct XblaPic *out)
 {
@@ -113,16 +113,16 @@ static int picFrom(const struct XbTex *t, const struct XbTex *src, int32_t paint
     out->edgeFirst = (int)(first / (uint32_t)t->w);
     out->edgeLast = (int)(last / (uint32_t)t->w);
 
-    return standFromPixels(px, t->w, t->h, out);
+    return standFromPixels(px, t->w, t->h, 1, out);
 }
 
 /* px (w x h RGBA, owned from here) as a stand-in tile texpack serves it against; out->w, h, cls set by the caller where known */
-static int standFromPixels(uint8_t *px, int w, int h, struct XblaPic *out)
+static int standFromPixels(uint8_t *px, int w, int h, int native_uv, struct XblaPic *out)
 {
     uint16_t *standin;
     int tn, k;
 
-    tn = texpackHostAdd(px, w, h);   /* px is owned by the host table from here */
+    tn = texpackHostAdd(px, w, h, native_uv);   /* px is owned by the host table from here */
     standin = tn >= 0 ? (uint16_t *)xblaArenaAlloc(32 * 32 * 2) : NULL;
     if (!standin) {
         if (tn < 0)
@@ -204,7 +204,8 @@ int xblaPicReflection(const struct XbTex *spot, const struct XbTex *land, struct
                  o[((size_t)247 * XBLA_REFL_CELL + 128) * 4], o[((size_t)247 * XBLA_REFL_CELL + 128) * 4 + 1], o[((size_t)247 * XBLA_REFL_CELL + 128) * 4 + 2]);
     out->w = out->h = XBLA_REFL_CELL;
     out->cls = XBLAPIC_OPAQUE;
-    return standFromPixels(o, XBLA_REFL_CELL, XBLA_REFL_CELL, out);
+    /* This generated image uses the RSP's texture coordinates, not mesh UVs. */
+    return standFromPixels(o, XBLA_REFL_CELL, XBLA_REFL_CELL, 0, out);
 }
 
 int xblaPicLoad(const struct XbCaff *c, int ord, int blendedOnly, int flip, struct XblaPic *out)

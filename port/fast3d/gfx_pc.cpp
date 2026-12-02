@@ -2209,6 +2209,7 @@ static void import_texture(int i, int tile, bool importReplacement) {
             gfx_rapi->upload_texture(tex_upload_buffer, up_w, up_h, true);
             if (rendering_state.textures[i]) {
                 rendering_state.textures[i]->second.sampler_mips = true;
+                rendering_state.textures[i]->second.native_uv = texpackHostUsesNativeUv(texpack_tn);
                 /* the cache-miss path above bound the sampler with the
                  * tex_lod (false) value; re-set it for the mip chain */
                 gfx_rapi->set_sampler_parameters(i, false, 0, 0, true);
@@ -4499,6 +4500,7 @@ static void d526_note_emit(uint32_t f, struct LoadedVertex* const* v_arr, int us
 
 static void gfx_sp_vertex(size_t n_vertices, size_t dest_index, const Vtx* vertices) {
     const size_t d75_di0 = dest_index; /* D75 probe: loop below mutates dest_index */
+    const bool atlas_uv = (rsp.extra_geometry_mode & G_XBLA_ATLAS_UV_EXT) != 0;
     SUPPORT_CHECK(n_vertices <= MAX_VERTICES);
 
     if (!fast3d_ptr_ok(vertices) || dest_index + n_vertices > MAX_VERTICES) {
@@ -4626,8 +4628,8 @@ static void gfx_sp_vertex(size_t n_vertices, size_t dest_index, const Vtx* verti
             d->color.b = vcn->b;
         }
 
-        d->u = U;
-        d->v = V;
+        d->u = atlas_uv ? v->v.tc[0] / 16.0f : U;
+        d->v = atlas_uv ? v->v.tc[1] / 16.0f : V;
 
         // trivial clip rejection
         d->clip_rej = 0;
@@ -5065,6 +5067,7 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
 
     uint32_t tm = 0;
     uint32_t tex_width[2], tex_height[2], tex_width2[2], tex_height2[2];
+    bool native_uv[2] = {};
 
     /* D74 (Video.WrapFix): per-texunit pre-wrap window. N64 wraps a render
      * tile's UVs at the TILE period (uls/ult + lrs/lrt window) when the tile
@@ -5086,6 +5089,7 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
                 import_texture(i, tile, false);
                 rdp.textures_changed[i] = false;
             }
+            native_uv[i] = rendering_state.textures[i] && rendering_state.textures[i]->second.native_uv;
 
             uint8_t cms = rdp.texture_tile[tile].cms;
             uint8_t cmt = rdp.texture_tile[tile].cmt;
@@ -5552,14 +5556,14 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
                 if (tex_height[t] > 0 && v > (float)tex_height[t]) v = (float)tex_height[t] - 0.5f;
             }
 
-            if (!is_rect) {
+            if (!is_rect && !(rsp.extra_geometry_mode & G_XBLA_ATLAS_UV_EXT)) {
                 if (!(rdp.other_mode_h & G_TP_PERSP)) {
                     u *= 0.5f;
                     v *= 0.5f;
                 }
 
-                if ((rdp.other_mode_h & (3U << G_MDSFT_TEXTFILT)) != G_TF_POINT) {
-                    // Linear filter adds 0.5f to the coordinates
+                if (!native_uv[t] && (rdp.other_mode_h & (3U << G_MDSFT_TEXTFILT)) != G_TF_POINT) {
+                    // N64 linear filtering adds half a texel; XBLA UVs already address the source image.
                     u += 0.5f;
                     v += 0.5f;
                 }

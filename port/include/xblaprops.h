@@ -88,6 +88,9 @@ int xblapropsModelIsHd(const void *obj);
  * (Facility's wall console, Silo's banks of four). No-op otherwise. */
 void xblapropsScreenQuad(const void *obj, const void *node, void *vertices);
 
+/* D1255: render-only vertices for Facility's wall-mounted status screens. */
+void *xblapropsScreenDrawVertices(const void *obj, void *vertices);
+
 /* Root of the player's XBLA dump ("<dump>/files"), or NULL (port/src/xbla.c). */
 const char *xblaDumpFiles(void);
 

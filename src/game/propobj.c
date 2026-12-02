@@ -12,6 +12,7 @@
 #include <ultra64.h>
 #if defined(PORT)
 #include "portaddr.h"
+#include "xblaprops.h"
 #else
 #define PORT_N64PTR(T, x) ((T *)(x))
 #endif
@@ -7153,7 +7154,6 @@ Gfx *process_monitor_animation_microcode(Model *model, ModelNode *node, MonitorR
          * has its own screen, the programme's corners go there; a no-op for
          * every model not drawn HD (port/src/xblapropsdraw.c) */
         {
-            extern void xblapropsScreenQuad(const void *obj, const void *node, void *vertices);
             xblapropsScreenQuad(model->obj, node, vertices);
         }
 #endif
@@ -7271,6 +7271,9 @@ Gfx *process_monitor_animation_microcode(Model *model, ModelNode *node, MonitorR
         texSelect(&gdl, tconfig, arg5, arg4, 2);
 
         gSPMatrix(gdl++, osVirtualToPhysical(model->render_pos), G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_MODELVIEW);
+#ifdef PORT
+        vertices = xblapropsScreenDrawVertices(model->obj, vertices);
+#endif
         gSPSegment(gdl++, SPSEGMENT_MODEL_VTX, osVirtualToPhysical(vertices));
         gSPVertex(gdl++, 0x04000000, 4, 0);
         gSP2Triangles(gdl++, 0, 1, 2, 0, 0, 2, 3, 0);
