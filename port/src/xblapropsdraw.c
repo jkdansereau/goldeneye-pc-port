@@ -20,6 +20,7 @@
 #include <ultra64.h>
 #include "bondtypes.h"
 #include "game/chrobjdata.h"
+#include "game/dyn.h"
 #include "game/player.h"
 #include "envflag.h"
 #include "system.h"
@@ -29,6 +30,7 @@
 #include "xbla.h"
 #include "xblamat.h"
 #include "xblaleaf.h"
+#include "xblalevelgame.h"
 #include "xblamesh.h"
 #include "xblapics.h"
 #include "xblachr.h"
@@ -2451,6 +2453,41 @@ void xblapropsScreenQuad(const void *obj, const void *node, void *verticesv)
                 }
         return;
     }
+}
+
+void *xblapropsScreenDrawVertices(const void *obj, void *verticesv)
+{
+    const Vertex *src = verticesv;
+    Vertex *dst;
+    float a[3], b[3], normal[3], len;
+    s16 lift[3];
+    int i, k;
+
+    /* Room 48 is the HD corridor shared by both status-light doorways. */
+    if (lvlGetCurrentStageToLoad() != LEVELID_FACILITY || xblaChrCanon(obj) != &tvscreen_header
+            || !xblaLevelRoomNeed(48))
+        return verticesv;
+
+    for (k = 0; k < 3; k++) {
+        a[k] = src[1].coord.AsArray[k] - src[0].coord.AsArray[k];
+        b[k] = src[2].coord.AsArray[k] - src[0].coord.AsArray[k];
+    }
+    for (k = 0; k < 3; k++)
+        normal[k] = a[(k + 1) % 3] * b[(k + 2) % 3] - a[(k + 2) % 3] * b[(k + 1) % 3];
+    len = sqrtf(normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]);
+    if (len <= 0.0f)
+        return verticesv;
+
+    /* Lift the display quad off the shifted wall, not out of the depth test. */
+    for (k = 0; k < 3; k++)
+        lift[k] = (s16)floorf(6.0f * normal[k] / len + 0.5f);
+    dst = dynAllocateVertices(4);
+    for (i = 0; i < 4; i++) {
+        dst[i] = src[i];
+        for (k = 0; k < 3; k++)
+            dst[i].coord.AsArray[k] += lift[k];
+    }
+    return dst;
 }
 
 /* D1017: the node's far-grey list (a tinted-pane model's first node), NULL otherwise; model.c draws it after the HD list when

@@ -18,6 +18,7 @@ file bgroomtrans.c
  * <stdlib.h>, which resolves to the decomp's N64 stub, and pulling the host stdlib in
  * first makes the stub's lldiv_t collide with MinGW's. No behavior change. */
 #include "xblarooms.h"
+#include "dyn.h"
 extern float fabsf(float);
 extern void *malloc(size_t size);
 extern void  free(void *ptr);
@@ -514,7 +515,11 @@ s32 setupRoomTransformationMatrix(s32 room)
  *
  * Address: 0x7F0BC9C4
  */
+#ifdef PORT
+static Gfx *emitRoomMatrix(Gfx *gdl, int roomID, int scenery)
+#else
 Gfx * applyRoomMatrixToDisplayList(Gfx *gdl,int roomID)
+#endif
 {
     s32 roomIndex;
 
@@ -528,7 +533,19 @@ Gfx * applyRoomMatrixToDisplayList(Gfx *gdl,int roomID)
            Note the braces: gSPMatrix expands to a braced compound statement
            (gDma1p), so the if body must be a braced block or the following
            gSPMatrix detaches from the if. */
-        gSPMatrix(gdl++, &s_roomMatricesFloat[roomIndex], G_MTX_MODELVIEW|G_MTX_LOAD|G_MTX_NOPUSH|G_MTX_FLOATS);
+        const Mtxf *matrix = &s_roomMatricesFloat[roomIndex];
+        const float vs = s_roomMtxVs[roomIndex];
+        if (!scenery && vs != 1.0f)
+        {
+            /* Effects still submit original room-local vertices. Restore their
+             * scale without touching the cached scenery matrix or its translation. */
+            Mtxf *effect = (Mtxf *)dynAllocateMatrix();
+            *effect = *matrix;
+            for (int axis = 0; axis < 3; axis++)
+                effect->m[axis][axis] *= vs;
+            matrix = effect;
+        }
+        gSPMatrix(gdl++, matrix, G_MTX_MODELVIEW|G_MTX_LOAD|G_MTX_NOPUSH|G_MTX_FLOATS);
         return gdl;
     }
 #endif
@@ -536,6 +553,17 @@ Gfx * applyRoomMatrixToDisplayList(Gfx *gdl,int roomID)
     return gdl;
 }
 
+#ifdef PORT
+Gfx *applyRoomMatrixToDisplayList(Gfx *gdl, s32 room)
+{
+    return emitRoomMatrix(gdl, room, 0);
+}
+
+Gfx *portApplySceneryRoomMatrix(Gfx *gdl, s32 room)
+{
+    return emitRoomMatrix(gdl, room, 1);
+}
+#endif
 
 /**
  * Returns the position of a room by its roomID.

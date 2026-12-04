@@ -1150,6 +1150,24 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D1240 | Three gate-harness defects found while gating `fix/deck-pacing-spin`: `bundle-win.sh` could ship region siblings stamped from a *different* build (a `dab5605e` pal/jpn pair inside an `a47ce708`-named bundle — only the identity tier caught it); `artifact_gates.sh` resolved an absolute `--build-dir` against `$ROOT`, so the leak tier's ninja layer reported `skipped` forever on a box that had the log; `levelbench.sh` ran its body as a function, so the caller's `ENV=VAL` tail was dropped and an 8-run async-vs-sync A/B measured the same config twice | FIXED 2026-11-27 (tooling: `tools_pc/bundle-win.sh`, `tools_pc/artifact_gates.sh`, `tools_pc/levelbench.sh`; no `src/`/`port/` change) |
 | D1241 | Nine `docs/ROADMAP.md` delimiter rows were written with an empty last cell: GFM needs hyphens in every delimiter cell, so goldmark (Forgejo) and cmark-gfm (GitHub) refused those nine tables and rendered them as literal pipes for 34 days - including the player-facing Known-issues table that the README, the landing page, the release notes and every shipped bundle README link to. Measured on the live page (4 `<table>` elements in a 13-table document), fixed, and guarded by a new `tools_pc/check_md_tables.py` wired into CI - FIXED 2026-11-28 (docs + tooling only, no `src/`/`port/` change) |Phase 2 replaced the Phase-1 demo loop with the real `mainproc()` on real OS
 | D1242 | Guide/front-page media pass: four GIFs were displayed above their native pixel size (520->560, 448->560, 416->560, 560->640) and the README hero at 64 % of the page (~1.5x upscale), the site CSS stretched the same 416 px clip to 608 px, and modding.md had carried 21 MB of GIF footage of which two clips repeated what the hero already shows; rebuilt from the source frames at a uniform 560 px guide column and 480 px hero, 13.4 MB of duplicated showcase GIFs removed, 12 MB/page animated-media budget added with `tools_pc/check_docs_media.py` - FIXED 2026-11-28 (docs + media + tooling only, no `src/`/`port/` change) |threads, compiled GE's real `src/sched.c`, and brought in PD's fast3d software
+| D1243 | Intel macOS loaded compiled display lists inside the N64 segmented address range. | FIXED: link the Intel image at `0x20000000`; Bunker 1 renders with HD textures. |
+| D1244 | HD pack PNG decoding stalled gameplay on Intel macOS. | FIXED for packs that fit the opt-in startup preload budget. |
+| D1245 | Full-pack preloading decoded other missions' scenery before reaching the menu. | FIXED: optional mission lists warm scenery at stage entry instead. |
+| D1246 | Intel-to-ARM macOS cross-build emitted Intel framebuffer and pool addresses. | FIXED in linked binary: preprocess DRAM symbols with the configured target base. |
+| D1247 | Apple Clang gave ejected pistol casings a NaN velocity. | FIXED in ARM code generation; on-device visual confirmation pending. |
+| D1248 | The XBLA scenery matrix shrank original room-local effects. | FIXED: the fireball reappears in an Intel macOS capture. |
+| D1249 | XBLA character atlases sampled outside their UV islands. | FIXED: Bunker II close-ups show the seams gone on Natalya. |
+| D1250 | XBLA character bodies and heads ignored the game's fade alpha. | FIXED: restored the gradual fade in Bunker II on Intel macOS. |
+| D1251 | XBLA scenery and object pictures also inherited the N64 half-texel offset. | FIXED: imported XBLA images use native sampling alignment. |
+| D1252 | XBLA shot collision read precision-scaled room vertices as ordinary positions. | FIXED: solid surfaces register at their rendered position. |
+| D1253 | XBLA collar filler covered the nape of Facility scientists and soldiers. | FIXED: the overlapping rear filler is hidden only when an HD head supplies the neck ring. |
+| D1254 | Duplicate XBLA body neck skin also crossed the jaw on both Facility characters. | FIXED: suppress overlapping skin without hiding the clothing collar. |
+| D1255 | Facility door status screens could sit behind XBLA walls. | FIXED: lift the draw-only quads in front of their walls. |
+| D1256 | Some Caverns XBLA door edges extend beyond the stock hit geometry. | OPEN: edge mismatch measured; gameplay report not isolated. |
+| D1257 | TND64 Party entrance security treats an unarmed player as armed. | OPEN: the mod's custom AI checks are not executed by the PC interpreter. |
+| D1258 | Solo multiplayer uses three virtual-controller bots and shows only Player 1. | IMPLEMENTED: opt-in base-game deathmatch. |
+| D1259 | Hidden bot seats still contributed first-person sound effects to solo multiplayer. | FIXED: mute their dry mix without dropping positioned world effects. |
+| D1260 | Solo bots can be enabled before entering the stock Multiplayer setup. | IMPLEMENTED: persistent toggle, native match options and automatic bot character confirmation. |
 RSP (`port/fast3d/`). The boot path now runs: ROM map → DRAM reserve → video
 init → mainThread (real pthread) → bossEntry → bossInitMainthreadData through
 mempool init, VI init, rspInit, joyInit + controller-init timers, stanInit,
@@ -31679,3 +31697,307 @@ a 20 MB page.
 looks correct while the published page is soft, oversized or missing whole blocks. For anything a player
 reads, measure the render (fetch the page, count the structures) or measure the asset (file bytes and pixel
 size against the attribute) — the doc's own source proves neither.
+
+## D1243: Intel macOS image placement conflicts with N64 graphics addresses
+
+On Intel macOS, one Bunker 1 launch loaded the executable at `0x054a5000`
+and crashed reading a matrix in `gfx_decode_mtx_words`. `seg_addr` interprets
+the `0x05` prefix as segment 5, so a compiled graphics pointer in that range
+can resolve into model data instead. Merely shrinking `__PAGEZERO` did not
+keep the executable clear of those addresses between launches.
+
+The Intel link now places `__TEXT` at `0x20000000` without PIE, leaving the
+low guard and the fixed ROM mapping available. Apple Silicon is unchanged.
+With the HD pack enabled, the rebuilt executable rendered the Bunker 1
+starting room, door, weapon and HUD at frame 900; a second launch at the
+same image base ran through frame 3602 and exited normally.
+
+## D1244: opt-in startup preloading avoids in-game HD PNG decodes
+
+The full HD pack logged individual decodes of up to 162 ms and 106 LRU
+evictions in one session with the 512 MiB cache. A `preload.txt` marker in
+the selected texture folder moves decode into startup, before rendering.
+The loader uses the normal decode and alpha handling, stops warming at the
+memory budget, and leaves GPU uploads and mip generation unchanged.
+
+On Intel macOS the pack's 659 indexed images took 22.4 s and 3376 MiB to
+preload. With the marker absent, Bunker 1 logged 31 decode messages by frame
+902; with it present, it logged none through frame 3602. Both runs rendered
+the room at frame 900. This removes PNG decode stalls, not all frame-time spikes.
+
+## D1245: scope the decoded HD scenery cache to the current mission
+
+`preload-levels.txt` takes precedence over the full-pack marker. The render
+thread switches sets at its first frame boundary for a new stage. Shared
+listed images survive the switch; other decoded pixels are released before
+new ones are loaded. This changes neither game logic nor the GL cache.
+The ROM background display-list census supplies the scenery lists for all 21
+campaign stages. Unlisted model, HUD and menu art still work on demand.
+
+Intel macOS, full-resolution HD pack: Bunker 1 preloaded 40 textures
+(281 MiB); aborting the mission released the cache at stage 90 (0 MiB before
+menu draw). Dam preloaded 52 textures (392 MiB), compared with 3376 MiB in
+full-pack mode. Both direct-level runs exited normally.
+
+With `--equipment`, stage `-1` adds shared weapon and HUD texture numbers
+from the packed gun and held-prop model layouts, including both textures of
+a detail material. On the same installation, Bunker 1 with an M16 preloaded
+79 images (410 MiB); returning to the menu retained the 39 installed shared
+images (128 MiB). No shared image appeared in the on-demand decode log.
+
+The room lists miss model textures and do not describe menu fonts. In an
+Intel Mac Facility session those misses cost up to 203 ms of PNG decode in
+one frame, with zero cache evictions. `--gehd` adds mission-folder mappings,
+menu art and shared fingerprint fonts; `--log` supplements them with observed
+numbered misses per stage, including art filed under a different mission.
+With both inputs, a 400-frame Facility run had no on-demand PNG decodes
+(785 MiB resident after preload). A 680-frame Bunker replay logged a 1.7 ms
+first-use decode (551 MiB after preload). Neither run measures GPU upload
+or presentation timing.
+
+## D1246: cross-built Apple Silicon app exits at the DRAM base check
+
+The ARM game log reported `cfb_16=0x70000000`, expected `0x100070000000`.
+The ROM symbol generator and C code used the configured 16 TiB window, but
+the standalone `cc -E` rule for `dram_syms.S` relied on host architecture
+macros. Passing `PORT_ADDR_BASE` explicitly to that rule fixes all three
+DRAM symbols. `nm` on the rebuilt ARM executable shows `cfb_16` at
+`0x100070000000`, `_bssSegmentEnd` at `0x100070050000`, and the animation
+buffer at `0x100070fffd30`. The Intel framebuffer remains at `0x70000000`.
+The corrected app was ad-hoc signed and reached gameplay on Apple Silicon.
+
+## D1247: pistol casings persist in front of the Apple Silicon camera
+
+Skipping only `gunRenderCasings` removed the reported obstruction. In
+`sub_GAME_7F068508`, the pistol branch assigns `vel.z = frac * 0.0f` before
+assigning `frac`. The optimized ARM build stored `0x7fc00000` (quiet NaN)
+before rotating the velocity. This contaminates position, so the floor
+comparison cannot retire the casing. The rifle branch writes zero directly.
+Zero-initialize automatic variables for `gunfire.c` in macOS ARM Clang
+builds; the pistol branch now stores zero and normal rendering stays enabled.
+
+## D1248: XBLA scenery's vertex scale hides explosion fireballs
+
+The shared room matrix divided the diagonal by the XBLA mesh's vertex
+scale, even for fireballs, smoke, scorch marks, bullet impacts and glass
+that submit original room-local vertices. Use the scaled matrix only for
+the opaque and translucent room geometry. For effects in scaled rooms,
+restore the diagonal in a frame-owned copy, preserving the translation,
+floating-point representation and cached scenery matrix. Unscaled rooms
+and the N64 build keep their existing paths.
+
+On Intel macOS, a controlled Dam explosion in XBLA room 53 (vertex scale
+16) produced no orange pixels in the central capture region with the old
+matrix or with no explosion. With the corrected matrix, the explosion
+appeared there across successive frames (2,547 orange pixels at frame
+325). The stock mode also rendered the test fireball.
+
+## D1249: XBLA character atlas seams on clothes and limbs
+
+The character body and head lists loaded normalized XBLA UVs through a
+32x32 stand-in tile. Fast3D treated them as N64 texel coordinates: it
+rounded down through the RSP texture scale and added half a stand-in
+texel for linear filtering. Half a stand-in texel is eight pixels in
+Natalya's 512x512 atlas, enough to sample outside a UV island and draw
+black streaks along the sleeves and legs.
+
+The XBLA character lists now scope an atlas UV mode around their draws.
+They retain signed UVs in 1/16384 units; Fast3D maps them to the tile
+without the N64 scale and half-texel correction. Texture filtering,
+geometry, skinning, and non-character draws retain their existing paths.
+Matched Intel captures in Bunker II show the streaks disappear in front
+and rear views of Natalya; the HD guard still draws with its own textures.
+
+## D1250: XBLA characters stay opaque during the corpse fade
+
+The character renderer sends fade opacity in the environment colour's
+alpha channel and selects a translucent render mode. The XBLA character
+lists replaced its combiner with texture times vertex colour, dropping
+that opacity. The stock and HD paths used the same death and removal
+timing, but the HD body and head stayed visible until removal.
+
+Select the HD combiner at draw time. For a fading character, multiply
+texture alpha by environment alpha; leave colour modulation, the normal
+HD combiner and the original model fallback unchanged. A controlled
+Bunker II guard death on Intel macOS now fades gradually: at a logged
+alpha of 14 the corpse's mean contrast against the empty floor was under
+10 RGB levels, versus over 64 at alpha 8 before the fix. Both runs
+removed the corpse, and the stock character run faded as before.
+
+## D1251: XBLA object and room textures inherit the stand-in tile offset
+
+The shared XBLA picture importer uses a 32x32 stand-in tile for each source
+image. Fast3D's half-texel adjustment shifted authored UVs by 1/64 of the
+image in each axis, moving detail away from where it belongs. Cache the
+coordinate convention with each successfully uploaded image and skip
+that adjustment for authored XBLA pictures. Preserve the existing
+character UV precision path, ordinary N64 and PNG replacement sampling,
+and the RSP coordinates used for generated reflections.
+
+On Intel macOS, matched Facility captures isolated the XBLA room and
+prop paths independently: the room tiles and control-console details
+changed alignment. All five views with XBLA rendering disabled were
+pixel-identical.
+
+## D1252: Bullets can pass through XBLA walls before registering a hit
+
+The renderer compensates for XBLA's per-room vertex encoding multiplier
+(D1009), but the batch bounds and triangle parser in `bg.c` use the raw
+vertices plus the room origin. A shot in ordinary room units therefore
+tested walls at the wrong distance. The PC path now transforms the ray
+about the room origin before the intersection tests, then converts the
+hit position and face normal back before scoring or returning the hit.
+Triangle pointers and D919's cut-out filtering are unchanged.
+
+On Intel macOS, 125 rays in Facility room 12 at 32x precision agreed with
+the unscaled HD control on every hit or miss, and every hit was within
+two level-file units. One wall registered at X = -945.5 instead of
+-11873, with the control at -946. The same 125 stock rays produced
+identical results before and after the fix. In Dam room 1, rays passed
+through cut-out planes that registered impacts when the filter was
+temporarily disabled. No diagnostic overrides ship with the fix.
+
+## D1253: XBLA collar filler cuts across the rear hairline in Facility
+
+The scientist (`techman`) and soldier (`oliveguard`) bodies retain neck
+triangles as collar filler (D1016). The rear filler protrudes through the
+grafted HD head, making the hairline appear cut off. With the filler
+disabled, the head's existing texture extends to the nape, but removing the
+filler unconditionally leaves a hole when an original head is used instead.
+
+Mark the rear filler triangles on those two bodies. Suppress their commands
+in the draw's private display list only when a grafted HD head with a
+back-weighted neck ring is drawn on the same model. Keep the throat filler,
+full original-head fallback, and cached geometry and weights.
+
+Matched Intel macOS Facility close-ups show both rear hairlines restored and
+front collars intact. A second run without the HD head asset retained the
+original-head fallback; ten matching views were pixel-identical and the
+remaining views showed pose or scene timing differences.
+
+## D1254: Duplicate XBLA neck skin shows through the jaw in Facility
+
+The D1253 rear fix did not cover the front and sides. Removing the
+neck-dominant filler alone did not clear the patches under the ear and jaw:
+the body also retains back-dominant triangles with a neck weight. A
+head-only capture showed a clean jaw with the normal head skinning enabled.
+
+On `techman` and `oliveguard`, identify the overlapping skin by the body's
+face picture and a nonzero neck weight, regardless of dominant joint. This
+includes every triangle previously suppressed at the nape. Use the same
+per-draw gate as D1253: a grafted HD head with a neck ring must actually
+draw. Clothing, head skinning, and the original-head fallback are unchanged.
+Matched Intel macOS Facility close-ups confirmed the jaw and nape fixes on
+both body types.
+
+## D1255: Facility door status screens sit behind XBLA walls
+
+The indicators are live `PtvscreenZ` monitor quads, not part of the
+imported door model. Switching HD rooms alone reproduced the missing
+screen on the corridor side of the door between rooms 48 and 43.
+A screen-pixel trace showed that the screen was still submitted, but
+its depth was about 0.24 world units behind the HD wall there. On the
+opposite side it was in front. The stock wall and screen were coplanar.
+
+With the Facility corridor's HD room active, draw those screens from a
+frame-owned copy lifted six model units along the face normal. Keep
+the original depth test, monitor programme and model collision vertices.
+In 24 matched Intel macOS HD views the missing screen returned and the
+only changed pixels belonged to the four status screens. All 24 stock
+views stayed pixel-identical. No separate wall-mounted prop was confirmed
+to have this same cause.
+
+## D1256: Caverns XBLA door edge coverage and projectile hits
+
+**Status:** OPEN. An edge mismatch was measured; passage through a closed
+door during live gameplay was not reproduced.
+
+On Intel macOS, the stock door hit grids were identical with XBLA rooms
+and props on or off: 361 rays each at seven closed doors. A finer probe
+compared the stock and HD triangles with the same pose and rays, keeping
+the stock broad-phase checks and simulating a PP7 hit on the target alone.
+Of 5,329 rays per door, 40 hit HD geometry but missed the stock geometry,
+all at edges: iris prop 214 (4) and lift props 217 (5), 219 (18), and
+220 (13). One ray hit only the stock iris. Eyelid 205, lift 218, and
+vertical door 221 agreed on every sampled ray. The door centers showed no
+mismatch. This is consistent with D1014's distinction between animated
+leaf alignment and differences in the imported shape.
+
+The probe did not simulate the background range limit, the moving door
+poses, or penetration into a target behind the door. Do not infer a
+general collision failure or change the stock hit behavior from this test.
+
+## D1257: TND64 Party entrance security skips its greeting
+
+The Intel macOS session loaded the November 2024 Expanded Edition and
+entered stage 34 (Party), with XBLA HD off. The imported Party setup
+(`UsetuparkZ`, counter 633) contains entrance security list `0x0403` and
+stage list `0x100C` (the frisk check).
+
+After the intro, `0x100C` runs five `0x2B 0xFE` commands, each followed
+by an `0xAD` string containing a memory comparison descriptor. In the
+stock interpreter, `0x2B` calls `removed_animation_routine_2B`, which
+always returns false, and `0xAD` skips the local debug string. The PC
+interpreter therefore reaches `SetObjectiveBitfield(0x800)` without
+evaluating the mod's comparisons. Entrance security tests that bit
+before its greeting and switches to AI list `0x0010` on a match.
+The branch does not depend on which item the player selects on PC.
+
+This is a custom ROM-code compatibility gap, not an XBLA asset issue.
+The path was verified from the imported bytecode and the stock interpreter;
+the original ROM's comparison semantics were not verified in an emulator.
+No gameplay change was made.
+
+## D1258: Solo multiplayer with virtual-controller bots
+
+The F10 Game action and `--bots` queue a stock four-player deathmatch.
+The port reports four connected controllers, routes local devices to
+seat 0, and publishes pad samples for seats 1–3 atomically from the
+game thread. The bots look for weapons
+and visible opponents and use short collision probes to steer around
+obstacles. Stock multiplayer handles pickups, shooting, scoring, death,
+and results. Human-only and online matches do not use the virtual pads.
+
+Fast3D expands Player 1's rectangle after the game framebuffer is resolved,
+before drawing the F10 overlay. The other three views still render internally;
+this is an upscaled viewport, not a higher-resolution render or a change to
+the four-player simulation. The port restores the local multiplayer setup
+when the match returns to the frontend.
+
+Intel macOS tests covered the F10 action, all three bots moving and
+equipping weapons, armed combat and a bot respawn, and Player 1 returning
+to the title through the stock match and results menus. The single view
+was captured with MSAA enabled and disabled. A 120 fps test fell back to
+60 Hz on this display, so interpolated output was not exercised.
+
+## D1259: Solo multiplayer mixes only Player 1's seat effects
+
+The four-player simulation still makes SFX requests while updating every
+seat. The PC sound engine tags voices started by a hidden seat on the
+game thread. It preserves their handles and event lifetime but starts
+them at zero gain, including retriggers. The stock positional volume
+events still set gain for world sounds such as wall impacts and doors.
+Player 1's effects and the music player are not filtered. No positional
+calculations or gameplay state change.
+
+The first implementation also zeroed the gain requested by volume events.
+This incorrectly removed positioned effects that originated during a bot's
+update.
+
+## D1260: Native Multiplayer setup for solo bots
+
+The default-off `Game.MpBots` toggle advertises virtual controllers in
+the mode-select and multiplayer setup menus without activating the
+single-view render or audio policy. The port latches the bot match only
+when the stock Multiplayer Start action queues `MENU_RUN_STAGE`. The
+selected level, roster, scenario, weapons and length come from the normal
+setup. Once Player 1 locks a character, the virtual pads select distinct
+characters through the stock screen. Native setup does not restore the
+preset launch's settings snapshot when returning to the title. `--bots`
+still uses the preset launch.
+
+An Intel macOS run drove the stock menus with only Player 1 input:
+four seats completed character selection and started Caves with a
+20-minute limit. A two-seat run selected Stack and Lasers and presented
+only Player 1's view. With the toggle off, the same native menu path
+started ordinary two-seat split-screen without bot input.

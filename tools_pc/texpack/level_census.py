@@ -52,14 +52,18 @@ Bunker/Surface folder ambiguity can be checked against both.
 
 Usage:
     python tools_pc/texpack/level_census.py [out.csv] [region]
+    python tools_pc/texpack/level_census.py --preload-list <file> [region] [--equipment]
     out.csv defaults to scratch/level_texnum_census.csv (repo root),
     region to ntsc-final.
 """
+import argparse
 import collections
 import csv
 import os
+import re
 import struct
 import sys
+import zlib
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(ROOT, "tools_pc"))
@@ -85,6 +89,10 @@ LEVELS = [
     ("39", "Caverns", "bg_cave_all_p", ""),
     ("28", "Aztec", "bg_azt_all_p", ""),
     ("43", "Surface2", "bg_sevx_all_p", "boss twin of 36 (same seg)"),
+    ("23", "Control", "bg_arec_all_p", ""),
+    ("41", "Cradle", "bg_crad_all_p", ""),
+    ("32", "Egyptian", "bg_cryp_all_p", ""),
+    ("54", "Cuba", "bg_len_all_p", ""),
 ]
 
 G_NOOP = 0xC0
@@ -118,7 +126,81 @@ def level_texnums(seg, region):
     return hits
 
 
+def equipment_texnums():
+    # The background census already loaded the region's model converter.
+    # Its converted models have an explicit config table and a tail of
+    # packed display-list slots, so embedded image bytes aren't commands.
+    import d43_emit
+    numbers = set()
+    for name, model in d43_emit.results.items():
+        if not (name.startswith(("G", "Pchr")) or name.endswith(("magZ", "shellsZ"))
+                or name in ("PlandmineZ", "PsilencerZ")):
+            continue
+        data = zlib.decompress(model["comp"][2:], -15)
+        for i in range(model["NT"]):
+            tn, = struct.unpack_from("<I", data, 8 * model["NS"] + 12 * i)
+            if tn < 4096:
+                numbers.add(tn)
+        for offset in range(len(data) - 16 * model["S"], len(data), 16):
+            w0, w1 = struct.unpack_from("<I4xI", data, offset)
+            if w0 >> 24 == G_NOOP:
+                numbers.add(w1 & 0xfff)
+                if (w0 & 7) == 1:  # TEXTURETYPE_DETAIL
+                    numbers.add((w1 >> 12) & 0xfff)
+
+    # The ammo and crosshair banks in assets/oddtextures.c.
+    numbers.update(range(2161, 2168))
+    numbers.update(range(2231, 2239))
+    numbers.add(2464)  # tank shell
+    with open(os.path.join(os.path.dirname(__file__), "gehd_join.csv"), newline="") as f:
+        for row in csv.DictReader(f):
+            if row["pack_relpath"].startswith(("Objects/Weapons/", "Effects/Bullets/",
+                                                "UI/Checkmark/", "UI/Watch/")):
+                numbers.add(int(row["texnum"]))
+    return numbers
+
+
 def main():
+    if sys.argv[1:2] == ["--preload-list"]:
+        ap = argparse.ArgumentParser()
+        ap.add_argument("--preload-list", required=True)
+        ap.add_argument("region", nargs="?", default="ntsc-final")
+        ap.add_argument("--equipment", action="store_true")
+        ap.add_argument("--gehd", action="store_true", help="include HD pack mission folders and menu art")
+        ap.add_argument("--log", action="append", default=[], help="include observed per-stage GEHD decode misses")
+        args = ap.parse_args()
+        entries = set()
+        for flag, _, seg, _note in LEVELS:
+            entries.update((int(flag), tn) for tn, _half in level_texnums(seg, args.region))
+        if args.equipment:
+            entries.update((-1, tn) for tn in equipment_texnums())
+        if args.gehd:
+            # Mission order in the HD pack differs from numeric engine stage IDs.
+            stages = (33, 34, 35, 36, 9, 20, 26, 43, 27, 22, 24, 29, 30, 25, 37, 23, 39, 41, 28, 32)
+            for name in ("gehd_join.csv", "gehd_join_extra.csv"):
+                with open(os.path.join(os.path.dirname(__file__), name), newline="") as f:
+                    for row in csv.DictReader(f):
+                        path = row["pack_relpath"]
+                        mission = re.match(r"Areas/Mission (\d+) - ", path)
+                        if mission and 1 <= int(mission[1]) <= len(stages):
+                            entries.add((stages[int(mission[1]) - 1], int(row["texnum"])))
+                        elif path.startswith("UI/Main Menu/"):
+                            entries.add((90, int(row["texnum"])))
+        for log in args.log:
+            stage = None
+            with open(log, errors="replace") as f:
+                for line in f:
+                    match = re.search(r"texpack: stage (\d+) ready:", line)
+                    if match:
+                        stage = int(match[1])
+                    miss = re.search(r"texpack: decoded mods/gehd/textures/(\d+)\.png ", line)
+                    if stage is not None and miss:
+                        entries.add((stage, int(miss[1])))
+        with open(args.preload_list, "w", encoding="ascii") as f:
+            if args.gehd:
+                f.write("shared-fonts\n")
+            f.writelines(f"{stage} {tn}\n" for stage, tn in sorted(entries))
+        return
     out = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "scratch", "level_texnum_census.csv")
     region = sys.argv[2] if len(sys.argv) > 2 else "ntsc-final"
     rom, rows = texheader.load(region)

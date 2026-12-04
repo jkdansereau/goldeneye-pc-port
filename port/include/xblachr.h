@@ -55,7 +55,8 @@ void xblaChrDebugNode(const void *obj);
  * skinned (on the first node drawn), nothing (its other nodes), the node's own
  * list (the neck under a separate head), or NULL - not an HD body. Off unless
  * GE_XBCHARS=1. */
-void *xblaChrNodeGdl(const void *model, const void *node, const void *orig, const void *base);
+void *xblaChrNodeGdl(const void *model, const void *node, const void *orig, const void *base,
+                     Gfx **gdl, int fading);
 /* 1 when header obj draws as an HD body: its N64 translucent lists are skipped */
 int xblaChrModelIsHd(const void *obj);
 /* D1003: model headers GoldenEye loads as copies of an original's (the

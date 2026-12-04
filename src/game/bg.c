@@ -3180,14 +3180,15 @@ Gfx *bgRenderRoomPrimary(Gfx *gdl, s32 room_index)
         }
         else
         {
-            gdl = applyRoomMatrixToDisplayList(gdl, room_index);
-
 #ifdef PORT
+            gdl = portApplySceneryRoomMatrix(gdl, room_index);
             {   /* D1004: GE_XBONLYROOMS isolates rooms (dev; inert unset) */
                 extern int xblaLevelRoomSkip(int room);
                 if (xblaLevelRoomSkip(room_index))
                     return gdl;
             }
+#else
+            gdl = applyRoomMatrixToDisplayList(gdl, room_index);
 #endif
             gSPSegment(gdl++, SPSEGMENT_BG_VTX, OS_K0_TO_PHYSICAL(g_BgRoomInfo[room_index].vertices));
 #ifdef PORT
@@ -3226,14 +3227,15 @@ Gfx *bgRenderRoomSecondary(Gfx *gdl, s32 room_index)
     {
         if (g_BgRoomInfo[room_index].model_bin_loaded != 0)
         {
-            gdl = applyRoomMatrixToDisplayList(gdl, room_index);
-
 #ifdef PORT
+            gdl = portApplySceneryRoomMatrix(gdl, room_index);
             {   /* D1004: GE_XBONLYROOMS (above) */
                 extern int xblaLevelRoomSkip(int room);
                 if (xblaLevelRoomSkip(room_index))
                     return gdl;
             }
+#else
+            gdl = applyRoomMatrixToDisplayList(gdl, room_index);
 #endif
             gSPSegment(gdl++, SPSEGMENT_BG_VTX, OS_K0_TO_PHYSICAL(g_BgRoomInfo[room_index].vertices));
             gSPDisplayList(gdl++, OS_K0_TO_PHYSICAL(g_BgRoomInfo[room_index].ptr_secondary_expanded_mapping_info));
@@ -3604,7 +3606,24 @@ bool bgTestRayIntersectsBbox(coord3d *origin, coord3d *dir, s32 *bbox_min, s32 *
 }
 
 
-bool bgTestRayIntersectionInRoom(coord3d *from, coord3d *to, coord3d *dir, RoomVtxBatchBounds *point, s32 roomnum, struct HitThing *hitthing)
+#ifdef PORT
+static void bgDecodeRoomShotHit(HitThing *hit, s32 room, f32 scale)
+{
+    const coord3d *origin = &ptr_bgdata_room_fileposition_list[room].pos;
+    /* Each edge contributes one factor of scale to the face normal. */
+    for (s32 i = 0; i < 3; i++)
+    {
+        hit->hitpos.f[i] = origin->f[i] + (hit->hitpos.f[i] - origin->f[i]) / scale;
+        hit->normal.f[i] /= scale * scale;
+    }
+}
+#endif
+
+bool bgTestRayIntersectionInRoom(coord3d *from, coord3d *to, coord3d *dir, RoomVtxBatchBounds *point, s32 roomnum, struct HitThing *hitthing
+#ifdef PORT
+    , const coord3d *fromUnscaled, f32 vtxScale
+#endif
+    )
 {
     Vertex *vtxbase;
     Vertex *v;
@@ -3779,9 +3798,17 @@ bool bgTestRayIntersectionInRoom(coord3d *from, coord3d *to, coord3d *dir, RoomV
 #endif
                     {
                         tcmd = gdl;
+#ifdef PORT
+                        if (vtxScale != 1.0f)
+                            bgDecodeRoomShotHit(&hitbuf, roomnum, vtxScale);
+                        dx = (s32)hitbuf.hitpos.x - (s32)fromUnscaled->x;
+                        dy = (s32)hitbuf.hitpos.y - (s32)fromUnscaled->y;
+                        dz = (s32)hitbuf.hitpos.z - (s32)fromUnscaled->z;
+#else
                         dx = ((s32) hitbuf.hitpos.x) - ((s32) from->x);
                         dy = ((s32) hitbuf.hitpos.y) - ((s32) from->y);
                         dz = ((s32) hitbuf.hitpos.z) - ((s32) from->z);
+#endif
                         dist = ((dx * dx) + (dy * dy)) + (dz * dz);
                         score = dist;
                         found = 1;
@@ -3965,9 +3992,17 @@ bool bgTestRayIntersectionInRoom(coord3d *from, coord3d *to, coord3d *dir, RoomV
 #endif
                             {
                                 tcmd = gdl;
+#ifdef PORT
+                                if (vtxScale != 1.0f)
+                                    bgDecodeRoomShotHit(&hitbuf, roomnum, vtxScale);
+                                dx = (s32)hitbuf.hitpos.x - (s32)fromUnscaled->x;
+                                dy = (s32)hitbuf.hitpos.y - (s32)fromUnscaled->y;
+                                dz = (s32)hitbuf.hitpos.z - (s32)fromUnscaled->z;
+#else
                                 dx = ((s32) hitbuf.hitpos.x) - ((s32) from->x);
                                 dy = ((s32) hitbuf.hitpos.y) - ((s32) from->y);
                                 dz = ((s32) hitbuf.hitpos.z) - ((s32) from->z);
+#endif
                                 dist = ((dx * dx) + (dy * dy)) + (dz * dz);
                                 score = dist;
                                 found = 1;
@@ -4116,14 +4151,40 @@ bool bgTestBulletHitBackground(coord3d *from, coord3d *to, s32 roomnum, struct H
 
     numpoints = g_BgRoomInfo[roomnum].num_vtx_batch_bounds;
 
+#ifdef PORT
+    const f32 vtxScale = portXblaRoomVtxScale(roomnum);
+    coord3d roomFrom = fromscaled;
+    coord3d roomTo = toscaled;
+    if (vtxScale != 1.0f)
+    {
+        /* The batch bounds and triangle parser add the room origin to
+         * encoded vertices. Transform the ray into that same space. */
+        const coord3d *origin = &ptr_bgdata_room_fileposition_list[roomnum].pos;
+        for (i = 0; i < 3; i++)
+        {
+            roomFrom.f[i] = origin->f[i] + (fromscaled.f[i] - origin->f[i]) * vtxScale;
+            roomTo.f[i] = origin->f[i] + (toscaled.f[i] - origin->f[i]) * vtxScale;
+            dir.f[i] *= vtxScale;
+        }
+    }
+#endif
+
     for (i = 0; i < numpoints; i++) 
     {
+#ifdef PORT
+        if (!bgTestRayIntersectsBbox(&roomFrom, &dir, &point[i].xmin, &point[i].xmax))
+#else
         if (!bgTestRayIntersectsBbox(&fromscaled, &dir, &point[i].xmin, &point[i].xmax)) 
+#endif
         {
             continue;
         }
 
-        if (!bgTestRayIntersectionInRoom(&fromscaled, &toscaled, &dir, &point[i], roomnum, (struct HitThing *)&tmp)) 
+#ifdef PORT
+        if (!bgTestRayIntersectionInRoom(&roomFrom, &roomTo, &dir, &point[i], roomnum, (struct HitThing *)&tmp, &fromscaled, vtxScale))
+#else
+        if (!bgTestRayIntersectionInRoom(&fromscaled, &toscaled, &dir, &point[i], roomnum, (struct HitThing *)&tmp))
+#endif
         {
             continue;
         }

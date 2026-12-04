@@ -34,6 +34,7 @@
 #include "texpack.h"    /* D615: HD texture packs */
 #include "envflag.h"
 #include "interpportal.h"   /* D578: portal-scissor replay */
+#include "mpbots.h"
 
 #include "gfx_pc.h"
 #include "gfx_cc.h"
@@ -2209,6 +2210,7 @@ static void import_texture(int i, int tile, bool importReplacement) {
             gfx_rapi->upload_texture(tex_upload_buffer, up_w, up_h, true);
             if (rendering_state.textures[i]) {
                 rendering_state.textures[i]->second.sampler_mips = true;
+                rendering_state.textures[i]->second.native_uv = texpackHostUsesNativeUv(texpack_tn);
                 /* the cache-miss path above bound the sampler with the
                  * tex_lod (false) value; re-set it for the mip chain */
                 gfx_rapi->set_sampler_parameters(i, false, 0, 0, true);
@@ -4499,6 +4501,7 @@ static void d526_note_emit(uint32_t f, struct LoadedVertex* const* v_arr, int us
 
 static void gfx_sp_vertex(size_t n_vertices, size_t dest_index, const Vtx* vertices) {
     const size_t d75_di0 = dest_index; /* D75 probe: loop below mutates dest_index */
+    const bool atlas_uv = (rsp.extra_geometry_mode & G_XBLA_ATLAS_UV_EXT) != 0;
     SUPPORT_CHECK(n_vertices <= MAX_VERTICES);
 
     if (!fast3d_ptr_ok(vertices) || dest_index + n_vertices > MAX_VERTICES) {
@@ -4626,8 +4629,8 @@ static void gfx_sp_vertex(size_t n_vertices, size_t dest_index, const Vtx* verti
             d->color.b = vcn->b;
         }
 
-        d->u = U;
-        d->v = V;
+        d->u = atlas_uv ? v->v.tc[0] / 16.0f : U;
+        d->v = atlas_uv ? v->v.tc[1] / 16.0f : V;
 
         // trivial clip rejection
         d->clip_rej = 0;
@@ -5065,6 +5068,7 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
 
     uint32_t tm = 0;
     uint32_t tex_width[2], tex_height[2], tex_width2[2], tex_height2[2];
+    bool native_uv[2] = {};
 
     /* D74 (Video.WrapFix): per-texunit pre-wrap window. N64 wraps a render
      * tile's UVs at the TILE period (uls/ult + lrs/lrt window) when the tile
@@ -5086,6 +5090,7 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
                 import_texture(i, tile, false);
                 rdp.textures_changed[i] = false;
             }
+            native_uv[i] = rendering_state.textures[i] && rendering_state.textures[i]->second.native_uv;
 
             uint8_t cms = rdp.texture_tile[tile].cms;
             uint8_t cmt = rdp.texture_tile[tile].cmt;
@@ -5552,14 +5557,14 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
                 if (tex_height[t] > 0 && v > (float)tex_height[t]) v = (float)tex_height[t] - 0.5f;
             }
 
-            if (!is_rect) {
+            if (!is_rect && !(rsp.extra_geometry_mode & G_XBLA_ATLAS_UV_EXT)) {
                 if (!(rdp.other_mode_h & G_TP_PERSP)) {
                     u *= 0.5f;
                     v *= 0.5f;
                 }
 
-                if ((rdp.other_mode_h & (3U << G_MDSFT_TEXTFILT)) != G_TF_POINT) {
-                    // Linear filter adds 0.5f to the coordinates
+                if (!native_uv[t] && (rdp.other_mode_h & (3U << G_MDSFT_TEXTFILT)) != G_TF_POINT) {
+                    // N64 linear filtering adds half a texel; XBLA UVs already address the source image.
                     u += 0.5f;
                     v += 0.5f;
                 }
@@ -7808,6 +7813,16 @@ static uint64_t s_perf_frames = 0, s_perf_last_start = 0;
 static double s_perf_maxiv = 0, s_perf_maxiv_dl = 0, s_perf_maxiv_run = 0;
 static uint64_t s_perf_maxiv_frame = 0, s_perf_over20 = 0, s_perf_over33 = 0;
 
+extern "C" void gfx_opengl_expand_view(int x, int y, int w, int h, int dx, int dy, int dw, int dh);
+
+static void gfx_draw_port_overlay(Gfx* overlay) {
+    if (!overlay) return;
+    g_overlay_window_space = true;
+    gfx_run_dl(overlay);
+    g_overlay_window_space = false;
+    s_overlay_scale = 1.0f;
+}
+
 /* One pass of a frame: draw the game DL (and the port overlay DL) and
  * composite to the window back buffer. Shared by gfx_run and the D578
  * interpolation passes. With emit_overlay the port overlay DL is emitted at
@@ -7910,6 +7925,8 @@ static void gfx_frame_body(Gfx* commands, bool emit_overlay, Gfx** overlay_io, u
     gfx_texfp_log();
     *perf_tpre = perf_t0 ? gfx_perf_now_ns() : 0;
     gfx_run_dl(commands);
+    int playerView[4];
+    const bool soloView = mpBotsView(playerView);
     {
         /* Emitting the overlay also sets its scale (D510, gfx_set_overlay_scale);
          * a D578 replay must reuse that scale, not the 1.0 reset below. */
@@ -7920,13 +7937,7 @@ static void gfx_frame_body(Gfx* commands, bool emit_overlay, Gfx** overlay_io, u
         } else {
             s_overlay_scale = s_emitted_overlay_scale;
         }
-        Gfx* overlay = *overlay_io;
-        if (overlay != nullptr) {
-            g_overlay_window_space = true;   /* D510 */
-            gfx_run_dl(overlay);
-            g_overlay_window_space = false;
-            s_overlay_scale = 1.0f;
-        }
+        if (!soloView) gfx_draw_port_overlay(*overlay_io);
     }
     gfx_flush();
     *perf_t1 = perf_t0 ? gfx_perf_now_ns() : 0;
@@ -7949,6 +7960,22 @@ static void gfx_frame_body(Gfx* commands, bool emit_overlay, Gfx** overlay_io, u
         } else {
             gfxFramebuffer = (uintptr_t)gfx_rapi->get_framebuffer_texture_id(game_framebuffer);
         }
+    }
+
+    if (soloView) {
+        /* The match keeps its four simulation seats; only seat one's rectangle is presented. */
+        const bool offscreen = game_renders_to_framebuffer;
+        game_renders_to_framebuffer = false;
+        const auto& output = gfx_current_game_window_viewport;
+        XYWidthHeight view = { (int16_t)playerView[0], (int16_t)(playerView[1] + playerView[3]),
+                              (uint32_t)playerView[2], (uint32_t)playerView[3] };
+        gfx_adjust_viewport_or_scissor(&view);
+        gfx_opengl_expand_view(view.x, view.y, view.width, view.height,
+            output.x, gfx_current_window_dimensions.height - output.y - output.height,
+            output.width, output.height);
+        gfx_draw_port_overlay(*overlay_io);
+        gfx_flush();
+        game_renders_to_framebuffer = offscreen;
     }
 
     gfx_rapi->end_frame();

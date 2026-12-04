@@ -42,6 +42,7 @@
 #include <PR/rdb.h>
 #include <PR/sptask.h>
 #include <PR/gbi.h>
+#include "sched.h"
 #pragma pop_macro("errno")
 
 #include "platform.h"
@@ -51,6 +52,7 @@
 #include "video.h"
 #include "audio.h"
 #include "input.h"
+#include "mpbots.h"
 #include "fs.h"
 #include "romdata.h"
 #include "watchsettings.h"
@@ -893,7 +895,11 @@ s32 osRecvMesg(OSMesgQueue *mq, OSMesg *msg, s32 flag)
     /* gfxFrameMsgQ is consumed only by boss.c's game thread. Apply queued
      * F10 watch edits there, after releasing the OS queue lock; the SDL
      * input/scheduler and render threads never touch GE watch/save state. */
-    if (mq == &gfxFrameMsgQ) watchSettingsGameTick();
+    if (mq == &gfxFrameMsgQ) {
+        watchSettingsGameTick();
+        if (m && ((const OSScMsg *)m)->type == OS_SC_RETRACE_MSG)
+            mpBotsGameTick();
+    }
     return 0;
 }
 
@@ -1401,20 +1407,22 @@ static void contSnapshotFromKeyboard(void)
 {
     inputUpdate();
     optionsSettingsCycleTick();   /* D963: GE_SETTINGSCYCLE harness (inert unless set) */
-
-    const s32 mask = inputConnectedMask();
+    const int bots = mpBotsPadsEnabled();
+    const s32 mask = bots ? 0xf : inputConnectedMask();
     g_contConnected = (u8)mask;
 
     for (int i = 0; i < MAXCONTROLLERS; ++i) {
         const int connected = (mask & (1 << i)) != 0;
         s8 sx = 0, sy = 0;
-        u16 button = connected ? (u16)inputComputePad(i, &sx, &sy) : 0;
+        const int bot = bots && connected && i > 0;
+        u16 button = bot ? (u16)mpBotsPad(i, &sx, &sy) :
+            connected ? (u16)inputComputePad(i, &sx, &sy) : 0;
 
         g_contStatus[i].type   = connected ? CONT_TYPE_NORMAL : 0;
         /* D401: present a Rumble Pak (CONT_CARD_ON) whenever the connected
          * pad can actually rumble. joyRumblePakInit (src/joy.c:184) gates
          * the whole rumble-pak path on this bit. */
-        g_contStatus[i].status = (connected && inputRumbleSupported(i)) ? CONT_CARD_ON : 0;
+        g_contStatus[i].status = (connected && !bot && inputRumbleSupported(i)) ? CONT_CARD_ON : 0;
         g_contStatus[i].errno  = connected ? 0 : CONT_NO_RESPONSE_ERROR;
 
         g_contPad[i].button  = button;

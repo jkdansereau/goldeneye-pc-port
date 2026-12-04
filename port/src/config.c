@@ -35,11 +35,20 @@
  */
 static char dbgFrameDump[128] = "";   /* mirrors GE_PCDUMP ("lo-hi[:step]") */
 static int  dbgInputLog       = 0;    /* mirrors GE_INPUTLOG                */
+#ifdef __APPLE__
+static char launcherMission[64], launcherDifficulty[32], launcherArguments[480];
+#endif
 
 PD_CONSTRUCTOR static void configDebugInit(void)
 {
     configRegisterString("Debug.FrameDump", dbgFrameDump, sizeof(dbgFrameDump));
     configRegisterInt("Debug.InputLog", &dbgInputLog, 0, 1);
+#ifdef __APPLE__
+    /* Registered so the engine's normal INI rewrite retains the Finder launch options. */
+    configRegisterString("Launcher.Mission", launcherMission, sizeof(launcherMission));
+    configRegisterString("Launcher.Difficulty", launcherDifficulty, sizeof(launcherDifficulty));
+    configRegisterString("Launcher.Arguments", launcherArguments, sizeof(launcherArguments));
+#endif
 }
 
 const char *configGetFrameDump(void)
@@ -433,15 +442,8 @@ static void splitKey(const char *dotted, char *sec, int secSize, const char **le
     }
 }
 
-void configSave(void)
+static void configWrite(FILE *f)
 {
-    const char *path = sysResolvePath(INI_PATH);
-    FILE *f = fopen(path, "w");
-    if (!f) {
-        sysLogPrintf(LOG_WARNING, "config: cannot write %s", path);
-        return;
-    }
-
     fputs("# GoldenEye 007 PC port config. Edit while the game is closed;\n"
           "# rewritten (comments dropped) on a clean exit.\n", f);
 
@@ -478,7 +480,22 @@ void configSave(void)
             }
         }
     }
+}
 
+void configPrintDefaults(void)
+{
+    configWrite(stdout);
+}
+
+void configSave(void)
+{
+    const char *path = sysResolvePath(INI_PATH);
+    FILE *f = fopen(path, "w");
+    if (!f) {
+        sysLogPrintf(LOG_WARNING, "config: cannot write %s", path);
+        return;
+    }
+    configWrite(f);
     fclose(f);
     sysLogPrintf(LOG_INFO, "config: wrote %s", path);
 }

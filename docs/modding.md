@@ -78,6 +78,39 @@ TexturePack = <name>
 The *Original N64* display mode turns packs off. The older
 `data/texpacks/<name>/` location still works.
 
+If new scenery briefly freezes while HD textures load, create an empty
+`preload.txt` inside the pack's `textures/` folder and restart. The port
+decodes the PNGs before gameplay at their usual resolution. Startup takes
+longer and uses more RAM: preloading is limited to one eighth of system RAM,
+up to 4 GiB on 64-bit builds. Files that do not fit load on demand. Remove
+`preload.txt` to restore on-demand loading.
+
+To preload one mission at a time instead, generate a scenery list from your
+ROM in the repository's `data/` folder. For example, for the US HD pack:
+
+```sh
+python3 tools_pc/texpack/level_census.py --preload-list build-pc/mods/gehd/textures/preload-levels.txt ntsc-final
+```
+
+Restart the game. `preload-levels.txt` takes precedence over `preload.txt`.
+Each line lists a decimal stage number and texture number separated by a
+space. At mission entry, the port keeps shared scenery, releases other
+decoded images, and loads the listed scenery and any stage-specific
+overrides. Unlisted textures, such as weapon icons or enemy models, still
+load when first used.
+
+Add `--equipment` to the command to preload installed weapon, gadget and
+HUD icon replacements across missions. This adds shared entries (stage `-1`)
+to the list; scenery is still selected one mission at a time.
+
+For the community HD pack, add `--gehd` to include the pack's mission
+folders, main-menu art and shared menu/HUD lettering (`shared-fonts`).
+To include textures that the room and pack lists miss, pass
+`--log <path-to-ge007.log>` when generating the list. This option can be
+repeated for logs from different sessions; each observed numbered texture
+is preloaded only for the stage that used it. Regenerate the personal
+macOS app after updating its source pack.
+
 To make your own, export the original textures from your ROM, edit or upscale
 them, and drop the results into `mods/<name>/textures/`:
 

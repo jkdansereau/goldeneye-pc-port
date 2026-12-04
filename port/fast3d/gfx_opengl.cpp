@@ -1523,6 +1523,25 @@ static GLuint gfx_opengl_capture_fbo(uint32_t width, uint32_t height) {
     return fbo;
 }
 
+extern "C" void gfx_opengl_expand_view(int x, int y, int w, int h,
+                                        int dx, int dy, int dw, int dh) {
+    if (w <= 0 || h <= 0 || !glad_glBlitFramebuffer) return;
+    GLuint scratch = gfx_opengl_capture_fbo(w, h);
+    if (!scratch) return;
+    bool scissor = glIsEnabled(GL_SCISSOR_TEST);
+    glDisable(GL_SCISSOR_TEST);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+    glReadBuffer(GL_BACK);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, scratch);
+    glBlitFramebuffer(x, y, x + w, y + h, 0, 0, w, h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, scratch);
+    glReadBuffer(GL_COLOR_ATTACHMENT0);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+    glBlitFramebuffer(0, 0, w, h, dx, dy, dx + dw, dy + dh, GL_COLOR_BUFFER_BIT, GL_LINEAR);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+    if (scissor) glEnable(GL_SCISSOR_TEST);
+}
+
 /* Copy the window's back buffer into the capture FBO and read that. Same
  * pixels as a direct window read when the window is readable at all for a blit
  * — the point is that Blit and ReadPixels are separately restricted, so a

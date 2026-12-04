@@ -114,7 +114,7 @@ f32 portScreenShakeScale = 1.0f;
 
 /* D216: Game.SkipIntro — read once in src/game/lv.c at title-stage load.
  * 0 (default) = the legal screen + logo attract sequence plays as normal. */
-s32 portSkipIntro = 0;
+static s32 cfgSkipIntro = 0;
 
 /* D232: Game.NoHitFlash — the community "no damage flash" toggle (route-(b)
  * hook in src/game/bondview2.c currentPlayerSetFadeColour). 0 (default) =
@@ -654,7 +654,7 @@ f32 portRoomPoolScale(void)
 PD_CONSTRUCTOR static void videoConfigInit(void)
 {
     configRegisterFloat("Game.ScreenShakeIntensity", &portScreenShakeScale, 0.0f, 10.0f);
-    configRegisterInt("Game.SkipIntro", &portSkipIntro, 0, 1);
+    configRegisterInt("Game.SkipIntro", &cfgSkipIntro, 0, 1);
     configRegisterInt("Game.NoHitFlash", &portNoHitFlash, 0, 1);
     configRegisterInt("Game.NoKnockback", &portNoKnockback, 0, 1);        /* D629 */
     configRegisterInt("Game.NoBondKnockback", &portNoBondKnockback, 0, 1); /* D1207 */
@@ -807,7 +807,12 @@ void videoApplySteamDeckPreset(void)
  * Steam Deck preset above. */
 void videoTexPackInit(void)
 {
-    texpackInit(cfgTexPack);
+    const char *pack = cfgTexPack;
+    if (sysArgCheck("--original-textures") || sysArgCheck("-n64preset") || sysArgCheck("--n64preset"))
+        pack = "";
+    else if (sysArgCheck("--hd-textures"))
+        pack = "gehd";
+    texpackInit(pack);
 }
 
 /* D482: lighter defaults on Atom/Celeron-class GPUs (#92).
@@ -1031,8 +1036,8 @@ int videoApplyPreset(int which)
      * choice alone (its default is no pack, and a pack name cannot be
      * restored from a preset). Takes effect live: replacement stops now and
      * the render thread drops the cached pack uploads at its next frame. */
-    if (which == VIDEO_PRESET_N64 && cfgTexPack[0]) {
-        sysLogPrintf(LOG_INFO, "video: Original N64 preset turns off texture pack '%s'", cfgTexPack);
+    if (which == VIDEO_PRESET_N64 && (cfgTexPack[0] || texpackEnabled())) {
+        sysLogPrintf(LOG_INFO, "video: Original N64 preset turns off texture replacements");
         cfgTexPack[0] = '\0';
         texpackSetActive(0);
         if (initDone) videoRequestLiveConfigForKey("Video.TexturePack");
@@ -1052,7 +1057,7 @@ int videoPresetIsActive(int which)
         double cur = 0.0;
         if (!configGetValue(kVideoPresets[i].key, &cur) || cur != want) return 0;
     }
-    if (which == VIDEO_PRESET_N64 && cfgTexPack[0]) return 0;
+    if (which == VIDEO_PRESET_N64 && (cfgTexPack[0] || texpackEnabled())) return 0;
     return 1;
 }
 
