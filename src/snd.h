@@ -92,8 +92,12 @@ typedef struct ALSoundState_s {
     /// offset 0x36
     u8 priority;
 
+#ifdef PORT
+    u8 hiddenSeat;
+#else
     // unused?
     s8 unk37;
+#endif
 
     // counter of some kind
     s32 unk38;

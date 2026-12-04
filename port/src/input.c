@@ -81,6 +81,7 @@
 #include "system.h"
 #include "config.h"
 #include "input.h"
+#include "mpbots.h"
 #include "envflag.h"
 #include "optionsoverlay.h"
 #include "video.h"
@@ -340,7 +341,7 @@ static int mpRoute(void)
      * is the net seat, fed by netplay.c). Every local device routes to
      * seat 0 as in 1P -- the local-split rules would park the pad or the
      * keyboard on slot 1, where the net seat's sample overwrites it. */
-    if (s_netplaySession) return 0;
+    if (s_netplaySession || mpBotsPadsEnabled()) return 0;
     /* In a match, count the seats used at any point this match (the sticky
      * mask only grows), so an unplug never changes the routing. */
     int n = nRealPads;

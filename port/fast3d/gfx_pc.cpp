@@ -34,6 +34,7 @@
 #include "texpack.h"    /* D615: HD texture packs */
 #include "envflag.h"
 #include "interpportal.h"   /* D578: portal-scissor replay */
+#include "mpbots.h"
 
 #include "gfx_pc.h"
 #include "gfx_cc.h"
@@ -7812,6 +7813,16 @@ static uint64_t s_perf_frames = 0, s_perf_last_start = 0;
 static double s_perf_maxiv = 0, s_perf_maxiv_dl = 0, s_perf_maxiv_run = 0;
 static uint64_t s_perf_maxiv_frame = 0, s_perf_over20 = 0, s_perf_over33 = 0;
 
+extern "C" void gfx_opengl_expand_view(int x, int y, int w, int h, int dx, int dy, int dw, int dh);
+
+static void gfx_draw_port_overlay(Gfx* overlay) {
+    if (!overlay) return;
+    g_overlay_window_space = true;
+    gfx_run_dl(overlay);
+    g_overlay_window_space = false;
+    s_overlay_scale = 1.0f;
+}
+
 /* One pass of a frame: draw the game DL (and the port overlay DL) and
  * composite to the window back buffer. Shared by gfx_run and the D578
  * interpolation passes. With emit_overlay the port overlay DL is emitted at
@@ -7914,6 +7925,8 @@ static void gfx_frame_body(Gfx* commands, bool emit_overlay, Gfx** overlay_io, u
     gfx_texfp_log();
     *perf_tpre = perf_t0 ? gfx_perf_now_ns() : 0;
     gfx_run_dl(commands);
+    int playerView[4];
+    const bool soloView = mpBotsView(playerView);
     {
         /* Emitting the overlay also sets its scale (D510, gfx_set_overlay_scale);
          * a D578 replay must reuse that scale, not the 1.0 reset below. */
@@ -7924,13 +7937,7 @@ static void gfx_frame_body(Gfx* commands, bool emit_overlay, Gfx** overlay_io, u
         } else {
             s_overlay_scale = s_emitted_overlay_scale;
         }
-        Gfx* overlay = *overlay_io;
-        if (overlay != nullptr) {
-            g_overlay_window_space = true;   /* D510 */
-            gfx_run_dl(overlay);
-            g_overlay_window_space = false;
-            s_overlay_scale = 1.0f;
-        }
+        if (!soloView) gfx_draw_port_overlay(*overlay_io);
     }
     gfx_flush();
     *perf_t1 = perf_t0 ? gfx_perf_now_ns() : 0;
@@ -7953,6 +7960,22 @@ static void gfx_frame_body(Gfx* commands, bool emit_overlay, Gfx** overlay_io, u
         } else {
             gfxFramebuffer = (uintptr_t)gfx_rapi->get_framebuffer_texture_id(game_framebuffer);
         }
+    }
+
+    if (soloView) {
+        /* The match keeps its four simulation seats; only seat one's rectangle is presented. */
+        const bool offscreen = game_renders_to_framebuffer;
+        game_renders_to_framebuffer = false;
+        const auto& output = gfx_current_game_window_viewport;
+        XYWidthHeight view = { (int16_t)playerView[0], (int16_t)(playerView[1] + playerView[3]),
+                              (uint32_t)playerView[2], (uint32_t)playerView[3] };
+        gfx_adjust_viewport_or_scissor(&view);
+        gfx_opengl_expand_view(view.x, view.y, view.width, view.height,
+            output.x, gfx_current_window_dimensions.height - output.y - output.height,
+            output.width, output.height);
+        gfx_draw_port_overlay(*overlay_io);
+        gfx_flush();
+        game_renders_to_framebuffer = offscreen;
     }
 
     gfx_rapi->end_frame();

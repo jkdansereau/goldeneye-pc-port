@@ -40,6 +40,7 @@
 #include "video.h"
 #include "audio.h"
 #include "input.h"
+#include "mpbots.h"
 #include "mixer.h"
 #include "crash.h"
 #include "thread_config.h"
@@ -95,6 +96,7 @@ static void portPrintHelp(const char *argv0)
            "                    memory pools are auto-injected)\n"
            "  --hd-textures     use the gehd texture pack for this launch\n"
            "  --original-textures  use original textures for this launch\n"
+           "  --bots            start a solo multiplayer match against three bots\n"
            "  --mod <name>      play a prepared drop-in mod from\n"
            "                    data/mods/<name>/ (tools_pc/modprepare.py;\n"
            "                    no flag = the F10 Game > Mod choice)\n\n"
@@ -258,7 +260,7 @@ int main(int argc, char **argv)
     configLoad();
     double skipIntro = 0;
     configGetValue("Game.SkipIntro", &skipIntro);
-    portSkipIntro = skipIntro != 0 || sysArgCheck("--skip-intro");
+    portSkipIntro = skipIntro != 0 || sysArgCheck("--skip-intro") || sysArgCheck("--bots");
     videoApplySteamDeckPreset();
     updateCheckStart();   /* opt-in (Game.CheckUpdates, default off); no-op otherwise */
     xblaInit();           /* XBLA HD textures: added-content/ -> mods/xbla/textures (only if Video.TexturePack=xbla) */
@@ -405,6 +407,7 @@ int main(int argc, char **argv)
     audioInit();
     mixerInit();
     inputInit();
+    if (sysArgCheck("--bots")) mpBotsRequest();
 
 #ifdef GE_ONLINE
     /* D1056: the pre-game 2P session (GE_NET_HOST=1 / GE_NET_JOIN=<ip[:port]>).

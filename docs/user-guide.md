@@ -96,6 +96,18 @@ plugged back in. In v0.7.0, keyboard/mouse plus a single controller cannot
 get past the multiplayer character select, because player 2 cannot confirm
 a character there; use two controllers for split-screen until this is fixed.
 
+**Solo multiplayer:** turn on **F10 → Game → Multiplayer bots**, close the
+overlay, then select an agent file and choose **Multiplayer**. Use the normal
+setup screens to choose the level, scenario, weapons and match length. The
+match defaults to you and three bots; change **Players** to use fewer bots.
+If you open **Characters**, confirm your own character and the bots will
+confirm theirs. Select **Start** in Multiplayer to begin.
+
+Only Player 1's view and first-person sound effects are presented. World
+sounds and match music still play. The option is saved and applies to the
+base game only, not campaign mods or online play. Turn it off for ordinary
+split-screen. The `--bots` command-line option still starts a preset match.
+
 **Options overlay with a controller** (also how it works on the Deck):
 **Select** opens it. The D-pad or left stick moves between rows, and
 left/right adjusts the selected value. **A** opens a page or toggles a row,

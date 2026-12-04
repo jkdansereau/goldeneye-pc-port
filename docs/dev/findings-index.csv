@@ -749,6 +749,11 @@ D1252,FIXED,XBLA shot collision read precision-scaled room vertices as ordinary 
 D1253,FIXED,XBLA collar filler covered the nape of Facility scientists and soldiers.,FIXED: the overlapping rear filler is hidden only when an HD head supplies the neck ring.
 D1254,FIXED,Duplicate XBLA body neck skin also crossed the jaw on both Facility characters.,FIXED: suppress overlapping skin without hiding the clothing collar.
 D1255,FIXED,Facility door status screens could sit behind XBLA walls.,FIXED: lift the draw-only quads in front of their walls.
+D1256,OPEN,Some Caverns XBLA door edges extend beyond the stock hit geometry.,OPEN: edge mismatch measured; gameplay report not isolated.
+D1257,OPEN,TND64 Party entrance security treats an unarmed player as armed.,OPEN: the mod's custom AI checks are not executed by the PC interpreter.
+D1258,?,Solo multiplayer uses three virtual-controller bots and shows only Player 1.,IMPLEMENTED: opt-in base-game deathmatch.
+D1259,FIXED,Hidden bot seats still contributed first-person sound effects to solo multiplayer.,FIXED: mute their dry mix without dropping positioned world effects.
+D1260,?,Solo bots can be enabled before entering the stock Multiplayer setup.,"IMPLEMENTED: persistent toggle, native match options and automatic bot character confirmation."
 D607,OPEN,Address model unified into one header:,DONE 2026-10-07 (macos branch; Windows identity gate:
 D608,FIXED,D34 ANIM_DATA_x re-basing guard in assets/animationtable_data.h was __x86_64__-only:,"FIXED 2026-10-07 (macos branch; mechanical guard widening, arm64 link clean)"
 D609,FIXED,macOS arm64 SIGKILL at exec:,"FIXED 2026-10-07 (macos branch; probe-confirmed; arm64 keeps the 4 GiB pagezero, floor 11.0)"

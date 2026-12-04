@@ -1163,6 +1163,11 @@ covers D24–D69; the log continues in §H (D32 procedure, D70–D121).
 | D1253 | XBLA collar filler covered the nape of Facility scientists and soldiers. | FIXED: the overlapping rear filler is hidden only when an HD head supplies the neck ring. |
 | D1254 | Duplicate XBLA body neck skin also crossed the jaw on both Facility characters. | FIXED: suppress overlapping skin without hiding the clothing collar. |
 | D1255 | Facility door status screens could sit behind XBLA walls. | FIXED: lift the draw-only quads in front of their walls. |
+| D1256 | Some Caverns XBLA door edges extend beyond the stock hit geometry. | OPEN: edge mismatch measured; gameplay report not isolated. |
+| D1257 | TND64 Party entrance security treats an unarmed player as armed. | OPEN: the mod's custom AI checks are not executed by the PC interpreter. |
+| D1258 | Solo multiplayer uses three virtual-controller bots and shows only Player 1. | IMPLEMENTED: opt-in base-game deathmatch. |
+| D1259 | Hidden bot seats still contributed first-person sound effects to solo multiplayer. | FIXED: mute their dry mix without dropping positioned world effects. |
+| D1260 | Solo bots can be enabled before entering the stock Multiplayer setup. | IMPLEMENTED: persistent toggle, native match options and automatic bot character confirmation. |
 RSP (`port/fast3d/`). The boot path now runs: ROM map → DRAM reserve → video
 init → mainThread (real pthread) → bossEntry → bossInitMainthreadData through
 mempool init, VI init, rspInit, joyInit + controller-init timers, stanInit,
@@ -31901,3 +31906,98 @@ In 24 matched Intel macOS HD views the missing screen returned and the
 only changed pixels belonged to the four status screens. All 24 stock
 views stayed pixel-identical. No separate wall-mounted prop was confirmed
 to have this same cause.
+
+## D1256: Caverns XBLA door edge coverage and projectile hits
+
+**Status:** OPEN. An edge mismatch was measured; passage through a closed
+door during live gameplay was not reproduced.
+
+On Intel macOS, the stock door hit grids were identical with XBLA rooms
+and props on or off: 361 rays each at seven closed doors. A finer probe
+compared the stock and HD triangles with the same pose and rays, keeping
+the stock broad-phase checks and simulating a PP7 hit on the target alone.
+Of 5,329 rays per door, 40 hit HD geometry but missed the stock geometry,
+all at edges: iris prop 214 (4) and lift props 217 (5), 219 (18), and
+220 (13). One ray hit only the stock iris. Eyelid 205, lift 218, and
+vertical door 221 agreed on every sampled ray. The door centers showed no
+mismatch. This is consistent with D1014's distinction between animated
+leaf alignment and differences in the imported shape.
+
+The probe did not simulate the background range limit, the moving door
+poses, or penetration into a target behind the door. Do not infer a
+general collision failure or change the stock hit behavior from this test.
+
+## D1257: TND64 Party entrance security skips its greeting
+
+The Intel macOS session loaded the November 2024 Expanded Edition and
+entered stage 34 (Party), with XBLA HD off. The imported Party setup
+(`UsetuparkZ`, counter 633) contains entrance security list `0x0403` and
+stage list `0x100C` (the frisk check).
+
+After the intro, `0x100C` runs five `0x2B 0xFE` commands, each followed
+by an `0xAD` string containing a memory comparison descriptor. In the
+stock interpreter, `0x2B` calls `removed_animation_routine_2B`, which
+always returns false, and `0xAD` skips the local debug string. The PC
+interpreter therefore reaches `SetObjectiveBitfield(0x800)` without
+evaluating the mod's comparisons. Entrance security tests that bit
+before its greeting and switches to AI list `0x0010` on a match.
+The branch does not depend on which item the player selects on PC.
+
+This is a custom ROM-code compatibility gap, not an XBLA asset issue.
+The path was verified from the imported bytecode and the stock interpreter;
+the original ROM's comparison semantics were not verified in an emulator.
+No gameplay change was made.
+
+## D1258: Solo multiplayer with virtual-controller bots
+
+The F10 Game action and `--bots` queue a stock four-player deathmatch.
+The port reports four connected controllers, routes local devices to
+seat 0, and publishes pad samples for seats 1–3 atomically from the
+game thread. The bots look for weapons
+and visible opponents and use short collision probes to steer around
+obstacles. Stock multiplayer handles pickups, shooting, scoring, death,
+and results. Human-only and online matches do not use the virtual pads.
+
+Fast3D expands Player 1's rectangle after the game framebuffer is resolved,
+before drawing the F10 overlay. The other three views still render internally;
+this is an upscaled viewport, not a higher-resolution render or a change to
+the four-player simulation. The port restores the local multiplayer setup
+when the match returns to the frontend.
+
+Intel macOS tests covered the F10 action, all three bots moving and
+equipping weapons, armed combat and a bot respawn, and Player 1 returning
+to the title through the stock match and results menus. The single view
+was captured with MSAA enabled and disabled. A 120 fps test fell back to
+60 Hz on this display, so interpolated output was not exercised.
+
+## D1259: Solo multiplayer mixes only Player 1's seat effects
+
+The four-player simulation still makes SFX requests while updating every
+seat. The PC sound engine tags voices started by a hidden seat on the
+game thread. It preserves their handles and event lifetime but starts
+them at zero gain, including retriggers. The stock positional volume
+events still set gain for world sounds such as wall impacts and doors.
+Player 1's effects and the music player are not filtered. No positional
+calculations or gameplay state change.
+
+The first implementation also zeroed the gain requested by volume events.
+This incorrectly removed positioned effects that originated during a bot's
+update.
+
+## D1260: Native Multiplayer setup for solo bots
+
+The default-off `Game.MpBots` toggle advertises virtual controllers in
+the mode-select and multiplayer setup menus without activating the
+single-view render or audio policy. The port latches the bot match only
+when the stock Multiplayer Start action queues `MENU_RUN_STAGE`. The
+selected level, roster, scenario, weapons and length come from the normal
+setup. Once Player 1 locks a character, the virtual pads select distinct
+characters through the stock screen. Native setup does not restore the
+preset launch's settings snapshot when returning to the title. `--bots`
+still uses the preset launch.
+
+An Intel macOS run drove the stock menus with only Player 1 input:
+four seats completed character selection and started Caves with a
+20-minute limit. A two-seat run selected Stack and Lasers and presented
+only Player 1's view. With the toggle off, the same native menu path
+started ordinary two-seat split-screen without bot input.

@@ -408,6 +408,7 @@ static struct Row rows[] = {
     SEP_BACK(Bindings),
 
     { .key="__HdrGame", .label="GAME", .kind=ROW_HEADER },
+    { .key="Game.MpBots", .label="Multiplayer bots", .kind=ROW_TOGGLE, .step=1, .names=kOnOff },
     /* Aim control (hold vs toggle the aim button) is a per-file watch row
      * like Auto-aim; the port honours the game's toggle. The game's own
      * "Look up/down" (Bond.Look) row was removed (D564): in the Modern
@@ -2752,7 +2753,7 @@ static void presetProbe(void)
 /* ------------------------------------------------------------------------ */
 
 /* GE_OVNAV test step (called from the file-select hook, game thread):
- * O toggle, D/U move, A open header/link, B back one level, P log the place. */
+ * O open/close, D/U move, A open header/link, R toggle value, B back, P log. */
 static SDL_SpinLock s_ovLock;   /* tentative: the definition below is the same object */
 void optionsOverlayTestStep(char c)
 {
@@ -2770,6 +2771,9 @@ void optionsOverlayTestStep(char c)
         int i = s_visIdx[s_sel];
         if (rows[i].kind == ROW_HEADER) { if (s_section < 0) overlayOpenHeader(i); }
         else if (optionsRowChildHeader(i) >= 0) overlayOpenLink(i);
+    } else if (c == 'R' && s_section >= 0 && s_sel > 0) {
+        struct Row *row = &rows[s_visIdx[s_sel]];
+        if (row->kind == ROW_TOGGLE) rowAdjust(row, 1);
     } else if (c == 'B') { if (s_section >= 0) overlayBackOne(); }
     overlayUpdateVisible();
     overlayUpdateScroll();
@@ -4378,6 +4382,7 @@ static const struct { const char *key, *help; } kRowHelp[] = {
     { "Mod.XblaGuns", "Experimental HD weapons; needs XBLA HD textures on." },   /* D1161 */
     { "Game.HudScale", "Scales ammo, pickup text, dialogue and this menu." },
     { "Game.SkipIntro", "Skips the intro and opens the file select screen." },
+    { "Game.MpBots", "Fills the other seats in local Multiplayer with bots. Play from Player 1's view." },
     { "Game.AllUnlocked", "Unlocks all levels, 007 mode and every cheat." },
     { "Game.CheckUpdates", "Notifies you when a new version is available." },
     { "Game.MissionTimer", "Shows the mission elapsed time on screen (top-right, under the FPS readout)." },

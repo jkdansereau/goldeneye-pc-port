@@ -4,6 +4,7 @@
 #include "music.h"
 #ifdef PORT
 #include "portaddr.h"
+#include "mpbots.h"
 #endif
 #include "snd.h"
 #ifdef PORT
@@ -151,6 +152,10 @@ void sndCreatePitchEvent(ALSoundState *state);
 void sndRemoveEvents(ALEventQueue *evtq, ALSoundState *state, u16 eventType);
 s32 sndCountAllocList(s16 *allocListCount, s16 *freeListCount);
 ALSoundState *sndSetupSound(struct ALBankAlt_s *soundBank, ALSound* sound);
+#if defined(PORT) && !defined(DEBUG)
+static ALSoundState *sndPlaySfxForSeat(struct ALBankAlt_s *soundBank, s16 soundIndex,
+                                      ALSoundState *pendingState, int hiddenSeat);
+#endif
 void sndUnlinkClearSound(ALSoundState *state);
 void sndSetPriority(ALSoundState *state, u8 priority);
 u8 sndGetPlayingState(ALSoundState *state);
@@ -518,6 +523,11 @@ void sndHandleEvent(ALSndPlayer *sndp, ALSndpEvent *event) {
                     MAX(0, g_sndSfxSlotVolume[SOUND_PARAM_GROUP(keyMap)] *
                                    (sound->envelope->attackVolume * soundState->vol * sound->sampleVolume / 16129) /
                                    AL_SNDP_GROUP_VOLUME_MAX - 1);
+#ifdef PORT
+                if (GE_ENVFLAG("GE_AUDIOTRACE"))
+                    geTracePrintf("audiotrace.log", "[MIX] state=%p hiddenSeat=%u gain=%d\n",
+                            (void *)soundState, (unsigned)soundState->hiddenSeat, (int)volume);
+#endif
                 alSynSetVol(sndp->drvr, &soundState->voice, 0, 0);
                 alSynSetVol(sndp->drvr, &soundState->voice, volume, delta);
 
@@ -617,11 +627,12 @@ void sndHandleEvent(ALSndPlayer *sndp, ALSndpEvent *event) {
             case AL_SNDP_VOL_EVT:
                 soundState->vol = event->vol.vol;
 #ifdef PORT
+                /* World effects supply their own gain, even if a hidden seat triggered them. */
                 if (GE_ENVFLAG("GE_AUDIOTRACE")) { /* D202 diag: distance-vol value per VOL event; remove with the other probes */
                     extern uint64_t sysGetMicroseconds(void);
-                    geTracePrintf("audiotrace.log", "[VOL] t=%llu state=%p rawVol=%d playing=%d\n",
+                    geTracePrintf("audiotrace.log", "[VOL] t=%llu state=%p rawVol=%d playing=%d hiddenSeat=%u\n",
                             (unsigned long long)sysGetMicroseconds(), (void *)soundState,
-                            (int)event->vol.vol, (int)soundState->playingState);
+                            (int)event->vol.vol, (int)soundState->playingState, (unsigned)soundState->hiddenSeat);
                 }
 #endif
                 if (soundState->playingState == SOUND_STATE_PLAYING) {
@@ -630,6 +641,11 @@ void sndHandleEvent(ALSndPlayer *sndp, ALSndpEvent *event) {
                                    (sound->envelope->decayVolume * soundState->vol * sound->sampleVolume / 16129) /
                                    AL_SNDP_GROUP_VOLUME_MAX -
                                1);
+#ifdef PORT
+                    if (GE_ENVFLAG("GE_AUDIOTRACE"))
+                        geTracePrintf("audiotrace.log", "[SPATIALMIX] state=%p hiddenSeat=%u gain=%d\n",
+                                (void *)soundState, (unsigned)soundState->hiddenSeat, (int)volume);
+#endif
                     alSynSetVol(sndp->drvr, &soundState->voice, volume, 1000);
                 }
                 break;
@@ -673,7 +689,12 @@ void sndHandleEvent(ALSndPlayer *sndp, ALSndpEvent *event) {
                 break;
             case AL_SNDP_PLAY_SFX_EVT:
                 if (soundState->unk3e & SOUND_FLAG_RETRIGGER) {
+#if defined(PORT) && !defined(DEBUG)
+                    sndPlaySfxForSeat(event->playSfx.soundBank, event->playSfx.soundIndex,
+                                      soundState->state, soundState->hiddenSeat);
+#else
                     sndPlaySfx(event->playSfx.soundBank, event->playSfx.soundIndex, soundState->state);
+#endif
                 }
                 break;
 #ifdef PORT
@@ -917,6 +938,9 @@ ALSoundState *sndSetupSound(struct ALBankAlt_s *soundBank, ALSound* sound)
         state->fxMix = (u8)AL_DEFAULT_FXMIX;
         state->pan = (u8)AL_PAN_CENTER;
         state->vol = (u16)0x7fff;
+#ifdef PORT
+        state->hiddenSeat = 0;
+#endif
     }
 
 #ifdef PORT
@@ -1048,6 +1072,14 @@ ALSoundState *sndPlaySfx(struct ALBankAlt_s *soundBank, s16 soundIndex, ALSoundS
  * to the newly created soundState.
  */
 ALSoundState *sndPlaySfx(struct ALBankAlt_s *soundBank, s16 soundIndex, ALSoundState *pendingState)
+#ifdef PORT
+{
+    return sndPlaySfxForSeat(soundBank, soundIndex, pendingState, mpBotsMuteSfx());
+}
+
+static ALSoundState *sndPlaySfxForSeat(struct ALBankAlt_s *soundBank, s16 soundIndex,
+                                      ALSoundState *pendingState, int hiddenSeat)
+#endif
 #endif
 {
     // declarations
@@ -1227,6 +1259,12 @@ ALSoundState *sndPlaySfx(struct ALBankAlt_s *soundBank, s16 soundIndex, ALSoundS
         {
             ALSndpEvent playEvent;
 
+#if defined(PORT) && !defined(DEBUG)
+            /* Mute the hidden seat's dry mix unless the game positions the sound. */
+            newState->hiddenSeat = hiddenSeat;
+            if (hiddenSeat)
+                newState->vol = 0;
+#endif
             g_sndPlayerPtr->target = (s32)newState;
             playEvent.common.type = AL_SNDP_PLAY_EVT;
             playEvent.common.state = newState;
