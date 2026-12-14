@@ -23,9 +23,6 @@
 #include <SDL_syswm.h>
 #endif
 
-extern "C" void videoRequestQuit(const char *why);   // port/src/video.c (D344)
-extern "C" void inputRequestRescan(void);   // port/src/input.c (D450)
-extern "C" void portPresentFocusChanged(int gained);   // port/src/libultra.c (D974)
 extern "C" int portOwnsPresentationCadence(void);   // port/src/video.c (D1133)
 
 static SDL_Window* wnd;
@@ -460,70 +457,16 @@ static void gfx_sdl_get_dimensions(uint32_t* width, uint32_t* height, int32_t* p
     SDL_GetWindowPosition(wnd, static_cast<int*>(posX), static_cast<int*>(posY));
 }
 
+/* The host thread owns the SDL event queue on every platform: video.c's
+ * videoPumpEvents() drains it every ~8 ms on the thread that created the
+ * window, and handles every event type the port uses. This render-thread
+ * hook used to drain the same queue every frame as a "backstop", so each
+ * event went to whichever loop dequeued it first, and the ones this loop did
+ * not handle were lost (F12 screenshot, F10 overlay, key-binding capture,
+ * Online-page text, dropped mods, gyro, audio-device removal). It also could
+ * not keep the window responsive: on Windows a window's messages are only
+ * pumped by its creating thread. macOS already ran without it (AppKit). */
 static void gfx_sdl_handle_events(void) {
-#if defined(__APPLE__)
-    /* AppKit requires event polling on the process main thread. The host
-     * loop in videoPumpEvents owns the complete SDL queue, so the scheduler
-     * render thread must not call SDL_PollEvent on macOS. */
-    return;
-#else
-    SDL_Event event;
-    while (SDL_PollEvent(&event)) {
-        switch (event.type) {
-            case SDL_KEYDOWN:
-                if (event.key.keysym.sym == SDLK_RETURN && (event.key.keysym.mod & KMOD_ALT)) {
-                    // alt-enter received, switch fullscreen state
-                    set_fullscreen(!fullscreen_state, true);
-                } else if (event.key.keysym.sym == SDLK_F4 && (event.key.keysym.mod & KMOD_ALT)) {
-                    // D145: Alt+F4 quits; bare ESC no longer does (it is the
-                    // menu "back" key -- see port/src/video.c / input.c).
-                    // D344: request, don't exit(): this is the render thread,
-                    // mid-frame. It parks at the frame's end; the host exits.
-                    videoRequestQuit("Alt+F4 (render pump)");
-                } else if (event.key.keysym.sym == SDLK_ESCAPE && !event.key.repeat) {
-                    // WI-1: this render-thread pump and port/src/video.c's
-                    // host-thread pump both drain the same SDL queue, so either
-                    // one can be the loop that dequeues a given ESC keydown.
-                    // Handle it here too or click-to-lock's ESC-to-free races
-                    // (and usually loses to this loop, which runs every frame).
-                    inputReleaseCapture();
-                }
-                break;
-            case SDL_MOUSEBUTTONDOWN:
-                inputNotifyClick();   // WI-1: (re)lock in click-to-lock mode
-                break;
-            case SDL_MOUSEWHEEL:
-                inputPostWheel(event.wheel.y);   // weapon cycle
-                break;
-            case SDL_CONTROLLERDEVICEADDED:     // D450: this pump and video.c's drain the same
-            case SDL_CONTROLLERDEVICEREMOVED:   // SDL queue; request a rescan, never rescan here
-                inputRequestRescan();
-                break;
-            case SDL_WINDOWEVENT:
-                if (event.window.event == SDL_WINDOWEVENT_SIZE_CHANGED) {
-                    SDL_GL_GetDrawableSize(wnd, &window_width, &window_height);
-                    if (!fullscreen_state) {
-                        maximized_state = SDL_GetWindowFlags(wnd) & SDL_WINDOW_MAXIMIZED ? true : false;
-                    }
-                } else if (event.window.event == SDL_WINDOWEVENT_CLOSE &&
-                           event.window.windowID == SDL_GetWindowID(wnd)) {
-                    // We listen specifically for main window close because closing main window
-                    // on macOS does not trigger SDL_Quit.
-                    videoRequestQuit("window closed (render pump)");   // D344
-                } else if (event.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
-                    inputSetMouseGrab(0);   // free + show cursor on alt-tab (also handled by video.c's pump; whichever dequeues it)
-                    portPresentFocusChanged(0);   // D974
-                } else if (event.window.event == SDL_WINDOWEVENT_FOCUS_GAINED) {
-                    inputSetMouseGrab(1);
-                    portPresentFocusChanged(1);   // D974
-                }
-                break;
-            case SDL_QUIT:
-                videoRequestQuit("quit event (render pump)");   // D344
-                break;
-        }
-    }
-#endif
 }
 
 /* The window/context are created on the host main thread, but the game's
@@ -762,6 +705,9 @@ extern "C" int gfx_sdl_get_refresh_rate(void) {
 extern "C" void gfx_sdl_update_cached_size(void) {
     if (wnd) {
         SDL_GL_GetDrawableSize(wnd, &window_width, &window_height);
+        if (!fullscreen_state) {
+            maximized_state = (SDL_GetWindowFlags(wnd) & SDL_WINDOW_MAXIMIZED) ? true : false;
+        }
     }
 }
 
