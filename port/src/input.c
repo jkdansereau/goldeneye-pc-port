@@ -1846,12 +1846,11 @@ void inputDestroy(void)
 /* Poll once per controller-read: refresh SDL device state and integrate the
  * mouse-aim delta into the accumulator. */
 /* D450: controller hot-plug. SDL_CONTROLLERDEVICEADDED / REMOVED land on
- * whichever of the two event pumps dequeues them first: video.c's host loop
- * or fast3d's gfx_sdl_handle_events (render thread, every frame), and the
- * latter used to drop them, so a replugged pad was never reopened. Both pumps
- * now only post a request; the rescan runs here, at the top of inputUpdate(),
- * on the thread that is about to read pads[], so a pad is never closed under
- * a reader. */
+ * video.c's host-thread pump (they used to be dropped whenever fast3d's
+ * former render-thread pump dequeued them first, so a replugged pad was never
+ * reopened). The pump only posts a request; the rescan runs here, at the
+ * top of inputUpdate(), on the thread that is about to read pads[], so a pad
+ * is never closed under a reader. */
 static SDL_atomic_t s_rescanReq;
 
 void inputRequestRescan(void)

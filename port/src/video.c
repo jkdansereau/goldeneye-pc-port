@@ -1562,7 +1562,7 @@ int videoInit(void)
 
 /* ---- D344: orderly quit ------------------------------------------------
  * Rendering runs on the scheduler thread with the GL context bound; quit
- * events arrive on the host thread (or on fast3d's render-thread pump).
+ * events arrive on the host thread (videoPumpEvents).
  * exit() used to run straight from whichever pump saw the event, tearing the
  * process down while the render thread could be inside the NVIDIA driver --
  * the likely trigger of the 0x119 VIDEO_SCHEDULER_INTERNAL_ERROR bugchecks
@@ -1768,9 +1768,10 @@ void videoStartFrame(void)
  * CREATED the window pumps them — and every game thread can be blocked on a
  * message queue at any time. So the host main thread (which created the
  * window in videoInit) must keep pumping; otherwise the window goes
- * "Not Responding" and ESC/close never arrive. On macOS AppKit strictly
- * requires this main-thread pump, so fast3d's render-thread event handler is
- * disabled there; on other platforms it remains as a backstop.
+ * "Not Responding" and ESC/close never arrive. This is the ONLY loop that
+ * drains the SDL queue, on every platform (AppKit requires it on macOS):
+ * fast3d's render-thread handler is empty, because a second consumer
+ * dequeued about half of the events and dropped the ones it did not handle.
  */
 void videoPumpEvents(void)
 {
@@ -1830,6 +1831,12 @@ void videoPumpEvents(void)
              * Alt+F4 only. */
             if ((ev.key.keysym.sym == SDLK_F4) && (ev.key.keysym.mod & KMOD_ALT)) {
                 videoRequestQuit("Alt+F4");
+            } else if (ev.key.keysym.sym == SDLK_RETURN && (ev.key.keysym.mod & KMOD_ALT) && !ev.key.repeat) {
+                /* Alt+Enter toggles fullscreen (moved here from fast3d's
+                 * render-thread pump; this thread owns the window). */
+                if (wmAPI && wmAPI->set_fullscreen && wmAPI->get_fullscreen_state) {
+                    wmAPI->set_fullscreen(!wmAPI->get_fullscreen_state());
+                }
             } else if (ev.key.keysym.sym == SDLK_F12 && !ev.key.repeat) {
                 screenshotReq = 1;
             } else if (ev.key.keysym.sym == SDLK_F11 && !ev.key.repeat && getenv("GE_BURSTCAPTURE")) {
