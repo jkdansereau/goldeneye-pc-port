@@ -908,5 +908,21 @@ if(WIN32)
   # resolved relative to this .rc file.
   target_sources(ge007 PRIVATE cmake/icon/ge007.rc)
 endif()
+if(MINGW)
+  # Copy the MinGW runtime DLLs next to the exe so a fresh build runs from
+  # Explorer (double-click) without the MSYS2 bin directory on PATH. Same
+  # allowlist as tools_pc/bundle-win.sh; a name the toolchain does not have is
+  # skipped (zlib1.dll vs libz-1.dll; SDL3.dll exists only with sdl2-compat).
+  get_filename_component(GE_MINGW_BIN "${CMAKE_C_COMPILER}" DIRECTORY)
+  foreach(GE_RUNTIME_DLL SDL2.dll SDL3.dll zlib1.dll libz-1.dll libwinpthread-1.dll
+          libstdc++-6.dll libgcc_s_seh-1.dll libssp-0.dll)
+    if(EXISTS "${GE_MINGW_BIN}/${GE_RUNTIME_DLL}")
+      add_custom_command(TARGET ge007 POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${GE_MINGW_BIN}/${GE_RUNTIME_DLL}" "$<TARGET_FILE_DIR:ge007>"
+        VERBATIM)
+    endif()
+  endforeach()
+endif()
 
 message(STATUS "Output binary: ${BIN_NAME}")
