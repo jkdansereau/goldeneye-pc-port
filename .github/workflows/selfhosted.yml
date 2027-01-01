@@ -93,7 +93,7 @@ jobs:
       # no pacman -S, no network round-trip). This step still has to run
       # every time — it's what registers the `msys2 {0}` shell wrapper
       # above — but does no install/update work.
-      - uses: msys2/setup-msys2@ec48f7c5447b3140e2b088413ae3a55687bccb6e # v2.33.0
+      - uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e # v2.35.0
         with:
           msystem: MINGW64
           release: false
